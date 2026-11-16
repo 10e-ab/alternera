@@ -9,6 +9,9 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
   the list is not empty (`SchemaRegistry.Validate.NotInUse`); the Schemas
   tab shows it.
 
+  A reference with a version (`registry:orders/Order@^1.4`) counts as a
+  use of the name: it is shown with the others.
+
   Stored rows only. A revision a release pinned keeps working after the
   schema is deleted: live traffic reads it from the schema's versions
   (`SchemaRegistry.revision_body/3`).
@@ -106,7 +109,8 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
     |> Flow.sections()
     |> schema_steps()
     |> Enum.flat_map(fn {entry, module, settings} ->
-      for name <- SchemaRegistry.settings_references(module, settings), do: {name, entry.label}
+      for name <- SchemaRegistry.settings_references(module, settings),
+          do: {Closure.base_name(name), entry.label}
     end)
     |> Enum.uniq()
   end
@@ -123,7 +127,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
         schema != nil,
         name <- Closure.references(schema),
         uniq: true,
-        do: {name, parameter["name"]}
+        do: {Closure.base_name(name), parameter["name"]}
   end
 
   @doc """

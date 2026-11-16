@@ -162,7 +162,7 @@ defmodule AlterneraProxy.Pipelines.Declarations do
         "only a json parameter has a schema"
 
       name when is_binary(name) ->
-        if Closure.valid_name?(name),
+        if Closure.valid_reference?(name),
           do: nil,
           else: "the schema #{inspect(name)} is no schema name"
 

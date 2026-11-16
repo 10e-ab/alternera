@@ -80,7 +80,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   """
   @spec create(map(), map()) :: result()
   def create(args, context) do
-    opts = args |> Map.take([:pipeline_ids, :name, :note]) |> Map.to_list()
+    opts = args |> Map.take([:pipeline_ids, :version, :name, :note]) |> Map.to_list()
 
     with {:ok, release} <- Releases.create(context.tenant, context.actor, opts) do
       {:ok, view(release, nil)}
@@ -198,6 +198,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     %{
       id: release.id,
       number: release.number,
+      version: release.version,
       name: release.name,
       note: release.note,
       state: state(release, current),

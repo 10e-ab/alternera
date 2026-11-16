@@ -6441,6 +6441,21 @@ every pinned revision's, in one query and answers from that map, and
 `Runner.Prepare` takes it as `identity.schema_lookup` in place of a lookup
 per step.
 
+Both wrap the stored lookup for references that carry a version
+(`Closure.split_version/1`: `registry:shop/Order@^1.4`). `@draft` reads the
+name as above. A range is read from an API definition release
+(`ApiDefinitions.Versions`, below): the release of the name's namespace
+(`ApiDefinitions.namespace_of/1`) that `Versions.pick/4` chooses among
+`Versions.index/1`, restricted for `:live` traffic by `Versions.cutoff/2`,
+and the body from that release's `schemas` (`Versions.schema_body/3`, one
+jsonb path). The body's own unversioned references are rewritten to
+`<name>@<namespace>=<version>` (`SchemaRegistry.pin_references/2`, data
+keywords left alone), which `pick/4` reads as that exact release, so the
+closure of a versioned reference is the release's. `snapshot/2` reads the
+index once; `lookup/2` on the first versioned name of each call. A lookup
+may answer `{:error, reason}`, which `Closure.resolve/2` reports with the
+name.
+
 A save or delete, by any writer, calls `SchemaRegistry.saved/1`:
 `ClearCacheAfterChange.announce/1`, so every node clears the tenant's
 prepared pipelines and the next request prepares them with what the
@@ -6621,16 +6636,61 @@ A write broadcasts `{:api_definitions_changed, tenant_id}` on
 the tenant's prepared pipelines (`ClearCacheAfterChange.announce/1`): a
 Validate API definition step holds its definition compiled.
 
+A definition, or a schema library, is released under a semantic version
+(`Pipelines.Semver`, `MAJOR.MINOR.PATCH`) into `api_definition_releases`
+(`Pipelines.ApiDefinitionRelease`, never updated, unique per definition
+and version). `ApiDefinitions.Versions.release/4` reads the stored row
+under `SELECT ... FOR UPDATE` and keeps its document, base path, revision,
+namespace and name, and in `schemas` every registry schema it reaches with
+revision and body: all of its own namespace's (`ApiDefinitions.schema_names/2`)
+as stored, and through the document and those bodies, transitively (at most
+2,000), any other namespace's from a dependency. The document's
+`x-alternera-dependencies` maps a namespace to a range; each resolves to
+the highest release of that namespace (`pick/4`, no cutoff) and
+`dependencies` keeps the versions taken. A schema of a namespace not
+listed is taken from a dependency release that holds it (one revision
+among them, or refused), else refused; a `draft` entry, its own namespace,
+and a range with no release are refused. A release write calls
+`ApiDefinitions.saved/1`.
+
+`Versions.pick/4` chooses the highest version a range matches among a
+definition's (`{:definition, id}`) or a namespace's releases; ranges are
+npm's (`^`, `~`, `x` wildcards, exact, `*`). `Versions.cutoff/2` is nil for
+`:newest` and for `:live` without release control; with it, the active
+pipeline release's `api_releases_as_of` (its `inserted_at` for a release
+made before the column), so live traffic sees only definition releases
+made by then. `Changes.ApplyRelease` writes `api_releases_as_of` as the
+time a release is made, moves it to the time a ready release is
+activated (a pipeline added to it since may name a definition release
+made after it was prepared), and copies the rolled-back release's on a
+rollback.
+
+`Changes.ApplyRelease` (and `Changes.EditSelection` for pipelines added)
+refuses a set in which a pipeline at its revision links to a draft
+(`ApiDefinitions.DraftLinks.check/2`): a step whose definition field has
+no `<key>_version` or `draft`, or a registry reference without a version
+or with `@draft` in a step's schema field or a `json` parameter's schema.
+A rollback is not checked. A ready release made without a `version` gets
+`Semver.next(versions, :minor)` of the tenant's; one made live at once
+(`:release`) has none unless given; an imported release whose version is
+taken gets the next minor, anyone else's is refused.
+
 A step field marked `api_definition: true` in its plugin's
 `settings_schema/0` names a definition (`ApiDefinitions.StepSettings`).
 A pipeline's save (`Changes.ValidateSections`, `step_errors/3`) refuses a
 field that is not a name, or names no definition of the tenant; an
 import checks only the first, since its definitions are written before its
 pipelines. `Runner.Prepare.load/3`, after the registry references, calls
-`resolve_settings/4`: the definition read by name, the stored row for
+`resolve_settings/4`: the definition read by name; with a range in the
+setting beside the field (`StepSettings.version_key/1`,
+`api_definition_version`), the release `Versions.resolve/4` picks, compiled
+with a lookup of that release's `schemas` (`Versions.lookup/1`) and its
+`version` in the result; with `draft` or none, the stored row for
 `:newest` traffic and, for `:live` traffic under release control, the
 active release's pin (`pinned/1`, `revision_snapshot/3`; a definition the
-release did not pin fails the step's preparation). `ApiDefinitions.Compile`
+release did not pin fails the step's preparation). The save check also
+refuses a version that is neither `draft` nor a range, and a range no
+release of the named definition matches (not on an import). `ApiDefinitions.Compile`
 turns it into what the step checks: per operation the path-item and
 operation parameters merged (the operation's win, `$ref`s to
 `components.parameters` followed, `Accept`, `Content-Type`,
@@ -6642,8 +6702,8 @@ with the references rewritten, then `SchemaRegistry.Closure.resolve/2`
 for its `registry:` references through the same lookup the step's own
 schema fields use. A reference to a missing component or registry schema
 fails the preparation with the operation's key. `editor_list/1` gives the
-step editors the tenant's names, base paths and operation keys
-(`api_definitions`, `AlterneraProxy.Plugin.Editor`); since it reads every
+step editors the tenant's names, base paths, operation keys and released
+versions (`api_definitions`, `AlterneraProxy.Plugin.Editor`); since it reads every
 document, the pipeline editor reads it once a step whose plugin has an
 `api_definition: true` field (`names_definition?/1`) is in its sections (at mount, after an event, or after another editor's
 change), the flow step editor when the step it edits is one.

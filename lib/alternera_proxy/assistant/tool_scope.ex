@@ -277,12 +277,14 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :get_api_definition_drift,
     :generate_api_definition,
     :list_api_definition_versions,
+    :list_api_definition_releases,
     # Their writes ask first (`card_groups/0`, writes and deletes).
     :save_schema,
     :delete_schema,
     :save_api_definition,
     :import_api_definition,
     :add_pipeline_to_api_definition,
+    :release_api_definition,
     :delete_api_definition,
     :list_settings_versions,
     :compare_versions,
@@ -460,6 +462,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       # Validate API definition steps read the saved one at once.
       :save_schema,
       :save_api_definition,
+      :release_api_definition,
       :import_api_definition,
       :add_pipeline_to_api_definition,
       # The same, made from a recorded exchange: both create enabled records.

@@ -46,6 +46,8 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     pipeline_apis: {"api-definitions", "the-apis-tab"},
     # An API definition's Schemas sub-tab (`Workbench.ApiDefinitionItem`).
     api_definition_schemas: {"api-definitions", "schemas"},
+    # Its Releases sub-tab.
+    api_definition_releases: {"api-definitions", "releases"},
     import_export: {"import-export", nil},
     tests: {"tests", nil},
     test_editor: {"tests", "the-test-editor"},

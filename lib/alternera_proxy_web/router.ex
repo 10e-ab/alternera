@@ -416,6 +416,8 @@ defmodule AlterneraProxyWeb.Router do
         :generate_api_definition,
         :get_api_definition_drift,
         :add_pipeline_to_api_definition,
+        :list_api_definition_releases,
+        :release_api_definition,
         :delete_api_definition,
         :list_usage_plans,
         :create_usage_plan,

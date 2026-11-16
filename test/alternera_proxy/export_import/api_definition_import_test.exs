@@ -11,6 +11,8 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
 
   alias AlterneraProxy.ExportImport.{Archive, Exporter, Importer}
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitionRelease
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.TestHelpers
@@ -303,5 +305,49 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
     {:ok, preview} = Importer.validate(zip, ctx.target.id, leave_out_schemas: ["shop/Order"])
     assert preview.valid
     assert preview.summary.api_definitions.create == 1
+  end
+
+  test "releases travel with their definition, unless it is refused, and once", ctx do
+    definition = definition!(ctx.source)
+    {:ok, _release} = Versions.release(ctx.source.id, definition.id, "1.0.0")
+    {:ok, entries} = ctx.source |> export!() |> :zip.unzip([:memory])
+
+    # Refusing Shop2 (a reverse site the tenant has not got) leaves Shop,
+    # whose name begins its name, alone.
+    refused =
+      Exporter.to_yaml(%{
+        "format_version" => 14,
+        "resource_type" => "api_definition",
+        "name" => "Shop2",
+        "namespace" => "shop2",
+        "reverse_site" => "Storefront",
+        "document" => %{
+          "openapi" => "3.1.0",
+          "info" => %{"title" => "Shop2", "version" => "1"},
+          "paths" => %{}
+        },
+        "releases" => []
+      })
+
+    {:ok, {_name, zip}} =
+      :zip.create(~c"x.zip", [{~c"api_definitions/Shop2.yaml", refused} | entries], [:memory])
+
+    import!(zip, ctx, :create_only)
+
+    shop = list(ApiDefinition, ctx.target)["Shop"]
+
+    {:ok, [release]} =
+      ApiDefinitionRelease.list_for_definition(ctx.target.id, shop.id,
+        authorize?: false,
+        tenant: ctx.target.id
+      )
+
+    assert release.version == "1.0.0"
+    assert release.imported
+    assert Map.keys(release.schemas) == ["shop/Order"]
+
+    # Again: the same release is there, nothing is written or reported.
+    results = import!(zip, ctx, :create_or_update)
+    refute Enum.any?(results.api_definitions.errors, &(&1 =~ "release"))
   end
 end

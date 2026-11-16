@@ -21,6 +21,15 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   revision nor moves `updated_at`, which an open editor reads as someone
   else's save.
 
+  A release reads released API definitions and schemas only: a pipeline it
+  holds that links to a draft (`ApiDefinitions.DraftLinks`) refuses it, a
+  rollback aside. It records when it was made (`api_releases_as_of`, a
+  rollback's the release's it goes back to; a ready release's is moved to
+  when it is activated), and live traffic picks among the API definition
+  releases made by then while it is active
+  (`ApiDefinitions.Versions.cutoff/2`). A ready release gets the next minor
+  version unless one is given (`Pipelines.Semver`).
+
   The caches are cleared after the commit
   (`ClearCacheAfterChange.announce/1`): cleared inside the transaction, a
   concurrent request would fill them from the rows before it.
@@ -32,10 +41,12 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
 
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.SchemaRegistry
+  alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SystemActor
@@ -87,12 +98,17 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
          {:ok, number} <- next_number(tenant_id),
          {:ok, set} <- chosen_set(changeset, tenant_id),
          :ok <- Revisions.pin(tenant_id, set),
+         :ok <- no_draft_links(changeset, tenant_id, set),
+         {:ok, version} <- version(changeset, tenant_id, activate?),
+         {:ok, as_of} <- api_releases_as_of(changeset, tenant_id),
          {:ok, tests} <- pinned_tests(changeset, set, tenant_id),
          {:ok, triggers} <- pinned_triggers(changeset, set, tenant_id),
          {:ok, schemas} <- pinned_schemas(changeset, tenant_id),
          {:ok, definitions} <- pinned_definitions(changeset, tenant_id) do
       changeset
       |> Ash.Changeset.force_change_attribute(:number, number)
+      |> Ash.Changeset.force_change_attribute(:version, version)
+      |> Ash.Changeset.force_change_attribute(:api_releases_as_of, as_of)
       |> Ash.Changeset.force_change_attribute(:pinned_schemas, schemas)
       |> Ash.Changeset.force_change_attribute(:pinned_definitions, definitions)
       |> Ash.Changeset.force_change_attribute(:selection, set)
@@ -116,6 +132,10 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
          {:ok, tests} <- tests_on_activation(tests, selection, tenant_id) do
       changeset
       |> put_activated(true, items)
+      # Live traffic reads the definition releases there are when it goes
+      # live, not when it was prepared: a pipeline added since may name one
+      # made after (`ApiDefinitions.Versions.cutoff/2`).
+      |> Ash.Changeset.force_change_attribute(:api_releases_as_of, DateTime.utc_now())
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
       |> Ash.Changeset.force_change_attribute(
         :pinned_triggers,
@@ -123,6 +143,69 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
       )
     else
       {:error, error} -> refuse(changeset, tenant_id, error)
+    end
+  end
+
+  # A rollback goes back to a set a release made before; everything else is
+  # checked (`DraftLinks`).
+  defp no_draft_links(changeset, tenant_id, set) do
+    case Ash.Changeset.get_argument(changeset, :from_release_id) do
+      nil -> DraftLinks.check(tenant_id, set)
+      _release_id -> :ok
+    end
+  end
+
+  # The version given, or for a ready release without one the next minor
+  # (`Semver.next/2`). A release made live at once (release control turned
+  # on, a rollback) has none unless given. An import's version that is taken
+  # here gives way to the next one; anyone else's is refused.
+  defp version(changeset, tenant_id, activate?) do
+    given = Ash.Changeset.get_attribute(changeset, :version)
+    imported? = Ash.Changeset.get_attribute(changeset, :imported_from) != nil
+
+    with {:ok, taken} <- versions(tenant_id) do
+      cond do
+        is_nil(given) and activate? -> {:ok, nil}
+        is_nil(given) -> {:ok, Semver.next(taken, :minor)}
+        given not in taken -> {:ok, given}
+        imported? -> {:ok, Semver.next(taken, :minor)}
+        true -> {:error, {:version_taken, given}}
+      end
+    end
+  end
+
+  defp versions(tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT version FROM pipeline_releases WHERE tenant_id = $1 AND version IS NOT NULL",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: rows}} -> {:ok, Enum.map(rows, fn [version] -> version end)}
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  # The newest API definition release live traffic may read while this
+  # release is active (`ApiDefinitions.Versions.cutoff/2`): now, or a
+  # rollback's release's, so going back reads what it read.
+  defp api_releases_as_of(changeset, tenant_id) do
+    case Ash.Changeset.get_argument(changeset, :from_release_id) do
+      nil -> {:ok, DateTime.utc_now()}
+      release_id -> earlier_as_of(release_id, tenant_id)
+    end
+  end
+
+  defp earlier_as_of(release_id, tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT coalesce(api_releases_as_of, inserted_at) FROM pipeline_releases " <>
+             "WHERE id = $1 AND tenant_id = $2",
+           [Ecto.UUID.dump!(release_id), Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [[%DateTime{} = at]]}} -> {:ok, at}
+      {:ok, %{rows: [[%NaiveDateTime{} = at]]}} -> {:ok, DateTime.from_naive!(at, "Etc/UTC")}
+      {:ok, %{rows: []}} -> {:error, :release_not_found}
+      {:error, error} -> {:error, error}
     end
   end
 
@@ -234,6 +317,23 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     changeset
     |> Ash.Changeset.force_change_attribute(:items, items)
     |> Ash.Changeset.force_change_attribute(:activated_at, DateTime.utc_now())
+  end
+
+  defp refuse(changeset, tenant_id, {:draft_links, messages}) do
+    Logger.warning(
+      "Refused a release of tenant #{tenant_id} with draft links: #{inspect(messages)}"
+    )
+
+    Ash.Changeset.add_error(changeset, message: DraftLinks.message(messages))
+  end
+
+  defp refuse(changeset, tenant_id, {:version_taken, version}) do
+    Logger.warning("Refused a release of tenant #{tenant_id}: version #{version} is taken")
+
+    Ash.Changeset.add_error(changeset,
+      field: :version,
+      message: "version #{version} is released already"
+    )
   end
 
   defp refuse(changeset, tenant_id, error) do

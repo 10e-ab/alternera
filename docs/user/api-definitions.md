@@ -270,5 +270,86 @@ differs today from the one it referred to, or that were deleted since,
 each with a **Restore** of its own that saves that schema's text again as
 a new revision of the schema. History needs the Workbench and version history.
 
-With release control on, a release pins every definition at its revision,
-as it pins schemas: an edit is a candidate until the next release.
+## Releases
+
+A revision changes with every save. A **release** gives one of them a
+version that never changes: `1.4.0`, three numbers, major, minor and
+patch. Raise the major version for a change that breaks the clients, the
+minor version for an addition, the patch version for a fix. A schema
+library is released the same way.
+
+The definition's **Releases** tab lists its releases, highest version
+first: the revision each was made from, who released it and when, its
+notes, the library versions it took and how many schemas it holds. It
+says when the stored definition has changed since the newest release.
+To release, save your changes first, fill in the version (the next minor
+version is suggested; **Patch**, **Minor** and **Major** fill in the
+others), add notes, and press **Release**. A version is released once:
+releasing `1.4.0` again is refused.
+
+A release keeps the document and every schema it reaches, with its body.
+Later edits of the definition or of its schemas do not change it.
+
+### Libraries a definition uses
+
+A definition whose schemas refer to another namespace's
+(`registry:common/Address` in the `shop` definition) says which release
+of that library it was written against, at the top of its document:
+
+```yaml
+x-alternera-dependencies:
+  common: ^2.1
+```
+
+Each entry is a namespace and a version range (see
+[Version ranges](#version-ranges)). A release of `shop` takes
+`common`'s schemas from the highest release of `common` that the range
+matches, and the Releases tab lists the version it took. Releasing is
+refused while a schema the document reaches comes from a namespace that
+is not listed, while an entry says `draft`, or while no release of
+`common` matches. Two definitions may depend on different versions of the
+same library: each release holds its own copy.
+
+### Version ranges
+
+A step that uses a definition or a schema names a version range, and the
+highest release it matches is used:
+
+| Range | Matches |
+| --- | --- |
+| `1.4.2` | that release only |
+| `^1.4` or `^1.4.0` | 1.4.0 and later, before 2.0.0 |
+| `~1.4` or `~1.4.0` | 1.4.0 and later, before 1.5.0 |
+| `1` or `1.x` | 1.0.0 and later, before 2.0.0 |
+| `1.4` or `1.4.x` | 1.4.0 and later, before 1.5.0 |
+| `*` | any release |
+| `draft` | no release: the definition as it is stored now |
+
+A caret range on a version below 1.0.0 is narrower: `^0.4.2` stops before
+0.5.0.
+
+A [**Validate API definition**](plugin-validate_api.md) step names the
+range in **Version**, beside the definition. A
+[stored schema](pipeline-schemas.md#versions-of-a-schema) takes it after
+its name: `registry:shop/Order@^1.4`.
+
+### Releases and pipeline releases
+
+With [release control](pipelines.md#releases) on, a pipeline release is
+refused while one of its pipelines uses a definition or a stored schema
+as `draft` (or with no version): give each a version range first. The
+refusal lists the pipelines and steps.
+
+Live traffic then picks among the definition releases that existed when
+the active pipeline release went live. Releasing a new version of a
+definition does not change live traffic; the next pipeline release does,
+and rolling back to an earlier pipeline release goes back to the
+definition releases it used. Preview traffic and pipeline tests use every
+release.
+
+Without release control, a new definition release reaches every step
+whose range matches it on its next request.
+
+A step that still reads `draft` under release control, from a pipeline
+release made before versions existed, reads the revision that release
+pinned.

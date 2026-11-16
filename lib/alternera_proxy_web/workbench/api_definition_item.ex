@@ -11,7 +11,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   ## The tab
 
-  Four sub-tabs (`<.alternera_tabs>`):
+  Five sub-tabs (`<.alternera_tabs>`):
 
     * **Drift**: `ApiDefinitions.Drift.report/2`, read when the tab opens,
       on Refresh, after a save or a re-import and when the side changes.
@@ -60,6 +60,22 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       which the Workbench hands every tab). A definition without
       operations (one that only holds schemas) opens on this sub-tab; any
       other on Drift.
+    * **Releases**: the definition's releases
+      (`ApiDefinitions.Versions.list_for_definition/3`), highest version
+      first: version, the revision it was made from, who released it (an
+      email, or "import" / "system" without a user), when, its notes, the
+      dependency versions it took and how many schemas it holds. A line
+      says whether the stored revision has changes since the newest
+      release. Writers get a Release form: the version, prefilled with the
+      next minor (`Semver.next/2`) and set by Patch / Minor / Major, and
+      notes; above it, what a release made now would take and hold, or why
+      it would be refused (`Versions.contents/2`). While the tab has
+      unsaved changes the form is disabled: a release is made from the
+      stored definition. A refusal of `Versions.release/4` shows above the
+      form. Like the Schemas list, the list is read when the sub-tab is
+      selected and again on every definition write in the page's tenant
+      (`{:api_definitions_changed, tenant_id}`, which the Workbench hands
+      every tab), a release included.
     * **Settings**: `PipelinesLive.ApiDefinitionForm.fields/1` (name,
       namespace, description, labels, a reverse site or a host list).
 
@@ -80,16 +96,20 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   @behaviour AlterneraProxyWeb.Workbench.Item
 
+  require Ash.Query
   require Logger
 
+  alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
+  alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
@@ -102,7 +122,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   @log "[Workbench.ApiDefinitionItem]"
 
-  @views ~w(drift document schemas settings)
+  @views ~w(drift document schemas releases settings)
+
+  @release_parts %{"patch" => :patch, "minor" => :minor, "major" => :major}
+  @empty_release_form %{"version" => "", "notes" => ""}
 
   @drift_filters [{"all", "All"}, {"drift", "Drift"}, {"not_implemented", "Not implemented"}]
   @drift_filter_values Enum.map(@drift_filters, &elem(&1, 0))
@@ -216,6 +239,16 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         %{current_user: user}
       ),
       do: {:ok, %{state | schemas: read_schemas(state, user)}, []}
+
+  # A definition written in the page's tenant, a release included (every
+  # tab hears it, `WorkbenchLive`): the Releases sub-tab's list, once read,
+  # is read again.
+  def handle_info(
+        {:api_definitions_changed, tenant_id},
+        %{state: %{tenant_id: tenant_id, releases: %{}} = state},
+        %{current_user: user}
+      ),
+      do: {:ok, with_releases(state, user), []}
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
 
@@ -355,11 +388,98 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       close_warning: false,
       # The Schemas sub-tab's list: nil until the sub-tab is shown.
       schemas: nil,
-      schemas_error: nil
+      schemas_error: nil,
+      # The Releases sub-tab's list and preview: nil until the sub-tab is
+      # shown; its form's text, kept across a save.
+      releases: nil,
+      release_form: Map.get(keep, :release_form, @empty_release_form),
+      release_error: nil
     }
 
-    if view == "schemas", do: %{state | schemas: read_schemas(state, user)}, else: state
+    case view do
+      "schemas" -> %{state | schemas: read_schemas(state, user)}
+      "releases" -> with_releases(state, user)
+      _other -> state
+    end
   end
+
+  # The state with the Releases sub-tab's list read again; a version not
+  # typed yet, or one released since, becomes the next minor.
+  defp with_releases(state, user) do
+    releases = read_releases(state, user)
+    taken = release_versions(releases)
+    form = Map.get(state, :release_form, @empty_release_form)
+
+    form =
+      if String.trim(form["version"]) in ["" | taken],
+        do: %{form | "version" => Semver.next(taken, :minor)},
+        else: form
+
+    state
+    |> Map.put(:releases, releases)
+    |> Map.put(:release_form, form)
+  end
+
+  # The definition's releases, who released each, and what a release made
+  # now would hold: `%{list: [release] | :error, by: %{user id => email},
+  # preview: {:ok, %{dependencies: map, schemas: count}} | {:error, message}}`
+  # (each failure logged).
+  defp read_releases(state, user) do
+    %{tenant_id: tenant_id, definition: definition} = state
+
+    list =
+      case Versions.list_for_definition(tenant_id, definition.id, user) do
+        {:ok, releases} -> releases
+        # `Versions` logged the failed read.
+        {:error, _error} -> :error
+      end
+
+    preview =
+      case Versions.contents(tenant_id, definition) do
+        {:ok, attrs} ->
+          {:ok, %{dependencies: attrs.dependencies, schemas: map_size(attrs.schemas)}}
+
+        {:error, message} ->
+          Logger.warning(
+            "#{@log} API definition #{definition.id} of tenant #{tenant_id} could not be " <>
+              "released as it stands: #{message}"
+          )
+
+          {:error, message}
+      end
+
+    %{list: list, by: released_by(list), preview: preview}
+  end
+
+  # The emails of the users who made `releases`, by user id.
+  defp released_by(releases) when is_list(releases) do
+    case releases |> Enum.map(& &1.released_by_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+      [] ->
+        %{}
+
+      ids ->
+        User
+        |> Ash.Query.filter(id in ^ids)
+        |> Ash.Query.select([:id, :email])
+        |> Ash.read(authorize?: false)
+        |> case do
+          {:ok, users} ->
+            Map.new(users, &{&1.id, to_string(&1.email)})
+
+          {:error, error} ->
+            Logger.error(
+              "#{@log} the users who made releases #{inspect(ids)} not read: #{inspect(error)}"
+            )
+
+            %{}
+        end
+    end
+  end
+
+  defp released_by(_list), do: %{}
+
+  defp release_versions(%{list: list}) when is_list(list), do: Enum.map(list, & &1.version)
+  defp release_versions(_releases), do: []
 
   # A definition that only holds schemas opens on them; one with operations
   # on its drift.
@@ -461,6 +581,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     })
   end
 
+  # The Releases sub-tab likewise.
+  def handle_event("select_view", %{"tab" => "releases"}, socket) do
+    state = socket.assigns.state
+    push_state(socket, with_releases(%{state | view: "releases"}, socket.assigns.current_user))
+  end
+
   def handle_event("select_view", %{"tab" => view}, socket) when view in @views,
     do: push_state(socket, %{socket.assigns.state | view: view})
 
@@ -537,6 +663,31 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   def handle_event("dismiss_schemas_error", _params, socket),
     do: push_state(socket, %{socket.assigns.state | schemas_error: nil})
+
+  # The Release form's text; a change clears the last refusal.
+  def handle_event("release_change", %{"release" => params}, socket) do
+    state = socket.assigns.state
+    push_state(socket, %{state | release_form: release_form_of(params), release_error: nil})
+  end
+
+  # Patch / Minor / Major: the next such version after the released ones.
+  def handle_event("release_bump", %{"part" => part}, socket)
+      when is_map_key(@release_parts, part) do
+    state = socket.assigns.state
+    version = Semver.next(release_versions(state.releases), Map.fetch!(@release_parts, part))
+
+    push_state(socket, %{
+      state
+      | release_form: Map.put(state.release_form, "version", version),
+        release_error: nil
+    })
+  end
+
+  def handle_event("release", %{"release" => params}, socket) do
+    state = %{socket.assigns.state | release_form: release_form_of(params)}
+    socket = assign(socket, :state, state)
+    with_write(socket, "release an API definition", &release(&1, state))
+  end
 
   def handle_event("set_side", %{"side" => side}, socket) when side in ["saved", "live"] do
     state = socket.assigns.state
@@ -827,7 +978,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         :drift_filter,
         :operations_open,
         :all_facts,
-        :undocumented_open
+        :undocumented_open,
+        :release_form
       ])
 
   defp with_write(socket, action, fun) do
@@ -916,6 +1068,58 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       true -> view
     end
   end
+
+  # ---- Release ----
+
+  defp release_form_of(params) do
+    %{
+      "version" => to_string(Map.get(params, "version", "")),
+      "notes" => to_string(Map.get(params, "notes", ""))
+    }
+  end
+
+  # A release of the stored definition; unsaved edits would not be in it,
+  # so it waits for them to be saved or discarded.
+  defp release(socket, state) do
+    %{current_user: user} = socket.assigns
+    definition = state.definition
+    version = String.trim(state.release_form["version"])
+
+    if dirty?(state) do
+      Logger.warning(
+        "#{@log} release #{version} of API definition #{definition.id} refused for " <>
+          "#{user_id(user)}: the tab has unsaved changes"
+      )
+
+      push_state(socket, %{state | release_error: unsaved_release_message()})
+    else
+      notes =
+        case String.trim(state.release_form["notes"]) do
+          "" -> nil
+          notes -> notes
+        end
+
+      case Versions.release(state.tenant_id, definition.id, version, notes: notes, actor: user) do
+        {:ok, release} ->
+          state = %{state | release_form: @empty_release_form, release_error: nil}
+
+          push_state(socket, with_releases(state, user), [
+            {:notify, :success, "Released #{release.version}"}
+          ])
+
+        {:error, message} ->
+          Logger.warning(
+            "#{@log} release #{version} of API definition #{definition.id} refused for " <>
+              "#{user_id(user)}: #{message}"
+          )
+
+          push_state(socket, %{state | release_error: message})
+      end
+    end
+  end
+
+  defp unsaved_release_message,
+    do: "Save or discard your changes first: a release is made from the saved definition."
 
   # ---- Re-import ----
 
@@ -1190,11 +1394,19 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         <:tab id="drift" label="Drift" />
         <:tab id="document" label="Document" />
         <:tab id="schemas" label="Schemas" />
+        <:tab id="releases" label="Releases" />
         <:tab id="settings" label="Settings" />
       </.alternera_tabs>
 
       <.schemas
         :if={@state.view == "schemas"}
+        state={@state}
+        dom_prefix={@dom_prefix}
+        myself={@myself}
+      />
+
+      <.releases
+        :if={@state.view == "releases"}
         state={@state}
         dom_prefix={@dom_prefix}
         myself={@myself}
@@ -1406,6 +1618,224 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp uses_of(:unknown, _name), do: :unknown
   defp uses_of(uses, name), do: Map.get(uses, name, [])
+
+  # ---- Releases ----
+
+  attr :state, :map, required: true
+  attr :dom_prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  defp releases(assigns) do
+    assigns =
+      assigns
+      |> assign(:dirty?, dirty?(assigns.state))
+      |> assign(:form, to_form(assigns.state.release_form, as: :release))
+
+    ~H"""
+    <div id={@dom_prefix <> "api-definition-releases"} class="space-y-3">
+      <h3 class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+        Releases of {@state.definition.name}
+        <.help_link topic={:api_definition_releases} />
+      </h3>
+
+      <%= case @state.releases do %>
+        <% %{list: :error} -> %>
+          <.callout id={@dom_prefix <> "api-definition-releases-unread"} kind={:error} size={:sm}>
+            The releases could not be read.
+          </.callout>
+        <% %{list: list, by: by} = releases -> %>
+          <p
+            id={@dom_prefix <> "api-definition-release-status"}
+            class="text-sm text-gray-600 dark:text-gray-300"
+          >
+            {release_status(@state.definition, list)}
+          </p>
+
+          <div :if={@state.can_write?} class="alternera-card p-4 space-y-3">
+            <.callout
+              :if={match?({:error, _message}, releases.preview)}
+              id={@dom_prefix <> "api-definition-release-preview-error"}
+              kind={:warning}
+              size={:sm}
+            >
+              A release now would be refused: {elem(releases.preview, 1)}
+            </.callout>
+            <p
+              :if={match?({:ok, _preview}, releases.preview)}
+              id={@dom_prefix <> "api-definition-release-preview"}
+              class="text-xs text-gray-500 dark:text-gray-300"
+            >
+              {preview_text(elem(releases.preview, 1))}
+            </p>
+
+            <.callout
+              :if={@state.release_error}
+              id={@dom_prefix <> "api-definition-release-error"}
+              kind={:error}
+              size={:sm}
+            >
+              {@state.release_error}
+            </.callout>
+
+            <p
+              :if={@dirty?}
+              id={@dom_prefix <> "api-definition-release-unsaved"}
+              class="text-sm text-gray-600 dark:text-gray-300"
+            >
+              {unsaved_release_message()}
+            </p>
+
+            <.form
+              for={@form}
+              id={@dom_prefix <> "api-definition-release-form"}
+              phx-change="release_change"
+              phx-submit="release"
+              phx-target={@myself}
+            >
+              <fieldset disabled={@dirty?} class="space-y-3">
+                <div class="flex flex-wrap items-end gap-2">
+                  <.input
+                    field={@form[:version]}
+                    id={@dom_prefix <> "api-definition-release-version"}
+                    label="Version"
+                    control_size="sm"
+                    class="w-32 font-mono"
+                    autocomplete="off"
+                  />
+                  <div
+                    role="group"
+                    aria-label="Next version"
+                    class="flex gap-1 pb-0.5"
+                  >
+                    <button
+                      :for={
+                        {part, label} <- [{"patch", "Patch"}, {"minor", "Minor"}, {"major", "Major"}]
+                      }
+                      type="button"
+                      id={@dom_prefix <> "api-definition-release-bump-" <> part}
+                      phx-click="release_bump"
+                      phx-value-part={part}
+                      phx-target={@myself}
+                      class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                    >
+                      {label}
+                    </button>
+                  </div>
+                </div>
+                <.input
+                  field={@form[:notes]}
+                  id={@dom_prefix <> "api-definition-release-notes"}
+                  type="textarea"
+                  label="Notes"
+                  control_size="sm"
+                  rows="2"
+                />
+                <.alternera_button
+                  type="submit"
+                  id={@dom_prefix <> "api-definition-release-submit"}
+                  size="sm"
+                  disabled={@dirty?}
+                >
+                  Release
+                </.alternera_button>
+              </fieldset>
+            </.form>
+          </div>
+
+          <p
+            :if={list == []}
+            id={@dom_prefix <> "api-definition-releases-empty"}
+            class="text-sm text-gray-500 dark:text-gray-300"
+          >
+            No releases yet.
+          </p>
+
+          <div :if={list != []} class="alternera-card overflow-x-auto">
+            <table
+              id={@dom_prefix <> "api-definition-releases-table"}
+              class="alternera-table alternera-table-compact text-sm"
+            >
+              <thead>
+                <tr>
+                  <th>Version</th>
+                  <th>From</th>
+                  <th>Released by</th>
+                  <th>When</th>
+                  <th>Notes</th>
+                  <th>Dependencies</th>
+                  <th class="text-right">Schemas</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  :for={release <- list}
+                  id={@dom_prefix <> "api-definition-release-#{release.id}"}
+                >
+                  <td class="whitespace-nowrap font-mono">{release.version}</td>
+                  <td class="whitespace-nowrap tabular-nums">revision {release.revision}</td>
+                  <td
+                    id={@dom_prefix <> "api-definition-release-by-#{release.id}"}
+                    class="whitespace-nowrap"
+                  >
+                    {released_by_label(release, by)}
+                  </td>
+                  <td class="whitespace-nowrap tabular-nums">
+                    {Calendar.strftime(release.inserted_at, "%Y-%m-%d %H:%M UTC")}
+                  </td>
+                  <td class="min-w-[10rem] whitespace-pre-line text-gray-700 dark:text-gray-200">
+                    {release.notes}
+                  </td>
+                  <td
+                    id={@dom_prefix <> "api-definition-release-deps-#{release.id}"}
+                    class="font-mono"
+                  >
+                    {dependencies_text(release.dependencies)}
+                  </td>
+                  <td
+                    id={@dom_prefix <> "api-definition-release-schemas-#{release.id}"}
+                    class="text-right tabular-nums"
+                  >
+                    {map_size(release.schemas || %{})}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        <% _not_read -> %>
+          <p class="text-sm text-gray-500 dark:text-gray-300">Reading the releases…</p>
+      <% end %>
+    </div>
+    """
+  end
+
+  # Whether the stored revision is the newest release's (the list is
+  # highest version first).
+  defp release_status(_definition, []), do: "Not released yet."
+
+  defp release_status(definition, [newest | _older]) do
+    if definition.revision > newest.revision,
+      do:
+        "Revision #{definition.revision} has changes since #{newest.version}, " <>
+          "made from revision #{newest.revision}.",
+      else: "Revision #{definition.revision} is released as #{newest.version}."
+  end
+
+  defp released_by_label(%{released_by_id: nil, imported: true}, _by), do: "import"
+  defp released_by_label(%{released_by_id: nil}, _by), do: "system"
+  defp released_by_label(%{released_by_id: id}, by), do: Map.get(by, id, "a removed user")
+
+  defp dependencies_text(deps) when map_size(deps) > 0,
+    do: deps |> Enum.sort() |> Enum.map_join(", ", fn {namespace, v} -> "#{namespace} #{v}" end)
+
+  defp dependencies_text(_deps), do: "none"
+
+  defp preview_text(%{dependencies: deps, schemas: schemas}) do
+    holds = if schemas == 1, do: "1 schema", else: "#{schemas} schemas"
+
+    if map_size(deps) == 0,
+      do: "A release now would hold #{holds} and take no dependencies.",
+      else: "A release now would take #{dependencies_text(deps)} and hold #{holds}."
+  end
 
   # ---- Drift ----
 

@@ -33,6 +33,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.SchemaRegistry.Validate
+  alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
@@ -186,21 +187,43 @@ defmodule AlterneraProxy.ExportImport.Importer do
            Releases.create(tenant_id, actor,
              revisions: revisions,
              triggers: triggers,
+             version: release_version(release),
              name: release["name"],
              note: release["note"],
              imported_from:
                release
-               |> Map.take(["name", "number", "exported_at"])
+               |> Map.take(["name", "number", "version", "exported_at"])
                |> put_suggestions(parsed)
            ) do
-      Map.put(results, :release, created.number)
+      results
+      |> Map.put(:release, created.number)
+      |> Map.put(:release_version, created.version)
     else
+      # Logged where it failed. A refusal says why in full (a draft link
+      # names each pipeline and step); anything else stays generic.
+      {:error, %Ash.Error.Invalid{} = error} ->
+        Map.put(
+          results,
+          :release_error,
+          "The pipelines landed, but the release was not created: " <>
+            ErrorMessage.human(error)
+        )
+
       {:error, _logged} ->
         Map.put(results, :release_error, "The pipelines landed, but the release was not created.")
     end
   end
 
   defp land_release(_parsed, _tenant_id, _actor, results), do: results
+
+  # The file's version, when it is one: one taken here gives way to the next
+  # minor (`Changes.ApplyRelease`), and one that does not read is left out
+  # rather than refusing the release.
+  defp release_version(%{"version" => version}) when is_binary(version) do
+    if Semver.valid?(version), do: String.trim(version)
+  end
+
+  defp release_version(_release), do: nil
 
   # The plain values the release's file suggests for its variables, kept on
   # the release for the forms Activate offers (`Releases.variable_check/2`).
@@ -1874,7 +1897,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       tests: [],
       recipes: [],
       schemas: [],
-      release: Map.take(data, ["name", "note", "number", "exported_at"]),
+      release: Map.take(data, ["name", "note", "number", "version", "exported_at"]),
       requires: data["requires"],
       errors: []
     }

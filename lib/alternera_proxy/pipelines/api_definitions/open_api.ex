@@ -362,7 +362,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
         {:ok, body} ->
           gather(Closure.references(body) ++ rest, lookup, Map.put(bodies, name, body), missing)
 
-        :error ->
+        _missing ->
           gather(rest, lookup, bodies, [name | missing])
       end
     end

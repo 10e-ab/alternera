@@ -117,7 +117,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
       more =
         case lookup.(name) do
           {:ok, body} -> Closure.references(body)
-          :error -> []
+          _missing -> []
         end
 
       reach(more ++ rest, lookup, MapSet.put(seen, name))

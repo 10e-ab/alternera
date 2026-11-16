@@ -21,19 +21,29 @@ so a pipeline does not repeat what the definition already says.
 - plugin: validate_api
   configuration:
     api_definition: Orders API
+    api_definition_version: ^1.4
 ```
 
 **API definition** (`api_definition`) names a definition on the
 [**APIs**](app:/pipelines?pipelines_tab=apis) tab. A save refuses a name
 the tenant has no definition of; a definition renamed or deleted later
 makes the step fail when its pipeline is next prepared. The step reads
-the definition when its pipeline is prepared, not on every request:
-saving the definition makes the next request read it again. With release
-control on, live traffic reads the revision the active release holds,
-and preview traffic and pipeline tests the stored one, as for
-[stored schemas](plugin-validate.md#stored-schemas). A definition made
-after the active release is not in it, and live traffic fails the step
-until a release takes it in.
+the definition when its pipeline is prepared, not on every request.
+
+**Version** (`api_definition_version`) says which release of the
+definition the step checks against: a version range such as `^1.4`
+picks the highest release that matches (see
+[Version ranges](api-definitions.md#version-ranges)). Picking a
+definition fills in `^` and its newest release. With `draft`, or no
+version, the step reads the definition as it is stored, and saving the
+definition makes the next request read it again. A pipeline release
+refuses a step left on `draft`.
+
+With release control on, live traffic picks among the releases that
+existed when the active pipeline release went live; preview traffic and
+pipeline tests use every release. A step on `draft` from an older
+pipeline release reads the revision that release pinned, as for
+[stored schemas](plugin-validate.md#stored-schemas).
 
 ## Finding the operation
 

@@ -1272,6 +1272,18 @@ defmodule AlterneraProxy.Mcp do
       description "Add a pipeline's operations to an API definition's document and save it."
     end
 
+    tool :list_api_definition_releases,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :list_api_definition_releases do
+      description "List an API definition's releases: version, revision, dependencies, schemas."
+    end
+
+    tool :release_api_definition,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :release_api_definition do
+      description "Release an API definition as stored under a new MAJOR.MINOR.PATCH version."
+    end
+
     tool :delete_api_definition, AlterneraProxy.Mcp.ApiDefinitionTools, :delete_api_definition do
       description "Delete an API definition; its registry schemas are kept."
     end

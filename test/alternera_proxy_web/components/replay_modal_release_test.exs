@@ -105,7 +105,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModalReleaseTest do
 
     view = open(ctx, @pipeline)
 
-    assert has_element?(view, "#replay-pipeline-callout", "Release #{ready.number}: Later")
+    assert has_element?(view, "#replay-pipeline-callout", "Release #{ready.version}: Later")
   end
 
   test "starts off from the monitor, and a direct send cannot use it", ctx do

@@ -26,8 +26,10 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Pipelines.YamlSource
 
   @hosts_description "Exact hosts or *.suffix patterns serving the API; these or reverse_site_id, not both"
@@ -340,6 +342,48 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       end
     end
 
+    action :list_api_definition_releases, :map do
+      description "An API definition's releases, highest first: version, revision, dependencies taken, schema count, notes."
+
+      argument :name, :string, allow_nil?: false, description: "The definition's name"
+
+      run fn input, context ->
+        with_context(context, "list_api_definition_releases", fn tenant_id, opts ->
+          with_definition(tenant_id, input.arguments.name, opts, fn definition ->
+            case Versions.list_for_definition(tenant_id, definition.id, opts[:actor]) do
+              {:ok, releases} ->
+                {:ok,
+                 %{
+                   name: definition.name,
+                   revision: definition.revision,
+                   releases: Enum.map(releases, &release_row/1)
+                 }}
+
+              {:error, error} ->
+                {:error, "Failed to list the releases: #{ErrorMessage.detailed(error)}"}
+            end
+          end)
+        end)
+      end
+    end
+
+    action :release_api_definition, :map do
+      description "Release an API definition as stored under a new MAJOR.MINOR.PATCH (default the next minor). Other namespaces' schemas come from the releases its document lists under x-alternera-dependencies."
+
+      argument :name, :string, allow_nil?: false, description: "The definition's name"
+
+      argument :version, :string, description: "MAJOR.MINOR.PATCH"
+      argument :notes, :string, description: "What changed"
+
+      run fn input, context ->
+        with_context(context, "release_api_definition", fn tenant_id, opts ->
+          with_definition(tenant_id, input.arguments.name, opts, fn definition ->
+            release(tenant_id, definition, input.arguments, opts)
+          end)
+        end)
+      end
+    end
+
     action :delete_api_definition, :map do
       description "Delete an API definition and the registry schemas under its namespace with it; refused while a step names the definition, or while a pipeline, another definition or a schema elsewhere uses one of its schemas."
 
@@ -371,7 +415,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
              :list_api_definitions,
              :get_api_definition,
              :generate_api_definition,
-             :get_api_definition_drift
+             :get_api_definition_drift,
+             :list_api_definition_releases
            ]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
@@ -381,6 +426,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
              :save_api_definition,
              :import_api_definition,
              :add_pipeline_to_api_definition,
+             :release_api_definition,
              :delete_api_definition
            ]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
@@ -414,6 +460,46 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
         ErrorLog.log("add a pipeline to an API definition", error)
         {:error, "The pipeline was not added: #{ErrorMessage.detailed(error)}"}
     end
+  end
+
+  defp release(tenant_id, definition, args, opts) do
+    version =
+      case args[:version] do
+        version when is_binary(version) and version != "" ->
+          {:ok, version}
+
+        _none ->
+          case Versions.list_for_definition(tenant_id, definition.id, opts[:actor]) do
+            {:ok, releases} -> {:ok, Semver.next(Enum.map(releases, & &1.version), :minor)}
+            {:error, error} -> {:error, "Failed to read the releases: #{inspect(error)}"}
+          end
+      end
+
+    with {:ok, version} <- version,
+         {:ok, release} <-
+           Versions.release(tenant_id, definition.id, version,
+             notes: args[:notes],
+             actor: opts[:actor]
+           ) do
+      {:ok, release_row(release)}
+    else
+      {:error, message} when is_binary(message) ->
+        Logger.warning("MCP release_api_definition: #{definition.name} not released: #{message}")
+
+        {:error, "Not released: #{message}"}
+    end
+  end
+
+  defp release_row(release) do
+    %{
+      version: release.version,
+      revision: release.revision,
+      dependencies: release.dependencies,
+      schemas: map_size(release.schemas),
+      notes: release.notes,
+      imported: release.imported,
+      released_at: release.inserted_at
+    }
   end
 
   defp with_definition(tenant_id, name, opts, fun) do

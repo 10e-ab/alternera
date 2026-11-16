@@ -186,6 +186,24 @@ edit reaches live traffic only with a new release, and a rollback brings
 back the revisions its release was made with. Preview traffic and
 [pipeline tests](pipeline-tests.md) always read the newest revision.
 
+## Versions of a schema
+
+A schema belongs to the definition or library of its namespace, and is
+released with it (see [API definitions](api-definitions.md#releases)). A
+reference can name a release instead of the stored schema: put a version
+range after the name.
+
+```json
+{"$ref": "registry:shop/Order@^1.4"}
+```
+
+This reads `shop/Order` from the highest release of `shop` that `^1.4`
+matches, together with every schema it refers to as that release holds
+them, so later edits do not reach the step. Without a version, or with
+`@draft`, the reference reads the stored schema as above. A pipeline
+release refuses a step or a parameter whose reference has no version; see
+[Releases and pipeline releases](api-definitions.md#releases-and-pipeline-releases).
+
 ## Deleting a schema
 
 **Delete** on the definition's **Schemas** tab, or **Delete schema** in the Workbench tab, asks
