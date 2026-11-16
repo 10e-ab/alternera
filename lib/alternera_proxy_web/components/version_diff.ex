@@ -16,14 +16,25 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
     * `mode` - `:inline` (default) or `:side_by_side`
     * `header` - the field's name over its diff (default); false where the
       surrounding row already names it (*Changes in this draft*)
+    * `max_height` - the Tailwind max-height of each field's diff box
+      (`max-h-96`, 24rem, by default), or nil for no cap where the
+      surrounding panel scrolls already
 
   A text or JSON value is diffed line by line (`DiffHelper.numbered_diff/2`):
   old and new line numbers in a gutter, three lines of context, and the
   words that differ between a removed line and the line it became marked.
+  With a cap, each field's diff scrolls inside its box, both ways
+  (`data-field-diff`), so one long body (a recorded call's, a document's)
+  leaves the fields after it in view: the box owns the horizontal scroll
+  too, where a line diff would otherwise put its scrollbar at the bottom
+  of the whole table, out of view. The box takes keyboard focus
+  (`tabindex="0"`, named after the field) so it can be scrolled without a
+  mouse.
   """
   attr :changes, :map, required: true
   attr :mode, :atom, default: :inline
   attr :header, :boolean, default: true
+  attr :max_height, :any, default: "max-h-96", doc: "a max-h-* class, or nil for no cap"
 
   def version_changes(assigns) do
     ~H"""
@@ -43,8 +54,14 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
               {field}
             </span>
           </div>
-          <div class="py-1">
-            {render_field_diff(assigns, field, diff)}
+          <div
+            class={[@max_height && [@max_height, "overflow-auto overscroll-contain"], "py-1"]}
+            data-field-diff={field}
+            tabindex={@max_height && "0"}
+            role={@max_height && "region"}
+            aria-label={@max_height && "Changes to #{field}"}
+          >
+            {render_field_diff(assign(assigns, :own_x_scroll, is_nil(@max_height)), field, diff)}
           </div>
         </div>
       <% end %>
@@ -129,7 +146,12 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
   """
   attr :lines, :list, required: true
 
-  def diff_lines(assigns), do: render_diff_lines(assign(assigns, :diff_lines, assigns.lines))
+  def diff_lines(assigns),
+    do:
+      assigns
+      |> assign(:diff_lines, assigns.lines)
+      |> assign(:own_x_scroll, true)
+      |> render_diff_lines()
 
   # A table: old and new line numbers, the +/- marker, the line, coloured
   # by `DiffComponents.line_class/2` (removed red, added blue) so every
@@ -139,7 +161,8 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
   # leading spaces.
   defp render_diff_lines(assigns) do
     ~H"""
-    <div class="overflow-x-auto">
+    <%!-- Its own horizontal scroll, unless a capped field box scrolls it. --%>
+    <div class={@own_x_scroll && "overflow-x-auto"}>
       <table class="w-full border-collapse font-mono text-xs">
         <tbody>
           <tr

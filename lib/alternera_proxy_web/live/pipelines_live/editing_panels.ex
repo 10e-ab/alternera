@@ -229,8 +229,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
         </span>
       </div>
       <div :if={@values? and not @inline? and @open?} id={"#{@dom}-diff"} class="mt-2">
-        <%!-- The row above already names what changed: no header. --%>
-        <VersionDiff.version_changes changes={%{label(@item) => diff_values(@item)}} header={false} />
+        <%!-- The row above already names what changed: no header; the
+             panel scrolls already, so no box of its own. --%>
+        <VersionDiff.version_changes
+          changes={%{label(@item) => diff_values(@item)}}
+          header={false}
+          max_height={nil}
+        />
       </div>
     </li>
     """

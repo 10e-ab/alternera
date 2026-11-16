@@ -1,7 +1,8 @@
 defmodule AlterneraProxyWeb.Components.VersionDiffTest do
   @moduledoc """
   A field with no value on one side (added or removed) reads as such, never
-  as the literal `nil`; added text of several lines is a line diff.
+  as the literal `nil`; added text of several lines is a line diff; each
+  field's diff scrolls inside a box of its own.
   """
   use ExUnit.Case, async: true
 
@@ -26,5 +27,34 @@ defmodule AlterneraProxyWeb.Components.VersionDiffTest do
     assert html =~ ~s(data-diff-line="added")
     refute html =~ ~s(data-diff-line="removed")
     refute html =~ "nil"
+  end
+
+  test "each field's diff is a box of its own the keyboard can scroll" do
+    long = Enum.map_join(1..500, "\n", &"line #{&1}")
+    changes = %{"body" => %{from: nil, to: long}, "name" => %{from: "a", to: "b"}}
+    document = changes |> rendered() |> LazyHTML.from_fragment()
+
+    boxes = LazyHTML.query(document, "[data-field-diff]")
+    assert boxes |> LazyHTML.attribute("data-field-diff") |> Enum.sort() == ["body", "name"]
+    assert LazyHTML.attribute(boxes, "tabindex") == ["0", "0"]
+
+    assert "Changes to body" in LazyHTML.attribute(boxes, "aria-label")
+
+    # The box scrolls the line diff both ways: the table has no horizontal
+    # scroll of its own, whose bar would sit out of view below.
+    assert LazyHTML.query(document, "[data-field-diff=body] .overflow-x-auto") |> Enum.empty?()
+  end
+
+  test "without a cap there is no box to focus, and the line diff scrolls itself" do
+    html =
+      render_component(&VersionDiff.version_changes/1,
+        changes: %{"body" => %{from: "a\nb", to: "a\nc"}},
+        max_height: nil
+      )
+
+    document = LazyHTML.from_fragment(html)
+
+    assert LazyHTML.query(document, "[data-field-diff]") |> LazyHTML.attribute("tabindex") == []
+    refute LazyHTML.query(document, "[data-field-diff] .overflow-x-auto") |> Enum.empty?()
   end
 end
