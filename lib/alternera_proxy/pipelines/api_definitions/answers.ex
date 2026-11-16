@@ -61,7 +61,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
   @type answer :: %{
           pipeline: map(),
           step: String.t(),
-          plugin: String.t(),
+          kind: :respond | :fail,
           status: 100..599 | {:computed, String.t()},
           content_type: value(),
           body: value()
@@ -128,7 +128,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
           %{
             pipeline: pipeline,
             step: label,
-            plugin: "respond",
+            kind: :respond,
             status: respond_status(Map.get(settings, "status", 200)),
             content_type: content_type(settings),
             body: body(settings)
@@ -144,7 +144,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
             %{
               pipeline: pipeline,
               step: label,
-              plugin: "fail",
+              kind: :fail,
               status: status,
               content_type: nil,
               body: nil
@@ -414,7 +414,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
 
   # Covered Respond answers whose body the report could not read.
   defp unchecked_lines(covered, endpoint) do
-    case Enum.filter(covered, &(&1.plugin == "respond" and match?({:computed, _}, &1.body))) do
+    case Enum.filter(covered, &(&1.kind == :respond and match?({:computed, _}, &1.body))) do
       [] ->
         []
 
@@ -436,20 +436,20 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
   end
 
   defp whose(answer, endpoint) do
-    step = "#{plugin_name(answer.plugin)} step #{answer.step}"
+    step = "#{kind_name(answer.kind)} step #{answer.step}"
 
     if answer.pipeline.id == endpoint.id,
       do: "the pipeline's #{step}",
       else: "pipeline #{answer.pipeline.name}'s #{step}"
   end
 
-  defp plugin_name("respond"), do: "Respond"
-  defp plugin_name("fail"), do: "Fail"
+  defp kind_name(:respond), do: "Respond"
+  defp kind_name(:fail), do: "Fail"
 
   # ---- One covered answer against its response ------------------------------
 
   # A Fail answers in the proxy's error format: its status alone is the step's.
-  defp mismatch(%{plugin: "fail"}, _content, _document, _lookup, _endpoint), do: []
+  defp mismatch(%{kind: :fail}, _content, _document, _lookup, _endpoint), do: []
 
   defp mismatch(answer, content, document, lookup, endpoint) do
     who = "#{answer.status} from #{whose(answer, endpoint)}"
