@@ -105,7 +105,7 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineTriggers do
   end
 
   # A release pins a list of trigger documents per pipeline id, each stored
-  # whole: their `mode` is renamed in place.
+  # whole: their `mode` is renamed in place, in their order.
   defp pinned_modes(from, to) do
     """
     UPDATE pipeline_releases
@@ -115,8 +115,9 @@ defmodule AlterneraProxy.Repo.Migrations.PipelineTriggers do
                       (SELECT coalesce(jsonb_agg(
                                 CASE WHEN doc->>'mode' = '#{from}'
                                      THEN jsonb_set(doc, '{mode}', '"#{to}"')
-                                     ELSE doc END), '[]'::jsonb)
-                         FROM jsonb_array_elements(docs) AS doc))
+                                     ELSE doc END
+                                ORDER BY position), '[]'::jsonb)
+                         FROM jsonb_array_elements(docs) WITH ORDINALITY AS d(doc, position)))
                FROM jsonb_each(pinned_triggers) AS each(pipeline_id, docs))
      WHERE pinned_triggers IS NOT NULL AND pinned_triggers <> '{}'::jsonb
     """
