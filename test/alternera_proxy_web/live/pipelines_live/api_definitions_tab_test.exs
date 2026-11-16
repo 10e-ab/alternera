@@ -121,6 +121,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     assert has_element?(view, "#pipelines-apis-new")
     assert has_element?(view, "#pipelines-apis-import")
     assert has_element?(view, "#pipelines-apis-generate")
+    # From traffic opens its result in the Workbench, off here.
+    refute has_element?(view, "#pipelines-apis-traffic")
   end
 
   test "lists a definition with its hosts, operations and revision", ctx do
@@ -308,6 +310,54 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
              "Get order"
 
     assert has_element?(view, "#pipelines-apis-generate-result", "1 operation")
+  end
+
+  test "From traffic with nothing recorded says so and creates nothing", ctx do
+    set_feature_flag(:workbench_enabled, true)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open_dialog(view, "traffic")
+    assert has_element?(view, "#pipelines-apis-traffic-note", "last 7 days")
+    use_hosts(view)
+
+    view
+    |> form("#pipelines-apis-dialog-form",
+      api_definition: %{name: "Shop", namespace: "shop", hosts: @host}
+    )
+    |> render_submit()
+
+    # The traffic is read in a task.
+    render_async(view)
+
+    assert has_element?(view, "#pipelines-apis-dialog-form", "No request to these hosts")
+    assert {:ok, nil} = by_name(ctx, "Shop")
+  end
+
+  test "From traffic creates the definition empty; the editor gets the inferred text", ctx do
+    set_feature_flag(:workbench_enabled, true)
+
+    AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+      url: "https://#{@host}/orders/42",
+      response_text_body: ~s({"id": 42}),
+      response_storage_type: :inline_text
+    })
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open_dialog(view, "traffic")
+    use_hosts(view)
+
+    view
+    |> form("#pipelines-apis-dialog-form",
+      api_definition: %{name: "Shop", namespace: "shop", hosts: @host}
+    )
+    |> render_submit()
+
+    # The traffic is read in a task.
+    render_async(view)
+
+    # Created with an empty document: the inferred one is the editor's
+    # unsaved change, saved only by the user.
+    assert {:ok, %ApiDefinition{} = definition} = by_name(ctx, "Shop")
+    assert definition.document["paths"] in [nil, %{}]
   end
 
   test "Delete removes a definition", ctx do

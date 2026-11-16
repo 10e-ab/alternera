@@ -23,7 +23,7 @@ and description, its hosts (a reverse site's name, or the hosts it lists;
 many operations its document has, how many schemas it holds, its revision
 and its labels. Below the list, **Schemas not in a definition** lists any
 schema saved without a namespace before every schema needed one. Tenant
-admins add a definition in one of three ways:
+admins add a definition in one of four ways:
 
 - **New** → **API** makes a definition with an empty document, titled
   with its name, for you to write in.
@@ -49,6 +49,25 @@ admins add a definition in one of three ways:
   response bodies its **Validate JSON** steps check. **Title** is the
   document's title, the name when you leave it blank. The pipelines it
   left out are listed above the table, each with the reason.
+- **From traffic** writes a document from the requests the proxy
+  recorded to the hosts you pick in the last 7 days (the newest 2,000),
+  read within what you may see unmasked. It takes an operation for each
+  method and path, turning what looks like an id (a number, a UUID, a long
+  hex or token string) or a place with ten or more different values
+  under one collection (`/users/alice`, `/users/bob`, ...) into
+  a parameter named after the segment before it (`/orders/123` becomes
+  `/orders/{orderId}`). Each operation gets the query names seen, a
+  response per status seen and, for JSON bodies, a schema of their types
+  and members, merged over every request, with a member every body had
+  marked required. A schema never holds a value: no `enum`, `const`,
+  example, default, `pattern` or `format`. A body the proxy recorded only
+  in part is left out, and the schema it belonged to says how many were.
+  The definition is created empty and its Workbench tab opens with the
+  inferred document as an unsaved change, on the **Document** tab with a
+  note of what was inferred: read it and correct it, then **Save** writes
+  it as a re-import does, its schemas into the namespace; **Discard**
+  leaves the definition empty. It needs the Workbench, and says so when
+  nothing was recorded.
 
 Each asks for the same settings: a **Name**, a **Namespace** (where the
 definition's schemas live: `Order` under `orders` is the schema
@@ -79,7 +98,8 @@ unless something outside the definition uses one (see
 that release. A
 definition that a [**Validate API definition**](plugin-validate_api.md)
 step names cannot be deleted or renamed: the refusal names the pipelines
-and steps, so change or remove those first. Everyone
+and steps, so change or remove those first. The same goes for a
+[**Serve API definition**](plugin-serve_api.md) step. Everyone
 else sees the list without the buttons that write.
 
 ## Schemas
@@ -220,6 +240,40 @@ is saved until you press **Save**, and the rest of the document stays as
 you wrote it. A pipeline that cannot be added says why instead: it has no
 path template, exact path or method condition, or the document already has all its
 operations.
+
+### Recorded traffic
+
+Under the list, **Check traffic** compares the requests the proxy
+recorded to the definition's hosts in the last 7 days (the newest 2,000)
+with the document on the side shown (the saved one, or under **Live** the
+released one). It reads them only when you press it, and **Check again**
+reads them anew. Each request, its path after the base path (one outside
+it is counted and left out), is matched to an operation as a
+[**Validate API definition**](plugin-validate_api.md) step would match
+it. Per operation seen, a table gives:
+
+- how many requests reached it, and **Drift** or **In step**;
+- **Statuses not listed**: statuses answered that its responses do not
+  give (exactly, by range such as `4XX`, or under `default`), with how
+  often;
+- **Request bodies** and **Response bodies**: how many JSON bodies were
+  checked against the schema the operation gives, how many it refused,
+  and where the first refusal failed and what the schema asked. It never
+  shows a value. A body recorded only in part, unreadable or not JSON is
+  counted as not checked, and a value masked in the recording is not
+  held against the schema;
+- **Query names not declared**: query names seen that the operation does
+  not list, for information; they do not count as drift.
+
+Below the table come the requests no operation matches, grouped by method
+and a path with its ids written as parameters (`GET /carts/{cartId}`,
+with how many), and the operations no recorded request reached. Headers
+are not compared. Bodies and query names are read within what you may
+see unmasked.
+
+A pipeline with a [**Serve API definition**](plugin-serve_api.md) step
+naming this definition is not listed among the pipelines the definition
+does not describe: it serves the document.
 
 ## From a pipeline
 

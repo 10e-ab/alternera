@@ -61,7 +61,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
 
   `undocumented` lists the pipelines under the definition's hosts, and
   under its base path when it has one (`BasePath.under?/2`), that no
-  operation's chain reaches. On the saved side, `addable` says for each
+  operation's chain reaches, less those that serve the definition (a
+  Serve API definition step that names it). On the saved side, `addable` says for each
   of them what adding it to the document would do
   (`ApiDefinitions.AddPipeline.check/4`): `:ok`, or `{:skip, reason}`.
   """
@@ -75,7 +76,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Links
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.ApiDefinitions.Parameters
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.Refs.Walk
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SiteUpstream
@@ -101,7 +104,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     tenant_id = definition.tenant_id
 
     with {:ok, hosts} <- hosts(definition),
-         {:ok, document, revision, base_path} <- document(definition, side),
+         {:ok, document, revision, base_path} <- side_document(definition, side),
          {:ok, pipelines} <- pipelines(tenant_id, side) do
       {:ok, build(definition, side, {hosts, base_path}, document, revision, pipelines)}
     end
@@ -114,10 +117,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     end
   end
 
-  defp document(definition, :saved),
+  @doc """
+  The document `side` reads of `definition`: `{:ok, document, revision,
+  base_path}`, the stored one for `:saved`; for `:live` the active
+  release's pinned revision (the stored one without release control), or
+  all nil for a definition made after the active release.
+  """
+  @spec side_document(map(), :saved | :live) ::
+          {:ok, map() | nil, pos_integer() | nil, String.t() | nil}
+  def side_document(definition, :saved),
     do: {:ok, definition.document, definition.revision, definition.base_path}
 
-  defp document(definition, :live) do
+  def side_document(definition, :live) do
     with {:ok, pins} when is_map(pins) <- ApiDefinitions.pinned(definition.tenant_id),
          {:ok, revision} <- Map.fetch(pins, definition.id),
          {:ok, snapshot} <-
@@ -201,7 +212,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     undocumented =
       Enum.filter(pipelines, fn pipeline ->
         not MapSet.member?(reached, pipeline.id) and not Private.private?(pipeline) and
-          under?(pipeline, hosts) and BasePath.under?(pipeline, base_path)
+          under?(pipeline, hosts) and BasePath.under?(pipeline, base_path) and
+          not serves?(pipeline, definition.name)
       end)
 
     %{
@@ -224,6 +236,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     if Enum.any?(walked, fn {_ids, {answers, _reads}} -> Answers.checks_body?(answers) end),
       do: SchemaRegistry.snapshot(tenant_id, if(side == :live, do: :live, else: :newest)),
       else: fn _name -> :error end
+  end
+
+  # A pipeline that serves this definition (a Serve API definition step
+  # naming it, at a path such as /openapi.json) is not an endpoint the
+  # document leaves out.
+  defp serves?(pipeline, name) do
+    pipeline
+    |> Walk.nodes()
+    |> Enum.any?(fn %{node: node} ->
+      Node.type(node) == :step and Walk.field(node, "plugin") == "serve_api" and
+        match?(%{"api_definition" => ^name}, Walk.fetch_settings(node))
+    end)
   end
 
   # What Add to the definition would do with each undocumented pipeline

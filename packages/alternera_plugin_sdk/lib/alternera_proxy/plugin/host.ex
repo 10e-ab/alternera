@@ -16,7 +16,8 @@ defmodule AlterneraProxy.Plugin.Host do
   upstream is told of (`Plugin.Provisional.Identity`) are the
   application's. A step's settings checked against the
   flow (`Plugin.Provisional.Checks`) are checked with the application's own
-  conditions and cache vocabulary. The SDK asks
+  conditions and cache vocabulary. A map is written as YAML
+  (`write_yaml/1`) by the application's writer. The SDK asks
   through this behaviour, so it names no module of the application. The
   application names the implementation under `:host`:
 
@@ -103,6 +104,7 @@ defmodule AlterneraProxy.Plugin.Host do
               {:keep, {module(), term()}, map()} | {:bypass, String.t(), map()}
   @callback response_cache_give_up(term()) :: :ok
   @callback sign_caller(map(), map()) :: {:ok, String.t()} | {:error, String.t()}
+  @callback write_yaml(map()) :: {:ok, String.t()} | {:error, String.t()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()
@@ -147,6 +149,13 @@ defmodule AlterneraProxy.Plugin.Host do
   @spec tenant_id_for_slug(String.t()) ::
           {:ok, String.t()} | {:error, :not_found | :disabled | :not_started | term()}
   def tenant_id_for_slug(slug), do: impl().tenant_id_for_slug(slug)
+
+  @doc """
+  `map` as YAML text, as the application writes YAML: `{:ok, text}`, or
+  `{:error, reason}` for a map it cannot write.
+  """
+  @spec write_yaml(map()) :: {:ok, String.t()} | {:error, String.t()}
+  def write_yaml(map), do: impl().write_yaml(map)
 
   @doc false
   def impl, do: Application.fetch_env!(:alternera_plugin_sdk, :host)

@@ -106,6 +106,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
+  alias AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
@@ -230,6 +232,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       {:ok, state,
        [{:notify, :error, PipelineWriteAccess.refusal_message(state.write_access, "edit")}]}
     end
+  end
+
+  # From traffic (`PipelinesLive.ApiDefinitionsTab`), sent right after the
+  # tab opened on the new, empty definition: the inferred text becomes the
+  # unsaved document, for the user to review and save.
+  def handle_info({:inferred, text, summary}, %{state: state}, _ctx) do
+    {:ok, %{state | document: text, inferred: summary, view: "document"}, []}
   end
 
   # A registry schema written in the page's tenant (every tab hears it,
@@ -371,6 +380,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       side: side,
       release_control?: release_control?,
       report: report(definition, side),
+      # The traffic check: nil until Check traffic is pressed.
+      traffic: nil,
       document: document,
       saved_document: document,
       params: params,
@@ -385,6 +396,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       can_write?: PipelineWriteAccess.granted?(access),
       reimport: Map.get(keep, :reimport),
       reimport_error: nil,
+      # A document inferred from traffic (`{:inferred, text, summary}`),
+      # unsaved: its summary, and Save writes the text as a re-import does.
+      inferred: nil,
       added: nil,
       close_warning: false,
       # The Schemas sub-tab's list: nil until the sub-tab is shown.
@@ -537,6 +551,22 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     end
   end
 
+  # The traffic check, or why there is none (`TrafficDrift.report/3`
+  # logged it).
+  defp traffic(definition, side, user) do
+    case TrafficDrift.report(definition, user, side: side) do
+      {:ok, report} ->
+        {:ok, report}
+
+      {:error, message} ->
+        Logger.warning(
+          "#{@log} no traffic check of API definition #{definition.id} (#{side}): #{message}"
+        )
+
+        {:error, message}
+    end
+  end
+
   defp dirty?(state) do
     state.document != state.saved_document or
       Map.take(state.params, @form_keys) != Map.take(state.saved_params, @form_keys) or
@@ -549,7 +579,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   @impl Phoenix.LiveComponent
   def mount(socket) do
     {:ok,
-     allow_upload(socket, :openapi,
+     socket
+     # A traffic check running in a task (`check_traffic`): kept on the
+     # component, not in the tab's state, so that a remount never waits
+     # for a task it does not have.
+     |> assign(:traffic_checking, false)
+     |> allow_upload(:openapi,
        # Any file: the import reads JSON or YAML and says when it is
        # neither (`.yaml` has no MIME type the accept filter knows).
        accept: :any,
@@ -693,7 +728,20 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   def handle_event("set_side", %{"side" => side}, socket) when side in ["saved", "live"] do
     state = socket.assigns.state
     side = String.to_existing_atom(side)
-    push_state(socket, %{state | side: side, report: report(state.definition, side)})
+
+    push_state(socket, %{state | side: side, report: report(state.definition, side), traffic: nil})
+  end
+
+  # Check traffic: the recorded requests to the hosts against the side's
+  # document, read now and only now, in a task, so that the Workbench
+  # stays live while thousands of bodies are read and checked.
+  def handle_event("check_traffic", _params, socket) do
+    %{state: %{definition: definition, side: side}, current_user: user} = socket.assigns
+
+    {:noreply,
+     socket
+     |> assign(:traffic_checking, true)
+     |> start_async(:traffic_check, fn -> {side, traffic(definition, side, user)} end)}
   end
 
   def handle_event("drift_filter", %{"filter" => filter}, socket)
@@ -830,6 +878,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             labels: state.saved_labels,
             new_label: SchemaForm.empty_new_label(),
             field_errors: [],
+            inferred: nil,
             error:
               "The saved definition could not be read again; this shows it as the tab opened it."
         })
@@ -964,6 +1013,29 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   def handle_async({:source_diagnostics, id}, result, socket),
     do: {:noreply, SchemaForm.push_diagnostics(socket, id, result)}
 
+  # The traffic check's result, for the side it was read on; one for a
+  # side switched away from since is dropped.
+  def handle_async(:traffic_check, {:ok, {side, result}}, socket) do
+    socket = assign(socket, :traffic_checking, false)
+    state = socket.assigns.state
+
+    if state.side == side,
+      do: push_state(socket, %{state | traffic: result}),
+      else: {:noreply, socket}
+  end
+
+  def handle_async(:traffic_check, {:exit, reason}, socket) do
+    state = socket.assigns.state
+
+    Logger.error(
+      "#{@log} traffic check of API definition #{state.definition.id} stopped: #{inspect(reason)}"
+    )
+
+    socket
+    |> assign(:traffic_checking, false)
+    |> push_state(%{state | traffic: {:error, "The check stopped before it finished."}})
+  end
+
   # The tab's next state, and what the Workbench does with it.
   defp push_state(socket, state, effects \\ []) do
     send(self(), {:api_definition_item, socket.assigns.key, state, effects})
@@ -1025,6 +1097,45 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   # ---- Save ----
 
+  # An inferred document: the settings are saved first, with the document
+  # as saved, so that the import reads the namespace the form holds now;
+  # then the text is written as a re-import (its schemas into the registry
+  # under that namespace).
+  defp save(socket, %{inferred: %{}} = state) do
+    %{current_user: user} = socket.assigns
+
+    with {:ok, definition} <- update_settings(state, user),
+         {:ok, result} <- reimport_inferred(state, definition, user) do
+      fresh = new_state(state.tenant_id, result.definition, user, keep(state))
+
+      push_state(socket, fresh, [
+        {:notify, :success, "API definition #{result.definition.name} saved"}
+      ])
+    else
+      {:settings_refused, labels, field_errors, other} ->
+        push_state(socket, %{
+          state
+          | labels: labels,
+            new_label: SchemaForm.empty_new_label(),
+            field_errors: field_errors,
+            error: other,
+            view: view_of_errors(field_errors, state.view)
+        })
+
+      {:import_refused, definition, messages} ->
+        # The settings are saved; the inferred text stays unsaved.
+        saved = new_state(state.tenant_id, definition, user, keep(state))
+
+        push_state(socket, %{
+          saved
+          | document: state.document,
+            inferred: state.inferred,
+            error: Enum.join(messages, " "),
+            view: "document"
+        })
+    end
+  end
+
   defp save(socket, state) do
     %{current_user: user} = socket.assigns
     # A pair typed into the new row and not yet added goes with the save.
@@ -1058,6 +1169,41 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             error: other,
             view: view_of_errors(field_errors, state.view)
         })
+    end
+  end
+
+  defp update_settings(state, user) do
+    labels = SchemaForm.put_label(state.labels, state.new_label)
+
+    attrs =
+      state.params
+      |> ApiDefinitionForm.attrs(labels)
+      |> Map.put(:source, state.saved_document)
+
+    case ApiDefinitionForm.update(
+           state.definition,
+           attrs,
+           state.tenant_id,
+           user,
+           "ApiDefinitionItem"
+         ) do
+      {:ok, definition} -> {:ok, definition}
+      {:error, field_errors, other} -> {:settings_refused, labels, field_errors, other}
+    end
+  end
+
+  defp reimport_inferred(state, definition, user) do
+    case Import.run(state.tenant_id, user, state.document, {:existing, definition}) do
+      {:ok, result} ->
+        {:ok, result}
+
+      {:error, messages} ->
+        Logger.warning(
+          "#{@log} inferred document of API definition #{definition.id} refused for " <>
+            "#{user_id(user)}: #{Enum.join(messages, "; ")}"
+        )
+
+        {:import_refused, definition, messages}
     end
   end
 
@@ -1183,6 +1329,26 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp user_id(%{id: id}), do: id
   defp user_id(_user), do: "nobody"
+
+  defp inferred_text(summary, namespace) do
+    [
+      "#{summary.operations} #{plural(summary.operations, "operation")} from " <>
+        "#{summary.requests} recorded #{plural(summary.requests, "request")}.",
+      summary.outside_base > 0 &&
+        "#{summary.outside_base} outside the base path were left out.",
+      summary.cut > 0 &&
+        "#{summary.cut} #{plural(summary.cut, "body")} recorded only in part were left out; " <>
+          "the schemas they belong to say so.",
+      "Review it: Save writes it, its #{summary.schemas} #{plural(summary.schemas, "schema")} " <>
+        "under #{namespace}/ in the registry; Discard leaves the definition empty."
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" ")
+  end
+
+  defp plural(1, word), do: word
+  defp plural(_count, "body"), do: "bodies"
+  defp plural(_count, word), do: word <> "s"
 
   # ---- Template helpers --------------------------------------------------------
 
@@ -1416,6 +1582,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       <.drift
         :if={@state.view == "drift"}
         state={@state}
+        traffic_checking={@traffic_checking}
         dom_prefix={@dom_prefix}
         myself={@myself}
       />
@@ -1841,6 +2008,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # ---- Drift ----
 
   attr :state, :map, required: true
+  attr :traffic_checking, :boolean, required: true
   attr :dom_prefix, :string, required: true
   attr :myself, :any, required: true
 
@@ -2056,10 +2224,193 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
               </ul>
             </div>
           </section>
+
+          <.traffic_check
+            :if={report.hosts != []}
+            traffic={@state.traffic}
+            checking={@traffic_checking}
+            side={report.side}
+            dom_prefix={@dom_prefix}
+            myself={@myself}
+          />
       <% end %>
     </div>
     """
   end
+
+  attr :traffic, :any, required: true
+  attr :checking, :boolean, required: true
+  attr :side, :atom, required: true
+  attr :dom_prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  # The traffic check: a button, then what the recorded requests say.
+  defp traffic_check(assigns) do
+    ~H"""
+    <section id={@dom_prefix <> "api-definition-traffic"} class="space-y-2 pt-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">Recorded traffic</h3>
+        <button
+          type="button"
+          id={@dom_prefix <> "api-definition-check-traffic"}
+          phx-click="check_traffic"
+          phx-target={@myself}
+          disabled={@checking}
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
+          <.icon name="hero-signal" class="w-3.5 h-3.5 mr-1" />
+          {cond do
+            @checking -> "Checking…"
+            @traffic -> "Check again"
+            true -> "Check traffic"
+          end}
+        </button>
+      </div>
+      <p :if={is_nil(@traffic)} class="text-xs text-gray-500 dark:text-gray-300">
+        Checks the requests recorded to the definition's hosts in the last {Traffic.window_days()} days (the newest {format_count(
+          Traffic.limit()
+        )}) against the {if(@side == :live, do: "released", else: "saved")} document: statuses it does not list, bodies its schemas refuse, and requests no operation matches.
+      </p>
+
+      <%= case @traffic do %>
+        <% nil -> %>
+        <% {:error, message} -> %>
+          <.callout id={@dom_prefix <> "api-definition-traffic-error"} kind={:error} size={:sm}>
+            The traffic could not be checked: {message}
+          </.callout>
+        <% {:ok, traffic} -> %>
+          <p
+            id={@dom_prefix <> "api-definition-traffic-summary"}
+            class="text-xs text-gray-600 dark:text-gray-300"
+          >
+            {traffic_summary(traffic)}
+          </p>
+
+          <table
+            :if={traffic.operations != []}
+            id={@dom_prefix <> "api-definition-traffic-operations"}
+            class="alternera-table alternera-table-compact text-xs"
+          >
+            <thead>
+              <tr>
+                <th>Operation</th>
+                <th class="text-right">Requests</th>
+                <th>Statuses not listed</th>
+                <th>Request bodies</th>
+                <th>Response bodies</th>
+                <th>Query names not declared</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                :for={{operation, index} <- Enum.with_index(traffic.operations)}
+                id={@dom_prefix <> "api-definition-traffic-op-#{index}"}
+                data-operation={operation.key}
+              >
+                <td class="align-top">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-mono">{operation.method} {operation.path}</span>
+                    <.alternera_badge color={if(operation.drift?, do: "orange", else: "sky")}>
+                      {if(operation.drift?, do: "Drift", else: "In step")}
+                    </.alternera_badge>
+                  </div>
+                </td>
+                <td class="align-top text-right">{operation.requests}</td>
+                <td class="align-top font-mono">
+                  <span :if={operation.statuses == []} class="text-gray-400">–</span>
+                  <span :for={{status, count} <- operation.statuses} class="mr-2">{status} ×{count}</span>
+                </td>
+                <td class="align-top"><.body_check check={operation.request_body} /></td>
+                <td class="align-top"><.body_check check={operation.response_body} /></td>
+                <td class="align-top font-mono">
+                  <span :if={operation.query_names == []} class="text-gray-400">–</span>
+                  {Enum.join(operation.query_names, ", ")}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+
+          <div
+            :if={traffic.unmatched != []}
+            id={@dom_prefix <> "api-definition-traffic-unmatched"}
+            class="space-y-1"
+          >
+            <p class="text-xs font-medium text-gray-700 dark:text-gray-300">
+              Requests no operation matches ({traffic.unmatched
+              |> Enum.map(& &1.requests)
+              |> Enum.sum()})
+            </p>
+            <ul class="pl-3 space-y-0.5 text-xs">
+              <li :for={group <- traffic.unmatched} class="flex items-baseline gap-3">
+                <span class="font-mono">{group.method} {group.path}</span>
+                <span class="text-gray-500 dark:text-gray-400">×{group.requests}</span>
+              </li>
+            </ul>
+          </div>
+
+          <p
+            :if={traffic.without_traffic != [] and traffic.read > 0}
+            id={@dom_prefix <> "api-definition-traffic-none"}
+            class="text-xs text-gray-500 dark:text-gray-300"
+          >
+            No recorded request for:
+            <span class="font-mono">{Enum.join(traffic.without_traffic, ", ")}</span>
+          </p>
+      <% end %>
+    </section>
+    """
+  end
+
+  attr :check, :map, required: true
+
+  # What the bodies of one side said: checked, refused with the first
+  # refusal's errors, skipped. A side with no schema checks nothing.
+  defp body_check(assigns) do
+    ~H"""
+    <div class="space-y-0.5">
+      <span :if={@check.checked == 0 and @check.skipped == 0} class="text-gray-400">–</span>
+      <div :if={@check.checked > 0}>
+        {@check.checked} checked<span
+          :if={@check.failed > 0}
+          class="text-orange-700 dark:text-orange-300"
+        >, {@check.failed} refused</span>
+      </div>
+      <div :if={@check.first_error} class="font-mono text-gray-600 dark:text-gray-300 break-all">
+        {@check.first_error}
+      </div>
+      <div :if={@check.skipped > 0} class="text-gray-500 dark:text-gray-400">
+        {@check.skipped} not checked (cut, unreadable or not JSON)
+      </div>
+    </div>
+    """
+  end
+
+  defp traffic_summary(%{read: 0, window_days: days}),
+    do: "No request to the definition's hosts was recorded in the last #{days} days."
+
+  defp traffic_summary(traffic) do
+    drifting = Enum.count(traffic.operations, & &1.drift?)
+
+    [
+      "#{format_count(traffic.read)} #{plural(traffic.read, "request")} from the last " <>
+        "#{traffic.window_days} days" <>
+        if(traffic.read >= traffic.limit,
+          do: " (the newest #{format_count(traffic.limit)})",
+          else: ""
+        ),
+      "#{length(traffic.operations)} #{plural(length(traffic.operations), "operation")} seen, " <>
+        "#{drifting} with drift",
+      traffic.outside_base > 0 && "#{traffic.outside_base} outside the base path, left out"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join("; ")
+    |> Kernel.<>(".")
+  end
+
+  defp format_count(n) when n >= 1000,
+    do: "#{div(n, 1000)},#{n |> rem(1000) |> Integer.to_string() |> String.pad_leading(3, "0")}"
+
+  defp format_count(n), do: Integer.to_string(n)
 
   attr :row, :map, required: true
   attr :index, :integer, required: true
@@ -2274,6 +2625,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   defp document(assigns) do
     ~H"""
     <div id={@dom_prefix <> "api-definition-document"} class="flex flex-1 flex-col gap-3">
+      <.callout
+        :if={@state.inferred}
+        id={@dom_prefix <> "api-definition-inferred"}
+        kind={:info}
+        size={:sm}
+      >
+        <:title>Inferred from traffic, not saved yet</:title>
+        {inferred_text(@state.inferred, @state.definition.namespace)}
+      </.callout>
       <div class="flex flex-wrap items-center gap-2 shrink-0">
         <.form
           :if={@state.can_write?}

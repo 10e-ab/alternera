@@ -1,0 +1,272 @@
+defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
+  @moduledoc """
+  The recorded traffic to an API definition's hosts, read on demand for
+  the drift report's traffic check (`TrafficDrift`) and for a definition
+  inferred from traffic (`Infer`).
+
+  It reads the top-level exchanges (`parent_exchange_id` nil) of the
+  definition's tenant to any of its hosts (an exact host, or a `*.suffix`
+  one, the host taken from the recorded URL) from the last
+  `window_days/0` days, the newest `limit/0` of them, both directions,
+  with one of the methods an OpenAPI operation can have
+  (`Operations.methods/0`): a `CONNECT` tunnel or a `PURGE` is no
+  operation. A definition with no hosts reads nothing.
+
+  Each becomes a sample of what the checks need, read within the reader's
+  masking access (`MaskingAccess.scope/2`): the query is masked
+  (`DataMasker.mask_query_params/2`), and so is each body before it is
+  decoded (`DataMasker.mask_body/2`). A value masked to a token reads as a
+  string, and a check that needs its value treats a token as unknown
+  (`MaskToken.token?/1`). Headers are not read.
+
+  A body is `{:json, value}` when its content type names JSON (or it has
+  none and decodes as JSON), `:none` when there is none, `:cut` when the
+  recording kept only its start (`*_is_truncated`, or a capture that
+  failed), `:not_json` otherwise, or `:unreadable` when its stored file
+  cannot be read (logged).
+  """
+
+  import Ecto.Query
+
+  require Logger
+
+  alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Repo
+
+  @window_days 7
+  @limit 2_000
+
+  @type body :: {:json, term()} | :none | :cut | :not_json | :unreadable
+
+  @type sample :: %{
+          method: String.t(),
+          path: String.t(),
+          query_names: [String.t()],
+          status: integer() | nil,
+          request: body(),
+          response: body()
+        }
+
+  @doc "How many days back the check reads."
+  @spec window_days() :: pos_integer()
+  def window_days, do: @window_days
+
+  @doc "The most exchanges the check reads, the newest first."
+  @spec limit() :: pos_integer()
+  def limit, do: @limit
+
+  @doc """
+  The samples of the traffic to `hosts` of `tenant_id`, read as `actor`:
+  `{:ok, [sample]}` or `{:error, message}` (logged).
+  """
+  @spec samples(String.t(), [String.t()], term(), keyword()) ::
+          {:ok, [sample()]} | {:error, String.t()}
+  def samples(tenant_id, hosts, actor, opts \\ [])
+
+  def samples(_tenant_id, [], _actor, _opts), do: {:ok, []}
+
+  def samples(tenant_id, hosts, actor, opts) do
+    now = Keyword.get(opts, :now, DateTime.utc_now())
+    limit = Keyword.get(opts, :limit, @limit)
+    since = DateTime.add(now, -@window_days * 86_400, :second)
+    scope = MaskingAccess.scope(actor, tenant_id)
+
+    # Streamed, so that one batch of rows (their raw bodies) is held at a
+    # time; a sample keeps only the decoded JSON.
+    try do
+      Repo.transaction(
+        fn ->
+          tenant_id
+          |> query(hosts, since, limit)
+          |> Repo.stream(max_rows: 200)
+          |> Enum.map(&sample(&1, scope))
+        end,
+        timeout: :timer.minutes(2)
+      )
+    rescue
+      error -> failed(tenant_id, hosts, Exception.message(error))
+    else
+      {:ok, samples} -> {:ok, samples}
+      {:error, reason} -> failed(tenant_id, hosts, inspect(reason))
+    end
+  end
+
+  defp failed(tenant_id, hosts, reason) do
+    Logger.error(
+      "Failed to read the traffic of tenant #{tenant_id} to #{inspect(hosts)}: #{reason}"
+    )
+
+    {:error, "The recorded traffic could not be read"}
+  end
+
+  defp query(tenant_id, hosts, since, limit) do
+    {exact, suffixes} = split_hosts(hosts)
+
+    from(e in HttpExchange,
+      where:
+        e.tenant_id == ^tenant_id and is_nil(e.parent_exchange_id) and
+          e.requested_at >= ^since and fragment("upper(?)", e.method) in ^methods(),
+      where:
+        fragment(
+          "lower(substring(? from '^[a-zA-Z][a-zA-Z0-9+.-]*://(\\?:[^/@]*@)\\?([^/:\\?#]+)')) = ANY(?)",
+          e.url,
+          ^exact
+        ) or
+          fragment(
+            "lower(substring(? from '^[a-zA-Z][a-zA-Z0-9+.-]*://(\\?:[^/@]*@)\\?([^/:\\?#]+)')) LIKE ANY(?)",
+            e.url,
+            ^suffixes
+          ),
+      order_by: [desc: e.requested_at],
+      limit: ^limit,
+      # A cut body is skipped (`body/3`), so it is not read at all.
+      select:
+        merge(
+          map(e, [
+            :method,
+            :url,
+            :query_params,
+            :status_code,
+            :request_body_file_path,
+            :request_storage_type,
+            :request_is_truncated,
+            :request_content_type,
+            :response_body_file_path,
+            :response_storage_type,
+            :response_is_truncated,
+            :response_content_type
+          ]),
+          %{
+            request_text_body:
+              fragment(
+                "CASE WHEN coalesce(?, false) OR ? = 'capture_failed' THEN NULL ELSE ? END",
+                e.request_is_truncated,
+                e.request_storage_type,
+                e.request_text_body
+              ),
+            request_binary_body:
+              fragment(
+                "CASE WHEN coalesce(?, false) OR ? = 'capture_failed' THEN NULL ELSE ? END",
+                e.request_is_truncated,
+                e.request_storage_type,
+                e.request_binary_body
+              ),
+            response_text_body:
+              fragment(
+                "CASE WHEN coalesce(?, false) OR ? = 'capture_failed' THEN NULL ELSE ? END",
+                e.response_is_truncated,
+                e.response_storage_type,
+                e.response_text_body
+              ),
+            response_binary_body:
+              fragment(
+                "CASE WHEN coalesce(?, false) OR ? = 'capture_failed' THEN NULL ELSE ? END",
+                e.response_is_truncated,
+                e.response_storage_type,
+                e.response_binary_body
+              )
+          }
+        )
+    )
+  end
+
+  defp methods, do: Enum.map(Operations.methods(), &String.upcase/1)
+
+  # `*.example.com` matches a host under example.com, not example.com
+  # itself, as a definition's hosts match elsewhere (`HostPattern`).
+  defp split_hosts(hosts) do
+    {suffixes, exact} =
+      hosts
+      |> Enum.map(&String.downcase/1)
+      |> Enum.split_with(&String.starts_with?(&1, "*."))
+
+    {exact, Enum.map(suffixes, &("%" <> like_escape(String.trim_leading(&1, "*"))))}
+  end
+
+  defp like_escape(text), do: String.replace(text, ~r/([\\%_])/, "\\\\\\1")
+
+  defp sample(row, scope) do
+    uri = URI.parse(row.url || "")
+
+    %{
+      method: String.upcase(row.method || "GET"),
+      path: if(uri.path in [nil, ""], do: "/", else: uri.path),
+      query_names: query_names(row.query_params, uri.query, scope),
+      status: row.status_code,
+      request: body(row, :request, scope),
+      response: body(row, :response, scope)
+    }
+  end
+
+  # Only the names are kept; masking runs first so that a masked name
+  # pattern behaves as everywhere else.
+  defp query_names(params, _query, scope) when is_map(params) and map_size(params) > 0 do
+    params
+    |> DataMasker.mask_query_params(scope)
+    |> Map.keys()
+    |> Enum.map(&to_string/1)
+    |> Enum.sort()
+  end
+
+  defp query_names(_params, query, _scope) when is_binary(query) and query != "" do
+    query
+    |> URI.query_decoder()
+    |> Enum.map(fn {name, _value} -> name end)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp query_names(_params, _query, _scope), do: []
+
+  defp body(row, side, scope) do
+    storage = field(row, side, :storage_type)
+
+    if storage == :capture_failed or field(row, side, :is_truncated) == true,
+      do: :cut,
+      else: decode(raw(row, side, storage), field(row, side, :content_type), scope)
+  end
+
+  defp raw(row, side, :file) do
+    path = field(row, side, :body_file_path)
+
+    case BodyStorage.retrieve_body(%{storage_type: :file, file_path: path}) do
+      {:ok, content} ->
+        content
+
+      {:error, reason} ->
+        Logger.warning("Failed to read the #{side} body file #{path}: #{inspect(reason)}")
+        :unreadable
+    end
+  end
+
+  defp raw(row, side, _inline),
+    do: field(row, side, :text_body) || field(row, side, :binary_body)
+
+  defp decode(:unreadable, _type, _scope), do: :unreadable
+  defp decode(nil, _type, _scope), do: :none
+  defp decode("", _type, _scope), do: :none
+
+  defp decode(body, type, scope) do
+    if json_type?(type) or is_nil(type) do
+      case Jason.decode(DataMasker.mask_body(body, scope)) do
+        {:ok, value} -> {:json, value}
+        {:error, _not_json} -> :not_json
+      end
+    else
+      :not_json
+    end
+  end
+
+  defp json_type?(type) when is_binary(type) do
+    media = type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
+    media == "application/json" or String.ends_with?(media, "+json")
+  end
+
+  defp json_type?(_type), do: false
+
+  defp field(row, side, name), do: Map.fetch!(row, String.to_existing_atom("#{side}_#{name}"))
+end

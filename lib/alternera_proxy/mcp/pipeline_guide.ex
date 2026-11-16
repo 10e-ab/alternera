@@ -579,6 +579,20 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     "to": <location>}...], as for validate. Drift counts the body and
     responses the step checks as agreeing with that definition.
     """,
+    "serve_api" => """
+    settings: {"api_definition": "<name>", "api_definition_version": "^1.4",
+               "format": "json" | "yaml"}. Answers the request with one of
+    the tenant's API definitions (list_api_definitions) at the release the
+    version range picks ("draft", or none, the stored definition, which a
+    pipeline release refuses): its whole OpenAPI document with every registry
+    schema it refers to under components.schemas and its base path as
+    servers, status 200, Content-Type application/json (default) or
+    application/yaml. Before only: it answers instead of the upstream. Put
+    it in a pipeline at a path such as /openapi.json, under the sign-in the
+    document should have. A save refuses a name the tenant has none of; a
+    definition a step names cannot be deleted or renamed. Drift does not
+    list the pipeline as undocumented.
+    """,
     "anypoint_mq" => """
     settings: {"operation": "publish|consume|ack|nack", "destination": "<queue>",
                "proxy_user_id": "<id>", "broker_url", "organization_id",

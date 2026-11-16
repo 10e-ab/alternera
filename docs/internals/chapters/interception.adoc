@@ -6675,8 +6675,9 @@ A rollback is not checked. A ready release made without a `version` gets
 (`:release`) has none unless given; an imported release whose version is
 taken gets the next minor, anyone else's is refused.
 
-A step field marked `api_definition: true` in its plugin's
-`settings_schema/0` names a definition (`ApiDefinitions.StepSettings`).
+A step field marked `api_definition: true` or `:document` in its
+plugin's `settings_schema/0` names a definition
+(`ApiDefinitions.StepSettings`).
 A pipeline's save (`Changes.ValidateSections`, `step_errors/3`) refuses a
 field that is not a name, or names no definition of the tenant; an
 import checks only the first, since its definitions are written before its
@@ -6701,7 +6702,15 @@ schema self-contained: `$schema` 2020-12 when it has none, each
 with the references rewritten, then `SchemaRegistry.Closure.resolve/2`
 for its `registry:` references through the same lookup the step's own
 schema fields use. A reference to a missing component or registry schema
-fails the preparation with the operation's key. `editor_list/1` gives the
+fails the preparation with the operation's key. A `:document` field
+(Serve API definition, xref:plugins.adoc#serve-api-plugin[its chapter])
+takes `StepSettings.document/3` instead of `Compile`, at the same draft
+revision or release (with that release's lookup): the document with
+every registry schema it reaches under `components.schemas`
+(`OpenApi.merge/3`) and the base path as `servers` when it gives none;
+a registry name the lookup lacks fails the preparation. The step writes
+YAML itself, only when asked, through `Plugin.Host.write_yaml/1`
+(`YamlSource.write/1` in the proxy). `editor_list/1` gives the
 step editors the tenant's names, base paths, operation keys and released
 versions (`api_definitions`, `AlterneraProxy.Plugin.Editor`); since it reads every
 document, the pipeline editor reads it once a step whose plugin has an
@@ -6810,7 +6819,65 @@ unknown.
 `undocumented` lists the pipelines under the hosts (`Drift.under?/2`, not
 private) and under the base path (`BasePath.under?/2`, from the path facts
 `Matching.Heads` takes from the conditions: none, a prefix on either side
-of the base path, an exact path under it) that no chain reaches.
+of the base path, an exact path under it) that no chain reaches, less
+those with a step `serve_api` naming the definition (`Refs.Walk.nodes/2`):
+a pipeline that serves the document is not an endpoint it leaves out.
+
+`ApiDefinitions.TrafficDrift.report/3` checks the recorded traffic
+against the document, on demand only (the Drift tab's Check traffic).
+`ApiDefinitions.Traffic.samples/4` reads the tenant's top-level exchanges
+(`parent_exchange_id` nil) of the last `window_days/0` (7) days to the
+definition's hosts, the newest `limit/0` (2,000), both directions, with a
+method an OpenAPI operation can have (`Operations.methods/0`, compared
+upper-cased in SQL: a `CONNECT` tunnel or a `PURGE` is not read); the
+host is taken from the stored `url` in SQL (a `substring` on the
+scheme-and-userinfo prefix, lower-cased), `= ANY` for exact hosts and
+`LIKE ANY` for `*.suffix` ones (`%.suffix`, so not the bare domain). The
+rows are streamed (`Repo.stream/2`, 200 a batch, in a transaction of at
+most two minutes), and a cut body (`*_is_truncated` or `:capture_failed`)
+is not selected at all (a `CASE` gives `NULL`). Each
+row becomes a sample: method, path, query names
+(`DataMasker.mask_query_params/2` under `MaskingAccess.scope/2` of the
+reader), status and each body as `{:json, value}` (decoded after
+`DataMasker.mask_body/2`; a content type naming JSON, or none), `:none`,
+`:cut` (`*_is_truncated` or `:capture_failed`), `:not_json` or
+`:unreadable` (a `BodyStorage.retrieve_body/1` failure, logged). Headers
+are not read. The report's side's document (`Drift.side_document/2`) is
+compiled (`Compile.compile/2`, `SchemaRegistry.lookup/2` at `:newest` or
+`:live`); a sample outside the base path is counted and left out, the
+rest are matched to an operation by `PathTemplate.match/2` (fewest
+parameters wins, then the method, a `HEAD` falling back to `GET`). Per
+operation with traffic the report gives the statuses its responses do not
+list (exact, `NXX` or `default`), the request and response bodies checked
+against their `application/json` (else first `+json`) schema with
+`Provisional.JsonSchema.run/2`, the refusals counted and the first one's
+`JsonSchema.summary/2` kept (paths and constraints, no value), an error at
+a place whose value is a mask token (`MaskToken.token?/1`) dropped, and
+the bodies it could not check counted as skipped; and the query names the
+operation does not declare. The samples no operation matches are grouped
+by method and `ApiDefinitions.PathInference.templates/1`.
+
+`PathInference` turns a segment into a parameter when it looks like an
+identifier (digits, a UUID, 16 or more hex characters, a token of 20 or
+more of `[A-Za-z0-9_-]` holding a digit) or when 10
+(`distinct_values/0`) or more literals stand at one place under the same
+prefix, left to right. That second rule needs a literal right before the
+place, and neither counts nor replaces a literal some path follows with a
+parameter (a collection, `orders` in `/api/orders/12`), so ten resources
+side by side stay ten literals. It names a parameter after the literal before it, made
+singular, in camel case with `Id` (`{id}`, then `{id2}`, without one).
+`ApiDefinitions.Infer.document/3` writes a document from samples: an
+operation per method and inferred template under the base path, path
+parameters `integer` when every value was digits, query parameters as
+strings, a request body (required when every sample had one) and a
+response per status whose JSON bodies `ApiDefinitions.SchemaInference`
+merges into one schema under `components.schemas`
+(`<Method><Words>Request` / `Response<status>`, a parameter written
+`By<Name>`; two operations whose words agree, `/` and `/root`, the later
+numbered, `GetRoot2Response200`). `SchemaInference` writes `type`, `properties`, `required`
+(the members every object had) and `items`, never a value, `enum`,
+`const`, `pattern` or `format`; a mask token adds no type. A schema with
+cut bodies says how many in its `description`.
 `ApiDefinitions.Generate.document/5` writes a document the other way, an
 operation per method of every pipeline with a method condition and a
 template under the base path, the base path stripped from the template
