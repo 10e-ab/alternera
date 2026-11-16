@@ -176,15 +176,15 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
     })
   end
 
-  # The marked run is a row of the holding pipeline, so it carries that
-  # pipeline's revision, as the run's steps do (a failed run's row is the
-  # harness's own, `CalledExecutions`).
   # The pipeline's On error as the harness's (`scheduled_caller/3`).
   defp with_on_error(harness, prepared, true),
     do: Map.put(harness, :on_error, Map.get(prepared, :on_error))
 
   defp with_on_error(harness, _prepared, false), do: harness
 
+  # The marked run is a row of the holding pipeline, so it carries that
+  # pipeline's revision, as the run's steps do (a failed run's row is the
+  # harness's own, `CalledExecutions`).
   defp with_async_by(caller, nil, _prepared), do: caller
 
   defp with_async_by(caller, %{} = async_by, prepared) do
