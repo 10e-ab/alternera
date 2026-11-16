@@ -3206,11 +3206,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   (`{"in": "outer"}`), which travels with the variables.
 
   In a body phase run for a body not held, `body_opts` are the phase's
-  (`run_body/6`'s `unheld:`, `bodiless:`, `absent:`, `refused:` and
-  `cap:`, as `:unheld`, `:bodiless?`, `:absent?`, `:refused` and
-  `:cap`): a handler's body steps are skipped, run or refused as the flow's are, and whether a handler
-  refuses is its own pipeline's `over_limit` (`refuses_unheld?/1`). A
-  refused step fails the handler, so its error goes on outward.
+  (`run_body/6`'s `unheld:`, `bodiless:`, `absent:`, `refused:` and `cap:`,
+  as `:unheld`, `:bodiless?`, `:absent?`, `:refused` and `:cap`): a
+  handler's body steps are skipped, run or refused as the flow's are, and
+  whether a handler refuses is its own pipeline's `over_limit`
+  (`refuses_unheld?/1`). A refused step fails the handler, so its error goes
+  on outward.
 
   When none answers the last error fails the exchange closed. Returns
   `%{summary, outcomes_by_handler, handlers, handled_by, vars}`: `summary` is the

@@ -222,10 +222,10 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       description """
       Write an OpenAPI 3.1 document from the stored pipelines under some hosts
       (or a reverse site's): an operation per method of every pipeline with a
-      method condition and a path template or exact path, its schemas from
-      its Validate JSON steps, as YAML text (source). Nothing is saved; save_api_definition
-      saves the result.
-      skipped lists the pipelines left out and why.
+      method condition and a path template or exact path, its schemas from its
+      Validate JSON steps, as YAML text (source). Nothing is saved;
+      save_api_definition saves the result. skipped lists the pipelines left
+      out and why.
       """
 
       argument :title, :string, allow_nil?: false, description: "The document's info.title"
@@ -275,15 +275,15 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
 
     action :get_api_definition_drift, :map do
       description """
-      The drift report of an API definition: per operation, the pipelines
-      that handle it (the matcher on a made-up request), whether the link is
-      one_to_one, covered or not_implemented, and its facts (path
-      parameters, request body, responses, name, summary, scopes): same
-      names those both sides state alike, facts holds the others (differs,
-      definition_only, pipeline_only, or same with a note) with both
-      values. undocumented lists the pipelines under its hosts that no operation reaches, each with
-      addable: true, or the reason add_pipeline_to_api_definition would
-      refuse it (saved side only). Read-only.
+      The drift report of an API definition: per operation, the pipelines that
+      handle it (the matcher on a made-up request), whether the link is
+      one_to_one, covered or not_implemented, and its facts (path parameters,
+      request body, responses, name, summary, scopes): same names those both
+      sides state alike, facts holds the others (differs, definition_only,
+      pipeline_only, or same with a note) with both values. undocumented lists
+      the pipelines under its hosts that no operation reaches, each with
+      addable: true, or the reason add_pipeline_to_api_definition would refuse
+      it (saved side only). Read-only.
       """
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
