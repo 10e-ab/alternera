@@ -108,7 +108,13 @@ that agree** adds the rest, each with its value once. A long value is cut
 to one line: press it to see it whole. A body counts on the pipeline's side only when a **Validate JSON**
 step checks it and fails on a mismatch, before any step that changes the
 body; the note beside it says when one is there but does not count, and
-why. A [**Validate API definition**](plugin-validate_api.md) step placed
+why. The bodies are read across all the operation's **Pipelines**, not
+only the one that answers: the check nearest the client counts, so a
+shared pipeline wrapped around the endpoint can check the response that
+an inner one builds (its name is in the note). A check does not count
+when a pipeline between it and the client has a step on that side that
+writes the body (a Respond on the response side, or a Transform, Set,
+Script or Map that writes it rather than a header or a variable). A [**Validate API definition**](plugin-validate_api.md) step placed
 the same way checks the body against a definition instead: against this
 one, the request body and responses count as **Same**, whatever either
 states; against another, as **Differs**, with a note naming it.

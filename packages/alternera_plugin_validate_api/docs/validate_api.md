@@ -146,5 +146,7 @@ held](plugin-validate.md#when-the-body-is-not-held)).
 The [drift report](api-definitions.md) reads the step: a pipeline whose
 top-level Validate API definition step checks the body against this
 definition, and fails on a mismatch, shows its request body and responses
-as checked by the definition rather than as missing. One that checks
+as checked by the definition rather than as missing. The step counts in
+any pipeline the operation runs through, a shared one wrapped around the
+endpoint included, when it is the check nearest the client. One that checks
 against another definition shows them as differing, naming it.

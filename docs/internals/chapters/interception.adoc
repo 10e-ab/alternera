@@ -6610,8 +6610,24 @@ template (else its exact path: an `equals` path condition, not negated,
 without `{` or `}`) and the template's names, its name and description, its access scopes, and each
 side's body contract, the first enabled top-level Validate JSON of Before
 (or of an answering Implementation) and of After that fails on a mismatch
-and comes before any step that changes the body (Transform, Set, Script,
-Map); one that does not count is reported with why. A Validate API
+and comes before any step that changes the body (below); one that does
+not count is reported with why. The report takes the
+bodies from the whole chain (`Contract.chain_sides/1`), every other fact
+from the endpoint: each side is walked from the client's end, outermost
+pipeline first (the request side in the order the Before sections run, the
+endpoint's own Implementation last; the response side in the order the
+client meets the After sections, which run innermost first and which an
+On error's answer passes through too), and the first pipeline with a check
+on that side, counting or not, decides it. A contract behind a pipeline
+whose side holds, anywhere and containers included, a step that writes
+that side's body is `{:not_contract, ...}` naming that pipeline; a note
+names the pipeline holding the check when it is not the endpoint. A step
+writes the body when its plugin says so (`StepAnalysis.writes/2`, the
+settings given the section's `direction` as the runner gives it), when it
+is a Respond on the response side, or when it is a Transform, Set, Script
+or Map whose plugin does not say; the same test, top-level only, is the
+"step that changes the body" of a single pipeline, so a Script that only
+sets a variable is not one. A Validate API
 definition step (`validate_api`) placed the same way, with the request
 body or the response body check on, is `{:definition, name}` on that
 side: the body and responses facts are `:same` against that definition,
