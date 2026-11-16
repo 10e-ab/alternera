@@ -89,9 +89,9 @@ defmodule AlterneraProxy.Plugin do
     * a `use AlterneraProxy.Plugin` option is only added, and a new one
       defaults to what plugins did before it existed (`directional:`,
       `refuses:`, `previews:`, `streams:` and the trait options
-      `any_phase:`, `body_required:`, `runs_bodiless:`, `stoppable:`, `run_in_task:`,
-      `body_handles:`, `exchange:`, `writes_url:` and `tenant_vars:` today,
-      each `false` by default;
+      `any_phase:`, `body_required:`, `runs_bodiless:`, `stoppable:`,
+      `run_in_task:`, `body_handles:`, `exchange:`, `writes_url:` and
+      `tenant_vars:` today, each `false` by default;
       `previews:` is `:skip` for a holding plugin and `:enter` for any
       other);
       what the signature derives (the phase, `neutral?`, `follows?`) gets

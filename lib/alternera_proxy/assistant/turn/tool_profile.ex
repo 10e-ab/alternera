@@ -30,8 +30,8 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   The page the user sends from adds the tools of its area to the core
   (`area/1`, `area_tools/1`): the traffic tools on the monitor and search,
   a pipeline's tests and releases on the pipelines page, the schema
-  registry on its Schemas tab and the API definitions on its APIs tab, a tab's own tools
-  on the tenant's page. They stand after the core, so a server that caches
+  registry on its Schemas tab and the API definitions on its APIs tab,
+  a tab's own tools on the tenant's page. They stand after the core, so a server that caches
   the prompt by prefix still reuses the core when the area changes, and the
   whole list stays the same while the user stays in one area.
   """

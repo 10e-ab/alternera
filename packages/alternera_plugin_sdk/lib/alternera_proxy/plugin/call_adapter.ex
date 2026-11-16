@@ -288,9 +288,9 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   `keeps_request_body?`, `any_phase?`, `stoppable?`, …). The signature
   answers `neutral?`, `follows?` and `keeps_request_body?`, which a plugin
   cannot override; its trait options answer `any_phase?`,
-  `body_required?`, `runs_bodiless?`, `stoppable?`, `run_in_task?`, `body_handles?`,
-  `writes_url?` and `tenant_vars?` (`use AlterneraProxy.Plugin, stoppable:
-  true`); and `exchange?` is the signature's or the `exchange: true`
+  `body_required?`, `runs_bodiless?`, `stoppable?`, `run_in_task?`,
+  `body_handles?`, `writes_url?` and `tenant_vars?` (`use
+  AlterneraProxy.Plugin, stoppable: true`); and `exchange?` is the signature's or the `exchange: true`
   option. Any other name is false.
   """
   @spec flag(module(), atom(), term(), extras()) :: boolean()

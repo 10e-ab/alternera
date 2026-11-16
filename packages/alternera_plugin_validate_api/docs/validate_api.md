@@ -94,8 +94,8 @@ check (over the body inspection cap, body transformations off) is a
 mismatch, named with the other parts that failed. An
 empty response body is not checked, and neither is the body of a response
 to `HEAD`; a response with no body at all (a `204`, a `304`, the answer
-to a `HEAD`) still has its status and headers checked. A response the definition gives no `content` for is not
-checked either, whatever its body: definitions often leave it out of
+to a `HEAD`) still has its status and headers checked. A response the
+definition gives no `content` for is not checked either, whatever its body: definitions often leave it out of
 responses that have one. The execution says the body was not described.
 
 The schemas are the definition's own: a `$ref` to

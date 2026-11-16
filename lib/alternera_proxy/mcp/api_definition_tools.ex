@@ -222,8 +222,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       description """
       Write an OpenAPI 3.1 document from the stored pipelines under some hosts
       (or a reverse site's): an operation per method of every pipeline with a
-      method condition and a path template or exact path, its schemas from its Validate
-      JSON steps, as YAML text (source). Nothing is saved; save_api_definition
+      method condition and a path template or exact path, its schemas from
+      its Validate JSON steps, as YAML text (source). Nothing is saved; save_api_definition
       saves the result.
       skipped lists the pipelines left out and why.
       """
@@ -280,8 +280,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       one_to_one, covered or not_implemented, and its facts (path
       parameters, request body, responses, name, summary, scopes): same
       names those both sides state alike, facts holds the others (differs,
-      definition_only, pipeline_only, or same with a note) with both values. undocumented lists the
-      pipelines under its hosts that no operation reaches, each with
+      definition_only, pipeline_only, or same with a note) with both
+      values. undocumented lists the pipelines under its hosts that no operation reaches, each with
       addable: true, or the reason add_pipeline_to_api_definition would
       refuse it (saved side only). Read-only.
       """
