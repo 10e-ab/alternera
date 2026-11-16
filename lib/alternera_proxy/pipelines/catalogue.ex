@@ -270,6 +270,12 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
     |> maybe_update(:feature, &Atom.to_string/1)
     # A field that holds a JSON Schema (`one`) or names to them (`by_key`).
     |> maybe_update(:json_schema, &Atom.to_string/1)
+    # A field that names an API definition: `true` (checked against it)
+    # or `document` (served whole).
+    |> maybe_update(:api_definition, fn
+      :document -> "document"
+      other -> other
+    end)
     |> maybe_update(:configurable, fn
       :only -> "only"
       other -> other
