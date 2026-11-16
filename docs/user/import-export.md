@@ -85,9 +85,16 @@ this": untick what you want to leave out or keep as it is.
 - **Recipes** the import creates or replaces are listed, a replaced
   one with what it changes. There is no tick per recipe: untick
   **Recipes** under **Include:** to leave them all out.
-- **Schemas** the import creates or updates are listed, an updated one
-  with what it changes. Untick **Schemas** under **Include:** to leave
-  them all out.
+- **API definitions** and **Schemas** the import creates or updates are
+  listed with a tick each, an updated one with what it changes; a
+  schema's name holds its namespace (`orders/Order`). One the import
+  would refuse, such as a definition whose reverse site the target has
+  not got, is listed as **refused** with the reason, so you can leave it
+  out and import the rest. An unticked one stays listed, marked **left
+  out**. A pipeline or API definition that
+  refers to a schema you left out then needs the target to have it, or
+  the preview refuses it. Untick **Schemas** or **API definitions** under
+  **Include:** to leave them all out.
 - **Settings** are listed by group, with each setting whose value
   differs from the target's, old and new. Untick a group to leave it out
   whole, or one setting to keep the target's value. A group that would

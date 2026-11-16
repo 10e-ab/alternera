@@ -421,16 +421,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
             </button>
           </div>
 
-          <div
-            :if={@text}
-            id={"#{@id}-text-diff"}
-            class="rounded-md border border-gray-200 dark:border-gray-700"
-          >
-            <p :if={@text == []} class="p-2 text-xs text-gray-500 dark:text-gray-400">
-              The two revisions read the same.
-            </p>
-            <VersionDiff.diff_lines :if={@text != []} lines={@text} />
-          </div>
+          <.text_diff :if={@text} id={"#{@id}-text-diff"} text={@text} />
         </div>
       </div>
     </div>
@@ -473,6 +464,61 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
     if notes == [],
       do: "revision #{revision}",
       else: "revision #{revision} (#{Enum.join(notes, ", ")})"
+  end
+
+  attr :id, :string, required: true
+  attr :entry, :map, required: true, doc: "a `ReleaseContracts` entry"
+  attr :text, :any, default: nil, doc: "its text diff once read, or `:error`"
+  attr :target, :any, required: true
+
+  @doc """
+  A schema or API definition whose revision differs between the sides,
+  with its text diff on demand (`"contract_text"`).
+  """
+  def contract(assigns) do
+    ~H"""
+    <div id={@id} class="py-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <.alternera_badge color="gray">
+          {if @entry.kind == :schema, do: "schema", else: "API definition"}
+        </.alternera_badge>
+        <span class="font-medium text-gray-900 dark:text-gray-100 break-all">{@entry.name}</span>
+        <FlowHistoryPanel.diff_badge mark={status_mark(@entry.status)} />
+        <span class="text-xs text-gray-500 dark:text-gray-400">{revisions(@entry)}</span>
+        <span class="flex-1"></span>
+        <button
+          type="button"
+          id={"#{@id}-text"}
+          phx-click="contract_text"
+          phx-value-id={@entry.id}
+          phx-target={@target}
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
+          {if @text, do: "Hide text diff", else: "Show text diff"}
+        </button>
+      </div>
+      <.text_diff :if={@text} id={"#{@id}-text-diff"} text={@text} class="mt-2" />
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :text, :any, required: true, doc: "the diff's lines, or `:error` when it could not be read"
+  attr :class, :string, default: nil
+
+  # The two revisions' text diff under a card or a row.
+  defp text_diff(assigns) do
+    ~H"""
+    <div id={@id} class={["rounded-md border border-gray-200 dark:border-gray-700", @class]}>
+      <p :if={@text == :error} class="p-2 text-xs text-gray-500 dark:text-gray-400">
+        A revision could not be read, so there is no text diff.
+      </p>
+      <p :if={@text == []} class="p-2 text-xs text-gray-500 dark:text-gray-400">
+        The two revisions read the same.
+      </p>
+      <VersionDiff.diff_lines :if={is_list(@text) and @text != []} lines={@text} />
+    </div>
+    """
   end
 
   @doc "`text` fit for a DOM id."

@@ -14,7 +14,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.ExportImport.ApiDefinitionImport
-  alias AlterneraProxy.ExportImport.{Archive, Exporter, Format, Hooks}
+  alias AlterneraProxy.ExportImport.{Archive, Exporter, Format, Hooks, Refusals}
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinitions
@@ -125,9 +125,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
       parsed = parsed |> to_flow(tenant_id) |> require_release_control(tenant_id)
       mode = release_mode(parsed, Keyword.get(opts, :mode, :create_only))
       opts = Keyword.put(opts, :mode, mode)
+      {parsed, left_out} = leave_out_named(parsed, opts)
 
       parsed =
         parsed
+        |> Map.put(:left_out, left_out)
         |> lend_schemas(tenant_id, mode)
         |> preview_access(tenant_id, opts)
         |> preview_picks(tenant_id, mode, opts)
@@ -610,6 +612,36 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end
   end
 
+  # `:leave_out_schemas` and `:leave_out_api_definitions`: the names of the
+  # file's schemas and API definitions not to import, taken off before the
+  # schemas are lent to the pipelines, so that a pipeline or definition
+  # referring to a schema left out reads only what the tenant has. Returns
+  # the file without them and what was taken off, by group; the file as
+  # it is when nothing is left out.
+  defp leave_out_named(parsed, opts) do
+    if Keyword.get(opts, :leave_out_schemas, []) == [] and
+         Keyword.get(opts, :leave_out_api_definitions, []) == [],
+       do: {parsed, %{schemas: [], api_definitions: []}},
+       else: take_off_named(parsed, opts)
+  end
+
+  defp take_off_named(parsed, opts) do
+    Enum.reduce(
+      [schemas: :leave_out_schemas, api_definitions: :leave_out_api_definitions],
+      {parsed, %{schemas: [], api_definitions: []}},
+      fn {group, option}, {parsed, left_out} ->
+        names = MapSet.new(Keyword.get(opts, option, []))
+
+        {out, kept} =
+          parsed
+          |> Map.get(group, [])
+          |> Enum.split_with(&(is_map(&1) and is_binary(&1["name"]) and &1["name"] in names))
+
+        {Map.put(parsed, group, kept), Map.put(left_out, group, out)}
+      end
+    )
+  end
+
   # `:leave_out_tests`: the keys (`pick_key/2`) of the file's tests not to
   # import. `{:ok, parsed}` without them; `{:error, errors}` when the tests
   # here, which the keys name, cannot be read.
@@ -1013,7 +1045,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
   a pipeline the save check would refuse after the picks, refuses the
   import before anything is written. `:leave_out_tests` holds the keys of
   the tests not to import, `:leave_out_settings` the settings sections
-  (`"masking"`) and fields (`"masking.mask_headers"`) to leave as they are.
+  (`"masking"`) and fields (`"masking.mask_headers"`) to leave as they are,
+  and `:leave_out_schemas` and `:leave_out_api_definitions` the names of
+  the schemas and API definitions not to import. A pipeline or definition
+  referring to a schema left out then needs the tenant to have it.
 
   `:include_tests`, `:include_pipelines`, `:include_settings`,
   `:include_recipes`, `:include_schemas` and `:include_api_definitions`
@@ -1056,6 +1091,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
          :ok <- refuse_unrecognised(parsed),
          {:ok, parsed} <- keep_access(parsed, tenant_id, Keyword.get(opts, :keep_access, false)),
          mode = release_mode(parsed, mode),
+         {parsed, _left_out} = leave_out_named(parsed, opts),
          parsed = lend_schemas(parsed, tenant_id, mode),
          {:ok, parsed} <- pick_pipelines(parsed, tenant_id, actor, mode, opts),
          {:ok, parsed} <- drop_tests(parsed, tenant_id, opts) do
@@ -1908,12 +1944,29 @@ defmodule AlterneraProxy.ExportImport.Importer do
     {schema_summary, schema_changes, schema_errors, schema_warnings} =
       preview_schemas(Map.get(parsed, :schemas, []), tenant_id, mode)
 
+    file_schema_names = parsed |> Map.get(:schemas, []) |> Enum.map(&schema_name/1)
+
     {definition_summary, definition_changes, definition_errors, definition_warnings} =
       ApiDefinitionImport.preview(
         Map.get(parsed, :api_definitions, []),
-        parsed |> Map.get(:schemas, []) |> Enum.map(&schema_name/1),
+        file_schema_names,
         tenant_id,
         mode
+      )
+
+    # What the page left out is still listed, marked `left_out: true`, so
+    # that it can be ticked back in; it is not counted and none of its
+    # errors stand in the way.
+    left_out = Map.get(parsed, :left_out, %{schemas: [], api_definitions: []})
+
+    schema_changes =
+      listed(schema_changes, left_out.schemas, &preview_schemas(&1, tenant_id, mode))
+
+    definition_changes =
+      listed(
+        definition_changes,
+        left_out.api_definitions,
+        &ApiDefinitionImport.preview(&1, file_schema_names, tenant_id, mode)
       )
 
     errors =
@@ -1969,6 +2022,17 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     {:ok, preview}
   end
+
+  # The kept entries' changes, then the left-out entries' (read by
+  # `preview`, which answers as `preview_schemas/3` does), each marked and
+  # keyed by its name.
+  defp listed(changes, left_out, preview) do
+    {_summary, out_changes, _errors, _warnings} = preview.(left_out)
+    mark_left_out(changes, false) ++ mark_left_out(out_changes, true)
+  end
+
+  defp mark_left_out(changes, left_out?),
+    do: Enum.map(changes, &Map.merge(&1, %{key: &1.name, left_out: left_out?}))
 
   # A test the page leaves out (`:leave_out_tests`) is still listed, marked
   # `left_out: true`, so that it can be ticked back in; it is not counted
@@ -2856,28 +2920,35 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end
   end
 
-  # What a file's schema is refused for before anything is compared.
+  # What a file's schema is refused for before anything is compared, or
+  # nil.
   defp schema_document_error(data) do
     cond do
       not Closure.valid_name?(data["name"]) ->
-        "Schema #{inspect(data["name"])}: the name must be letters, digits, _, . and -, " <>
-          "with / between a namespace and a name"
+        "the name must be letters, digits, _, . and -, with / between a namespace and a name"
 
       data["format"] not in [nil, "json_schema"] ->
-        "Schema #{data["name"]}: unknown format #{inspect(data["format"])}"
+        "unknown format #{inspect(data["format"])}"
 
       is_binary(data["source_error"]) ->
-        "Schema #{data["name"]}: the source #{data["source_error"]}"
+        "the source #{data["source_error"]}"
 
       not is_map(data["body"]) ->
-        "Schema #{data["name"]}: the source must be a JSON Schema as YAML"
+        "the source must be a JSON Schema as YAML"
 
       data["labels"] != nil and not is_map(data["labels"]) ->
-        "Schema #{data["name"]}: the labels must be an object of key to value"
+        "the labels must be an object of key to value"
 
       true ->
         nil
     end
+  end
+
+  # A schema's refusal, `{name, reason}`, as the preview and the results
+  # write it.
+  defp schema_error_line({name, reason}) do
+    shown = if Closure.valid_name?(name), do: name, else: inspect(name)
+    "Schema #{shown}: #{reason}"
   end
 
   # What an update would change, field by field (`%{from:, to:}`); empty
@@ -2907,8 +2978,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # The file's schemas, one per name (the first: only a hand-edited file
   # holds two), sorted into what an import does with each under `mode`:
   # `{written, unchanged, skipped, errors}`, `written` as
-  # `{data, existing | nil}` in the order they are written, and the cycle
-  # among new schemas refused (see above).
+  # `{data, existing | nil}` in the order they are written, `errors` as
+  # `{name, reason}` (`schema_error_line/1`), and the cycle among new
+  # schemas refused (see above).
   defp plan_schemas(schemas, by_name, mode) do
     {valid, errors} =
       schemas
@@ -2916,7 +2988,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       |> Enum.reduce({[], []}, fn data, {valid, errors} ->
         case schema_document_error(data) do
           nil -> {[data | valid], errors}
-          message -> {valid, [message | errors]}
+          reason -> {valid, [{data["name"], reason} | errors]}
         end
       end)
 
@@ -2942,9 +3014,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     cycle_errors =
       Enum.map(cyclic, fn {data, _existing} ->
-        "Schema #{data["name"]}: it and the schemas it refers to are new here and refer to " <>
-          "each other in a cycle, so an import cannot create them in any order. Create one " <>
-          "of them here first, then import again"
+        {data["name"],
+         "it and the schemas it refers to are new here and refer to each other in a cycle, " <>
+           "so an import cannot create them in any order. Create one of them here first, " <>
+           "then import again"}
       end)
 
     {ordered, Enum.reverse(unchanged), Enum.reverse(skipped),
@@ -3022,7 +3095,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
         check_errors =
           for {data, _existing} <- written,
               {:error, reason} <- [Validate.check_body(data["name"], data["body"], lookup)],
-              do: "Schema #{data["name"]}: #{reason}"
+              do: {data["name"], reason}
+
+        errors = errors ++ check_errors
 
         changes =
           Enum.map(written, fn
@@ -3037,6 +3112,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
                 diff: schema_diff(data, existing)
               }
           end)
+          |> Refusals.attach(errors, "schema")
 
         summary = %{
           create: Enum.count(written, &match?({_, nil}, &1)),
@@ -3044,7 +3120,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
           skip: length(unchanged) + length(skipped)
         }
 
-        {summary, changes, errors ++ check_errors, duplicate_name_warnings(schemas)}
+        {summary, changes, Enum.map(errors, &schema_error_line/1),
+         duplicate_name_warnings(schemas)}
 
       {:error, message} ->
         {%{create: 0, update: 0, skip: 0}, [], [message], []}
@@ -3121,6 +3198,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
         case tenant_schemas(tenant_id) do
           {:ok, by_name} ->
             {written, unchanged, skipped, errors} = plan_schemas(schemas, by_name, mode)
+            errors = Enum.map(errors, &schema_error_line/1)
 
             results =
               results

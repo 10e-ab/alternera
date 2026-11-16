@@ -15,8 +15,11 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
   each host before and after, then a card per pipeline that differs, which
   opens to its steps, settings and match, its text diff on demand
   (`FlowHistory.text_diff/2`), and Open on canvas, the pipeline's flow tab
-  on History comparing the two revisions. The sides are read once; the
-  tab's state keeps which cards are open and the text diffs read.
+  on History comparing the two revisions. Beside them, the schemas and API
+  definitions whose pinned revision differs between the sides
+  (`PipelinesLive.ReleaseContracts`), each with its text diff on demand.
+  The sides are read once; the tab's state keeps which cards are open and
+  the text diffs read.
 
   Choosing other sides opens another tab, so each comparison is a tab of
   its own and Back goes to the one before.
@@ -44,6 +47,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.ReleaseCompare
   alias AlterneraProxyWeb.PipelinesLive.ReleaseCompareView
+  alias AlterneraProxyWeb.PipelinesLive.ReleaseContracts
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.Workbench
 
@@ -99,6 +103,8 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
          options: options(releases, current, [{from, from_side}, {to, to_side}]),
          control?: Releases.control?(tenant_id),
          result: ReleaseCompare.compare(old, new),
+         contracts: ReleaseContracts.compare(tenant_id, from_side, to_side),
+         contract_texts: %{},
          unreadable: Enum.uniq(old_unreadable ++ new_unreadable),
          open: MapSet.new(),
          lanes_open: MapSet.new(),
@@ -429,6 +435,49 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
         </table>
       </.alternera_section>
 
+      <.alternera_section
+        title="Schemas and API definitions"
+        description="A release pins every schema and API definition at the revision it was made with; these differ between the two sides."
+        padding="compact"
+      >
+        <p
+          :if={is_nil(@state.contracts)}
+          id={"#{@p}-contracts-unreadable"}
+          class="text-sm text-gray-500 dark:text-gray-300"
+        >
+          The schemas and API definitions of the two sides could not be read.
+        </p>
+        <%= if @state.contracts do %>
+          <p
+            :for={{side, label} <- [from: @state.from_label, to: @state.to_label]}
+            :if={@state.contracts.unpinned[side]}
+            id={"#{@p}-contracts-unpinned-#{side}"}
+            class="mb-2 text-xs text-gray-500 dark:text-gray-400"
+          >
+            {label} pinned no schemas or API definitions: it was made before releases pinned them, so there is nothing to compare.
+          </p>
+          <p
+            :if={
+              @state.contracts.entries == [] and
+                not (@state.contracts.unpinned.from or @state.contracts.unpinned.to)
+            }
+            id={"#{@p}-contracts-none"}
+            class="text-sm text-gray-500 dark:text-gray-300"
+          >
+            Both serve the same schemas and API definitions at the same revisions.
+          </p>
+          <div class="divide-y divide-gray-200 dark:divide-gray-700">
+            <ReleaseCompareView.contract
+              :for={entry <- @state.contracts.entries}
+              id={"#{@p}-contract-#{ReleaseCompareView.dom_safe(entry.id)}-#{:erlang.phash2(entry.id)}"}
+              entry={entry}
+              text={Map.get(@state.contract_texts, entry.id)}
+              target={@myself}
+            />
+          </div>
+        <% end %>
+      </.alternera_section>
+
       <.alternera_section title="Pipelines" padding="compact">
         <div
           :if={@state.editable}
@@ -590,6 +639,22 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
       end
 
     {:noreply, put_state(socket, %{state | texts: texts})}
+  end
+
+  # A schema's or API definition's text diff, read from its kept versions
+  # once and dropped when hidden.
+  def handle_event("contract_text", %{"id" => id}, socket) do
+    %{state: state, tenant_id: tenant_id} = socket.assigns
+    entries = (state.contracts && state.contracts.entries) || []
+
+    texts =
+      case {Map.get(state.contract_texts, id), Enum.find(entries, &(&1.id == id))} do
+        {nil, %{} = entry} -> Map.put(state.contract_texts, id, contract_text(tenant_id, entry))
+        {nil, nil} -> state.contract_texts
+        {_shown, _entry} -> Map.delete(state.contract_texts, id)
+      end
+
+    {:noreply, put_state(socket, %{state | contract_texts: texts})}
   end
 
   def handle_event("canvas", %{"id" => id}, socket) do
@@ -804,6 +869,14 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
     with {:ok, fresh} <- load(id, %{current_user: user, tenant_id: tenant_id}) do
       ids = MapSet.new(fresh.result.pipelines, & &1.id)
       {:ok, %{fresh | open: MapSet.intersection(open, ids)}}
+    end
+  end
+
+  # Logged by `ReleaseContracts.text/2` when it cannot be read.
+  defp contract_text(tenant_id, entry) do
+    case ReleaseContracts.text(tenant_id, entry) do
+      {:ok, lines} -> lines
+      :error -> :error
     end
   end
 

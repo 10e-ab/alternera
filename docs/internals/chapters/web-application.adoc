@@ -2452,6 +2452,19 @@ among the saves since what is live (`Releases.change_selection/4`), or a
 card's ticked changes taken out (`Releases.leave_out/5`, an opener and its
 Close together); the tab then loads both sides again, keeping the cards
 still there open.
+Beside the pipelines, `PipelinesLive.ReleaseContracts` compares the schemas
+(by name) and API definitions (by id) each side pins: a release its
+`pinned_schemas` and `pinned_definitions`, live the active release's
+(`SchemaRegistry.pinned/1`, `ApiDefinitions.pinned/1`) or what is stored
+without release control, and saved or a selection what is stored, as a
+release made now would pin it. A release with nil pins, made before pins
+existed, has nothing to compare by: the side is flagged `unpinned` and no
+entries are listed. A definition's
+name is the one at the revision a side holds
+(`ApiDefinitions.revision_names/2`, one query for every definition that
+differs); a text diff reads both revisions' source from the kept versions
+only when asked for, and says so instead of diffing against an empty text
+when one cannot be read.
 
 A proxy user's editor is a tab (`Workbench.ProxyUserItem`), keyed
 `proxy-user:<tenant id>:<user id>`, or `proxy-user:<tenant id>:new` for a
@@ -2660,14 +2673,21 @@ enabled once nothing is missing; an Activate the gate refuses opens the
 panel too. `Workbench.ReleaseCompareItem` shows the release side's items as
 a read-only table.
 
-The file's tests and settings take ticks of their own
-(`ImportLive.RecordPick`, two `MapSet`s in the LiveView): `:leave_out_tests`
+The file's tests, schemas, API definitions and settings take ticks of
+their own (`ImportLive.RecordPick`, a `MapSet` each in the LiveView):
+`:leave_out_schemas` and `:leave_out_api_definitions` hold names, taken off
+the file before its schemas are lent to the pipelines' save check, so that
+what refers to a schema left out reads only the tenant's; `:leave_out_tests`
 holds test keys (`Importer.pick_key/2`, made unique in the file's order
 with `#2`, `#3` when two entries match the same record, as pipeline keys
 are) and `:leave_out_settings` holds
 settings sections (`"masking"`) and fields (`"masking.mask_headers"`). The
-preview lists a left-out test still, marked `left_out: true` and not
-counted, and lists the whole settings block (`settings_changes`, the fields
+preview lists a left-out test, schema or definition still, marked
+`left_out: true` and not counted, gives a schema or definition change the
+reasons it is refused for (`errors`) and lists one refused with no change
+as `action: :refused`, so that a refused one can be left out
+(`ExportImport.Refusals.attach/3`, keyed by the entry's name rather than
+read back out of the error line), and lists the whole settings block (`settings_changes`, the fields
 that differ from the tenant's, compared as JSON) whatever is ticked, so
 that a tick can be taken back. Every tick re-runs the preview's checks,
 with Keep this environment's access applied as Apply applies it. On Apply

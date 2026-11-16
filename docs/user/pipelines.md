@@ -4653,6 +4653,12 @@ sides** turns it round. The comparison reads from the top down:
   release, a plain one's value where it was exported), the value here
   and whether it is defined, missing, of the other kind or differs. It
   is information; only a missing or wrong-kind one stops **Activate**;
+- **Schemas and API definitions**: a release pins every schema and API
+  definition at the revision it was made with, so each one whose
+  revision differs between the sides has a line, marked **added**,
+  **changed** or **removed**, with **Show text diff** for its two texts.
+  A release made before releases pinned them has nothing to compare by,
+  and the comparison says so;
 - **Pipelines**: a line per pipeline that differs, with its revisions and
   how many steps were added, changed or removed. Open one for its steps
   (marked as History marks them), its settings old and new, and its host,

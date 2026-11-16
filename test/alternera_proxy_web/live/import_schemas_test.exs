@@ -2,8 +2,8 @@ defmodule AlterneraProxyWeb.ImportSchemasTest do
   @moduledoc """
   The import page with an archive that carries registry schemas (format
   version 13): a Schemas tick on the Include row, which follows the
-  pipelines' role (a schema's write needs the tenant admin role); Apply
-  lands them and Results counts them.
+  pipelines' role (a schema's write needs the tenant admin role), and a
+  pick list that leaves one out; Apply lands them and Results counts them.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -78,6 +78,22 @@ defmodule AlterneraProxyWeb.ImportSchemasTest do
     assert has_element?(view, "#import-schemas-read-only-note")
 
     view |> element("button[phx-click='apply_import']") |> render_click()
+    assert names(tenant) == []
+  end
+
+  test "a schema unticked in its pick list is left out", %{conn: conn, tenant: tenant, zip: zip} do
+    view = preview(conn, tenant, "tenant_admin", zip)
+
+    pick = "#import-schemas-pick input[phx-value-key='orders/Order']"
+    assert has_element?(view, "#{pick}[checked]")
+
+    view |> element(pick) |> render_click()
+
+    refute has_element?(view, "#{pick}[checked]")
+    assert has_element?(view, "#import-schemas-left-out", "1 schema(s) left out.")
+
+    view |> element("button[phx-click='apply_import']") |> render_click()
+
     assert names(tenant) == []
   end
 end
