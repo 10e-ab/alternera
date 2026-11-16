@@ -131,21 +131,16 @@ defmodule AlterneraProxy.SystemTest.PipelineCacheTest do
     cached = fn prefix, url, extra, inner ->
       H.create_pipeline!(ctx, prefix, prefix, %{
         on_receive: [
-          Map.merge(
-            %{
-              "type" => "cache",
-              "id" => "c",
-              "key" => "${path}",
-              "steps" =>
-                [
-                  H.request_as(caller, %{
-                    "url" => url,
-                    "headers" => [%{"name" => "x-test-request-id", "value" => "cache${path}"}],
-                    "targets" => [%{"output" => "status", "to" => %{"in" => "vars", "name" => "st"}}]
-                  })
-                ] ++ inner
-            },
-            extra
+          H.response_cache(
+            "c",
+            Map.merge(%{"key" => "${path}"}, extra),
+            [
+              H.request_as(caller, %{
+                "url" => url,
+                "headers" => [%{"name" => "x-test-request-id", "value" => "cache${path}"}],
+                "targets" => [%{"output" => "status", "to" => %{"in" => "vars", "name" => "st"}}]
+              })
+            ] ++ inner
           ),
           H.respond(200, "${steps.c.status} ${var.st}")
         ]
@@ -161,18 +156,13 @@ defmodule AlterneraProxy.SystemTest.PipelineCacheTest do
       on_receive: [
         H.try_catch(
           [
-            %{
-              "type" => "cache",
-              "id" => "c",
-              "key" => "${path}",
-              "steps" => [
-                H.request_as(caller, %{
-                  "url" => "#{service}/echo",
-                  "headers" => [%{"name" => "x-test-request-id", "value" => "cache${path}"}]
-                }),
-                H.fail("boom", "after the call")
-              ]
-            }
+            H.response_cache("c", %{"key" => "${path}"}, [
+              H.request_as(caller, %{
+                "url" => "#{service}/echo",
+                "headers" => [%{"name" => "x-test-request-id", "value" => "cache${path}"}]
+              }),
+              H.fail("boom", "after the call")
+            ])
           ],
           [%{"errors" => ["boom"], "then" => "continue", "steps" => [H.respond(503, "caught")]}]
         )
@@ -181,12 +171,7 @@ defmodule AlterneraProxy.SystemTest.PipelineCacheTest do
 
     H.create_pipeline!(ctx, "/rcache", "/rcache", %{
       implementation: [
-        %{
-          "type" => "cache",
-          "id" => "rc",
-          "ttl" => 60,
-          "steps" => [H.upstream_step() |> Map.put("id", "up")]
-        }
+        H.response_cache("rc", %{"ttl" => 60}, [H.upstream_step() |> Map.put("id", "up")])
       ]
     })
 
@@ -201,12 +186,7 @@ defmodule AlterneraProxy.SystemTest.PipelineCacheTest do
         ])
       ],
       implementation: [
-        %{
-          "type" => "cache",
-          "id" => "rc",
-          "ttl" => 60,
-          "steps" => [H.upstream_step() |> Map.put("id", "up")]
-        }
+        H.response_cache("rc", %{"ttl" => 60}, [H.upstream_step() |> Map.put("id", "up")])
       ]
     })
 

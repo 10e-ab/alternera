@@ -60,13 +60,24 @@ defmodule AlterneraProxy.SystemTest.PipelineStepTimeoutTest do
   @slow_headers_count 36
   @near_match String.duplicate("a", 40) <> "b"
 
+  # The slow schemas are draft 4, which Validate checks with JsonXema and an
+  # unbounded `:re` match. A schema without `$schema` is draft 7, which JSV
+  # checks under a backtracking budget: the same near-match fails in a few
+  # milliseconds there, and no step would run past its timeout.
+  @draft_04 "http://json-schema.org/draft-04/schema#"
+
   # Every string of an array must match: each near-match backtracks to the
   # regex engine's match limit before it fails.
-  @slow_array %{"type" => "array", "items" => %{"type" => "string", "pattern" => "^(a+)+$"}}
+  @slow_array %{
+    "$schema" => @draft_04,
+    "type" => "array",
+    "items" => %{"type" => "string", "pattern" => "^(a+)+$"}
+  }
 
   # The echo upstream's answer lists the request's headers by name: each
   # `x-slow-*` value is checked against the same pattern.
   @slow_headers %{
+    "$schema" => @draft_04,
     "type" => "object",
     "properties" => %{
       "headers" => %{

@@ -299,7 +299,7 @@ defmodule AlterneraProxy.SystemTest.PipelineForwardedTargetTest do
       tenant_id: ctx.tenant.id,
       conditions: [%{"type" => "path", "operator" => "starts_with", "pattern" => path_prefix}],
       before: steps,
-      implementation: [%{"plugin" => "upstream", "settings" => %{}}]
+      implementation: [%{"type" => "upstream"}]
     }
 
     url = "#{@phoenix_base_url}/tenants/#{ctx.tenant.id}/pipelines"

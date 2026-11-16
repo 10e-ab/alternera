@@ -51,7 +51,7 @@ defmodule AlterneraProxy.SystemTest.PipelineForEachTest do
   defp loop(settings, steps \\ nil) do
     step = %{
       "id" => "loop",
-      "plugin" => "for_each",
+      "type" => "for_each",
       "settings" =>
         Map.merge(
           %{
@@ -65,7 +65,7 @@ defmodule AlterneraProxy.SystemTest.PipelineForEachTest do
     if steps, do: Map.put(step, "steps", steps), else: step
   end
 
-  defp inline(steps, settings \\ %{}), do: loop(Map.put(settings, "inline", true), steps)
+  defp inline(steps, settings \\ %{}), do: loop(settings, steps)
 
   defp send_items(ctx, path) do
     PipelineMatrix.send!(ctx,

@@ -324,8 +324,14 @@ defmodule AlterneraProxy.SystemTest.PipelineRequestTest do
 
     assert response.status == 200, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
 
-    assert response.body ==
-             ~s(202 3 {"upstream":{"status":202},"stock":{"sku":"a-7","left":3}})
+    # `${var.ctx}` renders the variable as JSON; an object's members carry
+    # no order, so the JSON is compared decoded.
+    assert "202 3 " <> json = response.body
+
+    assert Jason.decode!(json) == %{
+             "upstream" => %{"status" => 202},
+             "stock" => %{"sku" => "a-7", "left" => 3}
+           }
   end
 end
 

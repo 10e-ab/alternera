@@ -41,8 +41,8 @@ defmodule AlterneraProxy.SystemTest.PipelineCompiledParityTest do
   # Implementation when a pipeline names none: the site's upstream answers
   # and the matched set ends (what an omitted `continue` meant before the
   # sections). `@continue_step` goes on to the next matched pipeline.
-  @upstream_step %{"plugin" => "upstream", "settings" => %{}}
-  @continue_step %{"plugin" => "continue", "settings" => %{}}
+  @upstream_step %{"type" => "upstream"}
+  @continue_step %{"type" => "continue"}
 
   # Values that differ per request by design, never by evaluation mode.
   @volatile_headers ~w(x-test-request-id x-request-id date proxy-authorization traceparent tracestate)

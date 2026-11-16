@@ -225,7 +225,10 @@ defmodule AlterneraProxy.SystemTest.PipelineExecutionTest do
              "expected a transform step in #{inspect(execution["summary"])}"
 
       assert transform_step["outcome"] == "applied"
-      assert length(get_in(transform_step, ["summary", "rewrites"]) || []) == 2
+
+      # Each header write is on the step's `written` record.
+      written = for %{"at" => %{"in" => "request_headers", "name" => name}} <- transform_step["written"] || [], do: String.downcase(name)
+      assert Enum.sort(written) == ["x-added-header", "x-another-header"], "written: #{inspect(transform_step["written"])}"
 
       delete_pipeline(tenant.id, pipeline.id, api_key)
     end

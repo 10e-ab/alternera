@@ -10,9 +10,10 @@ defmodule AlterneraProxy.SystemTest.PipelineConfigurationMoreTest do
   The rest of the Configuration plugin (spec 047, T054: FR-016), in every
   door × evaluation mode over HTTP/1.1:
 
-    1. Across a cascade the earliest Configuration step wins per key: the
-       first pipeline's `timeout_ms: 1000` holds against the second's
-       5000 — at the reverse door too, through a site to the slow upstream.
+    1. Across a cascade the last Configuration step wins per key (the
+       innermost pipeline's): the second pipeline's `timeout_ms: 1000`
+       holds against the first's 5000 — at the reverse door too, through a
+       site to the slow upstream.
     2. A Configuration step is refused in On send at save: it configures
        the request.
 
@@ -39,7 +40,7 @@ defmodule AlterneraProxy.SystemTest.PipelineConfigurationMoreTest do
     {:ok, PipelineMatrix.setup!(ctx, "ST047 ConfigurationMore")}
   end
 
-  test "1. the earliest Configuration step wins per key", ctx do
+  test "1. the last Configuration step wins per key", ctx do
     {:ok, instance} = TestServer.start(scheme: :http)
     TestServer.add("/cfg-slow", via: :get, to: fn conn -> Process.sleep(3_000) && Plug.Conn.send_resp(conn, 200, "late") end)
     # The route sleeps inside the TestServer: kill it, or its exit check waits.
@@ -50,12 +51,12 @@ defmodule AlterneraProxy.SystemTest.PipelineConfigurationMoreTest do
     H.create_pipeline!(target, "first", "/cfg-slow", %{
       priority: 1,
       continue: true,
-      on_receive: [H.configuration(%{"timeout_ms" => 1_000})]
+      on_receive: [H.configuration(%{"timeout_ms" => 5_000})]
     })
 
     H.create_pipeline!(target, "second", "/cfg-slow", %{
       priority: 2,
-      on_receive: [H.configuration(%{"timeout_ms" => 5_000})]
+      on_receive: [H.configuration(%{"timeout_ms" => 1_000})]
     })
 
     started = System.monotonic_time(:millisecond)
@@ -63,7 +64,7 @@ defmodule AlterneraProxy.SystemTest.PipelineConfigurationMoreTest do
     elapsed = System.monotonic_time(:millisecond) - started
 
     assert response.status == 504, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
-    assert elapsed < 2_500, "the first pipeline's 1 s timeout should hold, took #{elapsed} ms"
+    assert elapsed < 2_500, "the second pipeline's 1 s timeout should hold, took #{elapsed} ms"
   end
 
   test "2. a Configuration step is refused in After", ctx do

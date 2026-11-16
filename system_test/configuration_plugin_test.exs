@@ -394,7 +394,7 @@ defmodule AlterneraProxy.SystemTest.ConfigurationPluginTest do
           host_pattern: "*",
           priority: 10,
           tenant_id: tenant_id,
-          implementation: [%{"plugin" => "upstream", "settings" => %{}}]
+          implementation: [%{"type" => "upstream"}]
         },
         attrs
       )

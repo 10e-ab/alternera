@@ -240,7 +240,7 @@ defmodule AlterneraProxy.SystemTest.JsonApiEndpointsTest do
             enabled: false,
             conditions: [],
             before: [],
-            implementation: [%{"plugin" => "upstream", "settings" => %{}}],
+            implementation: [%{"type" => "upstream"}],
             after: [],
             on_error: []
           }

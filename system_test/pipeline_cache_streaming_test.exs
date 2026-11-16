@@ -75,12 +75,8 @@ defmodule AlterneraProxy.SystemTest.PipelineCacheStreamingTest do
     {:ok, ctx}
   end
 
-  defp cache(id, extra \\ %{}) do
-    Map.merge(
-      %{"type" => "cache", "id" => id, "ttl" => 120, "steps" => [H.upstream_step() |> Map.put("id", "up")]},
-      extra
-    )
-  end
+  defp cache(id, extra \\ %{}),
+    do: H.response_cache(id, Map.merge(%{"ttl" => 120}, extra), [H.upstream_step() |> Map.put("id", "up")])
 
   defp gen(prefix, bytes, kind, query \\ ""),
     do: "#{prefix}/#{System.unique_integer([:positive])}/gen/#{bytes}/9/#{kind}#{query}"

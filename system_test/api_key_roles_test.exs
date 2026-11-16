@@ -231,22 +231,53 @@ defmodule AlterneraProxy.SystemTest.ApiKeyRolesTest do
       assert mcp_allowed?(resp), "tenant_admin should be able to call list_pipeline_executions"
     end
 
+    # Every tenant starts with the `pipeline_needs_test` convention, which
+    # refuses a new pipeline saved through MCP without its tests, so the
+    # pipeline goes in through save_pipeline_text with one test. Its tests
+    # only run on an enabled pipeline; the host takes no traffic, and the
+    # pipeline is deleted again (with its test).
     test "can create and delete a pipeline", %{tenant_admin_key: key} do
+      text = """
+      name: TA MCP Pipeline #{:rand.uniform(100_000)}
+      host_pattern: ta-mcp-test.example.com
+      enabled: true
+      before:
+        - id: tag-role
+          plugin: rewrite
+          configuration:
+            rewrites:
+              - type: headers
+                set:
+                  X-Role-Test: tenant-admin
+      implementation:
+        - id: upstream
+          type: upstream
+      """
+
+      tests = """
+      - name: sets X-Role-Test
+        request: {method: GET, url: http://ta-mcp-test.example.com/}
+        expectations:
+          assertions:
+            - {type: request_header, header_name: X-Role-Test, operator: equals, value: tenant-admin}
+      """
+
       create_resp =
-        mcp_tool_call(
-          "create_pipeline",
-          %{
-            input: %{
-              name: "TA MCP Pipeline #{:rand.uniform(100_000)}",
-              host_pattern: "ta-mcp-test.example.com",
-              enabled: false
-            }
-          },
-          key
-        )
+        mcp_tool_call("save_pipeline_text", %{input: %{text: text, tests: tests}}, key)
 
       assert mcp_allowed?(create_resp),
-             "tenant_admin should be able to call create_pipeline"
+             "tenant_admin should be able to call save_pipeline_text, got: " <>
+               inspect(create_resp)
+
+      {:ok, %{body: %{"result" => %{"structuredContent" => saved}}}} = create_resp
+      assert %{"saved" => true, "pipeline_id" => pipeline_id} = saved
+
+      delete_resp =
+        mcp_tool_call("delete_pipeline", %{input: %{pipeline_id: pipeline_id}}, key)
+
+      assert mcp_allowed?(delete_resp),
+             "tenant_admin should be able to call delete_pipeline, got: " <>
+               inspect(delete_resp)
     end
 
     test "can call list_tests", %{tenant_admin_key: key} do

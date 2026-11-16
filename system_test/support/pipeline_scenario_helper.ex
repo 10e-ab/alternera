@@ -172,10 +172,10 @@ defmodule AlterneraProxy.SystemTest.PipelineScenarioHelper do
   def call(pipeline_id), do: %{"plugin" => "call", "settings" => %{"pipeline_id" => pipeline_id}}
 
   @doc "An Upstream step: the site's upstream answers, the matched set ends (the old `continue: false`)."
-  def upstream_step, do: %{"plugin" => "upstream", "settings" => %{}}
+  def upstream_step, do: %{"type" => "upstream"}
 
   @doc "A Continue step: the next matched pipeline, then the upstream (the old `continue: true`)."
-  def continue_step, do: %{"plugin" => "continue", "settings" => %{}}
+  def continue_step, do: %{"type" => "continue"}
 
   @doc "A Request step."
   def request(settings), do: %{"plugin" => "request", "settings" => settings}
@@ -218,6 +218,16 @@ defmodule AlterneraProxy.SystemTest.PipelineScenarioHelper do
 
   @doc ~S'A try: `steps` guarded by `catches` (`%{"errors" => [...], "steps" => [...], "then" => ...}`).'
   def try_catch(steps, catches), do: %{"type" => "try", "steps" => steps, "catches" => catches}
+
+  @doc ~S'A Response cache `id` around `steps`, with its `settings` (`"key"`, `"ttl"`, `"wait_ms"`, `"limits"`, …).'
+  def response_cache(id, settings, steps),
+    do: %{
+      "type" => "around",
+      "plugin" => "response_cache",
+      "id" => id,
+      "settings" => settings,
+      "steps" => steps
+    }
 
   @doc """
   The pipeline execution rows recorded for the exchange of `test_id`,

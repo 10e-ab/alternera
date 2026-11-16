@@ -175,11 +175,22 @@ defmodule AlterneraProxy.SystemTest.PipelineSecretsRequestStepTest do
     %{"plugin" => "request", "settings" => Map.merge(%{"proxy_user_id" => ctx.caller.id}, settings)}
   end
 
+  # A step's `written` trace records each write with the value written, so a
+  # write to a variable repeats that variable's value: drop those as well.
   defp without_vars(%{} = map),
-    do: map |> Map.delete("vars") |> Map.new(fn {k, v} -> {k, without_vars(v)} end)
+    do:
+      map
+      |> Map.delete("vars")
+      |> Map.new(fn
+        {"written", writes} when is_list(writes) -> {"written", writes |> Enum.reject(&var_write?/1) |> without_vars()}
+        {k, v} -> {k, without_vars(v)}
+      end)
 
   defp without_vars(list) when is_list(list), do: Enum.map(list, &without_vars/1)
   defp without_vars(other), do: other
+
+  defp var_write?(%{"at" => %{"in" => "vars"}}), do: true
+  defp var_write?(_write), do: false
 
   # Every `calls` list anywhere in the execution summary.
   defp find_calls(%{"calls" => calls} = map), do: [calls | find_calls(Map.delete(map, "calls"))]
