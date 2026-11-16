@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Repo.Migrations.TriggerModeSource do
                            FROM jsonb_array_elements(docs) WITH ORDINALITY AS d(doc, position))
                       ELSE docs END)
                FROM jsonb_each(pinned_triggers) AS each(pipeline_id, docs))
-     WHERE pinned_triggers IS NOT NULL AND pinned_triggers <> '{}'::jsonb
+     WHERE jsonb_typeof(pinned_triggers) = 'object' AND pinned_triggers <> '{}'::jsonb
     """
   end
 end
