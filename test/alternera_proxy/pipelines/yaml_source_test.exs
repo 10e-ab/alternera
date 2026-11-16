@@ -109,7 +109,7 @@ defmodule AlterneraProxy.Pipelines.YamlSourceTest do
       source = "# the id\ntype: string\nminLength: 3\n"
 
       {:ok, schema} =
-        Schema.create(%{tenant_id: tenant.id, name: "Id", source: source},
+        Schema.create(%{tenant_id: tenant.id, name: "shop/Id", source: source},
           authorize?: false,
           tenant: tenant.id
         )

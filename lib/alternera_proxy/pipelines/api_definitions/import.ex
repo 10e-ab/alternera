@@ -212,7 +212,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
   end
 
   defp write_schemas(tenant_id, schemas, sources, stored, opts) do
-    opts = Keyword.put(opts, :context, %{lent_schemas: schemas})
+    # The import creates the definition itself, after its schemas.
+    opts = Keyword.put(opts, :context, %{lent_schemas: schemas, definition_follows: true})
     acc = %{created: [], updated: [], unchanged: []}
 
     schemas

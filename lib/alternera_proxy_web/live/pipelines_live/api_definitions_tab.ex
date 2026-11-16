@@ -7,13 +7,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   its schemas live under in the registry.
 
   A table lists the definitions by name, each with its description, its
-  hosts (the site's name, or the list), how many operations its document
-  has, its revision and its labels. Writers get three ways to add one, all
+  hosts (the site's name, or the list; "schemas only", and a Library badge
+  by the name, for a definition with no operation and no hosts,
+  `ApiDefinitionForm.schemas_only?/1`), how
+  many operations its document has, how many registry schemas it owns (the
+  ones directly under its namespace, `ApiDefinitions.namespace_of/1`, from
+  one read of the tenant's schema names), its revision and its labels. The
+  schemas that no definition owns (a name stored before names took a
+  namespace, or a namespace without a definition) are listed below the
+  table, each opening its tab in the Workbench (`Workbench.SchemaItem`). A
+  schema written anywhere reaches the page (`SchemaRegistry.saved/1`),
+  which hands it here as `reload: true` too. Writers get three ways to add one, all
   in one dialog that shares the settings fields
   (`PipelinesLive.ApiDefinitionForm.fields/1`: name, namespace,
   description, a site or a host list):
 
-    * **New**: an empty OpenAPI 3.1 document titled with the name;
+    * **New**, a menu of **API** and **Schema library**, both the same
+      dialog with an API | Schema library control at its top: an empty
+      OpenAPI 3.1 document titled with the name. A schema library
+      (`library?`) has no hosts, no site and no base path: their fields
+      are hidden, and what they held before a switch is not saved. Its
+      Workbench tab opens on the Schemas sub-tab, as for any definition
+      without operations;
     * **Import**: an uploaded OpenAPI 3.0 or 3.1 file, JSON or YAML
       (`ApiDefinitions.Import.run/4`), whose `components.schemas` become
       registry schemas under the namespace; what the import did (schemas
@@ -24,6 +39,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       `Releases.served(tenant_id, :saved)`), titled with the dialog's
       Title (the name when blank); the pipelines it skipped are listed
       above the table with the reason.
+
+  In every create dialog the namespace follows the name
+  (`ApiDefinitionForm.suggest_namespace/2`: "Orders API" is `orders`)
+  until the user types a namespace of their own (`namespace_edited?`).
 
   With the Workbench on, a new definition opens in its editor
   (`Workbench.ApiDefinitionItem`), and every row has Edit, which opens it
@@ -44,6 +63,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   use AlterneraProxyWeb, :live_component
 
   require Logger
+  require Ash.Query
 
   import AlterneraProxyWeb.AlterneraEmptyState
 
@@ -52,6 +72,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
@@ -59,6 +80,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
+  alias AlterneraProxyWeb.Workbench.SchemaItem
 
   @log "[PipelinesLive.ApiDefinitionsTab]"
 
@@ -68,9 +90,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
      socket
      |> assign(:tenant_id, :unset)
      |> assign(:definitions, [])
+     |> assign(:schema_counts, %{})
+     |> assign(:loose_schemas, [])
      |> assign(:sites, [])
      |> assign(:error, nil)
      |> assign(:dialog, nil)
+     |> assign(:library?, false)
+     |> assign(:namespace_edited?, false)
      |> assign(:form_error, nil)
      |> assign(:import_result, nil)
      |> assign(:generate_result, nil)
@@ -145,6 +171,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
         socket
         |> assign(:generate_host_opened, host)
         |> assign(:dialog, :generate)
+        |> assign(:library?, false)
+        |> assign(:namespace_edited?, false)
         |> assign(:form_error, nil)
         |> assign(
           :sites,
@@ -167,11 +195,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   def handle_event("dismiss_result", _params, socket),
     do: {:noreply, socket |> assign(:import_result, nil) |> assign(:generate_result, nil)}
 
+  # The New menu's API and Schema library both open the New dialog, with
+  # its kind preset; Import and Generate always make an API.
   def handle_event("open_dialog", %{"kind" => kind}, socket)
-      when kind in ["new", "import", "generate"] do
+      when kind in ["new", "library", "import", "generate"] do
+    {dialog, library?} =
+      case kind do
+        "library" -> {:new, true}
+        kind -> {String.to_existing_atom(kind), false}
+      end
+
     with_write(socket, "create an API definition", fn socket ->
       socket
-      |> assign(:dialog, String.to_existing_atom(kind))
+      |> assign(:dialog, dialog)
+      |> assign(:library?, library?)
+      |> assign(:namespace_edited?, false)
       |> assign(:form_error, nil)
       |> assign(
         :sites,
@@ -191,8 +229,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     {:noreply, assign_form(socket, params, [])}
   end
 
-  def handle_event("validate", %{"api_definition" => params}, socket) do
-    {:noreply, assign_form(socket, Map.merge(socket.assigns.form.params, params), [])}
+  # The New dialog's API | Schema library control. The typed hosts and
+  # base path stay in the form, for a switch back; a library's save leaves
+  # them out.
+  def handle_event("set_definition_kind", %{"kind" => kind}, socket)
+      when kind in ["api", "library"] do
+    socket = assign(socket, :library?, kind == "library")
+    params = suggest_namespace(socket, socket.assigns.form.params)
+    {:noreply, assign_form(socket, params, socket.assigns.form.errors)}
+  end
+
+  def handle_event("validate", %{"api_definition" => params} = event, socket) do
+    params = Map.merge(socket.assigns.form.params, params)
+
+    {socket, params} =
+      case event["_target"] do
+        # The user's own namespace is never overwritten; one emptied again
+        # goes back to the suggestion.
+        ["api_definition", "namespace"] ->
+          {assign(socket, :namespace_edited?, String.trim(params["namespace"] || "") != ""),
+           params}
+
+        ["api_definition", "name"] ->
+          {socket, suggest_namespace(socket, params)}
+
+        _other ->
+          {socket, params}
+      end
+
+    {:noreply, assign_form(socket, params, [])}
   end
 
   def handle_event("validate", _params, socket), do: {:noreply, socket}
@@ -220,7 +285,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   ## Loading
 
   defp load(%{assigns: %{tenant_id: nil}} = socket),
-    do: socket |> assign(:definitions, []) |> assign(:sites, [])
+    do:
+      socket
+      |> assign(:definitions, [])
+      |> assign(:schema_counts, %{})
+      |> assign(:loose_schemas, [])
+      |> assign(:sites, [])
 
   defp load(socket) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
@@ -241,19 +311,73 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
           |> assign(:error, "The tenant's API definitions could not be read.")
       end
 
-    assign(socket, :sites, ApiDefinitionForm.sites(tenant_id, user))
+    socket
+    |> assign_schemas()
+    |> assign(:sites, ApiDefinitionForm.sites(tenant_id, user))
+  end
+
+  # One read of the tenant's schemas (names and what the list shows, not
+  # their bodies): how many each namespace holds, and the ones no
+  # definition owns.
+  defp assign_schemas(socket) do
+    %{tenant_id: tenant_id, current_user: user, definitions: definitions} = socket.assigns
+
+    Schema
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.Query.select([:id, :name, :description, :revision])
+    |> Ash.Query.sort(:name)
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, schemas} ->
+        namespaces = MapSet.new(definitions, & &1.namespace)
+        by_namespace = Enum.group_by(schemas, &ApiDefinitions.namespace_of(&1.name))
+
+        socket
+        |> assign(:schema_counts, Map.new(by_namespace, fn {ns, list} -> {ns, length(list)} end))
+        |> assign(
+          :loose_schemas,
+          Enum.reject(schemas, fn schema ->
+            namespace = ApiDefinitions.namespace_of(schema.name)
+            namespace != nil and MapSet.member?(namespaces, namespace)
+          end)
+        )
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} schema names of tenant #{tenant_id} not read for #{user_id(user)}: " <>
+            inspect(error)
+        )
+
+        socket
+        |> assign(:schema_counts, :unknown)
+        |> assign(:loose_schemas, [])
+    end
   end
 
   ## Creating
 
   defp create(socket, :new, params) do
-    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    %{tenant_id: tenant_id, current_user: user, library?: library?} = socket.assigns
     attrs = ApiDefinitionForm.attrs(params, %{})
-    attrs = Map.put(attrs, :document, ApiDefinitionForm.blank_document(attrs.name))
 
-    case ApiDefinitionForm.create(attrs, tenant_id, user, "ApiDefinitionsTab new") do
+    # A schema library answers no request: no hosts, no site, no base path,
+    # whatever the API kind's fields held before the switch.
+    attrs =
+      if library?,
+        do: %{attrs | reverse_site_id: nil, hosts: [], base_path: nil},
+        else: attrs
+
+    attrs = Map.put(attrs, :document, ApiDefinitionForm.blank_document(attrs.name))
+    source = if library?, do: "ApiDefinitionsTab new library", else: "ApiDefinitionsTab new"
+
+    case ApiDefinitionForm.create(attrs, tenant_id, user, source) do
       {:ok, definition} ->
-        created(socket, definition, "API definition #{definition.name} created")
+        message =
+          if library?,
+            do: "Schema library #{definition.name} created",
+            else: "API definition #{definition.name} created"
+
+        created(socket, definition, message)
 
       {:error, field_errors, other} ->
         refused(socket, params, field_errors, other)
@@ -429,6 +553,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
 
   defp dialog_params, do: Map.put(ApiDefinitionForm.blank_params(), "title", "")
 
+  # A create dialog fills the namespace from the name until the user types
+  # one of their own (`namespace_edited?`).
+  defp suggest_namespace(%{assigns: %{namespace_edited?: true}}, params), do: params
+
+  defp suggest_namespace(socket, params) do
+    kind = if socket.assigns.library?, do: :library, else: :api
+    Map.put(params, "namespace", ApiDefinitionForm.suggest_namespace(params["name"], kind))
+  end
+
   defp assign_form(socket, params, errors) do
     assign(socket, :form, to_form(params, as: :api_definition, errors: errors))
   end
@@ -473,10 +606,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
 
   ## Template helpers
 
-  defp dialog_title(:new), do: "New API definition"
-  defp dialog_title(:import), do: "Import an OpenAPI file"
-  defp dialog_title(:generate), do: "Generate from the pipelines"
-  defp dialog_title(_none), do: ""
+  defp dialog_title(:new, true), do: "New schema library"
+  defp dialog_title(:new, _library?), do: "New API definition"
+  defp dialog_title(:import, _library?), do: "Import an OpenAPI file"
+  defp dialog_title(:generate, _library?), do: "Generate from the pipelines"
+  defp dialog_title(_none, _library?), do: ""
 
   defp submit_label(:import), do: "Import"
   defp submit_label(:generate), do: "Generate"
@@ -491,6 +625,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     do: Enum.flat_map(upload.entries, &upload_errors(upload, &1))
 
   defp sorted_labels(definition), do: Enum.sort(definition.labels || %{})
+
+  defp schema_count(:unknown, _namespace), do: "?"
+  defp schema_count(counts, namespace), do: Map.get(counts, namespace, 0)
 
   ## Components
 
@@ -544,17 +681,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
           >
             <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import
           </.alternera_button>
-          <.alternera_button
+          <.actions_menu
             :if={@can_write}
-            id="pipelines-apis-new"
-            variant="primary"
-            size="sm"
-            phx-click="open_dialog"
-            phx-value-kind="new"
-            phx-target={@myself}
+            id="pipelines-apis-new-menu"
+            palette_scope="New API definition"
+            trigger_id="pipelines-apis-new"
+            trigger_class="alternera-btn alternera-btn-primary alternera-btn-sm"
+            menu_id="pipelines-apis-new-menu-items"
+            width="w-48"
           >
-            <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New API
-          </.alternera_button>
+            <:trigger>
+              <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New
+              <.icon name="hero-chevron-down" class="w-3.5 h-3.5 ml-1" />
+            </:trigger>
+            <:group>
+              <button
+                type="button"
+                id="pipelines-apis-new-api"
+                phx-click="open_dialog"
+                phx-value-kind="new"
+                phx-target={@myself}
+                class="alternera-menu-item"
+              >
+                <.icon name="hero-document-text" class="w-4 h-4 mr-2" /> API
+              </button>
+              <button
+                type="button"
+                id="pipelines-apis-new-library"
+                phx-click="open_dialog"
+                phx-value-kind="library"
+                phx-target={@myself}
+                class="alternera-menu-item"
+              >
+                <.icon name="hero-rectangle-stack" class="w-4 h-4 mr-2" /> Schema library
+              </button>
+            </:group>
+          </.actions_menu>
           <.help_link topic={:pipeline_apis} />
         </div>
       </div>
@@ -657,6 +819,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
                   <th>Name</th>
                   <th>Hosts</th>
                   <th class="text-right">Operations</th>
+                  <th class="text-right">Schemas</th>
                   <th class="text-right">Revision</th>
                   <th>Labels</th>
                   <th :if={@can_write or @history?}>
@@ -667,7 +830,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
               <tbody>
                 <tr :for={definition <- @definitions} id={"pipelines-api-#{definition.id}"}>
                   <td class="min-w-[12rem]">
-                    <div class="font-medium text-gray-900 dark:text-white">{definition.name}</div>
+                    <div class="flex items-center gap-2 font-medium text-gray-900 dark:text-white">
+                      {definition.name}
+                      <.alternera_badge
+                        :if={ApiDefinitionForm.schemas_only?(definition)}
+                        id={"pipelines-api-library-#{definition.id}"}
+                        color="sky"
+                        variant="small"
+                        title="A schema library: schemas other definitions refer to, no operations and no hosts"
+                      >
+                        Library
+                      </.alternera_badge>
+                    </div>
                     <div class="text-xs text-gray-500 dark:text-gray-300">
                       <span class="font-mono">{definition.namespace}</span>
                       <span :if={definition.description not in [nil, ""]}>
@@ -679,7 +853,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
                     id={"pipelines-api-hosts-#{definition.id}"}
                     class="min-w-[10rem] text-gray-700 dark:text-gray-200"
                   >
-                    <span class={definition.reverse_site_id == nil && "font-mono text-xs"}>
+                    <span
+                      :if={ApiDefinitionForm.schemas_only?(definition)}
+                      id={"pipelines-api-schemas-only-#{definition.id}"}
+                      class="text-xs text-gray-500 dark:text-gray-300 italic"
+                    >
+                      schemas only
+                    </span>
+                    <span
+                      :if={not ApiDefinitionForm.schemas_only?(definition)}
+                      class={definition.reverse_site_id == nil && "font-mono text-xs"}
+                    >
                       {ApiDefinitionForm.hosts_text(definition, @sites)}
                     </span>
                     <span
@@ -694,6 +878,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
                     class="text-right tabular-nums"
                   >
                     {ApiDefinitionForm.operation_count(definition.document)}
+                  </td>
+                  <td
+                    id={"pipelines-api-schemas-#{definition.id}"}
+                    class="text-right tabular-nums"
+                  >
+                    {schema_count(@schema_counts, definition.namespace)}
                   </td>
                   <td id={"pipelines-api-revision-#{definition.id}"} class="text-right tabular-nums">
                     {definition.revision}
@@ -751,11 +941,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
         </div>
       <% end %>
 
+      <%!-- Schemas no definition owns: names stored before a schema's name
+           took a namespace, or a namespace without a definition. --%>
+      <section :if={@loose_schemas != []} id="pipelines-apis-loose-schemas" class="space-y-2">
+        <h3 class="text-sm font-medium text-gray-700 dark:text-gray-200">
+          Schemas not in a definition
+        </h3>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Their names have no namespace an API definition owns. They stay usable and editable.
+        </p>
+        <div class="alternera-card overflow-x-auto">
+          <table id="pipelines-apis-loose-schemas-table" class="alternera-table text-sm">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Description</th>
+                <th class="text-right">Revision</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={schema <- @loose_schemas} id={"pipelines-apis-loose-schema-#{schema.id}"}>
+                <td class="whitespace-nowrap">
+                  <button
+                    :if={@workbench?}
+                    type="button"
+                    id={"pipelines-apis-loose-schema-open-#{schema.id}"}
+                    data-workbench-open={SchemaItem.key(@tenant_id, schema.id)}
+                    class="font-mono text-blue-700 dark:text-blue-300 hover:underline"
+                  >
+                    {schema.name}
+                  </button>
+                  <span :if={not @workbench?} class="font-mono">{schema.name}</span>
+                </td>
+                <td class="min-w-[12rem] text-gray-700 dark:text-gray-200">
+                  {schema.description}
+                </td>
+                <td class="text-right tabular-nums">{schema.revision}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <.alternera_modal
         :if={@can_write}
         id="pipelines-apis-dialog"
         show={@dialog != nil}
-        title={dialog_title(@dialog)}
+        title={dialog_title(@dialog, @library?)}
         on_cancel="cancel"
         on_cancel_target={@myself}
         size="lg"
@@ -835,11 +1067,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
               </.error>
             </div>
 
+            <div :if={@dialog == :new} class="flex justify-center">
+              <div
+                id="pipelines-apis-dialog-kind"
+                role="radiogroup"
+                aria-label="What to create"
+                class="alternera-segmented"
+              >
+                <button
+                  type="button"
+                  id="pipelines-apis-dialog-kind-api"
+                  role="radio"
+                  aria-checked={to_string(not @library?)}
+                  phx-click="set_definition_kind"
+                  phx-value-kind="api"
+                  phx-target={@myself}
+                  class="alternera-segment px-3"
+                >
+                  API
+                </button>
+                <button
+                  type="button"
+                  id="pipelines-apis-dialog-kind-library"
+                  role="radio"
+                  aria-checked={to_string(@library?)}
+                  phx-click="set_definition_kind"
+                  phx-value-kind="library"
+                  phx-target={@myself}
+                  class="alternera-segment px-3"
+                >
+                  Schema library
+                </button>
+              </div>
+            </div>
+
             <ApiDefinitionForm.fields
               form={@form}
               sites={@sites}
               form_error={@form_error}
               target={@myself}
+              library={@dialog == :new and @library?}
             />
 
             <.input

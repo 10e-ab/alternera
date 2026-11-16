@@ -14,10 +14,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
     * `request` and `response`: the body contract of each side (below);
     * `name`, `description`, `access_scopes`.
 
+  The drift report reads the bodies across the whole matched chain
+  (`chain_sides/1`, by these rules within each pipeline); Generate and Add
+  to the definition read one pipeline.
+
   A side's contract is the first enabled Validate JSON step of that side
   in the pipeline's top-level steps, failing on a mismatch (On mismatch:
   Fail, the default), before any top-level step that changes the body
-  (Transform, Set, Script, Map). The request side is Before, or the own
+  (Transform, Set, Script, Map, or any step whose plugin says it writes
+  that side's body, `StepAnalysis.writes/2`; a Transform, Set, Script or
+  Map whose plugin says it writes other parts, a Script that only sets
+  context, does not count).
+  The request side is Before, or the own
   Implementation steps (an answer-only pipeline); the response side is
   After. A step's section is its side: its settings name no direction. A
   contract is `{:contract, schema}` (the step's `schema`, or for the
@@ -36,13 +44,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathParams
+  alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepKinds
 
   @validate "validate"
   @validate_api "validate_api"
   @body_changers ~w(transform set script map)
+  @respond "respond"
 
   @type side ::
           {:contract, map()} | {:definition, String.t()} | {:not_contract, String.t()} | :none
+
+  @type owned :: {side(), map() | nil}
 
   @type t :: %{
           methods: [String.t()] | nil,
@@ -72,7 +85,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
       path_params: PathParams.names(conditions),
       other_conditions: other_conditions(conditions, exact),
       request: request_side(sections),
-      response: side(sections["after"] || []),
+      response: side(sections["after"] || [], "response"),
       name: pipeline.name,
       description: Map.get(pipeline, :description),
       access_scopes: List.wrap(Map.get(pipeline, :access_scopes))
@@ -132,9 +145,115 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
     |> Enum.uniq()
   end
 
+  @doc """
+  The body contract of each side of a matched `chain` (outermost first,
+  the endpoint last, as `ApiDefinitions.Links` gives it), with the
+  pipeline that holds it: `%{request: {side, pipeline}, response: {side,
+  pipeline}}`, the pipeline nil for `:none`.
+
+  Each side is read from the client's end: the request side in the order
+  the Before sections run (outermost first, the endpoint's own
+  Implementation steps last), the response side in the order the client
+  meets the After sections (outermost first; they run innermost first, and
+  an On error's answer passes through the After of every pipeline outside
+  it). The first pipeline with a contract on that side, or a check that is
+  not one (`{:not_contract, reason}`), decides it, by `of/1`'s rules within
+  that pipeline. A contract behind a pipeline that changes the body in
+  between (a step anywhere in that side of it that writes the body, by
+  the rule above, or a Respond on the response side) does not count: the client's body is not the one it checks.
+  """
+  @spec chain_sides([map()]) :: %{request: owned(), response: owned()}
+  def chain_sides(chain) do
+    %{
+      request: across(chain, &request_reading/1),
+      response: across(chain, &response_reading/1)
+    }
+  end
+
+  defp request_reading(pipeline) do
+    sections = Flow.sections(pipeline)
+    own = own_steps(sections["implementation"] || [])
+
+    {request_side(sections),
+     changes_body?(sections["before"] || [], "request") or changes_body?(own, "answer")}
+  end
+
+  defp response_reading(pipeline) do
+    steps = Flow.sections(pipeline)["after"] || []
+    {side(steps, "response"), changes_body?(steps, "response")}
+  end
+
+  defp across(pipelines, reading) do
+    Enum.reduce_while(pipelines, {{:none, nil}, nil}, fn pipeline, {none, changed_by} ->
+      case reading.(pipeline) do
+        {:none, true} -> {:cont, {none, changed_by || pipeline}}
+        {:none, false} -> {:cont, {none, changed_by}}
+        {found, _changes?} -> {:halt, {{behind(found, changed_by), pipeline}, changed_by}}
+      end
+    end)
+    |> elem(0)
+  end
+
+  defp behind(found, nil), do: found
+  defp behind({:not_contract, _reason} = found, _changed_by), do: found
+
+  defp behind(_found, changed_by),
+    do: {:not_contract, "pipeline #{changed_by.name} changes the body between it and the client"}
+
+  # Anywhere in the steps, containers included; a Respond replaces the
+  # response's body.
+  defp changes_body?(steps, direction) do
+    Enum.any?(steps, fn node ->
+      not Node.disabled?(node) and
+        ((direction == "response" and Node.step_kind(node) == @respond) or
+           body_changer?(node, direction) or
+           node
+           |> Node.children()
+           |> Enum.any?(fn {_segment, list} -> changes_body?(list, direction) end))
+    end)
+  end
+
+  # A step that, with its settings on this side, writes that side's body:
+  # what its plugin says it writes (`StepAnalysis.writes/2`), so a Script
+  # that sets context or a Set of a header leaves the body alone. A
+  # Transform, Set, Script or Map whose plugin does not say is taken to
+  # write it; any other step that does not say, not.
+  defp body_changer?(node, direction) do
+    kind = Node.step_kind(node)
+
+    if Node.type(node) == :step and is_binary(kind) and not validate?(node) do
+      settings = directed(kind, Node.settings(node), direction)
+
+      case StepAnalysis.writes(%{"plugin" => kind, "settings" => settings}, direction) do
+        nil -> kind in @body_changers
+        parts -> body_part(direction) in parts
+      end
+    else
+      false
+    end
+  end
+
+  # A directional plugin's stored settings name no direction (its section
+  # is its side), and what it writes depends on one: given as the runner
+  # and the editor give it (`Runner.Prepare.side_direction/2`).
+  defp directed(kind, settings, direction) do
+    case StepKinds.fetch(kind) do
+      {:ok, plugin} ->
+        if Map.get(StepKinds.meta(plugin), :directional, false) == true,
+          do: Map.put(settings, "direction", direction),
+          else: settings
+
+      :error ->
+        settings
+    end
+  end
+
+  defp body_part("response"), do: :response_body
+  defp body_part(_request_or_answer), do: :request_body
+
   defp request_side(sections) do
-    case side(sections["before"] || []) do
-      :none -> side(own_steps(sections["implementation"] || []))
+    case side(sections["before"] || [], "request") do
+      :none -> side(own_steps(sections["implementation"] || []), "answer")
       found -> found
     end
   end
@@ -144,14 +263,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
     if Flow.pivot_kind(implementation), do: [], else: implementation
   end
 
-  defp side(steps) do
-    case top_level(steps) do
+  defp side(steps, direction) do
+    case top_level(steps, direction) do
       :none -> if nested?(steps), do: nested(), else: :none
       found -> found
     end
   end
 
-  defp top_level(steps) do
+  defp top_level(steps, direction) do
     Enum.reduce_while(steps, {:clean, :none}, fn step, {state, _found} ->
       cond do
         Node.disabled?(step) ->
@@ -160,7 +279,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
         validate?(step) ->
           {:halt, {state, contract(step, state)}}
 
-        Node.step_kind(step) in @body_changers ->
+        body_changer?(step, direction) ->
           {:cont, {:changed, :none}}
 
         true ->

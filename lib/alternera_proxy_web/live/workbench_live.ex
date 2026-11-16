@@ -116,6 +116,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   import AlterneraProxyWeb.NotificationHelpers
 
   alias AlterneraProxy.Pipelines.Schedules
+  alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxyWeb.LiveUserAuth
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.Item
@@ -983,11 +984,17 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     end
   end
 
-  # A pipeline saved or deleted, or a tenant's schedules changed: every tab
-  # hears of it, since several can draw the same pipeline, or call it, or
-  # list it (`OtherPipelines`), and none of them stops the others.
+  # A pipeline saved or deleted, a tenant's schedules or registry schemas
+  # changed: every tab hears of it, since several can draw the same
+  # pipeline, or call it, or list it (`OtherPipelines`, an API definition's
+  # schemas), and none of them stops the others.
   defp route_to_items(socket, message)
-       when elem(message, 0) in [:pipeline_changed, :pipelines_deleted, :schedules_changed] do
+       when elem(message, 0) in [
+              :pipeline_changed,
+              :pipelines_deleted,
+              :schedules_changed,
+              :pipeline_schemas_changed
+            ] do
     socket =
       Enum.reduce(socket.assigns.tabs.tabs, socket, fn %{key: key}, socket ->
         # A tab an earlier one's effects closed is not offered it.
@@ -1323,16 +1330,19 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   # The page tenant's pipeline saves (`Changes.Meta`), whoever made them:
   # a flow tab draws a save made outside its draft, an agent's or another
   # user's, which no editing session tells it of (`route_to_items/2`). Its
-  # schedule changes likewise, for a flow tab's Schedules sheet.
+  # schedule changes likewise, for a flow tab's Schedules sheet, and its
+  # registry schema writes, for an API definition tab's Schemas.
   defp follow_pipelines(old, new) do
     if old do
       Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, "pipelines:#{old}")
       Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, Schedules.tenant_topic(old))
+      Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, SchemaRegistry.topic(old))
     end
 
     if new do
       Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipelines:#{new}")
       Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, Schedules.tenant_topic(new))
+      Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, SchemaRegistry.topic(new))
     end
 
     :ok

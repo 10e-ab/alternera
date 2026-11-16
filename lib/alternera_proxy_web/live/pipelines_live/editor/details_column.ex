@@ -2,7 +2,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
   @moduledoc """
   The pipeline editor's Details column (`PipelinesLive.Editor`), left of
   the steps: the source exchange and last match (`ActivityLinks`), the
-  Connected Exchange box, the pipeline's own fields (name, description,
+  Connected Exchange box, the API section (`PipelinesLive.ApiSection`),
+  the pipeline's own fields (name, description,
   priority, deadline, body limit, what over the limit does, how failures
   are logged), its access block (`AccessFields`), its labels, the Parameters and Context panels, where it
   nests, and its match conditions.
@@ -17,7 +18,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
   alias AlterneraProxy.Pipelines.PathLabel
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.Components.ConditionEditor
+  alias AlterneraProxyWeb.PipelinesLive.ApiSection
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
@@ -63,6 +66,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
   attr :body_match_max_bytes, :integer, required: true
   attr :tenant_id, :string, required: true
   attr :current_user, :any, required: true
+
+  attr :can_write, :boolean,
+    default: false,
+    doc: "the user may write pipelines (the API section's actions)"
+
   attr :myself, :any, required: true
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
@@ -122,6 +130,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
           opened_exchange_id={@opened_exchange_id}
           myself={@myself}
           dom_prefix={@dom_prefix}
+        />
+        <%!-- The saved pipeline against the tenant's API definitions, as
+           under its card on the flow canvas; not for a private one, which
+           no request reaches. --%>
+        <.live_component
+          :if={@pipeline.id && not Private.private?(@given_pipeline)}
+          module={ApiSection}
+          id={@dom_prefix <> "pipeline-editor-api-section-#{@pipeline.id}"}
+          prefix={@dom_prefix <> "pipeline-editor"}
+          class="w-full"
+          pipeline={@given_pipeline}
+          tenant_id={@tenant_id}
+          current_user={@current_user}
+          can_write={@can_write}
         />
         <div class="relative">
           <label

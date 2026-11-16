@@ -223,12 +223,12 @@ defmodule AlterneraProxy.ExportImport.SchemaImportTest do
   end
 
   test "schemas new here that refer to each other in a cycle are refused", ctx do
-    create!(ctx.source, "a", %{"type" => "object"})
-    create!(ctx.source, "b", %{"properties" => %{"a" => %{"$ref" => "registry:a"}}})
-    a = schemas(ctx.source)["a"]
+    create!(ctx.source, "x/a", %{"type" => "object"})
+    create!(ctx.source, "x/b", %{"properties" => %{"a" => %{"$ref" => "registry:x/a"}}})
+    a = schemas(ctx.source)["x/a"]
 
     {:ok, _} =
-      Schema.update(a, %{body: %{"properties" => %{"b" => %{"$ref" => "registry:b"}}}},
+      Schema.update(a, %{body: %{"properties" => %{"b" => %{"$ref" => "registry:x/b"}}}},
         authorize?: false,
         tenant: ctx.source.id
       )
@@ -243,7 +243,7 @@ defmodule AlterneraProxy.ExportImport.SchemaImportTest do
     assert schemas(ctx.target) == %{}
 
     # With one of them here already, the cycle imports.
-    create!(ctx.target, "a", %{"type" => "object"})
+    create!(ctx.target, "x/a", %{"type" => "object"})
     assert %{created: 1, updated: 1, failed: 0} = import!(zip, ctx, :overwrite_all).schemas
   end
 

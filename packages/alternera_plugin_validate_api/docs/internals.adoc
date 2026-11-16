@@ -98,4 +98,6 @@ a mismatch and checks the body (`body` not `false`) is `{:definition,
 name}`. `Drift` shows the request body and responses of such a step as
 `:same` when `name` is the report's definition, with a note, and as
 `:differs` naming the other definition otherwise; Generate and Add to the
-definition write no body for it.
+definition write no body for it. The report reads such a step in any
+pipeline of the operation's chain, not only the endpoint
+(`Contract.chain_sides/1`).

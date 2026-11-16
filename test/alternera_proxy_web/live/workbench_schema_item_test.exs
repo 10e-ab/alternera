@@ -4,8 +4,9 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
   it edits and saves the schema with its labels, creates one from
   `schema:<tenant>:new` and takes the saved schema's key, shows a refused
   save under its field, asks before closing over unsaved changes and
-  deletes the schema. With the Workbench on, the Schemas tab's New and Edit
-  open it instead of the modal, and a write in it reloads the tab's list.
+  deletes the schema. Its API definition's Schemas sub-tab opens it from a
+  row and from New, and a write anywhere reloads that sub-tab's list; the
+  tab names the definition that owns the schema.
 
   As in `workbench_reverse_site_item_test.exs`, the hook's events are
   pushed with `render_hook/3`.
@@ -16,8 +17,10 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
   import AlterneraProxy.TestHelpers
   import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
   alias AlterneraProxyWeb.WorkbenchLive
 
@@ -287,38 +290,65 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     refute has_element?(view, "#workbench-tab-0-select")
   end
 
-  test "the Schemas tab opens the editor for New and Edit", %{schema: schema} = ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_tab=schemas&schemas_view=table")
+  test "the definition's Schemas sub-tab opens the editor for a row and for New",
+       %{schema: schema} = ctx do
+    {:ok, definition} =
+      ApiDefinition.get_by_name(ctx.tenant.id, "orders", actor: ctx.user, tenant: ctx.tenant.id)
 
-    # No Workbench runs beside a page under test: the open is queued for
-    # the Workbench hook, in the page's tenant's key.
-    view |> element("#pipelines-schema-edit-#{schema.id}") |> render_click()
-    assert_push_event(view, "workbench:open", %{item: key})
-    assert key == SchemaItem.key(ctx.tenant.id, schema.id)
+    # A definition that only holds schemas opens on them.
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, definition.id))
 
-    view |> element("#pipelines-schemas-new") |> render_click()
-    assert_push_event(view, "workbench:open", %{item: new_key})
-    assert new_key == SchemaItem.key(ctx.tenant.id, :new)
+    view |> element("#p0-api-definition-schema-open-#{schema.id}") |> render_click()
+    assert SchemaItem.key(ctx.tenant.id, schema.id) in tab_keys(view)
 
-    refute has_element?(view, "#pipelines-schema-modal")
-    refute has_element?(view, "#pipelines-schema-form")
+    view |> element("#workbench-tab-0-select") |> render_click()
+    view |> element("#p0-api-definition-schemas-new") |> render_click()
+    assert SchemaItem.key(ctx.tenant.id, {:new, "orders"}) in tab_keys(view)
   end
 
-  test "a write by any writer reloads the Schemas tab", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_tab=schemas&schemas_view=table")
+  test "a write by any writer reloads the definition's Schemas sub-tab", ctx do
+    {:ok, definition} =
+      ApiDefinition.get_by_name(ctx.tenant.id, "orders", actor: ctx.user, tenant: ctx.tenant.id)
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, definition.id))
 
     # Written as the MCP tools or an import write: the resource tells the
-    # page (`SchemaRegistry.saved/1`), no page of its own involved.
+    # Workbench (`SchemaRegistry.saved/1`), no page of its own involved.
     {:ok, line} =
       Schema.create(%{tenant_id: ctx.tenant.id, name: "orders/Line", body: @order},
         actor: ctx.user,
         tenant: ctx.tenant.id
       )
 
-    assert_eventually(fn -> assert has_element?(view, "#pipelines-schema-#{line.id}") end)
+    assert_eventually(fn ->
+      assert has_element?(view, "#p0-api-definition-schema-#{line.id}")
+    end)
 
     :ok = Schema.destroy(line, actor: ctx.user, tenant: ctx.tenant.id)
 
-    assert_eventually(fn -> refute has_element?(view, "#pipelines-schema-#{line.id}") end)
+    assert_eventually(fn ->
+      refute has_element?(view, "#p0-api-definition-schema-#{line.id}")
+    end)
+  end
+
+  test "names the API definition that owns it", %{schema: schema} = ctx do
+    {:ok, definition} =
+      ApiDefinition.get_by_name(ctx.tenant.id, "orders", actor: ctx.user, tenant: ctx.tenant.id)
+
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
+
+    assert has_element?(
+             view,
+             ~s(#p0-pipelines-schema-owner-link[data-workbench-open="#{ApiDefinitionItem.key(ctx.tenant.id, definition.id)}"]),
+             "orders"
+           )
+  end
+
+  defp tab_keys(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#workbench-tabs [data-workbench-tab]")
+    |> LazyHTML.attribute("data-workbench-tab")
   end
 end

@@ -377,7 +377,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
                 name={"parameters[#{index}][schema]"}
                 value={schema_text(row)}
                 placeholder="orders/Order"
-                title="The name of a schema on the Schemas tab; the value must match it"
+                title="The name of a stored schema (an API definition's Schemas tab); the value must match it"
                 aria-label="Parameter schema"
                 autocomplete="off"
                 spellcheck="false"

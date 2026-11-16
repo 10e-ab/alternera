@@ -116,10 +116,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
       get?: true,
       not_found_error?: false
 
-    define :create
+    # `create/2` below goes through `ApiDefinitions.create/2`, which
+    # inserts with this or turns a schema library into the new API.
+    define :insert, action: :create
     define :update
     define :destroy
   end
+
+  @doc """
+  Creates a definition, or turns the schema library holding its namespace
+  into it (`ApiDefinitions.create/2`). `insert/2` is the plain create.
+  """
+  @spec create(map(), keyword()) :: {:ok, Ash.Resource.record()} | {:error, term()}
+  def create(attrs, opts \\ []), do: ApiDefinitions.create(attrs, opts)
 
   actions do
     defaults [:read]
@@ -196,6 +205,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
       primary? true
       require_atomic? false
       validate {ApiDefinitions.NotInUse, []}, before_action?: true
+      change before_action(&ApiDefinitions.delete_held_schemas/2)
       change after_transaction(&__MODULE__.saved/3)
     end
   end

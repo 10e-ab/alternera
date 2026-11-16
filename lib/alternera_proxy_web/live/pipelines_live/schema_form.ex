@@ -1,10 +1,9 @@
 defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   @moduledoc """
-  A stored JSON Schema's form (`AlterneraProxy.Pipelines.Schema`), shared by
-  the Schemas tab's modal (`PipelinesLive.SchemasTab`, the Workbench
-  switched off) and the Workbench's schema editor (`Workbench.SchemaItem`),
-  as `TenantShow.ReverseSiteForm` is by the Sites page and
-  `Workbench.ReverseSiteItem`.
+  A stored JSON Schema's form (`AlterneraProxy.Pipelines.Schema`), drawn by
+  the Workbench's schema editor (`Workbench.SchemaItem`), and the pieces an
+  API definition's Schemas sub-tab (`Workbench.ApiDefinitionItem`) lists
+  them with (`list_in_namespace/3`, `uses_list/1`, `label_pills/1`).
 
   It holds the fields and the writes: the form's params
   (`blank_params/0`, `params_of/1`), the labels rows (`labels_from_params/2`,
@@ -15,9 +14,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   problems, marked in the editor as it is typed, read in a task by
   `check_source/4`), and `fields/1`,
   the form's inputs, which each caller wraps in its own `<.form>`. Every id
-  in `fields/1` starts with `dom_prefix` (none in the modal; the Workbench
-  pane's, `Workbench.dom_prefix/1`, in the editor), so the modal and a tab
-  in each pane have ids, and code editors, of their own.
+  in `fields/1` starts with `dom_prefix` (the Workbench pane's,
+  `Workbench.dom_prefix/1`), so a tab in each pane has ids, and code
+  editors, of its own. A new schema made from a definition has its
+  `namespace` fixed: the user types the short name, and `full_name/2`
+  puts the namespace before it.
 
   Every write tells the pages listing the tenant's schemas, whoever makes
   it (`SchemaRegistry.saved/1`), and they read their list again.
@@ -29,6 +30,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   require Phoenix.LiveView
 
   alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.YamlText
@@ -89,16 +92,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
       "" -> labels
       key -> Map.put(labels, key, value)
     end
-  end
-
-  @doc """
-  The labels a save stores: the rows as posted, and a pair typed into the
-  new row and not yet added, so Enter in that row does not drop it.
-  """
-  def labels_to_save(form_params, drawn) do
-    form_params
-    |> labels_from_params(drawn)
-    |> put_label(new_label_from_params(form_params))
   end
 
   ## Writes
@@ -342,6 +335,81 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
     end
   end
 
+  @doc """
+  The schemas directly under `namespace` (the ones its API definition owns,
+  `ApiDefinitions.schema_names/2`), read as `user`, sorted by name; none
+  when the read fails (logged).
+  """
+  @spec list_in_namespace(String.t(), String.t(), term()) :: {:ok, [Schema.t()]} | :error
+  def list_in_namespace(tenant_id, namespace, user) do
+    case ApiDefinitions.schema_names(tenant_id, namespace) do
+      [] ->
+        {:ok, []}
+
+      names ->
+        Schema
+        |> Ash.Query.filter(tenant_id == ^tenant_id and name in ^names)
+        |> Ash.Query.sort(:name)
+        |> Ash.read(actor: user, tenant: tenant_id)
+        |> case do
+          {:ok, schemas} ->
+            {:ok, schemas}
+
+          {:error, error} ->
+            Logger.error(
+              "#{@log} schemas under #{namespace} of tenant #{tenant_id} not read for " <>
+                "#{user_id(user)}: #{inspect(error)}"
+            )
+
+            :error
+        end
+    end
+  end
+
+  @doc """
+  The API definition that owns schemas named under `namespace`, read as
+  `user`: `{:ok, definition}`, `{:ok, nil}` when the namespace has none (or
+  `namespace` is nil, a name stored before names took one), or `:error`
+  (logged).
+  """
+  @spec owner(String.t() | nil, String.t(), term()) :: {:ok, ApiDefinition.t() | nil} | :error
+  def owner(nil, _tenant_id, _user), do: {:ok, nil}
+
+  def owner(namespace, tenant_id, user) do
+    ApiDefinition
+    |> Ash.Query.filter(tenant_id == ^tenant_id and namespace == ^namespace)
+    |> Ash.read_one(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, definition} ->
+        {:ok, definition}
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} the API definition of namespace #{namespace} in tenant #{tenant_id} not " <>
+            "read for #{user_id(user)}: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
+  @doc """
+  A new schema's whole name: `namespace/<short>` when the form has its
+  namespace fixed, else what was typed. Blank stays blank.
+  """
+  @spec full_name(String.t() | nil, String.t() | nil) :: String.t()
+  def full_name(namespace, typed) do
+    case {namespace, String.trim(typed || "")} do
+      {_namespace, ""} -> ""
+      {nil, name} -> name
+      {namespace, name} -> namespace <> "/" <> name
+    end
+  end
+
+  @doc "`name` without its namespace (`Order` for `orders/Order`)."
+  @spec short_name(String.t()) :: String.t()
+  def short_name(name), do: name |> String.split("/") |> List.last()
+
   @doc "`tenant_id`'s schema `id`, read as `user`: `{:error, :not_found}` when there is none."
   @spec get(String.t(), String.t(), term()) :: {:ok, Schema.t()} | {:error, term()}
   def get(id, tenant_id, user) do
@@ -359,23 +427,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   @doc ~S(The reference a step pastes: `{"$ref": "registry:<name>"}`.)
   def ref_text(name), do: ~s({"$ref": "registry:#{name}"})
 
-  # The name the form is for: the saved one, or the one typed.
-  defp form_name(%Schema{name: name}, _form), do: name
+  # The name the form is for: the saved one, or the one typed (under the
+  # fixed namespace, when there is one).
+  defp form_name(%Schema{name: name}, _form, _namespace), do: name
 
-  defp form_name(_new, form) do
-    case String.trim(form[:name].value || "") do
-      "" -> "<name>"
+  defp form_name(_new, form, namespace) do
+    case full_name(namespace, form[:name].value) do
+      "" -> full_name(namespace, "<name>")
       name -> name
     end
   end
 
   # The names a text's `$ref` may take: the tenant's schemas and the one
   # being written (a schema may refer to itself).
-  defp ref_names(names, editing, form) do
+  defp ref_names(names, editing, form, namespace) do
     own =
       case editing do
         %Schema{name: name} -> name
-        _new -> String.trim(form[:name].value || "")
+        _new -> full_name(namespace, form[:name].value)
       end
 
     names
@@ -404,6 +473,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   attr :dom_prefix, :string, default: ""
   attr :target, :any, required: true
 
+  attr :namespace, :string,
+    default: nil,
+    doc: "a new schema's fixed namespace: the name field takes the short name after it"
+
   attr :fill, :boolean,
     default: false,
     doc:
@@ -421,38 +494,69 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
       {@form_error}
     </.callout>
 
-    <%= if @editing == :new do %>
-      <.input
-        field={@form[:name]}
-        id={@dom_prefix <> "pipelines-schema-name"}
-        type="text"
-        label="Name"
-        placeholder="orders/Order"
-        class="mt-2 block w-full font-mono"
-        autocomplete="off"
-      />
-    <% else %>
-      <div>
-        <span class="block text-sm font-medium text-gray-700 dark:text-gray-200">
-          Name
-        </span>
-        <p id={@dom_prefix <> "pipelines-schema-form-name"} class="mt-2 font-mono text-sm">
-          {@editing.name}
-          <span class="ml-2 text-xs font-sans text-gray-500 dark:text-gray-300">
-            revision {@editing.revision}
+    <%= cond do %>
+      <% @editing == :new and is_binary(@namespace) -> %>
+        <div>
+          <label
+            for={@dom_prefix <> "pipelines-schema-name"}
+            class="block text-sm font-medium text-gray-700 dark:text-gray-200"
+          >
+            Name
+          </label>
+          <div class="mt-2 flex items-center gap-1">
+            <span
+              id={@dom_prefix <> "pipelines-schema-namespace"}
+              class="font-mono text-sm text-gray-500 dark:text-gray-300 shrink-0"
+            >
+              {@namespace}/
+            </span>
+            <input
+              type="text"
+              id={@dom_prefix <> "pipelines-schema-name"}
+              name={@form[:name].name}
+              value={@form[:name].value}
+              placeholder="Order"
+              autocomplete="off"
+              class={[
+                "alternera-input flex-1 min-w-0 font-mono",
+                @form[:name].errors != [] && "alternera-input-error"
+              ]}
+            />
+          </div>
+          <.error :for={message <- field_messages(@form[:name])}>{message}</.error>
+        </div>
+      <% @editing == :new -> %>
+        <.input
+          field={@form[:name]}
+          id={@dom_prefix <> "pipelines-schema-name"}
+          type="text"
+          label="Name"
+          placeholder="orders/Order"
+          class="mt-2 block w-full font-mono"
+          autocomplete="off"
+        />
+      <% true -> %>
+        <div>
+          <span class="block text-sm font-medium text-gray-700 dark:text-gray-200">
+            Name
           </span>
-        </p>
-      </div>
+          <p id={@dom_prefix <> "pipelines-schema-form-name"} class="mt-2 font-mono text-sm">
+            {@editing.name}
+            <span class="ml-2 text-xs font-sans text-gray-500 dark:text-gray-300">
+              revision {@editing.revision}
+            </span>
+          </p>
+        </div>
     <% end %>
 
     <div class="flex items-center gap-2 text-sm">
       <span class="text-gray-500 dark:text-gray-300">Refer to it as</span>
       <code id={@dom_prefix <> "pipelines-schema-ref"} class="font-mono text-xs">
-        {ref_text(form_name(@editing, @form))}
+        {ref_text(form_name(@editing, @form, @namespace))}
       </code>
       <.copy_button
         id={@dom_prefix <> "pipelines-schema-ref-copy"}
-        text={ref_text(form_name(@editing, @form))}
+        text={ref_text(form_name(@editing, @form, @namespace))}
         size={:sm}
       />
     </div>
@@ -588,7 +692,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
         phx-hook="LuaEditor"
         data-language="json_schema_yaml"
         data-paste-json="convert_json"
-        data-fields={Jason.encode!(ref_names(@names, @editing, @form))}
+        data-fields={Jason.encode!(ref_names(@names, @editing, @form, @namespace))}
         data-editor-parent={@dom_prefix <> "pipelines-schema-body-cm"}
         data-editor-src={~p"/assets/js/lua_editor.js"}
         data-labelled-by={@dom_prefix <> "pipelines-schema-body-label"}
@@ -600,6 +704,77 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
         ]}
       >{Phoenix.HTML.Form.normalize_value("textarea", @form[:source].value)}</textarea>
       <.error :for={message <- field_messages(@form[:source])}>{message}</.error>
+    </div>
+    """
+  end
+
+  ## The pieces a list of schemas draws
+
+  attr :uses, :any,
+    required: true,
+    doc: "`:unknown`, or the schema's uses (`SchemaRegistry.UsedBy`)"
+
+  @doc """
+  What refers to a schema (`SchemaRegistry.UsedBy.all/1`): steps and
+  parameters of stored pipelines, each linked to its pipeline's flow, API
+  definitions and other schemas; `?` when the uses could not be read.
+  """
+  def uses_list(assigns) do
+    ~H"""
+    <%= case @uses do %>
+      <% :unknown -> %>
+        <span class="text-gray-500 dark:text-gray-300" title="The uses could not be read">
+          ?
+        </span>
+      <% [] -> %>
+        <span class="text-gray-500 dark:text-gray-300">Nothing</span>
+      <% uses -> %>
+        <ul class="space-y-0.5">
+          <li :for={use <- uses} class="text-xs">
+            <%= if use.kind in [:step, :parameter] do %>
+              <.link
+                navigate={~p"/pipelines/#{use.pipeline_id}/flow"}
+                class="text-blue-700 dark:text-blue-300 hover:underline"
+              >
+                {use.pipeline_name}
+              </.link>
+              <span class="text-gray-500 dark:text-gray-300">
+                {if use.kind == :step,
+                  do: "step #{use.step}",
+                  else: "parameter #{use.parameter}"}
+              </span>
+            <% else %>
+              <span class="text-gray-500 dark:text-gray-300">
+                {if use.kind == :definition, do: "API definition", else: "schema"}
+              </span>
+              <span class="font-mono">
+                {if use.kind == :definition, do: use.definition_name, else: use.name}
+              </span>
+            <% end %>
+          </li>
+        </ul>
+    <% end %>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :labels, :map, required: true, doc: "the schema's labels"
+
+  @doc "A schema's labels as `key: value` badges, in key order."
+  def label_pills(assigns) do
+    assigns = assign(assigns, :pairs, Enum.sort(assigns.labels || %{}))
+
+    ~H"""
+    <div :if={@pairs != []} id={@id} class="flex flex-wrap items-center gap-1">
+      <.alternera_badge
+        :for={{key, value} <- @pairs}
+        color="indigo"
+        variant="small"
+        title={"#{key}: #{value}"}
+        class="max-w-[14rem] truncate"
+      >
+        <span class="opacity-70">{key}:</span> {value}
+      </.alternera_badge>
     </div>
     """
   end

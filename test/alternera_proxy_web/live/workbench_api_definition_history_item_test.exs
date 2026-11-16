@@ -59,8 +59,14 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionHistoryItemTest do
     user = create_user(%{current_tenant_id: tenant.id})
     opts = [actor: user, tenant: tenant.id]
 
+    # Saved as an import saves it, its definition following: the
+    # definition's history starts with its own first version, not with a
+    # schema library it took over.
     {:ok, schema} =
-      Schema.create(%{tenant_id: tenant.id, name: "orders/Order", body: @order_v1}, opts)
+      Schema.create(
+        %{tenant_id: tenant.id, name: "orders/Order", body: @order_v1},
+        Keyword.put(opts, :context, %{definition_follows: true})
+      )
 
     {:ok, definition} =
       ApiDefinition.create(

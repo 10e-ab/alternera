@@ -355,7 +355,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
     end
 
     test "checks hosts, the document and its references", ctx do
-      assert {:error, error} = create_definition(ctx, %{hosts: []})
+      # Hosts are needed once the document has an operation; without one
+      # it is a library of schemas.
+      with_operation = %{
+        "openapi" => "3.1.0",
+        "info" => %{"title" => "Shop", "version" => "1"},
+        "paths" => %{"/x" => %{"get" => %{"responses" => %{}}}}
+      }
+
+      assert {:error, error} = create_definition(ctx, %{hosts: [], document: with_operation})
       assert Exception.message(error) =~ "name a reverse site or list at least one host"
 
       assert {:error, error} = create_definition(ctx, %{hosts: ["*"]})

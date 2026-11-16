@@ -6357,7 +6357,8 @@ request head is visible, so the token cannot affect that decision.
 `Pipelines.Schema` is a tenant's stored JSON Schema (table
 `pipeline_schemas`): `name`, unique in the tenant, of segments of letters,
 digits, `_`, `.` and `-` joined by `/` for a namespace (`orders/Order`,
-`SchemaRegistry.Closure.valid_name?/1`), `description`, `format`
+`SchemaRegistry.Closure.valid_name?/1`; a new one needs a namespace, whose
+API definition owns it, see <<api-definitions>>), `description`, `format`
 (`json_schema` alone), `source`, `body` and `revision`. `source` is the
 schema as the user wrote it, in YAML, comments and key order kept, and
 `body` the map read from it: `Pipelines.YamlSource.Change` reads a save's
@@ -6390,8 +6391,9 @@ elsewhere since refuses its write. Every save and the delete are kept in
 `pipeline_schemas_versions` (AshPaperTrail, snapshots), which have no
 foreign key to the row and outlive it. The name cannot be changed.
 `labels`, a map of text to text (at most 20, each up to 100 characters,
-`SchemaRegistry.Validate`), only groups the Schemas tab's tree; a change
-to them, like one to the description, keeps the revision.
+`SchemaRegistry.Validate`), are shown as pills beside the schema on its
+definition's Schemas sub-tab and change nothing else; a change to them,
+like one to the description, keeps the revision.
 
 A body or a step refers to a stored schema with `{"$ref":
 "registry:<name>"}`. A plugin marks a settings field that holds a schema
@@ -6439,8 +6441,8 @@ A save or delete, by any writer, calls `SchemaRegistry.saved/1`:
 `ClearCacheAfterChange.announce/1`, so every node clears the tenant's
 prepared pipelines and the next request prepares them with what the
 lookup reads, and `{:pipeline_schemas_changed, tenant_id}` on
-`SchemaRegistry.topic/1`, which the Pipelines page's Schemas tab reloads
-on. A compiled tenant keeps its module until it is compiled
+`SchemaRegistry.topic/1`, which the Pipelines page's APIs tab and the
+Workbench's tabs reload on. A compiled tenant keeps its module until it is compiled
 again, as after a pipeline save; an activation compiles as it always does.
 
 A schema save is checked by `SchemaRegistry.Validate`: a valid name, a body
@@ -6500,7 +6502,60 @@ list of exact hosts and `*.suffix` patterns, at most 50, never both
 (`ApiDefinitions.Validate`, which also holds the document to `openapi`
 3.1.x with `info.title`, `info.version` and a `paths` object, at most
 2,097,152 bytes as JSON, every `registry:` reference naming a stored
-schema).
+schema). A document with no operations (`ApiDefinitions.operations?/1`:
+no `paths`, or an empty one) needs neither: a definition that only holds
+schemas.
+
+A definition owns the registry schemas directly under its namespace
+(`ApiDefinitions.namespace_of/1`, everything before a name's last `/`;
+`ApiDefinitions.schema_names/2`), and the rules keep every namespaced
+schema owned:
+
+* `Schema`'s create refuses a name without a namespace (`Schema.namespaced/2`)
+  and, in its after-action, gives a namespace without a definition a
+  schema library (`ApiDefinitions.ensure_for_namespace/2`: named after
+  the namespace, else `<namespace> schemas`, else that with a six-character
+  tag of the namespace's MD5, `library_name/2`; no hosts; document
+  `schemas_document/1`, title the namespace, empty `paths`), inserted as
+  the system actor in the same transaction. An import's schema saves carry
+  `definition_follows: true` in their context and skip it, since the
+  import creates the definition after them.
+* `ApiDefinition.create/2` is `ApiDefinitions.create/2`, not the
+  generated interface (that is `ApiDefinition.insert/2`): in one
+  transaction, when a library (`ApiDefinitions.library?/1`: no hosts, no
+  reverse site, no operations) holds the namespace and the new definition
+  is an API (hosts, a site, or an operation in its document or its
+  source), it updates the library's row with the new attributes, keeping
+  its id, versions and release pins, and drops the generated description;
+  otherwise it inserts, and the unique namespace refuses a second holder.
+  A changeset the nested write rolled back with is returned as its error
+  class.
+* Both take the namespace's transaction-scoped advisory lock first
+  (`ApiDefinitions.lock_namespace/2`, `pg_advisory_xact_lock` of
+  `api_definition_namespace:<tenant>:<namespace>`), so concurrent first
+  schemas of a namespace make one library.
+* An update cannot change the namespace while schemas are under the old
+  one (`ApiDefinitions.Validate`).
+* A destroy deletes the schemas under the namespace with the definition
+  (`ApiDefinitions.delete_held_schemas/2`: after the definition, as the
+  system actor, context `with_definition: true`, which
+  `SchemaRegistry.Validate.NotInUse` passes), and is refused while any of
+  them has a use (`SchemaRegistry.UsedBy.all/1`) other than the
+  definition's own document or a schema of the same namespace, naming the
+  schema and what uses it.
+* The archive import (`ExportImport.Importer`) saves a schema with
+  `definition_follows: true` when the file brings a definition for its
+  namespace, and afterwards gives any such namespace whose definition did
+  not land a library (`ensure_for_namespace/2`).
+
+The migration `ApiDefinitionsOwnSchemaNamespaces` gave every namespace
+that had schemas and no definition one as `ensure_for_namespace/2` makes
+it, with a first `create` version row (`to_jsonb` of the row, timestamps
+dropped, action name `own_schema_namespaces`, which its `down` deletes
+by while the row is still at revision 1) so history and release pins
+read it. A schema stored without a
+namespace before the rule keeps its name and stays editable; it belongs to
+no definition.
 
 `ApiDefinitions.Import.run/4` reads an OpenAPI 3.0 or 3.1 file (JSON, else
 YAML, at most 4,194,304 bytes), converts 3.0 to 3.1 in its schema objects
@@ -6610,8 +6665,24 @@ template (else its exact path: an `equals` path condition, not negated,
 without `{` or `}`) and the template's names, its name and description, its access scopes, and each
 side's body contract, the first enabled top-level Validate JSON of Before
 (or of an answering Implementation) and of After that fails on a mismatch
-and comes before any step that changes the body (Transform, Set, Script,
-Map); one that does not count is reported with why. A Validate API
+and comes before any step that changes the body (below); one that does
+not count is reported with why. The report takes the
+bodies from the whole chain (`Contract.chain_sides/1`), every other fact
+from the endpoint: each side is walked from the client's end, outermost
+pipeline first (the request side in the order the Before sections run, the
+endpoint's own Implementation last; the response side in the order the
+client meets the After sections, which run innermost first and which an
+On error's answer passes through too), and the first pipeline with a check
+on that side, counting or not, decides it. A contract behind a pipeline
+whose side holds, anywhere and containers included, a step that writes
+that side's body is `{:not_contract, ...}` naming that pipeline; a note
+names the pipeline holding the check when it is not the endpoint. A step
+writes the body when its plugin says so (`StepAnalysis.writes/2`, the
+settings given the section's `direction` as the runner gives it), when it
+is a Respond on the response side, or when it is a Transform, Set, Script
+or Map whose plugin does not say; the same test, top-level only, is the
+"step that changes the body" of a single pipeline, so a Script that only
+sets a variable is not one. A Validate API
 definition step (`validate_api`) placed the same way, with the request
 body or the response body check on, is `{:definition, name}` on that
 side: the body and responses facts are `:same` against that definition,

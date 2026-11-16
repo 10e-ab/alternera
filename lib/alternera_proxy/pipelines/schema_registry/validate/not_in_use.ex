@@ -2,6 +2,9 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Validate.NotInUse do
   @moduledoc """
   Refuses deleting a registry schema that a stored step, another stored
   schema or an API definition refers to (`SchemaRegistry.UsedBy`), naming the first few.
+  A delete with its API definition (context `with_definition: true`,
+  `ApiDefinitions.delete_held_schemas/2`) was checked there, against uses
+  outside the definition, and passes.
   """
 
   use Ash.Resource.Validation
@@ -11,6 +14,8 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Validate.NotInUse do
   @shown 5
 
   @impl true
+  def validate(%{context: %{with_definition: true}}, _opts, _context), do: :ok
+
   def validate(changeset, _opts, _context) do
     %{tenant_id: tenant_id, name: name} = changeset.data
 

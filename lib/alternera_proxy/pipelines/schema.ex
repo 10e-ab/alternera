@@ -4,9 +4,12 @@ defmodule AlterneraProxy.Pipelines.Schema do
   step, a `json_schema` test assertion or another schema, as
   `{"$ref": "registry:<name>"}`.
 
-  A name is unique in its tenant and may carry a namespace
-  (`orders/Order`), so an imported definition's `Error` does not collide
-  with another's. `format` is `:json_schema` alone today; it is there so
+  A name is unique in its tenant and carries a namespace (`orders/Order`),
+  so an imported definition's `Error` does not collide with another's: the
+  API definition with that namespace owns the schema, and a new schema in a
+  namespace without one gets a definition that only holds schemas
+  (`ApiDefinitions.ensure_for_namespace/2`). A name without a namespace is
+  refused on create; one stored before that rule is kept. `format` is `:json_schema` alone today; it is there so
   another format can come without reshaping the rows.
 
   `source` is the schema as the user wrote it, in YAML (`YamlSource`): its
@@ -36,6 +39,7 @@ defmodule AlterneraProxy.Pipelines.Schema do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshPaperTrail.Resource]
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.YamlSource
 
@@ -109,7 +113,9 @@ defmodule AlterneraProxy.Pipelines.Schema do
       accept [:tenant_id, :name, :description, :format, :source, :body, :labels]
       change {YamlSource.Change, value: :body, max_bytes: @max_source_bytes}
       validate {SchemaRegistry.Validate, []}, before_action?: true
+      change before_action(&__MODULE__.namespaced/2)
       change before_action(&__MODULE__.first_revision/2)
+      change after_action(&__MODULE__.ensure_definition/3)
       change after_transaction(&__MODULE__.saved/3)
     end
 
@@ -194,8 +200,9 @@ defmodule AlterneraProxy.Pipelines.Schema do
       constraints max_length: 1000
     end
 
-    # Key-value labels the Schemas tab groups by, as pipelines and tests
-    # have; a change to them keeps the revision.
+    # Key-value labels, shown beside the schema on its API definition's
+    # Schemas tab, as pipelines and tests have; a change to them keeps the
+    # revision.
     attribute :labels, :map do
       allow_nil? false
       default %{}
@@ -259,6 +266,42 @@ defmodule AlterneraProxy.Pipelines.Schema do
       :revision,
       SchemaRegistry.first_revision(tenant_id, name)
     )
+  end
+
+  @doc false
+  # A new schema goes under a namespace (`orders/Order`): the API
+  # definition with that namespace owns it.
+  def namespaced(changeset, _context) do
+    name = Ash.Changeset.get_attribute(changeset, :name)
+
+    if is_binary(name) and ApiDefinitions.namespace_of(name) == nil,
+      do:
+        Ash.Changeset.add_error(changeset,
+          field: :name,
+          message:
+            "needs a namespace, the API definition that owns it: <namespace>/#{name} " <>
+              "(common/#{name}, orders/#{name})"
+        ),
+      else: changeset
+  end
+
+  @doc false
+  # The namespace gets a schema library when it has no definition
+  # (`ApiDefinitions.ensure_for_namespace/2`), in the same transaction. An
+  # import, which creates the definition itself after its schemas, says so
+  # with `definition_follows: true` in the context.
+  def ensure_definition(changeset, schema, _context) do
+    if Map.get(changeset.context, :definition_follows) == true do
+      {:ok, schema}
+    else
+      namespace = ApiDefinitions.namespace_of(schema.name)
+
+      case ApiDefinitions.ensure_for_namespace(schema.tenant_id, namespace) do
+        :ok -> {:ok, schema}
+        # Logged by `ensure_for_namespace/2`.
+        {:error, error} -> {:error, error}
+      end
+    end
   end
 
   @doc false

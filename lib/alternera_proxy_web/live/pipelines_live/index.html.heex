@@ -134,7 +134,6 @@
           <:tab id="executions" label="Executions" />
           <:tab id="stores" label="Stores" />
           <:tab id="schedules" label="Schedules" />
-          <:tab id="schemas" label="Schemas" />
           <:tab id="apis" label="APIs" />
           <:tab id="releases" label="Releases" />
         </.alternera_tabs>
@@ -813,18 +812,6 @@
         current_user={@current_user}
         timezone={@timezone}
         write_access={@pipeline_write_access}
-      />
-
-      <%!-- Schemas Tab: stored JSON Schemas Validate JSON steps refer to --%>
-      <.live_component
-        :if={@active_tab == "schemas"}
-        module={AlterneraProxyWeb.PipelinesLive.SchemasTab}
-        id="pipelines-schemas-tab-component"
-        tenant_id={@tenant_id}
-        current_user={@current_user}
-        timezone={@timezone}
-        write_access={@pipeline_write_access}
-        url_params={@schemas_url_params}
       />
 
       <%!-- APIs Tab: OpenAPI definitions compared with the pipelines --%>

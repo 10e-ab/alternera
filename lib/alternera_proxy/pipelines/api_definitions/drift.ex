@@ -2,7 +2,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   @moduledoc """
   The drift report of an API definition: per operation, which pipelines
   handle it (`ApiDefinitions.Links`) and each fact on which the definition
-  and the endpoint pipeline disagree. Read-only: nothing here changes a
+  and the pipelines disagree: the endpoint for every fact but the bodies,
+  the whole chain for those. Read-only: nothing here changes a
   pipeline or the definition (the apply actions are a later step).
 
   Two sides can be compared (`side:`):
@@ -19,9 +20,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     * `:path_params`: the operation's `in: path` names against the
       endpoint's template variables;
     * `:request_body`, `:responses`: the JSON schema of the request body,
-      and of each response status, against the endpoint's body contract
-      (`ApiDefinitions.Contract`); a Validate JSON that is not the contract
-      is said why;
+      and of each response status, against the chain's body contract
+      (`ApiDefinitions.Contract.chain_sides/1`): the check nearest the
+      client on that side, in the endpoint or in a pipeline wrapped around
+      it, unless a pipeline between it and the client changes the body;
+      the note names the pipeline when it is not the endpoint, and a
+      Validate JSON that is not the contract is said why;
     * `:name`: the `operationId` against the pipeline's name, and
       `:summary` against its description, each only when the definition
       states one;
@@ -31,7 +35,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
       conditions have no pipeline form).
 
   A fact is `:same`, `:differs`, `:definition_only` or `:pipeline_only`.
-  A body or the responses that the pipeline's Validate API definition step
+  A body or the responses that the chain's Validate API definition step
   checks against this definition (`Contract`'s `{:definition, name}`) are
   `:same`, whatever the definition says; against another definition,
   `:differs`, its note naming that one. Either way a body or responses
@@ -134,7 +138,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
 
         facts =
           if endpoint,
-            do: facts(operation, Map.fetch!(contracts, endpoint.id), definition.name),
+            do:
+              facts(
+                operation,
+                Map.fetch!(contracts, endpoint.id),
+                Contract.chain_sides(link.chain),
+                endpoint,
+                definition.name
+              ),
             else: []
 
         %{
@@ -188,11 +199,23 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
 
   # ---- Facts --------------------------------------------------------------------
 
-  defp facts(operation, contract, name) do
+  # The bodies come from the whole chain (`Contract.chain_sides/1`); every
+  # other fact from the endpoint.
+  defp facts(operation, contract, sides, endpoint, name) do
+    {request, request_owner} = sides.request
+    {response, response_owner} = sides.response
+
     [
       path_params(operation, contract),
-      body(:request_body, "Request body", operation.request_schema, contract.request, name),
-      responses(operation, contract.response, name),
+      body(
+        :request_body,
+        "Request body",
+        operation.request_schema,
+        request,
+        holder(request_owner, endpoint),
+        name
+      ),
+      responses(operation, response, holder(response_owner, endpoint), name),
       text_fact(:name, "Name", operation.operation_id, contract.name),
       text_fact(:summary, "Summary", operation.summary, contract.description),
       security(operation, contract)
@@ -223,50 +246,65 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   defp path_params(operation, contract),
     do: fact(:path_params, "Path parameters", operation.path_params, contract.path_params)
 
-  defp body(key, label, schema, side, name) do
+  # Whose step a note names: the endpoint's ("the pipeline's") or an outer
+  # pipeline's in the chain.
+  defp holder(nil, _endpoint), do: "the pipeline's"
+  defp holder(%{id: id}, %{id: id}), do: "the pipeline's"
+  defp holder(owner, _endpoint), do: "pipeline #{owner.name}'s"
+
+  defp outer_note("the pipeline's"), do: nil
+  defp outer_note(holder), do: "checked by #{holder} Validate JSON"
+
+  defp body(key, label, schema, side, holder, name) do
     case side do
       {:definition, ^name} ->
         if schema,
-          do: fact(key, label, schema, schema, status: :same, note: checked_by_definition())
+          do: fact(key, label, schema, schema, status: :same, note: checked_by_definition(holder))
 
       {:definition, other} ->
         if schema,
-          do: fact(key, label, schema, nil, status: :differs, note: other_definition(other))
+          do:
+            fact(key, label, schema, nil,
+              status: :differs,
+              note: other_definition(holder, other)
+            )
 
       {:contract, %{"by_status" => _}} ->
         fact(key, label, schema, nil,
-          note: "the pipeline's Validate JSON checks the response, not this"
+          note: "#{holder} Validate JSON checks the response, not this"
         )
 
       {:contract, contract} ->
-        fact(key, label, schema, contract)
+        fact(key, label, schema, contract, note: outer_note(holder))
 
       {:not_contract, reason} ->
-        fact(key, label, schema, nil, note: "a Validate JSON is there, but #{reason}")
+        fact(key, label, schema, nil, note: not_contract_note(holder, reason))
 
       :none ->
         if schema, do: fact(key, label, schema, nil), else: nil
     end
   end
 
-  defp responses(operation, side, name) do
+  defp responses(operation, side, holder, name) do
     defined = for {status, %{} = schema} <- operation.responses, into: %{}, do: {status, schema}
 
     case side do
       {:definition, checked} ->
-        if defined != %{}, do: definition_responses(defined, checked, name)
+        if defined != %{}, do: definition_responses(defined, checked, holder, name)
 
       {:contract, %{"by_status" => by_status}} ->
-        fact(:responses, "Responses", empty_nil(defined), empty_nil(by_status))
+        fact(:responses, "Responses", empty_nil(defined), empty_nil(by_status),
+          note: outer_note(holder)
+        )
 
       {:contract, schema} ->
         fact(:responses, "Responses", empty_nil(defined), %{"default" => schema},
-          note: "the pipeline checks every status against one schema"
+          note: "#{holder} Validate JSON checks every status against one schema"
         )
 
       {:not_contract, reason} ->
         fact(:responses, "Responses", empty_nil(defined), nil,
-          note: "a Validate JSON is there, but #{reason}"
+          note: not_contract_note(holder, reason)
         )
 
       :none ->
@@ -274,25 +312,30 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     end
   end
 
-  defp definition_responses(defined, name, name),
+  defp definition_responses(defined, name, holder, name),
     do:
       fact(:responses, "Responses", defined, defined,
         status: :same,
-        note: checked_by_definition()
+        note: checked_by_definition(holder)
       )
 
-  defp definition_responses(defined, other, _name),
+  defp definition_responses(defined, other, holder, _name),
     do:
       fact(:responses, "Responses", defined, nil,
         status: :differs,
-        note: other_definition(other)
+        note: other_definition(holder, other)
       )
 
-  defp checked_by_definition,
-    do: "the pipeline's Validate API definition step checks it against this definition"
+  defp checked_by_definition(holder),
+    do: "#{holder} Validate API definition step checks it against this definition"
 
-  defp other_definition(name),
-    do: "the pipeline's Validate API definition step checks it against API definition #{name}"
+  defp other_definition(holder, name),
+    do: "#{holder} Validate API definition step checks it against API definition #{name}"
+
+  defp not_contract_note("the pipeline's", reason), do: "a Validate JSON is there, but #{reason}"
+
+  defp not_contract_note(holder, reason),
+    do: "a Validate JSON is in #{String.trim_trailing(holder, "'s")}, but #{reason}"
 
   defp empty_nil(map) when map == %{}, do: nil
   defp empty_nil(map), do: map

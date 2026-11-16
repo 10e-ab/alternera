@@ -173,9 +173,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
     pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
     definition = definition!(ctx, %{"/orders/{id}" => @get_order})
 
-    # Without release control the live side is what is stored.
+    # Without release control the live side is what is stored. (The
+    # definition took over the schema library its schema made, so its
+    # revision is past 1.)
     {:ok, report} = Drift.report(definition, side: :live)
-    assert report.revision == 1
+    assert report.revision == definition.revision
     assert row(report, "GET /orders/{id}").link.kind == :one_to_one
     refute Releases.control?(ctx.tenant.id)
   end
@@ -223,6 +225,156 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
 
     assert {:error, _} =
              PipelineSeed.pipeline("#{definition.id} POST /nope", ctx.tenant.id, ctx.user)
+  end
+
+  describe "bodies across the chain" do
+    defp continue_pipeline!(ctx, name, priority, attrs) do
+      pipeline!(
+        ctx,
+        name,
+        [],
+        Map.merge(
+          %{priority: priority, implementation: [%{"id" => "continue", "type" => "continue"}]},
+          attrs
+        )
+      )
+    end
+
+    defp by_status(schemas) do
+      validate("response", nil, %{"schemas" => schemas})
+      |> Map.update!("settings", &Map.delete(&1, "schema"))
+    end
+
+    defp script(id),
+      do: %{"id" => id, "plugin" => "script", "settings" => %{"source" => "return nil"}}
+
+    @order_ref %{"$ref" => "registry:shop/Order"}
+
+    test "a wrapper's response check counts, after a wrapper that builds the body", ctx do
+      checker =
+        continue_pipeline!(ctx, "Check", 10, %{after: [by_status(%{"200" => @order_ref})]})
+
+      _builder = continue_pipeline!(ctx, "Build", 20, %{after: [script("build")]})
+      pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
+
+      {:ok, report} = Drift.report(definition!(ctx, %{"/orders/{id}" => @get_order}))
+
+      row = row(report, "GET /orders/{id}")
+      responses = fact(row, :responses)
+      assert responses.status == :same
+      assert responses.note == "checked by pipeline #{checker.name}'s Validate JSON"
+      refute row.drift?
+    end
+
+    test "the check nearest the client wins over the endpoint's", ctx do
+      continue_pipeline!(ctx, "Check", 10, %{after: [by_status(%{"200" => @order})]})
+
+      pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")], %{
+        after: [by_status(%{"200" => @order_ref})]
+      })
+
+      {:ok, report} = Drift.report(definition!(ctx, %{"/orders/{id}" => @get_order}))
+
+      assert fact(row(report, "GET /orders/{id}"), :responses).status == :differs
+    end
+
+    test "a wrapper that changes the body voids the check behind it", ctx do
+      changer = continue_pipeline!(ctx, "Reshape", 10, %{after: [script("reshape")]})
+
+      pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")], %{
+        after: [by_status(%{"200" => @order_ref})]
+      })
+
+      {:ok, report} = Drift.report(definition!(ctx, %{"/orders/{id}" => @get_order}))
+
+      responses = fact(row(report, "GET /orders/{id}"), :responses)
+      assert responses.status == :definition_only
+
+      assert responses.note =~
+               "pipeline #{changer.name} changes the body between it and the client"
+    end
+
+    test "the request body is read from the outermost Before inwards", ctx do
+      continue_pipeline!(ctx, "Check request", 10, %{before: [validate("request", @order)]})
+
+      pipeline!(ctx, "Create order", [method("POST"), template("/orders")], %{
+        before: [validate("request", %{"type" => "string"})]
+      })
+
+      post = %{
+        "post" => %{
+          "requestBody" => %{"content" => %{"application/json" => %{"schema" => @order}}},
+          "responses" => %{}
+        }
+      }
+
+      {:ok, report} = Drift.report(definition!(ctx, %{"/orders" => post}))
+
+      request = fact(row(report, "POST /orders"), :request_body)
+      assert request.status == :same
+      assert request.note =~ "Check request"
+    end
+
+    test "a wrapper's Script that only sets a variable leaves the checks behind it", ctx do
+      context = %{
+        "id" => "context",
+        "plugin" => "script",
+        "settings" => %{
+          "source" => "return req.method",
+          "target" => %{"in" => "vars", "name" => "seen"}
+        }
+      }
+
+      continue_pipeline!(ctx, "Context", 10, %{
+        before: [context],
+        after: [%{context | "id" => "context-out"}]
+      })
+
+      pipeline!(ctx, "Create order", [method("POST"), template("/orders")], %{
+        before: [validate("request", @order)],
+        after: [by_status(%{"200" => @order_ref})]
+      })
+
+      post = %{
+        "post" => %{
+          "requestBody" => %{"content" => %{"application/json" => %{"schema" => @order}}},
+          "responses" => %{
+            "200" => %{
+              "description" => "ok",
+              "content" => %{"application/json" => %{"schema" => @order_ref}}
+            }
+          }
+        }
+      }
+
+      {:ok, report} = Drift.report(definition!(ctx, %{"/orders" => post}))
+
+      row = row(report, "POST /orders")
+      assert fact(row, :request_body).status == :same
+      assert fact(row, :responses).status == :same
+      refute row.drift?
+    end
+
+    test "a request changed before it reaches the endpoint's check is no contract", ctx do
+      continue_pipeline!(ctx, "Reshape", 10, %{before: [script("reshape")]})
+
+      pipeline!(ctx, "Create order", [method("POST"), template("/orders")], %{
+        before: [validate("request", @order)]
+      })
+
+      post = %{
+        "post" => %{
+          "requestBody" => %{"content" => %{"application/json" => %{"schema" => @order}}},
+          "responses" => %{}
+        }
+      }
+
+      {:ok, report} = Drift.report(definition!(ctx, %{"/orders" => post}))
+
+      request = fact(row(report, "POST /orders"), :request_body)
+      assert request.status == :definition_only
+      assert request.note =~ "pipeline Reshape changes the body between it and the client"
+    end
   end
 
   describe "a base path" do

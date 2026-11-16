@@ -214,6 +214,26 @@ defmodule AlterneraProxyWeb.Workbench do
   end
 
   @doc """
+  Hands `message` to the tab `key` of the Workbench of the page that owns
+  `socket` (`{:workbench_item, key, message}`), from the page or from
+  inside the Workbench alike. Sent after `open/3` of the same key, it
+  reaches the tab that open made. `{:error, :not_running}` without a
+  Workbench.
+  """
+  @spec send_item(Phoenix.LiveView.Socket.t(), String.t(), term()) ::
+          :ok | {:error, :not_running}
+  def send_item(socket, key, message) do
+    case lookup(Phoenix.LiveView.transport_pid(socket)) do
+      {:ok, pid} ->
+        send(pid, {:workbench_item, key, message})
+        :ok
+
+      :error ->
+        {:error, :not_running}
+    end
+  end
+
+  @doc """
   Publishes what the calling Workbench shows (`on_screen/1`) as its value
   in the registry. A Workbench that is not registered (refused, or the
   registry missing) publishes nothing.

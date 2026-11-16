@@ -5,7 +5,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
     * a name and a namespace, the namespace a registry name
       (`SchemaRegistry.Closure.valid_name?/1`: `orders`, `shop/orders`);
     * labels as a schema's (`SchemaRegistry.Validate.check_labels/1`);
-    * either a reverse site or a list of hosts, not both, each host exact
+    * either a reverse site or a list of hosts, not both (neither, for a
+      document with no operations: a library of schemas), each host exact
       or `*.suffix` (`HostPattern.validate_match_host/1`, which also takes
       the any-host `*`; a definition refuses it), at most
       `ApiDefinition.max_hosts/0`, none twice;
@@ -15,13 +16,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
       with a `title` and a `version`, `paths` an object if present), within
       `ApiDefinition.max_document_bytes/0` as JSON, whose `registry:`
       references all name schemas of the tenant. A 3.0 document is
-      converted on import (`ApiDefinitions.OpenApi`), not here.
+      converted on import (`ApiDefinitions.OpenApi`), not here;
+    * on an update, a namespace that stays while registry schemas are
+      under it: the definition owns them (`ApiDefinitions.schema_names/2`).
   """
 
   use Ash.Resource.Validation
 
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
@@ -34,12 +38,36 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
     with :ok <- name(get.(:name)),
          :ok <- namespace(get.(:namespace)),
          :ok <- SchemaValidate.check_labels(get.(:labels)),
-         :ok <- hosts(get.(:reverse_site_id), get.(:hosts) || []),
+         :ok <- hosts(get.(:reverse_site_id), get.(:hosts) || [], get.(:document)),
          :ok <- base_path(get.(:base_path)),
-         :ok <- document(get.(:document)) do
-      references(get.(:tenant_id), get.(:document))
+         :ok <- document(get.(:document)),
+         :ok <- references(get.(:tenant_id), get.(:document)) do
+      namespace_kept(changeset)
     end
   end
+
+  # The definition owns the registry schemas under its namespace, so the
+  # namespace cannot move away from them: they would be left without a
+  # definition.
+  defp namespace_kept(%{action_type: :update} = changeset) do
+    old = changeset.data.namespace
+
+    names =
+      if Ash.Changeset.changing_attribute?(changeset, :namespace),
+        do: ApiDefinitions.schema_names(changeset.data.tenant_id, old),
+        else: []
+
+    if names == [],
+      do: :ok,
+      else:
+        {:error,
+         field: :namespace,
+         message:
+           "cannot change while schemas are under #{old}: move or delete " <>
+             Enum.join(Enum.take(names, 5), ", ")}
+  end
+
+  defp namespace_kept(_changeset), do: :ok
 
   defp base_path(path) do
     if BasePath.valid?(path),
@@ -68,15 +96,20 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
          message: "use letters, digits, _, . and -, with / between levels (orders, shop/orders)"}
   end
 
-  defp hosts(site_id, hosts) when is_binary(site_id) and hosts != [],
+  defp hosts(site_id, hosts, _document) when is_binary(site_id) and hosts != [],
     do: {:error, field: :hosts, message: "name a reverse site or list hosts, not both"}
 
-  defp hosts(site_id, []) when is_binary(site_id), do: :ok
+  defp hosts(site_id, [], _document) when is_binary(site_id), do: :ok
 
-  defp hosts(_site_id, []),
-    do: {:error, field: :hosts, message: "name a reverse site or list at least one host"}
+  # A definition with no operations (a library of schemas, `common`)
+  # answers no requests, so it needs no hosts.
+  defp hosts(_site_id, [], document) do
+    if ApiDefinitions.operations?(document),
+      do: {:error, field: :hosts, message: "name a reverse site or list at least one host"},
+      else: :ok
+  end
 
-  defp hosts(_site_id, hosts) do
+  defp hosts(_site_id, hosts, _document) do
     cond do
       length(hosts) > ApiDefinition.max_hosts() ->
         {:error, field: :hosts, message: "at most #{ApiDefinition.max_hosts()} hosts"}

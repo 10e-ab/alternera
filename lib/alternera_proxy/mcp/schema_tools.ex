@@ -82,13 +82,15 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
       schemas with $ref: registry:<name>, itself included. A step refers to
       it the same way, in a Validate JSON step's schema. A change of the
       text makes a new revision; with release control on, live traffic
-      reads it only after a release.
+      reads it only after a release. The API definition with the schema's
+      namespace owns it; a new schema in a namespace without one creates a
+      definition that only holds schemas (no hosts, no operations).
       """
 
       argument :name, :string do
         allow_nil? false
 
-        description "Letters, digits, _, . and -, with / between a namespace and a name (orders/Order); a name cannot be changed"
+        description "<namespace>/<Name>: letters, digits, _, . and -, with / between levels (orders/Order); a new schema needs a namespace, and a name cannot be changed"
       end
 
       argument :source, :string,
@@ -99,7 +101,7 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
 
       argument :labels, :map,
         description:
-          "Key-value labels the Schemas tab groups by (text keys and values); left out keeps them as they are"
+          "Key-value labels shown beside the schema on its API definition's Schemas tab (text keys and values); left out keeps them as they are"
 
       run fn input, context ->
         with_context(context, "save_schema", fn tenant_id, opts ->
