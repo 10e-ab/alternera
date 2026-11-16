@@ -113,7 +113,9 @@ defmodule AlterneraProxyWeb.Components.VersionDiff do
 
   defp render_simple_diff(assigns) do
     ~H"""
-    <div class="flex items-center gap-2 px-3 py-1 text-sm">
+    <%!-- Top-aligned: a long new value wraps over many lines, and the
+         old one (or "(none)") stays by its first line. --%>
+    <div class="flex items-start gap-2 px-3 py-1 text-sm" data-simple-diff>
       <span class="bg-red-100 dark:bg-red-500/15 text-red-800 dark:text-red-300 px-2 py-0.5 rounded line-through font-mono">
         {format_value(@from)}
       </span>

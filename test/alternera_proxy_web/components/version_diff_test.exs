@@ -57,4 +57,15 @@ defmodule AlterneraProxyWeb.Components.VersionDiffTest do
     assert LazyHTML.query(document, "[data-field-diff]") |> LazyHTML.attribute("tabindex") == []
     refute LazyHTML.query(document, "[data-field-diff] .overflow-x-auto") |> Enum.empty?()
   end
+
+  # Visual only: the class is the one thing to check. A long new value
+  # wraps over many lines; the old side stays by its first.
+  test "a one-line change keeps the old value at the top beside a long new one" do
+    html = rendered(%{"body" => %{from: nil, to: String.duplicate("x", 5_000)}})
+
+    [box] =
+      html |> LazyHTML.from_fragment() |> LazyHTML.query("[data-simple-diff]") |> Enum.to_list()
+
+    assert box |> LazyHTML.attribute("class") |> hd() =~ "items-start"
+  end
 end
