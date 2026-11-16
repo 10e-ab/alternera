@@ -145,7 +145,7 @@ parameters:
     schema: orders/Order
 ```
 
-A Call step, a script's `pipeline.call`, a schedule or an inner pipeline
+A Call step, a script's `pipeline.call`, a trigger or an inner pipeline
 that passes a value which does not match fails with `input_error`, which
 names the parameter and why but never shows the value. A default must
 match the schema too, and the save refuses one that does not. A schema

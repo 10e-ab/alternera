@@ -206,10 +206,10 @@ defmodule AlterneraProxy.Accounts.Tenant do
     :cache_wait_ms
   ]
 
-  # Pipeline schedules: the cap on a tenant's scheduled runs in flight, the
-  # sum of `max_parallel` over its enabled schedules
-  # (`Pipelines.Schedules.Validate`).
-  @schedule_fields [:max_scheduled_runs]
+  # Pipeline triggers: the cap on a tenant's trigger runs in flight, the
+  # sum of `max_parallel` over its enabled triggers
+  # (`Pipelines.Triggers.Validate`).
+  @trigger_fields [:max_trigger_runs]
 
   # Async steps: the cap on a tenant's async runs in flight on one node
   # (`Pipelines.AsyncRuns`).
@@ -266,7 +266,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
                             @monitor_fields ++
                             @connection_quota_fields ++
                             @store_fields ++
-                            @schedule_fields ++
+                            @trigger_fields ++
                             @async_fields ++
                             @testing_fields ++
                             @tree_view_fields ++
@@ -523,10 +523,10 @@ defmodule AlterneraProxy.Accounts.Tenant do
       description "Update pipeline Store and cache limits"
     end
 
-    update :update_schedules do
-      accept @schedule_fields
+    update :update_triggers do
+      accept @trigger_fields
       require_atomic? false
-      description "Update the pipeline schedules limit"
+      description "Update the pipeline triggers limit"
     end
 
     update :update_async do
@@ -1642,13 +1642,13 @@ defmodule AlterneraProxy.Accounts.Tenant do
       constraints min: 0, max: 60_000
     end
 
-    attribute :max_scheduled_runs, :integer do
+    attribute :max_trigger_runs, :integer do
       allow_nil? false
       default 20
       public? true
       constraints min: 0, max: 1_000
 
-      description "Most scheduled pipeline runs this tenant may have in flight at once: the sum of max_parallel over its enabled schedules. Checked when a schedule is saved or enabled, so lowering it leaves running schedules running. Default 20."
+      description "Most trigger runs this tenant may have in flight at once: the sum of max_parallel over its enabled triggers. Checked when a trigger is saved or enabled, so lowering it leaves running triggers running. Default 20."
     end
 
     attribute :max_async_runs, :integer do
@@ -2186,7 +2186,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
       {:monitor, :update_monitor, @monitor_fields},
       {:connection_quota, :update_connection_quota, @connection_quota_fields},
       {:store, :update_store, @store_fields},
-      {:schedules, :update_schedules, @schedule_fields},
+      {:triggers, :update_triggers, @trigger_fields},
       {:async, :update_async, @async_fields},
       {:testing, :update_testing, @testing_fields},
       {:tree_views, :update_tree_views, @tree_view_fields},

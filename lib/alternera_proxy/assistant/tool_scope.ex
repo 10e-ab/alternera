@@ -109,19 +109,19 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # call, in the tenant's Recipes tab: two tools fewer in every list.
     :list_recipes,
     :delete_recipe,
-    # The cap on a tenant's scheduled runs: a person's call, on the
+    # The cap on a tenant's trigger runs: a person's call, on the
     # Settings tab, and one tool fewer in every list.
-    :update_tenant_schedules,
+    :update_tenant_triggers,
     # The cap on a tenant's async runs: likewise.
     :update_tenant_async,
-    # Pipeline schedules: not offered until the tool budget
+    # Pipeline triggers: not offered until the tool budget
     # (`Assistant.ContextBudget`) is raised for them. External MCP clients
     # have them.
-    :list_pipeline_schedules,
-    :get_pipeline_schedule,
-    :save_pipeline_schedule,
-    :delete_pipeline_schedule,
-    :run_pipeline_schedule_now,
+    :list_pipeline_triggers,
+    :get_pipeline_trigger,
+    :save_pipeline_trigger,
+    :delete_pipeline_trigger,
+    :run_pipeline_trigger_now,
     # Returns the preview token, a secret that opens unreleased pipelines.
     :new_release_preview_token,
     # The whole file of a release, recorded values with it.

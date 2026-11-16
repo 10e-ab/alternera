@@ -220,11 +220,11 @@ defmodule AlterneraProxy.Plugins.SqsRunTest do
     refute_receive {:called, _call}
   end
 
-  # The schedule's shape of a consumer: an empty receive returns
+  # The trigger's shape of a consumer: an empty receive returns
   # (`when_empty: return`) in the head phase, and a callee that returned
   # has ended, so the body phase does not run its delete with no message
   # (which failed `invalid_config` on every poll of an idle queue).
-  test "an empty receive in a scheduled run ends it, with no delete", %{tenant: tenant} do
+  test "an empty receive in a trigger run ends it, with no delete", %{tenant: tenant} do
     Application.put_env(:alternera_proxy, :sqs_run_test_body, ~s({"Messages":[]}))
 
     cache_work(tenant)
@@ -281,7 +281,7 @@ defmodule AlterneraProxy.Plugins.SqsRunTest do
         )
       )
 
-    harness = CallHarness.scheduled_caller(consumer, %{}, tenant_id: tenant.id)
+    harness = CallHarness.trigger_caller(consumer, %{}, tenant_id: tenant.id)
 
     # The Call counts as a body step, so the harness's Respond after it
     # waits for the body: the head goes on, and the body phase answers.

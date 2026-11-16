@@ -93,7 +93,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
     schemas = opts |> Keyword.get(:schemas, []) |> Enum.map(&Exporter.export_schema/1)
     api_definitions = export_api_definitions(Keyword.get(opts, :api_definitions, []), tenant.id)
 
-    # Each pipeline as its file holds it, with its schedules: the
+    # Each pipeline as its file holds it, with its triggers: the
     # manifest in `meta.yaml` reads their variables too.
     names = Exporter.pipeline_names(pipelines)
     users = if pipelines == [], do: %{}, else: Exporter.proxy_user_names(tenant.id)
@@ -101,7 +101,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
     exported =
       Enum.map(pipelines, fn pipeline ->
         {pipeline,
-         Exporter.export_pipeline(pipeline, names, users, scope: scope, schedules: :read)}
+         Exporter.export_pipeline(pipeline, names, users, scope: scope, triggers: :read)}
       end)
 
     meta =
@@ -120,7 +120,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
       }
       |> mark_masked(scope)
       |> Exporter.with_requires(
-        Exporter.with_schedules(pipelines, Enum.map(exported, &elem(&1, 1))),
+        Exporter.with_triggers(pipelines, Enum.map(exported, &elem(&1, 1))),
         tenant.id
       )
       |> drop_variable_values(Keyword.get(opts, :variable_values, true))

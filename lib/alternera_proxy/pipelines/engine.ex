@@ -141,8 +141,8 @@ defmodule AlterneraProxy.Pipelines.Engine do
     end
   end
 
-  # The caller named the pipelines (`:candidate_pipelines`, a schedule's
-  # run, `Pipelines.Schedules.Run`): they run interpreted, with no host
+  # The caller named the pipelines (`:candidate_pipelines`, a trigger's
+  # run, `Pipelines.Triggers.Run`): they run interpreted, with no host
   # check and no release preview, whatever the request's host.
   defp apply_given(request, tenant_id, opts) do
     start_time = System.monotonic_time(:microsecond)
@@ -1295,7 +1295,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
   defp with_async_by(execution_data, _pipeline), do: execution_data
 
-  # A consume schedule's run of one message (`CallHarness.message_caller/4`):
+  # A source trigger's run of one message (`CallHarness.message_caller/4`):
   # its rows say which message it was (`PipelineExecution.consumed/1`).
   defp with_consumed(summary, %{consumed: %{} = consumed}),
     do: Map.put(summary, :consumed, consumed)

@@ -61,11 +61,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   import AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers, only: [format_bytes: 1]
 
   # Valid section names for settings - prevents atom table exhaustion from user input
-  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor store schedules async testing)a
+  @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor store triggers async testing)a
 
   # Every section, as `?group=` names it.
   @sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning
-               storage_tuning monitor store schedules async tree_views testing)
+               storage_tuning monitor store triggers async tree_views testing)
 
   # The settings pages and the sections each one edits, in the order they
   # stack and save. The page ids are the tenant page's `?tenants_tab=`.
@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     {"privacy", ~w(masking redaction)},
     {"rate_limits", ~w(rate_limits)},
     {"automock", ~w(testing)},
-    {"performance", ~w(pool_tuning store schedules async)},
+    {"performance", ~w(pool_tuning store triggers async)},
     {"storage", ~w(file_storage storage_tuning)},
     {"display", ~w(monitor tree_views)}
   ]
@@ -92,7 +92,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     "storage_tuning" => "Body size limits",
     "monitor" => "Monitor and search",
     "store" => "Store and cache",
-    "schedules" => "Pipeline schedules",
+    "triggers" => "Pipeline triggers",
     "async" => "Async runs",
     "tree_views" => "Tree views",
     "testing" => "Auto-mock and staleness"
@@ -150,13 +150,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     :cache_wait_ms
   ]
 
-  # Pipeline schedules: the cap on the tenant's scheduled runs in flight
-  # (`Pipelines.Schedules.Validate`). Never nil: an empty field saves the
+  # Pipeline triggers: the cap on the tenant's trigger runs in flight
+  # (`Pipelines.Triggers.Validate`). Never nil: an empty field saves the
   # attribute's default.
-  @schedule_fields [:max_scheduled_runs]
+  @trigger_fields [:max_trigger_runs]
 
   # Async steps: the cap on the tenant's async runs in flight on one node
-  # (`Pipelines.AsyncRuns`). Never nil, as the schedules cap.
+  # (`Pipelines.AsyncRuns`). Never nil, as the triggers cap.
   @async_fields [:max_async_runs]
 
   # Licensed settings this tab can move back to their free-tier defaults after
@@ -190,7 +190,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
       |> Map.merge(storage_defaults)
       |> Map.merge(monitor_defaults)
       |> Map.merge(store_defaults)
-      |> Map.merge(schedule_defaults())
+      |> Map.merge(trigger_defaults())
       |> Map.merge(async_defaults())
 
     socket =
@@ -1000,8 +1000,8 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     end)
   end
 
-  defp build_section_form_data("schedules", tenant, _defaults),
-    do: whole_number_form_data(@schedule_fields, tenant)
+  defp build_section_form_data("triggers", tenant, _defaults),
+    do: whole_number_form_data(@trigger_fields, tenant)
 
   defp build_section_form_data("async", tenant, _defaults),
     do: whole_number_form_data(@async_fields, tenant)
@@ -1313,8 +1313,8 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
   # An empty field saves the default; text that is not a number goes to the
   # resource as typed, which refuses it.
-  defp build_section_update_params("schedules", params),
-    do: whole_number_params(@schedule_fields, schedule_defaults(), params)
+  defp build_section_update_params("triggers", params),
+    do: whole_number_params(@trigger_fields, trigger_defaults(), params)
 
   defp build_section_update_params("async", params),
     do: whole_number_params(@async_fields, async_defaults(), params)
@@ -1740,15 +1740,15 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   defp pro_only_section?(section) when section in ~w(rate_limits), do: true
   defp pro_only_section?(_), do: false
 
-  # The schedule fields' defaults, the resource's own.
-  defp schedule_defaults, do: resource_defaults(@schedule_fields)
+  # The trigger fields' defaults, the resource's own.
+  defp trigger_defaults, do: resource_defaults(@trigger_fields)
 
   defp async_defaults, do: resource_defaults(@async_fields)
 
   defp resource_defaults(fields),
     do: Map.new(fields, &{&1, ResourceInfo.attribute(Tenant, &1).default})
 
-  # A card of whole numbers that are never nil (schedules, async).
+  # A card of whole numbers that are never nil (triggers, async).
   defp whole_number_form_data(fields, tenant) do
     Map.new(fields, fn field ->
       {to_string(field), format_pool_setting(Map.get(tenant, field))}

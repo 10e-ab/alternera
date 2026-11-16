@@ -2,7 +2,7 @@
 title: Amazon SQS
 section: Pipeline plugins
 order: 27
-summary: Pipeline plugin that sends messages to Amazon SQS queues, and receives, deletes and releases them, and reads a queue's message counts; also the message source of a consume schedule.
+summary: Pipeline plugin that sends messages to Amazon SQS queues, and receives, deletes and releases them, and reads a queue's message counts; also the message source of a source trigger.
 verified: "0.1.0"
 ---
 
@@ -19,9 +19,9 @@ step does one **Operation**:
 | **Counts** (`counts`) | Reads the queue's attributes and how many messages it holds. |
 
 Sending fits anywhere in a pipeline, on traffic or in a called pipeline.
-To consume a queue, a [consume schedule](#as-a-schedules-source) reads
+To consume a queue, a [source trigger](#as-a-triggers-source) reads
 it and runs a pipeline once per message, with no SQS step in it; a
-receive step in a pipeline that a [pipeline schedule](pipeline-schedules.md)
+receive step in a pipeline that a [pipeline trigger](pipeline-triggers.md)
 runs over and over does the same by hand, as the
 [queue consumer](#consuming-a-queue) below shows. Add a step from
 [**Pipelines**](app:/pipelines).
@@ -125,7 +125,7 @@ Its outputs:
 `SentTimestamp`; `receive_count` is how many times it has been received.
 
 **When no message comes** (`when_empty`) is **End the run** (`return`,
-the default): the pipeline ends with nothing, which a schedule counts as
+the default): the pipeline ends with nothing, which a trigger counts as
 an empty run. **Go on** (`continue`) runs the next steps with no messages.
 
 **Delete** (`delete`) is **With a Delete step** (`manual`, the default):
@@ -137,8 +137,8 @@ messages it deleted, and the refused ones stay hidden until their
 visibility timeout runs out, when the queue delivers them again. When it
 refuses every one, or the delete call fails, the step fails.
 
-The pipeline that consumes runs from a **Continuous** schedule on the
-[**Schedules**](app:/pipelines?pipelines_tab=schedules) tab, whose next
+The pipeline that consumes runs from a **Continuous** trigger on the
+[**Triggers**](app:/pipelines?pipelines_tab=triggers) tab, whose next
 run starts as soon as the last one ends:
 
 ```yaml
@@ -195,14 +195,14 @@ message from failing the run for the others. To hand a message back at
 once instead, catch the failure with a
 [Try](pipelines.md#choice-and-try) and **Release** it there.
 
-Set the schedule's **Timeout** above the wait time plus the work on a
+Set the trigger's **Timeout** above the wait time plus the work on a
 batch, and turn **Record runs** off once the consumer works: an idle
 consumer polls thousands of times a day. The wait is shortened to the
 step's own time left, so a short timeout never cuts a poll off.
 
-## As a schedule's source
+## As a trigger's source
 
-A [consume schedule](pipeline-schedules.md#consume-mode) can read an SQS
+A [source trigger](pipeline-triggers.md#source-triggers) can read an SQS
 queue itself: its source is `sqs`, and its source settings are the
 queue's and the credentials':
 
@@ -214,11 +214,12 @@ queue's and the credentials':
 | `secret_access_key` | One tenant secret reference, `{{secret.AWS_SECRET_ACCESS_KEY}}`. |
 
 No Configuration step runs for a source, so each is set here. The calls
-go out as the schedule's proxy user. A poll asks for at most ten
-messages, waits up to 20 seconds for the first, and hides each for the
-schedule's hold, at most SQS's 12 hours; how many a poll asks for and how
+go out as the trigger's proxy user. A poll asks for at most ten
+messages, waits up to 20 seconds for the first (less where the
+trigger's **Long poll wait** says, in whole seconds), and hides each for the
+trigger's hold, at most SQS's 12 hours; how many a poll asks for and how
 long the hold is are in
-[Polls, holds and pauses](pipeline-schedules.md#polls-holds-and-pauses). It runs the
+[Polls, holds and pauses](pipeline-triggers.md#polls-holds-and-pauses). It runs the
 pipeline once per message, then deletes a message the pipeline answered
 with a 2xx, and makes any other visible again after its retry time,
 where the queue's own redrive policy moves one that keeps coming back to
@@ -238,16 +239,16 @@ otherwise. With **Record runs** on, each run is recorded with the
 message's body, as a proxied request is, under the tenant's recording and
 redaction settings.
 
-The schedule's calls to SQS count towards its proxy user's
+The trigger's calls to SQS count towards its proxy user's
 [usage plan](usage-plans.md), at the forward door, as the runs do: an idle
 consumer's long polls are three a minute, about 4,320 a day, and each
 message adds its run and its delete. Give the proxy user no plan, or one
 whose quota and rate leave room for them: a poll the plan refuses counts
 as a failed poll, and the consumer backs off.
 
-These calls are not recorded unless the schedule's **Record the source's
+These calls are not recorded unless the trigger's **Record the source's
 calls** says so
-([Seeing the source's calls](pipeline-schedules.md#seeing-the-sources-calls)).
+([Seeing the source's calls](pipeline-triggers.md#seeing-the-sources-calls)).
 At **Polls with messages** a `ReceiveMessage` that SQS answered with no
 message is left out, and every other call is recorded: receives that
 brought messages, `DeleteMessageBatch` and `ChangeMessageVisibilityBatch`.

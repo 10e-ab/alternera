@@ -133,7 +133,7 @@
           <:tab id="pipelines" label="Pipelines" />
           <:tab id="executions" label="Executions" />
           <:tab id="stores" label="Stores" />
-          <:tab id="schedules" label="Schedules" />
+          <:tab id="triggers" label="Triggers" />
           <:tab id="apis" label="APIs" />
           <:tab id="releases" label="Releases" />
         </.alternera_tabs>
@@ -743,11 +743,11 @@
         write_access={@pipeline_write_access}
       />
 
-      <%!-- Schedules Tab: pipelines that run on their own --%>
+      <%!-- Triggers Tab: pipelines that run on their own --%>
       <.live_component
-        :if={@active_tab == "schedules"}
-        module={AlterneraProxyWeb.PipelinesLive.SchedulesTab}
-        id="pipelines-schedules-tab-component"
+        :if={@active_tab == "triggers"}
+        module={AlterneraProxyWeb.PipelinesLive.TriggersTab}
+        id="pipelines-triggers-tab-component"
         tenant_id={@tenant_id}
         current_user={@current_user}
         timezone={@timezone}

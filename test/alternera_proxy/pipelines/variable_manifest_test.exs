@@ -49,8 +49,8 @@ defmodule AlterneraProxy.Pipelines.VariableManifestTest do
       assert manifest.unseen == []
     end
 
-    test "reads the variables of the schedules a pipeline carries" do
-      schedule = %{
+    test "reads the variables of the triggers a pipeline carries" do
+      trigger = %{
         "name" => "orders",
         "inputs" => %{"region" => "{{REGION}}"},
         "source_settings" => %{
@@ -59,8 +59,8 @@ defmodule AlterneraProxy.Pipelines.VariableManifestTest do
         }
       }
 
-      manifest = VariableManifest.of([pipeline("a", [], %{"schedules" => [schedule]})])
-      place = %{pipeline: "a", step: nil, schedule: "orders"}
+      manifest = VariableManifest.of([pipeline("a", [], %{"triggers" => [trigger]})])
+      place = %{pipeline: "a", step: nil, trigger: "orders"}
 
       assert [
                %{name: "AWS_SECRET", kind: :secret, used_in: [^place]},
@@ -68,10 +68,10 @@ defmodule AlterneraProxy.Pipelines.VariableManifestTest do
                %{name: "REGION", kind: :plain, used_in: [^place]}
              ] = manifest.variables
 
-      assert VariableManifest.place_text(place) == ~s("a", schedule orders)
+      assert VariableManifest.place_text(place) == ~s("a", trigger orders)
 
       assert %{
-               "variables" => [%{"used_in" => [%{"pipeline" => "a", "schedule" => "orders"}]} | _]
+               "variables" => [%{"used_in" => [%{"pipeline" => "a", "trigger" => "orders"}]} | _]
              } =
                VariableManifest.to_file(manifest, nil)
     end

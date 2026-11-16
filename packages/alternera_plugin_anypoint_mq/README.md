@@ -2,8 +2,8 @@
 
 The Anypoint MQ pipeline plugin: a step publishes a message to an Anypoint
 MQ queue or exchange, or consumes, acknowledges (ack) or releases (nack)
-messages, through the broker's REST API. Consuming runs from a continuous
-pipeline schedule. It builds on `alternera_plugin_sdk` and
+messages, through the broker's REST API. Consuming runs from a message
+trigger, or from a pipeline a continuous trigger runs. It builds on `alternera_plugin_sdk` and
 `alternera_plugin_editor` and calls nothing of the proxy: the broker call
 goes through `Plugin.Provisional.Outbound` as a proxy user of the tenant,
 and the auth profile's token through `Plugin.Provisional.Credentials`.

@@ -2574,8 +2574,8 @@ phase the Call step runs in on its side of the exchange
 `"call-entry:<side>:<scope>"`, and the callee frame gets
 `call_entry?` true only then), so it runs once, and a Call first reached
 in the body phase (inside a choice that waits) runs it there. The
-callee's match, pivot, On error and deadline do not apply (a schedule's run
-is the exception for On error, <<pipeline-schedules,Pipeline schedules>>). A missing or disabled callee fails with `not_found`.
+callee's match, pivot, On error and deadline do not apply (a trigger's run
+is the exception for On error, <<pipeline-triggers,Pipeline triggers>>). A missing or disabled callee fails with `not_found`.
 
 A Call step asks for the phases its callee's steps ask for, looked up
 when asked (`asks_for?/3`'s `callee_needs?/3`, as deep as calls go): the
@@ -2943,7 +2943,7 @@ slot together. With no
 slot the step fails `async_full` (`when_full: fail`, the default) or is
 recorded `:skipped` with that reason (`skip`). The counts are per node.
 
-The task runs `AsyncRun.run/1`, which is a schedule's run made from a
+The task runs `AsyncRun.run/1`, which is a trigger's run made from a
 step: `CallHarness.async_caller/3` wraps the callee in a caller of one
 Call step that passes the resolved values (`input_values`, bound to the
 callee's parameters in the run) and a Respond that answers with the
@@ -6257,12 +6257,12 @@ of pipelines needs of the tenant's variables: each `{{NAME}}` and
 `templates/1`, branch, catch and cache conditions, then the match
 conditions), by name and kind, with the pipeline and node id where each is
 used; a disabled pipeline adds nothing. A pipeline that carries its
-schedules' documents under `schedules` adds every text of their `inputs` and
-`source_settings`, placed by schedule name: `Exporter.with_schedules/2` puts
+triggers' documents under `triggers` adds every text of their `inputs` and
+`source_settings`, placed by trigger name: `Exporter.with_triggers/2` puts
 an export's documents on the stored pipelines (an export writes steps in
 its own shape, which the manifest does not read), the export page reads
-them with `Schedules.Transfer.documents/3`, a release's check takes its
-`pinned_schedules`, and an import reads them from the file. A step whose plugin answers
+them with `Triggers.Transfer.documents/3`, a release's check takes its
+`pinned_triggers`, and an import reads them from the file. A step whose plugin answers
 `tenant_vars_unseen?/1` (`Plugin.Provisional.Analysis`, through
 `StepAnalysis`; Script for a `tenant.var` or `tenant.secret` call whose name
 is no literal, or `tenant` named where its calls cannot be read) is listed
@@ -6294,7 +6294,10 @@ tenant at that moment, so a variable deleted or renamed since the import
 counts. `ReleaseApi.activate/2` turns the refusal into an
 `InvalidArgument` on `variables` naming the references, and
 `ReleaseApi.get/2` answers the items. A rollback and turning release
-control on are not checked: what they put live ran before.
+control on are not checked: what they put live ran before. Activation is
+refused the same way, with `{:trigger_kinds, clashes}`, while a frozen
+trigger has the name of one of the other kind in the tenant
+(<<trigger-sources>>).
 
 The import page chooses what of the file to import before anything is
 written. `Importer.pick_sides/3` builds the file's pipelines as the

@@ -124,8 +124,8 @@ decodes to a map or a list; `{"Messages": []}`, `{}` and no
 (the first), `count` and `status`. With none it returns `{:return, nil,
 summary}` when `when_empty` is `return` (the default), so the execution
 still shows the poll's call: the pipeline ends with no answer body, which
-a pipeline schedule counts as an empty run
-(xref:index.adoc#pipeline-schedules[Pipeline schedules]). With `delete:
+a pipeline trigger counts as an empty run
+(xref:index.adoc#pipeline-triggers[Pipeline triggers]). With `delete:
 immediate` the step deletes the batch at once with `DeleteMessageBatch`,
 one entry per message, its `Id` the message's place in the batch.
 `Client.settle_deletes/4` reads the answer: when every entry is
@@ -143,11 +143,11 @@ step is played from the preview, and leaves out `Authorization` and
 without `WaitTimeSeconds` and proxy user, so a played receive matches the
 step whatever time it had left, and the date and signature, which change
 on every call, are not part of it. The step has no consumer loop of its
-own: a continuous schedule runs its pipeline again as soon as a run ends,
+own: a continuous trigger runs its pipeline again as soon as a run ends,
 and the long poll is what keeps an idle consumer from spinning.
 
-The queue is also a message source (`Provisional.Source`), which a consume
-schedule reads (xref:index.adoc#schedule-consume[Consume mode]):
+The queue is also a message source (`Provisional.Source`), which a message
+trigger reads (xref:index.adoc#source-triggers[Source triggers]):
 `Sqs.source/0` names `Sqs.Source`. Its settings are `queue_url`,
 `region`, `access_key_id` and `secret_access_key` (`reveal: true`), all
 but the region required, since no Configuration step runs for a source;
@@ -179,7 +179,7 @@ and `Client.answer/2`:
   (`Outbound.max_response_bytes/0`), which the receive keeps, and ten
   may not. A larger answer fails `response_too_large`; the runner counts
   a failed poll and asks for fewer messages from then on
-  (xref:index.adoc#schedule-consume[Consume mode]), and the messages it
+  (xref:index.adoc#source-triggers[Source triggers]), and the messages it
   held come back after their hold. A receive step's
   `response_too_large` names `max_messages` to lower
   (`Client.too_large/2`).
@@ -200,7 +200,7 @@ and `Client.answer/2`:
   settle's. SQS counts the new timeout from the call, and caps a
   message's hold at 12 hours from its first receipt whatever is extended;
   the runner's settler never asks past the hold the message would have had
-  without extends (xref:index.adoc#schedule-consume[Consume mode]). The
+  without extends (xref:index.adoc#source-triggers[Source triggers]). The
   capabilities say `extend_hold: true`. A handle whose hold lapsed is
   refused, `sqs_failure`.
 
@@ -222,6 +222,6 @@ softwaremill/elasticmq-native`, then `mix test --only elasticmq`
 names a queue under `localhost:9324` whatever port it is published on, so
 the tests keep the path of the URL it answers and put their own address
 in front). The
-proxy's own `schedules_sqs_consume_test.exs`, tagged the same way and
-left out by the root suite, runs a consume schedule over the source
+proxy's own `triggers_sqs_consume_test.exs`, tagged the same way and
+left out by the root suite, runs a source trigger over the source
 through the proxy's forward call against the same ElasticMQ.

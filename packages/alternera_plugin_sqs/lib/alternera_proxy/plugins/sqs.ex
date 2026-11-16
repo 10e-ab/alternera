@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
       `visibility_timeout_s`. Its outputs are the messages (`messages`,
       `message` the first, `count`). A poll that brings none ends the
       pipeline with nothing (`when_empty: "return"`, the default), which a
-      schedule's run counts as empty, or goes on with no messages
+      trigger's run counts as empty, or goes on with no messages
       (`"continue"`). With `delete: "immediate"` the messages are deleted
       as they arrive (at most once); the default, `"manual"`, leaves that
       to later steps;
@@ -32,11 +32,11 @@ defmodule AlterneraProxy.Plugins.Sqs do
         "proxy_user_id" => "0192…",
         "max_messages" => 5}
 
-  A queue is consumed by a consume schedule (`Pipelines.Schedule`, mode
-  `consume`) whose source is this plugin's (`source/0`, `Sqs.Source`): the
+  A queue is consumed by a source trigger (`Pipelines.Trigger`, mode
+  `message`) whose source is this plugin's (`source/0`, `Sqs.Source`): the
   proxy polls the queue, runs the pipeline once per message and deletes or
   releases each one by how its run ended. A receive step in a pipeline a
-  continuous schedule runs, with a For each that deletes each message
+  continuous trigger runs, with a For each that deletes each message
   (`${input.item.receipt_handle}`), does the same by hand.
 
   ## The calls
@@ -84,7 +84,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
     guide: "../../../docs/guide.md",
     name: "Amazon SQS",
     description:
-      "Sends a message to an Amazon SQS queue, receives messages with a long poll, deletes or releases a received one, or reads the queue's counts. It is also the message source of a consume schedule. Calls are signed (AWS Signature Version 4) with an access key and a tenant secret, as a proxy user.",
+      "Sends a message to an Amazon SQS queue, receives messages with a long poll, deletes or releases a received one, or reads the queue's counts. It is also the message source of a source trigger. Calls are signed (AWS Signature Version 4) with an access key and a tenant secret, as a proxy user.",
     feature: nil,
     directional: true,
     stoppable: true,
@@ -97,7 +97,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Sqs.Client
 
-  @doc "The queue as a message source, for a consume schedule (`Sqs.Source`)."
+  @doc "The queue as a message source, for a source trigger (`Sqs.Source`)."
   @spec source() :: module()
   def source, do: AlterneraProxy.Plugins.Sqs.Source
 
@@ -872,7 +872,7 @@ defmodule AlterneraProxy.Plugins.Sqs do
         required: false,
         values: @when_empty,
         description:
-          "receive: a poll that brought no message: `return` (default) ends the pipeline with nothing, an empty run to a schedule; `continue` goes on with none."
+          "receive: a poll that brought no message: `return` (default) ends the pipeline with nothing, an empty run to a trigger; `continue` goes on with none."
       },
       %{
         key: "delete",

@@ -537,7 +537,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         # the call's exchange and its pipelines' executions are recorded,
         # instead of ending with the handler when the call gives up.
         deadline: handler_deadline(deadline, call.timeout_ms),
-        # A schedule's run (`Pipelines.Schedules.Run`): the pipelines the
+        # A trigger's run (`Pipelines.Triggers.Run`): the pipelines the
         # exchange runs in place of the ones its host matches.
         candidates: Map.get(call, :candidates)
       }
@@ -582,7 +582,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   defp with_on_behalf_of(info, nil), do: info
   defp with_on_behalf_of(info, on_behalf_of), do: Map.put(info, :on_behalf_of, on_behalf_of)
 
-  # A call made in an exchange that is not recorded (a schedule's run with
+  # A call made in an exchange that is not recorded (a trigger's run with
   # recording off) is not recorded either: the flag rides in `auth_info`,
   # where the forward door reads it (`H1PoolForwarder.record_exchange?/1`),
   # and the call's own calls take it from there (`OutboundCall`). A message

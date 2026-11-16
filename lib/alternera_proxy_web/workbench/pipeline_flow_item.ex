@@ -88,11 +88,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
-  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
+  alias AlterneraProxyWeb.PipelinesLive.FlowTriggers
   alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ReplayItem
@@ -417,11 +417,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     if tell_editors(state, message, ctx), do: {:ok, state, []}, else: :unhandled
   end
 
-  # The tenant's schedules changed: the Schedules sheet reads its own again
-  # (`FlowSchedules.refresh/2`).
-  def handle_info({:schedules_changed, tenant_id}, %{state: state}, ctx) do
+  # The tenant's triggers changed: the Triggers sheet reads its own again
+  # (`FlowTriggers.refresh/2`).
+  def handle_info({:triggers_changed, tenant_id}, %{state: state}, ctx) do
     if to_string(tenant_id) == to_string(state.tenant_id),
-      do: {:ok, FlowSchedules.refresh(state, ctx.current_user), []},
+      do: {:ok, FlowTriggers.refresh(state, ctx.current_user), []},
       else: :unhandled
   end
 

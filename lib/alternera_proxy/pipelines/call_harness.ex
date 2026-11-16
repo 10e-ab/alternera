@@ -14,8 +14,8 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
 
   Two runs use `caller/3`: the preview of a pipeline another calls (spec
   059 FR-009, `Pipelines.Preview`'s `:inputs` `call`) and a call test of
-  one (`Pipelines.TestRun`, `input.kind` `"call"`). A schedule's run uses
-  `scheduled_caller/3`. The caller carries the
+  one (`Pipelines.TestRun`, `input.kind` `"call"`). A trigger's run uses
+  `trigger_caller/3`. The caller carries the
   pipeline's id and name, so the run's steps are said to be the
   pipeline's, and it matches any request (`host_pattern` `*`, no
   conditions), so a test's cascade takes it; the pipeline's own
@@ -26,8 +26,8 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
 
   @step_id "call-harness"
 
-  # The variable a schedule's run keeps the call's result in.
-  @result_var "schedule_result"
+  # The variable a trigger's run keeps the call's result in.
+  @result_var "trigger_result"
 
   @doc "The id of the harness's Call step."
   @spec step_id() :: String.t()
@@ -65,29 +65,29 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   end
 
   @doc """
-  The caller of `prepared` that a schedule's run uses
-  (`Pipelines.Schedules.Run`): its Call step passes `templates`, a map of
+  The caller of `prepared` that a trigger's run uses
+  (`Pipelines.Triggers.Run`): its Call step passes `templates`, a map of
   input name to template, as a Call step's stored inputs, so they resolve
   in the run's exchange (tenant variables and secrets among them) as any
-  Call step's do. `opts`: `:tenant_id`, and `:timeout_ms`, the schedule's
+  Call step's do. `opts`: `:tenant_id`, and `:timeout_ms`, the trigger's
   limit on a run (default `Runner.default_timeout_ms/0`).
 
-  The schedule is the caller, so its limit is the run's: the Call step's
+  The trigger is the caller, so its limit is the run's: the Call step's
   timeout and the harness's deadline, the budget a called pipeline runs
   on. The pipeline's own `deadline_ms` does not apply to it, as it does
   not to any pipeline a Call step runs (`Runner`, "Pipeline calls").
 
-  The pipeline's On error is the harness's: nothing calls a scheduled
-  pipeline but the schedule, so what answers a request the pipeline
+  The pipeline's On error is the harness's: nothing calls a triggered
+  pipeline but the trigger, so what answers a request the pipeline
   matched answers its run too. A failure no try caught goes to it, with
   the failed step as `error.step`, and its answer is the run's (a Validate
-  step's 400 a consume schedule rejects, `Schedules.Verdict`); when it does
+  step's 400 a source trigger rejects, `Triggers.Verdict`); when it does
   not answer, the run fails closed. An Async step's run
   (`async_caller/3`) keeps the rule of a call: the pipeline's On error does
   not run there.
   """
-  @spec scheduled_caller(map(), %{String.t() => String.t()}, keyword()) :: map()
-  def scheduled_caller(prepared, templates, opts) when is_map(templates) do
+  @spec trigger_caller(map(), %{String.t() => String.t()}, keyword()) :: map()
+  def trigger_caller(prepared, templates, opts) when is_map(templates) do
     timeout_ms = Keyword.get(opts, :timeout_ms, Runner.default_timeout_ms())
 
     inputs =
@@ -139,7 +139,7 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
 
   @doc """
   The caller of `prepared` that an Async step's run uses
-  (`Pipelines.AsyncRun`): as `scheduled_caller/3`'s, it always answers,
+  (`Pipelines.AsyncRun`): as `trigger_caller/3`'s, it always answers,
   with what the pipeline returned, but its Call step passes `values`, the
   inputs the Async step resolved in its own exchange, as a script's call
   passes them. `opts`: `:tenant_id`, and `:async_by`, which an inline
@@ -151,14 +151,14 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   @spec async_caller(map(), map(), keyword()) :: map()
   def async_caller(prepared, values, opts) when is_map(values) do
     prepared
-    |> scheduled_caller(%{}, Keyword.put(opts, :on_error, false))
+    |> trigger_caller(%{}, Keyword.put(opts, :on_error, false))
     |> with_callee(prepared, values)
     |> with_async_by(Keyword.get(opts, :async_by), prepared)
   end
 
   @doc """
-  The caller of `prepared` that a consume schedule's run uses
-  (`Pipelines.Schedules.MessageRun`): `scheduled_caller/3`'s, whose stored
+  The caller of `prepared` that a source trigger's run uses
+  (`Pipelines.Triggers.MessageRun`): `trigger_caller/3`'s, whose stored
   `templates` resolve in the run's exchange, with `message` passed over
   them as the call input `message`. The caller carries `consumed`, the
   message's `message_id` and `receive_count`, which the run's rows are
@@ -168,7 +168,7 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   @spec message_caller(map(), %{String.t() => String.t()}, map(), keyword()) :: map()
   def message_caller(prepared, templates, message, opts) when is_map(message) do
     prepared
-    |> scheduled_caller(templates, opts)
+    |> trigger_caller(templates, opts)
     |> with_callee(prepared, %{"message" => message})
     |> Map.put(:consumed, %{
       message_id: Map.get(message, "id"),
@@ -176,7 +176,7 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
     })
   end
 
-  # The pipeline's On error as the harness's (`scheduled_caller/3`).
+  # The pipeline's On error as the harness's (`trigger_caller/3`).
   defp with_on_error(harness, prepared, true),
     do: Map.put(harness, :on_error, Map.get(prepared, :on_error))
 

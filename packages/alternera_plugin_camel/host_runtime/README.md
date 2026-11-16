@@ -154,7 +154,7 @@ certificate and its key are PEM in `ALTERNERA_HOST_CERT` and
 
 ## Message sources
 
-A route that ends at `alternera:source:<name>` feeds a consume schedule's
+A route that ends at `alternera:source:<name>` feeds a source trigger's
 source (`Sources`, `SourceComponent`): its producer parks each exchange,
 uncompleted and unsettled at the broker, and the proxy pulls them over the
 HTTP channel with `POST /sources/<name>/open|receive|settle|extend|close`,
@@ -173,7 +173,7 @@ sources (`"sources"`). A source needs an HTTP protocol.
 
 The route starts at `open` and stops at `close`; one that starts on its
 own is stopped when the host starts. An open re-adds the route so that
-`{{alternera:source:prefetch}}` resolves to the schedule's number (Camel
+`{{alternera:source:prefetch}}` resolves to the trigger's number (Camel
 resolves a consumer URI's placeholders once, when it builds the route).
 Closing, reloading and stopping first complete every parked exchange
 without settling it, then stop the route: the closed channel gives the
@@ -189,7 +189,7 @@ channel, when a delivery waited past `maxParkedMs` (an endpoint option,
 default 1200000, under RabbitMQ's 30-minute `consumer_timeout`) or when
 the proxy made no call on it for 5 minutes past its last hold.
 `maxParked` (default 1000) is the largest prefetch the route may take.
-An open names its owner, the schedule; another owner's open is refused
+An open names its owner, the trigger; another owner's open is refused
 `source_busy` while the session is in use. A message's body is `body`
 when it is UTF-8 text, else `body_base64`.
 

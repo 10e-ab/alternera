@@ -77,6 +77,13 @@ defmodule AlterneraProxy.Licensing.LicenseTest do
       assert {:ok, %License{features: ["metrics", "variables"]}} =
                License.parse(token(priv, %{features: ["metrics", "variables"]}), pub)
     end
+
+    test "a feature since renamed is read under its new name", %{pub: pub, priv: priv} do
+      assert {:ok, %License{features: ["pipeline_triggers", "metrics"]} = license} =
+               License.parse(token(priv, %{features: ["pipeline_schedules", "metrics"]}), pub)
+
+      assert License.grants?(license, :pipeline_triggers)
+    end
   end
 
   describe "state/2" do

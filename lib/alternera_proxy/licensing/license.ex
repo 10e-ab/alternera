@@ -26,7 +26,9 @@ defmodule AlterneraProxy.Licensing.License do
     renewal is an alert and not an outage.
   * `features` — optional list of feature names. Absent (or `null`) means the
     key licenses every feature. Present, it licenses only those, and
-    `Licensing.pro?/0` stays `false`.
+    `Licensing.pro?/0` stays `false`. A feature since renamed is read
+    under its new name (`renamed_features/0`), so a key issued before the
+    rename keeps licensing it.
 
   The signature is checked against the public key `Licensing` holds; the
   private key and the signing tool are not part of this repository. Nothing
@@ -34,6 +36,9 @@ defmodule AlterneraProxy.Licensing.License do
   the licence — not obscurity — is what forbids changing the key or the
   check.
   """
+
+  # Pipeline schedules became triggers (2026-11-16).
+  @renamed_features %{"pipeline_schedules" => "pipeline_triggers"}
 
   @enforce_keys [:id, :name, :issued, :expires, :features]
   defstruct [:id, :name, :issued, :expires, :features]
@@ -208,6 +213,13 @@ defmodule AlterneraProxy.Licensing.License do
     end
   end
 
+  @doc """
+  Features renamed since keys were first issued, old name to new: a key's
+  `features` list is read with these applied.
+  """
+  @spec renamed_features() :: %{String.t() => String.t()}
+  def renamed_features, do: @renamed_features
+
   defp optional_features(fields) do
     case fields do
       %{"features" => nil} ->
@@ -215,7 +227,7 @@ defmodule AlterneraProxy.Licensing.License do
 
       %{"features" => list} when is_list(list) ->
         if Enum.all?(list, &is_binary/1),
-          do: {:ok, list},
+          do: {:ok, Enum.map(list, &Map.get(@renamed_features, &1, &1))},
           else: {:error, {:bad_payload, "features must be a list of strings"}}
 
       %{"features" => _} ->

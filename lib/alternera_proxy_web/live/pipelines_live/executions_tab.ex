@@ -12,7 +12,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
   require Ash.Query
 
   alias AlterneraProxy.Pipelines.AsyncRun
-  alias AlterneraProxy.Pipelines.Schedules
+  alias AlterneraProxy.Pipelines.Triggers
   import Ash.Expr
 
   alias AlterneraProxy.Pipelines.DeletedNames
@@ -307,10 +307,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
     {:noreply, socket}
   end
 
-  # The Traffic | Scheduled | Async runs sub-tab: which executions the list
+  # The Traffic | Triggered | Async runs sub-tab: which executions the list
   # holds, kept apart from the filters (Clear leaves it, it counts as none).
   def handle_event("set_source", %{"tab" => source}, socket)
-      when source in ["traffic", "scheduled", "async"] do
+      when source in ["traffic", "triggered", "async"] do
     filters = Map.put(socket.assigns.pipelines_filters, "source", source)
 
     notify_parent(
@@ -487,7 +487,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       "pipelines_status" => if(filters["status"] == "all", do: "", else: filters["status"]),
       "pipelines_path" => filters["path"],
       "pipelines_source" =>
-        if(filters["source"] in ["scheduled", "async"], do: filters["source"], else: "")
+        if(filters["source"] in ["triggered", "async"], do: filters["source"], else: "")
     }
   end
 
@@ -638,7 +638,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
 
   defp source_match?(execution, source, _exchange_id), do: source_match?(execution, source)
 
-  defp source_match?(execution, "scheduled"), do: run_of?(execution, Schedules.run_url_prefix())
+  defp source_match?(execution, "triggered"),
+    do: Enum.any?(Triggers.run_url_prefixes(), &run_of?(execution, &1))
+
   defp source_match?(execution, "async"), do: run_of?(execution, AsyncRun.url_prefix())
 
   defp source_match?(execution, _traffic),
@@ -647,9 +649,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
   defp run_of?(execution, prefix),
     do: String.starts_with?(Map.get(execution, :original_url) || "", prefix)
 
-  # The URLs the proxy's own runs are recorded under: a schedule's and an
-  # Async step's. Traffic is every execution recorded under neither.
-  defp run_prefixes, do: [Schedules.run_url_prefix(), AsyncRun.url_prefix()]
+  # The URLs the proxy's own runs are recorded under: a trigger's (both of
+  # its prefixes) and an Async step's. Traffic is every execution recorded
+  # under none of them.
+  defp run_prefixes, do: Triggers.run_url_prefixes() ++ [AsyncRun.url_prefix()]
 
   # Mirrors `apply_exchange_id_filter/2`, which matches exactly. An execution
   # recorded without an exchange carries nil and so matches no filter value,
@@ -1044,9 +1047,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
     |> apply_source_filter(filters["source"], filters["exchange_id"])
   end
 
-  # Scheduled runs are recorded under `Schedules.run_url_prefix/0`, Async
+  # Trigger runs are recorded under `Triggers.run_url_prefixes/0`, Async
   # steps' runs under `AsyncRun.url_prefix/0`; the Traffic sub-tab leaves
-  # both out, the Scheduled and Async runs ones keep only theirs. An
+  # both out, the Triggered and Async runs ones keep only theirs. An
   # exchange ID names its executions whichever sub-tab is open (a link
   # from a run's exchange lands on the default, Traffic).
   defp apply_source_filter(query, _source, exchange_id) when exchange_id not in [nil, ""],
@@ -1054,19 +1057,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
 
   defp apply_source_filter(query, source, _exchange_id), do: apply_source_filter(query, source)
 
-  defp apply_source_filter(query, "scheduled"),
-    do: Ash.Query.filter(query, like(original_url, ^(Schedules.run_url_prefix() <> "%")))
+  defp apply_source_filter(query, "triggered") do
+    [current, before] = Enum.map(Triggers.run_url_prefixes(), &(&1 <> "%"))
+    Ash.Query.filter(query, like(original_url, ^current) or like(original_url, ^before))
+  end
 
   defp apply_source_filter(query, "async"),
     do: Ash.Query.filter(query, like(original_url, ^(AsyncRun.url_prefix() <> "%")))
 
   defp apply_source_filter(query, _traffic) do
-    [scheduled, async] = Enum.map(run_prefixes(), &(&1 <> "%"))
+    [triggered, triggered_before, async] = Enum.map(run_prefixes(), &(&1 <> "%"))
 
     Ash.Query.filter(
       query,
       is_nil(original_url) or
-        (not like(original_url, ^scheduled) and not like(original_url, ^async))
+        (not like(original_url, ^triggered) and not like(original_url, ^triggered_before) and
+           not like(original_url, ^async))
     )
   end
 

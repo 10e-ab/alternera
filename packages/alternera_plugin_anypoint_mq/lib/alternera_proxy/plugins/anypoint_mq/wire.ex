@@ -43,7 +43,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Wire do
   `cap`), whatever the batch: room for one of the broker's largest
   messages, escaped, about 30 MiB, more than the 16 MiB default
   (`Outbound.max_response_bytes/0`). A batch whose answer is larger fails
-  `response_too_large`: a consume schedule then asks for fewer messages,
+  `response_too_large`: a source trigger then asks for fewer messages,
   a consume step's author lowers its `batch_size`. Sized for the batch
   instead, ten messages would be read whole at about 300 MiB.
   """

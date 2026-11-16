@@ -3321,7 +3321,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   # A pipeline's On error handling a failure of one of its own steps that
-  # reached it through a Call step (`CallHarness`: a schedule's run calls
+  # reached it through a Call step (`CallHarness`: a trigger's run calls
   # the pipeline, and the harness's On error is the pipeline's) names that
   # step in `step_id`, as it does on traffic, not the Call step that passed
   # the failure on: `error.step` says the step and its pipeline.
@@ -6900,7 +6900,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # The inputs the call passes (`Pipelines.CallInputs`), resolved in the
   # caller: a script's `pipeline.call` gives them as values
   # (`input_values`), a Call step as templates and locations.
-  # A consume schedule's run (`Schedules.MessageRun`): the schedule's
+  # A source trigger's run (`Triggers.MessageRun`): the trigger's
   # stored rows resolve as any Call step's, and the message, a value, goes
   # over them.
   defp callee_inputs(

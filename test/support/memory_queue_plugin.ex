@@ -1,10 +1,10 @@
 defmodule AlterneraProxy.MemoryQueuePlugin do
   @moduledoc """
   A plugin that offers only a message source, `Plugin.Test.MemorySource`,
-  for the tests of consume schedules. It is not installed:
-  `config/test.exs` names it under `:schedule_test_sources`, which
-  `Pipelines.Schedules.Source.fetch/1` reads before the plugin registry,
-  so a consume schedule can name `"memory_queue"` as its source.
+  for the tests of source triggers. It is not installed:
+  `config/test.exs` names it under `:trigger_test_sources`, which
+  `Pipelines.Triggers.Source.fetch/1` reads before the plugin registry,
+  so a source trigger can name `"memory_queue"` as its source.
   """
 
   @doc false

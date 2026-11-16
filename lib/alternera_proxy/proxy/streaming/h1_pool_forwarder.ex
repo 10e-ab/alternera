@@ -1709,8 +1709,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   # A forward-side pipeline failed a Request step's call with nothing to
   # answer (`report_failure/4`), with the status and headers of the error
-  # answer the proxy made for it: a consume schedule's verdict reads them
-  # (`Schedules.MessageRun`).
+  # answer the proxy made for it: a source trigger's verdict reads them
+  # (`Triggers.MessageRun`).
   defp report_fail_closed(state, %{status: :error} = stop, answer),
     do:
       report_failure(state, "forward_pipeline_failed", fail_closed_message(stop), %{
@@ -3651,7 +3651,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         override -> [compiled_version_override: override]
       end
 
-    # A schedule's run (`Pipelines.Schedules.Run`) runs the pipelines it
+    # A trigger's run (`Pipelines.Triggers.Run`) runs the pipelines it
     # was given, never the ones its host matches.
     case Map.get(state, :forward_call) do
       %{candidates: [_ | _] = candidates} -> Keyword.put(opts, :candidate_pipelines, candidates)

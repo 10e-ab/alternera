@@ -244,7 +244,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
 
             yaml =
               rule
-              |> Exporter.export_pipeline(nil, nil, scope: scope, schedules: :read)
+              |> Exporter.export_pipeline(nil, nil, scope: scope, triggers: :read)
               |> Exporter.to_yaml()
 
             {:ok, %{yaml: yaml, name: rule.name}}

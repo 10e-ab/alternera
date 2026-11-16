@@ -1,10 +1,10 @@
 defmodule AlterneraProxy.Plugins.Camel.Source do
   @moduledoc """
   A Camel consumer route as a message source
-  (`AlterneraProxy.Plugin.Provisional.Source`), which a consume schedule
+  (`AlterneraProxy.Plugin.Provisional.Source`), which a source trigger
   reads: a route on one of the tenant's Camel hosts that ends at
   `alternera:source:<name>` parks each delivery its consumer gets, and the
-  schedule's runner pulls them, runs a pipeline once per message and settles
+  trigger's runner pulls them, runs a pipeline once per message and settles
   each by how its run ended. The host's side is `Sources` in its runtime
   (`host_runtime`); RabbitMQ (`spring-rabbitmq`) is the component it
   supports today.
@@ -16,10 +16,10 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
 
   The calls go over the host's HTTP channel (`PluginHosts.Endpoint`), each
   through `Plugin.Provisional.Outbound` with the host as its upstream, as a
-  Camel step's calls do, so the schedule's `record_source_calls` records
+  Camel step's calls do, so the trigger's `record_source_calls` records
   them; they are the plugin's calls, made as no proxy user:
 
-    * open: `POST /sources/<name>/open` with the schedule's `prefetch`, the
+    * open: `POST /sources/<name>/open` with the trigger's `prefetch`, the
       messages it may hold at once (`max_messages` of the context), which a
       route's `prefetchCount={{alternera:source:prefetch}}` takes. The
       host checks the route, starts it and answers a session. The source
@@ -156,9 +156,9 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
 
       prefetch = Map.get(context, :max_messages) || 1
 
-      # The schedule owns the source while it is open: another schedule's
+      # The trigger owns the source while it is open: another trigger's
       # open is refused source_busy.
-      open = %{"prefetch" => prefetch, "owner" => Map.get(context, :schedule_id)}
+      open = %{"prefetch" => prefetch, "owner" => Map.get(context, :trigger_id)}
 
       case call(session, "open", open, @call_timeout_ms) do
         {:ok, %{"session" => id} = opened} when is_binary(id) ->

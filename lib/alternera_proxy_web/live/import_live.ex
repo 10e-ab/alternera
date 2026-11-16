@@ -1014,27 +1014,27 @@ defmodule AlterneraProxyWeb.ImportLive do
                   <li :for={error <- Map.get(definition_results, :errors, [])}>{error}</li>
                 </ul>
               </div>
-              <%!-- Only a file whose pipelines carry schedules writes any. --%>
+              <%!-- Only a file whose pipelines carry triggers writes any. --%>
               <div
-                :if={schedule_results = @results[:schedules]}
-                id="import-results-schedules"
+                :if={trigger_results = @results[:triggers]}
+                id="import-results-triggers"
                 class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-sky-500 rounded-lg p-4"
               >
                 <h3 class="text-sm font-semibold text-sky-700 dark:text-sky-400 mb-2">
-                  Schedules
+                  Triggers
                 </h3>
                 <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
-                  <p>Created (switched off): {schedule_results.created}</p>
-                  <p>Updated: {schedule_results.updated}</p>
-                  <p>Unchanged: {schedule_results.unchanged}</p>
-                  <p>Failed: {schedule_results.failed}</p>
+                  <p>Created (switched off): {trigger_results.created}</p>
+                  <p>Updated: {trigger_results.updated}</p>
+                  <p>Unchanged: {trigger_results.unchanged}</p>
+                  <p>Failed: {trigger_results.failed}</p>
                 </div>
                 <ul
-                  :if={schedule_results.errors != []}
-                  id="import-results-schedules-errors"
+                  :if={trigger_results.errors != []}
+                  id="import-results-triggers-errors"
                   class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
                 >
-                  <li :for={error <- schedule_results.errors}>{error}</li>
+                  <li :for={error <- trigger_results.errors}>{error}</li>
                 </ul>
               </div>
             </div>

@@ -26,8 +26,8 @@ defmodule AlterneraProxyWeb.ExportLive do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Recipes
-  alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Testing.Test, as: TestResource
   alias AlterneraProxyWeb.Components.PickTree
@@ -95,13 +95,13 @@ defmodule AlterneraProxyWeb.ExportLive do
          {:ok, schemas} <- Schema.list_for_tenant(tenant.id, actor: user, tenant: tenant.id),
          {:ok, definitions} <-
            ApiDefinition.list_for_tenant(tenant.id, actor: user, tenant: tenant.id) do
-      # Each pipeline with its schedules' documents, whose variables the
+      # Each pipeline with its triggers' documents, whose variables the
       # selection's manifest lists as the download's does. The manifest
       # reads no proxy user, so their names are not read (`%{}`).
-      schedules = Transfer.documents(Enum.map(pipelines, & &1.id), tenant.id, %{})
+      triggers = Transfer.documents(Enum.map(pipelines, & &1.id), tenant.id, %{})
 
       pipelines =
-        Enum.map(pipelines, &Map.put(&1, :schedules, Map.get(schedules, to_string(&1.id), [])))
+        Enum.map(pipelines, &Map.put(&1, :triggers, Map.get(triggers, to_string(&1.id), [])))
 
       selection =
         %{

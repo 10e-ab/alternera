@@ -25,6 +25,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Pipelines.VariableManifest
   alias Ash.Error.Changes.InvalidArgument
 
@@ -90,7 +91,8 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   Makes a ready release live, over what is live now. Refused while a tenant
   variable its pipelines reference is missing or of the other kind; the
   refusal names them (create them through the variables API, then try
-  again), and `get/2` lists them as `variables`.
+  again), and `get/2` lists them as `variables`. Refused too while a trigger
+  it holds has the name of one here of the other kind, naming each.
   """
   @spec activate(map(), map()) :: result()
   def activate(%{id: id}, context) do
@@ -104,6 +106,13 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
            InvalidArgument.exception(
              field: :variables,
              message: "the release #{VariableManifest.missing_text(missing)}"
+           )}
+
+        {:error, {:trigger_kinds, clashes}} ->
+          {:error,
+           InvalidArgument.exception(
+             field: :triggers,
+             message: "the release cannot write its triggers: #{Transfer.clash_text(clashes)}"
            )}
 
         {:error, _error} = failed ->

@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
   is added is pinned (`Revisions.pin/2`) as `ApplyRelease` pins a new
   release, and its tests frozen into `pinned_tests` beside the others; a
   release made before tests were frozen keeps nil, frozen on activation.
-  Its schedules go into `pinned_schedules` the same way.
+  Its triggers go into `pinned_triggers` the same way.
   """
 
   use Ash.Resource.Change
@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
   alias AlterneraProxy.Pipelines.Changes.ApplyRelease
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Revisions
-  alias AlterneraProxy.Pipelines.Schedules.Transfer
+  alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Repo
   alias Ecto.Adapters.SQL
 
@@ -47,8 +47,8 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
       |> Ash.Changeset.force_change_attribute(:selection, selection)
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
       |> Ash.Changeset.force_change_attribute(
-        :pinned_schedules,
-        schedules(changeset.data.pinned_schedules, Map.keys(added), remove, tenant_id)
+        :pinned_triggers,
+        triggers(changeset.data.pinned_triggers, Map.keys(added), remove, tenant_id)
       )
     else
       {:error, error} ->
@@ -118,11 +118,11 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
     end
   end
 
-  # A pipeline added or taken out takes its schedules with it; one held
+  # A pipeline added or taken out takes its triggers with it; one held
   # already keeps the ones frozen with it.
-  defp schedules(nil, _added, _remove, _tenant_id), do: nil
+  defp triggers(nil, _added, _remove, _tenant_id), do: nil
 
-  defp schedules(pinned, added, remove, tenant_id) do
+  defp triggers(pinned, added, remove, tenant_id) do
     pinned |> Map.drop(remove ++ added) |> Map.merge(Transfer.documents(added, tenant_id))
   end
 

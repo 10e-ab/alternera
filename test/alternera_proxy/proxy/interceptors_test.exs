@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Proxy.InterceptorsTest do
   # `Plugin.Variables.caller_key/2`, the caller key a usage plan counts
   # under and a template reads as `${caller.key}`; and
   # `Plugin.Provisional.Source.empty_receive?/3`, which tells the recording a
-  # consume schedule's empty receive. The SDK depends on nothing of the
+  # source trigger's empty receive. The SDK depends on nothing of the
   # proxy, so they call none of the above.
   @sdk [
     AlterneraProxy.Plugin.Body,

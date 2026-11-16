@@ -1101,7 +1101,11 @@ the admin panel's License tab) and kept in the single-row
 64-byte Ed25519 signature over the payload bytes; `Licensing.License.parse/2`
 checks the signature against the public key embedded in `licensing.ex`
 before decoding the payload, then requires `v` of 1, `id`, `name` and an
-ISO `expires` date, with `issued` and a `features` list optional.
+ISO `expires` date, with `issued` and a `features` list optional. A
+feature since renamed is read under its new name
+(`License.renamed_features/0`: `pipeline_schedules` is
+`pipeline_triggers`), so a key issued before the rename keeps licensing
+it.
 
 `Licensing.Loader` is the supervisor child that reads the row. It sits
 right after the repos and PubSub in the tree and ahead of Oban, because

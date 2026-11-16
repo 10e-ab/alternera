@@ -3,7 +3,7 @@
 
 `packages/alternera_plugin_anypoint_mq` holds the Anypoint MQ step plugin
 (`Plugins.AnypointMq`), the calls it makes to the broker's REST API
-(`AnypointMq.Broker`), its message source for a consume schedule
+(`AnypointMq.Broker`), its message source for a source trigger
 (`AnypointMq.Source`), what the two share about the API
 (`AnypointMq.Wire`: the broker URL's check, a path segment's encoding and
 its 256-byte limit, the auth profile's token, reading and decoding an
@@ -86,8 +86,8 @@ when the body decodes to a map or a list, and outputs `messages`,
 `message` (the first), `count` and `status`. With none it returns
 `{:return, nil, summary}` when `when_empty` is `return` (the default),
 so the execution still shows the poll's call: the
-pipeline ends with no answer body, which a pipeline schedule counts as
-an empty run (xref:index.adoc#pipeline-schedules[Pipeline schedules]).
+pipeline ends with no answer body, which a pipeline trigger counts as
+an empty run (xref:index.adoc#pipeline-triggers[Pipeline triggers]).
 With `ack: immediate` the step acknowledges the batch at once with
 `DELETE …/destinations/<d>/messages` and `[{messageId, lockId}]`, and a
 `failure` in that answer is `mq_failure`.
@@ -97,7 +97,7 @@ The summary carries `operation`, `destination`, `base`, `status`,
 step is played from the preview. The fingerprint leaves out a generated
 message id and the polling time, so a played consume or publish matches
 the step after either changes. The step has no consumer loop of its
-own: a continuous schedule runs its pipeline again as soon as a run
+own: a continuous trigger runs its pipeline again as soon as a run
 ends, and the long poll is what keeps an idle consumer from spinning.
 
 `PluginRegistry.proxy_user_plugin_ids/0` lists every plugin whose schema
@@ -109,7 +109,7 @@ Request step's.
 === The message source
 
 `Plugins.AnypointMq.source/0` answers `AnypointMq.Source`, a
-`Provisional.Source` (xref:index.adoc#schedule-consume[Consume mode]).
+`Provisional.Source` (xref:index.adoc#source-triggers[Source triggers]).
 Its settings are `broker_url`, `organization_id`, `environment_id` and
 `destination`, all required; a literal `broker_url` is checked by
 `Wire.check_url/1` and one holding `{{`, a tenant variable, when the
@@ -134,7 +134,7 @@ a character written as `\uXXXX` triples), so a batch can pass the
 a batch it would be about 300 MiB, read whole and decoded in memory. A
 larger answer fails `response_too_large`: the runner counts a failed
 poll and asks for fewer messages from then on
-(xref:index.adoc#schedule-consume[Consume mode]), and the messages the
+(xref:index.adoc#source-triggers[Source triggers]), and the messages the
 broker locked for it come back when their locks lapse. A
 message's `id` is `headers.messageId`, its `handle` `%{"message_id",
 "lock_id"}`, its `body` the body as text (`Wire.body_text/1`), its
@@ -164,7 +164,7 @@ that fails, answers its failure for every entry of the call.
 Each call takes the token of the tenant's auth profile for the broker's
 host (`Wire.token/3`, `Credentials.for_call/3` with the source's context,
 whose tenant the host reads), goes out through `Provisional.Outbound` as
-the schedule's proxy user with `Source.call_context/2` and
+the trigger's proxy user with `Source.call_context/2` and
 `redact_credentials?: true`, and on a `401` once more with a token
 fetched then. No token is `auth_failed` and nothing is sent. The proxy
 records none of the calls.

@@ -60,9 +60,9 @@ config :alternera_proxy, exchange_buffer_enabled: false
 # executions from a task on the test's sandbox allowance.
 config :alternera_proxy, pipeline_execution_buffer_enabled: false
 
-# The schedule engine starts no runners in the suite; its tests drive a
-# `Pipelines.Schedules.Runner` themselves.
-config :alternera_proxy, pipeline_schedules_enabled: false
+# The trigger engine starts no runners in the suite; its tests drive a
+# `Pipelines.Triggers.Runner` themselves.
+config :alternera_proxy, pipeline_triggers_enabled: false
 
 # A real ladder for direct recording writers, zeroed: the retries actually run,
 # so the suite exercises the production shape, but no test pays wall-clock for
@@ -307,8 +307,8 @@ config :alternera_proxy, :caller_limits,
 # under-declares shows in the plugin's own tests.
 config :alternera_plugin_sdk, :strict_inputs, true
 
-# Source plugins a consume schedule may name although they are not
-# installed (`Pipelines.Schedules.Source`): an in-memory queue for the tests.
-config :alternera_proxy, :schedule_test_sources, %{
+# Source plugins a source trigger may name although they are not
+# installed (`Pipelines.Triggers.Source`): an in-memory queue for the tests.
+config :alternera_proxy, :trigger_test_sources, %{
   "memory_queue" => AlterneraProxy.MemoryQueuePlugin
 }

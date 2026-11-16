@@ -13,7 +13,7 @@ import org.apache.camel.support.DefaultEndpoint;
 
 /**
  * The {@code alternera:} component: {@code alternera:source:<name>} is the
- * end of a consumer route whose deliveries a consume schedule pulls ({@link
+ * end of a consumer route whose deliveries a source trigger pulls ({@link
  * Sources}). Its producer parks each exchange and does not complete it, so
  * an async consumer holds no thread while a delivery waits.
  *

@@ -9,11 +9,11 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   (`Revisions.pin/2`), and a revision that cannot be read refuses the release.
   The chosen pipelines' tests are frozen with them (`pinned_tests`), or on
   activation for a release made before that; a rollback keeps the ones of
-  the release it goes back to. Their schedules are frozen the same way
-  (`pinned_schedules`, `Schedules.Transfer`) and written once an activation
+  the release it goes back to. Their triggers are frozen the same way
+  (`pinned_triggers`, `Triggers.Transfer`) and written once an activation
   commits: one the release creates arrives disabled, one that exists takes
   the release's settings and keeps whether it is on, and one the release
-  does not hold is left alone. A schedule that cannot be written is logged
+  does not hold is left alone. A trigger that cannot be written is logged
   and does not undo the activation.
   Activating, one `UPDATE` then moves every
   pipeline's `released_revision` to its entry in `items`, or to null for a
@@ -35,8 +35,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Revisions
-  alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Pipelines.SchemaRegistry
+  alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SystemActor
   alias Ecto.Adapters.SQL
@@ -66,7 +66,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     |> Ash.Changeset.after_transaction(fn
       _changeset, {:ok, release} = result ->
         ClearCacheAfterChange.announce(release.tenant_id)
-        write_schedules(release)
+        write_triggers(release)
         result
 
       _changeset, {:error, _error} = result ->
@@ -88,7 +88,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
          {:ok, set} <- chosen_set(changeset, tenant_id),
          :ok <- Revisions.pin(tenant_id, set),
          {:ok, tests} <- pinned_tests(changeset, set, tenant_id),
-         {:ok, schedules} <- pinned_schedules(changeset, set, tenant_id),
+         {:ok, triggers} <- pinned_triggers(changeset, set, tenant_id),
          {:ok, schemas} <- pinned_schemas(changeset, tenant_id),
          {:ok, definitions} <- pinned_definitions(changeset, tenant_id) do
       changeset
@@ -97,7 +97,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
       |> Ash.Changeset.force_change_attribute(:pinned_definitions, definitions)
       |> Ash.Changeset.force_change_attribute(:selection, set)
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
-      |> Ash.Changeset.force_change_attribute(:pinned_schedules, schedules)
+      |> Ash.Changeset.force_change_attribute(:pinned_triggers, triggers)
       |> put_activated(activate?, set)
     else
       {:error, error} -> refuse(changeset, tenant_id, error)
@@ -118,8 +118,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
       |> put_activated(true, items)
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
       |> Ash.Changeset.force_change_attribute(
-        :pinned_schedules,
-        changeset.data.pinned_schedules || frozen_schedules(selection, tenant_id)
+        :pinned_triggers,
+        changeset.data.pinned_triggers || frozen_triggers(selection, tenant_id)
       )
     else
       {:error, error} -> refuse(changeset, tenant_id, error)
@@ -179,33 +179,33 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     end
   end
 
-  defp pinned_schedules(changeset, set, tenant_id) do
-    case {Ash.Changeset.get_argument(changeset, :schedules),
+  defp pinned_triggers(changeset, set, tenant_id) do
+    case {Ash.Changeset.get_argument(changeset, :triggers),
           Ash.Changeset.get_argument(changeset, :from_release_id)} do
       {%{} = given, _release_id} -> {:ok, given}
-      {nil, nil} -> {:ok, frozen_schedules(set, tenant_id)}
-      {nil, release_id} -> earlier_schedules(release_id)
+      {nil, nil} -> {:ok, frozen_triggers(set, tenant_id)}
+      {nil, release_id} -> earlier_triggers(release_id)
     end
   end
 
-  defp frozen_schedules(set, tenant_id), do: Transfer.documents(Map.keys(set), tenant_id)
+  defp frozen_triggers(set, tenant_id), do: Transfer.documents(Map.keys(set), tenant_id)
 
-  # A release made before schedules were frozen holds none: going back to
-  # it leaves the schedules alone.
-  defp earlier_schedules(release_id) do
-    case SQL.query(Repo, "SELECT pinned_schedules FROM pipeline_releases WHERE id = $1", [
+  # A release made before triggers were frozen holds none: going back to
+  # it leaves the triggers alone.
+  defp earlier_triggers(release_id) do
+    case SQL.query(Repo, "SELECT pinned_triggers FROM pipeline_releases WHERE id = $1", [
            Ecto.UUID.dump!(release_id)
          ]) do
-      {:ok, %{rows: [[schedules]]}} -> {:ok, schedules || %{}}
+      {:ok, %{rows: [[triggers]]}} -> {:ok, triggers || %{}}
       {:ok, %{rows: []}} -> {:error, :release_not_found}
       {:error, error} -> {:error, error}
     end
   end
 
-  # After the commit, so a schedule's own save (and its announcement to the
+  # After the commit, so a trigger's own save (and its announcement to the
   # runners) sees the pipelines the release put live. A pipeline the
-  # release holds that was deleted since has no schedules to write.
-  defp write_schedules(%{pinned_schedules: %{} = pinned, tenant_id: tenant_id, items: items})
+  # release holds that was deleted since has no triggers to write.
+  defp write_triggers(%{pinned_triggers: %{} = pinned, tenant_id: tenant_id, items: items})
        when map_size(pinned) > 0 do
     live = items || %{}
 
@@ -216,7 +216,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     :ok
   end
 
-  defp write_schedules(_release), do: :ok
+  defp write_triggers(_release), do: :ok
 
   defp earlier_tests(release_id) do
     case SQL.query(Repo, "SELECT pinned_tests FROM pipeline_releases WHERE id = $1", [

@@ -15,9 +15,9 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
   The references are read as the save-time checks read them
   (`Pipelines.TenantVars.placed_templates/2`): every text a step's plugin
   names in `templates/1`, the conditions of branches, catches and caches,
-  and the match conditions; and every text of the pipeline's schedules'
+  and the match conditions; and every text of the pipeline's triggers'
   `inputs` and `source_settings`, when the pipeline carries them under
-  `schedules` (an export's documents, `Pipelines.Schedules.Transfer`). A
+  `triggers` (an export's documents, `Pipelines.Triggers.Transfer`). A
   step whose plugin says it may read others
   (`StepAnalysis.tenant_vars_unseen?/1`, a script's `tenant.var(name)`
   with a computed name) is listed under `unseen`: a warning, never a
@@ -32,12 +32,12 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
   @type kind :: :plain | :secret
   @typedoc """
   Where a variable is used: a pipeline, and a node's id or nil for its
-  match; or one of its schedules, by name, with `step` nil.
+  match; or one of its triggers, by name, with `step` nil.
   """
   @type place :: %{
           required(:pipeline) => String.t(),
           required(:step) => String.t() | nil,
-          optional(:schedule) => String.t()
+          optional(:trigger) => String.t()
         }
   @type variable :: %{name: String.t(), kind: kind(), used_in: [place()]}
   @type t :: %{variables: [variable()], unseen: [place()]}
@@ -75,7 +75,7 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
           do: {{var, kind}, %{pipeline: name, step: step_id(place)}}
 
     variables =
-      (uses ++ Enum.flat_map(pipelines, &schedule_uses/1))
+      (uses ++ Enum.flat_map(pipelines, &trigger_uses/1))
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.map(fn {{name, kind}, places} ->
         %{name: name, kind: kind, used_in: Enum.uniq(places)}
@@ -94,19 +94,19 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
     %{variables: variables, unseen: unseen}
   end
 
-  # The variables a pipeline's schedules name: in their inputs and their
+  # The variables a pipeline's triggers name: in their inputs and their
   # source's settings, at any depth.
-  defp schedule_uses(pipeline) do
+  defp trigger_uses(pipeline) do
     name = to_string(field(pipeline, :name) || "")
 
-    for schedule <- List.wrap(field(pipeline, :schedules)),
-        is_map(schedule),
-        schedule_name = to_string(field(schedule, :name) || ""),
-        text <- texts([field(schedule, :inputs), field(schedule, :source_settings)]),
+    for trigger <- List.wrap(field(pipeline, :triggers)),
+        is_map(trigger),
+        trigger_name = to_string(field(trigger, :name) || ""),
+        text <- texts([field(trigger, :inputs), field(trigger, :source_settings)]),
         refs = TenantVars.refs(text),
         {kind, names} <- [plain: refs.plain, secret: refs.secret],
         var <- names,
-        do: {{var, kind}, %{pipeline: name, step: nil, schedule: schedule_name}}
+        do: {{var, kind}, %{pipeline: name, step: nil, trigger: trigger_name}}
   end
 
   defp texts(text) when is_binary(text), do: [text]
@@ -148,8 +148,8 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
 
   defp put_value(entry, _variable, _values), do: entry
 
-  defp place_to_file(%{pipeline: pipeline, schedule: schedule}),
-    do: %{"pipeline" => pipeline, "schedule" => schedule}
+  defp place_to_file(%{pipeline: pipeline, trigger: trigger}),
+    do: %{"pipeline" => pipeline, "trigger" => trigger}
 
   defp place_to_file(%{pipeline: pipeline, step: nil}), do: %{"pipeline" => pipeline}
 
@@ -259,10 +259,10 @@ defmodule AlterneraProxy.Pipelines.VariableManifest do
   def reference(%{kind: :secret, name: name}), do: "{{secret.#{name}}}"
   def reference(%{name: name}), do: "{{#{name}}}"
 
-  @doc ~s|One place in words: `"a", step s1`, `"a", match conditions` or `"a", schedule nightly`.|
+  @doc ~s|One place in words: `"a", step s1`, `"a", match conditions` or `"a", trigger nightly`.|
   @spec place_text(place()) :: String.t()
-  def place_text(%{pipeline: pipeline, schedule: schedule}),
-    do: "#{inspect(pipeline)}, schedule #{schedule}"
+  def place_text(%{pipeline: pipeline, trigger: trigger}),
+    do: "#{inspect(pipeline)}, trigger #{trigger}"
 
   def place_text(%{pipeline: pipeline, step: nil}), do: "#{inspect(pipeline)}, match conditions"
   def place_text(%{pipeline: pipeline, step: step}), do: "#{inspect(pipeline)}, step #{step}"

@@ -50,7 +50,7 @@ import org.apache.camel.Exchange;
  * route's body and content type, else a JSON {@code {"error":{"type",
  * "message"}}}.
  *
- * <p>A consume schedule's source calls are {@code POST
+ * <p>A source trigger's calls to its source are {@code POST
  * /sources/<name>/open|receive|settle|extend|close}, JSON both ways
  * ({@link #source}, {@link Sources}).
  */
