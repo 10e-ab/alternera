@@ -616,8 +616,16 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # file's schemas and API definitions not to import, taken off before the
   # schemas are lent to the pipelines, so that a pipeline or definition
   # referring to a schema left out reads only what the tenant has. Returns
-  # the file without them and what was taken off, by group.
+  # the file without them and what was taken off, by group; the file as
+  # it is when nothing is left out.
   defp leave_out_named(parsed, opts) do
+    if Keyword.get(opts, :leave_out_schemas, []) == [] and
+         Keyword.get(opts, :leave_out_api_definitions, []) == [],
+       do: {parsed, %{schemas: [], api_definitions: []}},
+       else: take_off_named(parsed, opts)
+  end
+
+  defp take_off_named(parsed, opts) do
     Enum.reduce(
       [schemas: :leave_out_schemas, api_definitions: :leave_out_api_definitions],
       {parsed, %{schemas: [], api_definitions: []}},
