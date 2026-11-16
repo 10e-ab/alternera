@@ -323,6 +323,17 @@ of the pipelines the host matches, so the request to
 exchange is made as the schedule's proxy user. Its Request steps are
 child exchanges in the run's trace.
 
+Unlike a Call step's callee, the scheduled pipeline's On error applies:
+`scheduled_caller/3` sets the harness's `on_error` to the pipeline's
+prepared one, so an error no try caught reaches it from the harness
+(`Runner`, "Errors and On error") and its answer is the run's. The
+error is the Call step's, so `error.step_id` is the harness's
+`call-harness` and `error.step` the pipeline's failed step. Nothing else
+calls a scheduled pipeline, and without this a step's own status (a
+Validate step's 400, which a consume schedule rejects) never reached the
+verdict: the run failed closed with 502, a retry. An Async step's run
+(`async_caller/3`, `on_error: false`) keeps the rule of a call.
+
 The answer is read up to 1 048 576 bytes. A status of 400 or more is a
 failed run whose error keeps the first 500 bytes of the body; an empty body
 is an empty run; anything else is done.

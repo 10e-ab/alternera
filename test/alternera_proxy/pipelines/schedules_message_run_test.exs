@@ -179,6 +179,38 @@ defmodule AlterneraProxy.Pipelines.SchedulesMessageRunTest do
     assert error =~ "cannot be passed as the input message"
   end
 
+  test "the pipeline's On error answers its run: a Validate failure is the step's 400", ctx do
+    validate = [
+      %{
+        "id" => "shape",
+        "plugin" => "validate",
+        "settings" => %{"schema" => %{"type" => "object", "required" => ["serial"]}}
+      }
+    ]
+
+    answer_error = [
+      %{
+        "id" => "answer",
+        "plugin" => "respond",
+        "settings" => %{
+          "status" => "${error.status}",
+          "body" => "${error.type} at ${error.step.id}"
+        }
+      }
+    ]
+
+    schedule = consumer(ctx, validate, %{}, %{on_error: answer_error})
+
+    assert %{outcome: :failed, status: 400, unfit: false, error: error} =
+             MessageRun.run(schedule, message())
+
+    assert error =~ "validation at shape"
+
+    # Without an On error the run fails closed, as any unanswered failure does.
+    bare = consumer(ctx, validate)
+    assert %{outcome: :failed, status: 502} = MessageRun.run(bare, message())
+  end
+
   test "a 2xx answer is done, recorded under the message's URL", ctx do
     schedule =
       consumer(ctx, [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}])

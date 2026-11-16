@@ -22,6 +22,11 @@ upstream is never contacted, whatever its host, and a private pipeline
 runs like any other. What the pipeline returns (a Return step's value, or
 what its last step made) is the run's answer.
 
+A failure no Try caught goes to the pipeline's **On error**, as it would
+for a request the pipeline matched, and what On error answers is the
+run's answer. `error.step.id` names the step that failed. When On error
+does not answer, the run fails and answers 502.
+
 Each run is an exchange on the forward side, made as the schedule's proxy
 user and recorded under `http://schedules.alternera/<schedule name>`. The
 calls the pipeline's Request steps make are exchanges of their own, under
@@ -207,7 +212,10 @@ sooner than a second, and the queue's own dead-letter settings move it
 once it has come back often enough. A 401 or 403 retries: fix the
 credential, and the messages are still there. A Fail step's status is the
 answer, so a pipeline decides with a Fail step: 422 to reject a message,
-503 to try it again.
+503 to try it again. A failed step's own status reaches the answer only
+through On error: a Validate step that refuses a body fails with status
+400, which an On error answering with `${error.status}` passes on, so the
+message is rejected; without that it fails as 502 and comes back.
 
 A message can be delivered more than once (a run whose answer was lost,
 an instance that stopped mid-run, a delete the queue refused), so make the

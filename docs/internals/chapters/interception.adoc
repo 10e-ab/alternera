@@ -2574,7 +2574,8 @@ phase the Call step runs in on its side of the exchange
 `"call-entry:<side>:<scope>"`, and the callee frame gets
 `call_entry?` true only then), so it runs once, and a Call first reached
 in the body phase (inside a choice that waits) runs it there. The
-callee's match, pivot, On error and deadline do not apply. A missing or disabled callee fails with `not_found`.
+callee's match, pivot, On error and deadline do not apply (a schedule's run
+is the exception for On error, <<pipeline-schedules,Pipeline schedules>>). A missing or disabled callee fails with `not_found`.
 
 A Call step asks for the phases its callee's steps ask for, looked up
 when asked (`asks_for?/3`'s `callee_needs?/3`, as deep as calls go): the
