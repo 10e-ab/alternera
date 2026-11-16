@@ -4,7 +4,7 @@ defmodule AlterneraProxy.Pipelines.AsyncRun do
   task `Pipelines.AsyncRuns` starts for it.
 
   A run is a call of the step's pipeline inside an exchange of its own on
-  the forward side, made as a schedule's run is (`Pipelines.Schedules.Run`):
+  the forward side, made as a trigger's run is (`Pipelines.Triggers.Run`):
   a caller of one Call step (`Pipelines.CallHarness.async_caller/3`) runs
   the pipeline's Before, own Implementation steps and After with the
   inputs the step resolved, and answers with what the pipeline returned.

@@ -30,7 +30,6 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Pipelines.Releases
-  alias AlterneraProxy.Pipelines.Schedules.Transfer
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.SchemaRegistry.Validate
@@ -38,6 +37,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Pipelines.VariableManifest
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.Settings.Defaults
@@ -181,11 +181,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp land_release(%{release: %{} = release} = parsed, tenant_id, actor, results) do
-    with {:ok, revisions, schedules} <- landed_revisions(parsed.pipelines, tenant_id),
+    with {:ok, revisions, triggers} <- landed_revisions(parsed.pipelines, tenant_id),
          {:ok, created} <-
            Releases.create(tenant_id, actor,
              revisions: revisions,
-             schedules: schedules,
+             triggers: triggers,
              name: release["name"],
              note: release["note"],
              imported_from:
@@ -219,10 +219,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
         landed = for data <- pipelines, row = find_existing(data, by_id, by_name), do: {data, row}
 
-        # The file's schedules, under the pipeline each landed as: written
+        # The file's triggers, under the pipeline each landed as: written
         # when the release is activated (`Changes.ApplyRelease`).
         {:ok, Map.new(landed, fn {_data, row} -> {to_string(row.id), row.revision} end),
-         for {%{"schedules" => [_ | _] = docs}, row} <- landed, into: %{} do
+         for {%{"triggers" => [_ | _] = docs}, row} <- landed, into: %{} do
            {to_string(row.id), docs}
          end}
 
@@ -1613,7 +1613,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp parse_input(data) when is_binary(data) do
     case YamlValues.parse(data) do
       {:ok, parsed} ->
-        {:ok, parsed |> normalize_single() |> check_documents()}
+        {:ok, parsed |> normalize_single() |> renamed_schedules() |> check_documents()}
 
       {:error, reason} ->
         Logger.warning("Import: could not parse the uploaded file: #{inspect(reason)}")
@@ -1632,8 +1632,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # `Archive.extract_archive/1` logs its own refusals.
   defp parse_archive(data) do
     case Archive.extract_archive(data) do
-      {:ok, contents} -> {:ok, contents |> normalize_archive() |> check_documents()}
-      {:error, reason} -> {:error, [reason]}
+      {:ok, contents} ->
+        {:ok, contents |> normalize_archive() |> renamed_schedules() |> check_documents()}
+
+      {:error, reason} ->
+        {:error, [reason]}
     end
   end
 
@@ -1728,6 +1731,46 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # A field the resource reads as an atom must arrive as a string:
   # `type: 1` reached `String.to_existing_atom/1`, which has no clause for it,
   # and raised rather than answering. Both parse paths end here.
+  # A file exported while triggers were called schedules: a pipeline's
+  # `schedules` are its `triggers`, a `consume` mode is `source`, and the
+  # settings' `schedules` group with its `max_scheduled_runs` is `triggers`
+  # with `max_trigger_runs`. A file that has the new keys is left as it is.
+  defp renamed_schedules(%{pipelines: pipelines} = parsed) do
+    %{
+      parsed
+      | pipelines: Enum.map(pipelines, &renamed_pipeline_schedules/1),
+        settings: renamed_settings_schedules(parsed.settings)
+    }
+  end
+
+  defp renamed_pipeline_schedules(%{"schedules" => docs} = pipeline)
+       when not is_map_key(pipeline, "triggers") do
+    pipeline
+    |> Map.delete("schedules")
+    |> Map.put("triggers", Enum.map(List.wrap(docs), &renamed_mode/1))
+  end
+
+  defp renamed_pipeline_schedules(pipeline), do: pipeline
+
+  defp renamed_mode(%{"mode" => "consume"} = doc), do: %{doc | "mode" => "source"}
+  defp renamed_mode(doc), do: doc
+
+  defp renamed_settings_schedules(%{"schedules" => group} = settings)
+       when not is_map_key(settings, "triggers") do
+    group =
+      case group do
+        %{"max_scheduled_runs" => runs} = old ->
+          old |> Map.delete("max_scheduled_runs") |> Map.put("max_trigger_runs", runs)
+
+        other ->
+          other
+      end
+
+    settings |> Map.delete("schedules") |> Map.put("triggers", group)
+  end
+
+  defp renamed_settings_schedules(settings), do: settings
+
   defp check_documents(%{tests: tests} = parsed) do
     %{parsed | errors: parsed.errors ++ Enum.flat_map(tests, &test_document_errors/1)}
   end
@@ -3399,29 +3442,29 @@ defmodule AlterneraProxy.ExportImport.Importer do
     fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor)
     import_tests(written, targets, tenant_id, actor)
 
-    # A release's schedules wait for its activation, as its pipelines do
+    # A release's triggers wait for its activation, as its pipelines do
     # (`land_release/4`).
     if Map.has_key?(parsed, :release),
       do: results,
-      else: import_schedules(written, tenant_id, actor, results)
+      else: import_triggers(written, tenant_id, actor, results)
   end
 
-  # A written pipeline's `schedules`, matched by name: a new one arrives
+  # A written pipeline's `triggers`, matched by name: a new one arrives
   # disabled, one that exists keeps whether it is on
-  # (`Pipelines.Schedules.Transfer`).
-  defp import_schedules(written, tenant_id, actor, results) do
-    for {pipeline, %{"schedules" => [_ | _] = docs}} <- written,
+  # (`Pipelines.Triggers.Transfer`).
+  defp import_triggers(written, tenant_id, actor, results) do
+    for {pipeline, %{"triggers" => [_ | _] = docs}} <- written,
         outcome <- Transfer.write(to_string(pipeline.id), docs, tenant_id, actor),
         reduce: results do
-      acc -> count_schedule(acc, outcome)
+      acc -> count_trigger(acc, outcome)
     end
   end
 
   @doc false
-  # The results' `:schedules` counts, started when the first one is written.
-  def count_schedule(results, outcome) do
+  # The results' `:triggers` counts, started when the first one is written.
+  def count_trigger(results, outcome) do
     counts =
-      Map.get(results, :schedules, %{created: 0, updated: 0, unchanged: 0, failed: 0, errors: []})
+      Map.get(results, :triggers, %{created: 0, updated: 0, unchanged: 0, failed: 0, errors: []})
 
     counts =
       case outcome do
@@ -3432,7 +3475,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
           Map.update!(counts, done, &(&1 + 1))
       end
 
-    Map.put(results, :schedules, counts)
+    Map.put(results, :triggers, counts)
   end
 
   # A written pipeline whose document carries `tests` (format 7, spec 067)
@@ -3658,7 +3701,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {:update_connection_quota, settings["connection_quota"]},
       {:update_monitor, settings["monitor"]},
       {:update_store, settings["store"]},
-      {:update_schedules, settings["schedules"]},
+      {:update_triggers, settings["triggers"]},
       {:update_async, settings["async"]},
       {:update_testing, settings["testing"]},
       {:update_tree_views, settings["tree_views"]},

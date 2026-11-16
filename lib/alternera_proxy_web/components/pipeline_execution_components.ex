@@ -37,9 +37,9 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxy.Pipelines.DeletedNames
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.PipelineExecution
-  alias AlterneraProxy.Pipelines.Schedules.Verdict
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StepVars
+  alias AlterneraProxy.Pipelines.Triggers.Verdict
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
@@ -1067,7 +1067,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
-  # A consume schedule's run of one message (`PipelineExecution.consumed/1`).
+  # A source trigger's run of one message (`PipelineExecution.consumed/1`).
   defp consumed_title(execution) do
     %{message_id: id, receive_count: count} = PipelineExecution.consumed(execution)
     "The run of message #{id || "?"}" <> delivery_text(count)
@@ -1078,8 +1078,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
 
   attr :execution, :map, required: true
 
-  # The message a consume schedule's run took and the verdict its recorded
-  # status gives (`Schedules.Verdict.kind/1`, the rule the runner settles
+  # The message a source trigger's run took and the verdict its recorded
+  # status gives (`Triggers.Verdict.kind/1`, the rule the runner settles
   # by). Rendered inside a stream row: literal pills, not <.alternera_badge>.
   defp consumed_message(assigns) do
     consumed = PipelineExecution.consumed(assigns.execution)
@@ -1114,7 +1114,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         </:item>
       </.alternera_detail_list>
       <p class="text-xs text-gray-500 dark:text-gray-300">
-        The verdict follows from the recorded status. The schedule's last runs say how long a retried message waits and whether the queue took the verdict.
+        The verdict follows from the recorded status. The trigger's last runs say how long a retried message waits and whether the queue took the verdict.
       </p>
     </div>
     """

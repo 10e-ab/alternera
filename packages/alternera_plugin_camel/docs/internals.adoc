@@ -433,10 +433,10 @@ check before it saves.
 [[camel-sources]]
 ==== Camel as a message source
 
-The plugin offers a consume schedule's source (`source/0`,
-`Plugins.Camel.Source`, xref:index.adoc#schedule-sources[Message
+The plugin offers a source for source triggers (`source/0`,
+`Plugins.Camel.Source`, xref:index.adoc#trigger-sources[Message
 sources]): a route on one of the tenant's hosts whose consumer feeds the
-schedule. The route ends at `alternera:source:<name>`, the host runtime's
+trigger. The route ends at `alternera:source:<name>`, the host runtime's
 own component (`SourceComponent`, registered with the `alternera`
 properties function before Camel builds the routes, in a `MainListener`'s
 `beforeConfigure`). Its producer is asynchronous and never completes the
@@ -455,10 +455,10 @@ the routes whose outputs send to `alternera:source:` (a written route is
 never one) when Camel starts and after a reload, and stops any that
 started on its own. `open` holds `Sources`' route lock against a
 concurrent open or close and the runtime's read lock against a reload
-(`CamelRuntime.openSource`). The open names its `owner`, the schedule's
-id (the context's `schedule_id`): a source is one schedule's at a time,
+(`CamelRuntime.openSource`). The open names its `owner`, the trigger's
+id (the context's `trigger_id`): a source is one trigger's at a time,
 and while a session of another owner is in use, not expired as below,
-the open is refused `source_busy` (409), so two schedules on one source
+the open is refused `source_busy` (409), so two triggers on one source
 do not take it from each other on each reopen. Otherwise `open` closes
 the session already open and, when the route's consumer URI
 holds `{{alternera:source:prefetch}}`, removes the route and adds its
@@ -488,7 +488,7 @@ when a waiting delivery is past the endpoint's `maxParkedMs` (default
 1 200 000, under RabbitMQ's 30-minute `consumer_timeout`), or when the
 session is idle: no open, receive, settle or extend for
 `Sources.SESSION_IDLE_MS` (300 000) and no hold it gave out runs longer,
-which is a schedule that stopped without closing it. The proxy's next
+which is a trigger that stopped without closing it. The proxy's next
 call answers `unknown_session`. `ack` and `reject` settle at the broker
 and complete the exchange; `retry` keeps it, unsettled, for its delay,
 then requeues it (a delivery whose channel already closed is not kept);
@@ -534,7 +534,7 @@ member (`Host.begin_http/1`, so a drain waits for it), checks that it
 still listens on the session's port (`Pool.listening?/3`) and goes through
 `Outbound.call/3` with the host as its upstream, the token in the
 upstream headers, as a Camel step's calls do: it is the plugin's call,
-made as no proxy user, and the schedule's `record_source_calls` records
+made as no proxy user, and the trigger's `record_source_calls` records
 it. A member that is gone, or that started again (another port and
 token), answers `session_lost` without a call: a receive fails and the
 runner opens the source anew, and a settle or extend answers `gone` for

@@ -1183,37 +1183,37 @@ defmodule AlterneraProxy.Mcp do
       description "Delete a trusted issuer; its tokens stop signing in on the next request."
     end
 
-    tool :list_pipeline_schedules,
-         AlterneraProxy.Mcp.ScheduleTools,
-         :list_pipeline_schedules do
+    tool :list_pipeline_triggers,
+         AlterneraProxy.Mcp.TriggerTools,
+         :list_pipeline_triggers do
       description """
-      List the tenant's pipeline schedules (a pipeline run on cron, at an
-      interval, or continuously as a queue consumer) with their counters
-      and last run.
+      List the tenant's pipeline triggers (a pipeline run on cron, at an
+      interval or continuously, or once per message from a source) with
+      their counters and last run.
       """
     end
 
-    tool :get_pipeline_schedule, AlterneraProxy.Mcp.ScheduleTools, :get_pipeline_schedule do
-      description "One pipeline schedule with its settings, counters and last 50 runs."
+    tool :get_pipeline_trigger, AlterneraProxy.Mcp.TriggerTools, :get_pipeline_trigger do
+      description "One pipeline trigger with its settings, counters and last 50 runs."
     end
 
-    tool :save_pipeline_schedule, AlterneraProxy.Mcp.ScheduleTools, :save_pipeline_schedule do
+    tool :save_pipeline_trigger, AlterneraProxy.Mcp.TriggerTools, :save_pipeline_trigger do
       description """
-      Create a pipeline schedule or change one (schedule_id), switching it
-      on or off with enabled. Runs need the pipeline_schedules licence.
+      Create a pipeline trigger or change one (trigger_id), switching it
+      on or off with enabled. Runs need the pipeline_triggers licence.
       """
     end
 
-    tool :delete_pipeline_schedule,
-         AlterneraProxy.Mcp.ScheduleTools,
-         :delete_pipeline_schedule do
-      description "Delete a pipeline schedule and its state."
+    tool :delete_pipeline_trigger,
+         AlterneraProxy.Mcp.TriggerTools,
+         :delete_pipeline_trigger do
+      description "Delete a pipeline trigger and its state."
     end
 
-    tool :run_pipeline_schedule_now,
-         AlterneraProxy.Mcp.ScheduleTools,
-         :run_pipeline_schedule_now do
-      description "Start one run of an enabled pipeline schedule now."
+    tool :run_pipeline_trigger_now,
+         AlterneraProxy.Mcp.TriggerTools,
+         :run_pipeline_trigger_now do
+      description "Start one run of an enabled pipeline trigger now."
     end
 
     tool :list_schemas, AlterneraProxy.Mcp.SchemaTools, :list_schemas do
@@ -1596,13 +1596,13 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
-    tool :update_tenant_schedules,
+    tool :update_tenant_triggers,
          AlterneraProxy.Mcp.SettingsTools,
-         :update_tenant_schedules do
+         :update_tenant_triggers do
       description """
-      Update the pipeline schedules limit: the most scheduled runs the tenant
-      may have in flight at once (max_scheduled_runs, the sum of
-      max_parallel over its enabled schedules).
+      Update the pipeline triggers limit: the most trigger runs the tenant
+      may have in flight at once (max_trigger_runs, the sum of
+      max_parallel over its enabled triggers).
       """
     end
 
@@ -2335,7 +2335,7 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.UsagePlanTools
     resource AlterneraProxy.Mcp.SchemaTools
     resource AlterneraProxy.Mcp.ApiDefinitionTools
-    resource AlterneraProxy.Mcp.ScheduleTools
+    resource AlterneraProxy.Mcp.TriggerTools
     resource AlterneraProxy.Mcp.ObservabilityTools
     resource AlterneraProxy.Mcp.SavedSearchTools
     resource AlterneraProxy.Mcp.StoreTools

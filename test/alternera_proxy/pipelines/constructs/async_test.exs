@@ -238,7 +238,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.AsyncTest do
       {answered, _applied} =
         Evaluator.run_cascade(Map.merge(@request, %{url: call.url, tenant_id: t}), t, [harness])
 
-      assert answered.pipeline_vars["schedule_result"] == "42"
+      assert answered.pipeline_vars["trigger_result"] == "42"
     end
 
     test "made without a named user is the exchange's own, which needs no grant",
@@ -552,7 +552,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.AsyncTest do
       {answered, _applied} =
         Evaluator.run_cascade(Map.merge(@request, %{url: call.url, tenant_id: t}), t, [harness])
 
-      assert answered.pipeline_vars["schedule_result"] == "42"
+      assert answered.pipeline_vars["trigger_result"] == "42"
     end
 
     test "are prepared as request steps of the run even when the step stands in After",

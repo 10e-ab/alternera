@@ -2,8 +2,8 @@
 
 The Amazon SQS pipeline plugin: a step sends a message to an SQS queue, or
 receives, deletes or releases messages, in SQS's JSON protocol, each call
-signed with AWS Signature Version 4. Receiving runs from a continuous
-pipeline schedule. It builds on `alternera_plugin_sdk` and
+signed with AWS Signature Version 4. Receiving runs from a message
+trigger, or from a pipeline a continuous trigger runs. It builds on `alternera_plugin_sdk` and
 `alternera_plugin_editor` and calls nothing of the proxy: the call goes
 through `Plugin.Provisional.Outbound` as a proxy user of the tenant, and
 the secret access key is a tenant secret revealed with

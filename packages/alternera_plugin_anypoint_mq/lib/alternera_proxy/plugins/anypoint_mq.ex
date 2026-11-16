@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
       up to `polling_time_ms` for the first, and locks each for
       `lock_ttl_ms`. Its outputs are the messages (`messages`, `message`
       the first, `count`). A poll that brings none ends the pipeline with
-      nothing (`when_empty: "return"`, the default), which a schedule's run
+      nothing (`when_empty: "return"`, the default), which a trigger's run
       counts as empty, or goes on with no messages (`"continue"`). With
       `ack: "immediate"` the messages are acknowledged as they arrive
       (at most once); the default, `"manual"`, leaves that to later steps;
@@ -26,11 +26,11 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
         "proxy_user_id" => "0192…",
         "batch_size" => 5}
 
-  A consume schedule (`Pipelines.Schedule`, mode consume, source
+  A source trigger (`Pipelines.Trigger`, mode message, source
   `anypoint_mq`) reads a queue itself through `AnypointMq.Source`: it runs
   its pipeline once per message and acknowledges, releases or delays each
   by how its run ended. A pipeline can also consume with the step, run by a
-  continuous schedule: a consume step, a For each over its messages that
+  continuous trigger: a consume step, a For each over its messages that
   does the work and acknowledges each message (`${input.item.message_id}`,
   `${input.item.lock_id}`), and nothing when the poll was empty.
 
@@ -81,7 +81,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
     guide: "../../../docs/guide.md",
     name: "Anypoint MQ",
     description:
-      "Publishes a message to an Anypoint MQ queue or exchange, consumes messages from a queue with a long poll, or acknowledges or releases one. A consume schedule can read a queue itself, its pipeline run once per message; a continuous schedule can run a pipeline that consumes with this step. The calls go out as a proxy user with the token of the tenant's auth profile for the broker.",
+      "Publishes a message to an Anypoint MQ queue or exchange, consumes messages from a queue with a long poll, or acknowledges or releases one. A source trigger can read a queue itself, its pipeline run once per message; a continuous trigger can run a pipeline that consumes with this step. The calls go out as a proxy user with the token of the tenant's auth profile for the broker.",
     feature: nil,
     directional: true,
     stoppable: true,
@@ -122,7 +122,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
   # A proxy user's id: a UUID in its hyphenated form, either case.
   @uuid ~r/\A[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/
 
-  @doc "The queue as a message source, for a consume schedule (`AnypointMq.Source`)."
+  @doc "The queue as a message source, for a source trigger (`AnypointMq.Source`)."
   @spec source() :: module()
   def source, do: AlterneraProxy.Plugins.AnypointMq.Source
 
@@ -721,7 +721,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
         required: false,
         range: @polling_time_ms,
         description:
-          "consume: how long the broker waits for a message before it answers with none (default #{@default_polling_time_ms}). Cut to the step's time left."
+          "message: how long the broker waits for a message before it answers with none (default #{@default_polling_time_ms}). Cut to the step's time left."
       },
       %{
         key: "batch_size",
@@ -730,7 +730,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
         required: false,
         range: @batch_size,
         description:
-          "consume: the most messages one poll brings (default #{@default_batch_size})."
+          "message: the most messages one poll brings (default #{@default_batch_size})."
       },
       %{
         key: "lock_ttl_ms",
@@ -739,7 +739,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
         required: false,
         range: @lock_ttl_ms,
         description:
-          "consume: how long each message stays locked to this consumer before the queue delivers it again (default #{@default_lock_ttl_ms}). It must cover the work on a message and its ack."
+          "message: how long each message stays locked to this consumer before the queue delivers it again (default #{@default_lock_ttl_ms}). It must cover the work on a message and its ack."
       },
       %{
         key: "when_empty",
@@ -748,7 +748,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
         required: false,
         values: @when_empty,
         description:
-          "consume: what a poll that brought no message does: `return` (default) ends the pipeline with nothing, which a schedule's run counts as empty; `continue` goes on with no messages."
+          "message: what a poll that brought no message does: `return` (default) ends the pipeline with nothing, which a trigger's run counts as empty; `continue` goes on with no messages."
       },
       %{
         key: "ack",
@@ -757,7 +757,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq do
         required: false,
         values: @ack_modes,
         description:
-          "consume: `manual` (default) leaves acknowledging to later steps, so a message whose work fails is delivered again; `immediate` acknowledges the messages as they arrive (at most once)."
+          "message: `manual` (default) leaves acknowledging to later steps, so a message whose work fails is delivered again; `immediate` acknowledges the messages as they arrive (at most once)."
       },
       Targets.schema_field(
         outputs(),

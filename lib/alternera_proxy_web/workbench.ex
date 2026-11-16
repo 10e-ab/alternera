@@ -35,8 +35,8 @@ defmodule AlterneraProxyWeb.Workbench do
   `"proxy-user:<tenant id>:new"` (`Workbench.ProxyUserItem`), and a reverse
   site's editor, `"reverse-site:<tenant id>:<site id>"` or
   `"reverse-site:<tenant id>:new"` (`Workbench.ReverseSiteItem`), and a
-  pipeline schedule's editor, `"pipeline-schedule:<tenant id>:<schedule id>"`
-  or `"pipeline-schedule:<tenant id>:new"` (`Workbench.ScheduleItem`), and
+  pipeline trigger's editor, `"pipeline-trigger:<tenant id>:<trigger id>"`
+  or `"pipeline-trigger:<tenant id>:new"` (`Workbench.TriggerItem`), and
   a stored JSON Schema's editor, `"schema:<tenant id>:<schema id>"` or
   `"schema:<tenant id>:new"` (`Workbench.SchemaItem`), and its history,
   `"schema-history:<tenant id>:<schema id>"` (`Workbench.SchemaHistoryItem`),
@@ -75,12 +75,12 @@ defmodule AlterneraProxyWeb.Workbench do
   alias AlterneraProxyWeb.Workbench.ReleaseCompareItem
   alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.ReverseSiteItem
-  alias AlterneraProxyWeb.Workbench.ScheduleItem
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
   alias AlterneraProxyWeb.Workbench.TestExecutionItem
   alias AlterneraProxyWeb.Workbench.TraceItem
+  alias AlterneraProxyWeb.Workbench.TriggerItem
 
   @registry AlterneraProxyWeb.WorkbenchRegistry
 
@@ -173,7 +173,7 @@ defmodule AlterneraProxyWeb.Workbench do
 
   With `tenant: :key` the Workbench keeps its tenant: for an item whose key
   names its own tenant (`Workbench.ProxyUserItem`,
-  `Workbench.ReverseSiteItem`, `Workbench.ScheduleItem`,
+  `Workbench.ReverseSiteItem`, `Workbench.TriggerItem`,
   `Workbench.SchemaItem`, `Workbench.SchemaHistoryItem`,
   `Workbench.ApiDefinitionItem`, `Workbench.ApiDefinitionHistoryItem`), opened from a page that
   shows a tenant other than the Workbench's (the tenant admin pages).
@@ -310,7 +310,7 @@ defmodule AlterneraProxyWeb.Workbench do
           ReleaseCompareItem,
           ProxyUserItem,
           ReverseSiteItem,
-          ScheduleItem,
+          TriggerItem,
           SchemaItem,
           SchemaHistoryItem,
           ApiDefinitionItem,

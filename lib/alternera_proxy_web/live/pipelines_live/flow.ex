@@ -80,7 +80,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   require Logger
 
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.Schedules
+  alias AlterneraProxy.Pipelines.Triggers
   alias AlterneraProxyWeb.Components.ReplayModal
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
@@ -91,11 +91,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
-  alias AlterneraProxyWeb.PipelinesLive.FlowSchedules
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
+  alias AlterneraProxyWeb.PipelinesLive.FlowTriggers
   alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.PipelinesLive.ReplayHost
 
@@ -133,7 +133,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
           Phoenix.PubSub.subscribe(
             AlterneraProxy.PubSub,
-            Schedules.tenant_topic(pipeline.tenant_id)
+            Triggers.tenant_topic(pipeline.tenant_id)
           )
 
           FlowState.observe_draft(flow)
@@ -636,12 +636,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     end
   end
 
-  # The tenant's schedules changed: the Schedules sheet reads its own again.
-  def handle_info({:schedules_changed, tenant_id}, socket) do
+  # The tenant's triggers changed: the Triggers sheet reads its own again.
+  def handle_info({:triggers_changed, tenant_id}, socket) do
     flow = socket.assigns.flow
 
     if to_string(tenant_id) == to_string(flow.tenant_id) do
-      {:noreply, assign(socket, :flow, FlowSchedules.refresh(flow, socket.assigns.current_user))}
+      {:noreply, assign(socket, :flow, FlowTriggers.refresh(flow, socket.assigns.current_user))}
     else
       {:noreply, socket}
     end

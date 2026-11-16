@@ -54,9 +54,9 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
     |> with_record_exchange(request, context)
   end
 
-  # An exchange that is not recorded (a schedule's run with recording off)
+  # An exchange that is not recorded (a trigger's run with recording off)
   # makes calls that are not recorded either (`Proxy.ForwardCall`), and a
-  # context that says so itself (a message source's, `Schedules.Source`,
+  # context that says so itself (a message source's, `Triggers.Source`,
   # which has no exchange) makes none that are, or, with
   # `{:unless_empty_receive, source}`, none that are a receive the source
   # says brought nothing (`Proxy.Streaming.Recording`).

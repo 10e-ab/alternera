@@ -61,7 +61,7 @@ final class RabbitMqSource implements SourceKind {
         }
         if (prefetch(option) < 1) {
             return "a RabbitMQ source's route sets prefetchCount, the most messages it holds unsettled: "
-                    + "prefetchCount={{alternera:source:prefetch}} takes the schedule's";
+                    + "prefetchCount={{alternera:source:prefetch}} takes the trigger's";
         }
         return null;
     }

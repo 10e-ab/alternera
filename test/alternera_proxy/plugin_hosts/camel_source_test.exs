@@ -1,10 +1,10 @@
 defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
   @moduledoc """
-  A Camel route as a consume schedule's source (`Plugins.Camel.Source`)
+  A Camel route as a source trigger's source (`Plugins.Camel.Source`)
   against a real RabbitMQ: a pool of the Camel package's plugin_host (built
   with `mvn package`) whose route consumes a queue and ends at
   `alternera:source:orders`, called through the SDK's source contract and
-  the forward side as a schedule's runner calls it.
+  the forward side as a trigger's runner calls it.
 
   Left out by default; with RabbitMQ on 127.0.0.1:5672 and its management
   API on 15672 (`RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` for
@@ -22,7 +22,7 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.CamelHostRun
-  alias AlterneraProxy.Pipelines.Schedules.Source, as: Schedules
+  alias AlterneraProxy.Pipelines.Triggers.Source, as: Triggers
   alias AlterneraProxy.Plugin.Provisional.Source, as: Contract
   alias AlterneraProxy.PluginHosts
   alias AlterneraProxy.PluginHosts.Host
@@ -124,7 +124,7 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
     """
   end
 
-  # A source opened as a schedule with `max_parallel` 2 and `batch_size` 1
+  # A source opened as a trigger with `max_parallel` 2 and `batch_size` 1
   # opens one: it may hold 3 messages at once.
   defp open(ctx, source \\ "orders", spec \\ %{}) do
     {:ok, opts} = Contract.init(Source, %{"host" => "camel-source", "source" => source})
@@ -144,7 +144,7 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
         spec
       )
 
-    Contract.open(Source, opts, Schedules.context(spec, Camel, [], @capabilities))
+    Contract.open(Source, opts, Triggers.context(spec, Camel, [], @capabilities))
   end
 
   # What receives bring until `max` came or one waited `wait_ms` for
@@ -158,7 +158,7 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
       else: receive_all(session, max, min(wait_ms, 1_000), hold_ms, acc)
   end
 
-  test "a receive brings the route's deliveries: as many as the schedule holds at once", ctx do
+  test "a receive brings the route's deliveries: as many as the trigger holds at once", ctx do
     publish(ctx.queue, 1..10)
     assert {:ok, session} = open(ctx)
 
@@ -248,7 +248,7 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
     :ok = Contract.close(Source, session, :test)
   end
 
-  test "another schedule's open is refused while the source is in use and the same schedule's replaces it",
+  test "another trigger's open is refused while the source is in use and the same trigger's replaces it",
        ctx do
     publish(ctx.queue, 1..2)
     id = Ecto.UUID.generate()
@@ -258,7 +258,7 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
     assert {:error, "source_busy", message} = open(ctx)
     assert message =~ id
 
-    # The same schedule opening again (its runner reopening) takes it over,
+    # The same trigger opening again (its runner reopening) takes it over,
     # and what the old session held comes again.
     {:ok, reopened} = open(ctx, "orders", %{id: id})
     assert {:error, "session_lost", _} = Contract.receive(Source, session, 1, 0, 1_000)
@@ -352,7 +352,7 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
     {:ok, opts} = Contract.init(Source, %{"host" => "other", "source" => "orders"})
 
     context =
-      Schedules.context(
+      Triggers.context(
         %{tenant_id: ctx.tenant.id, proxy_user_id: nil, source: "camel", source_settings: %{}},
         Camel,
         [],
@@ -363,18 +363,18 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
              Contract.open(Source, opts, context)
   end
 
-  test "the calls are recorded in the schedule's trace with an empty receive left out at messages",
+  test "the calls are recorded in the trigger's trace with an empty receive left out at messages",
        ctx do
     publish(ctx.queue, 1..1)
-    schedule_id = Ecto.UUID.generate()
-    {:ok, session} = open(ctx, "orders", %{id: schedule_id, record_source_calls: :messages})
+    trigger_id = Ecto.UUID.generate()
+    {:ok, session} = open(ctx, "orders", %{id: trigger_id, record_source_calls: :messages})
 
     [message] = receive_all(session, 1)
     assert receive_all(session, 1, 200) == []
     [{_, :ok}] = Contract.settle(Source, session, [{message.handle, :ack}])
     :ok = Contract.close(Source, session, :test)
 
-    paths = recorded_paths(ctx.tenant, Schedules.trace_id(schedule_id), 4)
+    paths = recorded_paths(ctx.tenant, Triggers.trace_id(trigger_id), 4)
 
     assert paths == [
              "/sources/orders/open",

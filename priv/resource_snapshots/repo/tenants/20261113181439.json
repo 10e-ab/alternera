@@ -1335,7 +1335,7 @@
       "references": null,
       "scale": null,
       "size": null,
-      "source": "max_scheduled_runs",
+      "source": "max_trigger_runs",
       "type": "bigint"
     },
     {

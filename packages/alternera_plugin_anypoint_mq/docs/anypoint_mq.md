@@ -2,7 +2,7 @@
 title: Anypoint MQ
 section: Pipeline plugins
 order: 26
-summary: Pipeline plugin that publishes messages to Anypoint MQ, and consumes, acknowledges and releases them; also the message source of a consume schedule.
+summary: Pipeline plugin that publishes messages to Anypoint MQ, and consumes, acknowledges and releases them; also the message source of a source trigger.
 verified: "0.1.0"
 ---
 
@@ -18,7 +18,7 @@ API. One step does one **Operation**:
 
 Publishing fits anywhere in a pipeline, on traffic or in a called
 pipeline. Consuming is done by a pipeline that a
-[pipeline schedule](pipeline-schedules.md) runs over and over, as the
+[pipeline trigger](pipeline-triggers.md) runs over and over, as the
 [queue consumer](#consuming-a-queue) below shows. Add a step from
 [**Pipelines**](app:/pipelines).
 
@@ -115,7 +115,7 @@ Its outputs:
 | Status (`status`) | The broker's status |
 
 **When no message comes** (`when_empty`) is **End the run**
-(`return`, the default): the pipeline ends with nothing, which a schedule
+(`return`, the default): the pipeline ends with nothing, which a trigger
 counts as an empty run. **Go on** (`continue`) runs the next steps with
 no messages.
 
@@ -127,8 +127,8 @@ fails is lost. When that acknowledgement fails, the step fails and the
 messages stay locked until their lock time runs out, when the queue
 delivers them again.
 
-The pipeline that consumes runs from a **Continuous** schedule on the
-[**Schedules**](app:/pipelines?pipelines_tab=schedules) tab, whose next
+The pipeline that consumes runs from a **Continuous** trigger on the
+[**Triggers**](app:/pipelines?pipelines_tab=triggers) tab, whose next
 run starts as soon as the last one ends:
 
 ```yaml
@@ -187,14 +187,14 @@ failing the run for the others. To hand a message back at once instead,
 catch the failure with a [Try](pipelines.md#choice-and-try) and **Nack**
 it there.
 
-Set the schedule's **Timeout** above the polling time plus the work on a
+Set the trigger's **Timeout** above the polling time plus the work on a
 batch, and turn **Record runs** off once the consumer works: an idle
 consumer polls thousands of times a day. The poll is shortened to the
 step's own time left, so a short timeout never cuts a poll off.
 
-## As a schedule's source
+## As a trigger's source
 
-A [consume schedule](pipeline-schedules.md#consume-mode) can read an
+A [source trigger](pipeline-triggers.md#source-triggers) can read an
 Anypoint MQ queue itself: its source is `anypoint_mq`, and its source
 settings name the queue:
 
@@ -208,13 +208,14 @@ settings name the queue:
 No Configuration step runs for a source, so each is set here. The token
 comes from the tenant's auth profile for the broker's host, as for the
 step ([The broker and its credentials](#the-broker-and-its-credentials)),
-and the calls go out as the schedule's proxy user.
+and the calls go out as the trigger's proxy user.
 
-The schedule polls for as many messages as it has room for, at most ten,
-waits up to 20 seconds for the first, and locks each for its **Timeout**
+The trigger polls for as many messages as it has room for, at most ten,
+waits up to 20 seconds for the first (less where the trigger's **Long
+poll wait** says), and locks each for its **Timeout**
 and 30 seconds more. It runs the pipeline once per message, then
 acknowledges a message the pipeline answered with a 2xx. Any other it
-keeps locked for its retry time: the schedule sets the lock's time to
+keeps locked for its retry time: the trigger sets the lock's time to
 live to the wait, at most 12 hours, and the queue delivers the message
 again when the lock runs out. A queue with a dead-letter queue and a
 delivery limit moves one that keeps coming back there.
@@ -222,9 +223,9 @@ delivery limit moves one that keeps coming back there.
 Changing a lock's time to live follows the broker API's description and
 has not been tried against a live broker.
 
-The schedule's calls to the broker are not recorded unless its **Record
+The trigger's calls to the broker are not recorded unless its **Record
 the source's calls** says so
-([Seeing the source's calls](pipeline-schedules.md#seeing-the-sources-calls)).
+([Seeing the source's calls](pipeline-triggers.md#seeing-the-sources-calls)).
 At **Polls with messages** a receive the broker answered with `204` or an
 empty list is left out, and every other call is recorded: receives that
 brought messages, acknowledgements and lock changes. At **Every call** the

@@ -27,7 +27,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
 
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
-  alias AlterneraProxy.Pipelines.Schedules.Verdict
+  alias AlterneraProxy.Pipelines.Triggers.Verdict
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Filters.RangeSelect
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionMode

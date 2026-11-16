@@ -325,7 +325,7 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
     calculate :async_run, :boolean, expr(fragment("(? -> 'async_by') IS NOT NULL", summary))
     calculate :async_by, :map, expr(fragment("(? -> 'async_by')", summary))
 
-    # A consume schedule's message mark alone (`consumed/1`), for the same
+    # A source trigger's message mark alone (`consumed/1`), for the same
     # summary-free lists.
     calculate :consumed, :map, expr(fragment("(? -> 'consumed')", summary))
   end
@@ -380,7 +380,7 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
   end
 
   @doc """
-  The message a consume schedule's run of one message took
+  The message a source trigger's run of one message took
   (`summary.consumed`, `CallHarness.message_caller/4`), as
   `%{message_id: id, receive_count: n | nil}`, else nil: from the loaded
   `consumed` calculation, else from the summary, read as `called?/1` reads.

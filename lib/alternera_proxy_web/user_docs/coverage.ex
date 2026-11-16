@@ -303,7 +303,7 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :pipelines_executions,
       "pipelines_live/executions_tab.html.heex"
     ),
-    # The Executions tab's Traffic | Scheduled | Async runs sub-tab, all in
+    # The Executions tab's Traffic | Triggered | Async runs sub-tab, all in
     # its section.
     tab.(
       :pipelines_executions_traffic,
@@ -314,10 +314,10 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "pipelines_live/executions_tab.html.heex"
     ),
     tab.(
-      :pipelines_executions_scheduled,
+      :pipelines_executions_triggered,
       @pipelines_executions_bar,
-      "scheduled",
-      "/pipelines?pipelines_tab=executions&pipelines_source=scheduled",
+      "triggered",
+      "/pipelines?pipelines_tab=executions&pipelines_source=triggered",
       :pipelines_executions,
       "pipelines_live/executions_tab.html.heex"
     ),
@@ -338,12 +338,12 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "pipelines_live/stores_tab.html.heex"
     ),
     tab.(
-      :pipeline_schedules,
+      :pipeline_triggers,
       @pipelines_bar,
-      "schedules",
-      "/pipelines?pipelines_tab=schedules",
-      :pipeline_schedules,
-      "pipelines_live/schedules_tab.ex"
+      "triggers",
+      "/pipelines?pipelines_tab=triggers",
+      :pipeline_triggers,
+      "pipelines_live/triggers_tab.ex"
     ),
     tab.(
       :pipeline_apis,
@@ -786,10 +786,10 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "tenant_show/settings_tab.html.heex"
     ),
     group.(
-      :group_schedules,
-      :schedules,
-      "tenant.settings.schedules",
-      :settings_schedules,
+      :group_triggers,
+      :triggers,
+      "tenant.settings.triggers",
+      :settings_triggers,
       "tenant_show/settings_tab.html.heex"
     ),
     group.(

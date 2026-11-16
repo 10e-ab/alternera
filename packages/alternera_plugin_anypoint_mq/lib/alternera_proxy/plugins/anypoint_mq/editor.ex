@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
       and **Properties** rows.
     * Consume: **Polling time**, **Batch size**, **Lock time**, **When no
       message comes** and **Acknowledge**, with a note that a consume
-      schedule reads a queue itself and a continuous one runs this step.
+      trigger reads a queue itself and a continuous one runs this step.
     * Ack and Nack: **Message id** and **Lock id**.
     * **To** (`targets`), the `TargetList` of the plugin's outputs.
 
@@ -380,10 +380,10 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
           :if={@operation == "consume"}
           kind={:info}
           size={:sm}
-          id={"#{@prefix}-mq-schedule-note"}
+          id={"#{@prefix}-mq-trigger-note"}
         >
-          <:title>Run it from a schedule</:title>
-          A consume schedule (Pipelines → Schedules, mode Consume, source Anypoint MQ) reads this queue itself: it runs a pipeline once per message and acks each one the pipeline answers with a 2xx, so the pipeline needs no consume step. A consume step suits a pipeline a continuous schedule runs, with a For each over its messages that does the work and acks each one; give that schedule a timeout longer than the polling time plus the work.
+          <:title>Run it from a trigger</:title>
+          A source trigger (Pipelines → Triggers, a Source trigger, source Anypoint MQ) reads this queue itself: it runs a pipeline once per message and acks each one the pipeline answers with a 2xx, so the pipeline needs no consume step. A consume step suits a pipeline a continuous trigger runs, with a For each over its messages that does the work and acks each one; give that trigger a timeout longer than the polling time plus the work.
         </.callout>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -628,7 +628,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
             choices={[{"return", "End the run"}, {"continue", "Go on"}]}
             help={
               if(@when_empty == "return",
-                do: "The pipeline ends with nothing: a schedule counts the run as empty.",
+                do: "The pipeline ends with nothing: a trigger counts the run as empty.",
                 else: "The steps after it run with no messages (Count 0)."
               )
             }

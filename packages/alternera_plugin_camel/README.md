@@ -37,9 +37,9 @@ its own components, and `plugin_host` is one to start from (`mvn
 package`; see its README). `Plugins.Camel.HostSpec` builds a host's
 command line. The step editor is `Plugins.Camel.Editor`.
 
-The plugin also offers a consume schedule's message source
+The plugin also offers a source trigger's message source
 (`Plugins.Camel.Source`, its `source/0`): a route on a host that serves
-HTTP, ending at `alternera:source:<name>`, whose deliveries the schedule
+HTTP, ending at `alternera:source:<name>`, whose deliveries the trigger
 pulls over the host's HTTP channel (RabbitMQ today; `host_runtime`'s
 README). Its test against a real broker,
 `test/alternera_proxy/plugin_hosts/camel_source_test.exs`, is tagged

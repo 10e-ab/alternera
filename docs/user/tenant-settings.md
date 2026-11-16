@@ -150,7 +150,7 @@ elsewhere:
 | Storage          | **Body size limits** card on **Storage**        |
 | Monitor          | **Monitor and search** card on [**Display**](app:/tenants/{tenant}?tenants_tab=display) |
 | Pipeline store   | **Store and cache** card on **Performance**; a store's own settings on the [**Stores**](app:/pipelines?pipelines_tab=stores) tab of Pipelines |
-| Pipeline schedules | **Pipeline schedules** card on **Performance**; the schedules themselves on the [**Schedules**](app:/pipelines?pipelines_tab=schedules) tab of Pipelines |
+| Pipeline triggers | **Pipeline triggers** card on **Performance**; the triggers themselves on the [**Triggers**](app:/pipelines?pipelines_tab=triggers) tab of Pipelines |
 | Connection quota | No card; the `update_tenant_connection_quota` MCP tool or the API |
 | Testing          | [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock); the tests default on the **Tree views** card |
 | Tree views       | **Tree views** card on **Display**              |
@@ -739,22 +739,22 @@ first, then these, then the defaults
 ([limits and eviction](caching-and-store.md#limits-and-eviction)).
 Fields: [Pipeline store and cache](reference-settings.md#pipeline-store-and-cache).
 
-## Pipeline schedules
+## Pipeline triggers
 
-The [**Pipeline schedules**](app:/tenants/{tenant}?tenants_tab=performance)
+The [**Pipeline triggers**](app:/tenants/{tenant}?tenants_tab=performance)
 card on the **Performance** page caps the tenant's
-[pipeline schedules](pipeline-schedules.md).
+[pipeline triggers](pipeline-triggers.md).
 
 | Field | Range | Default | What it bounds |
 |-------|-------|---------|----------------|
-| **Scheduled runs in flight** | 0 to 1,000 | 20 | The sum of the parallel runs (the loops, for a continuous schedule) over the tenant's schedules that are on. |
+| **Trigger runs in flight** | 0 to 1,000 | 20 | The sum of the parallel runs (the loops, for a continuous trigger) over the tenant's triggers that are on. |
 
-The cap is checked when a schedule is saved or switched on: a save or a
+The cap is checked when a trigger is saved or switched on: a save or a
 switch that would take the sum past it is refused with a message saying
-so. Lowering the cap leaves the schedules that are on running; it holds
-from their next save or switch. 0 lets no schedule be switched on. An
+so. Lowering the cap leaves the triggers that are on running; it holds
+from their next save or switch. 0 lets no trigger be switched on. An
 empty field saves the default.
-Fields: [Pipeline schedules](reference-settings.md#pipeline-schedules).
+Fields: [Pipeline triggers](reference-settings.md#pipeline-triggers).
 
 ## Async runs
 

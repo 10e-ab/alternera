@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Pipelines.VariableManifest
   alias AlterneraProxy.Testing.ManifestVariables
   alias AlterneraProxyWeb.Components.VariableManifestForm
@@ -712,6 +713,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
           |> load()
           |> assign(:variables_for, id)
           |> put_flash(:error, "The release #{VariableManifest.missing_text(missing)}")
+
+        {:error, {:trigger_kinds, clashes}} ->
+          put_flash(
+            socket,
+            :error,
+            "The release could not be activated: " <> Transfer.clash_text(clashes)
+          )
 
         {:error, _logged} ->
           put_flash(socket, :error, "The release could not be activated")

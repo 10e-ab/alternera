@@ -186,7 +186,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
     assert caller =~ "Gold partners"
   end
 
-  test "scheduled runs have a sub-tab of their own, kept out of Traffic", %{
+  test "triggered runs have a sub-tab of their own, kept out of Traffic", %{
     conn: conn,
     tenant: tenant
   } do
@@ -200,7 +200,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
         original_url: "https://q.test/orders"
       })
 
-    scheduled =
+    triggered =
+      insert_pipeline_execution(%{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        original_url: "http://triggers.alternera/orders"
+      })
+
+    # Recorded while triggers were called schedules.
+    before_rename =
       insert_pipeline_execution(%{
         tenant_id: tenant.id,
         pipeline_id: pipeline.id,
@@ -211,20 +219,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
 
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
     assert has_element?(view, row.(traffic))
-    refute has_element?(view, row.(scheduled))
+    refute has_element?(view, row.(triggered))
+    refute has_element?(view, row.(before_rename))
 
     view
-    |> element("#pipeline-executions-source button[phx-value-tab='scheduled']")
+    |> element("#pipeline-executions-source button[phx-value-tab='triggered']")
     |> render_click()
 
-    assert assert_patch(view) =~ "pipelines_source=scheduled"
-    assert has_element?(view, row.(scheduled))
+    assert assert_patch(view) =~ "pipelines_source=triggered"
+    assert has_element?(view, row.(triggered))
     refute has_element?(view, row.(traffic))
 
     {:ok, view, _html} =
-      live(conn, "/pipelines?pipelines_tab=executions&pipelines_source=scheduled")
+      live(conn, "/pipelines?pipelines_tab=executions&pipelines_source=triggered")
 
-    assert has_element?(view, row.(scheduled))
+    assert has_element?(view, row.(triggered))
+    assert has_element?(view, row.(before_rename))
     refute has_element?(view, row.(traffic))
   end
 
@@ -298,7 +308,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
         tenant_id: tenant.id,
         pipeline_id: pipeline.id,
         exchange_id: Ecto.UUID.generate(),
-        original_url: "http://schedules.alternera/orders-in/#{message_id}",
+        original_url: "http://triggers.alternera/orders-in/#{message_id}",
         status_code: status,
         summary: %{
           "consumed" => %{"message_id" => message_id, "receive_count" => 3},
@@ -315,13 +325,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
       insert_pipeline_execution(%{
         tenant_id: tenant.id,
         pipeline_id: pipeline.id,
-        original_url: "http://schedules.alternera/nightly"
+        original_url: "http://triggers.alternera/nightly"
       })
 
     row = &"#pipeline-executions-stream [data-row-id='#{&1.id}']"
 
     {:ok, view, _html} =
-      live(conn, "/pipelines?pipelines_tab=executions&pipelines_source=scheduled")
+      live(conn, "/pipelines?pipelines_tab=executions&pipelines_source=triggered")
 
     assert has_element?(view, "#pipeline-execution-message-#{acked.id}", "message")
     assert view |> element("#pipeline-execution-message-#{acked.id}") |> render() =~ "delivery 3"
@@ -357,7 +367,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
         tenant_id: tenant.id,
         pipeline_id: pipeline.id,
         exchange_id: exchange_id,
-        original_url: "http://schedules.alternera/orders"
+        original_url: "http://triggers.alternera/orders"
       })
 
     {:ok, view, _html} =

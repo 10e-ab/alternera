@@ -17,7 +17,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Recipe
-  alias AlterneraProxy.Pipelines.Schedules.Transfer
+  alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Pipelines.VariableManifest
   alias AlterneraProxy.Testing.PipelineTests
 
@@ -113,8 +113,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   and `proxy_user_names/1`); without them the names are read. `opts`:
   `:scope` (a `t:AlterneraProxy.DataMasker.scope/0`, default `:unmasked`),
   which masks the recorded values of the pipeline's tests
-  (`Testing.PipelineTests.export_tests/3`); `:schedules`, `:read` to write
-  the pipeline's schedules (`Pipelines.Schedules.Transfer`) or the
+  (`Testing.PipelineTests.export_tests/3`); `:triggers`, `:read` to write
+  the pipeline's triggers (`Pipelines.Triggers.Transfer`) or the
   documents to write, none by default.
   """
   def export_pipeline(%{} = rule, names \\ nil, users \\ nil, opts \\ []) do
@@ -147,27 +147,27 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     |> put_access(rule, names.users)
     |> Map.merge(declarations(rule))
     |> with_tests(rule, Keyword.get(opts, :scope, :unmasked), Keyword.get(opts, :tests))
-    |> with_schedules(rule, users, Keyword.get(opts, :schedules))
+    |> with_triggers(rule, users, Keyword.get(opts, :triggers))
   end
 
-  # The pipeline's schedules (`Pipelines.Schedules.Transfer`), only when
-  # asked for (`schedules: :read`, or the documents a release froze) and
+  # The pipeline's triggers (`Pipelines.Triggers.Transfer`), only when
+  # asked for (`triggers: :read`, or the documents a release froze) and
   # only when it has any: a version, a diff and the text view have none.
-  defp with_schedules(exported, _rule, _users, nil), do: exported
-  defp with_schedules(exported, _rule, _users, []), do: exported
+  defp with_triggers(exported, _rule, _users, nil), do: exported
+  defp with_triggers(exported, _rule, _users, []), do: exported
 
-  defp with_schedules(exported, _rule, _users, [_ | _] = frozen),
-    do: Map.put(exported, "schedules", frozen)
+  defp with_triggers(exported, _rule, _users, [_ | _] = frozen),
+    do: Map.put(exported, "triggers", frozen)
 
-  defp with_schedules(exported, %{id: id, tenant_id: tenant_id}, users, :read)
+  defp with_triggers(exported, %{id: id, tenant_id: tenant_id}, users, :read)
        when not is_nil(id) do
     case Transfer.documents([to_string(id)], tenant_id, users) do
       %{} = none when map_size(none) == 0 -> exported
-      %{} = docs -> Map.put(exported, "schedules", docs |> Map.values() |> hd())
+      %{} = docs -> Map.put(exported, "triggers", docs |> Map.values() |> hd())
     end
   end
 
-  defp with_schedules(exported, _rule, _users, :read), do: exported
+  defp with_triggers(exported, _rule, _users, :read), do: exported
 
   # The pipeline's tests (spec 067, format 7), only when it has any, so a
   # pipeline without tests exports as before. They hold recorded values, so
@@ -233,12 +233,12 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       exported =
         Enum.map(pipelines, fn pipeline ->
           tests = frozen_tests(release, pipeline, scope)
-          schedules = frozen_schedules(release, pipeline)
+          triggers = frozen_triggers(release, pipeline)
 
           export_pipeline(pipeline, names, users,
             scope: scope,
             tests: tests,
-            schedules: schedules
+            triggers: triggers
           )
         end)
 
@@ -252,14 +252,14 @@ defmodule AlterneraProxy.ExportImport.Exporter do
          "exported_at" => DateTime.to_iso8601(DateTime.utc_now()),
          "pipelines" => exported
        }
-       |> with_requires(with_schedules(pipelines, exported), tenant_id)}
+       |> with_requires(with_triggers(pipelines, exported), tenant_id)}
     end
   end
 
   @doc """
   `doc` with `requires`, what `pipelines` need from the environment
-  (`Pipelines.VariableManifest`; their schedules too when they carry them,
-  `with_schedules/2`): every tenant variable they reference, a
+  (`Pipelines.VariableManifest`; their triggers too when they carry them,
+  `with_triggers/2`): every tenant variable they reference, a
   plain one with its value in `tenant_id` as the importer's suggestion, a
   secret by name and kind only. Left out when they need nothing. A masking
   scope does not change it: a plain value is configuration, not traffic.
@@ -274,16 +274,16 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   end
 
   @doc """
-  Each of `pipelines` (stored records) with the schedule documents its
+  Each of `pipelines` (stored records) with the trigger documents its
   export in `exported` (`export_pipeline/4`'s maps, in the same order)
-  carries, under `:schedules`, for `with_requires/3` to read their
+  carries, under `:triggers`, for `with_requires/3` to read their
   variables. The manifest reads a pipeline's steps from the record: an
   export writes them in its own shape.
   """
-  @spec with_schedules([map()], [map()]) :: [map()]
-  def with_schedules(pipelines, exported) do
+  @spec with_triggers([map()], [map()]) :: [map()]
+  def with_triggers(pipelines, exported) do
     Enum.zip_with(pipelines, exported, fn pipeline, doc ->
-      Map.put(pipeline, :schedules, Map.get(doc, "schedules") || [])
+      Map.put(pipeline, :triggers, Map.get(doc, "triggers") || [])
     end)
   end
 
@@ -293,11 +293,11 @@ defmodule AlterneraProxy.ExportImport.Exporter do
 
   defp frozen_tests(_release, _pipeline, _scope), do: nil
 
-  # A release made before it froze schedules carries none.
-  defp frozen_schedules(%{pinned_schedules: %{} = pinned}, pipeline),
+  # A release made before it froze triggers carries none.
+  defp frozen_triggers(%{pinned_triggers: %{} = pinned}, pipeline),
     do: Map.get(pinned, to_string(pipeline.id), [])
 
-  defp frozen_schedules(_release, _pipeline), do: nil
+  defp frozen_triggers(_release, _pipeline), do: nil
 
   # A Call to a pipeline the file does not hold keeps its name, the only way
   # the target tenant can find the pipeline it means.
@@ -621,7 +621,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
         "cache_spill_threshold_bytes" => tenant.cache_spill_threshold_bytes,
         "cache_wait_ms" => tenant.cache_wait_ms
       },
-      "schedules" => %{"max_scheduled_runs" => tenant.max_scheduled_runs},
+      "triggers" => %{"max_trigger_runs" => tenant.max_trigger_runs},
       "async" => %{"max_async_runs" => tenant.max_async_runs},
       "connection_quota" => %{
         "max_concurrent_connections" => tenant.max_concurrent_connections

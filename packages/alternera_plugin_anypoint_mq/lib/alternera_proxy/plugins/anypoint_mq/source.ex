@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Plugins.AnypointMq.Source do
   @moduledoc """
   An Anypoint MQ queue as a message source
-  (`AlterneraProxy.Plugin.Provisional.Source`), which a consume schedule
+  (`AlterneraProxy.Plugin.Provisional.Source`), which a source trigger
   reads: the proxy's runner polls it, runs a pipeline once per message and
   settles each message by how its run ended.
 
@@ -52,8 +52,8 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
   `created` (an HTTP date or epoch milliseconds). Its attributes are its
   properties, each value as text.
 
-  Every call goes through `Plugin.Provisional.Outbound` as the schedule's
-  proxy user, its `Authorization` redacted, as a step's does. The schedule's
+  Every call goes through `Plugin.Provisional.Outbound` as the trigger's
+  proxy user, its `Authorization` redacted, as a step's does. The trigger's
   `record_source_calls` says which the proxy records; `empty_receive?/2`
   tells it a receive that brought nothing.
   """
@@ -106,7 +106,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
         key: "destination",
         type: :string,
         required: true,
-        description: "The queue the schedule reads."
+        description: "The queue the trigger reads."
       }
     ]
   end

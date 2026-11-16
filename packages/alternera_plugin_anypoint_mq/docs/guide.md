@@ -16,17 +16,17 @@ and "delivery_delay_ms"; outputs message_id and status.
 consume long-polls ("polling_time_ms" up to 20000, "batch_size" 1 to 10,
 "lock_ttl_ms") and outputs "messages" (each {message_id, lock_id, body,
 json when the body is JSON, properties, headers, delivery_count, created}),
-"message" (the first) and "count". A queue consumer is best a consume
-schedule ("source": "anypoint_mq", "source_settings" {broker_url,
+"message" (the first) and "count". A queue consumer is best a message
+trigger ("source": "anypoint_mq", "source_settings" {broker_url,
 organization_id, environment_id, destination}, the token from the same
 auth profile): its pipeline runs once per message, with the message as
 the call input "message", and holds no consume or ack. Otherwise a
-pipeline run by a continuous pipeline schedule: a consume step, a for_each over
+pipeline run by a continuous pipeline trigger: a consume step, a for_each over
 {in: steps, id: <consume id>, output: messages} whose inline steps do the
 work and end with an anypoint_mq ack step (message_id
 "${input.item.message_id}", lock_id "${input.item.lock_id}"). An empty poll
 ends the pipeline with nothing ("when_empty": "return", the default), which
-the schedule counts as an empty run; "continue" goes on with count 0.
+the trigger counts as an empty run; "continue" goes on with count 0.
 "ack": "immediate" acks on arrival instead (at most once). A message that is
 not acked is delivered again when its lock runs out; nack releases it at
-once. The schedule's timeout must cover the polling time plus the work.
+once. The trigger's timeout must cover the polling time plus the work.

@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Plugin.Provisional.Source do
   @moduledoc """
-  Provisional: added for consuming queues from a pipeline schedule, and a
+  Provisional: added for consuming queues from a pipeline trigger, and a
   change to it needs a changelog line but no new major
   (`docs/USER_PLUGINS_DESIGN.md`).
 
@@ -46,7 +46,7 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   ## The context
 
   `open/2` gets the context the source makes its calls with: the tenant,
-  the proxy user the schedule runs as, the keys it may reveal. A source
+  the proxy user the trigger runs as, the keys it may reveal. A source
   makes each HTTP call through `AlterneraProxy.Plugin.Provisional.Outbound.call/3`
   with `call_context/2` of that context and the call's time, as the proxy
   user (`as: {:proxy_user, context.proxy_user_id}`), so the forward side's
@@ -54,7 +54,7 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
 
   ## Recording a source's calls
 
-  Whether the proxy records a source's calls is the schedule's
+  Whether the proxy records a source's calls is the trigger's
   `record_source_calls`, which the context carries; a source passes the
   context through and does nothing about it. For the `messages` level the
   proxy records a receive only when it brought messages, and only the
@@ -132,10 +132,10 @@ defmodule AlterneraProxy.Plugin.Provisional.Source do
   What a source makes its calls with: `tenant_id`, `proxy_user_id` (whom
   its calls are made as), `reveal_keys` (the `reveal: true` fields of
   `source_schema/0`) and, from the host, whatever it needs to make them,
-  among it `max_messages`, the most messages the schedule's runner holds at
+  among it `max_messages`, the most messages the trigger's runner holds at
   once (its runs in flight and one poll waiting), for a source whose broker
-  takes a prefetch, and `schedule_id`, the schedule that opens it, for a
-  source that is one schedule's at a time.
+  takes a prefetch, and `trigger_id`, the trigger that opens it, for a
+  source that is one trigger's at a time.
   """
   @type context :: %{
           required(:tenant_id) => String.t() | nil,

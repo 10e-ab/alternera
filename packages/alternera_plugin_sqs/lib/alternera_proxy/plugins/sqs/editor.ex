@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
       **Attributes** rows.
     * Receive: **Batch size**, **Wait time**, **Visibility timeout**,
       **When no message comes** and **Delete**, with a note that a consume
-      schedule reads a queue without a receive step.
+      trigger reads a queue without a receive step.
     * Delete and Release: **Receipt handle**; Release also **Visible
       again after**.
     * **To** (`targets`), the `TargetList` of the plugin's outputs.
@@ -414,10 +414,10 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
           :if={@operation == "receive"}
           kind={:info}
           size={:sm}
-          id={"#{@prefix}-sqs-schedule-note"}
+          id={"#{@prefix}-sqs-trigger-note"}
         >
-          <:title>Run it from a schedule</:title>
-          A consume schedule (Pipelines → Schedules, mode Consume, source Amazon SQS) reads this queue itself: it runs a pipeline once per message and deletes each one the pipeline answers with a 2xx, so the pipeline needs no receive step. A receive step suits a pipeline a continuous schedule runs, with a For each over its messages that does the work and deletes each one; give that schedule a timeout longer than the wait time plus the work.
+          <:title>Run it from a trigger</:title>
+          A source trigger (Pipelines → Triggers, a Source trigger, source Amazon SQS) reads this queue itself: it runs a pipeline once per message and deletes each one the pipeline answers with a 2xx, so the pipeline needs no receive step. A receive step suits a pipeline a continuous trigger runs, with a For each over its messages that does the work and deletes each one; give that trigger a timeout longer than the wait time plus the work.
         </.callout>
 
         <.text_field
@@ -675,7 +675,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
             choices={[{"return", "End the run"}, {"continue", "Go on"}]}
             help={
               if(@when_empty == "return",
-                do: "The pipeline ends with nothing: a schedule counts the run as empty.",
+                do: "The pipeline ends with nothing: a trigger counts the run as empty.",
                 else: "The steps after it run with no messages (Count 0)."
               )
             }

@@ -46,6 +46,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Pipelines.VariableManifest
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Repo
@@ -507,7 +508,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
   A ready release: nothing live changes until `activate/3`. `opts`:
   `:pipeline_ids` (pinned at their current revision), or `:revisions`
   (pipeline id => revision), and `:name`, `:note`, `:imported_from`, and
-  `:schedules` (pipeline id => schedule documents) in place of the saved
+  `:triggers` (pipeline id => trigger documents) in place of the saved
   ones.
   """
   @spec create(String.t(), term(), keyword()) :: {:ok, PipelineRelease.t()} | {:error, term()}
@@ -518,7 +519,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
       imported_from: opts[:imported_from],
       pipeline_ids: opts[:pipeline_ids],
       revisions: opts[:revisions],
-      schedules: opts[:schedules]
+      triggers: opts[:triggers]
     })
   end
 
@@ -528,12 +529,16 @@ defmodule AlterneraProxy.Pipelines.Releases do
   pipelines reference is missing here or of the other kind
   (`variable_check/1`): the steps would fail `unresolved_variable` on
   live traffic. It checks the tenant as it is now, so a variable deleted
-  or renamed since the import counts too.
+  or renamed since the import counts too. Refused with `{:error,
+  {:trigger_kinds, clashes}}` while a trigger it froze has the name of one
+  here of the other kind (`Triggers.Transfer.kind_clashes/3`): a trigger
+  keeps its kind, so writing it would fail after the pipelines went live.
   """
   @spec activate(Tenant.t(), String.t(), term()) :: {:ok, PipelineRelease.t()} | {:error, term()}
   def activate(%Tenant{} = tenant, release_id, actor) do
     with {:ok, release} <- get(tenant.id, release_id, actor),
          :ok <- variables_ready(release),
+         :ok <- triggers_ready(release),
          {:ok, activated} <- change_release(release, :activate, actor) do
       follow_compiled(tenant.id)
       clear_preview_target(tenant, release_id, actor)
@@ -556,21 +561,21 @@ defmodule AlterneraProxy.Pipelines.Releases do
     held = if release.activated_at, do: release.items, else: release.selection
 
     with {:ok, pipelines} <- held_pipelines(tenant_id, held || %{}) do
-      manifest = pipelines |> with_schedules(release.pinned_schedules) |> VariableManifest.of()
+      manifest = pipelines |> with_triggers(release.pinned_triggers) |> VariableManifest.of()
       items = VariableManifest.check(manifest, tenant_id, suggestions(release))
       {:ok, items, manifest.unseen}
     end
   end
 
-  # The schedules the release froze, by pipeline, for the manifest to read
+  # The triggers the release froze, by pipeline, for the manifest to read
   # their variables too.
-  defp with_schedules(pipelines, %{} = pinned) do
+  defp with_triggers(pipelines, %{} = pinned) do
     Enum.map(pipelines, fn pipeline ->
-      Map.put(pipeline, :schedules, Map.get(pinned, to_string(pipeline.id), []))
+      Map.put(pipeline, :triggers, Map.get(pinned, to_string(pipeline.id), []))
     end)
   end
 
-  defp with_schedules(pipelines, _none), do: pipelines
+  defp with_triggers(pipelines, _none), do: pipelines
 
   defp suggestions(%{imported_from: %{"variable_suggestions" => %{} = suggestions}}),
     do: for({name, value} <- suggestions, is_binary(value), into: %{}, do: {name, value})
@@ -612,6 +617,26 @@ defmodule AlterneraProxy.Pipelines.Releases do
 
           {:error, {:missing_variables, missing}}
       end
+    end
+  end
+
+  defp triggers_ready(%PipelineRelease{activated_at: %DateTime{}}), do: :ok
+
+  defp triggers_ready(release) do
+    pinned = release.pinned_triggers || %{}
+    ids = Map.keys(release.selection || %{})
+
+    case Transfer.kind_clashes(pinned, ids, release.tenant_id) do
+      [] ->
+        :ok
+
+      clashes ->
+        Logger.warning(
+          "Release #{release.number} of tenant #{release.tenant_id} not activated: " <>
+            Transfer.clash_text(clashes)
+        )
+
+        {:error, {:trigger_kinds, clashes}}
     end
   end
 

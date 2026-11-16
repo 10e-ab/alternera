@@ -82,10 +82,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.ReplayHost
   alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
-  alias AlterneraProxyWeb.PipelinesLive.ScheduleUpdates
   alias AlterneraProxyWeb.PipelinesLive.TestReview
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestStatus
+  alias AlterneraProxyWeb.PipelinesLive.TriggerUpdates
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
@@ -149,9 +149,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           # based on the visible tab.
           AlterneraProxy.StreamBuffer.subscribe([pipeline_executions_stream(tenant_id)], self())
 
-          # Schedule and schedule-state writes keep the Schedules tab current
-          # (`ScheduleUpdates`).
-          ScheduleUpdates.subscribe(tenant_id)
+          # Trigger and trigger-state writes keep the Triggers tab current
+          # (`TriggerUpdates`).
+          TriggerUpdates.subscribe(tenant_id)
         end
 
         socket
@@ -343,7 +343,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
     socket = track_shown_list(socket, params)
 
-    # Tab navigation: "pipelines" (default) | "executions" | "stores" | "schedules" | "apis" | "releases"
+    # Tab navigation: "pipelines" (default) | "executions" | "stores" | "triggers" | "apis" | "releases"
     new_tab = parse_pipelines_tab(params["pipelines_tab"])
     tab_changed = new_tab != socket.assigns.active_tab
 
@@ -546,7 +546,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       "path" => Map.get(params, "pipelines_path", ""),
       "source" =>
         case Map.get(params, "pipelines_source") do
-          source when source in ["scheduled", "async"] -> source
+          source when source in ["triggered", "async"] -> source
           _traffic -> "traffic"
         end
     }
@@ -565,7 +565,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp not_released?(_pipeline), do: true
 
   defp parse_pipelines_tab(tab)
-       when tab in ["executions", "stores", "schedules", "apis", "releases"],
+       when tab in ["executions", "stores", "triggers", "apis", "releases"],
        do: tab
 
   # The Schemas tab is gone: a registry schema is one of an API
@@ -2059,7 +2059,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # The list is not drawn on the Executions or Stores tab: the batch waits,
   # and handle_params applies it when the Pipelines tab is shown again.
   def handle_info(:apply_list_changes, %{assigns: %{active_tab: tab}} = socket)
-      when tab in ["executions", "stores", "schedules", "apis", "releases"],
+      when tab in ["executions", "stores", "triggers", "apis", "releases"],
       do: {:noreply, ListChanges.defer(socket)}
 
   def handle_info(:apply_list_changes, socket) do
@@ -2121,17 +2121,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       else: {:noreply, socket}
   end
 
-  # A schedule or its state was written: the Schedules tab reads again, at
+  # A trigger or its state was written: the Triggers tab reads again, at
   # most once a second, only the states written when that is all
-  # (`ScheduleUpdates`).
-  def handle_info({:schedules_changed, tenant_id}, socket),
-    do: {:noreply, ScheduleUpdates.heard(socket, tenant_id, :all)}
+  # (`TriggerUpdates`).
+  def handle_info({:triggers_changed, tenant_id}, socket),
+    do: {:noreply, TriggerUpdates.heard(socket, tenant_id, :all)}
 
-  def handle_info({:schedule_state_changed, tenant_id, schedule_id}, socket),
-    do: {:noreply, ScheduleUpdates.heard(socket, tenant_id, schedule_id)}
+  def handle_info({:trigger_state_changed, tenant_id, trigger_id}, socket),
+    do: {:noreply, TriggerUpdates.heard(socket, tenant_id, trigger_id)}
 
-  def handle_info(:schedule_updates_due, socket),
-    do: {:noreply, ScheduleUpdates.due(socket)}
+  def handle_info(:trigger_updates_due, socket),
+    do: {:noreply, TriggerUpdates.due(socket)}
 
   # Anything else is unexpected, logged to help diagnose wake-up issues.
   def handle_info(message, socket) do
@@ -5076,7 +5076,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, topic.(new_tenant_id))
     end
 
-    ScheduleUpdates.switch(old_tenant_id, new_tenant_id)
+    TriggerUpdates.switch(old_tenant_id, new_tenant_id)
   end
 
   # Build current URI to preserve query params from other pages

@@ -184,48 +184,48 @@ a minute, so a slow tick cannot fire the same schedule twice. Leave the
 unique `fields` at Oban's default: dropping `:worker` made one maintenance
 worker's dedup check match another's job.
 
-[[pipeline-schedules]]
-=== Pipeline schedules
+[[pipeline-triggers]]
+=== Pipeline triggers
 
-A pipeline schedule (`Pipelines.Schedule`) runs a pipeline on a cron
+A pipeline trigger (`Pipelines.Trigger`) runs a pipeline on a cron
 expression, at an interval, continuously, or once per message of a
-plugin's message source (consume mode, <<schedule-consume>>). It does
+plugin's message source (source mode, <<source-triggers>>). It does
 not use Oban: a continuous consumer starts its next run the moment the
 last one ends, and a long poll holds a run for up to its `timeout_ms`
 (at most 900 000 ms), which a queue of minute-cadence jobs cannot express.
-Nothing runs without the `pipeline_schedules` licence, nor where
-`config :alternera_proxy, :pipeline_schedules_enabled` is false (the test
-suite); `Schedules.running?/0` reads both.
+Nothing runs without the `pipeline_triggers` licence, nor where
+`config :alternera_proxy, :pipeline_triggers_enabled` is false (the test
+suite); `Triggers.running?/0` reads both.
 
-`Schedules.Supervisor` is the last of the pipelines' service children
+`Triggers.Supervisor` is the last of the pipelines' service children
 (`Pipelines.ProxyHook.service_children/0`), `rest_for_one` over a
-`Registry` (`Schedules.Registry`, runners by schedule id), a
-`DynamicSupervisor` (`Schedules.RunnerSupervisor`) and the
-`Schedules.Coordinator`. The coordinator reads every tenant's enabled
-schedules (the global `:enabled` read) every 15 000 ms, on a
-`{:schedules_changed, tenant_id}` message on the `"pipeline_schedules"`
-PubSub topic, which a schedule's create, update and destroy broadcast
+`Registry` (`Triggers.Registry`, runners by trigger id), a
+`DynamicSupervisor` (`Triggers.RunnerSupervisor`) and the
+`Triggers.Coordinator`. The coordinator reads every tenant's enabled
+triggers (the global `:enabled` read) every 15 000 ms, on a
+`{:triggers_changed, tenant_id}` message on the `"pipeline_triggers"`
+PubSub topic, which a trigger's create, update and destroy broadcast
 after their transaction, and 2 000 ms after a `nodeup` or `nodedown`.
 The same message goes to the tenant's own topic,
-`"pipeline_schedules:<tenant_id>"` (`Schedules.tenant_topic/1`), which the
+`"pipeline_triggers:<tenant_id>"` (`Triggers.tenant_topic/1`), which the
 flow page and the Workbench hear for their tenant, to redraw a flow's
-Schedules sheet (`FlowSchedules.refresh/2`). For
+Triggers sheet (`FlowTriggers.refresh/2`). For
 each it works out how many loops this node runs (`Coordinator.share/3`):
 
-* `one_node` (every cron and interval schedule, and a continuous one by
+* `one_node` (every cron and interval trigger, and a continuous one by
   default): all of `max_parallel` when this node is the ring owner of
-  `{tenant_id, "schedules", id}` (`PipelineHook.ring_owner/1`), else none;
-* `spread` (continuous and consume only): `max_parallel` divided evenly over
+  `{tenant_id, "triggers", id}` (`PipelineHook.ring_owner/1`), else none;
+* `spread` (continuous and message only): `max_parallel` divided evenly over
   `Ring.members()`, the remainder one each to the members from the ring
   owner on.
 
-It starts a `Schedules.Runner` where the share is above zero, hands a
-runner whose schedule's `updated_at` or share changed the new settings
+It starts a `Triggers.Runner` where the share is above zero, hands a
+runner whose trigger's `updated_at` or share changed the new settings
 (`Runner.update/3`), and stops the rest (`Runner.stop/1`), letting their
-runs in flight end. A stopping runner leaves the registry's schedule id
+runs in flight end. A stopping runner leaves the registry's trigger id
 for `{:stopping, id}` (`Runner.stopping?/1`); the coordinator starts no new
-runner of that schedule while it is there, and the runner sends it
-`:reconcile` as it ends, so a spread schedule, which has no lease, never
+runner of that trigger while it is there, and the runner sends it
+`:reconcile` as it ends, so a spread trigger, which has no lease, never
 runs more loops than its share across a stop. A failed read keeps the
 runners it has.
 
@@ -233,9 +233,9 @@ runners it has.
 
 The ring decides which node starts a runner; a lease in the database
 decides which runner may run, so two nodes that briefly disagree about the
-ring never run a `one_node` schedule twice. The lease is the
-`lease_node` and `lease_expires_at` of the schedule's
-`pipeline_schedule_states` row (`Schedules.Lease.acquire/3`). The holder
+ring never run a `one_node` trigger twice. The lease is the
+`lease_node` and `lease_expires_at` of the trigger's
+`pipeline_trigger_states` row (`Triggers.Lease.acquire/3`). The holder
 is `Lease.holder/0`, the node name and `#` and a token made once per boot,
 so two unclustered instances, which are both `nonode@nohost`, never take
 each other's lease for their own; the UI and the MCP tools show the node
@@ -245,7 +245,7 @@ transaction with `SELECT ... FOR UPDATE` and timed by the database's
 every 5 000 ms. `acquire` answers `:renewed` (held by this node), `:free`
 (no holder, or one released at shutdown: runs may start at once),
 `:expired` (another node held it and was lost) or `:held`. On `:expired`
-the runner waits the schedule's `timeout_ms` before its first run, so a run
+the runner waits the trigger's `timeout_ms` before its first run, so a run
 the lost node may still have in flight has ended: `ForwardCall.request/2`
 gives every run that deadline. A runner ending its last runs keeps
 renewing the lease it holds (`keep_lease/1`), both when the coordinator
@@ -254,15 +254,15 @@ the runs (`await_runs/2`, at most 25 000 ms) and renews there; it then
 releases the lease. So after a planned handover (a ring change, a rolling
 restart) the next node finds it `:held`, asks again at its next renewal,
 then takes it `:free` and starts at once; only a lost node's lease lapses
-into the wait. A consume schedule does not wait: a message the lost node
+into the wait. A source trigger does not wait: a message the lost node
 still had is hidden from the new holder by the queue until its hold
 lapses. While ending its runs a runner keeps only a lease it still
 holds (`:renewed`): one answered `:free` was released or reset under it,
 so it gives it up again at once, and one `:held` by another node or a
 failed read ends the renewals, each with a warning. A runner that finds the
 lease `:held`, or cannot read it, stops starting runs until a later renewal
-takes it. A spread schedule takes no lease: the queue's
-own locks keep two loops off one message. A schedule switched to spread
+takes it. A spread trigger takes no lease: the queue's
+own locks keep two loops off one message. A trigger switched to spread
 releases the lease it held and stops renewing it.
 
 ==== A runner
@@ -271,47 +271,47 @@ A runner is a `GenServer`, `restart: :temporary`, `shutdown: 30_000`. A
 run is a task under `AlterneraProxy.TaskSupervisor`
 (`Task.Supervisor.async_nolink`), so a crashing run is one failed run.
 
-* Cron (`Schedules.Timing`, five fields, or six with seconds first) and
-  interval schedules re-arm a `:tick` timer at each tick. An update re-arms
+* Cron (`Triggers.Timing`, five fields, or six with seconds first) and
+  interval triggers re-arm a `:tick` timer at each tick. An update re-arms
   it only when the timing changed (mode, `cron`, `timezone`,
   `interval_ms`), so a save of anything else does not start an interval
-  schedule's run early; a retimed interval schedule runs at once, as a new
+  trigger's run early; a retimed interval trigger runs at once, as a new
   runner does. A tick that falls
   while a run is in flight follows `overlap`: `skip` counts it skipped,
   `coalesce` starts one run when the current one ends however many fell
   due, `allow` starts it while fewer than `max_parallel` are in flight.
-  Cron times are read in the schedule's `timezone`: a local time a clock
+  Cron times are read in the trigger's `timezone`: a local time a clock
   change skips moves to the first time after the gap, and one that occurs
   twice runs at its first occurrence.
-* A continuous schedule keeps its share of loops going: each loop starts
+* A continuous trigger keeps its share of loops going: each loop starts
   its next run when the last ends, after `idle_delay_ms` when the run was
   empty.
 * After a failed run the next waits `backoff_base_ms * 2^(n-1)` for the
   `n`-th failure in a row, at most `backoff_max_ms`. A tick that falls
   inside the wait arms one `:retry` for when it ends. At
   `notify_after_failures` in a row the tenant gets a `:warning` system
-  notification (`pipeline_schedule_failing:<id>`), resolved by the next run
+  notification (`pipeline_trigger_failing:<id>`), resolved by the next run
   that is done or empty. A new runner counts on from the stored count
   (`State.in_row/1`), so a restart or a move to another node does
   not delay it; a backoff in progress is not carried over.
 * At shutdown it waits up to 25 000 ms for its runs, writes its state and
   releases the lease, so the next node starts at once.
 
-* A consume schedule runs its own loop (<<schedule-consume>>).
+* A source trigger runs its own loop (<<source-triggers>>).
 
-`Schedules.run_now/1` casts `:run_now` to this node's runner, or
+`Triggers.run_now/1` casts `:run_now` to this node's runner, or
 broadcasts `{:run_now, id}` for the coordinator of the node that runs it.
-It refuses a consume schedule, which runs when a message arrives, and a
+It refuses a source trigger, which runs when a message arrives, and a
 consumer's runner ignores the cast.
 
 ==== A run is a call
 
-`Schedules.Run` calls the pipeline the way a Call step does: the harness
-`CallHarness.scheduled_caller/3` holds a Call step with the schedule's
+`Triggers.Run` calls the pipeline the way a Call step does: the harness
+`CallHarness.trigger_caller/3` holds a Call step with the trigger's
 `inputs` as its stored inputs and a Respond step that answers with the
-call's result. The schedule's `timeout_ms` is that Call step's
+call's result. The trigger's `timeout_ms` is that Call step's
 `timeout_ms` and the harness's `deadline_ms`, as well as the wall clock
-`Schedules.Run` gives the forward call, so a run has the schedule's
+`Triggers.Run` gives the forward call, so a run has the trigger's
 timeout as its budget: the called pipeline runs on its caller's budget,
 and its own `deadline_ms` does not apply. The pipeline is the one `CallTargets.fetch/2` serves (its
 released revision under release control, enabled, prepared), private or
@@ -319,20 +319,23 @@ not; its pivot is skipped, so no upstream is dialed. The harness travels
 to `Proxy.ForwardCall` as `:candidates` and reaches the engine as
 `:candidate_pipelines` (`Engine.apply_pipelines/3`), which runs it in place
 of the pipelines the host matches, so the request to
-`http://schedules.alternera/<name>` is never matched or dialed. The
-exchange is made as the schedule's proxy user. Its Request steps are
+`http://triggers.alternera/<name>` is never matched or dialed. Runs
+recorded before the rename are under `http://schedules.alternera/`;
+`Triggers.run_url_prefixes/0` names both, and the Executions tab's
+Triggered sub-tab keeps both out of Traffic. The
+exchange is made as the trigger's proxy user. Its Request steps are
 child exchanges in the run's trace.
 
-Unlike a Call step's callee, the scheduled pipeline's On error applies:
-`scheduled_caller/3` sets the harness's `on_error` to the pipeline's
+Unlike a Call step's callee, the triggered pipeline's On error applies:
+`trigger_caller/3` sets the harness's `on_error` to the pipeline's
 prepared one, so an error no try caught reaches it from the harness
 (`Runner`, "Errors and On error") and its answer is the run's. The
 error is the Call step's, but a pipeline's On error handling a failure of
 one of its own steps sees that step as `error.step_id`
 (`Runner.own_step/2`, by `error.step`'s `pipeline_id`), as on traffic; the
 run's recorded error still names `call-harness`. Nothing else
-calls a scheduled pipeline, and without this a step's own status (a
-Validate step's 400, which a consume schedule rejects) never reached the
+calls a triggered pipeline, and without this a step's own status (a
+Validate step's 400, which a source trigger rejects) never reached the
 verdict: the run failed closed with 502, a retry. An Async step's run
 (`async_caller/3`, `on_error: false`) keeps the rule of a call.
 
@@ -348,36 +351,30 @@ the run's steps make, so none of them is recorded either.
 ==== State
 
 The counters (started, done, empty, failed, skipped, failures in a row)
-and the last 50 runs live in `pipeline_schedule_states`, apart from the
-schedule row, so a run never writes what an export, a release or a compare
+and the last 50 runs live in `pipeline_trigger_states`, apart from the
+trigger row, so a run never writes what an export, a release or a compare
 reads and a state write restarts nothing. A runner collects them and
 writes at most every 2 000 ms, and only when something happened
-(`Schedules.State.flush/6`): one upsert that adds the counts and prepends
-the new runs, capped at 50. An update that moves the schedule's `mode` to
-or from consume clears the counters, the last runs and the consumer's
-times and error (`Schedule.reset_on_mode_change/3`, `State.reset/2`,
-after the update's transaction commits; a failure is logged and the save
-stands), since a loop's runs and a queue's messages are not counted
-together; a change between cron, interval and continuous keeps them. The
-runner passes `consume?:` with each flush, and the upsert leaves an
-existing row alone when the schedule's mode no longer matches it, so a
-runner of the old mode that flushes after the reset drops what it had
-gathered instead of carrying it into the new mode. Such an update also
-sets `record_source_calls` to `:off` unless it names it
-(`Schedule.recording_off_outside_consume/2`).
+(`Triggers.State.flush/5`): one upsert that adds the counts and prepends
+the new runs, capped at 50. A trigger never changes kind
+(`Trigger.kind/1`: a schedule stays a schedule and a source trigger a
+source trigger, `Triggers.Validate` refuses an update that would turn
+one into the other), so a loop's runs and a queue's messages are never
+counted in the same row; a change between cron, interval and continuous
+keeps the counts.
 
 Each write is announced on the tenant's `State.topic/1`
-(`pipeline_schedule_states:<tenant>`) as
-`{:schedule_state_changed, tenant_id, schedule_id}`. The Pipelines page
-subscribes to it and to `Schedules.tenant_topic/1` while it is open
-(`PipelinesLive.ScheduleUpdates`) and, while its Schedules tab is shown,
+(`pipeline_trigger_states:<tenant>`) as
+`{:trigger_state_changed, tenant_id, trigger_id}`. The Pipelines page
+subscribes to it and to `Triggers.tenant_topic/1` while it is open
+(`PipelinesLive.TriggerUpdates`) and, while its Triggers tab is shown,
 gathers what it hears into one read of the tab 1 000 ms after the first
-message. When only state writes came, the tab reads just those schedules'
-states (`refresh: {:states, ids}`); a schedule write among them reads
+message. When only state writes came, the tab reads just those triggers'
+states (`refresh: {:states, ids}`); a trigger write among them reads
 everything (`refresh: :all`). The tab also reads on a 30 000 ms tick, for
 what no write announces: a lease that lapsed, the next cron run.
 
-A consume schedule adds its own counters, which the same upsert adds:
+A source trigger adds its own counters, which the same upsert adds:
 `received`, `acked`, `retried`, `rejected`, `settle_failed`, `polls` and
 `empty_polls`. The runner's retried messages in a row are written as
 they stand, as `failures_in_row` is, in `message_failures_in_row`, and a
@@ -389,7 +386,7 @@ last writer's, so each node's are also kept under its name in
 `in_row_by_node` (`[failures_in_row, message_failures_in_row]`, merged
 with `||` by the same upsert). A runner writes when its counts change
 even with nothing else to write, and takes its entry out when it stops
-(`State.leave/2`). The Schedules tab's health pill reads the worst entry
+(`State.leave/2`). The Triggers tab's health pill reads the worst entry
 among the nodes in the cluster (`State.in_row_by_node/2`), so a node that
 went away without stopping says nothing; with no such entry it reads the
 two columns. A switched-off consumer shows **Off** whatever is stored. `last_received_at`,
@@ -406,33 +403,43 @@ give or take a flush. A consumer's entry in the last runs also carries
 
 ==== Export, import and releases
 
-`Schedules.Transfer` writes a pipeline's schedules as documents, the proxy
+`Triggers.Transfer` writes a pipeline's triggers as documents, the proxy
 user by id and display name, under the pipeline in an export
-(`schedules: :read`). An import writes them after the pipelines land,
+(`triggers: :read`). An import writes them after the pipelines land,
 matched by name: a new one is created disabled, one that exists takes the
 settings and keeps its `enabled`, and one whose proxy user the tenant does
 not have (by id, or a single granted user of that name) fails and is
-listed. A release freezes its pipelines' schedules into
-`pinned_schedules` when it is made (`Changes.ApplyRelease`,
+listed, as does one the tenant holds under the same name as the other
+kind (`Trigger.kind/1`), which is left as it is. A release freezes its pipelines' triggers into
+`pinned_triggers` when it is made (`Changes.ApplyRelease`,
 `Changes.EditSelection`; an imported release takes the file's) and writes
 them after its activation commits, on the same rules; a release file's
-import writes none until then.
+import writes none until then. `Releases.activate/3` first refuses with
+`{:error, {:trigger_kinds, clashes}}` while a frozen trigger has the name
+of one of the other kind here (`Transfer.kind_clashes/3`), which
+`ReleaseApi` answers as an `InvalidArgument` on `triggers`.
 
-[[schedule-sources]]
+A file exported while triggers were called schedules is read as one with
+the new keys (`Importer`, `renamed_schedules/1`): a pipeline's `schedules`
+are its `triggers`, a document's `mode` `consume` is `source`, and the
+settings' `schedules` group with `max_scheduled_runs` is `triggers` with
+`max_trigger_runs`. A file that already has the new key keeps it.
+
+[[trigger-sources]]
 ==== Message sources
 
 A plugin may offer a message source (`Plugin.Provisional.Source`,
 xref:plugins.adoc#plugin-sdk-provisional[The provisional modules]), a
 queue a runner reads messages from and settles them on.
-`Schedules.Source` is the proxy's side of one, which a consume schedule
-opens (<<schedule-consume>>). `fetch/1` finds the plugin by id
+`Triggers.Source` is the proxy's side of one, which a source trigger
+opens (<<source-triggers>>). `fetch/1` finds the plugin by id
 (`PluginRegistry.fetch/1`; the test suite first reads
-`:schedule_test_sources`, which names an in-memory source that is not
+`:trigger_test_sources`, which names an in-memory source that is not
 installed) and its source (`Source.of/1`); `check/2` checks stored
 settings, their tenant variable references unresolved, and answers the
 source's capabilities with them, or messages with the plugin's name
-before each, for a save. For the schedule editor
-(`Workbench.ScheduleItem`), `available/0` lists `{id, name}` of every
+before each, for a save. For the trigger editor
+(`Workbench.TriggerItem`), `available/0` lists `{id, name}` of every
 plugin that offers a source, the test sources and
 `PluginRegistry.available/0`'s, sorted by name, and `schema/1` answers a
 source's `source_schema/0`, logged and `{:error, message}` when no
@@ -451,12 +458,12 @@ that names none takes, so a long poll's call outlasts its wait, and
 `max_parallel` plus `batch_size`, or `max_parallel` twice when
 `batch_size` is unset, for a source whose broker takes a prefetch (the
 Camel source, xref:plugins.adoc#camel-sources[Camel as a message source]),
-and `schedule_id`, the schedule's id, for a source that is one
-schedule's at a time (the Camel source again). A source
+and `trigger_id`, the trigger's id, for a source that is one
+trigger's at a time (the Camel source again). A source
 runs outside any exchange: its calls have no parent, and a
 secret reference resolves only through `Plugin.Secret.reveal/3`.
 
-What of its calls is recorded is the schedule's `record_source_calls`,
+What of its calls is recorded is the trigger's `record_source_calls`,
 which `record_exchange/2` turns into the context's `record_exchange`:
 `:off` (the default) is `false`, which `OutboundCall.context_fields/1`
 reads as it does from a run's `auth_info`, so none is recorded and the
@@ -476,17 +483,22 @@ else nil for a larger answer); an empty
 receive is dropped before the tenant's rate-limit window is counted, and a
 call that did not complete is recorded whatever it was. A source without
 `empty_receive?/2` has every call recorded at `:messages`. A recorded call
-carries `trace_id/1`, the schedule's id, as its trace (the
+carries `trace_id/1`, the trigger's id, as its trace (the
 context's `trace_id`, which `OutboundCall.context_fields/1` prefers to the
 exchange's), and a `pipeline_calls_send_traceparent: false` directive, so
-no `traceparent` reaches the broker; the Schedules tab's **Source calls**
+no `traceparent` reaches the broker; the Triggers tab's **Source calls**
 link filters the Monitor on that trace. An idle consumer long-polls every
-`max_wait_ms` (20 000 ms for SQS, Anypoint MQ and Camel), so `:all` writes
-about 4 320 rows a day per schedule and `:messages` writes none while the queue
+`poll_wait_ms`, or the source's `max_wait_ms` (20 000 ms for SQS, Anypoint
+MQ and Camel) when that is unset, so at the longest wait `:all` writes
+about 4 320 rows a day per trigger and `:messages` writes none while the queue
 is empty. The runner opens the source anew when `record_source_calls`
 changes (`opened_with/1`). A variable changed later reaches the source when it is opened
-again. `receive/3` takes a positive `max` and hold, asks for at most the
-source's `max_batch`, waits its `max_wait_ms` and holds at most its
+again. `receive/4` takes a positive `max` and hold and the trigger's
+`poll_wait_ms` (`Consumer.poll/3` passes it), asks for at most the
+source's `max_batch`, waits that wait or, when it is nil, the source's
+`max_wait_ms`, never longer than `max_wait_ms` (`Triggers.Validate`
+refuses a longer `poll_wait_ms` when it checks the source's settings; the
+cap here covers a source whose limit changed since), and holds at most its
 `max_hold_ms`; `settle/2` answers every handle and logs each distinct
 failure once, with how many messages it failed; `extend/2`, for a source
 whose capabilities say `extend_hold`, lengthens holds and answers and logs
@@ -496,18 +508,18 @@ A failure of `open` or `receive` is logged and answered
 for a source that raised or answered wrongly, which `Plugin.Provisional.Source`
 logged already and the proxy does not log again).
 
-[[schedule-consume]]
-==== Consume mode
+[[source-triggers]]
+==== Source triggers
 
-A schedule with `mode: :consume` names a `source` (a plugin id) and its
+A trigger with `mode: :source` names a `source` (a plugin id) and its
 `source_settings`. Its runner receives the messages and the pipeline holds
 only the work: it gets each message's body as the run's request body and
 the rest as its call input `message`, and the message is settled by how
 the run ended.
 
-The save check (`Schedules.Validate`) refuses a consumer without a
+The save check (`Triggers.Validate`) refuses a consumer without a
 source, a source of another mode, settings the source refuses
-(`Schedules.Source.check/2`), a `retry_max_ms` below `retry_base_ms`, a
+(`Triggers.Source.check/2`), a `retry_max_ms` below `retry_base_ms`, a
 `batch_size` past the source's `max_batch` or set in another mode, and a
 hold (`Consumer.hold_ms/1`) longer than the source's `max_hold_ms`: the
 `timeout_ms` times `Consumer.waves/2`, `ceil(batch_size / max_parallel)`
@@ -516,10 +528,10 @@ hold (`Consumer.hold_ms/1`) longer than the source's `max_hold_ms`: the
 the one asked for. A write that changes the source, its settings,
 `timeout_ms`, `batch_size` or `max_parallel` is checked.
 A pipeline that declares inputs must declare a json `message`, which the
-schedule's `inputs` may not set: `Declarations.bind/3` refuses a value
+trigger's `inputs` may not set: `Declarations.bind/3` refuses a value
 for a name a pipeline does not declare, so every run would fail.
 
-The runner (`Schedules.Runner`, with the work in `Schedules.Consumer`)
+The runner (`Triggers.Runner`, with the work in `Triggers.Consumer`)
 holds one poll at a time, a task that opens the source when it is not
 open and receives up to `Consumer.poll_size/2` messages, each held for
 `Consumer.hold_ms/1` (or for the settler's short hold, below). With `batch_size` unset that is the free slots (its
@@ -538,14 +550,14 @@ pause below) holds back polls only; a queued message is held already and
 runs. An update that leaves the node fewer slots (a smaller share, a lower
 `max_parallel`) or a longer `timeout_ms` releases the queue at once
 (`{:retry, 0}`), since its messages were held for the old slots and
-timeout. Each message is a task of its own: `Schedules.MessageRun` runs the
-pipeline, `Schedules.Verdict` finds the verdict, and the task settles the
+timeout. Each message is a task of its own: `Triggers.MessageRun` runs the
+pipeline, `Triggers.Verdict` finds the verdict, and the task settles the
 message, so a slow settle never holds the runner. An empty poll waits
 `idle_delay_ms` before the next.
 
-Settles go through the runner's settler (`Schedules.Settler`), a
+Settles go through the runner's settler (`Triggers.Settler`), a
 process the runner starts with its first poll and links to, registered in
-the schedules registry under the runner (`Settler.name/1`). It monitors
+the triggers registry under the runner (`Settler.name/1`). It monitors
 the runner and stops when the runner ends, a normal stop included, which a
 link alone would not pass on. A message task, or a release, reaches it by
 that name and waits up to 45 000 ms for the answer; it
@@ -590,9 +602,9 @@ the margin. A settle that fails on a held message is counted due back a
 short hold from then, at most its full hold from its receipt
 (`held_until/2`).
 
-The schedule editor (`Workbench.ScheduleItem`) offers Consume among the
-modes. In consume mode it shows a Source section, the sources of
-`Schedules.Source.available/0` and the picked one's settings drawn from
+The trigger editor (`Workbench.TriggerItem`) offers Message among the
+modes. In source mode it shows a Source section, the sources of
+`Triggers.Source.available/0` and the picked one's settings drawn from
 its `schema/1`, one field per schema entry (the key as its label, the
 description under it), each drawn by the Configuration step's own input
 (`PluginSettingsGroup.setting_input/1`), with `retry_base_ms` and
@@ -609,8 +621,8 @@ a source no installed plugin offers keeps the settings it was saved
 with. A save in any other mode sends `source: nil` and
 `source_settings: %{}`.
 
-`MessageRun.run/2` is a `Schedules.Run` (`Run.execute/3`) whose request
-is a `POST` to `http://schedules.alternera/<name>/<id>` (the id
+`MessageRun.run/2` is a `Triggers.Run` (`Run.execute/3`) whose request
+is a `POST` to `http://triggers.alternera/<name>/<id>` (the id
 percent-encoded) with the message's body as its body, typed
 `application/json` when the body parses as a JSON object or array,
 `text/plain; charset=utf-8` when it is other UTF-8 text, and
@@ -621,7 +633,7 @@ limit and the tenant's cap like any other: over them, a body step refuses
 it with 413 (with **Refuse**, the default), which the verdict rejects;
 a pipeline whose limit is raised reads it whole, and one that reads no
 body is not held to it. The harness, `CallHarness.message_caller/4`, puts
-the rest of the message over the schedule's `inputs` as the call input
+the rest of the message over the trigger's `inputs` as the call input
 `message`: the runner's `callee_inputs/3` resolves a Call step's stored
 rows, then merges its `input_values` over them. That input is `id`,
 `json` (the body parsed, when it is an object or array), `attributes`,
@@ -644,7 +656,7 @@ Executions tab and the flow's executions list mark such a row
 **message** and, expanded or picked, show the message and the verdict
 `Verdict.kind/1` gives the exchange's status (the row's `status_code`
 in the tab): nothing writes to a row after the settle, so a retry's
-delay and a failed settle are only in the schedule's last runs.
+delay and a failed settle are only in the trigger's last runs.
 
 The verdict reads the run's status and its `Retry-After`. A pipeline that
 fails with nothing to answer reaches the forward call as
@@ -742,8 +754,8 @@ settle, and closes the source. An update that changes the
 source, its settings or the proxy user, while the source is open or a
 poll in flight may be opening it, closes the source once nothing is in
 flight or queued and opens it anew; any other update takes effect at the next poll.
-A change of mode to or from consume is no update: the coordinator stops
-the runner and starts a new one once it has ended. At shutdown `terminate/2`
+A trigger keeps its kind (`Triggers.Validate`), so no update turns a
+consumer's runner into one that starts runs, or back. At shutdown `terminate/2`
 releases what is queued the same way, then waits up to 25 000 ms for the
 poll, the runs and the releases; so a lease is handed over once the runs
 in flight end, never after the queued messages' runs. A message it cannot

@@ -34,7 +34,7 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     # places a step changes would replace them.
     "lib/alternera_proxy/mcp/pipeline_text_tools.ex" => 3,
     # Not dispatch: the harness of a call test and of a called pipeline's
-    # preview builds its one Call step, and a schedule's run its Call step
+    # preview builds its one Call step, and a trigger's run its Call step
     # and the Respond step that answers with the result.
     "lib/alternera_proxy/pipelines/call_harness.ex" => 3,
     "lib/alternera_proxy/pipelines/callers.ex" => 1,

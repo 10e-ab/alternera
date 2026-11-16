@@ -1105,7 +1105,7 @@ callback `Plugin.Host` declares.
   out of the proxy (<<plugin-sdk-outbound>>).
 * `Provisional.Source` is a message source: a queue a plugin reads
   messages from and settles them on, for a runner the proxy owns (a
-  pipeline schedule that consumes a queue). A plugin offers one by
+  pipeline trigger that consumes a queue). A plugin offers one by
   exporting `source/0`, answering the module that implements the
   behaviour; `Source.of/1` finds it with `function_exported?/3`, and
   `source?/1` checks that every required callback is there. The callbacks are
@@ -1120,7 +1120,7 @@ callback `Plugin.Host` declares.
   `Source.capabilities/2` keeps that `true` only when `extend/2` is
   exported (a source that declares it without one is logged). The proxy
   then receives with a short hold and extends it while the message waits
-  and runs. `empty_receive?/2` (added with the schedule's
+  and runs. `empty_receive?/2` (added with the trigger's
   `record_source_calls`) says whether a call's request and answer were a
   receive that brought nothing, which the forward side asks before it
   records the call at the `messages` level; `Source.empty_receive?/3`
@@ -1143,8 +1143,8 @@ callback `Plugin.Host` declares.
   compiled regex). A source makes its calls with `Outbound.call/3` on
   `Source.call_context/2` of the context `open/2` got, as the proxy user
   that context names, and passes the context on unchanged: what of its
-  calls is recorded rides in it. The proxy's side is `Schedules.Source`
-  (xref:index.adoc#schedule-sources[Message sources]).
+  calls is recorded rides in it. The proxy's side is `Triggers.Source`
+  (xref:index.adoc#trigger-sources[Message sources]).
 
 [[plugin-sdk-outbound]]
 === Outbound calls and reserved names

@@ -23,7 +23,7 @@ defmodule AlterneraProxy.Pipelines.Constructs.Async do
   id as its `exchange_id` output, and the exchange goes on at once.
 
   The run is a call of the pipeline inside an exchange of its own on the
-  forward side, as a schedule's run is (`Pipelines.AsyncRun`): its Before,
+  forward side, as a trigger's run is (`Pipelines.AsyncRun`): its Before,
   own Implementation steps and After run on the run's own request, with
   the resolved inputs as their call inputs and nothing else of the
   exchange. The run is recorded as a child of the exchange, in its trace,

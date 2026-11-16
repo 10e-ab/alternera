@@ -39,7 +39,7 @@ import org.apache.camel.util.URISupport;
  * The host's message sources: a consumer route that ends at {@code
  * alternera:source:<name>} ({@link SourceComponent}) parks each exchange it
  * receives here, uncompleted and unsettled at its broker, and the proxy's
- * consume schedule pulls them over the HTTP channel ({@code POST
+ * source trigger pulls them over the HTTP channel ({@code POST
  * /sources/<name>/open|receive|settle|extend|close}, {@link HttpChannel}).
  *
  * <p>A source runs only while a session is open: {@link #open} starts its
@@ -66,16 +66,16 @@ import org.apache.camel.util.URISupport;
  * delivery has waited past the endpoint's {@code maxParkedMs} (kept under
  * the broker's own limit on an unsettled delivery), or when the proxy has
  * made no call on it for {@value #SESSION_IDLE_MS} ms and no hold it gave
- * out runs longer (a schedule that stopped without closing it). The proxy's
+ * out runs longer (a trigger that stopped without closing it). The proxy's
  * next call answers {@code unknown_session}, and it opens the source again.
  *
- * <p>An open names its owner, the schedule: a source is one schedule's at a
+ * <p>An open names its owner, the trigger: a source is one trigger's at a
  * time, and another owner's open is refused {@code source_busy} while the
  * session is in use; the same owner's replaces it.
  *
  * <p>The route's prefetch bounds what parks: {@code
  * prefetchCount={{alternera:source:prefetch}}} in its consumer URI takes
- * the schedule's number at open, which re-adds the route so that the
+ * the trigger's number at open, which re-adds the route so that the
  * placeholder resolves again ({@link #function}).
  */
 final class Sources {
@@ -186,7 +186,7 @@ final class Sources {
             Route route = context.getRoute(source.routeId);
             if (route != null && status(source.routeId) == ServiceStatus.Started) {
                 System.err.println("plugin host: source " + source.name + "'s route " + source.routeId
-                        + " started on its own; stopped until a schedule opens it (give it autoStartup: false)");
+                        + " started on its own; stopped until a trigger opens it (give it autoStartup: false)");
                 stopRoute(source.routeId);
             }
         }
@@ -215,11 +215,11 @@ final class Sources {
     }
 
     /**
-     * Opens {@code name} for a schedule that runs up to {@code prefetch}
+     * Opens {@code name} for a trigger that runs up to {@code prefetch}
      * messages at once (its in-flight runs and one poll): checks the route,
      * re-adds it with that prefetch when its URI takes the placeholder,
      * starts it and answers the session. An open session of the source is
-     * closed first: one schedule consumes a source at a time.
+     * closed first: one trigger consumes a source at a time.
      */
     Map<String, Object> open(String name, int prefetch, String owner) throws UnknownSource, Refused {
         Source source = source(name);
@@ -227,8 +227,8 @@ final class Sources {
         try {
             String holder = busy(source, owner, System.currentTimeMillis());
             if (holder != null) {
-                throw new Refused("source_busy", "source " + name + " is consumed by another schedule ("
-                        + holder + "): a source is one schedule's at a time");
+                throw new Refused("source_busy", "source " + name + " is consumed by another trigger ("
+                        + holder + "): a source is one trigger's at a time");
             }
             close(source, null, "reopened");
             ModelCamelContext model = (ModelCamelContext) context;
