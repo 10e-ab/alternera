@@ -3,7 +3,8 @@ defmodule AlterneraProxyWeb.WorkbenchReleaseCompareTest do
   The release comparison as a Workbench tab (`Workbench.ReleaseCompareItem`):
   what a ready release changes against what is live, a card opened to its
   steps and text diff, Open on canvas onto History, other sides in a tab of
-  their own; and the Releases tab's Compare buttons.
+  their own, the schemas whose pinned revision differs; and the Releases
+  tab's Compare buttons.
   """
 
   # async: false — release control is read from SettingsCache by the
@@ -16,6 +17,8 @@ defmodule AlterneraProxyWeb.WorkbenchReleaseCompareTest do
 
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxyWeb.PipelinesLive.ReleaseContracts
   alias AlterneraProxyWeb.WorkbenchLive
 
   @host "release-compare.example.test"
@@ -292,5 +295,58 @@ defmodule AlterneraProxyWeb.WorkbenchReleaseCompareTest do
     assert view |> element("#{p}-count-changed") |> render() =~ "1"
     assert has_element?(view, "#{p}-meaning", "releasing the selected pipeline")
     assert has_element?(view, "#{p}-to option[selected]", "Selected (1)")
+  end
+
+  test "schemas whose pinned revision differs are listed, with a text diff", ctx do
+    {:ok, schema} =
+      Schema.create(
+        %{tenant_id: ctx.tenant.id, name: "shop/Order", body: %{"type" => "object"}},
+        tenant: ctx.tenant.id,
+        authorize?: false
+      )
+
+    {:ok, pinned} = Releases.create(ctx.tenant.id, ctx.user, name: "With the schema")
+
+    {:ok, _schema} =
+      Schema.update(schema, %{body: %{"type" => "object", "required" => ["id"]}},
+        tenant: ctx.tenant.id,
+        authorize?: false
+      )
+
+    view = mount_workbench(ctx.conn)
+    render_hook(view, "open", %{"item" => "release-compare:#{ctx.ready.id}..#{pinned.id}"})
+
+    p = "#p0-release-compare"
+    row = "[id^='p0-release-compare-contract-schema-shop-Order-']"
+    assert has_element?(view, row, "added")
+    refute has_element?(view, "#{p}-contracts-none")
+
+    render_hook(view, "open", %{"item" => "release-compare:#{pinned.id}..saved"})
+    assert has_element?(view, row, "revision 1 → 2")
+
+    view |> element("#{row} button[phx-click='contract_text']") |> render_click()
+    assert has_element?(view, "#{row} [data-diff-line='added']")
+  end
+
+  test "a release that pinned no schemas has nothing to compare by", ctx do
+    AlterneraProxy.Repo.query!(
+      "UPDATE pipeline_releases SET pinned_schemas = NULL, pinned_definitions = NULL WHERE id = $1",
+      [Ecto.UUID.dump!(ctx.ready.id)]
+    )
+
+    view = mount_workbench(ctx.conn)
+    render_hook(view, "open", %{"item" => "release-compare:#{ctx.ready.id}..saved"})
+
+    assert has_element?(view, "#p0-release-compare-contracts-unpinned-from")
+    refute has_element?(view, "#p0-release-compare-contracts-none")
+    refute has_element?(view, "[id^='p0-release-compare-contract-schema-']")
+  end
+
+  test "a revision that cannot be read has no text diff", ctx do
+    entry = %{kind: :schema, key: "gone/Thing", from_revision: 1, to_revision: 2}
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      assert ReleaseContracts.text(ctx.tenant.id, entry) == :error
+    end)
   end
 end

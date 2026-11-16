@@ -24,6 +24,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   require Logger
 
   alias AlterneraProxy.ExportImport.Format
+  alias AlterneraProxy.ExportImport.Refusals
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.Schema
@@ -106,7 +107,10 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
             name <- Closure.references(data["document"]),
             not MapSet.member?(known, name),
             do:
-              "API definition #{data["name"]}: it refers to the schema #{name}, which neither this tenant nor the file has"
+              {data["name"],
+               "it refers to the schema #{name}, which neither this tenant nor the file has"}
+
+      errors = errors ++ reference_errors
 
       changes =
         Enum.map(written, fn
@@ -121,6 +125,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
               diff: diff(attrs, existing)
             }
         end)
+        |> Refusals.attach(errors, "api_definition")
 
       summary = %{
         create: Enum.count(written, &match?({_, _, nil}, &1)),
@@ -128,7 +133,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
         skip: length(unchanged) + length(skipped)
       }
 
-      {summary, changes, errors ++ reference_errors, duplicate_warnings(definitions)}
+      {summary, changes, Enum.map(errors, &refusal_line/1), duplicate_warnings(definitions)}
     else
       {:error, message} -> {%{create: 0, update: 0, skip: 0}, [], [message], []}
     end
@@ -145,6 +150,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
     with {:ok, by_name} <- stored(tenant_id),
          {:ok, sites} <- sites_by_name(tenant_id) do
       {written, unchanged, skipped, errors} = plan(definitions, by_name, sites, mode)
+      errors = Enum.map(errors, &refusal_line/1)
 
       if errors != [],
         do: Logger.warning("Import: API definitions refused: #{Enum.join(errors, "; ")}")
@@ -199,6 +205,12 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
     |> update_in([:api_definitions, :errors], &(&1 ++ ["#{name || "(unnamed)"}: #{message}"]))
   end
 
+  # A refusal, `{name, reason}`, as the preview and the results write it.
+  defp refusal_line({name, reason}) when is_binary(name) and name != "",
+    do: "API definition #{name}: #{reason}"
+
+  defp refusal_line({_no_name, _reason}), do: "An API definition in the file has no name"
+
   defp error_line(%{errors: [_ | _] = errors}),
     do: Enum.map_join(errors, "; ", &error_line/1)
 
@@ -208,14 +220,15 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   defp error_line(error), do: inspect(error)
 
   # `{written, unchanged, skipped, errors}`; written as `{data, attrs,
-  # existing | nil}`, one per name (the file's first).
+  # existing | nil}`, one per name (the file's first), and errors as
+  # `{name, reason}` (`refusal_line/1`).
   defp plan(definitions, by_name, sites, mode) do
     definitions
     |> Enum.uniq_by(& &1["name"])
     |> Enum.reduce({[], [], [], []}, fn data, {written, unchanged, skipped, errors} ->
       case attrs(data, sites) do
-        {:error, message} ->
-          {written, unchanged, skipped, [message | errors]}
+        {:error, reason} ->
+          {written, unchanged, skipped, [{data["name"], reason} | errors]}
 
         {:ok, attrs} ->
           case Map.get(by_name, data["name"]) do
@@ -250,7 +263,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   # that fails.
   defp invalid(data, name) do
     if not is_binary(name) or name == "" do
-      "An API definition in the file has no name"
+      "no name"
     else
       Enum.find_value(
         [
@@ -262,7 +275,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
           {data["base_path"] != nil and not is_binary(data["base_path"]),
            "the base path must be text"}
         ],
-        fn {failed?, message} -> if failed?, do: "API definition #{name}: #{message}" end
+        fn {failed?, message} -> if failed?, do: message end
       )
     end
   end
@@ -287,27 +300,25 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
     end
   end
 
-  defp place(%{"reverse_site" => site} = data, sites) when is_binary(site) do
+  defp place(%{"reverse_site" => site}, sites) when is_binary(site) do
     case Map.get(sites, site, []) do
       [id] ->
         {:ok, %{reverse_site_id: id, hosts: []}}
 
       [] ->
         {:error,
-         "API definition #{data["name"]}: this tenant has no reverse site named #{site}; " <>
-           "create it first, then import again"}
+         "this tenant has no reverse site named #{site}; create it first, then import again"}
 
       _several ->
-        {:error,
-         "API definition #{data["name"]}: this tenant has more than one reverse site named #{site}"}
+        {:error, "this tenant has more than one reverse site named #{site}"}
     end
   end
 
   defp place(%{"hosts" => hosts}, _sites) when is_list(hosts),
     do: {:ok, %{hosts: hosts, reverse_site_id: nil}}
 
-  defp place(data, _sites),
-    do: {:error, "API definition #{data["name"]}: it names neither hosts nor a reverse site"}
+  defp place(_data, _sites),
+    do: {:error, "it names neither hosts nor a reverse site"}
 
   # What an update changes, field by field (`%{from:, to:}`).
   defp diff(attrs, existing) do

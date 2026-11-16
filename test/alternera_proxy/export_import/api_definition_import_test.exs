@@ -222,6 +222,18 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
 
     {:ok, preview} = Importer.validate(zip, ctx.target.id)
     assert Enum.any?(preview.errors, &(&1 =~ "no reverse site named Storefront"))
+
+    # Listed, refused with its reason, so that it can be left out.
+    assert [%{name: "Shop", action: :refused, left_out: false, errors: [reason]}] =
+             Enum.filter(preview.changes, &(&1.resource_type == "api_definition"))
+
+    assert reason =~ "no reverse site named Storefront"
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, leave_out_api_definitions: ["Shop"])
+    assert preview.valid
+
+    assert [%{name: "Shop", action: :refused, left_out: true}] =
+             Enum.filter(preview.changes, &(&1.resource_type == "api_definition"))
   end
 
   test "a version 13 document carries no API definitions", ctx do
@@ -241,6 +253,55 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
     {:ok, {_name, old}} = :zip.create(~c"old.zip", entries, [:memory])
     {:ok, preview} = Importer.validate(old, ctx.target.id)
     assert preview.summary.api_definitions == %{create: 0, update: 0, skip: 0}
-    assert list(ApiDefinition, ctx.target) == %{}
+    # The schema's namespace gets a schema library of its own instead.
+    refute Map.has_key?(list(ApiDefinition, ctx.target), "Shop")
+  end
+
+  test "a definition left out is listed, marked, and not written", ctx do
+    definition!(ctx.source)
+    zip = export!(ctx.source)
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, leave_out_api_definitions: ["Shop"])
+    assert preview.valid
+
+    assert [%{name: "Shop", key: "Shop", left_out: true}] =
+             Enum.filter(preview.changes, &(&1.resource_type == "api_definition"))
+
+    assert [%{name: "shop/Order", left_out: false}] =
+             Enum.filter(preview.changes, &(&1.resource_type == "schema"))
+
+    assert preview.summary.api_definitions.create == 0
+
+    {:ok, results} =
+      Importer.apply_import(zip, ctx.target.id, :create_only, leave_out_api_definitions: ["Shop"])
+
+    assert results.api_definitions.created == 0
+    assert results.schemas.created == 1
+    # The schema's namespace gets a schema library of its own instead.
+    refute Map.has_key?(list(ApiDefinition, ctx.target), "Shop")
+    assert Map.has_key?(list(Schema, ctx.target), "shop/Order")
+  end
+
+  test "a schema left out is not written, and what refers to it needs the tenant to have it",
+       ctx do
+    definition!(ctx.source)
+    zip = export!(ctx.source)
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, leave_out_schemas: ["shop/Order"])
+    refute preview.valid
+    assert Enum.any?(preview.errors, &(&1 =~ "refers to the schema shop/Order"))
+
+    assert [%{name: "shop/Order", left_out: true}] =
+             Enum.filter(preview.changes, &(&1.resource_type == "schema"))
+
+    {:ok, _schema} =
+      Schema.create(%{tenant_id: ctx.target.id, name: "shop/Order", body: @order},
+        authorize?: false,
+        tenant: ctx.target.id
+      )
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, leave_out_schemas: ["shop/Order"])
+    assert preview.valid
+    assert preview.summary.api_definitions.create == 1
   end
 end

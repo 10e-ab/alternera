@@ -39,6 +39,8 @@ defmodule AlterneraProxyWeb.ImportLive do
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
+      |> assign(:schemas_left_out, MapSet.new())
+      |> assign(:api_definitions_left_out, MapSet.new())
       |> assign(:settings_left_out, MapSet.new())
       |> assign(:results, nil)
       |> assign(:error, nil)
@@ -638,6 +640,19 @@ defmodule AlterneraProxyWeb.ImportLive do
               state={@pipeline_pick}
             />
 
+            <% definition_changes =
+              Enum.filter(@preview.changes, &(&1.resource_type == "api_definition")) %>
+            <RecordPick.api_definitions
+              :if={@include_api_definitions and definition_changes != []}
+              changes={definition_changes}
+            />
+
+            <% schema_changes = Enum.filter(@preview.changes, &(&1.resource_type == "schema")) %>
+            <RecordPick.schemas
+              :if={@include_schemas and schema_changes != []}
+              changes={schema_changes}
+            />
+
             <% test_changes = Enum.filter(@preview.changes, &(&1.resource_type == "test")) %>
             <RecordPick.tests :if={@include_tests and test_changes != []} changes={test_changes} />
 
@@ -654,15 +669,15 @@ defmodule AlterneraProxyWeb.ImportLive do
             />
 
             <%!-- The pipelines' changes as a flat list, only where their
-                  comparison above could not be read; tests and settings
-                  have theirs above. --%>
+                  comparison above could not be read; the other groups have
+                  theirs above. --%>
             <% visible_changes =
               Enum.filter(@preview.changes, fn change ->
                 case change.resource_type do
                   "test" -> false
                   "recipe" -> false
-                  "schema" -> @include_schemas
-                  "api_definition" -> @include_api_definitions
+                  "schema" -> false
+                  "api_definition" -> false
                   "pipeline" -> @include_pipelines and is_nil(@pipeline_pick)
                   _ -> true
                 end
@@ -1279,6 +1294,8 @@ defmodule AlterneraProxyWeb.ImportLive do
       |> assign(:preview, nil)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
+      |> assign(:schemas_left_out, MapSet.new())
+      |> assign(:api_definitions_left_out, MapSet.new())
       |> assign(:settings_left_out, MapSet.new())
       |> assign(:error, nil)
       |> allow_upload(:import_file,
@@ -1305,6 +1322,19 @@ defmodule AlterneraProxyWeb.ImportLive do
     {:noreply,
      socket
      |> assign(:tests_left_out, RecordPick.flip(socket.assigns.tests_left_out, key))
+     |> revalidate()}
+  end
+
+  # A schema or API definition of the file left out, or taken back in, by
+  # name: as a test is.
+  def handle_event(event, %{"key" => name}, %{assigns: %{preview: %{}}} = socket)
+      when event in ["leave_out_schema", "leave_out_api_definition"] and is_binary(name) do
+    assign_key =
+      if event == "leave_out_schema", do: :schemas_left_out, else: :api_definitions_left_out
+
+    {:noreply,
+     socket
+     |> assign(assign_key, RecordPick.flip(socket.assigns[assign_key], name))
      |> revalidate()}
   end
 
@@ -1498,6 +1528,8 @@ defmodule AlterneraProxyWeb.ImportLive do
   # Whether anything of the file is ticked to leave out.
   defp left_out_any?(assigns) do
     MapSet.size(assigns.tests_left_out) > 0 or MapSet.size(assigns.settings_left_out) > 0 or
+      MapSet.size(assigns.schemas_left_out) > 0 or
+      MapSet.size(assigns.api_definitions_left_out) > 0 or
       (assigns.pipeline_pick != nil and MapSet.size(assigns.pipeline_pick.left_out) > 0)
   end
 
@@ -1507,6 +1539,9 @@ defmodule AlterneraProxyWeb.ImportLive do
       [
         keep_access: assigns[:keep_access] == true,
         leave_out_tests: MapSet.to_list(assigns[:tests_left_out] || MapSet.new()),
+        leave_out_schemas: MapSet.to_list(assigns[:schemas_left_out] || MapSet.new()),
+        leave_out_api_definitions:
+          MapSet.to_list(assigns[:api_definitions_left_out] || MapSet.new()),
         leave_out_settings: MapSet.to_list(assigns[:settings_left_out] || MapSet.new())
       ]
   end

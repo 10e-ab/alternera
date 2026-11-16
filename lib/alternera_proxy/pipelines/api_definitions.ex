@@ -621,6 +621,52 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
     end
   end
 
+  @doc """
+  The names the definitions had at the revisions asked for, read from
+  their versions (kept after a definition is deleted) in one query:
+  `{:ok, %{{id, revision} => name}}`, a pair not found left out, or
+  `:error` (logged).
+  """
+  @spec revision_names(String.t(), [{String.t(), pos_integer()}]) ::
+          {:ok, %{{String.t(), pos_integer()} => String.t()}} | :error
+  def revision_names(_tenant_id, []), do: {:ok, %{}}
+
+  def revision_names(tenant_id, pairs) do
+    ids = pairs |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.map(&Ecto.UUID.dump!/1)
+    wanted = MapSet.new(pairs)
+
+    case SQL.query(
+           Repo,
+           """
+           SELECT DISTINCT ON (version_source_id, (changes ->> 'revision')::bigint)
+                  version_source_id, (changes ->> 'revision')::bigint, changes ->> 'name'
+           FROM api_definitions_versions
+           WHERE tenant_id = $1 AND version_source_id = ANY($2)
+             AND version_action_type <> 'destroy'
+           ORDER BY version_source_id, (changes ->> 'revision')::bigint, version_inserted_at DESC
+           """,
+           [Ecto.UUID.dump!(tenant_id), ids]
+         ) do
+      {:ok, %{rows: rows}} ->
+        names =
+          for [id, revision, name] <- rows,
+              pair = {Ecto.UUID.load!(id), revision},
+              MapSet.member?(wanted, pair),
+              is_binary(name),
+              into: %{},
+              do: {pair, name}
+
+        {:ok, names}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the API definition names of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        :error
+    end
+  end
+
   # ---- Reads ------------------------------------------------------------------
 
   @doc """
