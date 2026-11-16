@@ -690,8 +690,14 @@ defmodule AlterneraProxy.Plugin do
       type to schema (nil where the document gives none). Every schema is
       self-contained: the document's own `#/components/schemas` and the
       registry's references are embedded, and a schema without `$schema`
-      is given 2020-12, OpenAPI 3.1's. Where no tenant is at hand (a
-      save's checks, the editor) `init/1` sees the name as stored.
+      is given 2020-12, OpenAPI 3.1's. `:document`: the same name,
+      replaced with the definition as a document that stands on its own,
+      for a step that serves it: `%{"name", "revision", "base_path",
+      "document"}`, `document` the OpenAPI 3.1 object with every
+      registry schema it reaches under `components.schemas` and, when it
+      gives no `servers`, the base path as its one server
+      (`Plugin.Host.write_yaml/1` writes it as YAML). Where no tenant is at
+      hand (a save's checks, the editor) `init/1` sees the name as stored.
   """
   @type schema_field :: %{
           required(:key) => String.t(),
@@ -707,7 +713,7 @@ defmodule AlterneraProxy.Plugin do
           optional(:reveal) => boolean(),
           optional(:feature) => atom(),
           optional(:json_schema) => :one | :by_key,
-          optional(:api_definition) => true
+          optional(:api_definition) => true | :document
         }
 
   @typedoc """

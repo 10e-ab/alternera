@@ -38,6 +38,7 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   alias AlterneraProxy.Pipelines.Store.ResponseLookup
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.Plugins.PluginHost.Credentials
   alias AlterneraProxy.Plugins.PluginHost.Identity
   alias AlterneraProxy.Proxy.CallerLimits.Rate
@@ -363,6 +364,14 @@ defmodule AlterneraProxy.Plugins.PluginHost do
 
   @impl true
   def response_cache_give_up(%{fill: fill}), do: ResponseLookup.give_up(fill, false)
+
+  # `YamlSource.write/1` logs, then raises, on a map it cannot write.
+  @impl true
+  def write_yaml(map) do
+    {:ok, YamlSource.write(map)}
+  rescue
+    error -> {:error, Exception.message(error)}
+  end
 
   defp head(response) do
     headers =

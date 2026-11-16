@@ -75,6 +75,10 @@ defmodule AlterneraProxy.PluginContractTest do
       %{"direction" => "request", "api_definition" => "Shop", "query" => false},
       %{"direction" => "response", "api_definition" => "Shop", "on_invalid" => "continue"}
     ],
+    "serve_api" => [
+      %{"api_definition" => "Shop"},
+      %{"api_definition" => "Shop", "format" => "yaml"}
+    ],
     "anypoint_mq" => [
       %{
         "direction" => "request",
@@ -132,11 +136,12 @@ defmodule AlterneraProxy.PluginContractTest do
     refute "response_transform" in ids
   end
 
-  test "Configuration, Authorize, Assert caller and Rate limit stand on the request side only, the pivots at the pivot, the paired steps on their sides; every other plugin anywhere" do
+  test "Configuration, Authorize, Assert caller, Rate limit and Serve API definition stand on the request side only, the pivots at the pivot, the paired steps on their sides; every other plugin anywhere" do
     for plugin <- PluginRegistry.all() do
       expected =
         case plugin.__plugin__().id do
-          id when id in ["configuration", "authorize", "assert_caller", "rate_limit"] ->
+          id
+          when id in ["configuration", "authorize", "assert_caller", "rate_limit", "serve_api"] ->
             [:request]
 
           pivot when pivot in ["continue", "upstream"] ->

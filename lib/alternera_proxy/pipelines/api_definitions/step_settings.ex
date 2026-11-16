@@ -1,12 +1,14 @@
 defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   @moduledoc """
-  A step field that names an API definition (`api_definition: true` in its
-  plugin's `settings_schema/0`, `AlterneraProxy.Plugin.schema_field`), as
-  the proxy serves it:
+  A step field that names an API definition (`api_definition: true` or
+  `:document` in its plugin's `settings_schema/0`,
+  `AlterneraProxy.Plugin.schema_field`), as the proxy serves it:
 
     * `resolve_settings/4`, when a pipeline is prepared
-      (`Runner.Prepare`): the name is replaced with the definition as the
-      step checks against it (`ApiDefinitions.Compile`). The setting
+      (`Runner.Prepare`): the name is replaced with the definition, for
+      `true` as the step checks against it (`ApiDefinitions.Compile`), for
+      `:document` as a document that stands on its own (`document/3`). The
+      setting
       beside it, `<key>_version` (`version_key/1`), says which: a version
       range reads the release it picks (`ApiDefinitions.Versions`, with
       release control on, for live traffic, among the releases the active
@@ -38,6 +40,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.Compile
+  alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Flow
@@ -53,10 +56,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   @spec fields(module()) :: [String.t()]
   def fields(module) do
     if function_exported?(module, :settings_schema, 0) do
-      for %{key: key, api_definition: true} <- module.settings_schema(), do: key
+      for {key, _mode} <- modes(module), do: key
     else
       []
     end
+  end
+
+  # Each such key with what it is resolved to: `true` (compiled) or
+  # `:document`.
+  defp modes(module) do
+    for %{key: key, api_definition: mode} <- module.settings_schema(),
+        mode in [true, :document],
+        do: {key, mode}
   end
 
   @doc "Whether the plugin `id` has a setting that names an API definition."
@@ -77,12 +88,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   @spec resolve_settings(module(), map(), map(), Closure.lookup()) ::
           {:ok, map()} | {:error, [String.t()]}
   def resolve_settings(module, settings, identity, lookup) when is_map(settings) do
-    module
-    |> fields()
-    |> Enum.reduce_while({:ok, settings}, fn key, {:ok, acc} ->
+    if function_exported?(module, :settings_schema, 0),
+      do: resolve_fields(modes(module), settings, identity, lookup),
+      else: {:ok, settings}
+  end
+
+  def resolve_settings(_module, settings, _identity, _lookup), do: {:ok, settings}
+
+  defp resolve_fields(modes, settings, identity, lookup) do
+    Enum.reduce_while(modes, {:ok, settings}, fn {key, mode}, {:ok, acc} ->
       case Map.get(acc, key) do
         name when is_binary(name) ->
-          case resolve(name, Map.get(acc, version_key(key)), identity, lookup) do
+          case resolve(name, mode, Map.get(acc, version_key(key)), identity, lookup) do
             {:ok, compiled} ->
               {:cont, {:ok, Map.put(acc, key, compiled)}}
 
@@ -102,8 +119,6 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
     end)
   end
 
-  def resolve_settings(_module, settings, _identity, _lookup), do: {:ok, settings}
-
   @doc """
   The key of the setting beside `key` that holds the version range of the
   definition it names: `api_definition_version` for `api_definition`.
@@ -111,18 +126,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   @spec version_key(String.t()) :: String.t()
   def version_key(key), do: key <> "_version"
 
-  defp resolve(name, version, identity, lookup) do
+  defp resolve(name, mode, version, identity, lookup) do
     tenant_id = Map.get(identity, :tenant_id)
     source = Map.get(identity, :schemas, :live)
 
     with {:ok, definition} <- by_name(tenant_id, name) do
       if Semver.draft?(version) do
         with {:ok, revision} <- revision(definition, source) do
-          Compile.compile(Map.put(revision, :name, name), lookup)
+          read(mode, Map.put(revision, :name, name), definition, lookup)
         end
       else
         with {:ok, release} <- Versions.resolve(tenant_id, definition.id, version, source) do
-          Compile.compile(
+          read(
+            mode,
             %{
               name: name,
               revision: release.revision,
@@ -130,12 +146,63 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
               base_path: release.base_path,
               document: release.document
             },
+            definition,
             Versions.lookup(release)
           )
         end
       end
     end
   end
+
+  # A `true` field gets the definition compiled, a `:document` one the
+  # document that stands on its own.
+  defp read(true, revision, _definition, lookup), do: Compile.compile(revision, lookup)
+
+  defp read(:document, revision, definition, lookup),
+    do: document(revision, definition.namespace, lookup)
+
+  @doc """
+  The definition `name` at `revision` with `document` and `base_path` as
+  a document that stands on its own, for a step that serves it: every
+  registry schema it reaches under `components.schemas`
+  (`OpenApi.merge/3`, a schema under `namespace` by its short name), and
+  `servers` the base path when the document gives none: `{:ok,
+  %{"name", "revision", "version", "base_path", "document"}}` (`version`
+  the release's, nil for a draft), or `{:error, reason}`
+  for a registry schema `lookup` cannot find.
+  """
+  @spec document(map(), String.t(), Closure.lookup()) :: {:ok, map()} | {:error, String.t()}
+  def document(
+        %{name: name, revision: revision, base_path: base_path, document: document} = read,
+        namespace,
+        lookup
+      )
+      when is_map(document) do
+    case OpenApi.merge(document, namespace, lookup) do
+      {merged, []} ->
+        merged =
+          if base_path && not Map.has_key?(merged, "servers"),
+            do: Map.put(merged, "servers", [%{"url" => base_path}]),
+            else: merged
+
+        {:ok,
+         %{
+           "name" => name,
+           "revision" => revision,
+           "version" => Map.get(read, :version),
+           "base_path" => base_path,
+           "document" => merged
+         }}
+
+      {_merged, missing} ->
+        {:error,
+         "API definition #{name} refers to schemas there are none of: " <>
+           Enum.join(Enum.sort(missing), ", ")}
+    end
+  end
+
+  def document(%{name: name}, _namespace, _lookup),
+    do: {:error, "API definition #{name} has no document"}
 
   defp by_name(nil, name), do: {:error, "no tenant to read API definition #{name} from"}
 

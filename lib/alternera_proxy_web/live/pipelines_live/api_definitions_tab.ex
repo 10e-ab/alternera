@@ -17,7 +17,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   namespace, or a namespace without a definition) are listed below the
   table, each opening its tab in the Workbench (`Workbench.SchemaItem`). A
   schema written anywhere reaches the page (`SchemaRegistry.saved/1`),
-  which hands it here as `reload: true` too. Writers get three ways to add one, all
+  which hands it here as `reload: true` too. Writers get four ways to add one, all
   in one dialog that shares the settings fields
   (`PipelinesLive.ApiDefinitionForm.fields/1`: name, namespace,
   description, a site or a host list):
@@ -38,7 +38,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       hosts (`ApiDefinitions.Generate.document/4` over
       `Releases.served(tenant_id, :saved)`), titled with the dialog's
       Title (the name when blank); the pipelines it skipped are listed
-      above the table with the reason.
+      above the table with the reason;
+    * **From traffic**: a document inferred from the requests recorded to
+      the hosts (`ApiDefinitions.Infer.document/3` over
+      `ApiDefinitions.Traffic.samples/4`, read as the user, within their
+      masking access). The definition is created with an empty document
+      and its editor opens with the inferred text as an unsaved change
+      (`{:inferred, text, summary}` to the tab): the user reviews it, and
+      Save writes it as a re-import does, its schemas into the registry.
+      The read and the inference run in a task (`:infer_traffic`), the
+      dialog's button saying Inferring…, and the definition is created when
+      it is done. Without the Workbench, or with no request recorded,
+      nothing is created and the dialog says why.
 
   In every create dialog the namespace follows the name
   (`ApiDefinitionForm.suggest_namespace/2`: "Orders API" is `orders`)
@@ -71,9 +82,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Infer
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
   alias AlterneraProxyWeb.PipelineWriteAccess
@@ -100,6 +114,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
      |> assign(:form_error, nil)
      |> assign(:import_result, nil)
      |> assign(:generate_result, nil)
+     # From traffic reading in a task (`create(socket, :traffic, params)`).
+     |> assign(:inferring, false)
      |> assign_form(dialog_params(), [])
      |> allow_upload(:openapi,
        # Any file: the import reads JSON or YAML and says when it is
@@ -198,7 +214,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   # The New menu's API and Schema library both open the New dialog, with
   # its kind preset; Import and Generate always make an API.
   def handle_event("open_dialog", %{"kind" => kind}, socket)
-      when kind in ["new", "library", "import", "generate"] do
+      when kind in ["new", "library", "import", "generate", "traffic"] do
     {dialog, library?} =
       case kind do
         "library" -> {:new, true}
@@ -445,6 +461,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     end
   end
 
+  # The traffic is read and the document inferred in a task, so that the
+  # page stays live; the definition is created when it is done.
+  defp create(socket, :traffic, params) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    attrs = ApiDefinitionForm.attrs(params, %{})
+    base_path = BasePath.normalize(attrs.base_path)
+    title = blank_default(params["title"], attrs.name)
+
+    with :ok <- workbench_on(socket),
+         {:ok, hosts} <- hosts_of(attrs, tenant_id) do
+      socket
+      |> assign(:inferring, true)
+      |> assign(:form_error, nil)
+      |> start_async(:infer_traffic, fn ->
+        {params, infer(tenant_id, hosts, user, title, base_path)}
+      end)
+    else
+      {:error, message} -> refused(socket, params, [], message)
+    end
+  end
+
   defp create(socket, dialog, params) do
     Logger.warning("#{@log} a save with no dialog open (#{inspect(dialog)}): #{inspect(params)}")
     socket
@@ -471,6 +508,101 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
         {:error, "The pipelines could not be read."}
     end
   end
+
+  defp infer(tenant_id, hosts, user, title, base_path) do
+    with {:ok, samples} <- traffic_samples(tenant_id, hosts, user),
+         {document, summary} = Infer.document(title, samples, base_path),
+         :ok <- some_traffic(summary) do
+      {:ok, YamlSource.write(document), summary}
+    end
+  end
+
+  @impl true
+  # From traffic's result: the definition is created (empty) and its editor
+  # handed the inferred text, unsaved. A result for a dialog closed since
+  # is dropped.
+  def handle_async(:infer_traffic, {:ok, {params, result}}, socket) do
+    socket = assign(socket, :inferring, false)
+
+    case {socket.assigns.dialog, result} do
+      {:traffic, {:ok, text, summary}} ->
+        {:noreply, created_from_traffic(socket, params, text, summary)}
+
+      {:traffic, {:error, message}} ->
+        {:noreply, refused(socket, params, [], message)}
+
+      {_closed, _result} ->
+        Logger.info("#{@log} From traffic finished after its dialog closed; nothing created")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_async(:infer_traffic, {:exit, reason}, socket) do
+    Logger.error("#{@log} From traffic stopped: #{inspect(reason)}")
+
+    {:noreply,
+     socket
+     |> assign(:inferring, false)
+     |> assign(:form_error, "The traffic could not be read and inferred.")}
+  end
+
+  defp created_from_traffic(socket, params, text, summary) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    attrs = ApiDefinitionForm.attrs(params, %{})
+    attrs = Map.put(attrs, :document, ApiDefinitionForm.blank_document(attrs.name))
+
+    case ApiDefinitionForm.create(attrs, tenant_id, user, "ApiDefinitionsTab from traffic") do
+      {:ok, definition} ->
+        socket =
+          socket
+          |> assign(:import_result, nil)
+          |> assign(:generate_result, nil)
+          |> created(definition, "API definition #{definition.name} created from traffic")
+
+        key = ApiDefinitionItem.key(tenant_id, definition.id)
+
+        case Workbench.send_item(socket, key, {:inferred, text, summary}) do
+          :ok ->
+            socket
+
+          {:error, error} ->
+            Logger.error(
+              "#{@log} inferred document not handed to API definition #{definition.id}: " <>
+                inspect(error)
+            )
+
+            assign(socket, :error, "The inferred document could not be opened in the editor.")
+        end
+
+      {:error, field_errors, other} ->
+        refused(socket, params, field_errors, other)
+    end
+  end
+
+  # The editor shows the inferred text unsaved: without the Workbench there
+  # is nowhere to show it.
+  defp workbench_on(%{assigns: %{workbench?: true}}), do: :ok
+
+  defp workbench_on(_socket),
+    do: {:error, "Inferring from traffic opens the result in the Workbench, which is off."}
+
+  # Logged by `Traffic.samples/4`.
+  defp traffic_samples(tenant_id, hosts, user) do
+    case Traffic.samples(tenant_id, hosts, user) do
+      {:ok, samples} -> {:ok, samples}
+      {:error, message} -> {:error, message <> "."}
+    end
+  end
+
+  defp some_traffic(%{requests: 0, outside_base: 0}),
+    do:
+      {:error,
+       "No request to these hosts was recorded in the last #{Traffic.window_days()} days."}
+
+  defp some_traffic(%{requests: 0}),
+    do: {:error, "No request recorded to these hosts falls under the base path."}
+
+  defp some_traffic(_summary), do: :ok
 
   # The uploaded file's text: `{:ok, text}` or `{:error, message}`.
   defp read_upload(socket) do
@@ -610,10 +742,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   defp dialog_title(:new, _library?), do: "New API definition"
   defp dialog_title(:import, _library?), do: "Import an OpenAPI file"
   defp dialog_title(:generate, _library?), do: "Generate from the pipelines"
+  defp dialog_title(:traffic, _library?), do: "Infer from recorded traffic"
   defp dialog_title(_none, _library?), do: ""
 
   defp submit_label(:import), do: "Import"
   defp submit_label(:generate), do: "Generate"
+  defp submit_label(:traffic), do: "Infer"
   defp submit_label(_new), do: "Create"
 
   defp upload_error_text(:too_large), do: "The file is larger than the import takes."
@@ -659,6 +793,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
           OpenAPI definitions of the APIs this tenant runs through the proxy, each compared with the pipelines under its hosts.
         </p>
         <div class="flex items-center gap-2 shrink-0">
+          <.alternera_button
+            :if={@can_write and @workbench?}
+            id="pipelines-apis-traffic"
+            variant="secondary"
+            size="sm"
+            phx-click="open_dialog"
+            phx-value-kind="traffic"
+            phx-target={@myself}
+          >
+            <.icon name="hero-signal" class="w-3.5 h-3.5 mr-1" /> From traffic
+          </.alternera_button>
           <.alternera_button
             :if={@can_write}
             id="pipelines-apis-generate"
@@ -1009,6 +1154,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
               Writes an operation for every stored pipeline under the hosts that has a method and a path template or exact path, with its path parameters and the bodies its Validate JSON steps check.
             </p>
 
+            <p
+              :if={@dialog == :traffic}
+              id="pipelines-apis-traffic-note"
+              class="text-sm text-gray-600 dark:text-gray-300"
+            >
+              Reads the requests recorded to the hosts in the last {Traffic.window_days()} days (the newest {Traffic.limit()}) and writes an operation for each method and path, with the parameters seen and the JSON bodies' schemas. Values are never written into it. It opens unsaved, for you to review before saving.
+            </p>
+
             <div :if={@dialog == :import} id="pipelines-apis-upload">
               <label
                 for={@uploads.openapi.ref}
@@ -1110,7 +1263,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
             />
 
             <.input
-              :if={@dialog == :generate}
+              :if={@dialog in [:generate, :traffic]}
               field={@form[:title]}
               id="pipelines-apis-generate-title"
               type="text"
@@ -1134,8 +1287,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
             type="submit"
             variant="primary"
             form="pipelines-apis-dialog-form"
+            disabled={@inferring}
           >
-            {submit_label(@dialog)}
+            {if(@inferring, do: "Inferring…", else: submit_label(@dialog))}
           </.alternera_button>
         </:actions>
       </.alternera_modal>

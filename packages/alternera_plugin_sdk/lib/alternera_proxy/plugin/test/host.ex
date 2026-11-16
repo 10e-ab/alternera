@@ -502,4 +502,13 @@ defmodule AlterneraProxy.Plugin.Test.Host do
       {:error, message} -> raise UnresolvedVariableError, message: message
     end
   end
+
+  # JSON is YAML (1.2): the stand-in writes it, with no YAML library.
+  @impl true
+  def write_yaml(map) do
+    case Jason.encode(map, pretty: true) do
+      {:ok, text} -> {:ok, text <> "\n"}
+      {:error, error} -> {:error, Exception.message(error)}
+    end
+  end
 end

@@ -439,6 +439,135 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert reload(ctx, definition).document["info"]["version"] == "2"
   end
 
+  test "Check traffic reports the recorded requests against the document", ctx do
+    for {path, status} <- [{"/orders/1", 200}, {"/orders/2", 500}, {"/carts/1", 200}] do
+      AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+        url: "https://#{@host}#{path}",
+        status_code: status
+      })
+    end
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    refute has_element?(view, "#p0-api-definition-traffic-summary")
+
+    view |> element("#p0-api-definition-check-traffic") |> render_click()
+    # The check runs in a task.
+    render_async(view)
+
+    assert has_element?(
+             view,
+             "#p0-api-definition-traffic-summary",
+             "3 requests from the last 7 days; 1 operation seen, 1 with drift."
+           )
+
+    assert has_element?(
+             view,
+             ~s(#p0-api-definition-traffic-operations tr[data-operation="GET /orders/{id}"]),
+             "500 ×1"
+           )
+
+    assert has_element?(view, "#p0-api-definition-traffic-unmatched", "GET /carts/{cartId}")
+    assert has_element?(view, "#p0-api-definition-traffic-none", "POST /orders")
+    assert has_element?(view, "#p0-api-definition-check-traffic", "Check again")
+  end
+
+  test "an inferred document opens unsaved; Save writes it, its schemas into the registry",
+       ctx do
+    {:ok, empty} =
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Carts",
+          namespace: "carts",
+          hosts: ["carts.example.com"],
+          document: %{"openapi" => "3.1.0", "info" => %{"title" => "Carts", "version" => "1"}}
+        },
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    key = ApiDefinitionItem.key(ctx.tenant.id, empty.id)
+    view = mount_workbench(ctx.conn, key)
+
+    send(
+      view.pid,
+      {:workbench_item, key,
+       {:inferred, @two_schemas,
+        %{requests: 4, outside_base: 0, operations: 0, schemas: 2, cut: 1}}}
+    )
+
+    assert has_element?(
+             view,
+             "#p0-api-definition-inferred",
+             "0 operations from 4 recorded requests"
+           )
+
+    assert has_element?(view, "#p0-api-definition-inferred", "1 body recorded only in part")
+    assert has_element?(view, "#p0-api-definition-inferred", "under carts/ in the registry")
+    assert has_element?(view, "#wb-api-definition-unsaved")
+    assert reload(ctx, empty).revision == 1
+
+    view |> element("#wb-api-definition-save") |> render_click()
+
+    refute has_element?(view, "#p0-api-definition-inferred")
+    saved = reload(ctx, empty)
+    assert saved.document["info"]["title"] == "Orders"
+    refute Map.has_key?(saved.document, "components")
+
+    names =
+      AlterneraProxy.Pipelines.Schema
+      |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+      |> Enum.map(& &1.name)
+
+    assert "carts/Order" in names
+    assert "carts/Line" in names
+  end
+
+  test "an inferred document's schemas go under the namespace the form holds at Save", ctx do
+    {:ok, empty} =
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Carts",
+          namespace: "carts",
+          hosts: ["carts.example.com"],
+          document: %{"openapi" => "3.1.0", "info" => %{"title" => "Carts", "version" => "1"}}
+        },
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    key = ApiDefinitionItem.key(ctx.tenant.id, empty.id)
+    view = mount_workbench(ctx.conn, key)
+
+    send(
+      view.pid,
+      {:workbench_item, key,
+       {:inferred, @two_schemas,
+        %{requests: 4, outside_base: 0, operations: 0, schemas: 2, cut: 0}}}
+    )
+
+    select_view(view, "settings")
+
+    view
+    |> form("#p0-api-definition-settings-form", api_definition: %{namespace: "basket"})
+    |> render_change()
+
+    view |> element("#wb-api-definition-save") |> render_click()
+
+    saved = reload(ctx, empty)
+    assert saved.namespace == "basket"
+    assert saved.document["info"]["title"] == "Orders"
+
+    names =
+      AlterneraProxy.Pipelines.Schema
+      |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+      |> Enum.map(& &1.name)
+
+    assert "basket/Order" in names
+    refute "carts/Order" in names
+  end
+
   test "Add to the definition puts an undescribed pipeline's operations in the document, unsaved",
        ctx do
     pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])

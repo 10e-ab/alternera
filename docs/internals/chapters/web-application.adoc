@@ -2558,8 +2558,24 @@ An API definition (`Workbench.ApiDefinitionItem`) is edited under
 `api-definition:<tenant id>:<definition id>`, opened with `tenant: :key`
 by the Pipelines page's APIs tab (`PipelinesLive.ApiDefinitionsTab`):
 by Edit, and after New, Import (`ApiDefinitions.Import.run/4` on an
-uploaded file) or Generate (`ApiDefinitions.Generate.document/4` over
-`Releases.served(tenant_id, :saved)`) creates one. The Workbench is the
+uploaded file), Generate (`ApiDefinitions.Generate.document/4` over
+`Releases.served(tenant_id, :saved)`) or From traffic creates one. From
+traffic, offered only with the Workbench on, reads
+`ApiDefinitions.Traffic.samples/4` for the dialog's hosts as the user and
+infers a document (`ApiDefinitions.Infer.document/3`, written as YAML by
+`YamlSource.write/1`) in a task (`start_async(:infer_traffic, …)`; the
+dialog's button reads Inferring… and is disabled, and a result for a
+dialog closed since is dropped). Its `handle_async/3` creates the definition with the blank document New
+gives it, opens its tab and hands it `{:inferred, text, summary}`
+(`Workbench.send_item/3`): the tab takes the text as the unsaved
+document, shows the Document sub-tab with what was inferred (`inferred`),
+and its Save first saves the settings with the document as saved, then
+runs `Import.run/4` with `{:existing, definition}` on the text, so the
+schemas under `components.schemas` go into the registry under the
+namespace the form holds, as a re-import's do. An import refusal leaves
+the settings saved and the text unsaved, with the reason. No request
+recorded, or none under the base path, refuses the dialog with nothing
+created. The Workbench is the
 only editor: with it off the tab has no Edit. The settings inputs and
 writes are `PipelinesLive.ApiDefinitionForm`'s, shared by the tab's
 dialog and the item's Settings sub-tab; the labels rows post what
@@ -2568,7 +2584,14 @@ the document's YAML text (`source`, as written), the settings' params and
 labels, the sub-tab (Drift, Document, Settings), the drift side and the
 drift report itself (`ApiDefinitions.Drift.report/2`), read when the tab
 loads, on Refresh, on a side change, and after a save or a re-import, so
-switching tabs does not read it again. The Candidates / Live control
+switching tabs does not read it again. Check traffic at the foot of the
+Drift sub-tab (shown when the definition has hosts) reads
+`ApiDefinitions.TrafficDrift.report/3` for the side as the signed-in user
+in a task (`start_async(:traffic_check, …)`, the button Checking… meanwhile
+from the component's `traffic_checking` assign, not the tab's state, so a
+remount never waits on a task it lacks; a result for a side switched away
+from is dropped) into `traffic`, which a side change clears and a fresh read of the
+definition drops; it is read on that click only. The Candidates / Live control
 shows only with release control on (`Releases.control?/1`). Save writes
 the document and the settings in one `:update` with the `updated_at` the
 tab read (`expected_updated_at`), so a save made elsewhere since is

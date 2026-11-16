@@ -1,0 +1,45 @@
+[[serve-api-plugin]]
+== Serve API definition
+
+`packages/alternera_plugin_serve_api` holds the Serve API definition step
+(`Plugins.ServeApi`) and its editor (`Plugins.ServeApi.Editor`). It
+depends on the SDK and the editor contract alone; the definition reaches
+it through its settings, read by the proxy when the pipeline is prepared.
+
+[[serve-api-plugin-definition]]
+=== The document in the settings
+
+`api_definition` is marked `api_definition: :document` in
+`settings_schema/0`. `ApiDefinitions.StepSettings.resolve_settings/4`
+reads the definition as it does for Validate API definition
+(<<validate-api-plugin-definition,The definition in the settings>>): the
+release `api_definition_version` picks (`Versions.resolve/4`, with that
+release's lookup), or with `draft` or none the revision at the identity's
+`schemas` source. It hands that to `StepSettings.document/3` instead of
+`Compile.compile/2`:
+`ApiDefinitions.OpenApi.merge/3` puts every registry schema the document
+reaches, through the step's schema lookup, under `components.schemas`
+(the namespace's own by their short name) and rewrites the references to
+them; a definition with a base path and no `servers` gets
+`[%{"url" => base_path}]`. A name the lookup lacks fails the preparation.
+The settings then hold `%{"name", "revision", "version", "base_path",
+"document"}`, `version` nil on a draft.
+
+`init/1` writes the body once and keeps it in the opts: for `json`
+`Jason.encode/2`, pretty-printed, with OpenAPI's top-level keys in the
+specification's order; for `yaml` `Plugin.Host.write_yaml/1`, the
+proxy's `Pipelines.YamlSource.write/1`, so that a JSON step never
+writes YAML. Where no
+tenant is at hand the field still holds the name and `init/1` keeps
+`{:name, name}`; a step that runs with it (no host read it) fails
+`api_definition_unread` with status 502 and logs.
+
+[[serve-api-plugin-answer]]
+=== The answer
+
+`sides/0` is `[:request]`. `call/3` returns `{:respond, answer, [],
+summary}`: status 200, the encoded body, `content_type`
+`application/json` or `application/yaml`, and a summary of the
+definition's name, revision, version and format, which the execution shows. The
+answer ends the section as any step's answer does, so the exchange is
+recorded and counted as the pipeline's.
