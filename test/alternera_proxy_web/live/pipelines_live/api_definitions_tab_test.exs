@@ -17,6 +17,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
+  alias AlterneraProxyWeb.WorkbenchLive
 
   @tab_path "/pipelines?pipelines_tab=apis"
   @host "shop.example.com"
@@ -83,9 +85,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
   defp by_name(ctx, name),
     do: ApiDefinition.get_by_name(ctx.tenant.id, name, actor: ctx.user, tenant: ctx.tenant.id)
 
+  # New is a menu (API, Schema library); Import and Generate are buttons.
+  defp open_dialog(view, "new"), do: open_dialog(view, "new-api")
+
   defp open_dialog(view, kind) do
     view |> element("#pipelines-apis-#{kind}") |> render_click()
     assert has_element?(view, "#pipelines-apis-dialog-form")
+  end
+
+  defp change(view, params, target) do
+    view
+    |> form("#pipelines-apis-dialog-form")
+    |> render_change(Map.put(%{api_definition: params}, :_target, ["api_definition", target]))
+  end
+
+  defp namespace_value(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#api-definition-namespace")
+    |> LazyHTML.attribute("value")
   end
 
   defp use_hosts(view) do
@@ -320,6 +339,164 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     refute has_element?(view, "#pipelines-apis-import")
     refute has_element?(view, "#pipelines-api-delete-#{definition.id}")
     refute has_element?(view, "#pipelines-api-edit-#{definition.id}")
+  end
+
+  describe "the New menu" do
+    test "offers an API and a schema library, each opening the dialog as that kind", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(view, "#pipelines-apis-new-menu #pipelines-apis-new", "New")
+      assert has_element?(view, "#pipelines-apis-new-menu-items #pipelines-apis-new-api", "API")
+
+      assert has_element?(
+               view,
+               "#pipelines-apis-new-menu-items #pipelines-apis-new-library",
+               "Schema library"
+             )
+
+      open_dialog(view, "new-api")
+      assert has_element?(view, "#pipelines-apis-dialog-kind-api[aria-checked=true]")
+      assert has_element?(view, "#pipelines-apis-dialog", "New API definition")
+      assert has_element?(view, "#api-definition-hosts-field")
+      assert has_element?(view, "#api-definition-base-path-field")
+
+      view |> element("#pipelines-apis-dialog-cancel") |> render_click()
+      open_dialog(view, "new-library")
+      assert has_element?(view, "#pipelines-apis-dialog-kind-library[aria-checked=true]")
+      assert has_element?(view, "#pipelines-apis-dialog", "New schema library")
+      refute has_element?(view, "#api-definition-hosts-field")
+      refute has_element?(view, "#api-definition-base-path-field")
+      assert has_element?(view, "#api-definition-library-namespace-help", "registry:common/")
+    end
+
+    test "Import and Generate have no kind control", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_dialog(view, "import")
+      refute has_element?(view, "#pipelines-apis-dialog-kind")
+      assert has_element?(view, "#api-definition-hosts-field")
+    end
+  end
+
+  describe "a schema library" do
+    setup do
+      set_feature_flag(:workbench_enabled, true)
+      :ok
+    end
+
+    test "is created with a name, a namespace and a description, and opens on its schemas",
+         ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_dialog(view, "new-library")
+
+      view
+      |> form("#pipelines-apis-dialog-form",
+        api_definition: %{name: "Common", namespace: "common", description: "Shared"}
+      )
+      |> render_submit()
+
+      assert {:ok, %ApiDefinition{} = definition} = by_name(ctx, "Common")
+      assert definition.namespace == "common"
+      assert definition.description == "Shared"
+      assert definition.hosts == []
+      assert definition.reverse_site_id == nil
+      assert definition.base_path == nil
+      assert definition.document["paths"] == %{}
+      refute has_element?(view, "#pipelines-apis-dialog-form")
+      assert has_element?(view, "#pipelines-api-library-#{definition.id}", "Library")
+
+      key = ApiDefinitionItem.key(ctx.tenant.id, definition.id)
+      assert_push_event(view, "workbench:open", %{item: ^key})
+
+      {:ok, workbench, _html} = live_isolated(ctx.conn, WorkbenchLive, session: %{})
+
+      render_hook(workbench, "init", %{
+        "url" => "http://localhost/pipelines",
+        "stored" => nil
+      })
+
+      render_hook(workbench, "open", %{"item" => key})
+      assert has_element?(workbench, "#p0-api-definition-schemas")
+      refute has_element?(workbench, "#p0-api-definition-drift")
+    end
+
+    test "switching from API drops the hosts and base path typed before", ctx do
+      hostname = "lib-#{System.unique_integer([:positive])}.example.com"
+      site = create_reverse_site!(ctx.tenant, name: "Lib", hostname: hostname, answer_only: true)
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_dialog(view, "new-api")
+
+      change(view, %{name: "Common", reverse_site_id: site.id, base_path: "/v1"}, "name")
+      use_hosts(view)
+      change(view, %{hosts: "common.example.com"}, "hosts")
+
+      view |> element("#pipelines-apis-dialog-kind-library") |> render_click()
+      assert has_element?(view, "#pipelines-apis-dialog", "New schema library")
+      refute has_element?(view, "#api-definition-hosts")
+      refute has_element?(view, "#api-definition-base-path")
+
+      # Back to API and again to the library: the API's fields keep what
+      # was typed.
+      view |> element("#pipelines-apis-dialog-kind-api") |> render_click()
+      assert has_element?(view, "#api-definition-hosts", "common.example.com")
+      view |> element("#pipelines-apis-dialog-kind-library") |> render_click()
+
+      view |> form("#pipelines-apis-dialog-form") |> render_submit()
+
+      assert {:ok, %ApiDefinition{} = definition} = by_name(ctx, "Common")
+      assert definition.namespace == "common"
+      assert definition.hosts == []
+      assert definition.reverse_site_id == nil
+      assert definition.base_path == nil
+      assert has_element?(view, "#pipelines-api-schemas-only-#{definition.id}", "schemas only")
+      assert has_element?(view, "#pipelines-api-library-#{definition.id}", "Library")
+    end
+  end
+
+  describe "the namespace suggested from the name" do
+    test "follows the name until the namespace is edited", ctx do
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_dialog(view, "new-api")
+
+      change(view, %{name: "Orders API"}, "name")
+      assert namespace_value(view) == ["orders"]
+
+      change(view, %{name: "Translate SAPI"}, "name")
+      assert namespace_value(view) == ["translate-sapi"]
+
+      # A library keeps an "API" word: the kind switch suggests again.
+      view |> element("#pipelines-apis-dialog-kind-library") |> render_click()
+      change(view, %{name: "Common API"}, "name")
+      assert namespace_value(view) == ["common-api"]
+      assert has_element?(view, "#api-definition-library-namespace-help", "registry:common-api/")
+
+      change(view, %{namespace: "shared"}, "namespace")
+      change(view, %{name: "Common"}, "name")
+      assert namespace_value(view) == ["shared"]
+
+      view |> element("#pipelines-apis-dialog-kind-api") |> render_click()
+      assert namespace_value(view) == ["shared"]
+    end
+
+    test "is a slug of the name" do
+      assert ApiDefinitionForm.suggest_namespace("Orders API", :api) == "orders"
+      assert ApiDefinitionForm.suggest_namespace("orders-api", :api) == "orders"
+      assert ApiDefinitionForm.suggest_namespace("Common", :library) == "common"
+      assert ApiDefinitionForm.suggest_namespace("Common API", :library) == "common-api"
+      assert ApiDefinitionForm.suggest_namespace("Translate SAPI", :api) == "translate-sapi"
+      assert ApiDefinitionForm.suggest_namespace("  Café & Bar / v2.1  ", :api) == "cafe-bar-v2.1"
+      assert ApiDefinitionForm.suggest_namespace("API", :api) == "api"
+      assert ApiDefinitionForm.suggest_namespace("", :api) == ""
+      assert ApiDefinitionForm.suggest_namespace(nil, :library) == ""
+    end
+  end
+
+  test "an API definition with hosts has no Library badge", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+    assert has_element?(view, "#pipelines-api-#{definition.id}")
+    refute has_element?(view, "#pipelines-api-library-#{definition.id}")
   end
 
   test "a definition saved elsewhere reaches the list", ctx do

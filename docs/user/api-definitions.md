@@ -7,7 +7,9 @@ verified: "0.1.0"
 ---
 
 An API definition is an OpenAPI 3.1 document for an API the tenant runs
-through the proxy, with the hosts it covers. The pipelines decide what the
+through the proxy, with the hosts it covers, and the
+[stored schemas](pipeline-schemas.md) under its namespace (see
+[Schemas](#schemas)). The pipelines decide what the
 proxy does; the definition says what the API should look like. Neither
 changes the other: a drift report lists, per operation, which pipelines
 handle it and where the two disagree. The tenant's definitions are on the
@@ -16,12 +18,20 @@ handle it and where the two disagree. The tenant's definitions are on the
 ## The APIs tab
 
 The tab lists the tenant's definitions by name, each with its namespace
-and description, its hosts (a reverse site's name, or the hosts it lists),
-how many operations its document has, its revision and its labels. Tenant
+and description, its hosts (a reverse site's name, or the hosts it lists;
+**schemas only** for a definition with no operations and no hosts), how
+many operations its document has, how many schemas it holds, its revision
+and its labels. Below the list, **Schemas not in a definition** lists any
+schema saved without a namespace before every schema needed one. Tenant
 admins add a definition in one of three ways:
 
-- **New API** makes a definition with an empty document, titled with its
-  name, for you to write in.
+- **New** → **API** makes a definition with an empty document, titled
+  with its name, for you to write in.
+- **New** → **Schema library** makes a definition for schemas several
+  APIs share (`common`, say): it asks only for a name, a namespace and a
+  description, has no hosts, and opens on its **Schemas** tab, where
+  **New schema** adds the first one. The dialog's **API** / **Schema
+  library** switch changes between the two.
 - **Import** reads an OpenAPI file, 3.0 or 3.1, JSON or YAML. A 3.0 file
   is converted to 3.1. The schemas under `components.schemas` become
   [stored schemas](pipeline-schemas.md) under the definition's namespace,
@@ -43,7 +53,9 @@ admins add a definition in one of three ways:
 Each asks for the same settings: a **Name**, a **Namespace** (where the
 definition's schemas live: `Order` under `orders` is the schema
 `orders/Order`; no two definitions share one), a **Description** and the
-**Hosts**. Under **Hosts**, **Reverse site** follows a
+**Hosts**. Until you change it, the namespace follows the name: "Orders
+API" suggests `orders`. A definition whose document has no operations,
+only schemas, needs no hosts; the list marks it **Library**. Under **Hosts**, **Reverse site** follows a
 [reverse site](reverse-proxy.md#sites)'s hostnames as they change, and
 **Hosts** lists them, one per line, each an exact host or `*.suffix` for
 every name below the suffix.
@@ -61,12 +73,46 @@ templates or exact paths are under it, and writes their paths without it.
 
 With the Workbench on, a new definition opens in a Workbench tab of its
 own, and every row has **Edit**, which opens it there, and **History**.
-**Delete** asks first. The definition's schemas stay in the registry, and
-a revision that a release pinned stays readable for that release. A
+**Delete** asks first and deletes the definition's schemas with it,
+unless something outside the definition uses one (see
+[Schemas](#schemas)); a revision that a release pinned stays readable for
+that release. A
 definition that a [**Validate API definition**](plugin-validate_api.md)
 step names cannot be deleted or renamed: the refusal names the pipelines
 and steps, so change or remove those first. Everyone
 else sees the list without the buttons that write.
+
+## Schemas
+
+A definition holds the [stored schemas](pipeline-schemas.md) directly
+under its namespace: the definition with the namespace `orders` holds
+`orders/Order` and `orders/Line`, but not `orders/v2/Line`, which belongs
+to the namespace `orders/v2`. Its document refers to them as
+`registry:orders/Order`, and so does any Validate JSON step, in any
+pipeline.
+
+A definition does not need operations. One whose document has no paths,
+only schemas, is a library of shapes several APIs share: the definition
+`common`, say, holding `common/HealthResponse` and `common/Error`. It
+needs no hosts and has no drift.
+
+A new schema needs a namespace (`orders/Order`, not `Order`). Saving one
+in a namespace no definition has creates a definition that only holds
+schemas, named after the namespace (or `<namespace> schemas` when a
+definition already has that name). Schemas are often written before the
+API: when you later create an API (with hosts or operations) in a
+namespace a schema library holds, the library becomes that API. It keeps
+its history, a description you gave it and its schemas; only a second
+library, or an API's namespace, is refused. A namespace cannot change
+while schemas are under it. Deleting a definition deletes its schemas
+with it; it is refused while one of them is used outside the definition
+(by a pipeline, another definition or a schema in another namespace), and
+the refusal names the schema and what uses it.
+
+The definition's **Schemas** tab lists them by their short name (`Order`
+for `orders/Order`), with what uses each, and **New schema** adds one
+under the namespace; see [Pipeline schemas](pipeline-schemas.md#where-schemas-are)
+for the schema editor.
 
 ## Drift
 
@@ -192,8 +238,7 @@ over theirs; **Discard** reads it again.
 picks another): the document is replaced, and the schemas in the file are created or updated
 under the namespace. A schema under the namespace that the new file no
 longer has is kept and listed as **No longer in the file**: delete it on
-the [**Schemas**](app:/pipelines?pipelines_tab=schemas) tab once nothing
-uses it.
+the definition's **Schemas** tab once nothing uses it.
 
 **Download** writes the saved document out as a YAML file that stands on
 its own: each schema's text goes back under `components.schemas`, with

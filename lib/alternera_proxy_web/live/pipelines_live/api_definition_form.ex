@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
   shared by the APIs tab's New, Import and Generate dialog
   (`PipelinesLive.ApiDefinitionsTab`) and the Settings tab of the
   definition's Workbench editor (`Workbench.ApiDefinitionItem`), as
-  `PipelinesLive.SchemaForm` is by the Schemas tab and `Workbench.SchemaItem`.
+  `PipelinesLive.SchemaForm` is by `Workbench.SchemaItem`.
 
   It holds the form's params (`blank_params/0`, `params_of/1`), turning them
   into the resource's attributes (`attrs/2`: the hosts are a reverse site or
@@ -22,6 +22,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
 
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxyWeb.TenantShow.ReverseSiteForm
 
@@ -79,6 +80,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       hosts: hosts,
       base_path: blank_nil(params["base_path"])
     }
+  end
+
+  @doc """
+  The namespace a create dialog suggests for `name`: the name lowercased,
+  accents dropped, each run of anything but letters, digits, `_`, `.` and
+  `-` one `-`, trimmed of `-`. For an API (`kind` `:api`) a last `api`
+  word is dropped ("Orders API" is `orders`); a schema library
+  (`:library`) keeps it. `""` when nothing is left.
+  """
+  @spec suggest_namespace(String.t() | nil, :api | :library) :: String.t()
+  def suggest_namespace(name, kind) do
+    slug =
+      (name || "")
+      |> :unicode.characters_to_nfd_binary()
+      |> case do
+        text when is_binary(text) -> text
+        _invalid -> name || ""
+      end
+      |> String.replace(~r/\p{Mn}/u, "")
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9_.-]+/, "-")
+      |> String.replace(~r/-{2,}/, "-")
+      |> String.trim("-")
+
+    slug =
+      if kind == :api and String.ends_with?(slug, "-api"),
+        do: slug |> String.replace_suffix("-api", "") |> String.trim("-"),
+        else: slug
+
+    String.slice(slug, 0, 100)
   end
 
   @doc "Typed hosts: one per line or comma separated, blanks left out."
@@ -253,6 +284,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
 
   def hosts_text(%{hosts: hosts}, _sites), do: Enum.join(hosts || [], ", ")
 
+  @doc """
+  Whether a definition only holds schemas: no operation in its document,
+  no hosts and no reverse site (a schema library, or the one a namespace's
+  first schema made, `ApiDefinitions.ensure_for_namespace/2`). Lists show
+  "schemas only" where its hosts would be.
+  """
+  def schemas_only?(definition), do: ApiDefinitions.library?(definition)
+
   defp blank_nil(nil), do: nil
 
   defp blank_nil(value) do
@@ -317,7 +356,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       <div :if={@result.dropped != []} id={@id <> "-dropped"}>
         <p class="font-medium">No longer in the file</p>
         <p class="text-xs">
-          These schemas under the namespace are not in the file any more. They are kept: delete each on the Schemas tab once nothing uses it.
+          These schemas under the namespace are not in the file any more. They are kept: delete each on the definition's Schemas tab once nothing uses it.
         </p>
         <ul class="mt-1 list-disc pl-5 text-xs font-mono">
           <li :for={name <- @result.dropped}>{name}</li>
@@ -341,15 +380,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
 
   attr :new_label, :map, default: nil
 
+  attr :library, :boolean,
+    default: false,
+    doc:
+      "a new schema library (the tab's dialog): no hosts, no base path, and the " <>
+        "namespace's help says how other definitions refer to its schemas"
+
   @doc """
   The form's inputs: the error callout, the name, the namespace, the
   description, the labels rows (when `labels` is given), the hosts, a
   segmented "Reverse site / Hosts" control over a site picker or a host
   list, and the base path. The control sends `set_hosts_mode` (`mode`) to `target`, the
-  labels rows `add_label` and `remove_label`.
+  labels rows `add_label` and `remove_label`. For a `library` the hosts and
+  the base path are left out: none of their inputs is posted.
   """
   def fields(assigns) do
-    assigns = assign(assigns, :hosts_mode, assigns.form[:hosts_mode].value || "site")
+    assigns =
+      assigns
+      |> assign(:hosts_mode, assigns.form[:hosts_mode].value || "site")
+      |> assign(:library_namespace, library_namespace(assigns.form[:namespace].value))
 
     ~H"""
     <.callout
@@ -367,7 +416,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
         id={@dom_prefix <> "api-definition-name"}
         type="text"
         label="Name"
-        placeholder="Orders API"
+        placeholder={if(@library, do: "Common", else: "Orders API")}
         autocomplete="off"
       />
       <.input
@@ -375,15 +424,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
         id={@dom_prefix <> "api-definition-namespace"}
         type="text"
         label="Namespace"
-        placeholder="orders"
+        placeholder={if(@library, do: "common", else: "orders")}
         class="mt-2 block w-full font-mono"
         autocomplete="off"
       />
     </div>
-    <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
+    <p
+      :if={not @library}
+      id={@dom_prefix <> "api-definition-namespace-help"}
+      class="-mt-2 text-xs text-gray-500 dark:text-gray-300"
+    >
       The document's schemas are stored under the namespace: <code class="font-mono">Order</code>
       under <code class="font-mono">orders</code>
       is the schema <code class="font-mono">orders/Order</code>.
+    </p>
+    <p
+      :if={@library}
+      id={@dom_prefix <> "api-definition-library-namespace-help"}
+      class="-mt-2 text-xs text-gray-500 dark:text-gray-300"
+    >
+      For schemas several APIs share. A definition or a Validate JSON step refers to one as <code class="font-mono">registry:{@library_namespace}/HealthResponse</code>.
     </p>
 
     <.input
@@ -393,7 +453,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       label="Description"
     />
 
-    <div id={@dom_prefix <> "api-definition-hosts-field"}>
+    <div :if={not @library} id={@dom_prefix <> "api-definition-hosts-field"}>
       <input type="hidden" name={@form[:hosts_mode].name} value={@hosts_mode} />
       <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
         <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -473,7 +533,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       <.error :for={message <- extra_messages(@form, @hosts_mode)}>{message}</.error>
     </div>
 
-    <div id={@dom_prefix <> "api-definition-base-path-field"}>
+    <div :if={not @library} id={@dom_prefix <> "api-definition-base-path-field"}>
       <.input
         field={@form[:base_path]}
         id={@dom_prefix <> "api-definition-base-path"}
@@ -577,6 +637,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       </div>
     </div>
     """
+  end
+
+  # The namespace a library's help shows in its example reference: the one
+  # typed, `common` while it is blank.
+  defp library_namespace(namespace) do
+    case String.trim(namespace || "") do
+      "" -> "common"
+      namespace -> namespace
+    end
   end
 
   # The hosts' errors when the site picker is shown (the resource puts

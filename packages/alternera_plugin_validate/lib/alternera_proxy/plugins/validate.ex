@@ -421,7 +421,7 @@ defmodule AlterneraProxy.Plugins.Validate do
         json_schema: :one,
         required: true,
         description:
-          "A JSON Schema (2020-12 or draft 7 by its $schema, none meaning draft 7; also 2019-09, 6 and 4), at most #{@max_schema_bytes} bytes as JSON. The body must be JSON and match it. Not with schemas. {\"$ref\": \"registry:<name>\"} names a schema stored on the Schemas tab, anywhere in it."
+          "A JSON Schema (2020-12 or draft 7 by its $schema, none meaning draft 7; also 2019-09, 6 and 4), at most #{@max_schema_bytes} bytes as JSON. The body must be JSON and match it. Not with schemas. {\"$ref\": \"registry:<name>\"} names a stored schema (an API definition's Schemas tab), anywhere in it."
       },
       %{
         key: "schemas",

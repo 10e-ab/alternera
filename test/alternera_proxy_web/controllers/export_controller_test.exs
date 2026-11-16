@@ -95,7 +95,8 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
                "pipelines" => 1,
                "recipes" => 1,
                "schemas" => 1,
-               "api_definitions" => 0,
+               # The schema's namespace has a definition that holds it.
+               "api_definitions" => 1,
                "settings" => 1
              }
   end

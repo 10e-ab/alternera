@@ -1,8 +1,8 @@
 defmodule AlterneraProxyWeb.WorkbenchSchemaHistoryItemTest do
   @moduledoc """
   A stored JSON Schema's version history as a Workbench tab
-  (`Workbench.SchemaHistoryItem`): the schema editor's footer and the
-  Schemas tab's rows open it, the tab lists the versions and restores one
+  (`Workbench.SchemaHistoryItem`): the schema editor's footer and the rows
+  of its API definition's Schemas sub-tab open it, the tab lists the versions and restores one
   (the body comes back, the name stays, the revision moves on), and a
   reader who may not write sees the versions without Restore.
 
@@ -17,8 +17,11 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaHistoryItemTest do
 
   require Ash.Query
 
+  alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
   alias AlterneraProxyWeb.WorkbenchLive
@@ -64,17 +67,24 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaHistoryItemTest do
     create
   end
 
-  test "the editor's footer and the Schemas tab's rows open the history", ctx do
+  test "the editor's footer and the definition's Schemas rows open the history", ctx do
     key = SchemaHistoryItem.key(ctx.tenant.id, ctx.schema.id)
     view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, ctx.schema.id))
 
     assert has_element?(view, ~s(#wb-schema-history[data-workbench-open="#{key}"]), "History")
 
-    {:ok, page, _html} = live(ctx.conn, ~p"/pipelines?pipelines_tab=schemas&schemas_view=table")
+    {:ok, definition} =
+      ApiDefinition.get_by_name(ctx.tenant.id, ApiDefinitions.namespace_of(ctx.schema.name),
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    # The definition only holds schemas, so its tab opens on them.
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, definition.id))
 
     assert has_element?(
-             page,
-             ~s(#pipelines-schema-history-#{ctx.schema.id}[data-workbench-open="#{key}"])
+             view,
+             ~s(#p0-api-definition-schema-history-#{ctx.schema.id}[data-workbench-open="#{key}"])
            )
   end
 

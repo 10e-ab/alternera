@@ -36,8 +36,8 @@ names none.
 
 ## Stored schemas
 
-A schema kept on the [**Schemas**](app:/pipelines?pipelines_tab=schemas)
-tab is referred to by its name, in place of the schema or anywhere inside
+A [stored schema](pipeline-schemas.md), kept on its API definition's
+**Schemas** tab, is referred to by its name, in place of the schema or anywhere inside
 one:
 
 ```yaml

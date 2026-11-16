@@ -56,31 +56,35 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
   end
 
   test "a new schema needs a source, and a bad one is refused with its reason", ctx do
-    assert {:error, error} = run(:save_schema, %{name: "Order"}, ctx)
+    assert {:error, error} = run(:save_schema, %{name: "shop/Order"}, ctx)
     assert Exception.message(error) =~ "needs a source"
 
     assert {:error, error} =
-             run(:save_schema, %{name: "Order", source: ~s({"type": "nope"})}, ctx)
+             run(:save_schema, %{name: "shop/Order", source: ~s({"type": "nope"})}, ctx)
 
     assert Exception.message(error) =~ "is not a type"
   end
 
   test "a delete is refused while another schema refers to it", ctx do
-    {:ok, _line} = run(:save_schema, %{name: "Line", source: "type: object\n"}, ctx)
+    {:ok, _line} = run(:save_schema, %{name: "shop/Line", source: "type: object\n"}, ctx)
 
     {:ok, _order} =
-      run(:save_schema, %{name: "Order", source: "items:\n  $ref: registry:Line\n"}, ctx)
+      run(
+        :save_schema,
+        %{name: "shop/Order", source: "items:\n  $ref: registry:shop/Line\n"},
+        ctx
+      )
 
-    assert {:ok, %{used_by: ["schema Order"]}} = run(:get_schema, %{name: "Line"}, ctx)
-    assert {:error, error} = run(:delete_schema, %{name: "Line"}, ctx)
-    assert Exception.message(error) =~ "in use by schema Order"
+    assert {:ok, %{used_by: ["schema shop/Order"]}} = run(:get_schema, %{name: "shop/Line"}, ctx)
+    assert {:error, error} = run(:delete_schema, %{name: "shop/Line"}, ctx)
+    assert Exception.message(error) =~ "in use by schema shop/Order"
   end
 
   test "a schema's versions are listed and compared", ctx do
     {:ok, %{id: id}} =
-      run(:save_schema, %{name: "Order", source: "type: object\n"}, ctx)
+      run(:save_schema, %{name: "shop/Order", source: "type: object\n"}, ctx)
 
-    {:ok, _} = run(:save_schema, %{name: "Order", source: "type: array\n"}, ctx)
+    {:ok, _} = run(:save_schema, %{name: "shop/Order", source: "type: array\n"}, ctx)
 
     assert {:ok, %{count: 2, versions: [newer, older]}} =
              VersionTools

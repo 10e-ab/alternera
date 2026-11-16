@@ -17,6 +17,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.ExportImport.{Archive, Exporter, Format, Hooks}
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.ChangeRevert
   alias AlterneraProxy.Pipelines.Changes.ValidateSections
@@ -1092,11 +1093,20 @@ defmodule AlterneraProxy.ExportImport.Importer do
       include_schemas = Keyword.get(opts, :include_schemas, true)
       include_api_definitions = Keyword.get(opts, :include_api_definitions, true)
 
+      # The namespaces whose definition the file brings: their schemas do
+      # not make a schema library of their own on the way in, the file's
+      # definition holds them (`ApiDefinitions.ensure_for_namespace/2`
+      # below catches one that did not land).
+      following =
+        if include_api_definitions,
+          do: following_namespaces(parsed),
+          else: MapSet.new()
+
       # First: a pipeline's save refuses a reference to a schema the tenant
       # does not have, and a test's schema assertion reads them too.
       results =
         if include_schemas,
-          do: import_schemas(parsed, tenant_id, mode, actor, results),
+          do: import_schemas(parsed, tenant_id, mode, actor, results, following),
           else: results
 
       # After the schemas their documents refer to.
@@ -1111,6 +1121,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
               actor
             ),
           else: results
+
+      hold_followed_schemas(following, tenant_id)
 
       results =
         if include_pipelines,
@@ -3080,7 +3092,27 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp return_from(%{} = data), do: Map.delete(data, @file_schemas_key)
   defp return_from(other), do: other
 
-  defp import_schemas(parsed, tenant_id, mode, actor, results) do
+  defp following_namespaces(parsed) do
+    for %{} = data <- Map.get(parsed, :api_definitions, []),
+        is_binary(data["namespace"]),
+        into: MapSet.new(),
+        do: data["namespace"]
+  end
+
+  # A namespace the file's definition was to hold but that did not land
+  # (refused, or skipped and absent): its schemas get a schema library, so
+  # none is left without a definition.
+  defp hold_followed_schemas(following, tenant_id) do
+    for namespace <- following,
+        ApiDefinitions.schema_names(tenant_id, namespace) != [] do
+      # Logged by `ensure_for_namespace/2`.
+      ApiDefinitions.ensure_for_namespace(tenant_id, namespace)
+    end
+
+    :ok
+  end
+
+  defp import_schemas(parsed, tenant_id, mode, actor, results, following) do
     case Map.get(parsed, :schemas, []) do
       [] ->
         results
@@ -3101,7 +3133,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
               do: Logger.warning("Import: schemas refused: #{Enum.join(errors, "; ")}")
 
             Enum.reduce(written, results, fn entry, acc ->
-              import_schema(entry, tenant_id, actor, acc)
+              import_schema(entry, tenant_id, actor, acc, following)
             end)
 
           # Logged by `tenant_schemas/1`.
@@ -3111,15 +3143,22 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end
   end
 
-  defp import_schema({data, nil}, tenant_id, actor, acc) do
+  defp import_schema({data, nil}, tenant_id, actor, acc, following) do
+    namespace = ApiDefinitions.namespace_of(schema_name(data) || "")
+
+    opts =
+      if MapSet.member?(following, namespace),
+        do: Keyword.put(build_ash_opts(tenant_id, actor), :context, %{definition_follows: true}),
+        else: build_ash_opts(tenant_id, actor)
+
     data
     |> schema_attrs()
     |> Map.merge(%{tenant_id: tenant_id, format: :json_schema})
-    |> Schema.create(build_ash_opts(tenant_id, actor))
+    |> Schema.create(opts)
     |> count_schema_write(:created, data, acc)
   end
 
-  defp import_schema({data, existing}, tenant_id, actor, acc) do
+  defp import_schema({data, existing}, tenant_id, actor, acc, _following) do
     existing
     |> Schema.update(
       Map.take(schema_attrs(data), [:description, :source, :body, :labels]),

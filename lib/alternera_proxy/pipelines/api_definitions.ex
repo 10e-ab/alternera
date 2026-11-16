@@ -3,6 +3,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   The tenant's API definitions (`Pipelines.ApiDefinition`) as the rest of
   the proxy reads them: the hosts each covers (`hosts/2`), the revision a
   release pins (`current_revisions/1`, `pinned/1`, `revision_snapshot/3`),
+  the registry schemas a definition owns (`schema_names/2`,
+  `ensure_for_namespace/2`, `create/2`),
   the registry schemas a document reaches (`record_schema_revisions/2`) and
   the broadcast every write makes (`saved/1`, `topic/1`).
 
@@ -19,12 +21,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
 
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
+  alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Validate.NotInUse
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SystemActor
@@ -168,6 +174,358 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
 
   def hosts(%{hosts: hosts}, _repo) when is_list(hosts), do: {:ok, hosts}
   def hosts(_definition, _repo), do: {:ok, []}
+
+  # ---- Owned schemas -----------------------------------------------------------
+
+  @doc """
+  The namespace a registry schema name is under: everything before its
+  last `/` (`orders` for `orders/Order`, `shop/orders` for
+  `shop/orders/Line`), or nil for a name without one. A definition owns
+  the schemas directly under its namespace.
+  """
+  @spec namespace_of(String.t()) :: String.t() | nil
+  def namespace_of(name) when is_binary(name) do
+    case String.split(name, "/") do
+      [_alone] -> nil
+      parts -> parts |> Enum.drop(-1) |> Enum.join("/")
+    end
+  end
+
+  @doc "Whether a document has an operation: a `paths` object that is not empty."
+  @spec operations?(term()) :: boolean()
+  def operations?(%{"paths" => %{} = paths}), do: map_size(paths) > 0
+  def operations?(_document), do: false
+
+  @doc """
+  The names of the tenant's registry schemas directly under `namespace`
+  (`namespace_of/1`), sorted: the ones a definition with that namespace
+  owns. A failed read is logged and gives none.
+  """
+  @spec schema_names(String.t(), String.t() | nil) :: [String.t()]
+  def schema_names(_tenant_id, nil), do: []
+
+  def schema_names(tenant_id, namespace) do
+    case SQL.query(
+           Repo,
+           "SELECT name FROM pipeline_schemas WHERE tenant_id = $1 AND starts_with(name, $2)",
+           [Ecto.UUID.dump!(tenant_id), namespace <> "/"]
+         ) do
+      {:ok, %{rows: rows}} ->
+        rows
+        |> Enum.map(fn [name] -> name end)
+        |> Enum.filter(&(namespace_of(&1) == namespace))
+        |> Enum.sort()
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the schemas under #{namespace} in tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        []
+    end
+  end
+
+  @doc """
+  The document of a definition that only holds schemas: OpenAPI 3.1 with
+  `namespace` as its title and no paths.
+  """
+  @spec schemas_document(String.t()) :: map()
+  def schemas_document(namespace),
+    do: %{
+      "openapi" => "3.1.0",
+      "info" => %{"title" => namespace, "version" => "1"},
+      "paths" => %{}
+    }
+
+  @doc """
+  Whether `definition` is a schema library: no operations
+  (`operations?/1`), no hosts and no reverse site. It answers no requests;
+  it holds the schemas under its namespace.
+  """
+  @spec library?(map()) :: boolean()
+  def library?(definition),
+    do:
+      is_nil(Map.get(definition, :reverse_site_id)) and (Map.get(definition, :hosts) || []) == [] and
+        not operations?(Map.get(definition, :document))
+
+  @doc """
+  Makes sure `namespace` has a definition: when the tenant has none with
+  it, creates a schema library for it (`schemas_document/1`, no hosts;
+  `library_name/2`). It is made in the transaction of the write that needs
+  it, as the system actor, under the namespace's lock (`lock_namespace/2`),
+  so two writes of a new namespace's first schemas do not both make one.
+  `:ok`, or `{:error, error}` (logged).
+  """
+  @spec ensure_for_namespace(String.t(), String.t()) :: :ok | {:error, term()}
+  def ensure_for_namespace(tenant_id, namespace) do
+    with :ok <- lock_namespace(tenant_id, namespace),
+         {:ok, nil} <- holder(tenant_id, namespace) do
+      create_for_namespace(tenant_id, namespace)
+    else
+      {:ok, _definition} -> :ok
+      # Logged by `lock_namespace/2` or `holder/2`.
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  @doc """
+  Creates a definition from `attrs` (atom or string keys, as
+  `ApiDefinition.create/2` takes them) with `opts`. When a schema library
+  holds its namespace (`library?/1`) and the new definition is an API (it
+  has hosts, a reverse site or operations), the library becomes that API:
+  its row is updated with `attrs`, keeping its id, its history and the
+  release pins that name it, and a description it was given when it was
+  made for its first schema is dropped. Schemas are often written before
+  the API that uses them. Any other holder is left, and the unique
+  namespace refuses the create. Under the namespace's lock, in one
+  transaction. `{:ok, definition}` or `{:error, error}` (logged by the
+  caller, as `ApiDefinition.create/2`'s).
+  """
+  @spec create(map(), keyword()) :: {:ok, Ash.Resource.record()} | {:error, term()}
+  def create(attrs, opts) do
+    attrs = Map.new(attrs, fn {key, value} -> {attr_key(key), value} end)
+    tenant_id = attrs[:tenant_id]
+    namespace = attrs[:namespace]
+
+    Repo.transaction(fn ->
+      with :ok <- lock_namespace(tenant_id, namespace),
+           {:ok, holder} <- holder(tenant_id, namespace),
+           {:ok, definition} <- create_or_adopt(holder, attrs, opts) do
+        definition
+      else
+        {:error, error} -> Repo.rollback(error)
+      end
+    end)
+    |> case do
+      # A refused write inside the transaction rolls it back with its
+      # changeset: the caller gets the error class, as from a plain create.
+      {:error, %Ash.Changeset{} = changeset} ->
+        {:error, Ash.Error.to_error_class(changeset.errors, changeset: changeset)}
+
+      result ->
+        result
+    end
+  end
+
+  @known_attrs ~w(tenant_id name description labels namespace hosts reverse_site_id base_path source document)a
+  @attr_keys Map.new(@known_attrs, &{Atom.to_string(&1), &1})
+
+  defp attr_key(key) when is_atom(key), do: key
+  defp attr_key(key) when is_binary(key), do: Map.get(@attr_keys, key, key)
+
+  defp create_or_adopt(holder, attrs, opts) do
+    if holder != nil and library?(holder) and api?(attrs) do
+      changes =
+        attrs
+        |> Map.drop([:tenant_id, :namespace])
+        |> Map.put_new(:description, adopted_description(holder))
+
+      ApiDefinition.update(holder, changes, opts)
+    else
+      ApiDefinition.insert(attrs, opts)
+    end
+  end
+
+  # An API, not another library: it answers requests somewhere, or its
+  # document has an operation (the document, or the text it is read from).
+  defp api?(attrs) do
+    attrs[:reverse_site_id] not in [nil, ""] or (attrs[:hosts] || []) != [] or
+      operations?(attrs[:document]) or source_operations?(attrs[:source])
+  end
+
+  defp source_operations?(source) when is_binary(source) do
+    case OpenApi.parse(source) do
+      {:ok, document} -> operations?(document)
+      {:error, _message} -> false
+    end
+  end
+
+  defp source_operations?(_source), do: false
+
+  # The description `create_for_namespace/1` gave the library is not the
+  # API's; one the user wrote is kept.
+  defp adopted_description(holder) do
+    if holder.description == generated_description(holder.namespace),
+      do: nil,
+      else: holder.description
+  end
+
+  defp generated_description(namespace), do: "The schemas under #{namespace}"
+
+  # The tenant's definition with `namespace`, read as the system.
+  defp holder(tenant_id, namespace) do
+    case ApiDefinition
+         |> Ash.Query.filter(tenant_id == ^tenant_id and namespace == ^namespace)
+         |> Ash.read_one(actor: SystemActor.new(), tenant: tenant_id) do
+      {:ok, definition} ->
+        {:ok, definition}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the definition of namespace #{namespace} in tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Takes the namespace's transaction-scoped advisory lock: who checks
+  whether a namespace has a definition and then makes one holds it until
+  the transaction ends. `:ok`, or `{:error, error}` (logged).
+  """
+  @spec lock_namespace(String.t(), String.t()) :: :ok | {:error, term()}
+  def lock_namespace(tenant_id, namespace) do
+    case SQL.query(Repo, "SELECT pg_advisory_xact_lock(hashtext($1))", [
+           "api_definition_namespace:#{tenant_id}:#{namespace}"
+         ]) do
+      {:ok, _result} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to lock namespace #{namespace} in tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Before a definition is deleted: the registry schemas under its namespace
+  (`schema_names/2`) go with it, deleted in the same transaction after the
+  definition (as the system actor, context `with_definition: true`, which
+  `SchemaRegistry.Validate.NotInUse` takes as checked here). Uses by the
+  definition's own document and by those schemas themselves do not count;
+  any other use (a pipeline's step or parameter, another definition, a
+  schema elsewhere; `SchemaRegistry.UsedBy`) refuses the delete, naming
+  the schemas and what uses them.
+  """
+  @spec delete_held_schemas(Ash.Changeset.t(), term()) :: Ash.Changeset.t()
+  def delete_held_schemas(changeset, _context) do
+    %{id: id, tenant_id: tenant_id, namespace: namespace, name: name} = changeset.data
+
+    case schema_names(tenant_id, namespace) do
+      [] -> changeset
+      names -> delete_with(changeset, {id, tenant_id, name}, names)
+    end
+  end
+
+  defp delete_with(changeset, {id, tenant_id, name}, names) do
+    case UsedBy.all(tenant_id) do
+      {:ok, all} ->
+        outside =
+          for held <- names,
+              use <- Map.get(all, held, []),
+              not inside?(use, id, names),
+              do: {held, use}
+
+        if outside == [] do
+          Ash.Changeset.after_action(changeset, fn _changeset, definition ->
+            destroy_schemas(tenant_id, names, definition)
+          end)
+        else
+          Ash.Changeset.add_error(changeset, field: :name, message: outside_text(name, outside))
+        end
+
+      # Logged by `UsedBy`.
+      {:error, _error} ->
+        Ash.Changeset.add_error(changeset,
+          field: :name,
+          message: "the uses of its schemas could not be read; try again"
+        )
+    end
+  end
+
+  defp inside?(%{kind: :definition, definition_id: id}, id, _names), do: true
+  defp inside?(%{kind: :schema, name: schema}, _id, names), do: schema in names
+  defp inside?(_use, _id, _names), do: false
+
+  defp outside_text(name, outside) do
+    uses =
+      outside
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.map_join("; ", fn {held, uses} -> "#{held} is in use by #{NotInUse.text(uses)}" end)
+
+    "#{name} cannot be deleted with its schemas: #{uses}"
+  end
+
+  defp destroy_schemas(tenant_id, names, definition) do
+    Schema
+    |> Ash.Query.filter(tenant_id == ^tenant_id and name in ^names)
+    |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, schemas} ->
+        Enum.reduce_while(schemas, {:ok, definition}, fn schema, ok ->
+          case Ash.destroy(schema,
+                 actor: SystemActor.new(),
+                 tenant: tenant_id,
+                 context: %{with_definition: true}
+               ) do
+            :ok ->
+              {:cont, ok}
+
+            {:error, error} ->
+              Logger.error(
+                "Failed to delete schema #{schema.name} with definition #{definition.name}: " <>
+                  inspect(error)
+              )
+
+              {:halt, {:error, error}}
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the schemas of definition #{definition.name} to delete: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  # The library's name: the namespace, else `<namespace> schemas`, else
+  # that with a short tag of the namespace, whichever no definition has.
+  defp create_for_namespace(tenant_id, namespace) do
+    %{
+      tenant_id: tenant_id,
+      name: library_name(tenant_id, namespace),
+      namespace: namespace,
+      description: generated_description(namespace),
+      document: schemas_document(namespace)
+    }
+    # As the system: the schema write that needs it was authorized, and a
+    # role that may save schemas need not be one that creates definitions.
+    |> ApiDefinition.insert(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, _definition} ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to create the definition of namespace #{namespace} in tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
+  end
+
+  @doc false
+  def library_name(tenant_id, namespace) do
+    tag = :crypto.hash(:md5, namespace) |> Base.encode16(case: :lower) |> binary_part(0, 6)
+    candidates = [namespace, namespace <> " schemas", "#{namespace} schemas #{tag}"]
+
+    Enum.find(candidates, List.last(candidates), fn name ->
+      match?(
+        {:ok, nil},
+        ApiDefinition.get_by_name(tenant_id, name, actor: SystemActor.new(), tenant: tenant_id)
+      )
+    end)
+  end
 
   # ---- Releases ---------------------------------------------------------------
 

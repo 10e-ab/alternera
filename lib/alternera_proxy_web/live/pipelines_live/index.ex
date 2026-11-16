@@ -85,7 +85,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.PipelinesLive.ReplayHost
   alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
   alias AlterneraProxyWeb.PipelinesLive.ScheduleUpdates
-  alias AlterneraProxyWeb.PipelinesLive.SchemasTab
   alias AlterneraProxyWeb.PipelinesLive.TestReview
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestStatus
@@ -115,7 +114,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
-  the tab (`schemas` and `apis` bring their own tools,
+  the tab (`apis` brings its own tools,
   `Assistant.Turn.ToolProfile.area/1`) and the pipeline open in the
   editor. A new pipeline not saved yet is named by
   its draft's `"new:<uuid>"` (`{:pipeline_editor_new_draft, id}` from the
@@ -152,7 +151,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           # every run, from this page or any other.
           Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipeline_tests:#{tenant_id}")
           # A schema saved or deleted anywhere (the Workbench, the MCP
-          # tools, an import) refreshes the Schemas tab.
+          # tools, an import) refreshes the APIs tab's schema counts.
           Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, SchemaRegistry.topic(tenant_id))
           # An API definition saved or deleted anywhere refreshes the APIs tab.
           Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ApiDefinitions.topic(tenant_id))
@@ -269,9 +268,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       |> assign(:list_loading, true)
       |> assign(:group_by_keys, [])
       |> assign(:group_by_keys_initialized, false)
-      # The Schemas tab's own Tree/Table, grouping and open groups
-      # (`SchemasTab.url_params/1`), read from the URL as the list's are.
-      |> assign(:schemas_url_params, %{})
       |> assign(:available_label_keys, [])
       |> assign(:labels_tree, [])
       |> assign(:labels_view_pipelines, [])
@@ -368,7 +364,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
     socket = track_shown_list(socket, params)
 
-    # Tab navigation: "pipelines" (default) | "executions" | "stores" | "schedules" | "schemas" | "apis" | "releases"
+    # Tab navigation: "pipelines" (default) | "executions" | "stores" | "schedules" | "apis" | "releases"
     new_tab = parse_pipelines_tab(params["pipelines_tab"])
     tab_changed = new_tab != socket.assigns.active_tab
 
@@ -385,7 +381,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       |> assign(:exec_date_to, params["pipelines_date_to"] || "")
       |> assign(:exec_expanded_rows, params["pipelines_exec_expanded"] || "")
       |> assign(:exec_page, parse_page(params["pipelines_exec_page"]))
-      |> assign(:schemas_url_params, Map.take(params, SchemasTab.url_param_keys()))
 
     # Changes that waited while the Executions tab was shown (spec 061).
     if tab_changed and new_tab == "pipelines" and ListChanges.pending?(socket),
@@ -410,6 +405,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       socket
       |> apply_route(socket.assigns.live_action, params)
       |> reveal_step_param(params, url)
+      |> redirect_schemas_tab(params)
       |> then(&ModalEditorNav.release_session(&1, shown_editor_id(&1.assigns)))
 
     {:noreply, socket}
@@ -634,10 +630,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp not_released?(_pipeline), do: true
 
   defp parse_pipelines_tab(tab)
-       when tab in ["executions", "stores", "schedules", "schemas", "apis", "releases"],
+       when tab in ["executions", "stores", "schedules", "apis", "releases"],
        do: tab
 
+  # The Schemas tab is gone: a registry schema is one of an API
+  # definition's, listed on its Workbench tab (`Workbench.ApiDefinitionItem`),
+  # so an old address lands on the APIs tab (`redirect_schemas_tab/2`).
+  defp parse_pipelines_tab("schemas"), do: "apis"
   defp parse_pipelines_tab(_tab), do: "pipelines"
+
+  # `pipelines_tab=schemas` (a bookmark of the removed tab) becomes
+  # `pipelines_tab=apis` in the address, without its view parameters. A
+  # disconnected render leaves the URL alone (a patch there would turn into
+  # a redirect); the connected mount patches it.
+  @schemas_tab_params ~w(schemas_view schemas_group_by schemas_expanded)
+
+  defp redirect_schemas_tab(
+         %{redirected: nil, assigns: %{live_action: :index}} = socket,
+         %{"pipelines_tab" => "schemas"} = params
+       ) do
+    if connected?(socket) do
+      params =
+        params
+        |> Map.drop(@schemas_tab_params)
+        |> Map.put("pipelines_tab", "apis")
+
+      push_patch(socket, to: pipelines_path_with_params(params), replace: true)
+    else
+      socket
+    end
+  end
+
+  defp redirect_schemas_tab(socket, _params), do: socket
 
   # The default tab leaves the param out of the URL.
   defp tab_param("pipelines"), do: nil
@@ -1182,13 +1206,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       |> build_labels_tree()
 
     {:noreply, push_view_state_to_url(socket)}
-  end
-
-  # The SortableGroupBy hook pushes to the LiveView; on the Schemas tab the
-  # pills it drags are that component's.
-  def handle_event("reorder_group_keys", params, %{assigns: %{active_tab: "schemas"}} = socket) do
-    send_update(SchemasTab, id: "pipelines-schemas-tab-component", reorder_group_keys: params)
-    {:noreply, socket}
   end
 
   def handle_event("reorder_group_keys", %{"from" => from, "to" => to}, socket) do
@@ -2238,7 +2255,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # patch only when a param actually changed - otherwise identical patches
   # would spam the browser.
   def handle_info({tab, {:url_params_changed, params}}, socket)
-      when tab in [:pipeline_executions_tab, :pipelines_schemas_tab] do
+      when tab in [:pipeline_executions_tab] do
     current_uri = socket.assigns[:current_uri] || "/pipelines"
 
     existing_params =
@@ -2298,7 +2315,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # The list is not drawn on the Executions or Stores tab: the batch waits,
   # and handle_params applies it when the Pipelines tab is shown again.
   def handle_info(:apply_list_changes, %{assigns: %{active_tab: tab}} = socket)
-      when tab in ["executions", "stores", "schedules", "schemas", "apis", "releases"],
+      when tab in ["executions", "stores", "schedules", "apis", "releases"],
       do: {:noreply, ListChanges.defer(socket)}
 
   def handle_info(:apply_list_changes, socket) do
@@ -2347,11 +2364,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # history's): `PipelineEditorHost.message/2` says what each asks of the
   # page. Anything else is unexpected, logged to help diagnose wake-up
   # issues.
-  # A schema saved or deleted in the Workbench: the Schemas tab reads its
-  # list again. The tenant is compared, as for the pipeline writes above.
+  # A schema saved or deleted anywhere: the APIs tab reads its list again,
+  # for the schema counts and the schemas outside a definition. The tenant
+  # is compared, as for the pipeline writes above.
   def handle_info({:pipeline_schemas_changed, tenant_id}, socket) do
-    if tenant_id == socket.assigns.tenant_id and socket.assigns.active_tab == "schemas",
-      do: send_update(SchemasTab, id: "pipelines-schemas-tab-component", reload: true)
+    if tenant_id == socket.assigns.tenant_id and socket.assigns.active_tab == "apis",
+      do: send_update(ApiDefinitionsTab, id: "pipelines-apis-tab-component", reload: true)
 
     {:noreply, socket}
   end

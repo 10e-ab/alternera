@@ -1,14 +1,24 @@
 defmodule AlterneraProxyWeb.Workbench.SchemaItem do
   @moduledoc """
   A stored JSON Schema's editor as a Workbench item
-  (`AlterneraProxyWeb.Workbench.Item`): one schema in one tab, where the
-  Pipelines page's Schemas tab (`PipelinesLive.SchemasTab`) had a modal.
+  (`AlterneraProxyWeb.Workbench.Item`): one schema in one tab, opened from
+  its API definition's Schemas sub-tab (`Workbench.ApiDefinitionItem`) or
+  the APIs tab's schemas outside a definition
+  (`PipelinesLive.ApiDefinitionsTab`).
 
   ## Keys
 
     * `"schema:<tenant id>:<schema id>"`: a saved schema;
     * `"schema:<tenant id>:new"`: a schema not created yet, which becomes
-      the saved schema's key in place when it is created (`{:rekey, key}`).
+      the saved schema's key in place when it is created (`{:rekey, key}`);
+    * `"schema:<tenant id>:new:<namespace>"` (the namespace URL-encoded):
+      a new schema of the definition with that namespace, the namespace
+      fixed and the user typing the short name after it.
+
+  Above the form, the API definition that owns the schema (the one whose
+  namespace its name is under, `SchemaForm.owner/3`) is a link that opens
+  its tab; a name stored before names took a namespace says it is not in a
+  definition.
 
   The tenant is in the key, as in `Workbench.ReverseSiteItem`, and the tab
   opens with `tenant: :key`; `load/2` reads the schema and the names of the
@@ -42,18 +52,27 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
 
   @log "[Workbench.SchemaItem]"
 
   # ---- Keys ------------------------------------------------------------------
 
-  @doc "The key of `schema_id`'s tab in `tenant_id`; `:new` for a schema not created yet."
-  @spec key(String.t(), String.t() | :new) :: String.t()
+  @doc """
+  The key of `schema_id`'s tab in `tenant_id`; `:new` for a schema not
+  created yet, `{:new, namespace}` for a new one under `namespace`.
+  """
+  @spec key(String.t(), String.t() | :new | {:new, String.t()}) :: String.t()
   def key(tenant_id, :new), do: "schema:#{tenant_id}:new"
+
+  def key(tenant_id, {:new, namespace}),
+    do: "schema:#{tenant_id}:new:#{URI.encode_www_form(namespace)}"
+
   def key(tenant_id, schema_id), do: "schema:#{tenant_id}:#{schema_id}"
 
   # ---- Item ------------------------------------------------------------------
@@ -73,6 +92,13 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
       [tenant_id, "new"] ->
         if uuid?(tenant_id), do: {tenant_id, :new}, else: :error
 
+      [tenant_id, "new", namespace] ->
+        namespace = URI.decode_www_form(namespace)
+
+        if uuid?(tenant_id) and String.trim(namespace) != "",
+          do: {tenant_id, {:new, namespace}},
+          else: :error
+
       [tenant_id, schema_id] ->
         if uuid?(tenant_id) and uuid?(schema_id), do: {tenant_id, schema_id}, else: :error
 
@@ -89,7 +115,7 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
 
     case read_schema(schema_id, tenant_id, current_user) do
       {:ok, schema} ->
-        {:ok, new_state(tenant_id, schema, current_user)}
+        {:ok, new_state(tenant_id, schema, current_user, new_namespace(schema_id))}
 
       {:error, :not_found} ->
         {:error, "schema #{schema_id} not found in tenant #{tenant_id}"}
@@ -100,19 +126,32 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
   end
 
   defp read_schema(:new, _tenant_id, _current_user), do: {:ok, nil}
+  defp read_schema({:new, _namespace}, _tenant_id, _current_user), do: {:ok, nil}
 
   defp read_schema(schema_id, tenant_id, current_user),
     do: SchemaForm.get(schema_id, tenant_id, current_user)
 
+  defp new_namespace({:new, namespace}), do: namespace
+  defp new_namespace(_schema_id), do: nil
+
   @impl Workbench.Item
+  def key(%{tenant_id: tenant_id, schema: nil, namespace: namespace}) when is_binary(namespace),
+    do: key(tenant_id, {:new, namespace})
+
   def key(%{tenant_id: tenant_id, schema: nil}), do: key(tenant_id, :new)
   def key(%{tenant_id: tenant_id, schema: schema}), do: key(tenant_id, schema.id)
 
   @impl Workbench.Item
+  def title(%{schema: nil, namespace: namespace}) when is_binary(namespace),
+    do: "New schema in #{namespace}"
+
   def title(%{schema: nil}), do: "New schema"
   def title(%{schema: schema}), do: schema.name
 
   @impl Workbench.Item
+  def heading(%{schema: nil, namespace: namespace}) when is_binary(namespace),
+    do: "New schema in #{namespace}"
+
   def heading(%{schema: nil}), do: "New schema"
   def heading(%{schema: schema}), do: "Schema · " <> schema.name
 
@@ -229,14 +268,23 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
 
   # ---- State -----------------------------------------------------------------
 
-  # Everything the editor shows, read as `current_user` in `tenant_id`.
-  defp new_state(tenant_id, schema, current_user) do
+  # Everything the editor shows, read as `current_user` in `tenant_id`;
+  # `namespace` is a new schema's fixed one (nil for a saved schema, or a
+  # new one named in full).
+  defp new_state(tenant_id, schema, current_user, namespace \\ nil) do
     params = if schema, do: SchemaForm.params_of(schema), else: SchemaForm.blank_params()
     labels = if schema, do: schema.labels || %{}, else: %{}
+    namespace = if schema, do: nil, else: namespace
+
+    owner_namespace =
+      if schema, do: ApiDefinitions.namespace_of(schema.name), else: namespace
 
     %{
       tenant_id: tenant_id,
       schema: schema,
+      namespace: namespace,
+      owner_namespace: owner_namespace,
+      owner: owner(owner_namespace, tenant_id, current_user),
       params: params,
       labels: labels,
       new_label: SchemaForm.empty_new_label(),
@@ -247,6 +295,15 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
       close_warning: false,
       names: SchemaForm.names(tenant_id, current_user)
     }
+  end
+
+  # The owning definition, or `:unknown` when it could not be read
+  # (`SchemaForm.owner/3` logged it).
+  defp owner(namespace, tenant_id, current_user) do
+    case SchemaForm.owner(namespace, tenant_id, current_user) do
+      {:ok, definition} -> definition
+      :error -> :unknown
+    end
   end
 
   @form_keys ~w(name description source)
@@ -406,8 +463,9 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
     # A pair typed into the new row and not yet added goes with the save.
     labels = SchemaForm.put_label(state.labels, state.new_label)
     editing = state.schema || :new
+    params = params_to_save(state)
 
-    case SchemaForm.save(editing, state.params, labels, state.tenant_id, user, "SchemaItem") do
+    case SchemaForm.save(editing, params, labels, state.tenant_id, user, "SchemaItem") do
       {:ok, schema} ->
         fresh = new_state(state.tenant_id, schema, user)
 
@@ -427,6 +485,13 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
         })
     end
   end
+
+  # A new schema under a fixed namespace is saved by its whole name.
+  defp params_to_save(%{schema: nil, namespace: namespace, params: params})
+       when is_binary(namespace),
+       do: Map.put(params, "name", SchemaForm.full_name(namespace, params["name"]))
+
+  defp params_to_save(state), do: state.params
 
   # ---- Render ----------------------------------------------------------------
 
@@ -457,6 +522,13 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
         phx-target={@myself}
         class="flex flex-1 flex-col gap-4"
       >
+        <.owner_line
+          id={@dom_prefix <> "pipelines-schema-owner"}
+          tenant_id={@state.tenant_id}
+          namespace={@state.owner_namespace}
+          owner={@state.owner}
+        />
+
         <SchemaForm.fields
           form={@form}
           editing={@state.schema || :new}
@@ -466,6 +538,7 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
           form_error={@state.error}
           dom_prefix={@dom_prefix}
           target={@myself}
+          namespace={@state.namespace}
           fill
         />
 
@@ -493,6 +566,42 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
         </section>
       </.form>
     </div>
+    """
+  end
+
+  # Which API definition owns the schema: a link that opens its tab, the
+  # namespace when it has no definition (yet: a new schema's save makes
+  # one), or none for a name without a namespace.
+  attr :id, :string, required: true
+  attr :tenant_id, :string, required: true
+  attr :namespace, :string, default: nil
+  attr :owner, :any, required: true, doc: "the definition, nil, or `:unknown`"
+
+  defp owner_line(assigns) do
+    ~H"""
+    <p id={@id} class="shrink-0 text-sm text-gray-500 dark:text-gray-300">
+      <%= cond do %>
+        <% is_nil(@namespace) -> %>
+          <span id={@id <> "-none"}>Not in an API definition: its name has no namespace.</span>
+        <% @owner == :unknown -> %>
+          In namespace <span class="font-mono">{@namespace}</span>; its API definition could not be read.
+        <% is_nil(@owner) -> %>
+          In namespace <span class="font-mono">{@namespace}</span>, which has no API definition yet.
+        <% true -> %>
+          API definition
+          <button
+            type="button"
+            id={@id <> "-link"}
+            data-workbench-open={ApiDefinitionItem.key(@tenant_id, @owner.id)}
+            class="text-blue-700 dark:text-blue-300 hover:underline"
+          >
+            {@owner.name}
+          </button>
+          <span class="text-xs">
+            (namespace <span class="font-mono">{@namespace}</span>)
+          </span>
+      <% end %>
+    </p>
     """
   end
 end

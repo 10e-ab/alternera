@@ -95,8 +95,8 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
 
       assert create(ctx, "Bad", %{"type" => "nope"}) |> message() =~ "is not a type"
 
-      assert create(ctx, "Line", %{"$ref" => "registry:Nope"}) |> message() =~
-               "no schema named Nope"
+      assert create(ctx, "shop/Line", %{"$ref" => "registry:shop/Nope"}) |> message() =~
+               "no schema named shop/Nope"
     end
 
     test "accepts a reference to itself and to another schema", ctx do
@@ -112,12 +112,12 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
     end
 
     test "a name is unique in its tenant", ctx do
-      {:ok, _schema} = create(ctx, "Order", @order)
-      assert {:error, _taken} = create(ctx, "Order", @order)
+      {:ok, _schema} = create(ctx, "shop/Order", @order)
+      assert {:error, _taken} = create(ctx, "shop/Order", @order)
     end
 
     test "a save from an outdated read is refused, and revisions never repeat", ctx do
-      {:ok, opened} = create(ctx, "Order", @order)
+      {:ok, opened} = create(ctx, "shop/Order", @order)
       {:ok, saved} = save(ctx, opened, %{body: %{"type" => "object"}})
       assert saved.revision == 2
 
@@ -135,35 +135,35 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
       assert later.revision == 3
 
       assert {:ok, %{"type" => "object"}} =
-               SchemaRegistry.revision_body(ctx.tenant.id, "Order", 2)
+               SchemaRegistry.revision_body(ctx.tenant.id, "shop/Order", 2)
 
       assert {:ok, %{"type" => "array"}} =
-               SchemaRegistry.revision_body(ctx.tenant.id, "Order", 3)
+               SchemaRegistry.revision_body(ctx.tenant.id, "shop/Order", 3)
     end
 
     test "a name created again continues its revisions", ctx do
-      {:ok, schema} = create(ctx, "Order", @order)
+      {:ok, schema} = create(ctx, "shop/Order", @order)
       {:ok, schema} = save(ctx, schema, %{body: %{"type" => "object"}})
       :ok = destroy(ctx, schema)
 
-      {:ok, again} = create(ctx, "Order", @order)
+      {:ok, again} = create(ctx, "shop/Order", @order)
       assert again.revision == 3
     end
   end
 
   describe "a delete" do
     test "is refused while a step or another schema refers to the schema", ctx do
-      {:ok, line} = create(ctx, "Line", @order)
-      {:ok, order} = create(ctx, "Order", %{"items" => %{"$ref" => "registry:Line"}})
-      pipeline!(ctx, [validate_step(%{"$ref" => "registry:Order"})])
+      {:ok, line} = create(ctx, "shop/Line", @order)
+      {:ok, order} = create(ctx, "shop/Order", %{"items" => %{"$ref" => "registry:shop/Line"}})
+      pipeline!(ctx, [validate_step(%{"$ref" => "registry:shop/Order"})])
 
-      assert {:ok, [%{kind: :schema, name: "Order"}]} = UsedBy.of(ctx.tenant.id, "Line")
+      assert {:ok, [%{kind: :schema, name: "shop/Order"}]} = UsedBy.of(ctx.tenant.id, "shop/Line")
 
       assert {:ok, [%{kind: :step, pipeline_name: "Orders", step: step}]} =
-               UsedBy.of(ctx.tenant.id, "Order")
+               UsedBy.of(ctx.tenant.id, "shop/Order")
 
       assert step =~ "check"
-      assert destroy(ctx, line) |> message() =~ "schema Order"
+      assert destroy(ctx, line) |> message() =~ "schema shop/Order"
       assert destroy(ctx, order) |> message() =~ "Orders (step"
     end
   end
@@ -172,13 +172,13 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
     test "refuses a step naming a schema the tenant does not have", ctx do
       error =
         assert_raise Ash.Error.Invalid, fn ->
-          pipeline!(ctx, [validate_step(%{"$ref" => "registry:Nope"})])
+          pipeline!(ctx, [validate_step(%{"$ref" => "registry:shop/Nope"})])
         end
 
-      assert Exception.message(error) =~ "no schema named Nope in the registry"
+      assert Exception.message(error) =~ "no schema named shop/Nope in the registry"
 
-      {:ok, _order} = create(ctx, "Nope", @order)
-      assert %Pipeline{} = pipeline!(ctx, [validate_step(%{"$ref" => "registry:Nope"})])
+      {:ok, _order} = create(ctx, "shop/Nope", @order)
+      assert %Pipeline{} = pipeline!(ctx, [validate_step(%{"$ref" => "registry:shop/Nope"})])
     end
   end
 
@@ -204,22 +204,22 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
     end
 
     test "a save refuses a name the tenant has no schema of, and a default it refuses", ctx do
-      assert {:error, error} = declaring!(ctx, %{"schema" => "Order"})
-      assert Exception.message(error) =~ "parameter order: the schema: no schema named Order"
+      assert {:error, error} = declaring!(ctx, %{"schema" => "shop/Order"})
+      assert Exception.message(error) =~ "parameter order: the schema: no schema named shop/Order"
 
-      {:ok, _order} = create(ctx, "Order", @order)
+      {:ok, _order} = create(ctx, "shop/Order", @order)
 
-      assert {:error, error} = declaring!(ctx, %{"schema" => "Order", "default" => %{}})
+      assert {:error, error} = declaring!(ctx, %{"schema" => "shop/Order", "default" => %{}})
       assert Exception.message(error) =~ "the default does not match the schema: $: missing id"
 
-      assert {:ok, pipeline} = declaring!(ctx, %{"schema" => "Order"})
-      assert UsedBy.of(ctx.tenant.id, "Order") |> elem(1) |> length() == 1
+      assert {:ok, pipeline} = declaring!(ctx, %{"schema" => "shop/Order"})
+      assert UsedBy.of(ctx.tenant.id, "shop/Order") |> elem(1) |> length() == 1
       assert {:ok, _} = {:ok, pipeline}
     end
 
     test "preparing resolves it, and binding holds a value to it", ctx do
-      {:ok, _order} = create(ctx, "Order", @order)
-      parameters = [%{"name" => "order", "type" => "json", "schema" => "Order"}]
+      {:ok, _order} = create(ctx, "shop/Order", @order)
+      parameters = [%{"name" => "order", "type" => "json", "schema" => "shop/Order"}]
 
       [prepared] =
         Runner.prepare_parameters(parameters, %{tenant_id: ctx.tenant.id, schemas: :newest})
@@ -240,7 +240,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
 
   describe "a preview" do
     test "binds a call's value to a json parameter's stored schema", ctx do
-      {:ok, _order} = create(ctx, "Order", @order)
+      {:ok, _order} = create(ctx, "shop/Order", @order)
 
       callee = %{
         id: "callee",
@@ -248,7 +248,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
         tenant_id: ctx.tenant.id,
         host_pattern: "callee.invalid",
         conditions: [],
-        parameters: [%{"name" => "order", "type" => "json", "schema" => "Order"}],
+        parameters: [%{"name" => "order", "type" => "json", "schema" => "shop/Order"}],
         before: [],
         implementation: [
           %{"id" => "answer", "plugin" => "return", "settings" => %{"value" => "got it"}}
@@ -290,19 +290,19 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
 
   describe "a pipeline prepared" do
     test "reads the registry body in place of the reference", ctx do
-      {:ok, _order} = create(ctx, "Order", @order)
-      steps = [validate_step(%{"$ref" => "registry:Order"})]
+      {:ok, _order} = create(ctx, "shop/Order", @order)
+      steps = [validate_step(%{"$ref" => "registry:shop/Order"})]
 
       prepared = prepared_error(steps, %{tenant_id: ctx.tenant.id, schemas: :newest})
       refute prepared =~ "no schema named"
-      assert prepared =~ "registry:Order"
+      assert prepared =~ "registry:shop/Order"
     end
 
     test "with a missing schema has the step refuse its settings", ctx do
-      steps = [validate_step(%{"$ref" => "registry:Nope"})]
+      steps = [validate_step(%{"$ref" => "registry:shop/Nope"})]
 
       assert prepared_error(steps, %{tenant_id: ctx.tenant.id}) =~
-               "schema: no schema named Nope in the registry"
+               "schema: no schema named shop/Nope in the registry"
     end
   end
 
@@ -328,37 +328,37 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
 
     test "live traffic reads the released revision; preview reads the newest", ctx do
       {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-      {:ok, schema} = create(ctx, "Order", @order)
+      {:ok, schema} = create(ctx, "shop/Order", @order)
 
       # Created after the last release: not live yet.
-      assert read(ctx, :live, "Order") == :error
+      assert read(ctx, :live, "shop/Order") == :error
 
       first = release!(ctx)
-      assert first.pinned_schemas == %{"Order" => 1}
+      assert first.pinned_schemas == %{"shop/Order" => 1}
 
       {:ok, _schema} = save(ctx, schema, %{body: %{"type" => "array"}})
-      assert body(ctx, :live, "Order") == @order
-      assert body(ctx, :newest, "Order") == %{"type" => "array"}
+      assert body(ctx, :live, "shop/Order") == @order
+      assert body(ctx, :newest, "shop/Order") == %{"type" => "array"}
 
       _second = release!(ctx)
-      assert body(ctx, :live, "Order") == %{"type" => "array"}
+      assert body(ctx, :live, "shop/Order") == %{"type" => "array"}
 
       {:ok, ready} = Releases.roll_back(ctx.tenant.id, first.id, ctx.user)
-      assert ready.pinned_schemas == %{"Order" => 1}
-      assert body(ctx, :live, "Order") == @order
+      assert ready.pinned_schemas == %{"shop/Order" => 1}
+      assert body(ctx, :live, "shop/Order") == @order
     end
 
     test "a deleted schema's released revision stays live until a release", ctx do
       {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-      {:ok, schema} = create(ctx, "Order", @order)
+      {:ok, schema} = create(ctx, "shop/Order", @order)
       release!(ctx)
 
       :ok = destroy(ctx, schema)
-      assert body(ctx, :live, "Order") == @order
-      assert read(ctx, :newest, "Order") == :error
+      assert body(ctx, :live, "shop/Order") == @order
+      assert read(ctx, :newest, "shop/Order") == :error
 
       release!(ctx)
-      assert read(ctx, :live, "Order") == :error
+      assert read(ctx, :live, "shop/Order") == :error
     end
   end
 end

@@ -11,7 +11,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   ## The tab
 
-  Three sub-tabs (`<.alternera_tabs>`):
+  Four sub-tabs (`<.alternera_tabs>`):
 
     * **Drift**: `ApiDefinitions.Drift.report/2`, read when the tab opens,
       on Refresh, after a save or a re-import and when the side changes.
@@ -47,6 +47,19 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       schemas' texts back under `components.schemas`
       (`ApiDefinitions.whole_source/1`), through the `Download` hook,
       which the item mounts itself so the file comes on any page.
+    * **Schemas**: the registry schemas the definition owns, the ones
+      directly under its namespace (`SchemaForm.list_in_namespace/3`): the
+      short name, description, labels, revision and what uses each
+      (`SchemaRegistry.UsedBy.all/1`). A row opens the schema's own tab
+      (`Workbench.SchemaItem`); writers get New schema, which opens a new
+      schema's tab with the namespace fixed (`SchemaItem.key/2` with
+      `{:new, namespace}`), and Delete, which the resource refuses while
+      anything refers to the schema (the refusal shows above the list). The
+      list is read when the sub-tab is selected and again on every schema
+      write in the page's tenant (`{:pipeline_schemas_changed, tenant_id}`,
+      which the Workbench hands every tab). A definition without
+      operations (one that only holds schemas) opens on this sub-tab; any
+      other on Drift.
     * **Settings**: `PipelinesLive.ApiDefinitionForm.fields/1` (name,
       namespace, description, labels, a reverse site or a host list).
 
@@ -76,6 +89,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
@@ -84,10 +98,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
+  alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
+  alias AlterneraProxyWeb.Workbench.SchemaItem
 
   @log "[Workbench.ApiDefinitionItem]"
 
-  @views ~w(drift document settings)
+  @views ~w(drift document schemas settings)
 
   @drift_filters [{"all", "All"}, {"drift", "Drift"}, {"not_implemented", "Not implemented"}]
   @drift_filter_values Enum.map(@drift_filters, &elem(&1, 0))
@@ -192,6 +208,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
        [{:notify, :error, PipelineWriteAccess.refusal_message(state.write_access, "edit")}]}
     end
   end
+
+  # A registry schema written in the page's tenant (every tab hears it,
+  # `WorkbenchLive`): the Schemas sub-tab's list, once read, is read again.
+  def handle_info(
+        {:pipeline_schemas_changed, tenant_id},
+        %{state: %{tenant_id: tenant_id, schemas: %{}} = state},
+        %{current_user: user}
+      ),
+      do: {:ok, %{state | schemas: read_schemas(state, user)}, []}
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
 
@@ -300,10 +325,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     release_control? = Releases.control?(tenant_id)
     side = if release_control?, do: Map.get(keep, :side, :saved), else: :saved
 
-    %{
+    view = Map.get(keep, :view, default_view(definition))
+
+    state = %{
       tenant_id: tenant_id,
       definition: definition,
-      view: Map.get(keep, :view, "drift"),
+      view: view,
       drift_filter: Map.get(keep, :drift_filter, "all"),
       operations_open: Map.get(keep, :operations_open, %{}),
       all_facts: Map.get(keep, :all_facts, MapSet.new()),
@@ -326,8 +353,53 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       reimport: Map.get(keep, :reimport),
       reimport_error: nil,
       added: nil,
-      close_warning: false
+      close_warning: false,
+      # The Schemas sub-tab's list: nil until the sub-tab is shown.
+      schemas: nil,
+      schemas_error: nil
     }
+
+    if view == "schemas", do: %{state | schemas: read_schemas(state, user)}, else: state
+  end
+
+  # A definition that only holds schemas opens on them; one with operations
+  # on its drift.
+  defp default_view(definition),
+    do: if(ApiDefinitions.operations?(definition.document), do: "drift", else: "schemas")
+
+  # The schemas the definition owns and what uses each, read as `user`:
+  # `%{list: [schema] | :error, uses: map | :unknown}` (each failure logged).
+  defp read_schemas(state, user) do
+    %{tenant_id: tenant_id, definition: definition} = state
+
+    list =
+      case SchemaForm.list_in_namespace(tenant_id, definition.namespace, user) do
+        {:ok, schemas} -> schemas
+        :error -> :error
+      end
+
+    uses =
+      case list do
+        [_ | _] ->
+          case UsedBy.all(tenant_id) do
+            {:ok, uses} ->
+              uses
+
+            {:error, error} ->
+              # `UsedBy` logged the failed read; this says what the tab does with it.
+              Logger.warning(
+                "#{@log} schema uses of tenant #{tenant_id} not read, shown as unknown: " <>
+                  inspect(error)
+              )
+
+              :unknown
+          end
+
+        _none_or_error ->
+          %{}
+      end
+
+    %{list: list, uses: uses}
   end
 
   # The drift report, or why there is none (`Drift.report/2` logged it).
@@ -379,8 +451,93 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   @impl Phoenix.LiveComponent
+  # The Schemas sub-tab reads its list each time it is selected.
+  def handle_event("select_view", %{"tab" => "schemas"}, socket) do
+    state = socket.assigns.state
+
+    push_state(socket, %{
+      state
+      | view: "schemas",
+        schemas: read_schemas(state, socket.assigns.current_user)
+    })
+  end
+
   def handle_event("select_view", %{"tab" => view}, socket) when view in @views,
     do: push_state(socket, %{socket.assigns.state | view: view})
+
+  # New schema: a new schema's tab with this definition's namespace fixed.
+  def handle_event("new_schema", _params, socket) do
+    state = socket.assigns.state
+
+    with_write(socket, "create a schema", fn socket ->
+      key = SchemaItem.key(state.tenant_id, {:new, state.definition.namespace})
+      send(self(), {:workbench_open, key, state.tenant_id})
+      {:noreply, socket}
+    end)
+  end
+
+  # A row of the Schemas sub-tab: the schema's own tab.
+  def handle_event("open_schema", %{"id" => id}, socket) do
+    state = socket.assigns.state
+
+    case find_schema(state, id) do
+      nil ->
+        Logger.warning(
+          "#{@log} no schema #{inspect(id)} under #{state.definition.namespace} to open"
+        )
+
+        {:noreply, socket}
+
+      schema ->
+        send(
+          self(),
+          {:workbench_open, SchemaItem.key(state.tenant_id, schema.id), state.tenant_id}
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # Delete asks first (`data-confirm`); the resource refuses it while
+  # anything refers to the schema, and the refusal shows above the list.
+  def handle_event("delete_schema", %{"id" => id}, socket) do
+    %{state: state, current_user: user} = socket.assigns
+
+    with_write(socket, "delete a schema", fn socket ->
+      case find_schema(state, id) do
+        nil ->
+          Logger.warning(
+            "#{@log} no schema #{inspect(id)} under #{state.definition.namespace} to delete"
+          )
+
+          push_state(socket, %{
+            state
+            | schemas: read_schemas(state, user),
+              schemas_error: "That schema is gone; the list is read again."
+          })
+
+        schema ->
+          case SchemaForm.delete(schema, state.tenant_id, user, "ApiDefinitionItem") do
+            :ok ->
+              push_state(
+                socket,
+                %{state | schemas: read_schemas(state, user), schemas_error: nil},
+                [{:notify, :success, "Schema #{schema.name} deleted"}]
+              )
+
+            {:error, message} ->
+              push_state(socket, %{
+                state
+                | schemas: read_schemas(state, user),
+                  schemas_error: message
+              })
+          end
+      end
+    end)
+  end
+
+  def handle_event("dismiss_schemas_error", _params, socket),
+    do: push_state(socket, %{socket.assigns.state | schemas_error: nil})
 
   def handle_event("set_side", %{"side" => side}, socket) when side in ["saved", "live"] do
     state = socket.assigns.state
@@ -699,6 +856,11 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp find_operation(_report, _key), do: nil
 
+  defp find_schema(%{schemas: %{list: [_ | _] = list}}, id),
+    do: Enum.find(list, &(to_string(&1.id) == id))
+
+  defp find_schema(_state, _id), do: nil
+
   defp file_name(name) do
     slug =
       name
@@ -996,7 +1158,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           id={@dom_prefix <> "api-definition-hosts-summary"}
           class="text-gray-500 dark:text-gray-300"
         >
-          {ApiDefinitionForm.hosts_text(@state.definition, @state.sites)}
+          {if ApiDefinitionForm.schemas_only?(@state.definition),
+            do: "schemas only",
+            else: ApiDefinitionForm.hosts_text(@state.definition, @state.sites)}
         </span>
         <span
           :if={@state.definition.base_path}
@@ -1026,8 +1190,16 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       >
         <:tab id="drift" label="Drift" />
         <:tab id="document" label="Document" />
+        <:tab id="schemas" label="Schemas" />
         <:tab id="settings" label="Settings" />
       </.alternera_tabs>
+
+      <.schemas
+        :if={@state.view == "schemas"}
+        state={@state}
+        dom_prefix={@dom_prefix}
+        myself={@myself}
+      />
 
       <.drift
         :if={@state.view == "drift"}
@@ -1067,6 +1239,174 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     </div>
     """
   end
+
+  # ---- Schemas ----
+
+  attr :state, :map, required: true
+  attr :dom_prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  defp schemas(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :history?,
+        AlterneraProxy.Licensing.feature_enabled?(:version_history)
+      )
+
+    ~H"""
+    <div id={@dom_prefix <> "api-definition-schemas"} class="space-y-3">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <h3 class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+          Schemas under <span class="font-mono">{@state.definition.namespace}/</span>
+          <.help_link topic={:api_definition_schemas} />
+        </h3>
+        <button
+          :if={@state.can_write?}
+          type="button"
+          id={@dom_prefix <> "api-definition-schemas-new"}
+          phx-click="new_schema"
+          phx-target={@myself}
+          class="alternera-btn alternera-btn-primary alternera-btn-xs"
+        >
+          <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New schema
+        </button>
+      </div>
+      <p class="text-xs text-gray-500 dark:text-gray-300">
+        A Validate JSON step refers to one as <code class="font-mono">{SchemaForm.ref_text(@state.definition.namespace <> "/<name>")}</code>.
+      </p>
+
+      <.callout
+        :if={@state.schemas_error}
+        id={@dom_prefix <> "api-definition-schemas-error"}
+        kind={:error}
+        size={:sm}
+      >
+        <div class="flex items-start justify-between gap-2">
+          <span id={@dom_prefix <> "api-definition-schemas-error-text"}>
+            {@state.schemas_error}
+          </span>
+          <button
+            type="button"
+            phx-click="dismiss_schemas_error"
+            phx-target={@myself}
+            class="alternera-icon-btn"
+            aria-label="Dismiss"
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+          </button>
+        </div>
+      </.callout>
+
+      <%= case @state.schemas do %>
+        <% %{list: :error} -> %>
+          <.callout id={@dom_prefix <> "api-definition-schemas-unread"} kind={:error} size={:sm}>
+            The schemas could not be read.
+          </.callout>
+        <% %{list: []} -> %>
+          <p
+            id={@dom_prefix <> "api-definition-schemas-empty"}
+            class="text-sm text-gray-500 dark:text-gray-300"
+          >
+            No schemas under this namespace yet.
+          </p>
+        <% %{list: list, uses: uses} -> %>
+          <div class="alternera-card overflow-x-auto">
+            <table
+              id={@dom_prefix <> "api-definition-schemas-table"}
+              class="alternera-table alternera-table-compact text-sm"
+            >
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Description</th>
+                  <th>Labels</th>
+                  <th class="text-right">Revision</th>
+                  <th>Used by</th>
+                  <th :if={@state.can_write? or @history?}>
+                    <span class="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  :for={schema <- list}
+                  id={@dom_prefix <> "api-definition-schema-#{schema.id}"}
+                >
+                  <td class="whitespace-nowrap">
+                    <button
+                      type="button"
+                      id={@dom_prefix <> "api-definition-schema-open-#{schema.id}"}
+                      phx-click="open_schema"
+                      phx-value-id={schema.id}
+                      phx-target={@myself}
+                      title={"Open #{schema.name}"}
+                      class="font-mono text-blue-700 dark:text-blue-300 hover:underline"
+                    >
+                      {SchemaForm.short_name(schema.name)}
+                    </button>
+                  </td>
+                  <td class="min-w-[10rem] text-gray-700 dark:text-gray-200">
+                    {schema.description}
+                  </td>
+                  <td>
+                    <SchemaForm.label_pills
+                      id={@dom_prefix <> "api-definition-schema-labels-#{schema.id}"}
+                      labels={schema.labels}
+                    />
+                  </td>
+                  <td
+                    id={@dom_prefix <> "api-definition-schema-revision-#{schema.id}"}
+                    class="text-right tabular-nums"
+                  >
+                    {schema.revision}
+                  </td>
+                  <td
+                    id={@dom_prefix <> "api-definition-schema-uses-#{schema.id}"}
+                    class="min-w-[10rem]"
+                  >
+                    <SchemaForm.uses_list uses={uses_of(uses, schema.name)} />
+                  </td>
+                  <td :if={@state.can_write? or @history?} class="whitespace-nowrap text-right">
+                    <div class="flex justify-end gap-2">
+                      <%!-- The schema's versions (`Workbench.SchemaHistoryItem`),
+                         for everyone who may read the schema. --%>
+                      <button
+                        :if={@history?}
+                        type="button"
+                        id={@dom_prefix <> "api-definition-schema-history-#{schema.id}"}
+                        data-workbench-open={SchemaHistoryItem.key(@state.tenant_id, schema.id)}
+                        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                      >
+                        History
+                      </button>
+                      <button
+                        :if={@state.can_write?}
+                        type="button"
+                        id={@dom_prefix <> "api-definition-schema-delete-#{schema.id}"}
+                        phx-click="delete_schema"
+                        phx-value-id={schema.id}
+                        phx-target={@myself}
+                        data-confirm={"Delete the schema #{schema.name}? Its revisions stay readable for the releases that pinned them."}
+                        class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        <% _not_read -> %>
+          <p class="text-sm text-gray-500 dark:text-gray-300">Reading the schemas…</p>
+      <% end %>
+    </div>
+    """
+  end
+
+  defp uses_of(:unknown, _name), do: :unknown
+  defp uses_of(uses, name), do: Map.get(uses, name, [])
 
   # ---- Drift ----
 

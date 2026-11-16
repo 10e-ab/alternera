@@ -31,6 +31,7 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
   alias AlterneraProxyWeb.UserDocs.Help
 
   @web "lib/alternera_proxy_web/live/"
+  @workbench "lib/alternera_proxy_web/workbench/"
 
   @type surface :: %{
           required(:id) => atom(),
@@ -78,6 +79,11 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
   # the template.
   section = fn id, where, topic, template ->
     %{id: id, kind: :section, where: where, topic: topic, template: @web <> template}
+  end
+
+  # A section drawn by a Workbench item (`lib/alternera_proxy_web/workbench/`).
+  workbench_section = fn id, where, topic, template ->
+    %{id: id, kind: :section, where: where, topic: topic, template: @workbench <> template}
   end
 
   @monitor_bar "proxy_monitor_live.html.heex"
@@ -339,14 +345,6 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "/pipelines?pipelines_tab=schedules",
       :pipeline_schedules,
       "pipelines_live/schedules_tab.ex"
-    ),
-    tab.(
-      :pipeline_schemas,
-      @pipelines_bar,
-      "schemas",
-      "/pipelines?pipelines_tab=schemas",
-      :pipeline_schemas,
-      "pipelines_live/schemas_tab.ex"
     ),
     tab.(
       :pipeline_apis,
@@ -880,6 +878,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "/pipelines/:id/edit (Tests panel, spec 067)",
       :pipeline_tests,
       "pipelines_live/tests_panel.ex"
+    ),
+    # A Workbench item's sub-tab: the tab-bar scan reads `live/` only, so
+    # it is listed here by hand, as a section.
+    workbench_section.(
+      :section_api_definition_schemas,
+      "Workbench API definition tab (Schemas)",
+      :api_definition_schemas,
+      "api_definition_item.ex"
     )
   ]
 

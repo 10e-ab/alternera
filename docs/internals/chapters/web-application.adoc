@@ -2470,11 +2470,15 @@ Every write broadcasts `{:reverse_sites_changed, tenant_id}` on
 shown.
 
 A stored JSON Schema's editor (`Workbench.SchemaItem`) follows it under
-`schema:<tenant id>:<schema id>` and `schema:<tenant id>:new`, opened by
-the Pipelines page's Schemas tab (`PipelinesLive.SchemasTab`) New schema
-and Edit with `tenant: :key`. Its inputs, writes and errors are
-`PipelinesLive.SchemaForm`'s, shared with the tab's modal for a Workbench
-switched off; every id in the inputs starts with the pane's
+`schema:<tenant id>:<schema id>` and `schema:<tenant id>:new:<namespace>`
+(the namespace URL-encoded; the form shows it before a short-name input
+and saves `<namespace>/<short name>`), opened with `tenant: :key` by the
+Schemas sub-tab of an API definition's tab (`Workbench.ApiDefinitionItem`:
+New schema, and each row's name) and by the APIs tab's list of schemas not
+in a definition. Above its form it names the definition that owns the
+schema (`SchemaForm.owner/3`), a link to that definition's tab. Its
+inputs, writes and errors are `PipelinesLive.SchemaForm`'s; schemas are
+edited in the Workbench only; every id in the inputs starts with the pane's
 `Workbench.dom_prefix/1`, so the JSON Schema code editor (the `LuaEditor`
 hook) of each pane has elements of its own. The tab's state is the form's
 params, its labels and the new label row, compared with the saved ones
@@ -2490,16 +2494,20 @@ Delete section; the textarea carries `data-fill`, and `app.css` gives a
 one-pane frame all the height it may have (`data-schema-fill`), as it
 does for Replay. Every write, by the tab or any other writer, broadcasts
 `{:pipeline_schemas_changed, tenant_id}` on `"pipeline_schemas:<tenant_id>"`
-(`SchemaRegistry.saved/1`, from the resource), and `PipelinesLive.Index`
-hands it to the Schemas tab (`reload: true`) when that tab is shown. An
+(`SchemaRegistry.saved/1`, from the resource): `PipelinesLive.Index`
+reloads the APIs tab (its schema counts) when that tab is shown, and
+`WorkbenchLive`, subscribed for the page's tenant, hands it to every tab,
+so an open definition's Schemas sub-tab reads its list again (a
+definition tab of another tenant reads it when the sub-tab is chosen
+again). An
 open tab keeps the schema names it read when it opened for `$ref`
 completion.
 
 A schema's version history (`Workbench.SchemaHistoryItem`) is the
 pipeline history tab for a schema, under
 `schema-history:<tenant id>:<schema id>`, opened with `tenant: :key` by
-the editor's footer History and by every row of the Schemas tab when the
-Workbench is on and `version_history` is licensed. It hosts
+the editor's footer History and by every row of a definition's Schemas
+sub-tab when `version_history` is licensed. It hosts
 `Components.VersionHistory` on `Schema.Version` (snapshots, so each
 version lists what changed since the one before) and answers its restore
 messages. A restore is the schema's `:update` with the version's body,
@@ -3166,7 +3174,7 @@ line `data-format-failed` names instead. The hook keeps those lines'
 debounced change re-renders the component, and the next edit hides
 them.
 
-The Schemas tab's body field (`PipelinesLive.SchemasTab`) is the same
+A schema's body field (`PipelinesLive.SchemaForm`) is the same
 editor in its `json_schema` language: JSON's colouring and three
 CodeMirror extensions over `assets/js/lua_editor/json_schema_core.js`
 (plain functions, no CodeMirror import, tested with `node --test`). A

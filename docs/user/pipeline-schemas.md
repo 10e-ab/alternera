@@ -10,40 +10,41 @@ A **Validate JSON** step checks a body against a JSON Schema. When several
 steps check the same shape (an order, a problem report), writing the
 schema into each step means editing every copy when the shape changes. A
 stored schema is written once, under a name, and each step refers to it.
-The tenant's schemas are on the [**Schemas**](app:/pipelines?pipelines_tab=schemas)
-tab of the Pipelines page.
+Each schema belongs to the [API definition](api-definitions.md#schemas)
+with its namespace, and is listed on that definition's **Schemas** tab:
+open the definition from the
+[**APIs**](app:/pipelines?pipelines_tab=apis) tab of the Pipelines page.
 
-## The Schemas tab
+## Where schemas are
 
-The tab lists the tenant's schemas by name, each with its description,
-its revision and what uses it: the steps of stored pipelines that refer
-to it, each linked to its pipeline's flow, and the other schemas that
-refer to it.
+A definition's **Schemas** tab lists the schemas under its namespace, by
+their short name (`Order` for `orders/Order`), each with its description,
+its labels, its revision and what uses it: the steps of stored pipelines
+that refer to it, each linked to its pipeline's flow, and the other
+schemas that refer to it. A definition that only holds schemas opens on
+this tab. Press a name to open the schema in a
+[Workbench](getting-started.md#the-workbench) tab; the schema's tab says
+which definition holds it, and links back to it. The
+[**APIs**](app:/pipelines?pipelines_tab=apis) tab counts each
+definition's schemas, and lists apart, under **Schemas not in a
+definition**, any schema saved without a namespace before every schema
+needed one.
 
-The list has a **Tree** view and a **Table** view, as the tests list
-does. The Tree groups the schemas by their labels: **Organize by:** shows
-the label keys it groups by, in order, each a pill you can drag to change
-the order or remove with its cross, and **+ Add level** adds a key some
-schema carries. Until you pick, it groups by the first key in alphabetical
-order. A schema without a value for a level sits under "(no *key*)" at the
-end of that level. The Table lists every schema in one table, its labels
-as pills. The view, the keys and the groups you opened stay in the page's
-address, so a reload or a shared link shows the same list.
-
-Tenant admins add a schema with **New schema** and change one with
-**Edit**; everyone else sees the list read-only. Both open the schema in
-a [Workbench](getting-started.md#the-workbench) tab, beside whatever else
-is open there, where the JSON Schema editor takes the height the fields
-above it leave. **Save** in the footer saves it, **Discard** puts back
+Tenant admins add a schema with **New schema** on a definition's
+**Schemas** tab, which puts it under that definition's namespace (you type
+the short name after it), and change one in its tab; everyone else sees
+it read-only. The schema's tab sits beside whatever else is open in the
+Workbench, and the JSON Schema editor takes the height the fields above
+it leave. **Save** in the footer saves it, **Discard** puts back
 what is saved now, and **Close** with unsaved changes asks "Discard your
 unsaved changes?" first. If someone saved the schema after you opened it,
 **Save** refuses rather than write over their change: **Discard** loads
 their version, and you make yours again. **Delete schema** at the bottom deletes it and
-closes the tab. With the Workbench switched off, the form opens in a
-dialog instead. The form takes:
+closes the tab. Schemas are edited in the Workbench only. The form takes:
 
-- **Name**, set when the schema is made. A name cannot change later,
-  since steps and other schemas refer to it by name.
+- **Name**, set when the schema is made, after its definition's
+  namespace. A name cannot change later, since steps and other schemas
+  refer to it by name.
 - **Description**, a line saying what the schema describes.
 - **Labels**, key/value pairs to organize schemas by, such as
   `team: orders`. Type a key and a value and press **Add**; change a
@@ -84,15 +85,19 @@ says why under the field.
 ## Names and namespaces
 
 A name is one or more segments of letters, digits, `_`, `.` and `-`,
-joined by `/`: `Order`, `orders/Order`, `orders/v2/LineItem`. The part
-before the last `/` is a namespace, so two sets of definitions that both
-have an `Error` keep them apart as `orders/Error` and `billing/Error`. A
-name is unique in its tenant.
+joined by `/`: `orders/Order`, `orders/v2/LineItem`. The part before the
+last `/` is the namespace, so two APIs that both have an `Error` keep
+them apart as `orders/Error` and `billing/Error`. A name is unique in its
+tenant.
 
-An [API definition](api-definitions.md) keeps the schemas of its OpenAPI
-document under its own namespace: importing a file with an `Order`
-component into a definition whose namespace is `orders` stores the schema
-`orders/Order`, and the definition shows in the schema's **Used by**.
+A new schema needs a namespace: `Order` alone is refused. The
+[API definition](api-definitions.md#schemas) with that namespace holds
+the schema; a namespace without a definition gets one that only holds
+schemas when its first schema is saved. Importing an OpenAPI file with an
+`Order` component into a definition whose namespace is `orders` stores
+the schema `orders/Order`. A schema saved without a namespace before this
+rule keeps its name and still works; it is listed apart, as not in a
+definition.
 
 ## Referring to a schema from a step
 
@@ -183,7 +188,7 @@ back the revisions its release was made with. Preview traffic and
 
 ## Deleting a schema
 
-**Delete** in the list, or **Delete schema** in the Workbench tab, asks
+**Delete** on the definition's **Schemas** tab, or **Delete schema** in the Workbench tab, asks
 first. A schema that a step or a parameter of a stored
 pipeline, or another schema, refers to cannot be deleted: the refusal names what uses
 it, and the **Used by** column lists it all. Change those first. A

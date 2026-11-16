@@ -173,9 +173,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
     pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
     definition = definition!(ctx, %{"/orders/{id}" => @get_order})
 
-    # Without release control the live side is what is stored.
+    # Without release control the live side is what is stored. (The
+    # definition took over the schema library its schema made, so its
+    # revision is past 1.)
     {:ok, report} = Drift.report(definition, side: :live)
-    assert report.revision == 1
+    assert report.revision == definition.revision
     assert row(report, "GET /orders/{id}").link.kind == :one_to_one
     refute Releases.control?(ctx.tenant.id)
   end

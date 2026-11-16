@@ -341,7 +341,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     end
 
     action :delete_api_definition, :map do
-      description "Delete an API definition (refused while a step names it); its registry schemas stay."
+      description "Delete an API definition and the registry schemas under its namespace with it; refused while a step names the definition, or while a pipeline, another definition or a schema elsewhere uses one of its schemas."
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
 
