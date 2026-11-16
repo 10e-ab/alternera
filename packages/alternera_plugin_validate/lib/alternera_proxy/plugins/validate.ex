@@ -315,6 +315,12 @@ defmodule AlterneraProxy.Plugins.Validate do
     end
   end
 
+  # No body at all (a request sent without one): a schema describes a
+  # JSON value, so there is nothing for it to accept. Validate API
+  # definition is the step for a body an operation makes optional.
+  defp outcome(_inputs, _opts, %{body_absent?: true}, side),
+    do: unchecked("the #{side} has no body for the schema to check")
+
   defp outcome(_inputs, _opts, %{unheld: reason}, side) when is_binary(reason),
     do: unchecked("the #{side} body could not be checked: #{reason}")
 

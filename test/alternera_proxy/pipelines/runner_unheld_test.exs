@@ -5,7 +5,8 @@ defmodule AlterneraProxy.Pipelines.RunnerUnheldTest do
   and a Respond or Fail placed in the body phase because a body step comes
   before it (`any_phase?`), which answers or fails. A message without a
   body by the protocol (`bodiless: true`) runs only the latter: a Validate
-  has nothing to check. `Runner.runs_unheld?/3` says whether the phase
+  has nothing to check; a Validate API definition (`runs_bodiless: true`)
+  still checks the status. `Runner.runs_unheld?/3` says whether the phase
   must run at all.
   """
   use ExUnit.Case, async: true
@@ -31,6 +32,102 @@ defmodule AlterneraProxy.Pipelines.RunnerUnheldTest do
       |> Map.put(section, steps),
       %{tenant_id: "t", pipeline_id: "p", pipeline_name: "p"}
     )
+  end
+
+  describe "a request sent without a body" do
+    # A compiled definition with one bodiless operation, as the host hands
+    # a Validate API definition step.
+    @orders %{
+      "name" => "Orders",
+      "revision" => 1,
+      "base_path" => "",
+      "operations" => [
+        %{
+          "method" => "GET",
+          "path" => "/orders",
+          "parameters" => [],
+          "request_body" => nil,
+          "responses" => %{}
+        }
+      ]
+    }
+
+    test "reaches a step that requires the body as absent, not as unheld" do
+      step = %{
+        "plugin" => "validate_api",
+        "settings" => %{"direction" => "request", "api_definition" => @orders}
+      }
+
+      pipelines = [prepared(:on_receive, [step])]
+
+      exchange =
+        Runner.exchange(%{
+          id: "e",
+          method: "GET",
+          url: "http://h/orders",
+          path: "/orders",
+          headers: %{}
+        })
+
+      assert {:unchanged, [[checked]], passed} =
+               BodyRewrite.unheld(pipelines, :request, "request has no body", nil, exchange)
+
+      assert checked.summary.validated == true
+      assert Runner.stop(passed) == nil
+
+      # Without `absent:` the same step is told only that the body was not
+      # held, and fails.
+      result =
+        Runner.run_body(pipelines, :request_body, <<>>, nil, exchange,
+          unheld: "request has no body"
+        )
+
+      assert %{status: :error} = Runner.stop(result.exchange)
+    end
+  end
+
+  describe "a response without a body by the protocol" do
+    @only_200 %{
+      "name" => "Orders",
+      "revision" => 1,
+      "base_path" => "",
+      "operations" => [
+        %{
+          "method" => "GET",
+          "path" => "/orders",
+          "parameters" => [],
+          "request_body" => nil,
+          "responses" => %{"200" => %{"content" => %{}, "headers" => []}}
+        }
+      ]
+    }
+
+    # A Validate API definition step says `runs_bodiless: true`: a 204 the
+    # definition does not give still has its status checked, where a
+    # Validate JSON beside it is skipped.
+    test "runs a Validate API definition step, which checks the status" do
+      step = %{
+        "plugin" => "validate_api",
+        "settings" => %{"direction" => "response", "api_definition" => @only_200}
+      }
+
+      pipelines = [prepared(:on_send, [@validate, step])]
+      assert Runner.runs_unheld?(pipelines, :response_body, bodiless: true)
+
+      request = %{id: "e", method: "GET", url: "http://h/orders", path: "/orders", headers: %{}}
+      exchange = %{Runner.exchange(request) | response: %{status: 204, headers: %{}}}
+
+      result =
+        Runner.run_body(pipelines, :response_body, <<>>, nil, exchange,
+          unheld: "response has no body",
+          bodiless: true
+        )
+
+      assert [[validate, checked]] = result.outcomes
+      assert validate.outcome == :skipped
+      assert checked.outcome == :failed
+      assert checked.error =~ "no response for status 204"
+    end
   end
 
   describe "runs_unheld?/3" do

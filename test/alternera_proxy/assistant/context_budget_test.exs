@@ -291,6 +291,8 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
       [page: :tests],
       [page: :pipelines],
       [page: :pipelines, review_item: "item-1"],
+      [page: :pipelines, tab: "schemas"],
+      [page: :pipelines, tab: "apis"],
       [page: :tenant_admin, tab: "reverse_sites"],
       [page: :tenant_admin, tab: "certificates"],
       [page: :tenant_admin, tab: "authorization"],

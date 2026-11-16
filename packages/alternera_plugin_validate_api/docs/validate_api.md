@@ -87,9 +87,16 @@ A body is checked when its media type is JSON (`application/json` or a
 `+json` type) and the definition gives it a schema; a body of another type
 the definition lists is accepted as it is. A request body the operation
 does not take, a required one that is empty, a body without a
-`Content-Type` and a type the definition does not list are mismatches. An
+`Content-Type` and a type the definition does not list are mismatches. A
+request sent without a body (a plain `GET`) counts as an empty one, so it
+passes an operation that takes no body. A body the proxy did not hold to
+check (over the body inspection cap, body transformations off) is a
+mismatch, named with the other parts that failed. An
 empty response body is not checked, and neither is the body of a response
-to `HEAD`.
+to `HEAD`; a response with no body at all (a `204`, a `304`, the answer
+to a `HEAD`) still has its status and headers checked. A response the definition gives no `content` for is not
+checked either, whatever its body: definitions often leave it out of
+responses that have one. The execution says the body was not described.
 
 The schemas are the definition's own: a `$ref` to
 `#/components/schemas/…` and a `registry:` reference to a

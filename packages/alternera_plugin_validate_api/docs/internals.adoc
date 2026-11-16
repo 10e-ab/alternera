@@ -74,8 +74,18 @@ any other request mismatch and 502 on a response. On a response
 stands, since a rewrite may have stripped it, and a lookup that finds
 nothing passes with `unchecked` in the summary: the request side refuses
 such a request. Headers are read as lower-cased names to every value
-each was sent with. A body the host did not hold
-(`context.unheld`) is one error. The message is cut at 2,000 bytes and
+each was sent with. A message with no body at all
+(`context.body_absent?`, a request sent without one) is checked as an
+empty body, so the operation decides whether that is allowed. The plugin
+says `runs_bodiless: true`, so a response with no body by the protocol
+(204, 304, the answer to a HEAD) runs the step too, its status and
+headers checked, where another body step is skipped. A body the
+host did not hold for another reason (`context.unheld` alone) is one
+error, and the other parts are still checked, without the body. A
+response whose declared response gives no `content` has its body left
+unchecked, `body_unchecked` in the summary (`Check.unchecked_body/3`),
+since definitions often leave `content` out of responses that have a
+body. The message is cut at 2,000 bytes and
 names at most ten errors; `errors` holds at most 50 entries of at most 500
 bytes each, as Validate JSON's do.
 

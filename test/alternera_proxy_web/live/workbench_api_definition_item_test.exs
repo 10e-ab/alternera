@@ -413,7 +413,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     health =
       pipeline!(ctx, "Health", [
         method("GET"),
-        %{"type" => "path", "operator" => "equals", "pattern" => "/health"}
+        %{"type" => "path", "operator" => "starts_with", "pattern" => "/health"}
       ])
 
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))

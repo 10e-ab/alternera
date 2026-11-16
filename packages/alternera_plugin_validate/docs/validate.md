@@ -103,7 +103,11 @@ has no declared length and crosses the cap as it arrives, on HTTP/1.1
 and HTTP/2 alike), when the proxy's bound on held bodies or the disk
 would not take it (`held-bytes budget`, `spool failed`), when its coding
 is one the proxy cannot decode, for a request that has no body, for a
-`206` partial response and for an event stream. A response that has no
+`206` partial response and for an event stream. A request that has no
+body fails saying so, since a schema describes a JSON value and cannot
+allow none; where an operation's body is optional, a
+[Validate API definition](plugin-validate_api.md) step reads that from
+the definition. A response that has no
 body by the protocol (to a `HEAD`, a `204`, a `304`) is not checked.
 **Allow body transformations** is on for a new tenant; keep it on for a
 tenant whose pipelines validate bodies.

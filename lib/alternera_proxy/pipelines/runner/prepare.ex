@@ -1396,6 +1396,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # The codec runs the step's body phase for a body it could not
             # hold, for the step to fail (the `body_required: true` trait).
             body_required?: optional_flag.(:body_required?),
+            # It runs on a message with no body by the protocol too (the
+            # `runs_bodiless: true` trait, with `body_required`).
+            runs_bodiless?: optional_flag.(:runs_bodiless?),
             body_handles?: optional_flag.(:body_handles?),
             # `true`, or `{:holds, reason}`: whether the step can filter its
             # body as it passes (`plan_body/3`).

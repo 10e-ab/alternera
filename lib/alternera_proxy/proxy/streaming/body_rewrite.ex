@@ -702,8 +702,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     * the message has no body (`:absent`: a request without one, a HEAD,
       204 or 304 response): nothing is refused. `{:skip, reason}` as
       always, unless the phase must run without it
-      (`Runner.runs_unheld?/3`): a step that requires the body (Validate)
-      runs and fails on the request side, and a step that answers or fails
+      (`Runner.runs_unheld?/3`): a step that requires the body runs on the
+      request side, told the body is absent (`absent: true`, the step's
+      `body_absent?`), and Validate fails there, and a step that answers or fails
       wherever the walk reaches it (Respond, Fail) runs;
     * the body is there but not held (`:size`: over the tenant's cap or a
       pipeline's limit; `:unavailable`: body transformations off, a coding
@@ -736,7 +737,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   def unheld(pipelines, side, reason, content_type \\ nil, exchange \\ nil) do
     case Unheld.from_reason(reason) do
       %Unheld{kind: :absent} = unheld when side == :request ->
-        run_without_body(pipelines, side, unheld.reason, content_type, exchange, [])
+        run_without_body(pipelines, side, unheld.reason, content_type, exchange, absent: true)
 
       %Unheld{kind: :absent} = unheld ->
         run_without_body(pipelines, side, unheld.reason, content_type, exchange, bodiless: true)

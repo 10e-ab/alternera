@@ -6,7 +6,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
     * `methods`: the methods of its enabled, not negated method
       condition, upper case, or nil without one;
     * `template`: its path template (`Pipelines.PathParams.template/1`),
-      nil without one, and `path_params` its names;
+      else its exact path (a path condition with the `equals` operator,
+      a template without parameters; one with a `{` or `}` in it is not
+      read as one), nil without either, and `path_params` its names;
     * `other_conditions`: the types of every other enabled condition, and
       of a negated method or path one: what a definition cannot express;
     * `request` and `response`: the body contract of each side (below);
@@ -59,12 +61,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
   def of(pipeline) do
     conditions = enabled_conditions(Map.get(pipeline, :conditions))
     sections = Flow.sections(pipeline)
+    template = PathParams.template(conditions)
+    # The exact path stands for the template only without one; then it is
+    # the one read as the path, and any other path condition still counts.
+    exact = if template, do: nil, else: Enum.find(conditions, &exact_path_of/1)
 
     %{
       methods: methods(conditions),
-      template: PathParams.template(conditions),
+      template: template || (exact && exact_path_of(exact)),
       path_params: PathParams.names(conditions),
-      other_conditions: other_conditions(conditions),
+      other_conditions: other_conditions(conditions, exact),
       request: request_side(sections),
       response: side(sections["after"] || []),
       name: pipeline.name,
@@ -72,6 +78,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
       access_scopes: List.wrap(Map.get(pipeline, :access_scopes))
     }
   end
+
+  defp exact_path_of(%{"type" => "path", "operator" => "equals"} = condition) do
+    case Map.get(condition, "pattern") || Map.get(condition, "value") do
+      "/" <> _ = path ->
+        if not Matching.negated?(condition) and not String.contains?(path, ["{", "}"]),
+          do: path
+
+      _other ->
+        nil
+    end
+  end
+
+  defp exact_path_of(_condition), do: nil
 
   defp enabled_conditions(conditions) when is_list(conditions),
     do: Enum.reject(conditions, &(Map.get(&1, "enabled") in [false, "false"]))
@@ -99,11 +118,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Contract do
 
   defp method_values(_value), do: nil
 
-  defp other_conditions(conditions) do
+  defp other_conditions(conditions, exact) do
     conditions
     |> Enum.reject(fn condition ->
-      not Matching.negated?(condition) and
-        (condition["type"] == "method" or PathParams.template_condition?(condition))
+      condition == exact or
+        (not Matching.negated?(condition) and
+           (condition["type"] == "method" or PathParams.template_condition?(condition)))
     end)
     |> Enum.map(fn condition ->
       type = to_string(condition["type"] || "condition")

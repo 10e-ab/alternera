@@ -74,6 +74,13 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
         ],
         "request_body" => %{"required" => true, "content" => %{"application/json" => @order}},
         "responses" => %{}
+      },
+      %{
+        "method" => "POST",
+        "path" => "/notes",
+        "parameters" => [],
+        "request_body" => %{"required" => false, "content" => %{}},
+        "responses" => %{}
       }
     ]
   }
@@ -86,7 +93,9 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
     ]
   )
 
-  defp run(settings, request, extra \\ %{}) do
+  # `host` is what the host adds to the step's context (`unheld`,
+  # `body_absent?`, for a body it did not hold).
+  defp run(settings, request, extra \\ %{}, host \\ %{}) do
     opts = PluginTest.prepare!(ValidateApi, Map.put(settings, "api_definition", @definition))
     side = if settings["direction"] == "response", do: :response, else: :request
     phase = if Map.get(settings, "body", true), do: :"#{side}_body", else: side
@@ -97,7 +106,7 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
       |> Map.merge(extra)
 
     body = if side == :request, do: view.request_body || "", else: view.response_body || ""
-    context = PluginTest.context(%{view: view, phase: phase, side: side})
+    context = PluginTest.context(%{view: view, phase: phase, side: side}) |> Map.merge(host)
     message = if phase in [:request_body, :response_body], do: body, else: Map.get(view, side)
 
     PluginTest.run(ValidateApi, phase, message, opts, context_with_signature(context, settings))
@@ -186,6 +195,43 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
     assert message =~ "body.sku: type must be string"
   end
 
+  test "a request with no body passes an operation that takes none, fails one that needs one" do
+    absent = %{unheld: "request has no body", body_absent?: true}
+    settings = %{"direction" => "request"}
+
+    assert %{validated: true, operation: "GET /orders/{id}"} =
+             summary(run(settings, request("GET", "/v1/orders/42"), %{}, absent))
+
+    assert {:error, "validation", message, %{status: 400}} =
+             run(
+               settings,
+               request("POST", "/v1/orders", headers: [{"x-request-id", "r1"}]),
+               %{},
+               absent
+             )
+
+    assert message =~ "body: the request body is required and empty"
+  end
+
+  test "a body sent to a request body that lists no media type is a mismatch" do
+    request = request("POST", "/v1/notes", headers: [{"content-type", "application/json"}])
+
+    assert {:error, "validation", message, %{status: 400}} =
+             run(%{"direction" => "request"}, request, %{request_body: ~s({"a": 1})})
+
+    assert message =~ "body: the definition gives this request no body"
+  end
+
+  test "a body the host did not hold is an error beside the others, not instead of them" do
+    assert {:error, "validation", message, %{status: 400}} =
+             run(%{"direction" => "request"}, request("GET", "/v1/orders/abc"), %{}, %{
+               unheld: "body over the cap"
+             })
+
+    assert message =~ "body: the request body could not be checked: body over the cap"
+    assert message =~ "path id:"
+  end
+
   test "a response status the definition lacks fails with 502, Continue reports it" do
     response = %{status: 500, headers: %{}}
     view = %{response: response, response_body: ""}
@@ -223,6 +269,20 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
              })
 
     assert message =~ "body: "
+  end
+
+  test "a response body the definition gives no content passes, and the execution says so" do
+    response = %{status: 404, headers: %{"content-type" => "application/json"}}
+
+    assert %{validated: true, body_unchecked: reason} =
+             summary(
+               run(%{"direction" => "response"}, request("GET", "/v1/orders/1"), %{
+                 response: response,
+                 response_body: ~s({"error": "not found"})
+               })
+             )
+
+    assert reason == "the definition describes no body for status 404"
   end
 
   test "a response to a path the definition lacks is not checked; a stripped base path is" do

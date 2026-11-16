@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Plugin.CallTraitsTest do
   @moduledoc """
   The trait options a plugin declares on `use AlterneraProxy.Plugin`
-  (`any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
+  (`any_phase:`, `body_required:`, `runs_bodiless:`, `stoppable:`, `run_in_task:`,
   `body_handles:`, `exchange:`, `writes_url:`, `tenant_vars:`), answered by
   `Plugin.CallAdapter.flag/4` and so by the prepared step; and the placement of a
   step whose signature touches nothing, which runs in its side's head phase.
@@ -36,6 +36,7 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
       description: "A call/3 plugin with every trait option.",
       any_phase: true,
       body_required: true,
+      runs_bodiless: true,
       stoppable: true,
       run_in_task: true,
       body_handles: true,
@@ -71,6 +72,7 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
   @traits [
     :any_phase?,
     :body_required?,
+    :runs_bodiless?,
     :stoppable?,
     :run_in_task?,
     :body_handles?,
@@ -93,7 +95,7 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
 
     test "are recorded in __call__/0, only the ones set" do
       assert Plain.__call__().traits == %{}
-      assert map_size(Every.__call__().traits) == 8
+      assert map_size(Every.__call__().traits) == 9
     end
 
     test "exchange? is the signature's or the option's" do
@@ -190,6 +192,7 @@ defmodule AlterneraProxy.Plugin.CallTraitsTest do
                stoppable?: true,
                run_in_task?: true,
                body_required?: true,
+               runs_bodiless?: true,
                body_handles?: true,
                tenant_vars?: true
              } = every

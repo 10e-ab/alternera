@@ -50,7 +50,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
       "Checks the request (in Before) or the response (in After) against an API definition from the APIs tab: the operation, its parameters, headers and body. A mismatch fails the step with type validation, or, with On mismatch: Continue, is written as valid false and the list of errors.",
     feature: nil,
     directional: true,
-    body_required: true
+    body_required: true,
+    runs_bodiless: true
 
   require Logger
 
@@ -226,8 +227,14 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
     side = Location.phase_side(opts.direction)
 
     case outcome(inputs, opts, context, side) do
-      {:valid, key} ->
+      {:valid, key, nil} ->
         {:ok, [], %{validated: true, operation: key},
+         %{outputs: %{"valid" => true, "errors" => []}}}
+
+      # Valid, with the body the definition does not describe left
+      # unchecked: the execution says so.
+      {:valid, key, unchecked} ->
+        {:ok, [], %{validated: true, operation: key, body_unchecked: unchecked},
          %{outputs: %{"valid" => true, "errors" => []}}}
 
       # A response to a request the definition does not describe: the
@@ -265,11 +272,11 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
          {:ok, path} <- read(inputs, %{in: :url, name: "path"}, "path"),
          {:found, {:ok, operation, path_params}} <-
            {:found, Check.find(definition, method, path, find_opts(side))} do
-      errors = errors(inputs, opts, context, side, operation, method, path_params)
+      {errors, unchecked} = errors(inputs, opts, context, side, operation, method, path_params)
 
       case errors do
         [] ->
-          {:valid, operation.key}
+          {:valid, operation.key, unchecked}
 
         errors ->
           message =
@@ -302,38 +309,62 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   defp failure_status(:request), do: 400
   defp failure_status(:response), do: 502
 
+  # A body that could not be checked is one error among the others: the
+  # rest of the message is still checked, without the body.
   defp errors(inputs, opts, context, :request, operation, _method, path_params) do
-    with {:ok, body} <- body(inputs, opts, context, :request) do
-      Check.request_errors(operation, opts.checks, %{
-        path_params: path_params,
-        query: optional(inputs, %{in: :url, name: "query"}, MapSet.member?(opts.checks, "query")),
-        headers: headers(inputs, opts, :request_headers),
-        body: body
-      })
-    end
+    {checks, body, body_errors} = body_checks(inputs, opts, context, :request)
+
+    errors =
+      body_errors ++
+        Check.request_errors(operation, checks, %{
+          path_params: path_params,
+          query: optional(inputs, %{in: :url, name: "query"}, MapSet.member?(checks, "query")),
+          headers: headers(inputs, opts, :request_headers),
+          body: body
+        })
+
+    {errors, nil}
   end
 
   defp errors(inputs, opts, context, :response, operation, method, _path_params) do
-    with {:ok, status} <- read(inputs, %{in: :response_status}, "response status"),
-         {:ok, body} <- body(inputs, opts, context, :response) do
-      Check.response_errors(operation, opts.checks, %{
-        method: String.upcase(method),
-        status: status,
-        headers: headers(inputs, opts, :response_headers),
-        body: body
-      })
-    end
-    |> case do
-      {:error, reason} -> [%{"path" => "", "message" => reason}]
-      errors -> errors
+    case read(inputs, %{in: :response_status}, "response status") do
+      {:ok, status} ->
+        {checks, body, body_errors} = body_checks(inputs, opts, context, :response)
+
+        response = %{
+          method: String.upcase(method),
+          status: status,
+          headers: headers(inputs, opts, :response_headers),
+          body: body
+        }
+
+        {body_errors ++ Check.response_errors(operation, checks, response),
+         Check.unchecked_body(operation, checks, response)}
+
+      {:error, reason} ->
+        {[%{"path" => "", "message" => reason}], nil}
     end
   end
 
-  # The body when the step checks it, nil otherwise; a body the host could
-  # not hold (`context.unheld`) is an error, not an empty body.
+  # The checks to run, the body for them, and the error when the body
+  # could not be read: then the body check is left out of the checks.
+  defp body_checks(inputs, opts, context, side) do
+    case body(inputs, opts, context, side) do
+      {:ok, body} -> {opts.checks, body, []}
+      errors when is_list(errors) -> {MapSet.delete(opts.checks, "body"), nil, errors}
+    end
+  end
+
+  # The body when the step checks it, nil otherwise or when the message has
+  # none (`context.body_absent?`: the operation then says whether one was
+  # required); a body the host could not hold (`context.unheld`) is an
+  # error, not an empty body.
   defp body(inputs, opts, context, side) do
     cond do
       not MapSet.member?(opts.checks, "body") ->
+        {:ok, nil}
+
+      Map.get(context, :body_absent?) == true ->
         {:ok, nil}
 
       is_binary(Map.get(context, :unheld)) ->

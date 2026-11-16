@@ -35,7 +35,7 @@ admins add a definition in one of three ways:
   which it wrote out fresh, without its comments.
 - **Generate** writes a document from the pipelines under the hosts you
   pick: an operation for every enabled pipeline, not private, with a method condition
-  and a path template, with its path parameters and the request and
+  and a path template or an exact path (the **equals** operator), with its path parameters and the request and
   response bodies its **Validate JSON** steps check. **Title** is the
   document's title, the name when you leave it blank. The pipelines it
   left out are listed above the table, each with the reason.
@@ -57,7 +57,7 @@ Leave it blank when the document's paths are the request paths. An
 import fills it from the file's `servers` when every server's URL has
 the same path (a `{variable}` in the host is fine, one in the path is
 not), and so does a re-import into a definition that has none; **Generate** keeps only the pipelines whose path
-templates are under it, and writes their paths without it.
+templates or exact paths are under it, and writes their paths without it.
 
 With the Workbench on, a new definition opens in a Workbench tab of its
 own, and every row has **Edit**, which opens it there, and **History**.
@@ -87,7 +87,8 @@ the operations of that kind, each with its count.
 How it is handled:
 
 - **One-to-one**: a pipeline matches this operation and nothing else (its
-  one method, a path template of the same shape, and no other condition).
+  one method, a path template of the same shape or that exact path, and no
+  other condition).
 - **Covered**: the pipeline that answers matches more than this
   operation; the reasons are listed under it.
 - **Not implemented**: no pipeline answers it. Tenant admins get
@@ -131,7 +132,7 @@ description, path parameters and **Validate JSON** steps. The operations
 go into the document, which opens with a note of what was added; nothing
 is saved until you press **Save**, and the rest of the document stays as
 you wrote it. A pipeline that cannot be added says why instead: it has no
-path template or method condition, or the document already has all its
+path template, exact path or method condition, or the document already has all its
 operations.
 
 ## From a pipeline

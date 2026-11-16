@@ -135,7 +135,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Links do
   defp method_reason(_operation, methods),
     do: "it matches the methods #{Enum.join(methods, ", ")}"
 
-  defp path_reason(_operation, nil), do: "it has no path template"
+  defp path_reason(_operation, nil), do: "it has no path template or exact path"
 
   defp path_reason(%{path: path}, template) do
     if shape(path) == shape(template),

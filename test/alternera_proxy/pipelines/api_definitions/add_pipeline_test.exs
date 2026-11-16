@@ -73,7 +73,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.AddPipelineTest do
     all_there = pipeline([methods(["GET"]), template("/v1/orders/{id}")])
     assert {:skip, "the document already has GET /orders/{id}"} = check(all_there)
 
-    assert {:skip, "it has no path template"} =
+    assert {:skip, "it has no path template or exact path"} =
              check(
                pipeline([
                  methods(["GET"]),
