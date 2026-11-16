@@ -76,6 +76,15 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   timeout and the harness's deadline, the budget a called pipeline runs
   on. The pipeline's own `deadline_ms` does not apply to it, as it does
   not to any pipeline a Call step runs (`Runner`, "Pipeline calls").
+
+  The pipeline's On error is the harness's: nothing calls a scheduled
+  pipeline but the schedule, so what answers a request the pipeline
+  matched answers its run too. A failure no try caught goes to it, with
+  the failed step as `error.step`, and its answer is the run's (a Validate
+  step's 400 a consume schedule rejects, `Schedules.Verdict`); when it does
+  not answer, the run fails closed. An Async step's run
+  (`async_caller/3`) keeps the rule of a call: the pipeline's On error does
+  not run there.
   """
   @spec scheduled_caller(map(), %{String.t() => String.t()}, keyword()) :: map()
   def scheduled_caller(prepared, templates, opts) when is_map(templates) do
@@ -124,6 +133,7 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
       deadline_ms: timeout_ms
     })
     |> Map.merge(harness)
+    |> with_on_error(prepared, Keyword.get(opts, :on_error, true))
     |> with_callee_only(prepared)
   end
 
@@ -141,7 +151,7 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   @spec async_caller(map(), map(), keyword()) :: map()
   def async_caller(prepared, values, opts) when is_map(values) do
     prepared
-    |> scheduled_caller(%{}, opts)
+    |> scheduled_caller(%{}, Keyword.put(opts, :on_error, false))
     |> with_callee(prepared, values)
     |> with_async_by(Keyword.get(opts, :async_by), prepared)
   end
@@ -165,6 +175,12 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
       receive_count: Map.get(message, "receive_count")
     })
   end
+
+  # The pipeline's On error as the harness's (`scheduled_caller/3`).
+  defp with_on_error(harness, prepared, true),
+    do: Map.put(harness, :on_error, Map.get(prepared, :on_error))
+
+  defp with_on_error(harness, _prepared, false), do: harness
 
   # The marked run is a row of the holding pipeline, so it carries that
   # pipeline's revision, as the run's steps do (a failed run's row is the
