@@ -32,6 +32,7 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions.ValidVersion
   alias AlterneraProxy.Pipelines.ReleaseApi
 
   postgres do
@@ -131,8 +132,8 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
       primary? true
       description "A ready release: the chosen pipelines pinned, nothing live changes."
       accept [:tenant_id, :version, :name, :note, :imported_from]
-      change &AlterneraProxy.Pipelines.ApiDefinitions.Versions.ValidVersion.trim/2
-      validate {AlterneraProxy.Pipelines.ApiDefinitions.Versions.ValidVersion, []}
+      change &ValidVersion.trim/2
+      validate {ValidVersion, []}
 
       argument :pipeline_ids, {:array, :uuid} do
         description "The pipelines to hold, at their current revision."
@@ -153,8 +154,8 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
     create :release do
       description "A release live at once: release control turned on, or a rollback."
       accept [:tenant_id, :version, :name, :note]
-      change &AlterneraProxy.Pipelines.ApiDefinitions.Versions.ValidVersion.trim/2
-      validate {AlterneraProxy.Pipelines.ApiDefinitions.Versions.ValidVersion, []}
+      change &ValidVersion.trim/2
+      validate {ValidVersion, []}
 
       argument :from_release_id, :uuid do
         description "An earlier release of the tenant to go back to."
