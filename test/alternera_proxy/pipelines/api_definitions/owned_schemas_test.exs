@@ -263,12 +263,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OwnedSchemasTest do
       )
     end
 
-    # Loaded already when the test run migrated the database.
-    unless Code.ensure_loaded?(AlterneraProxy.Repo.Migrations.ApiDefinitionsOwnSchemaNamespaces),
-      do: Code.require_file(@migration)
+    # The migration is a script under priv/, not compiled with the app: its
+    # module is named at run time, so the compiler does not look for it
+    # (CI compiles tests with --warnings-as-errors). It is loaded already
+    # when the test run migrated the database.
+    migration =
+      Module.concat(["AlterneraProxy.Repo.Migrations", "ApiDefinitionsOwnSchemaNamespaces"])
 
-    # Through a variable: the module is loaded at run time, not compiled with the test.
-    migration = AlterneraProxy.Repo.Migrations.ApiDefinitionsOwnSchemaNamespaces
+    unless Code.ensure_loaded?(migration), do: Code.require_file(@migration)
+
     Repo.query!(migration.up_sql())
 
     assert [definition] = definitions(ctx)
