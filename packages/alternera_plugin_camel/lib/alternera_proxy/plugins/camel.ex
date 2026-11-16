@@ -180,7 +180,8 @@ defmodule AlterneraProxy.Plugins.Camel do
       :jvm_args,
       :env,
       :debug_ops,
-      :classpath
+      :classpath,
+      :log_path
     ])
     |> put_written_routes(entry)
     |> Map.put(:watch, Map.get(entry, :reload) == :watch)

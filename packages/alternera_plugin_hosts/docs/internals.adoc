@@ -184,8 +184,9 @@ retires it (drained, then stopped) once the restart is done, so calls
 always find a ready member. A
 member holds a slot from 1 to `max`, the lowest free one when it starts:
 its place in the pool's `:counters` of calls in flight (set to 0 when the
-slot is taken), its name `<host>/<slot>` and its log file
-(`host-<slot>.log`). Only the manager knows the slots, so should it stop,
+slot is taken), its name `<host>/<slot>` and its log file, the entry's
+with `-<slot>` before the extension (`camel-erp-1.log` for
+`camel-erp.log`). Only the manager knows the slots, so should it stop,
 `:one_for_all` restarts the members with it.
 
 A member also writes the time of its last activity (a call starting or

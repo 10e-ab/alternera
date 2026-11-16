@@ -81,9 +81,9 @@ defmodule AlterneraProxy.Plugins.CamelWrittenValuesTest do
         else: Application.delete_env(:alternera_plugin_camel, :hosts)
     end)
 
-    # The member's log (`PluginHosts.default_log_path/2`, with its index),
-    # read from where it stood when the test began.
-    log_path = Path.join("logs", "plugin-host-camel-#{tenant.slug}-camel-values-1.log")
+    # The member's log (the entry's `log_path`, with its index), read from
+    # where it stood when the test began.
+    log_path = Path.join(tmp_dir, "host-1.log")
     {:ok, tenant: tenant, log: {log_path, log_size(log_path)}}
   end
 

@@ -166,6 +166,21 @@ defmodule AlterneraProxy.PluginHosts.HostTest do
            end) == ""
   end
 
+  test "an entry's log_path is the host's log file; with none, the default under logs/" do
+    spec =
+      AlterneraProxy.Plugins.Camel.host_spec(%{
+        name: "erp",
+        tenant: "t",
+        root: @root,
+        log_path: "/var/log/alternera/camel-erp.log"
+      })
+
+    assert spec.log_path == "/var/log/alternera/camel-erp.log"
+
+    assert AlterneraProxy.Plugins.Camel.host_spec(%{name: "erp", tenant: "t", root: @root}).log_path ==
+             "logs/plugin-host-camel-t-erp.log"
+  end
+
   defp classpath(spec) do
     [classpath] = for {"-cp", cp} <- Enum.zip(spec.args, tl(spec.args)), do: cp
     classpath
