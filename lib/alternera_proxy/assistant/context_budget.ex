@@ -41,9 +41,14 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # test suite installs it), which check a route written in a step and
     # say what a host and its databases offer one, where an agent otherwise
     # saved the pipeline to read the check and guessed at table names;
-    # about 1,350 bytes.
-    config_only: %{tools: 149_800, count: 185},
-    masked: %{tools: 186_300, count: 223},
+    # about 1,350 bytes. 199 and 237 on 2026-11-16: the schema registry
+    # and API definition tools (list, get, versions, save and delete of
+    # each, the drift report, generate, import, add a pipeline), which
+    # the Schemas and APIs tabs had and the assistant did not; about
+    # 7,100 bytes. Their lists read no bodies and their drift report
+    # names agreeing facts without their values.
+    config_only: %{tools: 157_000, count: 199},
+    masked: %{tools: 193_500, count: 237},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

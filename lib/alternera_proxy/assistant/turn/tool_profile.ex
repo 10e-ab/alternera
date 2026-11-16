@@ -28,11 +28,12 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   The model calls a found tool by its own name; there is no `call_tool`.
 
   The page the user sends from adds the tools of its area to the core
-  (`area/1`, `area_tools/1`): the traffic tools on the monitor and search,
-  a pipeline's tests and releases on the pipelines page, a tab's own tools
-  on the tenant's page. They stand after the core, so a server that caches
-  the prompt by prefix still reuses the core when the area changes, and the
-  whole list stays the same while the user stays in one area.
+  (`area/1`, `area_tools/1`): the traffic tools on the monitor and search, a
+  pipeline's tests and releases on the pipelines page, the schema registry
+  on its Schemas tab and the API definitions on its APIs tab, a tab's own
+  tools on the tenant's page. They stand after the core, so a server that
+  caches the prompt by prefix still reuses the core when the area changes,
+  and the whole list stays the same while the user stays in one area.
   """
 
   alias AlterneraProxy.Assistant.PageContext
@@ -81,6 +82,11 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
       explain_exchange_performance get_pipeline_performance find_costly_exchanges
     ),
     review: ~w(list_review_items get_review_item join_review_session propose_review_verdict),
+    schemas: ~w(list_schemas get_schema save_schema list_schema_versions),
+    apis: ~w(
+      list_api_definitions get_api_definition save_api_definition import_api_definition
+      generate_api_definition get_api_definition_drift add_pipeline_to_api_definition get_schema
+    ),
     reverse_sites:
       ~w(list_reverse_sites get_reverse_site create_reverse_site update_reverse_site),
     certificates: ~w(
@@ -185,6 +191,10 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   def area(%PageContext{page: page}) when page in [:monitor, :search], do: :traffic
   def area(%PageContext{page: :tests}), do: :tests
   def area(%PageContext{page: :pipelines, review_item: item}) when is_binary(item), do: :review
+
+  def area(%PageContext{page: :pipelines, tab: tab}) when tab in ["schemas", "apis"],
+    do: String.to_existing_atom(tab)
+
   def area(%PageContext{page: :pipelines}), do: :pipelines
   def area(%PageContext{page: :tenant_admin, tab: tab}), do: Map.get(@tenant_tabs, to_string(tab))
   def area(_context), do: nil

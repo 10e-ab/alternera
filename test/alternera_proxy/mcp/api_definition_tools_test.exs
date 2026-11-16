@@ -56,8 +56,12 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert imported.schemas_created == ["shop/Order"]
     assert imported.api_definition.operations == 1
 
-    assert {:ok, %{count: 1, api_definitions: [%{name: "Shop", hosts: [@host]}]}} =
+    assert {:ok, %{count: 1, api_definitions: [%{name: "Shop", hosts: [@host]} = listed]}} =
              run(:list_api_definitions, %{}, ctx)
+
+    # The list reads no document: get_api_definition gives its title and count.
+    refute Map.has_key?(listed, :operations)
+    refute Map.has_key?(listed, :title)
 
     assert {:ok, %{source: stored}} = run(:get_api_definition, %{name: "Shop"}, ctx)
     refute stored =~ "components:"
@@ -175,7 +179,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
       ])
 
     health =
-      create.("Health", [%{"type" => "path", "operator" => "equals", "pattern" => "/health"}])
+      create.("Health", [%{"type" => "path", "operator" => "starts_with", "pattern" => "/health"}])
 
     source = "openapi: 3.1.0\ninfo:\n  title: Shop  # kept\n  version: '1'\npaths: {}\n"
 
@@ -190,7 +194,9 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
              run(:get_api_definition_drift, %{name: "Shop"}, ctx)
 
     assert %{addable: true} = Enum.find(undocumented, &(&1.id == orders.id))
-    assert %{addable: "it has no path template"} = Enum.find(undocumented, &(&1.id == health.id))
+
+    assert %{addable: "it has no path template or exact path"} =
+             Enum.find(undocumented, &(&1.id == health.id))
 
     assert {:ok, %{added: ["GET /orders"], revision: 2}} =
              run(:add_pipeline_to_api_definition, %{name: "Shop", pipeline_id: orders.id}, ctx)
@@ -244,6 +250,12 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert operation.operation == "GET /orders/{id}"
     assert operation.link == :one_to_one
     refute operation.drift
+
+    # Facts both sides state alike are named, without their values.
+    assert :name in operation.same
+    assert :path_params in operation.same
+    refute Enum.any?(operation.facts, &(&1.fact in operation.same))
+    assert Enum.all?(operation.facts, &(&1.status != :same or is_binary(&1[:note])))
 
     changed = String.replace(source, "version: '1'", "version: '2'")
     assert changed != source

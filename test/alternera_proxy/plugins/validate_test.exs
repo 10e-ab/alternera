@@ -129,6 +129,13 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
                "the request body could not be checked: body transformations are off for this tenant"
     end
 
+    test "a request sent without a body fails, saying it has none" do
+      context = %{unheld: "request has no body", body_absent?: true}
+
+      assert {:error, "validation", "the request has no body for the schema to check",
+              %{status: 400}} = check("", %{"direction" => "request"}, context)
+    end
+
     test "a body the step cannot read is named and logged, not called not JSON" do
       # The test env runs at `level: :none`; a module level lets it through.
       Logger.put_module_level(Validate, :error)

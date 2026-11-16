@@ -434,7 +434,7 @@ so a read of an earlier step's output makes it follow that step; one that
 touches nothing is not.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
 `secret_references?/1` (the signature's `secret_references`; what a
-step resolves is in `templates/1`), and the eight trait options, each a literal `true` or
+step resolves is in `templates/1`), and the nine trait options, each a literal `true` or
 `false` that defaults to `false` (anything else raises `ArgumentError`
 at compile time), kept in `__call__/0`'s `traits` when true
 (`Plugin.trait_options/0`):
@@ -443,6 +443,11 @@ at compile time), kept in `__call__/0`'s `traits` when true
   reaches it, a body phase with no body included (Return, Fail, Respond);
 * `body_required: true` (`body_required?`): the step runs with an empty
   body, to fail, when the body could not be held (Validate);
+* `runs_bodiless: true` (`runs_bodiless?`): with `body_required`, the
+  step runs on a message with no body by the protocol too (a 204, a 304,
+  the response to a HEAD), with `body_absent?` in its context, where
+  another body step is skipped (Validate API definition, which checks
+  the status and headers there);
 * `stoppable: true` (`stoppable?`): the step stops itself in time, so
   the step watchdog does not arm for it (Request, Script, Call, For each);
 * `run_in_task: true` (`run_in_task?`): the runner runs the step in a

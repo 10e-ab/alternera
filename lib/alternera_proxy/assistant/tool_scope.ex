@@ -117,23 +117,6 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # Pipeline schedules: not offered until the tool budget
     # (`Assistant.ContextBudget`) is raised for them. External MCP clients
     # have them.
-    # The schema registry stays with MCP clients and the Schemas tab: the
-    # assistant's tool list is at its budget (`ContextBudget`).
-    :list_schemas,
-    :get_schema,
-    :save_schema,
-    :delete_schema,
-    :list_schema_versions,
-    # API definitions likewise.
-    :list_api_definitions,
-    :get_api_definition,
-    :save_api_definition,
-    :import_api_definition,
-    :generate_api_definition,
-    :get_api_definition_drift,
-    :add_pipeline_to_api_definition,
-    :delete_api_definition,
-    :list_api_definition_versions,
     :list_pipeline_schedules,
     :get_pipeline_schedule,
     :save_pipeline_schedule,
@@ -282,6 +265,25 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :restore_dismissed_change,
     :list_pipeline_versions,
     :list_test_versions,
+    # The schema registry and the API definitions: their texts, the
+    # pipelines that use them and the drift between the two (no recorded
+    # traffic). Generate writes a document from the pipelines and saves
+    # nothing.
+    :list_schemas,
+    :get_schema,
+    :list_schema_versions,
+    :list_api_definitions,
+    :get_api_definition,
+    :get_api_definition_drift,
+    :generate_api_definition,
+    :list_api_definition_versions,
+    # Their writes ask first (`card_groups/0`, writes and deletes).
+    :save_schema,
+    :delete_schema,
+    :save_api_definition,
+    :import_api_definition,
+    :add_pipeline_to_api_definition,
+    :delete_api_definition,
     :list_settings_versions,
     :compare_versions,
     # Tests and scenarios
@@ -454,6 +456,12 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       :restore_dismissed_change,
       :create_variable,
       :update_variable,
+      # A schema or an API definition: live pipelines' Validate JSON and
+      # Validate API definition steps read the saved one at once.
+      :save_schema,
+      :save_api_definition,
+      :import_api_definition,
+      :add_pipeline_to_api_definition,
       # The same, made from a recorded exchange: both create enabled records.
       :create_test_from_exchange,
       :create_pipeline_from_exchange,
@@ -490,6 +498,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       :delete_reverse_site,
       :delete_server_certificate,
       :delete_saved_search,
+      :delete_schema,
+      :delete_api_definition,
       :delete_store_entry,
       :clear_store,
       :delete_pipeline_test,

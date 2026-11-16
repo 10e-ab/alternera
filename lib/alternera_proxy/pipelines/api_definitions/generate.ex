@@ -105,7 +105,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Generate do
   """
   @spec shape(Contract.t(), String.t() | nil) ::
           {:ok, [String.t()], String.t()} | {:skip, String.t()}
-  def shape(%{template: nil}, _base_path), do: {:skip, "it has no path template"}
+  def shape(%{template: nil}, _base_path), do: {:skip, "it has no path template or exact path"}
 
   def shape(%{methods: methods}, _base_path) when methods in [nil, []],
     do: {:skip, "it has no method condition"}

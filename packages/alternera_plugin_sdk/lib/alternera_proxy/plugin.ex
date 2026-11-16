@@ -25,10 +25,12 @@ defmodule AlterneraProxy.Plugin do
   `"direction"` (`"request"` or `"response"`): a stored step carries none,
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
-  A plugin states what its signature cannot derive with eight
+  A plugin states what its signature cannot derive with nine
   trait options, each `true` or `false` (the default): `any_phase:` (the
   step runs wherever the walk reaches it, a bodiless body phase included),
   `body_required:` (it runs, to fail, on a body that could not be held),
+  `runs_bodiless:` (with `body_required:`, it runs on a message that has
+  no body by the protocol too: a 204, a 304, the response to a HEAD),
   `stoppable:` (it stops itself in time, so no watchdog is armed),
   `run_in_task:` (it runs in a task the runner can kill), `body_handles:`
   (a body held in a file reaches it as a handle), `exchange:` (it reads
@@ -87,9 +89,9 @@ defmodule AlterneraProxy.Plugin do
     * a `use AlterneraProxy.Plugin` option is only added, and a new one
       defaults to what plugins did before it existed (`directional:`,
       `refuses:`, `previews:`, `streams:` and the trait options
-      `any_phase:`, `body_required:`, `stoppable:`, `run_in_task:`,
-      `body_handles:`, `exchange:`, `writes_url:` and `tenant_vars:` today,
-      each `false` by default;
+      `any_phase:`, `body_required:`, `runs_bodiless:`, `stoppable:`,
+      `run_in_task:`, `body_handles:`, `exchange:`, `writes_url:` and
+      `tenant_vars:` today, each `false` by default;
       `previews:` is `:skip` for a holding plugin and `:enter` for any
       other);
       what the signature derives (the phase, `neutral?`, `follows?`) gets
@@ -108,7 +110,8 @@ defmodule AlterneraProxy.Plugin do
       removed or changes its type. A `call/3` plugin may rely on
       `tenant_id`, `pipeline_id`, `pipeline_name`, `step`, `phase`,
       `time_left_ms` and `dry_run?`, a `body_required:` one on `unheld`
-      (why its body was not held, when it was not), one that reaches
+      (why its body was not held, when it was not) and `body_absent?`
+      (true when there was no body to hold), one that reaches
       outside (`side_effect?/0`) on `play?` (the preview plays the step:
       it runs for real and returns its `record`), `provisional?` (the
       request phase runs to decide whether the body must be read, and a
@@ -348,7 +351,13 @@ defmodule AlterneraProxy.Plugin do
   codec cannot hold the body (body transformations off, over the cap, a
   coding it cannot decode) the step still runs, with
   an empty body and `:unheld` (the reason) in its context, and fails;
-  any other body step is recorded as skipped (`Runner.run_body/6`).
+  `:body_absent?` is true beside it when the message has no body at all
+  (a request sent without one) rather than one the codec did not hold;
+  any other body step is recorded as skipped (`Runner.run_body/6`). A
+  message with no body by the protocol (a 204, a 304, the response to a
+  HEAD) skips it too, unless it also says `runs_bodiless: true`: then it
+  runs there with `:body_absent?`, for the parts of the message it checks
+  beside the body (Validate API definition's status and headers).
 
   ## The exchange
 
@@ -527,6 +536,7 @@ defmodule AlterneraProxy.Plugin do
           optional(:play?) => boolean(),
           optional(:outputs_read) => :all | [String.t()] | nil,
           optional(:unheld) => String.t(),
+          optional(:body_absent?) => boolean(),
           optional(:directives) => directives(),
           optional(:error) => struct() | nil,
           optional(:content_type) => String.t() | nil,
@@ -954,6 +964,7 @@ defmodule AlterneraProxy.Plugin do
   @trait_options [
     any_phase: :any_phase?,
     body_required: :body_required?,
+    runs_bodiless: :runs_bodiless?,
     stoppable: :stoppable?,
     run_in_task: :run_in_task?,
     body_handles: :body_handles?,

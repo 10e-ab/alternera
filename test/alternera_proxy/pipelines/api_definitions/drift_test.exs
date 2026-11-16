@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
   use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
@@ -198,7 +199,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
     assert operation["requestBody"]["content"]["application/json"]["schema"] ==
              %{"$ref" => "registry:shop/Order"}
 
-    assert [%{name: "No template", reason: "it has no path template"}] = skipped
+    assert [%{name: "No template", reason: "it has no path template or exact path"}] = skipped
   end
 
   test "a pipeline seeded from an operation matches it one-to-one", ctx do
@@ -282,6 +283,34 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
 
       assert [%{name: "Wide", reason: "its path template /{api}/status is not under /v1"}] =
                skipped
+    end
+
+    test "generate takes an exact path as a path without parameters", ctx do
+      exact = %{"type" => "path", "operator" => "equals", "pattern" => "/v1/translate"}
+      pipeline!(ctx, "Translate", [method("POST"), exact])
+
+      {:ok, pipelines, []} = Releases.served(ctx.tenant.id, :saved)
+      {document, []} = Generate.document("Shop", [@host], pipelines, ctx.tenant.id, "/v1")
+
+      assert %{"operationId" => "Translate"} = document["paths"]["/translate"]["post"]
+      refute Map.has_key?(document["paths"]["/translate"]["post"], "parameters")
+
+      definition = definition!(ctx, document["paths"], %{base_path: "/v1"})
+      {:ok, report} = Drift.report(definition)
+      assert row(report, "POST /translate").link.kind == :one_to_one
+    end
+
+    test "an exact path beside a template still narrows the pipeline", ctx do
+      exact = %{"type" => "path", "operator" => "equals", "pattern" => "/v1/orders/1"}
+      pipeline = pipeline!(ctx, "Order one", [method("GET"), template("/v1/orders/{id}"), exact])
+
+      assert %{template: "/v1/orders/{id}", other_conditions: ["path"]} =
+               Contract.of(pipeline)
+
+      exact_only = pipeline!(ctx, "Translate", [method("POST"), exact])
+
+      assert %{template: "/v1/orders/1", other_conditions: []} =
+               Contract.of(exact_only)
     end
 
     test "a pipeline seeded from an operation matches the path after it", ctx do

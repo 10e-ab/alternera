@@ -460,21 +460,39 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
               end),
             else: []
 
+        content = declared["content"] || %{}
+
+        # A response the definition gives no content describes no body:
+        # many definitions leave `content` out of responses that have one,
+        # so its body is not checked (`unchecked_body/3` says so).
         body_errors =
-          if MapSet.member?(checks, "body") and response.body not in [nil, ""] and
-               response.method != "HEAD",
-             do:
-               body_errors(
-                 declared["content"] || %{},
-                 response.headers,
-                 response.body,
-                 "response"
-               ),
-             else: []
+          if body_to_check?(checks, response) and map_size(content) > 0,
+            do: body_errors(content, response.headers, response.body, "response"),
+            else: []
 
         header_errors ++ body_errors
     end
   end
+
+  @doc """
+  Why a response's body was not checked although the step checks bodies:
+  the response the definition gives for its status describes no content.
+  `nil` when it was checked, or had nothing to check.
+  """
+  @spec unchecked_body(map(), MapSet.t(), map()) :: String.t() | nil
+  def unchecked_body(operation, checks, response) do
+    declared = declared_response(operation.responses, response.status)
+
+    if declared != nil and body_to_check?(checks, response) and
+         map_size(declared["content"] || %{}) == 0,
+       do: "the definition describes no body for status #{response.status}"
+  end
+
+  # The step checks bodies and the response has one: not empty, not to HEAD.
+  defp body_to_check?(checks, response),
+    do:
+      MapSet.member?(checks, "body") and response.body not in [nil, ""] and
+        response.method != "HEAD"
 
   defp declared_response(responses, status) do
     Map.get(responses, Integer.to_string(status)) ||
@@ -486,6 +504,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
 
   # ---- Bodies ------------------------------------------------------------------------
 
+  # A request body whose `content` lists no media type takes none (a
+  # response's is not checked, `response_errors/3`).
   defp body_errors(content, _headers, _body, side) when map_size(content) == 0,
     do: [error("body", "the definition gives this #{side} no body")]
 

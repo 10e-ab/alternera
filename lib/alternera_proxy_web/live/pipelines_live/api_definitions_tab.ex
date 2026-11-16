@@ -774,7 +774,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
               id="pipelines-apis-generate-note"
               class="text-sm text-gray-600 dark:text-gray-300"
             >
-              Writes an operation for every stored pipeline under the hosts that has a method and a path template, with its path parameters and the bodies its Validate JSON steps check.
+              Writes an operation for every stored pipeline under the hosts that has a method and a path template or exact path, with its path parameters and the bodies its Validate JSON steps check.
             </p>
 
             <div :if={@dialog == :import} id="pipelines-apis-upload">

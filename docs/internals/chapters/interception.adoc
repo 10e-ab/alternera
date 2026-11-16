@@ -6602,10 +6602,12 @@ before the operation's path (`BasePath.join/2`) with each `{name}` as
 chain is every pipeline that matches, up to the first whose pivot is not
 a Continue; its last is the endpoint. The link is `:one_to_one` when the
 endpoint has one method condition naming that method, a `template` path
-condition of the same shape and no other enabled condition, `:covered`
+condition of the same shape (or an `equals` one, a template without
+parameters) and no other enabled condition, `:covered`
 otherwise (with the reasons), and `:not_implemented` with no chain.
 `ApiDefinitions.Contract.of/1` reads what the endpoint states: its
-template's names, its name and description, its access scopes, and each
+template (else its exact path: an `equals` path condition, not negated,
+without `{` or `}`) and the template's names, its name and description, its access scopes, and each
 side's body contract, the first enabled top-level Validate JSON of Before
 (or of an answering Implementation) and of After that fails on a mismatch
 and comes before any step that changes the body (Transform, Set, Script,
@@ -6688,14 +6690,20 @@ wrote. The kinds:
   `BodyRewrite.bodiless/5`. Nothing is refused. When no step of the
   phase must run without the body (`Runner.runs_unheld?/3`) that is
   `{:skip, reason}`; otherwise the phase runs with an empty body and
-  `unheld: reason` (`Runner.run_body/6`): the body steps are recorded as
-  skipped with the reason, a Respond or Fail placed in the body phase
-  (`any_phase: true`) answers or fails, and on the request side a step whose
-  plugin says the body is required (`body_required: true`, Validate,
-  read once by `Prepare` through `StepKinds.flag/4` onto the step as
-  `body_required?`) runs
-  with `:unheld` in its context and fails. A bodiless response
-  (`run_body/6`'s `bodiless: true`) does not check a Validate.
+  `unheld: reason` and `absent: true` (`Runner.run_body/6`): the body
+  steps are recorded as skipped with the reason, a Respond or Fail placed
+  in the body phase (`any_phase: true`) answers or fails, and on the
+  request side a step whose plugin says the body is required
+  (`body_required: true`, Validate and Validate API definition, read once
+  by `Prepare` through `StepKinds.flag/4` onto the step as
+  `body_required?`) runs with `:unheld` and `body_absent?: true` in its
+  context: Validate fails, and Validate API definition checks an empty
+  body, which the operation allows or refuses. A bodiless response
+  (`run_body/6`'s `bodiless: true`, which implies `absent`) does not
+  check a Validate; a step whose plugin also says `runs_bodiless: true`
+  (`runs_bodiless?`, Validate API definition) runs there with
+  `body_absent?`, and Validate API definition checks the status and
+  headers, the body being absent.
 * `:size`, a body over the tenant's `body_inspect_max_bytes` or a
   pipeline's `body_max_bytes` ("body over the cap", "body over the
   limit", "body over the body matching cap"), and `:unavailable`, every
@@ -6713,7 +6721,7 @@ wrote. The kinds:
   Its policy, a try or On error decides what the client gets, as for any
   failed step; a refusal that ended the steps is logged as a warning. On
   error runs on the same body not held: `handle_error/6` takes the
-  phase's `unheld:`, `bodiless:`, `refused:` and `cap:` into each
+  phase's `unheld:`, `bodiless:`, `absent:`, `refused:` and `cap:` into each
   handler's frame (`handler_body_opts/2`), with `refused:` naming the
   handler's own pipeline when its `over_limit` refuses and none when it
   bypasses. `unheld/5` passes `refused:` whenever the phase runs, its

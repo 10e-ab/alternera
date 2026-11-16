@@ -1583,9 +1583,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
   Fail) runs too: placed in the body phase because a body step comes before
   it, it would otherwise never run when there is no body to hold.
 
+  `absent: true` with `unheld:` says the message has no body at all (a
+  request without one; `bodiless: true` implies it), not one the codec
+  could not hold: a step that requires the body gets `body_absent?: true`
+  beside `:unheld` in its context, so it can tell a missing body from one
+  it was not given.
+
   `bodiless: true` with `unheld:` runs the phase for a message that has no
   body by the protocol (a 204, a 304, the response to a HEAD): only the
-  any-phase steps run, since there is no body for a step that requires one
+  any-phase steps, and a required-body step with `runs_bodiless: true`,
+  run, since there is no body for a step that requires one
   to check.
 
   `refused: %{type:, message:, status:, pipelines: ids}` with `unheld:` runs
@@ -1622,6 +1629,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     exchange = fresh_phase(exchange)
     unheld = Keyword.get(opts, :unheld)
     bodiless? = Keyword.get(opts, :bodiless, false) == true
+    # A message without a body by the protocol has none at all.
+    absent? = bodiless? or Keyword.get(opts, :absent, false) == true
     refused = Keyword.get(opts, :refused)
     cap = Keyword.get(opts, :cap)
 
@@ -1632,6 +1641,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           content_type: content_type,
           unheld: unheld,
           bodiless?: bodiless?,
+          absent?: absent?,
           refused: refused,
           cap: cap
         })
@@ -2109,7 +2119,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
             pipeline
             |> new_frame(phase, :flow, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
-            |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :refused, :cap]))
+            |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :absent?, :refused, :cap]))
             |> enter_vars()
 
           {status, value, frame} = walk(section_nodes(pipeline, phase), frame)
@@ -2172,7 +2182,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
         body_opts =
           acc
-          |> Map.take([:unheld, :bodiless?, :refused, :cap])
+          |> Map.take([:unheld, :bodiless?, :absent?, :refused, :cap])
           |> Map.put(:failing_type, acc.content_type)
 
         handled = handle_error(candidates, acc.value, phase, acc.body, acc.ex, body_opts)
@@ -2265,7 +2275,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       body: start.body,
       content_type: start.content_type,
       ex: start.ex,
-      opts: Map.take(start, [:unheld, :bodiless?, :refused, :cap]),
+      opts: Map.take(start, [:unheld, :bodiless?, :absent?, :refused, :cap]),
       per: %{},
       status: :cont,
       answer: nil,
@@ -3196,11 +3206,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   (`{"in": "outer"}`), which travels with the variables.
 
   In a body phase run for a body not held, `body_opts` are the phase's
-  (`run_body/6`'s `unheld:`, `bodiless:`, `refused:` and `cap:`, as
-  `:unheld`, `:bodiless?`, `:refused` and `:cap`): a handler's body steps
-  are skipped, run or refused as the flow's are, and whether a handler
-  refuses is its own pipeline's `over_limit` (`refuses_unheld?/1`). A
-  refused step fails the handler, so its error goes on outward.
+  (`run_body/6`'s `unheld:`, `bodiless:`, `absent:`, `refused:` and `cap:`,
+  as `:unheld`, `:bodiless?`, `:absent?`, `:refused` and `:cap`): a
+  handler's body steps are skipped, run or refused as the flow's are, and
+  whether a handler refuses is its own pipeline's `over_limit`
+  (`refuses_unheld?/1`). A refused step fails the handler, so its error goes
+  on outward.
 
   When none answers the last error fails the exchange closed. Returns
   `%{summary, outcomes_by_handler, handlers, handled_by, vars}`: `summary` is the
@@ -6238,8 +6249,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
       phase_free?(step) or Map.get(step, :follows?) == true ->
         call_held_body(step, context, frame)
 
-      body_required?(step) and Map.get(frame, :bodiless?) != true ->
-        call_held_body(step, Map.put(context, :unheld, reason), frame)
+      body_required?(step) and
+          (Map.get(frame, :bodiless?) != true or runs_bodiless?(step)) ->
+        context =
+          context
+          |> Map.put(:unheld, reason)
+          |> Map.put(:body_absent?, Map.get(frame, :absent?) == true)
+
+        call_held_body(step, context, frame)
 
       true ->
         {:skip, frame, outcome(step, frame, :skipped, %{reason: reason}, nil)}
@@ -6319,7 +6336,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   that phase and either requires the body (`requires_body?/2`) or answers or
   fails wherever the walk reaches it (Respond, Fail) or follows the steps
   before it (`Plugin.Signature.follows?/1`). With `bodiless: true`
-  (the message has no body by the protocol) only the latter count. On the
+  (the message has no body by the protocol) only the latter count, and a
+  required-body step that runs there too (`runs_bodiless: true`). On the
   request side it must also run when the innermost pipeline's flow has no
   pivot and a step of it runs there: the phase makes its answer (or fails
   it `no_response`), and nothing else would.
@@ -6336,7 +6354,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       Enum.any?(section_steps(pipeline, phase), fn step ->
         asks_for?(step, phase, needs) and
           (Map.get(step, :any_phase?) == true or Map.get(step, :follows?) == true or
-             (not bodiless? and body_required?(step)))
+             (body_required?(step) and (not bodiless? or runs_bodiless?(step))))
       end) or waiting_choice?(pipeline, phase) or caching_body?(pipeline, phase)
     end) or (phase == :request_body and answers_in_body?(pipelines))
   end
@@ -6400,6 +6418,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp body_required?(_step), do: false
+
+  defp runs_bodiless?(%{runs_bodiless?: runs?}), do: runs? == true
+
+  defp runs_bodiless?(%{module: module, opts: opts} = step) do
+    Code.ensure_loaded?(module) and
+      StepKinds.flag(module, :runs_bodiless?, opts, Map.get(step, :adapter))
+  end
+
+  defp runs_bodiless?(_step), do: false
 
   defp call_held_body(step, context, frame) do
     body = frame.body || {:inline, <<>>}

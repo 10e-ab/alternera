@@ -23,8 +23,9 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
     action :list_schemas, :map do
       description """
       List the tenant's stored JSON Schemas: name, description, labels, revision and
-      what refers to each (steps and other schemas). Bodies are left out;
-      get_schema reads one.
+      what refers to each (steps and other schemas). A step or schema refers
+      to one as {"$ref": "registry:<name>"}. Bodies are left out; get_schema
+      reads one.
       """
 
       run fn _input, context ->
@@ -166,8 +167,14 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
       {:error, "Error processing request: #{Exception.message(error)}"}
   end
 
+  # The list leaves the text and the body unread: get_schema reads them.
+  @listed ~w(id tenant_id name description labels revision updated_at)a
+
   defp list(tenant_id, opts) do
-    case Schema.list_for_tenant(tenant_id, opts) do
+    case Schema.list_for_tenant(
+           tenant_id,
+           Keyword.put(opts, :query, Ash.Query.select(Schema, @listed))
+         ) do
       {:ok, schemas} ->
         {:ok, schemas}
 
@@ -202,7 +209,7 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
 
     case Schema.create(attrs, opts) do
       {:ok, schema} ->
-        {:ok, schema |> summary([]) |> Map.put(:created, true)}
+        {:ok, schema |> summary([]) |> Map.put(:created, true) |> with_reference()}
 
       {:error, error} ->
         ErrorLog.log("create schema", error)
@@ -218,13 +225,17 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
 
     case Schema.update(schema, attrs, opts) do
       {:ok, schema} ->
-        {:ok, schema |> summary(nil) |> Map.put(:created, false)}
+        {:ok, schema |> summary(nil) |> Map.put(:created, false) |> with_reference()}
 
       {:error, error} ->
         ErrorLog.log("update schema", error)
         {:error, "Failed to update schema: #{ErrorMessage.detailed(error)}"}
     end
   end
+
+  # What a step or another schema writes to refer to a saved one.
+  defp with_reference(summary),
+    do: Map.put(summary, :reference, %{"$ref" => "registry:" <> summary.name})
 
   defp summary(schema, uses) do
     base = %{
@@ -234,7 +245,6 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
       description: schema.description,
       labels: schema.labels,
       revision: schema.revision,
-      reference: %{"$ref" => "registry:" <> schema.name},
       updated_at: schema.updated_at
     }
 

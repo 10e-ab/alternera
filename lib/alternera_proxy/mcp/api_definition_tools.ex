@@ -39,17 +39,17 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   actions do
     action :list_api_definitions, :map do
       description """
-      List the tenant's API definitions: name, namespace, hosts or reverse
-      site, revision and operation count. Documents are left out;
-      get_api_definition reads one.
+      List the tenant's API definitions: name, description, labels,
+      namespace, hosts or reverse site, base path and revision. Documents
+      are left out; get_api_definition reads one, with its title and
+      operation count.
       """
 
       run fn _input, context ->
         with_context(context, "list_api_definitions", fn tenant_id, opts ->
           case list(tenant_id, opts) do
             {:ok, definitions} ->
-              {:ok,
-               %{api_definitions: Enum.map(definitions, &summary/1), count: length(definitions)}}
+              {:ok, %{api_definitions: Enum.map(definitions, &row/1), count: length(definitions)}}
 
             {:error, error} ->
               {:error, "Failed to list API definitions: #{ErrorMessage.detailed(error)}"}
@@ -222,10 +222,10 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       description """
       Write an OpenAPI 3.1 document from the stored pipelines under some hosts
       (or a reverse site's): an operation per method of every pipeline with a
-      method condition and a path template, its schemas from its Validate
-      JSON steps, as YAML text (source). Nothing is saved; save_api_definition
-      saves the result.
-      skipped lists the pipelines left out and why.
+      method condition and a path template or exact path, its schemas from its
+      Validate JSON steps, as YAML text (source). Nothing is saved;
+      save_api_definition saves the result. skipped lists the pipelines left
+      out and why.
       """
 
       argument :title, :string, allow_nil?: false, description: "The document's info.title"
@@ -275,14 +275,15 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
 
     action :get_api_definition_drift, :map do
       description """
-      The drift report of an API definition: per operation, the pipelines
-      that handle it (the matcher on a made-up request), whether the link is
-      one_to_one, covered or not_implemented, and each fact (path
-      parameters, request body, responses, name, summary, scopes) as same,
-      differs, definition_only or pipeline_only. undocumented lists the
-      pipelines under its hosts that no operation reaches, each with
-      addable: true, or the reason add_pipeline_to_api_definition would
-      refuse it (saved side only). Read-only.
+      The drift report of an API definition: per operation, the pipelines that
+      handle it (the matcher on a made-up request), whether the link is
+      one_to_one, covered or not_implemented, and its facts (path parameters,
+      request body, responses, name, summary, scopes): same names those both
+      sides state alike, facts holds the others (differs, definition_only,
+      pipeline_only, or same with a note) with both values. undocumented lists
+      the pipelines under its hosts that no operation reaches, each with
+      addable: true, or the reason add_pipeline_to_api_definition would refuse
+      it (saved side only). Read-only.
       """
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
@@ -428,8 +429,15 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     end
   end
 
+  # The list leaves the document, its YAML text and the pinned schema
+  # revisions unread: get_api_definition reads them.
+  @listed ~w(id tenant_id name description labels namespace hosts reverse_site_id base_path
+             revision updated_at)a
+
   defp list(tenant_id, opts) do
-    case ApiDefinition.list_for_tenant(tenant_id, opts) do
+    query = Ash.Query.select(ApiDefinition, @listed)
+
+    case ApiDefinition.list_for_tenant(tenant_id, Keyword.put(opts, :query, query)) do
       {:ok, definitions} ->
         {:ok, definitions}
 
@@ -513,7 +521,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
 
   defp switch_hosts(attrs), do: attrs
 
-  defp summary(definition) do
+  # A listed definition, read without its document (`@listed`).
+  defp row(definition) do
     %{
       # list_api_definition_versions takes it.
       id: definition.id,
@@ -525,10 +534,17 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       reverse_site_id: definition.reverse_site_id,
       base_path: definition.base_path,
       revision: definition.revision,
-      title: get_in(definition.document, ["info", "title"]),
-      operations: length(Operations.list(definition.document)),
       updated_at: definition.updated_at
     }
+  end
+
+  defp summary(definition) do
+    definition
+    |> row()
+    |> Map.merge(%{
+      title: get_in(definition.document, ["info", "title"]),
+      operations: length(Operations.list(definition.document))
+    })
   end
 
   defp drift_json(report) do
@@ -549,17 +565,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
             chain: Enum.map(row.link.chain, &pipeline_ref/1),
             endpoint: row.link.endpoint && pipeline_ref(row.link.endpoint),
             drift: row.drift?,
-            facts:
-              Enum.map(row.facts, fn fact ->
-                %{
-                  fact: fact.fact,
-                  status: fact.status,
-                  definition: fact.definition,
-                  pipeline: fact.pipeline,
-                  note: fact.note,
-                  applies_to_definition_only: fact.to_definition_only
-                }
-              end)
+            same: for(fact <- row.facts, plain_same?(fact), do: fact.fact),
+            facts: for(fact <- row.facts, not plain_same?(fact), do: fact_json(fact))
           }
         end),
       undocumented:
@@ -569,6 +576,22 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
           |> Map.put(:addable, addable_json(Map.get(report.addable, pipeline.id)))
         end)
     }
+  end
+
+  # A fact both sides state alike is named in `same` alone: its values
+  # would repeat what get_api_definition already shows.
+  defp plain_same?(fact), do: fact.status == :same and fact.note in [nil, ""]
+
+  defp fact_json(fact) do
+    %{
+      fact: fact.fact,
+      status: fact.status,
+      definition: fact.definition,
+      pipeline: fact.pipeline,
+      note: fact.note,
+      applies_to_definition_only: fact.to_definition_only
+    }
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
   end
 
   defp addable_json(:ok), do: true

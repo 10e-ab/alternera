@@ -24,8 +24,13 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
     assert {:ok, %{created: true, revision: 1, reference: %{"$ref" => "registry:orders/Order"}}} =
              run(:save_schema, %{name: "orders/Order", source: source}, ctx)
 
-    assert {:ok, %{count: 1, schemas: [%{name: "orders/Order", used_by: []}]}} =
+    assert {:ok,
+            %{count: 1, schemas: [%{name: "orders/Order", used_by: [], revision: 1} = listed]}} =
              run(:list_schemas, %{}, ctx)
+
+    # A list row holds no text and no reference: the name says how to refer.
+    refute Map.has_key?(listed, :source)
+    refute Map.has_key?(listed, :reference)
 
     assert {:ok, %{source: ^source}} = run(:get_schema, %{name: "orders/Order"}, ctx)
 

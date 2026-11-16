@@ -115,16 +115,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
-  the pipeline open in the editor. A new pipeline not saved yet is named by
+  the tab (`schemas` and `apis` bring their own tools,
+  `Assistant.Turn.ToolProfile.area/1`) and the pipeline open in the
+  editor. A new pipeline not saved yet is named by
   its draft's `"new:<uuid>"` (`{:pipeline_editor_new_draft, id}` from the
   editor), which the agent joins as it joins a saved one's. Read by
   `AlterneraProxyWeb.Live.Hooks.AssistantHook.page_context/1` at send time.
   """
   def assistant_page_context(assigns) do
+    page =
+      if tab = assigns[:active_tab], do: [page: :pipelines, tab: tab], else: [page: :pipelines]
+
     case {assigns[:selected_pipeline], assigns[:editor_new_draft]} do
-      {%{id: id}, _} when is_binary(id) -> [page: :pipelines, pipeline_id: id]
-      {%{id: nil}, "new:" <> _ = draft} -> [page: :pipelines, pipeline_id: draft]
-      _ -> [page: :pipelines]
+      {%{id: id}, _} when is_binary(id) -> page ++ [pipeline_id: id]
+      {%{id: nil}, "new:" <> _ = draft} -> page ++ [pipeline_id: draft]
+      _ -> page
     end
   end
 
