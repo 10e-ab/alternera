@@ -90,7 +90,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeTest do
   end
 
   defp edit(conn, pipeline) do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view
   end
 
@@ -222,7 +222,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeTest do
     view |> element("#pipeline-linked-exchange-last-match") |> render_click()
 
     assert has_element?(view, "#pipeline-linked-exchange-id", matched.id)
-    assert has_element?(view, "#pipeline-preview-option-source[aria-pressed='true']")
+    # The flow keeps the preview on the choice it settled (the last match).
+    assert has_element?(view, "#pipeline-preview-option-source")
+    refute has_element?(view, "#pipeline-preview-option-source[disabled]")
 
     save(view)
     assert stored_link(pipeline) == matched.id
@@ -239,7 +241,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorLinkedExchangeTest do
   end
 
   test "a new pipeline has the box but no Connect last match", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/pipelines/new")
+    {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-linked-exchange")
     refute has_element?(view, "#pipeline-linked-exchange-last-match")

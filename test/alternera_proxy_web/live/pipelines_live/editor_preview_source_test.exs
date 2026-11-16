@@ -2,8 +2,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
   @moduledoc """
   What the pipeline editor's preview runs against: the pipeline's linked
   exchange or its last match (the newest recorded execution in the last
-  hour), chosen in the "Preview against" selector and kept in the URL
-  (`preview=source|last`). The last match is read when the editor opens and
+  hour), chosen in the "Preview against" selector. The last match is read when the editor opens and
   kept until Refresh, and the preview starts from the request as the client
   sent it, so a last match this very pipeline changed is not changed twice.
   """
@@ -108,8 +107,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
     ])
   end
 
-  defp edit(conn, pipeline, query \\ "") do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit#{query}")
+  defp edit(conn, pipeline) do
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view
   end
 
@@ -206,20 +205,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       {:ok, pipeline: pipeline}
     end
 
-    test "switching re-runs the preview against the other exchange and writes the URL",
+    test "switching re-runs the preview against the other exchange",
          %{conn: conn, pipeline: pipeline} do
       view = edit(conn, pipeline)
       assert previewed?(view, "/linked")
 
       view |> element("#pipeline-preview-option-last") |> render_click()
-      path = assert_patch(view)
-      assert URI.decode_query(URI.parse(path).query)["preview"] == "last"
       assert selected?(view, "last")
       assert previewed?(view, "/matched")
 
       view |> element("#pipeline-preview-option-source") |> render_click()
-      path = assert_patch(view)
-      assert URI.decode_query(URI.parse(path).query)["preview"] == "source"
+      assert selected?(view, "source")
       assert previewed?(view, "/linked")
     end
 
@@ -231,48 +227,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
       |> render_change(%{"pipeline" => %{"name" => "Edited but not saved"}})
 
       view |> element("#pipeline-preview-option-last") |> render_click()
-      assert_patch(view)
+      assert selected?(view, "last")
 
       assert has_element?(view, "#pipeline_name[value='Edited but not saved']")
     end
 
-    test "the URL's choice is kept on a reload", %{conn: conn, pipeline: pipeline} do
-      view = edit(conn, pipeline, "?preview=last")
-
-      assert selected?(view, "last")
-      assert previewed?(view, "/matched")
-    end
-
-    test "preview=source without a link falls back to the last match",
+    test "without a link the last match is chosen, and the link is not offered",
          %{conn: conn, tenant: tenant} do
       matched = exchange(tenant, "/matched")
       pipeline = pipeline(tenant)
       execution(tenant, pipeline, matched, 30)
 
-      view = edit(conn, pipeline, "?preview=source")
+      view = edit(conn, pipeline)
 
       assert has_element?(view, "#pipeline-preview-option-source[disabled]")
       refute selected?(view, "source")
       assert selected?(view, "last")
       assert previewed?(view, "/matched")
-    end
-
-    test "an invalid choice in the URL falls back to the default",
-         %{conn: conn, pipeline: pipeline} do
-      view = edit(conn, pipeline, "?preview=bogus")
-
-      assert selected?(view, "source")
-      assert previewed?(view, "/linked")
-    end
-
-    test "closing the editor drops the choice from the list's URL",
-         %{conn: conn, pipeline: pipeline} do
-      view = edit(conn, pipeline, "?preview=last")
-
-      render_click(view, "close_editor", %{})
-      path = assert_patch(view)
-
-      refute path =~ "preview="
     end
   end
 

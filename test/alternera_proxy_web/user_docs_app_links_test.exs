@@ -56,7 +56,7 @@ defmodule AlterneraProxyWeb.UserDocsAppLinksTest do
     assert problems("/monitor?monitor_tab=http") == []
     assert problems("/tenants/{tenant}?tenants_tab=proxy") == []
     assert problems("/settings?settings_tab=api") == []
-    assert problems("/pipelines/new") == []
+    assert problems("/pipelines/new/flow") == []
 
     assert [_] = problems("/nowhere")
     assert [_] = problems("/monitor?monitor_tab=htp")

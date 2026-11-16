@@ -84,7 +84,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHeaderSuggestionsTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     names = suggested(html, "#{@rewrite}-set-0-name")
     assert "Content-Type" in names
@@ -101,7 +101,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorHeaderSuggestionsTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     add_step(view, "request")
     request = "pipeline-step-before-1"

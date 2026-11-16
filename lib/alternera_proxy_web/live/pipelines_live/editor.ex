@@ -1,10 +1,11 @@
 defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   @moduledoc """
-  The pipeline editor, in the Pipelines page's modal (`PipelinesLive.Index`)
-  or, with the Workbench on, a Workbench tab
-  (`AlterneraProxyWeb.Workbench.PipelineEditorItem`). Its messages to its
+  The pipeline editor, the flow's Parallel and Text layouts
+  (`PipelinesLive.FlowParallel`, `embedded: true`) on the flow page
+  (`PipelinesLive.Flow`) and in the Workbench's flow tab
+  (`AlterneraProxyWeb.Workbench.PipelineFlowItem`). Its messages to its
   LiveView process are the host's to handle; both hosts hand them to
-  `AlterneraProxyWeb.Live.Shared.PipelineEditorHost`. A new pipeline's host
+  `AlterneraProxyWeb.Live.Shared.PipelineEditorHost` (`FlowParallel.message/3`). A new pipeline's host
   may name the draft session to join (`new_document_id`, `"new:<uuid>"`),
   so the editor drawn again later finds its draft.
 
@@ -405,18 +406,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   # The page rendered the editor again with the pipeline it opened on (a
   # patch that changed `preview_choice`): the unsaved edits stay, only the other
   # assigns and the preview's exchange follow.
-  def update(%{pipeline: given} = assigns, %{assigns: %{given_pipeline: given}} = socket) do
-    {:ok,
-     socket
-     |> assign(Map.delete(assigns, :pipeline))
-     |> assign(:read_only_access, Map.get(assigns, :read_only, socket.assigns.read_only_access))
-     |> assign_dom_prefix()
-     |> SessionBridge.put_read_only()
-     |> PreviewRuntime.assign_opened_exchange()
-     |> PreviewRuntime.assign_preview_target()
-     |> PreviewRuntime.refresh_preview()
-     |> TextMode.assign_ai()
-     |> maybe_reveal_step()}
+  def update(%{pipeline: given} = assigns, %{assigns: %{given_pipeline: given}} = socket),
+    do: {:ok, follow_assigns(socket, assigns)}
+
+  # The same pipeline as saved since, which the flow hands on as it
+  # follows every save (`FlowState.follow_saved/4`). In its editing
+  # session the editor shows the session's draft, and the session reports
+  # the save (a clean draft takes it, one with unsaved edits is diverged:
+  # Take theirs or Overwrite), so the form is not read again from it.
+  def update(
+        %{pipeline: %{id: id} = given} = assigns,
+        %{assigns: %{given_pipeline: %{id: id}, editing: %{}}} = socket
+      )
+      when not is_nil(id) do
+    {:ok, socket |> assign(:given_pipeline, given) |> follow_assigns(assigns)}
   end
 
   def update(%{pipeline: given} = assigns, socket) do
@@ -507,7 +510,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_new(:preview_parameter_edits, fn -> %{} end)
       |> assign_new(:preview_as_call, fn -> nil end)
       # The drafts of the pipelines it calls open beside it in the
-      # Workbench (`SessionBridge.tell_draft/1`); none on the Pipelines page.
+      # Workbench (`SessionBridge.tell_draft/1`); none on the flow page.
       |> assign_new(:called_drafts, fn -> %{} end)
       # The preview's Context group (spec 063): nil until the user edits
       # it (the rows are then worked out from the wrappers), else the rows.
@@ -567,6 +570,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     {:ok, socket}
   end
 
+  # The host's other assigns, taken while the editor keeps its form: the
+  # unsaved edits stay, and the preview's exchange follows.
+  defp follow_assigns(socket, assigns) do
+    socket
+    |> assign(Map.delete(assigns, :pipeline))
+    |> assign(:read_only_access, Map.get(assigns, :read_only, socket.assigns.read_only_access))
+    |> assign_dom_prefix()
+    |> SessionBridge.put_read_only()
+    |> PreviewRuntime.assign_opened_exchange()
+    |> PreviewRuntime.assign_preview_target()
+    |> PreviewRuntime.refresh_preview()
+    |> TextMode.assign_ai()
+    |> maybe_reveal_step()
+  end
+
   # `reveal_step` (`{id, ref}`, the page's `?step=` param, a step id or
   # a node key, `reveal_target/2`): the node, the containers and
   # branches or catches around it and its section unfold, and the
@@ -577,7 +595,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   # changes nothing and is logged.
 
   # What every DOM id of the editor starts with (`dom_prefix`): nothing on
-  # the Pipelines page, the pane's prefix in another pane of the Workbench
+  # the flow page, the pane's prefix in another pane of the Workbench
   # (`Workbench.dom_prefix/1`), so two editors drawn at once have ids of
   # their own. Its form's id is what the editing session's events to the
   # `EditingFocus` hook name (`EditingFeedback.push/3`).
@@ -735,7 +753,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   editor's LiveView process. A page gets it as it is; the Workbench, which
   can draw two editors at once (one in each pane), gets it as
   `{:workbench_item, host_tag, message}`, `host_tag` being the key of the
-  tab the editor is drawn in (`Workbench.PipelineEditorItem`), so it reaches
+  tab the editor is drawn in (`Workbench.PipelineFlowItem`), so it reaches
   that tab and no other.
   """
   def notify_host(socket, message) do
@@ -1223,8 +1241,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
 
     ~H"""
     <%!-- The component's root carries the pipeline in its id. A live patch
-         from one pipeline's editor to another's (PipelinesLive.Index keeps
-         the page) would otherwise morph this editor's root into the next
+         from one pipeline's editor to another's (a host that keeps the
+         page) would otherwise morph this editor's root into the next
          one's: the client never sees the old component leave, never has
          the server destroy it, and a patch back to it renders children the
          client has pruned ("no component for CID"). `#pipeline-editor`

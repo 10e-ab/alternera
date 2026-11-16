@@ -231,7 +231,7 @@
             <a
               :if={@can_write_pipelines}
               id="new-pipeline-link"
-              href={editor_path(@current_uri, ~p"/pipelines/new/flow")}
+              href={flow_link_path(@current_uri, ~p"/pipelines/new/flow")}
               data-workbench-open="pipeline-flow:new"
               data-phx-link="redirect"
               data-phx-link-state="push"
@@ -325,7 +325,7 @@
             id="pipelines-off-page"
             changes={@off_page_changes}
             noun="pipeline"
-            href={&editor_path(@current_uri, "/pipelines/#{&1}/edit")}
+            href={&flow_link_path(@current_uri, "/pipelines/#{&1}/flow")}
             dismiss="dismiss_off_page_changes"
           />
         </div>
@@ -671,66 +671,6 @@
           goto_event="goto_page"
         />
 
-        <%!-- No visible title: the editor's own heading names it, with the
-              help link and History beside it; aria_label names the dialog. --%>
-        <.alternera_modal
-          id="pipeline-editor-modal"
-          show={@show_editor}
-          title=""
-          aria_label={
-            cond do
-              not @can_write_pipelines -> "View Pipeline"
-              @selected_pipeline && @selected_pipeline.id -> "Edit Pipeline"
-              true -> "New Pipeline"
-            end
-          }
-          on_cancel="close_editor"
-          float_header
-          size="full"
-          stack_key={editor_stack_key(@selected_pipeline)}
-          stack_title={PipelineEditorHost.title(@selected_pipeline, @can_write_pipelines)}
-          stack_base={@return_to || @current_uri}
-          stack_patch={ModalEditorNav.live_paths(AlterneraProxyWeb.PipelinesLive.Index)}
-        >
-          <:body>
-            <%= if @show_editor do %>
-              <.live_component
-                module={AlterneraProxyWeb.PipelinesLive.Editor}
-                id={@selected_pipeline.id || :new}
-                pipeline={@selected_pipeline}
-                tenant_id={@tenant_id}
-                current_user={@current_user}
-                read_only={not @can_write_pipelines}
-                preview_choice={@editor_preview}
-                opened_from_exchange_id={@editor_opened_exchange}
-                reveal_step={@editor_reveal_step}
-              />
-            <% end %>
-          </:body>
-          <%!-- The editor's buttons float in the modal's actions so they stay
-               on screen however long the pipeline is. Save submits the editor
-               component's form through the `form` attribute; the submit event
-               is handled where the form says (the component). --%>
-          <%!-- Save keeps the editor open. Close asks first while the draft
-               has unsaved changes: the row turns into the question, in the
-               page, and Save and close lives on there. The actions row is
-               flex-row-reverse: Save sits rightmost. --%>
-          <:actions :if={@show_editor and not @editor_host.close_warning}>
-            <PipelineEditorHost.save_bar
-              warnings={PipelineEditorHost.save_warnings(@editor_host, @selected_pipeline)}
-              can_save={@can_write_pipelines and not @editor_host.watching}
-              close_event="close_editor"
-            />
-          </:actions>
-          <:actions :if={@show_editor and @editor_host.close_warning}>
-            <PipelineEditorHost.close_warning
-              saved={not is_nil(@selected_pipeline.id)}
-              discard_target={"#pipeline-editor-component-#{@selected_pipeline.id || :new}"}
-              modal_stack
-            />
-          </:actions>
-        </.alternera_modal>
-
         <.alternera_modal
           id="pipeline-test-modal"
           show={@show_test}
@@ -839,8 +779,7 @@
 
     <%!-- Pipeline executions modal: it keeps what it shows and follows
           `pipeline_executions` in the URL (spec 066). This page is its home:
-          its Edit opens the editor above as a patch, and the editor's Close
-          patches back to it. --%>
+          its links open the pipeline's flow. --%>
     <.live_component
       module={AlterneraProxyWeb.Components.PipelineExecutionsModal}
       id="pipelines-pipeline-executions-modal"

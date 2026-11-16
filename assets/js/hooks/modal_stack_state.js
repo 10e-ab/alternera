@@ -217,11 +217,11 @@ export const markPush = (stack, key, now = Date.now(), top = null) => ({
 // A stack of two or more that has no top yet (a reload of an older copy, a
 // second modal that came by something other than a link) pins at `top`, the
 // top its modal on screen has, centred, on its first render.
-// Whether an editor is in the stack (a `pipeline:` or `test:` key): its
+// Whether an editor is in the stack (a `test:` key): its
 // modals then sit at the top of the window, as the Workbench's do, instead
 // of at a viewer's corner, so the editor gets the height.
 export const hasEditor = (stack) =>
-  stack.entries.some((e) => e.key.startsWith("pipeline:") || e.key.startsWith("test:"));
+  stack.entries.some((e) => e.key.startsWith("test:"));
 
 export function pinAt(stack, top) {
   if (!stacked(stack) || stack.top !== null) return stack;
@@ -346,10 +346,10 @@ export const closeAll = (stack) => ({
 
 // Whether `url` (a path, or a URL on `origin`) is one of `routes`: the route
 // patterns of the LiveView a modal is on, space-separated, as the modal's
-// `data-stack-patch` lists them ("/pipelines /pipelines/new
-// /pipelines/:id/edit"). A `:name` segment matches any one non-empty
-// segment; the query is not looked at. A URL that matches is reached with a
-// live patch, which keeps the page mounted; any other with a navigation.
+// `data-stack-patch` lists them ("/tests /tests/new /tests/:id/edit"). A
+// `:name` segment matches any one non-empty segment; the query is not looked
+// at. A URL that matches is reached with a live patch, which keeps the page
+// mounted; any other with a navigation.
 export function servedBy(routes, url, origin = "http://localhost") {
   if (typeof routes !== "string" || typeof url !== "string" || url === "") return false;
 

@@ -90,7 +90,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ContextPanelTest do
 
   test "the panel edits the rows and save stores them normalized", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, %{})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-context-empty")
     assert has_element?(view, "#pipeline-context a[data-help-topic=pipeline_context]")
@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ContextPanelTest do
         before: [@write_request_id]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-context-0-name[value='request_id']")
     refute has_element?(view, "#pipeline-context-undeclared")
@@ -151,7 +151,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ContextPanelTest do
 
   test "a save refused on the declaration shows under the panel", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, %{})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("#pipeline-context-add") |> render_click()
     view |> element("#pipeline-context-add") |> render_click()
@@ -192,13 +192,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ContextPanelTest do
         ]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{endpoint.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{endpoint.id}/flow?pipeline_layout=parallel")
 
     wrapper = "#pipeline-nesting-wrapper-#{owner.id}"
     assert has_element?(view, "#{wrapper}-context-request_id[data-reads='true']")
     assert has_element?(view, "#{wrapper}-context-arrived[data-reads='false']")
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{owner.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{owner.id}/flow?pipeline_layout=parallel")
 
     inner = "#pipeline-nesting-inner-#{endpoint.id}"
     assert has_element?(view, "#{inner}-reads-request_id")

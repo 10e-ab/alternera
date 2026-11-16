@@ -2030,7 +2030,10 @@
               id={"body-transformations-off-refuse-#{id}"}
             >
               <.link
-                navigate={~p"/pipelines/#{id}/edit"}
+                navigate={AlterneraProxyWeb.PipelinesLive.FlowComponents.flow_path(to_string(id))}
+                data-workbench-open={
+                  AlterneraProxyWeb.PipelinesLive.FlowComponents.workbench_key(to_string(id))
+                }
                 class="text-indigo-600 dark:text-indigo-300 hover:underline"
               >
                 {name}
@@ -2052,7 +2055,10 @@
               id={"body-transformations-off-bypass-#{id}"}
             >
               <.link
-                navigate={~p"/pipelines/#{id}/edit"}
+                navigate={AlterneraProxyWeb.PipelinesLive.FlowComponents.flow_path(to_string(id))}
+                data-workbench-open={
+                  AlterneraProxyWeb.PipelinesLive.FlowComponents.workbench_key(to_string(id))
+                }
                 class="text-indigo-600 dark:text-indigo-300 hover:underline"
               >
                 {name}

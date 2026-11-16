@@ -108,7 +108,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessScopesTest do
   describe "the editor's Details column" do
     test "shows the stored scopes with a hint", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{access_scopes: ["orders:read", "orders:write"]})
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                view,
@@ -121,7 +121,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessScopesTest do
 
     test "typed scopes are saved", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       view
       |> form("#pipeline-editor-form", %{
@@ -141,7 +141,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessScopesTest do
 
     test "a scope with a quote is shown as an error", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       view
       |> form("#pipeline-editor-form", %{"pipeline" => %{"access_scopes" => ~s(ok bad"one)}})
@@ -152,7 +152,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessScopesTest do
 
     test "an unrelated save keeps the scopes", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{access_scopes: ["orders:read"]})
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       save(view, pipeline, %{"name" => "Renamed with scopes"})
 
@@ -173,7 +173,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessScopesTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline_access_scopes[disabled][value='orders:read']")
       assert has_element?(view, "#pipeline-access-clear")
@@ -191,7 +191,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessScopesTest do
     end
 
     test "Clear access empties the scopes", %{conn: conn, pipeline: pipeline} do
-      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
 
       view |> element("#pipeline-access-clear") |> render_click()
       assert has_element?(view, "#pipeline_access_scopes[value='']")

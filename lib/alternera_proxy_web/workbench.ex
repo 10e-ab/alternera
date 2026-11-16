@@ -15,16 +15,14 @@ defmodule AlterneraProxyWeb.Workbench do
   `"test-execution:<execution id>"` (`Workbench.TestExecutionItem`),
   `"pipeline-executions:<exchange id>"` (`Workbench.PipelineExecutionsItem`),
   `"exchange:<exchange id>"` (`Workbench.ExchangeItem`),
-  `"pipeline-flow:<pipeline id>"` (`Workbench.PipelineFlowItem`),
+  `"pipeline-flow:<pipeline id>"` (`Workbench.PipelineFlowItem`; a new
+  pipeline's is `"pipeline-flow:new"`, seeded with a query,
+  `"pipeline-flow:new?from_exchange=<id>"`, which opens as
+  `"pipeline-flow:new:<uuid>"`),
   `"pipeline-history:<pipeline id>"` (`Workbench.PipelineHistoryItem`)
   and the test editor, `"test:<test id>"` or, for a test not saved yet,
   `"test:new"` with the seed as a query (`"test:new?type=spy&from_exchange=<id>"`,
   `Workbench.TestEditorItem.new_key/1`), which opens as `"test:new:<uuid>"`,
-  and the pipeline editor, `"pipeline:<pipeline id>"` (with the preview's
-  exchange as a query, `"pipeline:<id>?exchange=<exchange id>"`, which the
-  tab keeps without making it part of its key) or `"pipeline:new"` with the
-  seed as a query (`"pipeline:new?from_exchange=<id>"`), which opens as
-  `"pipeline:new:<uuid>"` (`Workbench.PipelineEditorItem`),
   and the pipeline test editor, `"pipeline-test:<test id>"` or, for a test
   not saved yet, `"pipeline-test:new?pipeline=<pipeline id>"`, which opens
   as `"pipeline-test:new:<uuid>"` (`Workbench.PipelineTestEditorItem`),
@@ -69,7 +67,6 @@ defmodule AlterneraProxyWeb.Workbench do
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
   alias AlterneraProxyWeb.Workbench.ExchangeItem
-  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
   alias AlterneraProxyWeb.Workbench.PipelineExecutionsItem
   alias AlterneraProxyWeb.Workbench.PipelineFlowItem
   alias AlterneraProxyWeb.Workbench.PipelineHistoryItem
@@ -308,7 +305,6 @@ defmodule AlterneraProxyWeb.Workbench do
           PipelineHistoryItem,
           ExchangeItem,
           TestEditorItem,
-          PipelineEditorItem,
           PipelineTestEditorItem,
           ReplayItem,
           ReleaseCompareItem,

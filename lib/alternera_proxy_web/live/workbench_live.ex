@@ -120,7 +120,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   alias AlterneraProxyWeb.LiveUserAuth
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.Item
-  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
+  alias AlterneraProxyWeb.Workbench.PipelineFlowItem
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorItem
   alias AlterneraProxyWeb.Workbench.Tabs
 
@@ -130,10 +130,10 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   # caller's preview follows about a second after the last key.
   @called_drafts_ms 500
 
-  # The item types the pause settles drafts for: the pipeline tabs' called
+  # The item types the pause settles drafts for: the flow tabs' called
   # drafts, and the pipeline test tabs' owner drafts
   # (`PipelineTestEditorItem.sync_owner_drafts/2`).
-  @draft_types [PipelineEditorItem, PipelineTestEditorItem]
+  @draft_types [PipelineFlowItem, PipelineTestEditorItem]
 
   on_mount {AlterneraProxyWeb.LiveSessionAuth, :default}
   on_mount {__MODULE__, :user}
@@ -795,14 +795,14 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   # The pause after the last draft change or tab change is over: each
   # pipeline tab's preview gets the drafts of the pipelines it calls that
-  # are open beside it (`PipelineEditorItem.sync_called_drafts/2`).
+  # are open beside it (`PipelineFlowItem.sync_called_drafts/2`).
   def handle_info(:workbench_called_drafts, socket) do
     tabs = socket.assigns.tabs
 
     drawn = Tabs.drawn(tabs)
 
     tabs =
-      PipelineEditorItem.sync_called_drafts(tabs.tabs, drawn)
+      PipelineFlowItem.sync_called_drafts(tabs.tabs, drawn)
       |> Kernel.++(PipelineTestEditorItem.sync_owner_drafts(tabs.tabs, drawn))
       |> Enum.reduce(tabs, fn {key, state}, tabs -> Tabs.put_state(tabs, key, state) end)
 

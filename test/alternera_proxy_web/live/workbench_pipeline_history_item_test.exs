@@ -1,9 +1,8 @@
 defmodule AlterneraProxyWeb.WorkbenchPipelineHistoryItemTest do
   @moduledoc """
   A pipeline's version history as a Workbench tab
-  (`Workbench.PipelineHistoryItem`): the editor's History button opens it,
-  the tab lists the versions and restores one, and answers the restore
-  itself.
+  (`Workbench.PipelineHistoryItem`): the tab lists the versions and
+  restores one, and answers the restore itself.
 
   As in `workbench_viewer_items_test.exs`, the hook's events are pushed
   with `render_hook/3`.
@@ -49,21 +48,6 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineHistoryItemTest do
     {:ok, conn: log_in_user(conn, user), user: user, tenant: tenant, pipeline: pipeline}
   end
 
-  test "the editor's History button opens the tab when the Workbench is up", %{
-    conn: conn,
-    pipeline: pipeline
-  } do
-    # The Workbench is off in tests: the page draws the editor, and the
-    # button carries the key the Workbench hook would open.
-    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
-
-    assert has_element?(
-             view,
-             ~s(#pipeline-editor-history[data-workbench-open="pipeline-history:#{pipeline.id}"]),
-             "History"
-           )
-  end
-
   describe "the tab" do
     setup do
       set_feature_flag(:workbench_enabled, true)
@@ -99,7 +83,12 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineHistoryItemTest do
       assert has_element?(view, "#workbench-tab-0-select", "History · #{pipeline.name}")
       item = "#" <> Workbench.item_dom_id(key)
       assert has_element?(view, "#{item} #wb-pipeline-history-#{pipeline.id}")
-      assert has_element?(view, "#workbench-pipeline-history-edit", "Open in editor")
+
+      assert has_element?(
+               view,
+               "#workbench-pipeline-history-edit[data-workbench-open='pipeline-flow:#{pipeline.id}']",
+               "Open flow"
+             )
 
       view
       |> element("button[phx-click='toggle_expand'][phx-value-version-id='#{create.id}']")

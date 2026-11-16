@@ -4261,48 +4261,6 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     end
   end
 
-  @doc """
-  What an Edit Pipeline link opens in the Workbench (`data-workbench-open`,
-  `AlterneraProxyWeb.Workbench.PipelineEditorItem`): the pipeline's editor
-  tab, previewing `exchange_id` when one is given (`"pipeline:<id>"` or
-  `"pipeline:<id>?exchange=<exchange id>"`). With the Workbench off the
-  link follows its `navigate` (`pipeline_edit_path/4`) as before.
-  """
-  def pipeline_workbench_key(pipeline_id, exchange_id \\ nil)
-
-  def pipeline_workbench_key(pipeline_id, exchange_id)
-      when is_binary(exchange_id) and exchange_id != "",
-      do: "pipeline:#{pipeline_id}?" <> URI.encode_query(%{"exchange" => exchange_id})
-
-  def pipeline_workbench_key(pipeline_id, _exchange_id), do: "pipeline:#{pipeline_id}"
-
-  @doc """
-  The pipeline editor's path for a pipeline, with its tenant.
-
-  The editor resolves the pipeline in the tab's tenant, so a link from an
-  exchange or execution seen in another tab tenant (the Load Test one, say)
-  must carry the pipeline's own: `PipelinesLive.Index` switches the tab to
-  `tenant_id` before it loads the pipeline, instead of finding nothing and
-  falling back to the list. Used by the links that still open the editor
-  (an execution's open their pipeline's flow, `FlowComponents.flow_path/3`).
-
-  `exchange_id` is the exchange the link was clicked from (the execution's
-  `exchange_id`, or the expanded exchange row's id). It travels as
-  `exchange=<id>`: the editor offers it as the **Linked exchange** preview
-  target and as a one-click "Link it" in its Connected Exchange box, without
-  changing the pipeline's linked exchange on its own.
-  """
-  def pipeline_edit_path(pipeline_id, tenant_id, return_to, exchange_id \\ nil) do
-    query =
-      [{"tenant_id", tenant_id}, {"exchange", exchange_id}, {"return_to", return_to}]
-      |> Enum.filter(fn {_key, value} -> is_binary(value) and value != "" end)
-
-    case query do
-      [] -> "/pipelines/#{pipeline_id}/edit"
-      _ -> "/pipelines/#{pipeline_id}/edit?" <> URI.encode_query(query)
-    end
-  end
-
   # A taken branch by its place and, when it has one, its name (its
   # description, else its id; the first line, cut at 60 characters).
   defp named_branch(index, name) when is_binary(name) and name != "" do

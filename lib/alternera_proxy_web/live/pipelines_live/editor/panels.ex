@@ -82,9 +82,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxyWeb.Components.EnabledSwitch
   alias AlterneraProxyWeb.Components.HostPatternField
-  alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
 
   @doc """
   The pipeline's Enabled field, in the sticky heading (`EnabledSwitch`).
@@ -714,27 +714,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
                 context.{name}
               </span>
             </span>
-            <%!-- The modal stack: the editor this opens goes on as a new
-                 tab, and its Close comes back here (data-return-to-current,
-                 assets/js/hooks/live_link_urls.js). A patch: the page stays
-                 mounted. With the Workbench on, `data-workbench-open` opens
-                 it as a Workbench tab after this one instead. --%>
+            <%!-- Its flow, previewing the exchange this editor previews: a
+                 Workbench tab after this one, the flow page with the
+                 Workbench off. --%>
             <.link
               id={"#{@dom_prefix}pipeline-nesting-inner-#{entry.pipeline.id}-open"}
-              patch={
-                PipelineExecutionComponents.pipeline_edit_path(
-                  entry.pipeline.id,
-                  nil,
-                  nil,
-                  @exchange_id
-                )
-              }
+              navigate={FlowComponents.flow_path(to_string(entry.pipeline.id), @exchange_id)}
               data-workbench-open={
-                PipelineExecutionComponents.pipeline_workbench_key(entry.pipeline.id, @exchange_id)
+                FlowComponents.workbench_key(to_string(entry.pipeline.id), @exchange_id)
               }
-              data-return-to-current
-              title="Edit pipeline"
-              aria-label={"Edit #{entry.pipeline.name}"}
+              title="Open the pipeline's flow"
+              aria-label={"Edit #{entry.pipeline.name} in its flow"}
               class="ml-auto inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
@@ -804,27 +794,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
                 {name}
               </span>
             </span>
-            <%!-- The modal stack: the editor this opens goes on as a new
-                 tab, and its Close comes back here (data-return-to-current,
-                 assets/js/hooks/live_link_urls.js). A patch: the page stays
-                 mounted. With the Workbench on, `data-workbench-open` opens
-                 it as a Workbench tab after this one instead. --%>
+            <%!-- Its flow, previewing the exchange this editor previews: a
+                 Workbench tab after this one, the flow page with the
+                 Workbench off. --%>
             <.link
               id={"#{@dom_prefix}pipeline-nesting-wrapper-#{entry.pipeline.id}-open"}
-              patch={
-                PipelineExecutionComponents.pipeline_edit_path(
-                  entry.pipeline.id,
-                  nil,
-                  nil,
-                  @exchange_id
-                )
-              }
+              navigate={FlowComponents.flow_path(to_string(entry.pipeline.id), @exchange_id)}
               data-workbench-open={
-                PipelineExecutionComponents.pipeline_workbench_key(entry.pipeline.id, @exchange_id)
+                FlowComponents.workbench_key(to_string(entry.pipeline.id), @exchange_id)
               }
-              data-return-to-current
-              title="Edit pipeline"
-              aria-label={"Edit #{entry.pipeline.name}"}
+              title="Open the pipeline's flow"
+              aria-label={"Edit #{entry.pipeline.name} in its flow"}
               class="ml-auto inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
             >
               <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit

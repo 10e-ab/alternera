@@ -93,7 +93,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
     user_conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     for suffix <- ~w(record-exchange record-execution response-decompression send-server-timing
                      pipeline-calls-send-traceparent) do
@@ -115,7 +115,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert view
            |> element("##{@prefix}-send-server-timing option[value='']")
@@ -132,7 +132,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     change(view, "record-exchange", "false")
     assert has_element?(view, "##{@prefix}-record-exchange option[value='false'][selected]")
@@ -146,7 +146,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
 
   test "two lines of request body patterns store a two-element list; clearing removes the key",
        %{user_conn: conn, tenant: tenant, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     change(view, "redact-request-body", "  secret=\\w+ \n\n\"token\":\"[^\"]*\"\n")
     save(view, pipeline)
@@ -155,7 +155,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
              ["secret=\\w+", "\"token\":\"[^\"]*\""]
 
     # The save navigates away; reopened, the list is shown one per line.
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert view |> element("##{@prefix}-redact-request-body") |> render() =~
              "secret=\\w+\n&quot;token&quot;"
@@ -171,7 +171,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     change(view, "redact-response-body", "(unclosed")
     capture_log(fn -> save(view, pipeline) end)
@@ -200,7 +200,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
         ]
       )
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert view |> element("##{@prefix}-invalid") |> render() =~ "record_exchange"
     refute has_element?(view, "##{@prefix}-record-exchange option[selected]")
@@ -208,7 +208,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
 
   test "a read-only editor refuses changes", %{conn: conn, tenant: tenant, pipeline: pipeline} do
     conn = log_in_user(conn, MaskingFixtures.member(tenant, "log_viewer"))
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     capture_log(fn -> change(view, "record-exchange", "false") end)
 

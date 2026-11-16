@@ -129,7 +129,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
     pipeline: pipeline
   } do
     only = granted(tenant, "Billing bot")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "request")
 
     assert has_element?(view, "##{@card} [data-step-editor='request'][data-side='request']")
@@ -180,7 +180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
         auth_match: :any
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "request")
 
     select = "##{@card}-proxy-user"
@@ -196,7 +196,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "request")
 
     assert has_element?(view, "##{@card}-no-proxy-users", "Pipelines may act as this user")
@@ -206,7 +206,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "request")
 
     type_into(view, "#{@card}-url", "https://${var.host}/x")
@@ -228,7 +228,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
   } do
     first = granted(tenant, "A bot")
     _other = granted(tenant, "B bot")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "request")
 
     type_into(view, "#{@card}-method", "POST")
@@ -337,7 +337,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
     end
 
     defp trace_step(conn, pipeline) do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "request")
       type_into(view, "#{@card}-url", "https://api.example.test/items")
       view
@@ -431,7 +431,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
 
   describe "the To list" do
     test "offers the Request step's outputs only", %{conn: conn, pipeline: pipeline} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "request")
 
       values =
@@ -451,7 +451,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       pipeline: pipeline
     } do
       _bot = granted(tenant, "Only bot")
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "request")
       type_into(view, "#{@card}-url", "https://api.example.test/orders")
 
@@ -501,7 +501,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
 
       refute Map.has_key?(settings, "target")
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "##{@card}-to-1-output option[value='status'][selected]")
       assert has_element?(view, "##{@card}-to-2-key[value='ETag']")
 
@@ -535,7 +535,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
           ]
         })
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "##{@card}-to-0-output option[value='body'][selected]")
       assert has_element?(view, "##{@card}-to-0-loc-target-address[value='lookup']")
@@ -559,7 +559,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       pipeline: pipeline
     } do
       _bot = granted(tenant, "Only bot")
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "request")
       type_into(view, "#{@card}-url", "https://api.example.test/orders")
 
@@ -583,7 +583,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "request")
 
       if has_element?(view, "##{@card}-to-0"),
@@ -616,7 +616,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       |> Ash.create!(authorize?: false, tenant: tenant.id)
 
     {:ok, view, _html} =
-      live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+      live(
+        conn,
+        "/pipelines/new/flow?pipeline_layout=parallel&" <>
+          URI.encode_query(from_exchange: exchange.id)
+      )
 
     add_step(view, "request")
     type_into(view, "#{@card}-url", "https://api.example.test/lookup")
@@ -641,7 +645,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "request")
 
       type_into(view, "#{@card}-url", "")

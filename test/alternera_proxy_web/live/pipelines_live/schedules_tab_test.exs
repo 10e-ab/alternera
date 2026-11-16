@@ -337,7 +337,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTabTest do
 
       assert has_element?(
                view,
-               "#pipelines-schedule-pipeline-#{schedule.id}[data-workbench-open='pipeline:#{ctx.pipeline.id}']"
+               "#pipelines-schedule-pipeline-#{schedule.id}[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}']"
              )
     end
 

@@ -202,16 +202,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
       assert outcome(view) == "failed"
     end
 
-    test "from the editor's Tests panel", ctx do
-      view = open_page(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
-      view |> element("#pipeline-tests-toggle") |> render_click()
-      view |> element("#pipeline-tests-review") |> render_click()
-
-      assert has_element?(view, "#pipeline-test-review")
-      assert has_element?(view, "#pipeline-test-review-name", ctx.saved.name)
-      assert outcome(view) == "failed"
-    end
-
     test "Ignore a header in this test", ctx do
       view = open_page(ctx.conn)
       view |> element("#pipelines-review-failures") |> render_click()
@@ -472,23 +462,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
 
     view |> element("#pipeline-test-review-close") |> render_click()
     refute has_element?(view, "#pipeline-test-review")
-  end
-
-  test "a log viewer has no entry to the review", ctx do
-    {pipeline, _test} = pipeline_with_test(ctx, "parts.example")
-    break_header(ctx, pipeline)
-    viewer = log_in_user(ctx.conn, MaskingFixtures.member(ctx.tenant, "log_viewer"))
-
-    view = open_page(viewer, "/pipelines?pipelines_group_by=team")
-    refute has_element?(view, "#pipelines-review-failures")
-    refute has_element?(view, "#pipelines-tree-node-review-0")
-
-    render_click(view, "review_pipeline_test_failures", %{})
-    refute has_element?(view, "#pipeline-test-review")
-
-    editor = open_page(viewer, "/pipelines/#{pipeline.id}/edit")
-    editor |> element("#pipeline-tests-toggle") |> render_click()
-    refute has_element?(editor, "#pipeline-tests-review")
   end
 
   test "two people in the review see each other", ctx do

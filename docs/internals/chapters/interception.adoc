@@ -6703,7 +6703,7 @@ operation per method of every pipeline with a method condition and a
 template under the base path, the base path stripped from the template
 (`BasePath.strip/2`; a template outside it is skipped with the reason),
 its facts from that operation's endpoint. `ApiDefinitions.PipelineSeed` builds the unsaved
-pipeline the editor opens for a not-implemented operation
+pipeline a new flow opens on for a not-implemented operation
 (`from_operation`): the host, method and template conditions (the base
 path joined before the operation's path), the
 `operationId` as its name and the default Implementation for where the
@@ -7739,8 +7739,8 @@ original head (`Proxy.OriginalRequest.of_exchange/1`) when a pipeline
 changed the head and its URL has a host, the recorded `url` and `method`
 otherwise, since the exchange records the head as forwarded and a pipeline
 matches the head before the pipelines. Only the URL is needed, so an
-exchange without a response is a source too. The editor opens on it from **Create Pipeline**
-(`/pipelines/new?from_exchange=<id>`), and the `Pipeline`
+exchange without a response is a source too. A new pipeline's flow opens on it from **Create Pipeline**
+(`/pipelines/new/flow?from_exchange=<id>`), and the `Pipeline`
 `:create_from_exchange` action (`POST .../pipelines/from-exchange`, MCP
 `create_pipeline_from_exchange`) creates it at once through
 `Pipelines.Changes.SeedFromExchange`, which reads the exchange as
@@ -8123,32 +8123,33 @@ step entries (`entry_phase/1`), outermost first, as recorded; the
 `step_outcomes/1` rows mask their variables and URLs under the viewer's
 scope (`vars_scope`), as the executions view does.
 
-The `step=<step id>` URL parameter on `/pipelines/:id/edit` brings one
-step into view for the viewer who opened the link. `PipelinesLive.Index`
-takes a value of 1 to 80 word characters, `:`, `.` or `-`, hands the
-editor `reveal_step` (`{id, ref}`, a unique ref) and patches the
-parameter out of the URL with `replace: true`, every other parameter
-kept, so a reload does not jump again; the disconnected render leaves it
-for the connected mount. The editor acts on each ref once. It looks the
+The `step=<step id>` URL parameter on `/pipelines/:id/flow` brings one
+step into view for the viewer who opened the link. `PipelinesLive.Flow`
+hands it to `FlowParallel.show_step/3` on the connected mount and on a
+patch, and patches the parameter out of the URL with `replace: true`,
+every other parameter kept, so a reload does not jump again; the
+disconnected render leaves it for the connected one. `show_step/3` takes
+a value of 1 to 80 word characters, `:`, `.` or `-`; on the canvas it
+selects the node with that step id, in Parallel and Text it hands the
+editor `reveal_step` (`{id, ref}`, a unique ref). The editor acts on each ref once. It looks the
 node up by its step id (the stored `id`, the one a link can know), then by
 its editor node key, which lives only as long as the editor; it unfolds
 the node, every container and branch or catch around it and its section,
 and pushes `pipeline_scroll_to_node` with `flash: true`. The folding is
 the page's own state and the editing focus does not move, so the draft's
 other clients see nothing. A value no node has, or one that is not
-id-shaped, is logged as a warning and changes nothing.
+id-shaped, is logged as a warning (`Pipeline flow: ignoring step=…` for
+the latter) and changes nothing.
 
 The editor (`PipelinesLive.Editor`, `PipelinesLive.PreviewPanel`) runs
 the preview against the exchange it was opened from, the linked exchange
-or the last match, whichever the selector names (the
-`preview=opened|source|last` URL parameter, which `PipelinesLive.Index`
+or the last match, whichever the flow's preview selector names (the
+flow state's `preview_choice`, which `FlowParallel.editor_assigns/4`
 hands the editor as `preview_choice`), defaulting to the opened exchange,
 else the linked exchange. The opened exchange is the `exchange=<id>`
-parameter every Edit Pipeline link on an execution or an exchange carries
-(`PipelineExecutionComponents.pipeline_edit_path/4`); `Index` passes a
-value that casts as a UUID as `opened_from_exchange_id`, keeps it in the
-address when the selector patches `preview=`, and drops it from the
-list's URL with `preview` and `step`. The editor checks it once it
+parameter every link to a pipeline's flow from an execution or an
+exchange carries (`FlowComponents.flow_path/3`); the flow hands it to the
+editor as `opened_from_exchange_id`. The editor checks it once it
 connects, as Update checks a pasted id (`Ash.get/3` of the
 `HttpExchange` as the viewer in the tenant); one that fails is not
 offered and the Preview column says so. It is preview-only and never

@@ -1,11 +1,11 @@
 defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
   @moduledoc """
-  Where the pipeline editor opens from with the Workbench on (step 4 of
-  `docs/WORKBENCH_DESIGN.md`): the Pipelines page's New,
-  the `/pipelines/:id/edit` and `/pipelines/new` routes (which then show the
-  list), and Create pipeline from an exchange (the monitor, Search, the trace
-  item). The list's and an execution's Pipeline links, an exchange's pipeline
-  Show, and the Pipeline Executions item's View pipeline, open the pipeline's flow
+  Where a pipeline's flow opens from with the Workbench on (step 4 of
+  `docs/WORKBENCH_DESIGN.md`): the Pipelines page's New, and Create
+  pipeline from an exchange (the monitor, Search, the trace item), as a new
+  pipeline's flow seeded from it (`pipeline-flow:new?from_exchange=`). The
+  list's and an execution's Pipeline links, an exchange's pipeline Show,
+  and the Pipeline Executions item's View pipeline, open the pipeline's flow
   (`pipeline-flow:`), where it is edited. Each opens a tab; the page behind
   stays. The Workbench is not connected in a page test, so a
   request from the server waits for it as the `workbench:open` event the
@@ -182,47 +182,10 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert has_element?(view, "#{link} .hero-pencil")
     end
 
-    test "/pipelines/:id/edit opens the tab with its exchange and shows the list with its parameters",
-         %{conn: conn} = ctx do
-      {:ok, view, _html} =
-        live(
-          conn,
-          "/pipelines/#{ctx.pipeline.id}/edit?exchange=#{ctx.exchange.id}" <>
-            "&pipelines_view=table&return_to=%2Fmonitor"
-        )
-
-      item = "pipeline:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}"
-      assert_push_event(view, "workbench:open", %{item: ^item})
-
-      path = assert_patch(view)
-      assert URI.parse(path).path == "/pipelines"
-      assert params(path)["pipelines_view"] == "table"
-      refute Map.has_key?(params(path), "return_to")
-      refute Map.has_key?(params(path), "exchange")
-      refute has_element?(view, "#p0-pipeline-editor-form")
-    end
-
-    test "/pipelines/new opens a new pipeline's tab with its seed and shows the list",
-         %{conn: conn} = ctx do
-      {:ok, view, _html} =
-        live(conn, "/pipelines/new?from_exchange=#{ctx.exchange.id}&return_to=%2Fmonitor")
-
-      item = "pipeline:new?from_exchange=#{ctx.exchange.id}"
-      assert_push_event(view, "workbench:open", %{item: ^item})
-
-      path = assert_patch(view)
-      assert URI.parse(path).path == "/pipelines"
-      refute Map.has_key?(params(path), "from_exchange")
-      refute Map.has_key?(params(path), "return_to")
-      refute has_element?(view, "#p0-pipeline-editor-form")
-    end
-
-    test "/pipelines/new is refused, as before, for a member who may not write",
-         %{conn: conn} = ctx do
-      viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
-
-      assert {:error, {:live_redirect, %{to: "/pipelines"}}} =
-               live(log_in_user(conn, viewer), "/pipelines/new")
+    test "the edit routes are gone", %{conn: conn} = ctx do
+      for path <- ["/pipelines/#{ctx.pipeline.id}/edit", "/pipelines/new"] do
+        assert conn |> get(path) |> Map.fetch!(:status) == 404
+      end
     end
 
     test "Create Pipeline in the monitor's row menu opens a new pipeline's tab",
@@ -230,7 +193,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       view = open_monitor_row(conn, ctx.exchange)
       view |> element(menu_item(ctx.exchange, "create_pipeline")) |> render_click()
 
-      item = "pipeline:new?from_exchange=#{ctx.exchange.id}"
+      item = "pipeline-flow:new?from_exchange=#{ctx.exchange.id}"
       assert_push_event(view, "workbench:open", %{item: ^item})
     end
 
@@ -238,7 +201,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       view = open_search_row(conn, ctx.exchange)
       view |> element(menu_item(ctx.exchange, "create_pipeline")) |> render_click()
 
-      item = "pipeline:new?from_exchange=#{ctx.exchange.id}"
+      item = "pipeline-flow:new?from_exchange=#{ctx.exchange.id}"
       assert_push_event(view, "workbench:open", %{item: ^item})
     end
 
@@ -273,9 +236,9 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
 
       assert [trace, new] = tab_keys(view)
       assert trace == "trace:#{ctx.exchange.id}"
-      assert new =~ ~r/^pipeline:new:/
-      assert has_element?(view, "#p0-pipeline-editor-form")
-      assert has_element?(view, "#p0-pipeline_host_pattern[value='wbpipeedit.example.test']")
+      assert new =~ ~r/^pipeline-flow:new:/
+      flow = "#" <> Workbench.item_dom_id(new) <> "-flow"
+      assert has_element?(view, ~s|#{flow} [data-flow-node="match"]|, "wbpipeedit.example.test")
       refute has_element?(view, "#workbench-pill")
     end
 
@@ -309,8 +272,8 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       await(fn -> render(page) =~ ctx.pipeline.name end)
       new_name = "Saved in the Workbench #{System.unique_integer([:positive])}"
 
-      workbench = mount_workbench(conn, "http://localhost/pipelines")
-      render_hook(workbench, "open", %{"item" => "pipeline:#{ctx.pipeline.id}"})
+      workbench = mount_workbench(conn, "http://localhost/pipelines?pipeline_layout=parallel")
+      render_hook(workbench, "open", %{"item" => "pipeline-flow:#{ctx.pipeline.id}"})
 
       workbench
       |> form("#p0-pipeline-editor-form", %{"pipeline" => %{"name" => new_name}})
@@ -334,13 +297,13 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert to == "/pipelines/#{ctx.pipeline.id}/flow?edit=true"
     end
 
-    test "Create Pipeline in the monitor goes to /pipelines/new", %{conn: conn} = ctx do
+    test "Create Pipeline in the monitor goes to a new pipeline's flow", %{conn: conn} = ctx do
       view = open_monitor_row(conn, ctx.exchange)
 
       assert {:error, {:live_redirect, %{to: to}}} =
                view |> element(menu_item(ctx.exchange, "create_pipeline")) |> render_click()
 
-      assert URI.parse(to).path == "/pipelines/new"
+      assert URI.parse(to).path == "/pipelines/new/flow"
       assert params(to)["from_exchange"] == ctx.exchange.id
     end
   end

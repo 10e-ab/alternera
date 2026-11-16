@@ -165,17 +165,6 @@ defmodule AlterneraProxyWeb.Features.PipelinesListTest do
 
       assert_has(session, ~s(#{@form} input[name="filters[name]"][value=""]))
     end
-
-    test "the filters stay in the URL behind the editor", %{conn: conn, pipelines: r} do
-      filtered = Map.put(@base_params, "pipelines_list_name", "orders")
-
-      session =
-        conn
-        |> visit("/pipelines/new?" <> URI.encode_query(filtered))
-
-      assert_url(session, "/pipelines/new", query_params: filtered)
-      assert rows(session) == ids(r, [:orders, :disabled, :continuing])
-    end
   end
 
   describe "sorting" do

@@ -88,7 +88,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationStepDefaultsTest do
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, [config(%{})])
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("##{@prefix}-plugin-add") |> render_change(%{"plugin" => "fail"})
     assert has_element?(view, "##{@prefix}-plugin-fail-defaults", "New steps in this pipeline")
@@ -119,7 +119,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationStepDefaultsTest do
         %{"id" => "kept", "plugin" => "fail", "settings" => %{"status" => 500}}
       ])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "fail")
     save(view, pipeline)
 
@@ -142,7 +142,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationStepDefaultsTest do
         %{"id" => "own", "plugin" => "fail", "settings" => %{}, "timeout_ms" => 50}
       ])
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     refute has_element?(view, "##{@prefix}-plugin-fail-review")
 
     set_default(view, "fail", "timeout_ms", "2000")

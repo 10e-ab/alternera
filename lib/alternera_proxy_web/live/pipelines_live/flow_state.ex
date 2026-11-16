@@ -45,6 +45,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
+  alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.FlowCallInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowContextValues
@@ -193,7 +194,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           revision: revision() | nil,
           saved: saved() | nil,
           access_live: :saved | :not_released | {:revision, pos_integer(), map()} | :error,
-          created: String.t() | nil
+          created: String.t() | nil,
+          seed: map(),
+          seed_notice: String.t() | nil,
+          seed_pipeline: Pipeline.t() | nil
         }
 
   @doc """
@@ -205,16 +209,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   saved pipeline's. While it is new (`new?/1`) nothing is read by its id:
   it has no wrappers, last match, Preview or tests. Save creates it
   (`FlowEditing.save/2`, `created`).
-  """
-  @spec new_pipeline(String.t(), term(), String.t() | nil) :: {:ok, t()} | {:error, String.t()}
-  def new_pipeline(tenant_id, user, document_id \\ nil) do
-    document_id = document_id || elem(Sessions.new_key(tenant_id, :pipeline), 2)
-    blank = PipelineEditorHost.blank_pipeline(tenant_id)
 
-    case Sessions.open(Sessions.key(tenant_id, :pipeline, document_id), seed: blank_seed(blank)) do
+  `seed` is what the new pipeline starts from (`"from_exchange"`, a
+  recorded exchange, `PipelineEditorHost.new_pipeline/4`): the draft opens
+  on it, and what the seed could not give is the state's `seed_notice`.
+  The pipeline it starts as is `seed_pipeline`, which the editor of the
+  Parallel and Text layouts is given (`FlowParallel.editor_assigns/4`):
+  its preview runs on the exchange the seed links. A draft already open
+  (a reload) keeps what it holds.
+  """
+  @spec new_pipeline(String.t(), term(), String.t() | nil, map()) ::
+          {:ok, t()} | {:error, String.t()}
+  def new_pipeline(tenant_id, user, document_id \\ nil, seed \\ %{}) do
+    document_id = document_id || elem(Sessions.new_key(tenant_id, :pipeline), 2)
+    {start, notice} = PipelineEditorHost.new_pipeline(seed, user, tenant_id)
+
+    case Sessions.open(Sessions.key(tenant_id, :pipeline, document_id), seed: start_seed(start)) do
       {:ok, _pid} ->
         pipeline =
-          blank
+          start
           |> Map.from_struct()
           |> Map.drop([:__meta__, :__metadata__])
           |> Map.put(:id, document_id)
@@ -222,6 +235,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         {:ok,
          pipeline
          |> build(user, new: true)
+         |> Map.merge(%{seed: seed, seed_notice: notice, seed_pipeline: start})
          |> FlowEditing.start(user)}
 
       {:error, {:draft_ended, info}} ->
@@ -237,6 +251,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     end
   end
 
+  # What a new pipeline may be seeded from (`new_pipeline/4`).
+  @seed_params ["from_exchange", "from_operation"]
+
+  @doc """
+  The seed among `params` (a key's query, the page's parameters): the
+  parameters a new pipeline starts from (`"from_exchange"`, or
+  `"from_operation"`, an API definition's operation as
+  `ApiDefinitions.PipelineSeed.seed_value/2` writes it), the empty
+  ones and anything else left out.
+  """
+  @spec seed_params(map()) :: map()
+  def seed_params(params) do
+    params
+    |> Map.take(@seed_params)
+    |> Map.reject(fn {_name, value} -> value in [nil, ""] end)
+    |> Map.new(fn {name, value} -> {name, to_string(value)} end)
+  end
+
   defp blank_seed(blank) do
     blank
     |> Map.take([
@@ -249,6 +281,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     ])
     |> Map.reject(fn {_field, value} -> is_nil(value) end)
   end
+
+  # What the new pipeline's draft opens on: a seeded pipeline's fields as
+  # the editor would seed its own draft (`Editor.SessionBridge.new_seed/1`),
+  # a blank one's defaults.
+  defp start_seed(%{name: nil} = blank), do: blank_seed(blank)
+  defp start_seed(seeded), do: SessionBridge.new_seed(seeded)
 
   @doc """
   What the flow's draft starts with if it has to start again: a new
@@ -269,7 +307,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     if new?(state), do: Sessions.ended(draft_key(state)), else: :error
   end
 
-  @doc "Whether the flow is of a pipeline not saved yet (`new_pipeline/3`)."
+  @doc "Whether the flow is of a pipeline not saved yet (`new_pipeline/4`)."
   @spec new?(t() | map()) :: boolean()
   def new?(%{pipeline: pipeline}), do: new?(pipeline)
   def new?(%{id: "new:" <> _uuid}), do: true
@@ -561,7 +599,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       overwrite?: false,
       typed_host: nil,
       created: nil,
-      created_by: nil
+      created_by: nil,
+      # A new pipeline's seed, what it could not give and the pipeline it
+      # starts as (`new_pipeline/4`).
+      seed: %{},
+      seed_notice: nil,
+      seed_pipeline: nil
     }
 
     state

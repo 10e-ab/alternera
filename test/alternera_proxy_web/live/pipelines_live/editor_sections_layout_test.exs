@@ -105,7 +105,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
         after: [header("b")]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     for list <- ~w(before implementation after on_error) do
       assert has_element?(view, "#pipeline-list-#{list}")
@@ -128,7 +128,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
           {[], "empty"}
         ] do
       pipeline = create_pipeline(tenant, %{implementation: implementation})
-      {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert mode_state(html) == state,
              "expected #{state} for #{inspect(Enum.map(implementation, & &1["plugin"]))}"
@@ -147,7 +147,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
   } do
     reverse_site!(tenant)
 
-    {:ok, view, html} = live(conn, "/pipelines/new")
+    {:ok, view, html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
     assert mode_state(html) == "empty"
     refute has_element?(view, "#pipeline-step-implementation-0")
     assert has_element?(view, "#pipeline-add-step-implementation option[value='continue']")
@@ -160,7 +160,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
   test "a Continue chosen on a new pipeline is kept when the host is typed after it", %{
     conn: conn
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/new")
+    {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-implementation")
@@ -181,7 +181,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
         after: [header("b")]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     html = view |> element("#pipeline-step-implementation-0-remove") |> render_click()
     assert mode_state(html) == "empty"
@@ -215,7 +215,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
       tenant: tenant
     } do
       own = create_pipeline(tenant, %{implementation: [produce("make")]})
-      {:ok, view, _html} = live(conn, "/pipelines/#{own.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{own.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-add-step-implementation")
       assert offers_response_targets?(view, "pipeline-step-implementation-0")
@@ -223,7 +223,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
       refute has_element?(view, "#pipeline-add-step-implementation option[value='continue']")
 
       pivot = create_pipeline(tenant, %{implementation: [continue_step()]})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pivot.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pivot.id}/flow?pipeline_layout=parallel")
       refute has_element?(view, "#pipeline-add-step-implementation")
     end
 
@@ -235,7 +235,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsLayoutTest do
           after: [produce("last")]
         })
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-add-step-before")
       assert has_element?(view, "#pipeline-add-step-after")

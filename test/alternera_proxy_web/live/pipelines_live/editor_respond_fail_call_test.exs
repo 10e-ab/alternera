@@ -92,7 +92,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "respond", "on_error")
       card = "pipeline-step-on_error-0"
 
@@ -138,7 +138,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "respond")
 
       type_into(view, "#{@card}-body", "dropped")
@@ -161,7 +161,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "respond")
       kinds = "##{@card}-loc-source-in"
 
@@ -186,7 +186,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "respond")
 
       type_into(view, "#{@card}-body-source", "from")
@@ -226,7 +226,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
           ]
         })
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       card = "pipeline-step-before-1"
 
       assert has_element?(view, "##{card}-body-source option[value='from'][selected]")
@@ -245,7 +245,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "fail")
 
       assert has_element?(view, "label[for='#{@card}-type']", "Error type")
@@ -278,7 +278,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "fail")
 
       assert has_element?(view, "label[for='#{@card}-error-target']", "Error target")
@@ -301,7 +301,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
     } do
       # A call skips the callee's pivot, so Tax keeps its default Upstream.
       tax = create_pipeline(tenant, "Tax")
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "call")
 
       select = "##{@card}-pipeline"
@@ -336,7 +336,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
 
       other = create_pipeline(tenant, "Other")
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "call")
       select = "##{@card}-pipeline"
 
@@ -365,7 +365,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
           on_send: [%{"plugin" => "call", "settings" => %{"pipeline_id" => last.id}}]
         })
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       add_step(view, "call")
 
       view
@@ -381,7 +381,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       for plugin <- ~w(script call respond fail rewrite), do: add_step(view, plugin)
 

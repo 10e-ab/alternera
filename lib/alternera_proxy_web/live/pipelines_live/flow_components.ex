@@ -70,23 +70,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.SchedulesTab
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
-  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
   alias AlterneraProxyWeb.Workbench.ScheduleItem
 
   @doc """
   The Workbench key of a pipeline's flow tab, previewing `exchange_id`
   (the editor's preview exchange, an exchange's executions) when given,
-  at `revision:`, in edit mode with `edit: true`, and on Executions with
-  `tab: :executions`, when given (`flow_path/3`). The third argument may
-  be the linking flow's tab instead: Executions links to Executions, any
-  other tab to Configuration.
+  at `revision:`, in edit mode with `edit: true`, on Executions with
+  `tab: :executions`, and with the step `step:` brought into view, when
+  given (`flow_path/3`). The third argument may be the linking flow's tab
+  instead: Executions links to Executions, any other tab to Configuration.
   """
   @spec workbench_key(String.t(), String.t() | nil, keyword() | atom()) :: String.t()
   def workbench_key(pipeline_id, exchange_id \\ nil, opts \\ []) do
     opts = flow_options(opts)
 
     "pipeline-flow:#{pipeline_id}" <>
-      flow_query(exchange_id, Keyword.take(opts, [:revision, :edit, :tab]))
+      flow_query(exchange_id, Keyword.take(opts, [:revision, :edit, :tab, :step]))
+  end
+
+  @doc """
+  The Workbench key of a new pipeline's flow tab, seeded as `seed` says
+  (`%{"from_exchange" => id}` or `%{"from_operation" => value}`,
+  `FlowState.seed_params/1`); `new_flow_path/1`
+  is its page.
+  """
+  @spec new_workbench_key(map()) :: String.t()
+  def new_workbench_key(seed \\ %{}), do: "pipeline-flow:new" <> seed_query(seed)
+
+  @doc "The page of a new pipeline's flow, seeded as `seed` says (`new_workbench_key/1`)."
+  @spec new_flow_path(map()) :: String.t()
+  def new_flow_path(seed \\ %{}), do: "/pipelines/new/flow" <> seed_query(seed)
+
+  defp seed_query(seed) do
+    case FlowState.seed_params(seed) do
+      none when none == %{} -> ""
+      params -> "?" <> URI.encode_query(params)
+    end
   end
 
   @doc """
@@ -97,7 +116,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   tab's tenant, where a deleted pipeline's versions are read, and `edit: true`
   opens it in edit mode (`FlowEditing.open_to_edit/2`), for the list's pen, and
   `tab: :executions` on that tab, read-only, for a link from an exchange or
-  from another flow's Executions. The third argument may be the linking
+  from another flow's Executions, and `step:` brings that step into view
+  (`FlowParallel.show_step/3`). The third argument may be the linking
   flow's tab, as `workbench_key/3` takes it.
   """
   @spec flow_path(String.t(), String.t() | nil, keyword() | atom()) :: String.t()
@@ -121,7 +141,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           {"revision", revision_string(Keyword.get(opts, :revision))},
           {"tenant_id", Keyword.get(opts, :tenant_id)},
           {"edit", if(Keyword.get(opts, :edit), do: "true")},
-          {"pipeline_tab", if(Keyword.get(opts, :tab), do: to_string(Keyword.get(opts, :tab)))}
+          {"pipeline_tab", if(Keyword.get(opts, :tab), do: to_string(Keyword.get(opts, :tab)))},
+          {"step", Keyword.get(opts, :step)}
         ],
         fn {_key, value} -> is_binary(value) and value != "" end
       )
@@ -4726,25 +4747,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
-  @doc "The editor's route for a pipeline, previewing an exchange and showing a step."
-  @spec editor_path(String.t(), String.t() | nil, String.t() | nil) :: String.t()
-  def editor_path(pipeline_id, exchange_id, step_id) do
-    case editor_params(exchange_id, step_id) do
-      params when params == %{} -> "/pipelines/#{pipeline_id}/edit"
-      params -> "/pipelines/#{pipeline_id}/edit?" <> URI.encode_query(params)
-    end
-  end
-
-  @doc "The editor's Workbench key for the same (`PipelineEditorItem.edit_key/2`)."
-  @spec editor_key(String.t(), String.t() | nil, String.t() | nil) :: String.t()
-  def editor_key(pipeline_id, exchange_id, step_id),
-    do: PipelineEditorItem.edit_key(to_string(pipeline_id), editor_params(exchange_id, step_id))
-
-  defp editor_params(exchange_id, step_id) do
-    %{"exchange" => exchange_id, "step" => step_id}
-    |> Map.reject(fn {_key, value} -> value in [nil, ""] end)
-  end
-
   # A Call step stores only its callee's id, which its plugin's summary
   # repeats; the callee's name says more while it exists.
   # An opener's and its Close's badge title and details line (`ExchangePairs`).
@@ -4846,10 +4848,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   def revision_callout(assigns), do: ~H""
 
   @doc """
-  The Edit (or Open in editor) link to a pipeline's editor: a Workbench
-  tab with the Workbench on (`Workbench.PipelineEditorItem.edit_key/2`),
-  the editor's route without it. It previews `exchange_id` (the flow's
-  `FlowState.link_exchange/1`), and brings `step_id` into view, when given.
+  The Open flow link to a pipeline's flow: a Workbench tab with the
+  Workbench on (`workbench_key/3`), the flow page without (`flow_path/3`).
+  It previews `exchange_id` and brings `step_id` into view, when given.
   """
   attr :id, :string, required: true
   attr :pipeline_id, :string, required: true
@@ -4862,12 +4863,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <.link
       id={@id}
-      navigate={editor_path(@pipeline_id, @exchange_id, @step_id)}
-      data-workbench-open={editor_key(@pipeline_id, @exchange_id, @step_id)}
+      navigate={flow_path(to_string(@pipeline_id), @exchange_id, step: @step_id)}
+      data-workbench-open={workbench_key(to_string(@pipeline_id), @exchange_id, step: @step_id)}
       class={@class}
     >
       <.icon name={if @can_write?, do: "hero-pencil", else: "hero-eye"} class="w-4 h-4 mr-1" />
-      <%!-- Not "Edit": the flow's own Edit changes the pipeline in place. --%> Open in editor
+      Open flow
     </.link>
     """
   end

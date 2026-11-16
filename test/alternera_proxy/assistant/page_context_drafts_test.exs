@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
   @moduledoc """
-  A new pipeline open in the editor reaches the system prompt by its draft's
+  A new pipeline open in the flow reaches the system prompt by its draft's
   "new:<uuid>", which the agent joins like a saved pipeline's id; and the
   prompt tells the agent to ask before it saves a draft.
   """
@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
 
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Pipelines.RecipeIndex
+  alias AlterneraProxyWeb.PipelinesLive.Flow
   alias AlterneraProxyWeb.PipelinesLive.Index
 
   test "the prompt says a helper pipeline must be private, on every backend" do
@@ -49,32 +50,27 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
     assert prompt =~ "apply it whole with apply_editing_text"
   end
 
-  test "a new pipeline in the editor is named by its draft id" do
+  test "a new pipeline in the flow is named by its draft id" do
     draft = "new:" <> Ecto.UUID.generate()
 
     context =
-      %{selected_pipeline: %{id: nil}, editor_new_draft: draft}
-      |> Index.assistant_page_context()
+      %{flow: %{pipeline: %{id: draft}}}
+      |> Flow.assistant_page_context()
       |> PageContext.new()
 
     assert context.pipeline_id == draft
     assert PageContext.system_prompt(context) =~ "pipeline #{draft}"
   end
 
-  test "a saved pipeline is named by its id, whatever draft was seen before" do
+  test "a saved pipeline is named by its id" do
     id = Ecto.UUID.generate()
 
-    assert Index.assistant_page_context(%{
-             selected_pipeline: %{id: id},
-             editor_new_draft: "new:" <> Ecto.UUID.generate()
-           })[:pipeline_id] == id
+    assert Flow.assistant_page_context(%{flow: %{pipeline: %{id: id}}})[:pipeline_id] == id
   end
 
-  test "the list without the editor names no pipeline" do
-    assert Index.assistant_page_context(%{
-             selected_pipeline: nil,
-             editor_new_draft: "new:" <> Ecto.UUID.generate()
-           }) == [page: :pipelines]
+  test "the list names no pipeline" do
+    assert Index.assistant_page_context(%{}) ==
+             [page: :pipelines]
   end
 
   test "the prompt asks the agent not to save a draft unasked" do

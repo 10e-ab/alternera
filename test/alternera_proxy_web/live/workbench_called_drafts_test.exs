@@ -1,8 +1,8 @@
 defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
   @moduledoc """
-  A caller and the pipeline it calls open side by side in the Workbench
-  preview together (`Workbench.PipelineEditorItem`'s "A called pipeline's
-  draft"): an unsaved change in the called pipeline re-runs the caller's
+  A caller and the pipeline it calls open side by side in the Workbench,
+  each a flow tab in Parallel, preview together
+  (`Workbench.PipelineFlowItem.sync_called_drafts/2`): an unsaved change in the called pipeline re-runs the caller's
   preview on the draft, after the pause (`:workbench_called_drafts`, sent
   here at once instead of waiting), with a note naming it; once the called
   pipeline's tab closes the caller previews on the saved version again,
@@ -22,6 +22,7 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
   alias AlterneraProxy.PipelineFactory
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.WorkbenchLive
 
   setup %{conn: conn} do
@@ -97,10 +98,16 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
   # The caller in the first pane, `right` split into the second (focused).
   defp side_by_side(ctx, right) do
     {:ok, view, _html} = live_isolated(ctx.conn, WorkbenchLive, session: %{})
-    render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+
+    render_hook(view, "init", %{
+      "url" => "http://localhost/pipelines?pipeline_layout=parallel",
+      "stored" => nil
+    })
 
     for pipeline <- [ctx.caller, right] do
-      render_hook(view, "open", %{"item" => "pipeline:#{pipeline.id}?exchange=#{ctx.exchange.id}"})
+      render_hook(view, "open", %{
+        "item" => "pipeline-flow:#{pipeline.id}?exchange=#{ctx.exchange.id}"
+      })
     end
 
     view |> element("#workbench-split-right") |> render_click()
@@ -129,6 +136,10 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
     |> form("#p1-pipeline-editor-form", %{"pipeline" => %{"name" => name}})
     |> render_change(%{"_target" => ["pipeline", "name"]})
   end
+
+  # The close question's Close and keep the draft, in the flow tab's footer.
+  defp close_keep(pipeline),
+    do: "#" <> Workbench.item_dom_id("pipeline-flow:" <> pipeline.id) <> "-flow-close-keep"
 
   # The caller's preview (the first pane's ids carry no prefix): its Call
   # step's row names the pipeline the call ran, which is the draft's name
@@ -161,7 +172,7 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
 
     # Its tab closes, keeping the draft: the caller runs the saved one again.
     view |> element("#workbench-pane-1-close") |> render_click()
-    view |> element("#wb-pipeline-editor-pane-1-close-keep") |> render_click()
+    view |> element(close_keep(ctx.callee)) |> render_click()
     pause_over(view)
 
     refute has_element?(view, "#p0-pipeline-preview-called-drafts")
@@ -182,8 +193,8 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
 
     # The caller's editor was given nothing new, so its preview did not run again.
     %{socket: %{assigns: %{tabs: tabs}}} = :sys.get_state(view.pid)
-    caller_tab = Enum.find(tabs.tabs, &(&1.key == "pipeline:" <> ctx.caller.id))
-    assert caller_tab.state.called_drafts == %{}
+    caller_tab = Enum.find(tabs.tabs, &(&1.key == "pipeline-flow:" <> ctx.caller.id))
+    assert caller_tab.state.parallel.called_drafts == %{}
   end
 
   describe "a wrapper open beside its endpoint" do
@@ -248,7 +259,7 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
       assert has_element?(view, way_out <> "-draft", "unsaved draft")
 
       view |> element("#workbench-pane-1-close") |> render_click()
-      view |> element("#wb-pipeline-editor-pane-1-close-keep") |> render_click()
+      view |> element(close_keep(ctx.wrapper)) |> render_click()
       pause_over(view)
 
       refute has_element?(view, "#p0-pipeline-preview-wrapper-drafts")

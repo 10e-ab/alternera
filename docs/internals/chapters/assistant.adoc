@@ -1316,7 +1316,7 @@ The path is rebuilt from the parsed parts. The route-and-tab table is
 shared with `user_docs_app_links_test.exs`, which checks the guide's own
 `app:` links; the tab ids are read at compile time from each page's
 `<:tab id="…">` literals. Two parameters exist for these links:
-`?step=<step id>` on the pipeline editor (the step's stored id; node keys
+`?step=<step id>` on the pipeline's flow (the step's stored id; node keys
 are made fresh on every load) and `?group=<section>` on the tenant page,
 which opens the settings page that holds the section
 (`SettingsTab.page_of/1`) and scrolls to its card (`SettingsTab.card_id/1`).

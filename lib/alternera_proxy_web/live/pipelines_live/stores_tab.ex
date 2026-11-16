@@ -50,8 +50,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   actor for the resource's policies. Private stores of cache containers
   are listed read-only with their counters, each under its pipeline's name
   (one read of the tenant's pipelines by id, as the user, for all rows)
-  linked to the pipeline's editor (`PipelineExecutionComponents.pipeline_edit_path/4`,
-  with the parent's `return_to`), the version after it and the id as the
+  linked to the pipeline's flow (`FlowComponents.flow_path/3`, a Workbench
+  tab with the Workbench on), the version after it and the id as the
   tooltip. A pipeline deleted since shows the name its versions last
   recorded (`Pipelines.DeletedNames.last_names/2`) with "(deleted)" and no
   link; one with neither shows its id.
@@ -69,6 +69,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   alias AlterneraProxy.Pipelines.Store.Limits
   alias AlterneraProxy.Pipelines.Store.Readable
   alias AlterneraProxy.Pipelines.StoreConfig
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 

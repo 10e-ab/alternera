@@ -55,7 +55,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTypedFieldsTest do
 
   test "adding a condition keeps the typed name and host pattern, and Save stores them",
        %{conn: conn, pipeline: pipeline, tenant: tenant} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     type_fields(view)
 
     view
@@ -74,7 +74,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTypedFieldsTest do
   end
 
   test "removing a condition keeps the typed host pattern", %{conn: conn, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     type_fields(view)
 
     view
@@ -90,10 +90,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTypedFieldsTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     type_fields(view)
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert field_value(view, "pipeline_host_pattern") == "new.example.com"
     assert has_element?(view, "#editing-draft-note")
   end

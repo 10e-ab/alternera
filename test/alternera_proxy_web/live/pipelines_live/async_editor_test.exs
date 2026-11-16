@@ -73,7 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.AsyncEditorTest do
   end
 
   defp open(conn, pipeline) do
-    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/edit")
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=parallel")
     view
   end
 

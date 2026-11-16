@@ -81,7 +81,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
   describe "Parallel" do
     test "lists the errors, adds a Choice per error, then only the new branches",
          %{conn: conn, pipeline: pipeline, key: key} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       list = "#pipeline-on_error-raises"
 
       assert has_element?(view, "#{list}-type-no_route", "404")
@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
 
     test "with the choice there, a row's + branch adds that error's branch alone",
          %{conn: conn, pipeline: pipeline, key: key} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       list = "#pipeline-on_error-raises"
 
       assert has_element?(view, "#{list}-type-no_route-add", "+ branch")
@@ -162,7 +162,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
 
     test "without a choice, a row's + branch adds a choice with that error's branch alone",
          %{conn: conn, pipeline: pipeline, key: key} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       list = "#pipeline-on_error-raises"
 
       assert has_element?(view, "#{list}-type-connection-add")
@@ -181,7 +181,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
     end
 
     test "a step the list names brings its card into view", %{conn: conn, pipeline: pipeline} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view |> element("#pipeline-on_error-raises-type-no_route-from-before-0") |> render_click()
       assert_push_event(view, "pipeline_scroll_to_node", %{flash: true})

@@ -96,7 +96,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationPluginSettingsTest 
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, %{"timeout_ms" => 2000})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@prefix}-plugin-add option[value='fail']")
     assert has_element?(view, "##{@prefix}-plugin-add option[value='request']")
@@ -115,7 +115,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationPluginSettingsTest 
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, %{"timeout_ms" => 2000})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     add_plugin(view, "request")
     assert has_element?(view, "##{@prefix}-plugin-request")
@@ -171,7 +171,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationPluginSettingsTest 
         "plugins" => %{"fail" => %{"status" => 418, "message" => "teapot"}}
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@prefix}-plugin-fail-status[value='418']")
     assert has_element?(view, "##{@prefix}-plugin-fail-message[value='teapot']")
@@ -193,7 +193,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationPluginSettingsTest 
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, %{"timeout_ms" => 2000})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     add_plugin(view, "fail")
     add_field(view, "fail", "status")
@@ -213,7 +213,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationPluginSettingsTest 
     pipeline = create_pipeline(tenant, %{"timeout_ms" => 2000})
     Licensing.put_test_override(:features, %{configuration_plugin: false})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@prefix}-unlicensed")
     assert has_element?(view, "fieldset##{@prefix}-proxy-settings[disabled]")

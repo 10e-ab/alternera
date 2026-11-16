@@ -65,7 +65,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionFoldsTest do
       )
       |> Ash.create!(tenant: tenant.id)
 
-    {:ok, view, _html} = live(log_in_user(conn, user), "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(log_in_user(conn, user), "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
     {:ok, view: view, pipeline: pipeline}
   end
 

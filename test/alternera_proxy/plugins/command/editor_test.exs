@@ -137,7 +137,7 @@ defmodule AlterneraProxy.Plugins.Command.EditorTest do
         "inputs" => [%{"name" => "secs", "value" => "1"}]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@card}-listed", "The operation takes:")
     assert has_element?(view, "##{@card}-listed-0", "Milliseconds to sleep")
@@ -168,7 +168,7 @@ defmodule AlterneraProxy.Plugins.Command.EditorTest do
   test "an operation that declares no inputs lists nothing, and a route lists what it reads",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, %{"host" => "tools", "operation" => "debug.pid"})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     refute has_element?(view, "##{@card}-listed")
 
@@ -195,7 +195,7 @@ defmodule AlterneraProxy.Plugins.Command.EditorTest do
       })
 
     {:ok, [%{os_pid: before}]} = CamelHostRun.status(Command, "tools")
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("#pipeline-step-before-0-reload") |> render_click()
     render_async(view, 60_000)

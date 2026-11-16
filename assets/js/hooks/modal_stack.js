@@ -164,7 +164,7 @@ const renderAll = () => {
 // when the user switches, and when they close all but one; never smaller
 // than a modal of the stack on screen is on its own. Worked out once for the
 // page, from the modals that are in the stack: a page can keep a modal it is
-// not showing (the Pipelines page keeps its editor, keyed `pipeline:new`),
+// not showing (the Tests page keeps its editor, keyed `test:new`),
 // and that one must not clear the frame of the one on screen.
 function applyFrame(stack) {
   const owners = Array.from(live).filter(

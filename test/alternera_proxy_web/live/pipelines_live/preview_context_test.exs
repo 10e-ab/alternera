@@ -89,7 +89,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewContextTest do
       })
 
   defp open(ctx, pipeline) do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view
   end
 

@@ -103,9 +103,15 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
         do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
   end
 
+  # A flow tab opens in the layout the URL names: Parallel draws its editor.
   defp mount_workbench(conn, stored \\ nil) do
     {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
-    render_hook(view, "init", %{"url" => "http://localhost/tests", "stored" => stored})
+
+    render_hook(view, "init", %{
+      "url" => "http://localhost/tests?pipeline_layout=parallel",
+      "stored" => stored
+    })
+
     view
   end
 
@@ -148,7 +154,7 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
   defp item_id(key), do: AlterneraProxyWeb.Workbench.item_dom_id(key)
 
   defp session_key(tenant, "test:" <> id), do: Sessions.key(tenant.id, :test, id)
-  defp session_key(tenant, "pipeline:" <> id), do: Sessions.key(tenant.id, :pipeline, id)
+  defp session_key(tenant, "pipeline-flow:" <> id), do: Sessions.key(tenant.id, :pipeline, id)
 
   defp clients(tenant, key) do
     case Sessions.lookup(session_key(tenant, key)) do
@@ -499,11 +505,11 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
     end
   end
 
-  describe "a test editor beside a pipeline editor" do
+  describe "a test editor beside a pipeline flow" do
     setup %{conn: conn} = ctx do
       view = mount_workbench(conn)
       test_key = "test:" <> ctx.mock.id
-      pipeline_key = "pipeline:" <> ctx.pipeline.id
+      pipeline_key = "pipeline-flow:" <> ctx.pipeline.id
       open(view, test_key)
       open(view, pipeline_key)
       view |> element("#workbench-split-right") |> render_click()
@@ -515,7 +521,7 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
       assert has_element?(view, "#workbench-pane-0 #p0-test-editor-form")
       assert has_element?(view, "#workbench-pane-1 #p1-pipeline-editor-form")
       assert has_element?(view, "#workbench-pane-0-actions #wb-test-editor-save")
-      assert has_element?(view, "#workbench-pane-1-actions #wb-pipeline-editor-pane-1-save")
+      assert has_element?(view, "#workbench-pane-1 #" <> item_id(ctx.pipeline_key) <> "-flow")
       assert [_] = clients(ctx.tenant, ctx.test_key)
       assert [_] = clients(ctx.tenant, ctx.pipeline_key)
     end
@@ -534,7 +540,7 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
 
       # The pipeline's asks.
       view |> element("#workbench-close") |> render_click()
-      assert has_element?(view, "#wb-pipeline-editor-close-warning")
+      assert has_element?(view, "#" <> item_id(ctx.pipeline_key) <> "-flow-close-warning")
     end
 
     test "a dirty test editor marks its own tab only", %{view: view} = ctx do
@@ -599,7 +605,7 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
       view |> element("#workbench-close-all") |> render_click()
 
       assert pane_keys(view) == [[ctx.pipeline_key]]
-      assert has_element?(view, "#wb-pipeline-editor-close-warning")
+      assert has_element?(view, "#" <> item_id(ctx.pipeline_key) <> "-flow-close-warning")
     end
 
     test "a message naming a closed tab is dropped", %{view: view} = ctx do

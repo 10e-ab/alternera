@@ -82,7 +82,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepInputTest do
   @rename [%{"to" => "count", "from" => "qty"}, %{"to" => "buyer", "from" => "customer"}]
 
   defp add_script(conn, pipeline) do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_script_to(view, :request)
     view
   end

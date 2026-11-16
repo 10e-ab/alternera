@@ -1,6 +1,7 @@
 defmodule AlterneraProxyWeb.PipelinesLive.EditorStepParamTest do
   @moduledoc """
-  `?step=<step id>` on the pipeline editor (a link the assistant writes):
+  `?step=<step id>` on a pipeline's flow in the Parallel layout (a link the
+  assistant writes):
   the step it names unfolds, with every container, branch and section
   around it, the browser is asked to bring its card into view with a
   flash (`pipeline_scroll_to_node`, `flash: true`), and the param leaves
@@ -15,7 +16,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepParamTest do
 
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxyWeb.PipelinesLive.Editor
-  alias AlterneraProxyWeb.PipelinesLive.Index
+  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
 
   @tag_step %{
     "id" => "tag",
@@ -54,7 +55,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepParamTest do
       |> Ash.create!(authorize?: false)
 
     # The test config logs nothing; the refusals below are warnings.
-    for module <- [Index, Editor], do: raise_module_level(module, :warning)
+    for module <- [FlowParallel, Editor], do: raise_module_level(module, :warning)
 
     {:ok, conn: log_in_user(conn, user), pipeline: pipeline}
   end
@@ -74,7 +75,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepParamTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit?step=tag")
+    {:ok, view, _html} =
+      live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel&step=tag")
 
     key = node_key(view, @tag_card)
     assert_push_event(view, "pipeline_scroll_to_node", %{key: ^key, flash: true})
@@ -85,15 +87,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepParamTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view |> element("##{@tag_card}-collapse") |> render_click()
     assert has_element?(view, "##{@tag_card}[data-collapsed]")
 
-    render_patch(view, "/pipelines/#{pipeline.id}/edit?preview=last&step=tag")
+    render_patch(
+      view,
+      "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel&preview=last&step=tag"
+    )
 
     key = node_key(view, @tag_card)
     assert_push_event(view, "pipeline_scroll_to_node", %{key: ^key, flash: true})
-    assert_patch(view, "/pipelines/#{pipeline.id}/edit?preview=last")
+    assert_patch(view, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel&preview=last")
     refute has_element?(view, "##{@tag_card}[data-collapsed]")
   end
 
@@ -101,12 +106,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepParamTest do
     conn: conn,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view |> element("##{@choice_card}-branch-0-collapse") |> render_click()
     view |> element("##{@choice_card}-collapse") |> render_click()
     assert has_element?(view, "##{@choice_card}[data-collapsed]")
 
-    render_patch(view, "/pipelines/#{pipeline.id}/edit?step=inner")
+    render_patch(view, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel&step=inner")
 
     assert_push_event(view, "pipeline_scroll_to_node", %{key: key, flash: true})
     assert has_element?(view, "##{@choice_card}-branch-0 [data-node-key='#{key}']")
@@ -121,10 +126,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepParamTest do
   } do
     log =
       capture_log(fn ->
-        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-        render_patch(view, "/pipelines/#{pipeline.id}/edit?step=nope")
+        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+        render_patch(view, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel&step=nope")
 
-        assert_patch(view, "/pipelines/#{pipeline.id}/edit")
+        assert_patch(view, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
         refute_push_event(view, "pipeline_scroll_to_node", %{})
         assert has_element?(view, "##{@tag_card}")
       end)
@@ -138,13 +143,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepParamTest do
   } do
     log =
       capture_log(fn ->
-        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-        render_patch(view, "/pipelines/#{pipeline.id}/edit?step=#{URI.encode_www_form("a b<c>")}")
+        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
-        assert_patch(view, "/pipelines/#{pipeline.id}/edit")
+        render_patch(
+          view,
+          "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel&step=#{URI.encode_www_form("a b<c>")}"
+        )
+
+        assert_patch(view, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
         refute_push_event(view, "pipeline_scroll_to_node", %{})
       end)
 
-    assert log =~ "PipelinesLive ignored step="
+    assert log =~ "Pipeline flow: ignoring step="
   end
 end

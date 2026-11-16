@@ -138,7 +138,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRunTest do
   defp sign_in(conn, tenant, role), do: log_in_user(conn, MaskingFixtures.member(tenant, role))
 
   defp edit(conn, pipeline) do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view
   end
 
@@ -337,7 +337,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRunTest do
     conn = sign_in(conn, tenant, "tenant_admin")
 
     {:ok, view, _html} =
-      live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+      live(
+        conn,
+        "/pipelines/new/flow?pipeline_layout=parallel&" <>
+          URI.encode_query(from_exchange: exchange.id)
+      )
 
     view
     |> element("#pipeline-add-step-before")

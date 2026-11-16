@@ -280,7 +280,7 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
   # The screens the agent may link to, by LiveView and live action, and the
   # parameters each reads besides its tab parameter: a bare name takes an
   # id-like value, `{name, rule}` a value `value_ok?/2` accepts. `step` is the
-  # pipeline editor's (R2: a step's stored id), `group` the tenant settings
+  # pipeline flow's (R2: a step's stored id), `group` the tenant settings
   # tab's. The test editor has no steps to bring into view, so it takes none.
   # Each route's viewer-modal parameters (`trace` on the monitor,
   # `certificate` on the tenant page, spec 066) are added from
@@ -295,7 +295,7 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
         ~w(exchange_id search_expanded) ++
           @traffic_filters ++ [{"advanced_query", :advanced_query}],
       {PipelinesLive.Index, :index} => ~w(pipelines_row_expanded),
-      {PipelinesLive.Index, :edit} => ~w(step),
+      {PipelinesLive.Flow, :show} => ~w(step),
       {TestsLive, :index} => ~w(tests_row_expanded),
       {TestsLive, :edit} => [],
       {TestsLive, :history} => [],

@@ -118,7 +118,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
     callee = greeting(tenant)
     main = create_pipeline(tenant, "Main", %{})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-before")
@@ -147,7 +147,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
     callee = greeting(tenant)
     main = create_pipeline(tenant, "Main", %{})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-before")
@@ -157,7 +157,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
 
     view |> element("##{@card}-pipeline") |> render_change(%{"#{@card}-pipeline" => callee.id})
 
-    assert has_element?(view, "##{@card}-pipeline-edit[href='/pipelines/#{callee.id}/edit']")
+    assert has_element?(view, "##{@card}-pipeline-edit[href='/pipelines/#{callee.id}/flow']")
   end
 
   test "private pipelines are listed first, under their own heading",
@@ -166,7 +166,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
     other = create_pipeline(tenant, "Other", %{})
     main = create_pipeline(tenant, "Main", %{})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-before")
@@ -198,7 +198,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
 
     main = create_pipeline(tenant, "Main", %{})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-before")
@@ -218,7 +218,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
         before: [call_step(callee, [%{"name" => "name", "value" => "${path}"}])]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
 
     # Only a stored input has the box.
     refute has_element?(view, "##{@card}-input-lang-omit")
@@ -256,7 +256,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
         ]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
 
     assert view
            |> element("label:has(##{@card}-input-lang-omit)")
@@ -277,7 +277,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
         ]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "##{@card}-input-name-omit[checked]")
 
     omit = "#{@card}-omit-name"
@@ -302,7 +302,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
         ]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "##{@card}-input-name-omit[checked]")
 
     name = "#{@card}-input-name"
@@ -320,7 +320,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
     callee = create_pipeline(tenant, "Part", %{before: [stamp("${input.item_number}")]})
     main = create_pipeline(tenant, "Main", %{})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-before")

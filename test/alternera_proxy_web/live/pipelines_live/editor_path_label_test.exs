@@ -57,7 +57,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPathLabelTest do
   end
 
   test "a new pipeline is offered its template path, and a click adds it", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/pipelines/new")
+    {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
     refute has_element?(view, @suggestion)
 
     add_path_condition(view, "template", "/erp-sapi/v1/items/{id}")
@@ -74,7 +74,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPathLabelTest do
   end
 
   test "a regex path is not offered", %{conn: conn} do
-    {:ok, view, _html} = live(conn, "/pipelines/new")
+    {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
     add_path_condition(view, "regex", "^/v1/.*")
     refute has_element?(view, @suggestion)
   end
@@ -96,7 +96,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPathLabelTest do
       )
       |> Ash.create!(tenant: tenant.id)
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     refute has_element?(view, @suggestion)
   end
 end

@@ -98,7 +98,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPairedStepsTest do
 
   defp open(conn, tenant) do
     pipeline = create_pipeline(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view
   end
 
@@ -250,7 +250,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPairedStepsTest do
         do: DynamicSupervisor.terminate_child(SessionSupervisor, pid)
     end)
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view, "throttle", "before-1-branch-0")
     ["noop", added] = ids(view, "before-1-branch-0")
 
@@ -423,7 +423,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPairedStepsTest do
           do: DynamicSupervisor.terminate_child(SessionSupervisor, pid)
       end)
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       throttle_settings = fn ->
         key

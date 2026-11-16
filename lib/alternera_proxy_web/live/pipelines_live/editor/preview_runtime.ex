@@ -23,9 +23,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
   opened exchange when there is one, else the linked exchange, else the
   last match.
 
-  The opened exchange (`opened_from_exchange_id`, the page's `exchange=`
-  param, which every Edit Pipeline link on an execution or an exchange
-  carries through `PipelineExecutionComponents.pipeline_edit_path/4`) is
+  The opened exchange (`opened_from_exchange_id`, the flow's `exchange=`,
+  which every link to a pipeline from an execution or an exchange carries
+  through `FlowComponents.flow_path/3` and `workbench_key/3`) is
   checked once the editor connects, as Update checks a pasted id: an
   exchange the user can read in the tenant. It is preview-only: choosing it
   changes neither the link nor the draft. One the user cannot read is not
@@ -49,13 +49,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
   `Editor.Save.preview_pipeline/2`, nil while the draft has no unsaved changes or the
   pipeline is not stored yet) and the ids of the pipelines its preview runs
   on the way out, once per change, and takes `called_drafts` (pipeline id
-  => draft) from it: the drafts of the pipeline editors open beside it
-  that its pipeline calls, at any depth, or that it runs inside
-  (`Workbench.PipelineEditorItem.sync_called_drafts/2`). The preview runs
+  => draft) from it: the drafts of the pipeline flows open beside it in
+  the Workbench that its pipeline calls, at any depth, or that it runs
+  inside (`Workbench.PipelineFlowItem.sync_called_drafts/2`). The preview runs
   those in place of the saved pipelines (`Preview`'s `:called_drafts`)
   and names them in a note (`pipeline-preview-called-drafts`,
   `pipeline-preview-wrapper-drafts`). On the
-  Pipelines page it is given none, and calls run the saved pipelines.
+  flow page it is given none, and calls run the saved pipelines.
 
   Under the header, a saved pipeline shows its linked exchange and its
   last match in the last day (`PipelinesLive.ActivityLinks`). The header
@@ -706,7 +706,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
 
   # The drafts the Workbench gave this preview (`called_drafts`, pipeline
   # id => `%{name, pipeline, role}`): of the pipelines it calls (`:call`)
-  # and of those it runs inside (`:wrapper`); none on the Pipelines page.
+  # and of those it runs inside (`:wrapper`); none on the flow page.
   defp called_drafts(assigns), do: Map.get(assigns, :called_drafts) || %{}
 
   @doc """

@@ -22,8 +22,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Proxy.HttpExchange
 
-  @notify_timeout 5_000
-
   setup do
     for module <- [AlterneraProxyWeb.PipelinesLive.PreviewPanel, AlterneraProxy.Pipelines.Preview] do
       Logger.put_module_level(module, :info)
@@ -63,7 +61,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
   defp sign_in(conn, tenant, role), do: log_in_user(conn, MaskingFixtures.member(tenant, role))
 
   defp new_path(exchange_id),
-    do: "/pipelines/new?" <> URI.encode_query(from_exchange: exchange_id)
+    do:
+      "/pipelines/new/flow?pipeline_layout=parallel&" <>
+        URI.encode_query(from_exchange: exchange_id)
 
   defp insert_pipeline(tenant, attrs) do
     Pipeline
@@ -461,9 +461,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
       {:ok, view, _html} = live(ctx.conn, new_path(ctx.exchange.id))
 
       view |> form("#pipeline-editor-form") |> render_submit()
-      assert_push_event(view, "notification", %{type: "success"}, @notify_timeout)
 
       assert [pipeline] = Ash.read!(Pipeline, tenant: ctx.tenant.id, authorize?: false)
+      assert_redirect(view, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert pipeline.source_exchange_id == ctx.exchange.id
     end
 
@@ -486,7 +486,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
           ]
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-editor-with-preview")
       assert has_element?(view, "#pipeline-preview-directives", "timeout_ms")
@@ -516,7 +517,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
       # The settings cache entry is what the preview reads; write it last.
       update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-preview-body-request[data-changed='true']")
 
@@ -585,7 +587,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       # The preview runs the held path: the streaming step's cue says so.
       assert has_element?(
@@ -620,7 +623,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       # The text filter collapses whitespace: `-   "ok": true` reads `- "ok": true`.
       assert has_element?(view, "#pipeline-preview-body-response-diff", ~s(- "ok": true))
@@ -660,7 +664,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       # A script that returns a number fails its step, which is logged.
       {{:ok, view, _html}, _log} =
-        with_log(fn -> live(ctx.conn, "/pipelines/#{pipeline.id}/edit") end)
+        with_log(fn ->
+          live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+        end)
 
       # Shown by CSS only while the section's toggle reads collapsed.
       summary = "#pipeline-preview-response-section-summary.hidden"
@@ -736,7 +742,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       update_tenant_and_sync(ctx.tenant, %{body_transformations_enabled: true})
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-preview-body-response[data-changed='false']")
       assert has_element?(view, "#pipeline-preview-body-response-unchanged", "Unchanged")
@@ -765,7 +772,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
           ]
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-preview-body-response", "body transformations are off")
       refute has_element?(view, "#pipeline-preview-body-response-before")
@@ -783,7 +791,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       {view, log} =
         with_log(fn ->
-          {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+          {:ok, view, _html} =
+            live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
           view
         end)
 
@@ -795,7 +805,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
     test "a pipeline not made from an exchange has no preview", ctx do
       pipeline = insert_pipeline(ctx.tenant, %{})
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-editor")
       refute has_element?(view, "#pipeline-preview")
@@ -812,7 +823,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
     end
 
     test "a blank new pipeline has no preview, only the empty Preview column", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/new")
+      {:ok, view, _html} = live(ctx.conn, "/pipelines/new/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-editor")
       refute has_element?(view, "#pipeline-preview")
@@ -832,7 +843,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
     end
 
     test "sees and refreshes the preview of a pipeline it may only read", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-editor-read-only-note")
       assert has_element?(view, "#pipeline-preview-match[data-matched='true']")
@@ -855,7 +867,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
       # The tenant's default masking covers authorization.
       refute masked == "Bearer very-secret-token"
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                view,
@@ -888,7 +901,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
           ]
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                view,
@@ -964,7 +978,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
           ]
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       steps = "#pipeline-preview-request-steps"
       assert has_element?(view, "#{steps} [data-step-outcome='branched']", "Choice")
@@ -1010,7 +1025,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
         })
 
       {{:ok, view, _html}, _log} =
-        with_log(fn -> live(ctx.conn, "/pipelines/#{pipeline.id}/edit") end)
+        with_log(fn ->
+          live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+        end)
 
       steps = "#pipeline-preview-request-steps"
       assert has_element?(view, "#{steps} [data-step-outcome='caught']", "catch 1 caught boom")
@@ -1044,7 +1061,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
           ]
         })
 
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       stop = "#pipeline-preview-request-stop[data-stop='respond']"
       # A Respond on the request side before the sections answers early.
@@ -1087,7 +1105,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
         })
 
       {{:ok, view, _html}, _log} =
-        with_log(fn -> live(ctx.conn, "/pipelines/#{pipeline.id}/edit") end)
+        with_log(fn ->
+          live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+        end)
 
       assert has_element?(
                view,
@@ -1129,7 +1149,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
         })
 
       {{:ok, view, _html}, _log} =
-        with_log(fn -> live(ctx.conn, "/pipelines/#{pipeline.id}/edit") end)
+        with_log(fn ->
+          live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+        end)
 
       stop = "#pipeline-preview-response-stop[data-stop='respond']"
       assert has_element?(view, stop, "Answered on the response by step sorry: status 504")

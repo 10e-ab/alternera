@@ -17,7 +17,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
-  alias AlterneraProxy.Licensing
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
@@ -116,12 +115,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
     view
   end
 
-  defp open_panel(conn, ctx) do
-    view = open_page(conn, "/pipelines/#{ctx.pipeline.id}/edit")
-    view |> element("#pipeline-tests-toggle") |> render_click()
-    view
-  end
-
   # Opens the update review from the page and waits for nothing: an
   # update item runs nothing on opening.
   defp open_review(ctx) do
@@ -137,53 +130,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
   defp settle(view) do
     render_async(view, 10_000)
     render(view)
-  end
-
-  describe "the Tests panel" do
-    test "Check staleness finds the update and shows the badge", ctx do
-      view = open_panel(log_in_user(ctx.conn, ctx.admin), ctx)
-      row = "#pipeline-test-#{ctx.saved.id}"
-
-      refute has_element?(view, "#{row}-updates")
-      refute has_element?(view, "#pipeline-tests-review-updates")
-
-      view |> element("#{row}-staleness") |> render_click()
-      render_async(view, 10_000)
-
-      assert_push_event(view, "notification", %{type: "info", message: "1 update found"})
-      assert has_element?(view, "#{row}-updates", "1 update")
-      assert has_element?(view, "#pipeline-tests-review-updates", "Review 1 update")
-      assert [_candidate] = candidates(ctx)
-    end
-
-    test "Review updates opens the review on this pipeline's updates", ctx do
-      check!(ctx)
-      view = open_panel(log_in_user(ctx.conn, ctx.admin), ctx)
-
-      assert has_element?(view, "#pipeline-test-#{ctx.saved.id}-updates", "1 update")
-      view |> element("#pipeline-tests-review-updates") |> render_click()
-
-      assert has_element?(view, "#pipeline-test-review", "Review update")
-      refute has_element?(view, "#pipeline-test-review-position")
-      assert has_element?(view, "#pipeline-test-review-name", ctx.saved.name)
-      assert has_element?(view, "#pipeline-test-review-pipeline", ctx.pipeline.name)
-      assert has_element?(view, "#pipeline-test-review-update-stub", "The upstream's answer")
-      assert has_element?(view, "#pipeline-test-review-update-status", "Unchanged (200)")
-      assert has_element?(view, "#pipeline-test-review-update-body", "stock")
-      assert has_element?(view, "#pipeline-test-review-update-ignore-0-test", "$.stock")
-      assert has_element?(view, "#pipeline-test-review-update-answer")
-      assert has_element?(view, "#pipeline-test-review-dismiss")
-      refute has_element?(view, "#pipeline-test-review-accept")
-    end
-
-    test "without test_staleness there is no Check staleness", ctx do
-      Licensing.put_test_override(:features, %{test_staleness: false})
-      on_exit(fn -> Licensing.delete_test_override(:features) end)
-
-      view = open_panel(log_in_user(ctx.conn, ctx.admin), ctx)
-      assert has_element?(view, "#pipeline-test-#{ctx.saved.id}-run")
-      refute has_element?(view, "#pipeline-test-#{ctx.saved.id}-staleness")
-    end
   end
 
   describe "the Pipelines page" do
@@ -287,38 +233,5 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
 
       assert has_element?(view, "#pipeline-test-review-done", "All updates handled")
     end
-  end
-
-  test "a log viewer sees the badges and has nothing to act with", ctx do
-    check!(ctx)
-    viewer = log_in_user(ctx.conn, MaskingFixtures.member(ctx.tenant, "log_viewer"))
-
-    view = open_page(viewer, "/pipelines?pipelines_group_by=team")
-    assert has_element?(view, "#pipelines-tree-node-updates-0")
-    refute has_element?(view, "#pipelines-review-updates")
-    refute has_element?(view, "#pipelines-tree-node-review-updates-0")
-
-    render_click(view, "review_pipeline_test_updates", %{})
-    render_click(view, "node_review_test_updates", %{"path" => "0"})
-    refute has_element?(view, "#pipeline-test-review")
-
-    editor = open_panel(viewer, ctx)
-    row = "#pipeline-test-#{ctx.saved.id}"
-    assert has_element?(editor, "#{row}-updates", "1 update")
-    refute has_element?(editor, "#{row}-staleness")
-    refute has_element?(editor, "#pipeline-tests-review-updates")
-
-    editor
-    |> with_target("[id^='pipeline-editor-component-']")
-    |> render_click("tests_check_staleness", %{"id" => ctx.saved.id})
-
-    editor
-    |> with_target("[id^='pipeline-editor-component-']")
-    |> render_click("tests_review_updates", %{})
-
-    render_async(editor, 10_000)
-    refute has_element?(editor, "#pipeline-test-review")
-    assert [candidate] = candidates(ctx)
-    assert is_nil(candidate.dismissed_at) and is_nil(candidate.applied_at)
   end
 end

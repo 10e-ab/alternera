@@ -1335,7 +1335,7 @@ rewritten (a wildcard pattern, a regular expression matching several
 hosts) was disabled, with a notification naming it; give it a host the
 field takes before you enable it again.
 
-The [editor](app:/pipelines/new) offers twelve condition types under
+The [editor](app:/pipelines/new/flow) offers twelve condition types under
 **Add condition...**, and two more, **Caller Group** and **Caller
 Scope**, where licensing covers client authentication:
 
@@ -2910,15 +2910,15 @@ changes are kept as a draft until you save or discard them". Nothing in
 a draft reaches traffic: the proxy runs the saved pipeline until you save.
 
 - **Save** saves the draft as the pipeline's new version and keeps the
-  editor open; a new pipeline is created and the editor stays on it.
-- **Close** returns to the list. With unsaved changes it asks first, as
-  the ✕ and Esc do: **Keep editing**, **Discard and close** (the changes
-  are dropped for everyone in the draft), **Close and keep the draft**
-  (the changes wait in the draft, with the **Draft** badge on the list)
-  or **Save and close**. A new pipeline that was never saved has no
-  draft to come back to: the editor says "Not saved yet: Save creates
-  the pipeline", and closing it offers only to keep editing, discard it
-  or save it.
+  editor open; a new pipeline is created and the flow moves to it.
+- Closing the flow's Workbench tab with unsaved changes asks first:
+  **Keep editing**, **Discard and close** (the changes are dropped for
+  everyone in the draft), **Close and keep the draft** (the changes wait
+  in the draft, with the **Draft** badge on the list) or **Save and
+  close**; on the flow page the browser asks before you leave
+  ([editing in the flow](#editing-in-the-flow)). A new pipeline that was
+  never saved has no draft to come back to: closing it offers only to
+  keep editing or discard it.
 - **Discard draft**, on the "Unsaved changes" line in the editor, and
   **Discard**, beside the **Draft** badge in the list, drop the unsaved
   changes for everyone in the draft and leave the saved pipeline as it
@@ -3041,13 +3041,13 @@ and their assistants can edit together without the licence.
 
 ## The pipeline editor
 
-The editor opens at `/pipelines/<id>/edit`, and at `/pipelines/new` for
-a new pipeline, where **Create Pipeline** on a recorded exchange leads.
-It is also the flow's **Parallel** layout ([the flow view](#the-flow-view)).
-Its heading stays in view as you scroll and holds the title, the
-**Enabled** switch, **Flow**, **History**, **API** (in a Workbench tab:
-add the pipeline to an [API definition](api-definitions.md#from-a-pipeline))
-and **Tests**. The switch is
+The editor is the flow's **Parallel** layout
+([the flow view](#the-flow-view)), at `/pipelines/<id>/flow` and at
+`/pipelines/new/flow` for a new pipeline, where **Create Pipeline** on
+a recorded exchange leads. A link with `?step=<step id>` opens the flow
+on that step. Its heading stays in view as you scroll and holds the
+title and the **Enabled** switch; the flow's own tabs hold **History**,
+**Tests** and the other layouts. The switch is
 saved with the rest of the form; off, it reads **Disabled · matches no
 traffic** and the heading's bottom edge turns amber.
 
@@ -3093,13 +3093,14 @@ them scrolls.
 
 **Create Pipeline** in an exchange's **Actions** menu, on the
 [HTTP](app:/monitor?monitor_tab=http) tab and in [Search](app:/search),
-opens the editor on a pipeline that matches requests like that one: the
+opens a new pipeline's flow on a pipeline that matches requests like that one: the
 request's host as the **Host** (exact, with the port when it is not the
 scheme's default), a method condition, a path condition without the
 query string, the method and URL as the **Name**, and the
 Implementation's default for the door the exchange came in by. Add the
-steps it should run; nothing is created until you save, and **Close**
-goes back to where you came from. The values come from the request as
+steps it should run; nothing is created until you save. When the
+exchange cannot be read, the flow opens on a blank pipeline and says
+why. The values come from the request as
 the client sent it, before any pipeline changed its host, path or
 method, since that is what pipelines match on. An exchange without a
 response is as good a start as a finished one. The item is offered only
@@ -3268,7 +3269,7 @@ does not fill a required inner parameter of a wrapper around it, a
 [Set](plugin-set.md) step with no values yet, which changes nothing.
 **Save**
 lists them in a "Saved with … warnings" box above the Save buttons until
-the next save; **Save and close** shows them on the page it returns to;
+the next save; a new pipeline's flow opens with them in its notice;
 the MCP tools return them with the pipeline. The tenant's
 [conventions](assistant.md#conventions) are checked on the same save:
 a name, description, label or new step id that breaks a refusing rule
@@ -3306,7 +3307,7 @@ in the [test editor](tests.md#the-test-editor) does:
 
 Each takes effect in the editor at once (the
 [preview](#previewing-against-the-recorded-exchange) and the step
-editors' suggestions follow) and is written when you save; **Close**
+editors' suggestions follow) and is written when you save; leaving
 without saving leaves the stored connection as it was.
 
 #### The copy of the connected exchange
@@ -3728,7 +3729,7 @@ Each value names the pipeline that set it (**set by**), and the heading
 counts values and pipelines. Like [Outputs](#outputs), the box holds
 **Values** and, when pipelines ran outside this one, **On the way in**:
 one folded row per pipeline, outermost first, with its request-side
-steps as they ran then, and **Open its editor**. Both collapse and stay
+steps as they ran then, and **Edit**, which opens its flow. Both collapse and stay
 as you left them. The values come from the exchange's [pipeline
 executions](recording.md#the-pipeline-executions), where each step that
 writes a variable records them, and a Call step records what it passed.
@@ -3771,7 +3772,7 @@ held](#when-the-body-cannot-be-held)): one set to **Refuse** fails with
 `body_too_large` or `body_unavailable` and **What the client gets** shows
 the 502 or its On error answer; one set to **Bypass** lists its body
 steps skipped. Each pipeline is a folded row (its name, how its steps
-ended), unfolding to the steps and **Open its editor**; their steps that
+ended), unfolding to the steps and **Edit**, which opens its flow; their steps that
 reach outside run dry. **What the client gets** compares this
 pipeline's response with the one leaving the last of them: status,
 headers and body.

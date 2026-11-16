@@ -43,7 +43,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewCutBodyTest do
 
   defp open(conn, exchange) do
     {:ok, view, _html} =
-      live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+      live(
+        conn,
+        "/pipelines/new/flow?pipeline_layout=parallel&" <>
+          URI.encode_query(from_exchange: exchange.id)
+      )
 
     view
   end

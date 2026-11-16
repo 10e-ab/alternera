@@ -71,7 +71,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRefusedStepTest do
 
   test "a Configuration timeout out of range is shown at its step with the plugin's message",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     add_step(view, "rewrite")
     add_step(view, "configuration")

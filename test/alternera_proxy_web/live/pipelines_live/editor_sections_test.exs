@@ -142,7 +142,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
         on_error: [%{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 503}}]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-step-before-0[data-path='before/0']", "req-a")
     assert has_element?(view, "#pipeline-step-before-1", "req-b")
@@ -201,7 +201,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
         implementation: [%{"id" => "continue", "type" => "continue"}]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-step-implementation-0[data-plugin='continue']")
     assert has_element?(view, "#pipeline-section-implementation[data-state='continue']")
@@ -220,7 +220,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
         ]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{answering.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{answering.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-section-implementation[data-state='none']")
     assert has_element?(view, "#pipeline-add-step-implementation")
@@ -231,7 +231,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     refute has_element?(view, "#pipeline-add-step-implementation option[value='upstream']")
 
     empty = create_pipeline(tenant, %{implementation: [header("only")]})
-    {:ok, view, _html} = live(conn, "/pipelines/#{empty.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{empty.id}/flow?pipeline_layout=parallel")
 
     # Own steps that cannot make the response: the warning says so.
     assert has_element?(view, "#pipeline-section-implementation[data-state='empty']")
@@ -240,7 +240,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
     # A private pipeline: no request reaches it, so nothing fails.
     helper = create_pipeline(tenant, %{implementation: [header("only")], private: true})
-    {:ok, view, _html} = live(conn, "/pipelines/#{helper.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{helper.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-section-implementation[data-state='empty']")
     refute has_element?(view, "#pipeline-implementation-empty")
@@ -251,7 +251,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, %{before: [header("a")], implementation: [@upstream]})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("#pipeline-step-implementation-0-remove") |> render_click()
 
@@ -289,7 +289,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, %{implementation: [@upstream]})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("#pipeline-step-implementation-0-remove") |> render_click()
     add_step(view, "respond", "implementation")
@@ -322,7 +322,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
   test "a Try in an empty Implementation offers the pivots in its steps; a pivot there stands alone",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, %{implementation: [@upstream]})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("#pipeline-step-implementation-0-remove") |> render_click()
     add_step(view, "container:try", "implementation")
@@ -352,7 +352,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
   test "each section's picker appends at its end", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, %{before: [header("first")], implementation: [@upstream]})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     add_step(view, "rewrite", "before")
     add_step(view, "rewrite", "after")
@@ -378,7 +378,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
         after: [header("c")]
       })
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "#pipeline-step-before-0-move-up[disabled]")
     refute has_element?(view, "#pipeline-step-before-0-move-down[disabled]")
@@ -403,7 +403,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     pipeline =
       create_pipeline(tenant, %{before: [header("a"), header("b")], implementation: [@upstream]})
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     drop(view, "pipeline-step-before-0", "on_error", 0)
 
@@ -440,7 +440,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
          tenant: tenant
        } do
     pipeline = create_pipeline(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     # On error has no steps: it opens folded, with its count. Implementation
     # holds its Upstream step and opens unfolded.
@@ -480,7 +480,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
   test "a drop to a list that does not exist changes nothing", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, %{before: [header("a")], implementation: [@upstream]})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     # The test build mutes Logger; the level is raised for the editor alone.
     raise_module_level(AlterneraProxyWeb.PipelinesLive.Editor, :warning)
@@ -494,7 +494,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
   test "Transform and Script editors have no Runs on field", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     add_step(view, "transform", "before")
     add_step(view, "script", "after")
@@ -512,7 +512,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
   test "a save refusal is shown at the node its step id names", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, %{before: [header("fine")], implementation: [@upstream]})
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     # A Call step without a pipeline is refused by its plugin.
     add_step(view, "call", "after")
@@ -527,7 +527,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
   test "the deadline is saved; one out of range is refused", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "label[for='pipeline_deadline_ms']", "Deadline (ms)")
     assert has_element?(view, "#pipeline_deadline_ms[value='10000']")
@@ -535,7 +535,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     save(view, pipeline, %{"deadline_ms" => "2500"})
     assert stored(pipeline, tenant).deadline_ms == 2500
 
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "#pipeline_deadline_ms[value='2500']")
 
     capture_log(fn -> save(view, pipeline, %{"deadline_ms" => "700000"}) end)
@@ -544,7 +544,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
   test "a step's On failure is saved as its error policy", %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant)
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     add_step(view, "rewrite", "before")
     assert has_element?(view, "label[for='pipeline-step-before-0-on-error']", "On failure")
@@ -581,7 +581,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     # through the `form` attribute.
     test "lives in the heading and saves with the form", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                view,
@@ -593,7 +593,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
       save(view, pipeline, %{"enabled" => "false"})
       refute stored(pipeline, tenant).enabled
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       refute has_element?(view, "#pipeline_enabled[checked]")
 
       save(view, pipeline, %{"enabled" => "true"})
@@ -604,7 +604,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
   describe "log failures" do
     test "the select shows the stored level", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{failure_log_level: "warning"})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "label[for='pipeline_failure_log_level']", "Log failures")
 
@@ -631,7 +631,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     test "a changed level is saved", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
       assert pipeline.failure_log_level == "debug"
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline_failure_log_level option[value='debug'][selected]")
 
@@ -643,7 +643,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
       assert stored(pipeline, tenant).failure_log_level == "error"
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "#pipeline_failure_log_level option[value='error'][selected]")
     end
 
@@ -652,7 +652,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{failure_log_level: "info"})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> element("#pipeline-editor-form")
@@ -670,7 +670,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     end
 
     test "a new pipeline logs failures at debug", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, "/pipelines/new")
+      {:ok, view, _html} = live(conn, "/pipelines/new/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline_failure_log_level option[value='debug'][selected]")
 
@@ -705,7 +705,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
   describe "body limit" do
     test "a body limit and its over-limit policy are saved", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "label[for='pipeline_body_max_bytes']", "Body limit (bytes)")
 
@@ -738,7 +738,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
       assert stored.body_max_bytes == 8_388_608
       assert stored.over_limit == "bypass"
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "#pipeline_body_max_bytes[value='8388608']")
       assert has_element?(view, "#pipeline_over_limit option[value='bypass'][selected]")
     end
@@ -751,7 +751,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline_body_max_bytes")
       assert has_element?(view, "#pipeline_over_limit")
@@ -767,7 +767,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
     test "clearing the limit unsets it", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{body_max_bytes: 4096, over_limit: "bypass"})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline_body_max_bytes[value='4096']")
 
@@ -778,7 +778,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
     test "a limit above the in-memory hold saves with refuse", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       over = Defaults.in_memory_hold_max_bytes() + 1
 
       assert has_element?(view, "#pipeline_body_max_bytes[min='0']")
@@ -802,7 +802,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
     test "0 saves as no limit", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => "0"}})
@@ -817,7 +817,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
 
     test "a negative limit is shown as an error and not saved", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> form("#pipeline-editor-form", %{"pipeline" => %{"body_max_bytes" => "-1"}})
@@ -834,7 +834,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       over = Defaults.in_memory_hold_max_bytes() + 1
       params = %{"body_max_bytes" => "#{over}", "over_limit" => "bypass"}
 

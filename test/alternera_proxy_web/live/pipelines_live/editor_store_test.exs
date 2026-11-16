@@ -74,7 +74,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
   end
 
   test "a get with a default and a To row is saved and reloads", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     assert has_element?(view, "[data-step-editor=store]")
@@ -99,13 +101,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
              "targets" => [%{"output" => "value", "to" => %{"in" => "vars", "name" => "value"}}]
            }
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     assert has_element?(view, "##{@card}-store[value='tokens']")
     assert has_element?(view, "##{@card}-default[value='none']")
   end
 
   test "a refused To row shows at its row, not in the step's error box", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     set(view, "store", "tokens")
@@ -124,7 +130,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
   end
 
   test "a put with a JSON value, TTL and only if absent", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     set(view, "store", "seen")
@@ -161,7 +169,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
   end
 
   test "an update increment with create if missing", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     set(view, "store", "counters")
@@ -197,7 +207,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
   # A Configuration step may set create_if_missing, so it is a select whose
   # first choice leaves it out; Off is stored and wins (`Editor.ByMatch`).
   test "create if missing: From Configuration, Off stored", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     set(view, "store", "counters")
@@ -221,7 +233,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
   end
 
   test "an update replace from a location, and a delete", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     set(view, "store", "bodies")
@@ -249,7 +263,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
   end
 
   test "a list with a prefix and a limit takes no key", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     set(view, "store", "users")
@@ -273,7 +289,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
   end
 
   test "an invalidate names a cache of the pipeline and takes inputs, no store or key", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-before")
@@ -337,7 +354,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
              "inputs" => %{"path" => "/rates/${client_ip}"}
            }
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     assert has_element?(view, "##{card}-cache option[selected][value='cache-1']")
     assert has_element?(view, "##{card}-inputs", "/rates/${client_ip}")
   end

@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
   (`Workbench.PipelineTestEditorItem`): a new test of a pipeline refused
   without expectations, run, its result taken and saved (the tab re-keyed);
   a saved test edited, run against its new answer, its result taken and
-  saved; read-only for a log viewer; the Tests panel's pencil and New test;
+  saved; read-only for a log viewer;
   and two of these tabs side by side without a duplicate id.
 
   As in `workbench_live_test.exs`, the hook's events are pushed with
@@ -306,76 +306,6 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     # A new test does not open for them.
     open(view, "pipeline-test:new?pipeline=#{ctx.pipeline.id}")
     assert tab_keys(view) == ["pipeline-test:#{test.id}"]
-  end
-
-  describe "the Tests panel" do
-    # The pipeline editor as a Workbench tab, its Tests panel open.
-    defp open_panel(conn, pipeline) do
-      view = mount_workbench(conn)
-      open(view, "pipeline:#{pipeline.id}")
-      view |> element("#p0-pipeline-tests-toggle") |> render_click()
-      assert has_element?(view, "#p0-pipeline-tests")
-      view
-    end
-
-    test "offers a writer the pencil and New test with the Workbench on", ctx do
-      test = saved_test(ctx)
-      view = ctx.conn |> log_in_user(ctx.admin) |> open_panel(ctx.pipeline)
-
-      assert has_element?(
-               view,
-               "#pipeline-test-#{test.id}-edit[data-workbench-open='pipeline-test:#{test.id}']"
-             )
-
-      assert has_element?(
-               view,
-               "#p0-pipeline-tests-new[data-workbench-open='pipeline-test:new?pipeline=#{ctx.pipeline.id}']"
-             )
-    end
-
-    test "lists a test saved in a pipeline test tab beside it", ctx do
-      view = ctx.conn |> log_in_user(ctx.admin) |> mount_workbench()
-      open(view, "pipeline:#{ctx.pipeline.id}")
-      open(view, "pipeline-test:new?pipeline=#{ctx.pipeline.id}")
-      click(view, "#workbench-split-right")
-      assert has_element?(view, "#workbench-pane-1 #p1-pte-heading")
-      # The split draws the pipeline editor again, its panel closed.
-      click(view, "#workbench-pane-0 #p0-pipeline-tests-toggle")
-      assert has_element?(view, "#workbench-pane-0 #p0-pipeline-tests-empty")
-
-      view |> form("#p1-pte-heading-form", %{"name" => "Written by hand"}) |> render_change()
-      click(view, "#p1-pte-run")
-      assert outcome(view, "p1-") == "passed"
-      click(view, "#p1-pte-take")
-      click(view, "#p1-pte-save")
-
-      assert [saved] = tests_of(ctx)
-      assert has_element?(view, "#workbench-pane-0 #pipeline-test-#{saved.id}", "Written by hand")
-    end
-
-    test "offers a log viewer neither", ctx do
-      test = saved_test(ctx)
-      viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
-      view = ctx.conn |> log_in_user(viewer) |> open_panel(ctx.pipeline)
-
-      assert has_element?(view, "#pipeline-test-#{test.id}")
-      refute has_element?(view, "#pipeline-test-#{test.id}-edit")
-      refute has_element?(view, "#p0-pipeline-tests-new")
-    end
-
-    test "offers neither with the Workbench off", ctx do
-      set_feature_flag(:workbench_enabled, false)
-      test = saved_test(ctx)
-
-      {:ok, view, _html} =
-        ctx.conn |> log_in_user(ctx.admin) |> live("/pipelines/#{ctx.pipeline.id}/edit")
-
-      view |> element("#pipeline-tests-toggle") |> render_click()
-
-      assert has_element?(view, "#pipeline-test-#{test.id}")
-      refute has_element?(view, "#pipeline-test-#{test.id}-edit")
-      refute has_element?(view, "#pipeline-tests-new")
-    end
   end
 
   test "two tabs side by side draw no id twice", ctx do

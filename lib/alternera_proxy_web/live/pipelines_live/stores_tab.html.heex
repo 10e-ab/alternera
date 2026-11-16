@@ -679,15 +679,15 @@
                 <%= case store.pipeline_name do %>
                   <% {:live, name} -> %>
                     <%!-- `data-workbench-open`: with the Workbench on, the
-                         editor opens there as a tab instead. --%>
+                         flow opens there as a tab instead. --%>
                     <.link
                       id={"pipelines-stores-private-row-#{store.pipeline_id}-#{store.version}-#{store.container_id}-edit"}
-                      data-workbench-open={"pipeline:#{store.pipeline_id}"}
+                      data-workbench-open={
+                        FlowComponents.workbench_key(to_string(store.pipeline_id))
+                      }
                       navigate={
-                        AlterneraProxyWeb.Components.PipelineExecutionComponents.pipeline_edit_path(
-                          store.pipeline_id,
-                          @tenant_id,
-                          @return_to
+                        FlowComponents.flow_path(to_string(store.pipeline_id), nil,
+                          tenant_id: @tenant_id
                         )
                       }
                       class="text-indigo-600 dark:text-indigo-400 hover:underline"

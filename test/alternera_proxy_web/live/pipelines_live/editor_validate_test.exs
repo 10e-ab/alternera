@@ -82,7 +82,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
   end
 
   test "a schema typed as JSON is saved as the step's schema", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     assert has_element?(view, "label[for='#{@card}-schema']", "JSON Schema")
@@ -99,7 +101,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
   end
 
   test "On mismatch: Continue and To rows for valid and errors are saved and reload", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     # From Configuration by default (else Fail), and nothing is written.
@@ -139,7 +143,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
              ]
            }
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@card}-on-invalid option[selected][value='continue']")
     assert has_element?(view, "##{@card}-to-0[data-output='valid']")
@@ -159,7 +164,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
   end
 
   test "On mismatch: Fail picked is stored, so it beats a Configuration step", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     type_schema(view, ~s({"type": "object"}))
@@ -176,7 +183,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
   end
 
   test "text that is not a JSON object shows the problem and is not saved", ctx do
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
     add_step(view)
 
     type_schema(view, "{not json")
@@ -212,7 +221,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
     end
 
     test "By status keeps the one schema under default, and each row is saved", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
       add_response_step(view)
 
       assert has_element?(view, "##{@after_card}-schema-mode-one[aria-checked='true']")
@@ -254,7 +265,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
     end
 
     test "a request step has no Schemas choice", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
       add_step(view)
 
       refute has_element?(view, "##{@card}-schema-mode-status")

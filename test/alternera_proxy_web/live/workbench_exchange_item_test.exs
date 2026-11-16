@@ -73,11 +73,11 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
         do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
   end
 
-  defp mount_workbench(conn) do
+  defp mount_workbench(conn, query \\ "") do
     {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
 
     render_hook(view, "init", %{
-      "url" => "http://localhost/monitor?monitor_tab=http",
+      "url" => "http://localhost/monitor?monitor_tab=http" <> query,
       "stored" => nil
     })
 
@@ -314,8 +314,9 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
     test "the pipeline editor's Connected Exchange and preview open it", %{conn: conn} = ctx do
       pipeline = create_pipeline(ctx.tenant, %{source_exchange_id: ctx.exchange.id})
 
-      view = mount_workbench(conn)
-      open(view, "pipeline:#{pipeline.id}")
+      # The editor is the flow's Parallel layout.
+      view = mount_workbench(conn, "&pipeline_layout=parallel")
+      open(view, "pipeline-flow:#{pipeline.id}")
 
       assert attribute(view, "#p0-pipeline-linked-exchange-show", "data-workbench-open") ==
                key(ctx.exchange)

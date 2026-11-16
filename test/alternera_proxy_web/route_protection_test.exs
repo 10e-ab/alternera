@@ -41,8 +41,6 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
                     {:get, "/tenants/:id"},
                     {:get, "/users/:id"},
                     {:get, "/pipelines"},
-                    {:get, "/pipelines/new"},
-                    {:get, "/pipelines/:id/edit"},
                     {:get, "/pipelines/:id/flow"},
                     {:get, "/import"},
                     {:get, "/export"},

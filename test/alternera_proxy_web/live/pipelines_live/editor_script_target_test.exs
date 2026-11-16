@@ -93,7 +93,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
   test "To shows one Result row to the body, saved without a target", ctx do
     pipeline = pipeline(ctx, %{})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@card}-to-0[data-output='body']")
     refute has_element?(view, "##{@card}-to-1")
@@ -122,7 +122,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
   test "a picked To for the Result row is stored as the target", ctx do
     pipeline = pipeline(ctx, %{})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     kind = "#{@card}-to-0-loc-target-in"
     address = "#{@card}-to-0-loc-target-address"
 
@@ -145,7 +145,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
   test "a legacy target loads as one Result row and saves back as it was", ctx do
     pipeline = pipeline(ctx, %{"target" => %{"in" => "vars", "name" => "joined"}})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     assert has_element?(view, "##{@card}-to-0[data-output='body']")
     refute has_element?(view, "##{@card}-to-1")
@@ -163,7 +163,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
   test "Copy a value to a variable is always offered; its name field suggests the named values",
        ctx do
     pipeline = pipeline(ctx, %{})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     # A name the editor cannot read from the text still needs a row.
     type_source(view, ~s(outputs["x-y"] = 1\nreturn res.body))
@@ -194,7 +194,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
   test "a copied named value's name is suggested from the source; the returned value stays",
        ctx do
     pipeline = pipeline(ctx, %{})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     type_source(view, "outputs.order_id = 1\noutputs.total = 2\nreturn res.body")
 
@@ -237,7 +237,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     # Reloaded, the list is as saved. Not writing the returned value leaves
     # the copy alone: the returned value is then discarded, not put back.
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     assert has_element?(view, "##{@card}-to-1-key[value='order_id']")
     view |> element("##{@card}-returned-off") |> render_click()
 
@@ -251,7 +251,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
   # target on it brings back the default Result row, stored as no key.
   test "Don't write it stores an empty list; Write it writes the body again", ctx do
     pipeline = pipeline(ctx, %{})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view |> element("##{@card}-returned-off") |> render_click()
 
@@ -264,7 +264,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
     refute Map.has_key?(settings, "target")
 
     # Reloaded, the list is still empty, not the default Result row.
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     refute has_element?(view, "##{@card}-to-0")
     assert has_element?(view, "##{@card}-returned-none")
 
@@ -298,7 +298,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
         ]
       })
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     kind = "#{@card}-to-0-loc-target-in"
 
     assert has_element?(view, "##{@card}-to-0[data-output='outputs']")
@@ -319,7 +319,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
   test "a step a save refuses is marked as a whole", ctx do
     pipeline = pipeline(ctx, %{})
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     refute has_element?(view, "##{@card}[data-error]")
     kind = "#{@card}-to-0-loc-target-in"
 
@@ -348,7 +348,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
         ]
       })
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     refute has_element?(view, "##{@card}-to-errors")
 
     address = "#{@card}-to-1-loc-target-address"
@@ -373,7 +373,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
         "targets" => [%{"output" => "outputs", "to" => %{"in" => "response_body"}}]
       })
 
-    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     kind = "#{@card}-to-0-loc-target-in"
 
     # The stored body stays offered and selected, marked as writing into

@@ -199,7 +199,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
   describe "in the Parallel editor" do
     test "Save asks about the caller; Yes saves both together", ctx do
       %{conn: conn, tenant: tenant} = ctx
-      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.callee.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{ctx.callee.id}/flow?pipeline_layout=parallel")
 
       view
       |> element("#pipeline-parameter-0-name")
@@ -307,7 +307,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
     test "the wrapper's own write follows at once; Yes saves the pipeline inside", ctx do
       %{conn: conn, tenant: tenant} = ctx
       %{wrapper: wrapper, endpoint: endpoint} = context_fixture(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{wrapper.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{wrapper.id}/flow?pipeline_layout=parallel")
 
       view
       |> element("#pipeline-context-0-name")
@@ -405,7 +405,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
     test "the pipeline's own reads follow at once; No leaves the other user", ctx do
       %{conn: conn, tenant: tenant} = ctx
       %{writer: writer, reader: reader} = store_fixture(tenant)
-      {:ok, view, _html} = live(conn, "/pipelines/#{writer.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{writer.id}/flow?pipeline_layout=parallel")
 
       [_, key] =
         Regex.run(
@@ -416,7 +416,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
       [keep | _] = stored(tenant, writer).before
 
       Phoenix.LiveView.send_update(view.pid, AlterneraProxyWeb.PipelinesLive.Editor,
-        id: writer.id,
+        id: "flow-parallel-#{writer.id}",
         step_settings_changed: {key, Map.put(keep["settings"], "store", "sales")}
       )
 
@@ -471,7 +471,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
           do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
       end)
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       [_, key] =
         Regex.run(
@@ -487,7 +487,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
       }
 
       Phoenix.LiveView.send_update(view.pid, AlterneraProxyWeb.PipelinesLive.Editor,
-        id: pipeline.id,
+        id: "flow-parallel-#{pipeline.id}",
         step_settings_changed: {key, settings}
       )
 

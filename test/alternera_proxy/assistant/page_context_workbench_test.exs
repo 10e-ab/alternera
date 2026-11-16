@@ -24,11 +24,11 @@ defmodule AlterneraProxy.Assistant.PageContextWorkbenchTest do
     test "keeps the tab in focus and the other drawn tabs" do
       assert %PageContext{
                workbench_tab: "pipeline-flow:" <> @pipeline,
-               workbench_shown: ["pipeline:" <> @other]
+               workbench_shown: ["pipeline-history:" <> @other]
              } =
                context(
                  workbench_tab: "pipeline-flow:#{@pipeline}",
-                 workbench_shown: ["pipeline:#{@other}"]
+                 workbench_shown: ["pipeline-history:#{@other}"]
                )
     end
 
@@ -91,18 +91,21 @@ defmodule AlterneraProxy.Assistant.PageContextWorkbenchTest do
       prompt =
         prompt(
           context(
-            workbench_tab: "pipeline:#{@pipeline}",
-            workbench_shown: ["pipeline-flow:#{@other}"]
+            workbench_tab: "pipeline-flow:#{@pipeline}",
+            workbench_shown: ["pipeline-history:#{@other}"]
           )
         )
 
-      assert prompt =~ "its tab in focus: the pipeline editor of pipeline #{@pipeline}"
-      assert prompt =~ "also shown in another Workbench pane: the flow view of pipeline #{@other}"
+      assert prompt =~ "its tab in focus: the flow view of pipeline #{@pipeline}"
+
+      assert prompt =~
+               "also shown in another Workbench pane: the version history of pipeline #{@other}"
+
       refute prompt =~ "they mean pipeline #{@other}"
     end
 
     test "a new pipeline's draft is named by its document id" do
-      prompt = prompt(context(workbench_tab: "pipeline:new:#{@pipeline}"))
+      prompt = prompt(context(workbench_tab: "pipeline-flow:new:#{@pipeline}"))
 
       assert prompt =~
                "not saved yet: its draft is the editing session of kind pipeline " <>

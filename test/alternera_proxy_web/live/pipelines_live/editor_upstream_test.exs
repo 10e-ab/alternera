@@ -109,7 +109,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamTest do
 
   defp edit(conn, tenant, role, pipeline) do
     conn = log_in_user(conn, MaskingFixtures.member(tenant, role))
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     view
   end
 
@@ -349,7 +349,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamTest do
       conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
 
       {:ok, view, _html} =
-        live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+        live(
+          conn,
+          "/pipelines/new/flow?pipeline_layout=parallel&" <>
+            URI.encode_query(from_exchange: exchange.id)
+        )
 
       {:ok, view: view, exchange: exchange}
     end
@@ -434,7 +438,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamTest do
     conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
 
     {:ok, view, _html} =
-      live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+      live(
+        conn,
+        "/pipelines/new/flow?pipeline_layout=parallel&" <>
+          URI.encode_query(from_exchange: exchange.id)
+      )
 
     call(view)
     assert_received {:sent, _attrs}
@@ -487,7 +495,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamTest do
       conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
 
       {:ok, view, _html} =
-        live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+        live(
+          conn,
+          "/pipelines/new/flow?pipeline_layout=parallel&" <>
+            URI.encode_query(from_exchange: exchange.id)
+        )
 
       call(view)
       assert_received {:sent, _attrs}
@@ -530,7 +542,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamTest do
       exchange: exchange
     } do
       {:ok, view, _html} =
-        live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+        live(
+          conn,
+          "/pipelines/new/flow?pipeline_layout=parallel&" <>
+            URI.encode_query(from_exchange: exchange.id)
+        )
 
       render_async(view)
       refute has_element?(view, "#pipeline-preview-updating")
@@ -564,7 +580,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorUpstreamTest do
       conn = log_in_user(conn, MaskingFixtures.member(tenant, "tenant_admin"))
 
       {:ok, view, _html} =
-        live(conn, "/pipelines/new?" <> URI.encode_query(from_exchange: exchange.id))
+        live(
+          conn,
+          "/pipelines/new/flow?pipeline_layout=parallel&" <>
+            URI.encode_query(from_exchange: exchange.id)
+        )
 
       render_async(view)
       {:ok, view: view}

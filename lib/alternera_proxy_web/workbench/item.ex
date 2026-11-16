@@ -52,7 +52,7 @@ defmodule AlterneraProxyWeb.Workbench.Item do
       `"test:new:<uuid>"`), and which open tab already answers a request.
     * `reopen/2`: a request that an open tab answers (`open_key/2`) may
       carry more than the key (the pipeline editor's preview exchange,
-      `"pipeline:<id>?exchange=<id>"`); the tab's state follows it before
+      `"pipeline-flow:<id>?exchange=<id>"`); the tab's state follows it before
       the tab is selected.
     * `storage_key/1`: what a reload asks for again, when the tab's key
       does not say all of it (the pipeline editor's preview exchange).
@@ -64,7 +64,7 @@ defmodule AlterneraProxyWeb.Workbench.Item do
   selection), toast, push an event to the page, keep what a reload
   restores (`storage_key/1` changed), or settle after a pause which
   called pipelines' drafts the pipeline tabs preview on (`:called_drafts`,
-  a pipeline editor's draft changed, `PipelineEditorItem`).
+  a pipeline editor's draft changed, `PipelineFlowItem`).
   """
   @type effect ::
           :close

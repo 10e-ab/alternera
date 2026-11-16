@@ -122,7 +122,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
   attr :stack_patch, :list,
     default: [],
     doc:
-      "the route patterns (\"/pipelines/:id/edit\") served by the LiveView this " <>
+      "the route patterns (\"/tests/:id/edit\") served by the LiveView this " <>
         "modal is on (`Live.Shared.ModalEditorNav.live_paths/1`): the strip " <>
         "patches to a stacked modal whose URL matches one instead of navigating, " <>
         "so the page stays mounted"

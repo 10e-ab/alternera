@@ -144,7 +144,7 @@ Proxy users are managed on the tenant's
   for the traffic type), `/tests` (`tests_tab`),
   `/pipelines` (`pipelines_tab`), `/settings` (`settings_tab`), `/admin`
   (`admin_tab`), `/tenants/{tenant}` (`tenants_tab`), plus `/tests/new`,
-  `/pipelines/new` and `/import`; a surface in
+  `/pipelines/new/flow` and `/import`; a surface in
   `Coverage.undocumented/0` (sign-in, setup, change-password, the
   Observatory, Probes, Scenarios) is refused. A gated or
   admin-only target is linked all the same; the prose says who can open

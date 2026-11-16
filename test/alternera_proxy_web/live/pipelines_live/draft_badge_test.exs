@@ -49,7 +49,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.DraftBadgeTest do
   end
 
   test "the badge names who left the edits and who is editing now", ctx do
-    {:ok, editor, _html} = live(ctx.ada, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, editor, _html} =
+      live(ctx.ada, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
     editor
     |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Edited by Ada"}})
@@ -62,17 +63,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.DraftBadgeTest do
   end
 
   test "once nobody is in the editor the badge names who left the edits only", ctx do
-    {:ok, editor, _html} = live(ctx.ada, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, editor, _html} =
+      live(ctx.ada, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
     editor
     |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Edited by Ada"}})
     |> render_change()
 
-    render_click(editor, "close_editor")
-    # Unsaved changes: Close asks first. Back on the list (a patch), the
-    # page has left the editor's session.
-    render_click(editor, "close_editor_keep")
-    assert_patch(editor, "/pipelines")
+    # Ada's page goes away (a closed browser tab), and with it her client.
+    Process.flag(:trap_exit, true)
+    ref = Process.monitor(editor.pid)
+    Process.exit(editor.pid, :kill)
+    assert_receive {:DOWN, ^ref, :process, _pid, :killed}
     _ = :sys.get_state(Sessions.lookup(ctx.key))
 
     {:ok, list, _html} = live(ctx.bob, "/pipelines?pipelines_view=table")
@@ -92,7 +94,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.DraftBadgeTest do
   end
 
   defp edit_name(ctx) do
-    {:ok, editor, _html} = live(ctx.ada, "/pipelines/#{ctx.pipeline.id}/edit")
+    {:ok, editor, _html} =
+      live(ctx.ada, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
     editor
     |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => "Edited by Ada"}})

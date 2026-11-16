@@ -50,7 +50,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
     end
 
     test "displays existing conditions correctly", %{conn: conn, pipeline: pipeline} do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       html = render(view)
 
@@ -83,7 +83,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
         |> Ash.update!(tenant: tenant.id)
 
       # Load the editor
-      {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       # Verify all conditions are displayed (port 443 is shown in input value)
       assert html =~ "443"
@@ -145,7 +145,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
     end
 
     test "is picked from the tenant's proxy users and saved as the user's id", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> element("select[name='condition_type']")
@@ -174,7 +175,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
     end
 
     test "cannot be saved without a proxy user", ctx do
-      {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      {:ok, view, _html} =
+        live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> element("select[name='condition_type']")
@@ -204,7 +206,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
       )
       |> Ash.update!(tenant: ctx.tenant.id)
 
-      {:ok, _view, html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+      {:ok, _view, html} =
+        live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
       assert html =~ "Unknown proxy user (#{gone})"
     end
   end
@@ -254,7 +258,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(
                view,
@@ -276,7 +280,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> element("#pipeline-step-before-0-retry-policy")
@@ -304,7 +308,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
       tenant: tenant,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       name = "pipeline-step-before-0-spool-threshold-bytes"
       assert has_element?(view, "##{name}[min='65536'][value='']")
@@ -336,7 +340,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
       assert settings["spool_threshold_bytes"] == 262_144
       assert settings["timeout_ms"] == 2000
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       assert has_element?(view, "##{name}[value='262144']")
 
       view
@@ -353,7 +357,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
       Licensing.put_test_override(:features, %{configuration_plugin: false})
 
       try do
-        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
         assert has_element?(view, "#pipeline-step-before-0-unlicensed")
         assert has_element?(view, "fieldset#pipeline-step-before-0-proxy-settings[disabled]")
@@ -420,7 +424,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTest do
       conn: conn,
       pipeline: pipeline
     } do
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       refute has_element?(view, "#pipeline-step-before-0-add-request option[value='body']")
       assert has_element?(view, "#pipeline-step-before-0-add-request option[value='headers']")

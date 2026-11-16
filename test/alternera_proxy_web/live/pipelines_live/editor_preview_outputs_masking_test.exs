@@ -114,7 +114,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewOutputsMaskingTest do
 
   test "the header-derived variable is masked in the Recorded column", ctx do
     user = MaskingFixtures.member(ctx.tenant, "log_viewer")
-    {:ok, view, _html} = live(log_in_user(ctx.conn, user), "/pipelines/#{ctx.wrapper.id}/edit")
+
+    {:ok, view, _html} =
+      live(
+        log_in_user(ctx.conn, user),
+        "/pipelines/#{ctx.wrapper.id}/flow?pipeline_layout=parallel"
+      )
 
     refute has_element?(view, "#pipeline-preview-input-inner-token")
 
@@ -129,7 +134,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewOutputsMaskingTest do
 
   test "a JSON or XML value is shown formatted in the body viewer", ctx do
     user = MaskingFixtures.member(ctx.tenant, "log_viewer")
-    {:ok, view, _html} = live(log_in_user(ctx.conn, user), "/pipelines/#{ctx.wrapper.id}/edit")
+
+    {:ok, view, _html} =
+      live(
+        log_in_user(ctx.conn, user),
+        "/pipelines/#{ctx.wrapper.id}/flow?pipeline_layout=parallel"
+      )
 
     assert has_element?(
              view,

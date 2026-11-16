@@ -82,7 +82,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRateLimitTest do
   @card "pipeline-step-before-0"
 
   test "renders its four fields", %{conn: conn, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view)
 
     assert has_element?(view, "##{@card} [data-step-editor='rate_limit']")
@@ -110,7 +110,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRateLimitTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view)
 
     type_into(view, "#{@card}-requests", "10")
@@ -134,7 +134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRateLimitTest do
   end
 
   test "a blank Burst or Key is left out", %{conn: conn, tenant: tenant, pipeline: pipeline} do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view)
 
     type_into(view, "#{@card}-requests", "5")
@@ -157,7 +157,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRateLimitTest do
     tenant: tenant,
     pipeline: pipeline
   } do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
     add_step(view)
 
     type_into(view, "#{@card}-requests", "10")

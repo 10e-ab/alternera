@@ -192,10 +192,9 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :pipelines,
       "pipelines_live/index.html.heex"
     ),
-    page.(
+    section.(
       :pipeline_editor,
-      AlterneraProxyWeb.PipelinesLive.Index,
-      "/pipelines/:id/edit",
+      "/pipelines/:id/flow (the Parallel and Text layouts)",
       :pipeline_editor,
       "pipelines_live/editor/heading.ex"
     ),
@@ -875,7 +874,7 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     # ── editor panels ───────────────────────────────────────────────────
     section.(
       :section_pipeline_tests,
-      "/pipelines/:id/edit (Tests panel, spec 067)",
+      "PipelinesLive.Editor (Tests panel, spec 067; not drawn by an embedded editor)",
       :pipeline_tests,
       "pipelines_live/tests_panel.ex"
     ),

@@ -72,12 +72,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
   end
 
   test "without an exchange: all three columns, the Preview empty", ctx do
-    {:ok, view, _html} = live(sign_in(ctx.conn, ctx.tenant, "tenant_admin"), "/pipelines/new")
+    {:ok, view, _html} =
+      live(
+        sign_in(ctx.conn, ctx.tenant, "tenant_admin"),
+        "/pipelines/new/flow?pipeline_layout=parallel"
+      )
 
     assert has_element?(view, "#pipeline-editor[phx-hook='EditorColumns']")
 
-    # The modal is as wide without a preview as with one.
-    assert has_element?(view, "#pipeline-editor-modal [class*='sm:max-w-[98%]']")
     assert_column_controls(view, "details", "Details")
     assert_column_controls(view, "pipeline", "Pipeline")
 
@@ -109,11 +111,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
   end
 
   test "with a preview: all three columns collapse", ctx do
-    path = "/pipelines/new?" <> URI.encode_query(from_exchange: ctx.exchange.id)
+    path =
+      "/pipelines/new/flow?pipeline_layout=parallel&" <>
+        URI.encode_query(from_exchange: ctx.exchange.id)
+
     {:ok, view, _html} = live(sign_in(ctx.conn, ctx.tenant, "tenant_admin"), path)
 
     refute has_element?(view, "#pipeline-preview-empty")
-    assert has_element?(view, "#pipeline-editor-modal [class*='sm:max-w-[98%]']")
     assert_column_controls(view, "details", "Details")
     assert_column_controls(view, "pipeline", "Pipeline")
     assert_column_controls(view, "preview", "Preview")
@@ -125,7 +129,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
   end
 
   test "the preview's sections collapse on the client, remembered per browser", ctx do
-    path = "/pipelines/new?" <> URI.encode_query(from_exchange: ctx.exchange.id)
+    path =
+      "/pipelines/new/flow?pipeline_layout=parallel&" <>
+        URI.encode_query(from_exchange: ctx.exchange.id)
+
     {:ok, view, _html} = live(sign_in(ctx.conn, ctx.tenant, "tenant_admin"), path)
 
     for {section, title, key, content} <- [
@@ -154,7 +161,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
   end
 
   test "the editor heading and every column's header row stay put", ctx do
-    path = "/pipelines/new?" <> URI.encode_query(from_exchange: ctx.exchange.id)
+    path =
+      "/pipelines/new/flow?pipeline_layout=parallel&" <>
+        URI.encode_query(from_exchange: ctx.exchange.id)
+
     {:ok, view, _html} = live(sign_in(ctx.conn, ctx.tenant, "tenant_admin"), path)
 
     # Sticks 1rem above the body's content and carries that much padding
@@ -207,7 +217,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
       |> Ash.create!(tenant: ctx.tenant.id)
 
     {:ok, view, _html} =
-      live(sign_in(ctx.conn, ctx.tenant, "log_viewer"), "/pipelines/#{pipeline.id}/edit")
+      live(
+        sign_in(ctx.conn, ctx.tenant, "log_viewer"),
+        "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel"
+      )
 
     assert has_element?(view, "fieldset#pipeline-editor-fields[disabled]")
     # Spans, not buttons: the disabled fieldset does not disable them.

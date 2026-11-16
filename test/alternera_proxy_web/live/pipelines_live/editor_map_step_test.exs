@@ -56,7 +56,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorMapStepTest do
 
   # "before" is Before's picker, "after" After's.
   defp open(conn, pipeline, list \\ "before") do
-    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
     view
     |> element("#pipeline-add-step-#{list}")

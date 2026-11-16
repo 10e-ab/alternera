@@ -185,7 +185,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       for side <- ~w(request response) do
         picker = "##{card(side)}-add-#{side}"
@@ -204,7 +204,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
     test "a request body append saves its action and value", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       key = add_body_transformation(view, "request", "append")
       type_into(view, "request", key, "value", "!")
@@ -220,7 +220,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       key = add_body_transformation(view, "response", "regex_replace")
       type_into(view, "response", key, "pattern", "a+")
@@ -244,7 +244,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       remove = add_body_transformation(view, "response", "json_remove")
       type_into(view, "response", remove, "field", "user.password")
@@ -266,7 +266,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       append = add_body_transformation(view, "request", "append")
       regex = add_body_transformation(view, "request", "regex_replace")
@@ -301,7 +301,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       key = add_body_transformation(view, "request", "regex_replace")
       type_into(view, "request", key, "pattern", "(")
@@ -317,7 +317,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
   describe "the note under the step" do
     test "renders nothing without a body transformation", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       for side <- ~w(request response) do
         refute has_element?(view, "##{card(side)}-body-transformation-off-note")
@@ -327,7 +327,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     test "with body transformations off and Refuse, says the body steps fail and links to the setting",
          %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{"response" => [@append]})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       # The response step has the body transformation; the request step not.
       refute has_element?(view, "#pipeline-step-before-0-body-transformation-off-note")
@@ -348,7 +348,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{"request" => [@append], "response" => [@append]})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-step-before-0-body-transformation-off-note")
       refute has_element?(view, "#pipeline-step-after-0-body-transformation-off-note")
@@ -361,7 +361,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
     test "with Bypass, says the body steps are skipped", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{"request" => [@append]}, %{over_limit: "bypass"})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       note = view |> element("#pipeline-step-before-0-body-transformation-off-note") |> render()
 
@@ -373,7 +373,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
     test "follows the Over the limit select before it is saved", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{"request" => [@append]})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> form("#pipeline-editor-form", %{"pipeline" => %{"over_limit" => "bypass"}})
@@ -386,7 +386,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
     test "appears as soon as a body transformation is added", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_body_transformation(view, "request")
 
@@ -396,7 +396,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     test "a Script step that writes the body, its default target, carries it too",
          %{conn: conn, tenant: tenant} do
       pipeline = create_script_pipeline(tenant, %{"source" => ~s|error("boom")|})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       note =
         view |> element("#pipeline-step-before-0-body-transformation-off-note") |> render()
@@ -415,7 +415,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
           "target" => %{"in" => "request_headers", "name" => "X-One"}
         })
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       refute has_element?(view, "#pipeline-step-before-0-body-transformation-off-note")
     end
@@ -427,7 +427,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       # other write of the setup.
       update_tenant_and_sync(tenant, %{body_transformations_enabled: true})
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       refute has_element?(view, "#pipeline-step-before-0-body-transformation-off-note")
       refute render(view) =~ "holds it in memory"
@@ -438,7 +438,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     test "is shown with an empty limit and with 0, with its hint", %{conn: conn, tenant: tenant} do
       for limit <- [nil, 0] do
         pipeline = create_pipeline(tenant, %{}, %{body_max_bytes: limit})
-        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+        {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
         assert has_element?(
                  view,
@@ -452,7 +452,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
     test "saving without touching it keeps the stored value", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{}, %{over_limit: "bypass"})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline_over_limit option[value='bypass'][selected]")
 
@@ -464,7 +464,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
     test "changing it to Bypass without a limit saves it", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       view
       |> form("#pipeline-editor-form", %{
@@ -489,7 +489,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       tenant: tenant
     } do
       pipeline = create_request_pipeline(tenant, [[@append], [@regex]])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-step-before-0-streams")
       refute has_element?(view, "#pipeline-step-before-0-holds")
@@ -506,7 +506,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
     # about the response's steps.
     test "is judged per side", %{conn: conn, tenant: tenant} do
       pipeline = create_request_pipeline(tenant, [[@append]], [[@regex]])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-step-before-0-streams")
       assert has_element?(view, "#pipeline-step-after-0")
@@ -515,7 +515,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
 
     test "shows nothing when no step streams", %{conn: conn, tenant: tenant} do
       pipeline = create_request_pipeline(tenant, [[@regex]])
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert has_element?(view, "#pipeline-step-before-0")
       refute has_element?(view, "#pipeline-step-before-0-streams")

@@ -92,7 +92,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyConditionsTest do
   describe "adding and saving" do
     test "the picker marks the three body types", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       for type <- ~w(request_body request_body_json request_body_xml) do
         option =
@@ -107,7 +107,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyConditionsTest do
 
     test "a request body condition saves its operator and value", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       key = add_condition(view, "request_body")
 
@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       key = add_condition(view, "request_body_json")
 
@@ -160,7 +160,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       key = add_condition(view, "request_body_xml")
 
@@ -187,7 +187,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{host_pattern: "*.example.com", conditions: []})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       key = add_condition(view, "request_body")
       view |> element("#pipeline-condition-#{key}-value") |> render_blur(%{"value" => "order"})
@@ -203,7 +203,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyConditionsTest do
   describe "the note under the conditions" do
     test "renders nothing without a body condition", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       refute has_element?(view, "#pipeline-body-matching-off-note")
       refute has_element?(view, "#pipeline-body-matching-cost-note")
@@ -214,7 +214,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{conditions: [@method, @body]})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       note = view |> element("#pipeline-body-matching-off-note") |> render()
       assert note =~ "Body matching is off for this tenant"
@@ -230,7 +230,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyConditionsTest do
 
     test "appears as soon as a body condition is added", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{})
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       add_condition(view, "request_body_json")
 
@@ -247,7 +247,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyConditionsTest do
       # other write of the setup.
       update_tenant_and_sync(tenant, %{body_matching_enabled: true, body_match_max_bytes: 131_072})
 
-      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       note = view |> element("#pipeline-body-matching-cost-note") |> render()
       assert note =~ "128 KB"

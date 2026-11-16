@@ -74,14 +74,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.Live.Shared.ExpansionIds
   alias AlterneraProxyWeb.Live.Shared.FrozenWindow
   alias AlterneraProxyWeb.Live.Shared.ModalEditorNav
-  alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.Live.Shared.TreePaths
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
   alias AlterneraProxyWeb.Periods
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab
   alias AlterneraProxyWeb.PipelinesLive.ExecutionsTab
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
-  alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.PipelinesLive.ReplayHost
   alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
   alias AlterneraProxyWeb.PipelinesLive.ScheduleUpdates
@@ -93,7 +91,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
-  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
 
   import AlterneraProxyWeb.Components.AlterneraExpandableTree
   import AlterneraProxyWeb.Components.ListChangeChip, only: [list_change_chip: 1]
@@ -115,21 +112,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   @doc """
   What the assistant sidebar is told is selected here (spec 057, FR-014):
   the tab (`apis` brings its own tools,
-  `Assistant.Turn.ToolProfile.area/1`) and the pipeline open in the
-  editor. A new pipeline not saved yet is named by
-  its draft's `"new:<uuid>"` (`{:pipeline_editor_new_draft, id}` from the
-  editor), which the agent joins as it joins a saved one's. Read by
+  `Assistant.Turn.ToolProfile.area/1`); a pipeline is open in its flow
+  (`PipelinesLive.Flow`), which names it. Read by
   `AlterneraProxyWeb.Live.Hooks.AssistantHook.page_context/1` at send time.
   """
   def assistant_page_context(assigns) do
-    page =
-      if tab = assigns[:active_tab], do: [page: :pipelines, tab: tab], else: [page: :pipelines]
-
-    case {assigns[:selected_pipeline], assigns[:editor_new_draft]} do
-      {%{id: id}, _} when is_binary(id) -> page ++ [pipeline_id: id]
-      {%{id: nil}, "new:" <> _ = draft} -> page ++ [pipeline_id: draft]
-      _ -> page
-    end
+    if tab = assigns[:active_tab], do: [page: :pipelines, tab: tab], else: [page: :pipelines]
   end
 
   @impl true
@@ -205,17 +193,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       |> assign(:page_title, "Pipelines")
       |> assign(:current_scope, current_user)
       |> assign(:current_uri, current_uri)
+      # The pipeline the match tester checks (`test_pipeline`).
       |> assign(:selected_pipeline, nil)
-      |> assign(:editor_session, nil)
-      |> assign(:show_editor, false)
-      # What the page knows of the editor shown (`PipelineEditorHost.state/0`):
-      # unsaved changes, watching, the close question, the last save's warnings.
-      |> assign(:editor_host, PipelineEditorHost.new_state())
-      # The host's `new_draft`, for `assistant_page_context/1` (`put_editor_host/2`).
-      |> assign(:editor_new_draft, nil)
-      |> assign(:editor_preview, nil)
-      |> assign(:editor_opened_exchange, nil)
-      |> assign(:editor_reveal_step, nil)
       # The Pipeline Executions modal's URL parameter (spec 066), handed to
       # `PipelineExecutionsModal` as it is; only an :index URL carries it.
       |> assign(:pipeline_executions_param, nil)
@@ -315,7 +294,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   end
 
   @impl true
-  def handle_params(params, url, socket) do
+  def handle_params(params, _url, socket) do
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
 
@@ -403,54 +382,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
     socket =
       socket
-      |> apply_route(socket.assigns.live_action, params)
-      |> reveal_step_param(params, url)
+      |> apply_action(socket.assigns.live_action, params)
       |> redirect_schemas_tab(params)
-      |> then(&ModalEditorNav.release_session(&1, shown_editor_id(&1.assigns)))
 
     {:noreply, socket}
-  end
-
-  # `?step=<step id>` on the editor (a link the assistant writes, spec 058
-  # R2; the step's stored id, a node key works too within one load): the
-  # editor brings that step into view for this user once, and the param
-  # leaves the URL (`replace`, every other param kept) so a reload does
-  # not jump again. The request carries a unique ref because the patch
-  # runs `handle_params` again before the editor renders: the assign has
-  # to survive that pass, and the editor acts on each ref once. A
-  # disconnected render leaves the URL alone (a patch there would turn
-  # into a redirect); the connected mount handles the param.
-  defp reveal_step_param(
-         %{redirected: nil, assigns: %{live_action: :edit, show_editor: true}} = socket,
-         %{"step" => step},
-         url
-       ) do
-    if connected?(socket) do
-      socket =
-        if is_binary(step) and Regex.match?(~r/\A[\w:.\-]{1,80}\z/, step) do
-          assign(socket, :editor_reveal_step, {step, System.unique_integer([:positive])})
-        else
-          Logger.warning(
-            "PipelinesLive ignored step=#{inspect(step)} on pipeline " <>
-              "#{inspect(socket.assigns.selected_pipeline.id)}: not a step id"
-          )
-
-          socket
-        end
-
-      push_patch(socket, to: url_without_query_param(url, "step"), replace: true)
-    else
-      socket
-    end
-  end
-
-  defp reveal_step_param(socket, _params, _url), do: socket
-
-  defp url_without_query_param(url, key) do
-    %URI{path: path, query: query} = URI.parse(url)
-    rest = query |> to_string() |> URI.decode_query() |> Map.delete(key)
-
-    if rest == %{}, do: path, else: path <> "?" <> URI.encode_query(rest)
   end
 
   # Apply a `paused_at` URL-param change: update StreamBuffer delivery and inform
@@ -706,116 +641,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     end
   end
 
-  # With the Workbench on, the editor is a Workbench tab and the page shows
-  # its list: `/pipelines/:id/edit` opens `pipeline:<id>` (with the preview's
-  # exchange, choice and a step to bring into view, `PipelineEditorItem.edit_key/2`)
-  # and `/pipelines/new` a new pipeline's tab, seeded as the route says.
-  # Without the right to create, `/pipelines/new` is refused as before.
-  defp apply_route(socket, action, params) when action in [:edit, :new] do
-    cond do
-      not Workbench.enabled?() ->
-        apply_action(socket, action, params)
-
-      action == :edit ->
-        open_in_workbench(socket, PipelineEditorItem.edit_key(params["id"], params))
-
-      socket.assigns.pipeline_write_access == :granted ->
-        open_in_workbench(socket, PipelineEditorItem.new_key(params))
-
-      true ->
-        apply_action(socket, :new, params)
-    end
-  end
-
-  defp apply_route(socket, action, params), do: apply_action(socket, action, params)
-
-  # The tab opens in the Workbench (which reads the pipeline and refuses
-  # what it may not open) and the page behind is its list. The URL goes to
-  # the list, with the list's own parameters, once this handle_params is
-  # done (`:workbench_show_list`); the patch replaces the editor's URL, so
-  # Back does not open the editor again. The static render only draws the
-  # list; the connected mount opens the tab.
-  defp open_in_workbench(socket, key) do
-    socket = apply_action(socket, :index, %{})
-
-    if connected?(socket) do
-      send(self(), :workbench_show_list)
-      Workbench.open_or_queue(socket, key)
-    else
-      socket
-    end
-  end
-
-  # A patch to the editor already open on this pipeline (the preview
-  # selector writes `preview=`) keeps the pipeline it holds: reading it again
-  # would hand the editor a new struct and reset its unsaved edits.
-  defp apply_action(
-         %{assigns: %{show_editor: true, selected_pipeline: %{id: id}}} = socket,
-         :edit,
-         %{"id" => id} = params
-       ) do
-    socket
-    |> assign(:editor_preview, editor_preview_param(params))
-    |> assign(:editor_opened_exchange, editor_exchange_param(params))
-    |> assign(:return_to, Map.get(params, "return_to"))
-  end
-
-  defp apply_action(socket, :edit, %{"id" => id} = params) do
-    pipeline = Pipeline.get_pipeline!(id, actor: socket.assigns.current_user)
-
-    socket
-    |> assign(:editor_preview, editor_preview_param(params))
-    |> assign(:editor_opened_exchange, editor_exchange_param(params))
-    |> assign(:editor_reveal_step, nil)
-    |> assign(
-      :page_title,
-      if(socket.assigns.can_write_pipelines, do: "Edit Pipeline", else: "View Pipeline")
-    )
-    |> assign(:selected_pipeline, pipeline)
-    |> reset_editor_state()
-    |> assign(:show_editor, true)
-    |> assign(:return_to, Map.get(params, "return_to"))
-  rescue
-    Ash.Error.Query.NotFound ->
-      socket
-      |> put_flash(:error, "Pipeline not found")
-      |> push_navigate(to: ~p"/pipelines")
-
-    error ->
-      Logger.error("Failed to load pipeline #{id} for editing: #{inspect(error)}")
-
-      socket
-      |> put_flash(:error, "Could not load that pipeline")
-      |> push_navigate(to: ~p"/pipelines")
-  end
-
-  # A member who may not write pipelines has nothing to do on the New Pipeline form;
-  # the list is where they can read. The access is the one computed at mount
-  # or on the tenant change `handle_params` just applied.
-  defp apply_action(%{assigns: %{pipeline_write_access: access}} = socket, :new, _params)
-       when access != :granted do
-    %{current_user: user, tenant_id: tenant_id} = socket.assigns
-    PipelineWriteAccess.log_refusal("PipelinesLive /pipelines/new", user, tenant_id, access)
-
-    socket
-    |> put_flash(:error, PipelineWriteAccess.refusal_message(access, "create pipelines"))
-    |> push_navigate(to: ~p"/pipelines")
-  end
-
-  defp apply_action(socket, :new, params) do
-    {socket, pipeline} = new_pipeline_for(socket, params)
-
-    socket
-    |> assign(:editor_preview, nil)
-    |> assign(:editor_opened_exchange, nil)
-    |> assign(:editor_reveal_step, nil)
-    |> assign(:page_title, "New Pipeline")
-    |> assign(:selected_pipeline, pipeline)
-    |> reset_editor_state()
-    |> assign(:show_editor, true)
-    |> assign(:return_to, new_return_to(params))
-  end
-
   defp apply_action(socket, :index, _params) do
     # A row or tree toggle patches the URL to mirror the expansion; the list
     # it would reload (count, page, enabled count, one read per expanded row,
@@ -828,16 +653,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     |> assign(:skip_list_reload, false)
     |> assign(:page_title, "Pipelines")
     |> assign(:selected_pipeline, nil)
-    |> assign(:show_editor, false)
-    |> assign(:editor_opened_exchange, nil)
-    |> assign(:editor_reveal_step, nil)
-    |> put_editor_host(%{
-      socket.assigns.editor_host
-      | dirty: false,
-        new_draft: nil,
-        close_warning: false
-    })
-    |> assign(:return_to, nil)
     |> then(fn s ->
       # The Executions and Stores tabs own their own data - skip reloading the
       # (hidden) pipelines view; switching back re-enters here with
@@ -858,55 +673,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     if connected?(socket), do: send(self(), :initial_list_load)
     socket
   end
-
-  # A blank pipeline, or one seeded from a recorded exchange when the monitor
-  # or Search sent the operator here through "Create Pipeline"
-  # (`PipelineEditorHost.new_pipeline/3`). Nothing is created until the
-  # operator saves. A seed that cannot be built is said in a flash, and the
-  # form opens blank.
-  defp new_pipeline_for(socket, params) do
-    %{current_user: user, tenant_id: tenant_id} = socket.assigns
-
-    case PipelineEditorHost.new_pipeline(params, user, tenant_id, &log_editor/2) do
-      {pipeline, nil} -> {socket, pipeline}
-      {pipeline, message} -> {put_flash(socket, :error, message), pipeline}
-    end
-  end
-
-  # What the host logs for this page, from this module (its log level).
-  defp log_editor(level, message), do: Logger.log(level, "[PipelinesLive] " <> message)
-
-  # Another editor than the one shown (a patch from one pipeline's editor
-  # to another's, or to a new one): what the page knew of the last one's
-  # draft is not this one's. The editor sends its own state once it joins.
-  defp reset_editor_state(socket) do
-    host = socket.assigns.editor_host
-
-    put_editor_host(socket, %{
-      host
-      | watching: false,
-        dirty: false,
-        close_warning: false,
-        new_draft: nil
-    })
-  end
-
-  # What the page knows of the editor shown, and the new pipeline's draft
-  # from it for the assistant's page context.
-  defp put_editor_host(socket, host) do
-    socket
-    |> assign(:editor_host, host)
-    |> assign(:editor_new_draft, host.new_draft)
-  end
-
-  # The editor component shown now (its live component id), nil when none.
-  defp shown_editor_id(%{show_editor: true, selected_pipeline: %{id: id}}), do: id || :new
-  defp shown_editor_id(_assigns), do: nil
-
-  defp new_return_to(%{"return_to" => return_to}) when is_binary(return_to) and return_to != "",
-    do: return_to
-
-  defp new_return_to(_params), do: nil
 
   @palette_events ~w[show_compile_modal clear_filters]
 
@@ -1030,27 +796,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       {:noreply, notify_error(socket, "You don't have permission to discard drafts")}
     end
   end
-
-  # Close, the modal's ✕, Escape and the backdrop. A draft with unsaved
-  # changes is not closed at once: the action row says so in the page and
-  # offers Keep editing, Close and keep the draft, and Save and close (an
-  # in-page question: a browser that suppresses dialogs answers
-  # `window.confirm` with false at once). A member who may not write, or
-  # one who watches, has nothing of theirs to lose and closes at once.
-  def handle_event("close_editor", _params, socket) do
-    %{editor_host: host, can_write_pipelines: can_write?} = socket.assigns
-
-    case PipelineEditorHost.request_close(host, can_write?) do
-      {:ask, host} -> {:noreply, put_editor_host(socket, host)}
-      :close -> {:noreply, close_editor(socket)}
-    end
-  end
-
-  def handle_event("close_editor_stay", _params, socket),
-    do: {:noreply, put_editor_host(socket, PipelineEditorHost.stay(socket.assigns.editor_host))}
-
-  # The draft stays in the session (and on the list's badge).
-  def handle_event("close_editor_keep", _params, socket), do: {:noreply, close_editor(socket)}
 
   @impl true
   def handle_event("close_test", _params, socket) do
@@ -2305,7 +2050,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   def handle_info({event, tenant_id, _id_or_ids, _meta} = message, socket)
       when event in [:pipeline_changed, :pipelines_deleted] do
     if tenant_id == socket.assigns[:tenant_id] do
-      tell_open_editor(socket, message)
       {:noreply, socket |> mark_pipelines_changed() |> ListChanges.enqueue(message)}
     else
       {:noreply, socket}
@@ -2333,7 +2077,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   # The Pipeline Executions modal's URL parameter (spec 066,
   # `ViewerModalParam`): the modal opens here from the URL only (a reload,
-  # the modal stack, the editor's Close coming back to it), so a refused
+  # the modal stack), so a refused
   # value or a close takes the parameter out, replacing the entry, and every
   # other parameter stays. The patch changes nothing the list is read from,
   # so that pass does not read it again.
@@ -2349,21 +2093,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
      )}
   end
 
-  # An editor route opened its tab in the Workbench (`open_in_workbench/2`):
-  # the URL becomes the list's, with the list's own parameters.
-  def handle_info(:workbench_show_list, socket) do
-    params = Map.drop(current_query_params(socket), ["from_exchange", "return_to"])
-
-    {:noreply,
-     socket
-     |> assign(:skip_list_reload, true)
-     |> push_patch(to: pipelines_path_with_params(params), replace: true)}
-  end
-
-  # The editor's messages (and its editing session's, and its version
-  # history's): `PipelineEditorHost.message/2` says what each asks of the
-  # page. Anything else is unexpected, logged to help diagnose wake-up
-  # issues.
   # A schema saved or deleted anywhere: the APIs tab reads its list again,
   # for the schema counts and the schemas outside a definition. The tenant
   # is compared, as for the pipeline writes above.
@@ -2404,153 +2133,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   def handle_info(:schedule_updates_due, socket),
     do: {:noreply, ScheduleUpdates.due(socket)}
 
+  # Anything else is unexpected, logged to help diagnose wake-up issues.
   def handle_info(message, socket) do
-    case PipelineEditorHost.message(message, socket.assigns.editor_host) do
-      :unhandled ->
-        Logger.error(
-          "[PipelinesLive] Received unexpected message: #{inspect(message, limit: 200)}"
-        )
-
-        {:noreply, socket}
-
-      {effect, host} ->
-        {:noreply, socket |> put_editor_host(host) |> editor_effect(effect)}
-    end
-  end
-
-  # The open editor reads its lists of the other pipelines again
-  # (`OtherPipelines`).
-  defp tell_open_editor(
-         %{assigns: %{show_editor: true, selected_pipeline: %{} = pipeline}} = socket,
-         message
-       ) do
-    case OtherPipelines.changed_ids(message, socket.assigns.tenant_id) do
-      nil -> :ok
-      ids -> OtherPipelines.tell(AlterneraProxyWeb.PipelinesLive.Editor, pipeline.id || :new, ids)
-    end
-  end
-
-  defp tell_open_editor(_socket, _message), do: :ok
-
-  # One of `PipelineEditorHost`'s effects, as the page does it.
-  defp editor_effect(socket, :none), do: socket
-
-  # The editing session the shown editor joined, left when the page moves
-  # on to another editor or to the list (`ModalEditorNav`).
-  defp editor_effect(socket, {:session, editor_id, pid, client_id}),
-    do:
-      ModalEditorNav.track_session(
-        socket,
-        editor_id,
-        pid,
-        client_id,
-        shown_editor_id(socket.assigns)
-      )
-
-  # The editing session sends to this process; the open editor is the one
-  # it is about.
-  defp editor_effect(socket, {:forward, _key, message}) do
-    if socket.assigns.show_editor and socket.assigns.selected_pipeline do
-      send_update(AlterneraProxyWeb.PipelinesLive.Editor,
-        id: socket.assigns.selected_pipeline.id || :new,
-        editing_message: message
-      )
-    end
-
-    socket
-  end
-
-  # A save that keeps the editor open: the page holds the stored pipeline
-  # the editor now holds, so the editor keeps its state.
-  defp editor_effect(socket, {:kept_open, pipeline}) do
-    socket
-    |> notify_success(PipelineEditorHost.saved_message(:updated))
-    |> assign(:selected_pipeline, pipeline)
-    |> maybe_load_view()
-    |> mark_pipelines_changed()
-  end
-
-  # A new pipeline saved without closing: the editor opens again on the
-  # stored pipeline, at its edit route, with the same way back. The page
-  # holds the save's warnings, so the editor that opens there shows them.
-  defp editor_effect(socket, {:created_open, pipeline}) do
-    query = if return_to = socket.assigns[:return_to], do: %{return_to: return_to}, else: %{}
-
-    socket
-    |> notify_success(PipelineEditorHost.saved_message(:created))
-    |> maybe_load_view()
-    |> mark_pipelines_changed()
-    |> push_patch(to: ~p"/pipelines/#{pipeline.id}/edit?#{query}")
-  end
-
-  # Saved and closed: the save's warnings, if any, go in one warning
-  # notification beside the success one, the editor being gone.
-  defp editor_effect(socket, {:saved, action, warnings}) do
-    return_path = get_return_path(socket)
-
-    socket =
-      socket
-      |> notify_success(PipelineEditorHost.saved_message(action))
-      |> then(fn socket ->
-        case PipelineEditorHost.save_warnings_notice(warnings) do
-          nil -> socket
-          notice -> notify_warning(socket, notice)
-        end
-      end)
-
-    socket
-    |> assign(:show_editor, false)
-    |> assign(:selected_pipeline, nil)
-    |> maybe_load_view()
-    |> mark_pipelines_changed()
-    |> ModalEditorNav.push_return(return_path)
-  end
-
-  # The open editor discarded its draft and closes.
-  defp editor_effect(socket, {:discarded, message}) do
-    socket
-    |> notify_success(message)
-    |> assign(:show_editor, false)
-    |> assign(:selected_pipeline, nil)
-    |> ModalEditorNav.push_return(get_return_path(socket))
-  end
-
-  defp editor_effect(socket, {:notify, :error, message}), do: notify_error(socket, message)
-
-  # The editor's preview selector: the choice goes into the URL, so a reload
-  # keeps it; `handle_params` hands it back to the editor. The exchange the
-  # editor was opened from (`exchange=`) is not in `current_uri` (it belongs
-  # to the open editor), so it is put back, or a reload would lose it.
-  defp editor_effect(socket, {:preview, choice}) do
-    case socket.assigns do
-      %{live_action: :edit, selected_pipeline: %{id: id}} when is_binary(id) ->
-        path =
-          socket.assigns.current_uri
-          |> editor_path("/pipelines/#{id}/edit")
-          |> maybe_put_query_param("exchange", socket.assigns.editor_opened_exchange)
-          |> put_query_param("preview", choice)
-
-        push_patch(socket, to: path, replace: true)
-
-      _ ->
-        Logger.warning("PipelinesLive ignored a preview choice: no saved pipeline is open")
-        socket
-    end
-  end
-
-  defp editor_effect(socket, {:version_restored, true}),
-    do: put_flash(socket, :info, "Version restored successfully")
-
-  defp editor_effect(socket, {:version_restored, false}),
-    do: put_flash(socket, :error, "Failed to restore version")
-
-  # The version history panel refused a restore (logged there): the editor
-  # was opened read-only. The message follows why it is read-only.
-  defp editor_effect(socket, :version_restore_refused) do
-    message =
-      PipelineEditorHost.version_restore_refused_message(socket.assigns.pipeline_write_access)
-
-    notify_error(socket, message)
+    Logger.error("[PipelinesLive] Received unexpected message: #{inspect(message, limit: 200)}")
+    {:noreply, socket}
   end
 
   defp maybe_load_view(socket) do
@@ -3919,9 +3505,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # `handle_params` re-reads `pipelines_row_expanded` whenever the param is present,
   # but only the :index action on the pipelines tab reloads pipelines — and the reload is
   # what resolves short ids back to full ones. Every route the UI itself patches
-  # to either reloads (:index) or drops the query string entirely (the Edit link
-  # is `~p"/pipelines/#{pipeline}/edit"`, so `maybe_assign_from_param` leaves
-  # `:expanded_ids` alone), so no screen today renders from a short id. This
+  # to reloads (:index); the Edit link leaves for the flow's page
+  # (`~p"/pipelines/#{pipeline}/flow"`), so no screen today renders from a
+  # short id. This
   # guard is here so that stays true if a param-preserving patch is ever added:
   # it costs one pass over the loaded page and removes the trap.
   defp upgrade_expanded_ids(socket) do
@@ -4408,16 +3994,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     end
   end
 
-  # Closing the editor, by any of its ways out: back to the list it opened
-  # over.
-  defp close_editor(socket) do
-    socket
-    |> put_editor_host(PipelineEditorHost.new_state())
-    |> assign(:show_editor, false)
-    |> assign(:selected_pipeline, nil)
-    |> ModalEditorNav.push_return(get_return_path(socket))
-  end
-
   # The live list (spec 061, `ListChanges`). What the page shows: the table's
   # page, or every pipeline in the tree.
   defp on_page_pipeline_ids(socket) do
@@ -4451,18 +4027,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     )
   end
 
-  # The pending staleness updates changed (spec 067 S7): the page's badges
-  # and, when the editor is open, its Tests panel's.
-  defp updates_changed(socket) do
-    if socket.assigns.show_editor and socket.assigns.selected_pipeline do
-      send_update(AlterneraProxyWeb.PipelinesLive.Editor,
-        id: socket.assigns.selected_pipeline.id || :new,
-        tests_updates_changed: true
-      )
-    end
-
-    refresh_test_status(socket)
-  end
+  # The pending staleness updates changed (spec 067 S7): the page's badges.
+  defp updates_changed(socket), do: refresh_test_status(socket)
 
   # A run finished: the tree's status is read again in place; the table's
   # rows are a stream, so its page is read again.
@@ -5495,30 +5061,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     """
   end
 
-  # The editor's preview selector (`preview=opened|source|last`): anything
-  # else is ignored, and the editor falls back to its default.
-  defp editor_preview_param(%{"preview" => choice})
-       when choice in ["opened", "source", "last"],
-       do: choice
-
-  defp editor_preview_param(_params), do: nil
-
-  # The exchange an Edit Pipeline link was clicked from (`exchange=<id>`,
-  # `PipelineExecutionComponents.pipeline_edit_path/4`). Only a UUID gets
-  # through; the editor checks it is readable in the tab's tenant.
-  defp editor_exchange_param(%{"exchange" => raw}) when is_binary(raw) and raw != "" do
-    case Ecto.UUID.cast(String.trim(raw)) do
-      {:ok, exchange_id} ->
-        exchange_id
-
-      :error ->
-        Logger.warning("PipelinesLive ignored exchange=#{inspect(raw)}: not an exchange id")
-        nil
-    end
-  end
-
-  defp editor_exchange_param(_params), do: nil
-
   # The tenant's topics (see mount): the old tenant's left, when there was
   # one, and the new one's joined.
   defp switch_tenant_topics(old_tenant_id, new_tenant_id) do
@@ -5539,10 +5081,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   # Build current URI to preserve query params from other pages
   defp build_pipelines_uri(params) do
-    # Filter out params that are used for routing (like "id" for edit action)
-    # and keep other params like filters from other pages; `preview`, `step`
-    # and `exchange` belong to the open editor, not to the list the editor
-    # returns to, and `generate_host` is asked once (`:generate_host_used`).
+    # Filter out params that are used for routing (like "id") and keep other
+    # params like filters from other pages; `preview`, `step` and `exchange`
+    # belong to a pipeline's flow, not to the list, and `generate_host` is
+    # asked once (`:generate_host_used`).
     # Note: Exclude lists and maps as URI.encode_query doesn't support them
     query_params =
       params
@@ -5563,15 +5105,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     end
   end
 
-  # The editor opens as a `patch` on this same LiveView, so its URL has to carry
-  # the current query string. `handle_params` re-reads the view mode, sort,
-  # collapsed-filters flag and active tab from params on EVERY pass and falls
-  # back to defaults when they are missing, so a bare `/pipelines/:id/edit`
-  # resets all of them behind the modal — and rebuilds `current_uri` (the target
-  # `close_editor` returns to) as an unfiltered, default-view list.
-  # `pipeline_executions` stays behind: the Executions modal and the editor
-  # are never open together.
-  defp editor_path(current_uri, path) do
+  # A link from the list to a pipeline's flow (`PipelinesLive.Flow`) carries
+  # the list's query string, so the flow's way back and the navbar keep the
+  # list's view mode, sort, filters and tab. `pipeline_executions` stays
+  # behind: it is the list's modal, not the flow's.
+  defp flow_link_path(current_uri, path) do
     case String.split(to_string(current_uri), "?", parts: 2) do
       [_path, query] when query != "" -> path <> query_without_executions(query)
       _ -> path
@@ -5586,35 +5124,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       end
     else
       "?" <> query
-    end
-  end
-
-  defp maybe_put_query_param(path, _key, nil), do: path
-  defp maybe_put_query_param(path, key, value), do: put_query_param(path, key, value)
-
-  defp put_query_param(path, key, value) do
-    case String.split(path, "?", parts: 2) do
-      [base, query] ->
-        base <> "?" <> URI.encode_query(Map.put(URI.decode_query(query), key, value))
-
-      [base] ->
-        base <> "?" <> URI.encode_query(%{key => value})
-    end
-  end
-
-  # The editor's place in the browser tab's modal stack (`alternera_modal`
-  # `stack_key`): one entry per pipeline; a new one, not saved yet, is the
-  # one new pipeline of the tab.
-  defp editor_stack_key(%{id: id}) when is_binary(id), do: "pipeline:" <> id
-  defp editor_stack_key(_new), do: "pipeline:new"
-
-  # Get the return path from socket assigns, defaulting to current_uri so
-  # view-state query params (e.g. pipelines_group_by=) survive editor close.
-  defp get_return_path(socket) do
-    case Map.get(socket.assigns, :return_to) do
-      nil -> Map.get(socket.assigns, :current_uri) || ~p"/pipelines"
-      return_to when is_binary(return_to) -> return_to
-      _ -> Map.get(socket.assigns, :current_uri) || ~p"/pipelines"
     end
   end
 

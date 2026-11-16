@@ -50,6 +50,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
   alias AlterneraProxy.Pipelines.Schedules.Source
   alias AlterneraProxy.Pipelines.Schedules.State
   alias AlterneraProxy.Pipelines.Schedules.Timing
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -520,10 +521,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchedulesTab do
             class="block min-w-0 truncate"
           >
             <%!-- `data-workbench-open`: with the Workbench on, the
-                 pipeline opens there as a tab instead of leaving the page. --%>
+                 pipeline's flow opens there as a tab instead of leaving the page. --%>
             <.link
               id={"pipelines-schedule-pipeline-#{row.id}"}
-              data-workbench-open={"pipeline:#{row.schedule.pipeline_id}"}
+              data-workbench-open={FlowComponents.workbench_key(to_string(row.schedule.pipeline_id))}
               navigate={~p"/pipelines/#{row.schedule.pipeline_id}/flow"}
               class="text-blue-700 dark:text-blue-300 hover:underline"
               title={row.pipeline_name}

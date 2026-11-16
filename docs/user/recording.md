@@ -465,8 +465,8 @@ row has to be expanded to reach it. For a Test Admin or an Administrator
 - **Save as pipeline test** when pipelines applied
   ([pipeline tests](pipeline-tests.md#saving-a-test)).
 
-For an Administrator it adds **Create Pipeline**, which opens the
-pipeline editor on a pipeline that matches requests like this one
+For an Administrator it adds **Create Pipeline**, which opens a
+new pipeline's flow on a pipeline that matches requests like this one
 ([starting from a recorded exchange](pipelines.md#starting-from-a-recorded-exchange)).
 
 The menu then names the host it acts on, with **Passthrough** items

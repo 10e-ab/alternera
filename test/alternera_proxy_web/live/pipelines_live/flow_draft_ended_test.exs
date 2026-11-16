@@ -320,34 +320,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
       assert_no_session(session)
     end
 
-    test "a hidden editor tab shown again becomes the created pipeline's, or closes",
-         %{conn: conn, tenant: tenant, admin: admin} do
-      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
-      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
-
-      for ending <- [:created, :discarded] do
-        render_hook(view, "open", %{"item" => "pipeline:new"})
-        render(view)
-        "pipeline:new:" <> uuid = key = Enum.find(tab_keys(view), &(&1 =~ "new:"))
-        hide(view, tenant, admin, key)
-
-        session = session_key(tenant, "new:" <> uuid)
-        {:ok, _pid} = Sessions.open(session)
-
-        if ending == :created do
-          id = other_creates(session, admin)
-          show(view, key)
-          assert "pipeline:#{id}" in tab_keys(view)
-        else
-          other_discards(session, admin)
-          show(view, key)
-        end
-
-        refute key in tab_keys(view)
-        assert_no_session(session)
-      end
-    end
-
     test "a tab hidden past the idle timeout joins again, on a blank draft",
          %{conn: conn, tenant: tenant, admin: admin} do
       {view, key, document_id, flow} = new_tab(conn)

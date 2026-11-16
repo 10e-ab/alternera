@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.CreatePipelineFromExchangeTest do
   @moduledoc """
-  "Create Pipeline" on a recorded exchange opens the pipeline editor on a
+  "Create Pipeline" on a recorded exchange opens a new pipeline's flow on a
   pipeline seeded from that exchange, and writes nothing. Writing a pipeline
   needs the tenant admin role: in the monitor's HTTP tab and on the Search
   page anyone else gets a row menu without the item, and the event is
@@ -186,26 +186,17 @@ defmodule AlterneraProxyWeb.CreatePipelineFromExchangeTest do
         |> render_click()
         |> CreateFromExchangeDriver.editor_path()
 
-      assert %URI{path: "/pipelines/new", query: query} = URI.parse(path)
-      params = URI.decode_query(query)
-      assert params["from_exchange"] == ctx.exchange.id
-      assert params["return_to"] =~ "/monitor"
+      assert %URI{path: "/pipelines/new/flow", query: query} = URI.parse(path)
+      assert URI.decode_query(query) == %{"from_exchange" => ctx.exchange.id}
       assert pipelines(ctx.tenant) == []
 
-      {:ok, editor, _html} = live(ctx.conn, path)
+      {:ok, editor, _html} = live(ctx.conn, path <> "&pipeline_layout=parallel")
       render_async(editor, 5_000)
       editor |> form("#pipeline-editor-form") |> render_submit()
 
-      # Save keeps the editor open, now on the stored pipeline; Close goes back.
+      # The save creates the pipeline and moves to its flow.
       assert [pipeline] = pipelines(ctx.tenant)
-
-      assert_patch(
-        editor,
-        "/pipelines/#{pipeline.id}/edit?" <> URI.encode_query(%{return_to: params["return_to"]})
-      )
-
-      editor |> element("#pipeline-editor-cancel") |> render_click()
-      assert_redirect(editor, params["return_to"])
+      assert_redirect(editor, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
 
       assert pipeline.host_pattern == "pipelinefrom.example.test"
 
@@ -215,7 +206,7 @@ defmodule AlterneraProxyWeb.CreatePipelineFromExchangeTest do
              ]
     end
 
-    test "is sent to the editor from the search row menu", ctx do
+    test "is sent to the new flow from the search row menu", ctx do
       view = open_search_row(ctx.conn, ctx.exchange)
       assert has_element?(view, menu_item(ctx.exchange), "Create Pipeline")
 
@@ -225,10 +216,8 @@ defmodule AlterneraProxyWeb.CreatePipelineFromExchangeTest do
         |> render_click()
         |> CreateFromExchangeDriver.editor_path()
 
-      assert %URI{path: "/pipelines/new", query: query} = URI.parse(path)
-      params = URI.decode_query(query)
-      assert params["from_exchange"] == ctx.exchange.id
-      assert params["return_to"] =~ "/search"
+      assert %URI{path: "/pipelines/new/flow", query: query} = URI.parse(path)
+      assert URI.decode_query(query) == %{"from_exchange" => ctx.exchange.id}
       assert pipelines(ctx.tenant) == []
     end
   end

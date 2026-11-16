@@ -87,24 +87,25 @@ send it with CREATE to save a new test.
 `ALTERNERA-PROXY-TEST-DELETE: pipeline` removes every pipeline test
 saved with that id.
 
-## Running tests in the editor
+## Running tests
 
-**Tests** in the editor's heading, beside **History**, opens the
-**Tests** panel under the editor: the pipeline's tests by name, with the
-request's method and path. **Run all** runs every enabled test and a
-test's **Run** runs one, on the pipeline as it stands in the editor,
-saved or not, among the tenant's other pipelines as saved. A run of the
-draft is not stored. Each outcome is a pill in words (a pass blue, a
-failure orange):
+The flow's **Tests** tab ([tests in the
+flow](pipelines.md#tests-in-the-flow)) lists the pipeline's tests by
+name and runs every enabled one on the pipeline as the flow draws it,
+saved or not, among the tenant's other pipelines as saved: when you open
+the tab and after every draft change; **Run again** runs them anyway. A
+run of the draft is not stored. Each outcome is a pill in words (a pass
+blue, a failure orange):
 
 - **Passed**: every expectation held.
 - **Failed**: at least one did not; a table lists each, with expected,
   actual and why they differ (for a JSON body, the paths that differ).
 - **Stopped matching**: the request no longer matches, so the pipeline
-  never ran; the panel names the condition, or the host pattern, that
-  fails, or the pipeline that ran first and forwarded the request.
+  never ran; the test's details name the condition, or the host
+  pattern, that fails, or the pipeline that ran first and forwarded the
+  request.
 - **Answered by another pipeline**: one earlier in the cascade answered
-  first; the panel names it and the step.
+  first; the test's details name it and the step.
 - **Pipeline disabled**: not run; neither a pass nor a failure.
 - **Error**: the run could not complete, for instance because a step
   made a call the test has no recorded answer for.
@@ -120,64 +121,25 @@ that changed from one that kept its value, or from one that is gone
 way in its tab. The AI assistant reads masked values by the same
 characters ([using MCP](mcp.md)).
 
-## Auto-test
-
-The **Auto-test** switch in the panel's heading reruns every enabled
-test on the draft half a second after your last change; turning it on
-runs them at once. While it is on, the **Tests** button carries a badge
-even with the panel closed: the passing count with a tick, the failing
-count, or **running…**. It stores nothing, and is off whenever the
-editor opens.
-
 ## Accept new result
 
 When a test fails because the pipeline was changed on purpose, **Accept
 new result** makes the run's result the test's expectations and runs it
-again. The result is the editor's pipeline, saved or not: accept it from
-a draft you then discard, and the test fails against the saved pipeline.
-A test the panel has not run has nothing to accept. Tenant admins and
-test admins can accept and delete (the trash button); every member who
-can open the editor can run tests.
+again. The result is the pipeline as the flow draws it, saved or not:
+accept it from a draft you then discard, and the test fails against the
+saved pipeline. A test the tab has not run has nothing to accept. Tenant admins and
+test admins can accept and delete; every member who can open the flow
+can run tests.
 
 ## Editing and writing tests
 
-With the [Workbench](getting-started.md#the-workbench) on, a test is
-edited, or written by hand, in a Workbench tab of its own: the pencil on
-a test's row opens it, and **New test** beside **Run all** opens a new
-one (a GET of the pipeline's host, an upstream answer of 200 and an
-answer for each call its Request steps make). Both are for tenant admins
-and test admins.
-
-The tab's heading holds the test's name, its pipeline (which opens that
-pipeline's editor), the **Enabled** switch and the labels (each a chip
-with ×; **+ label** adds one). Its tabs:
-
-- **Request**: the method, URL, headers and body sent.
-- **Answers**: the upstream's answer and each call's (status, headers,
-  body). A call answer names its step, which of its calls it answers, and
-  the method and URL; **+ Add call answer** adds the next call of a
-  Request step. An answer recorded as binary or into a file is kept as
-  recorded and not editable.
-- **Store seed**: the store entries the run starts with: store, key,
-  value as JSON, age and TTL.
-- **Expectations**: the assertions, as the Tests page's editor builds
-  them. A step's assertions are written on the flow ([tests in the
-  flow](pipelines.md#tests-in-the-flow)); here they are listed and kept on save.
-- **Ignore**: header names and JSON body paths every comparison leaves
-  out.
-
-**Run** runs the tab's unsaved test against the saved pipelines, or the
-pipeline's draft when its editor is open beside it with unsaved
-changes; **Last run** says which, gives the outcome with how many
-assertions held, and lists each failure. **Ignore this header** on a
-failing header, or **Ignore** on a failing JSON body path, adds it to
-**Ignore**. **Take result as expectations** adopts the last run. **Save**
-stores the test, which needs expectations (run it, then take its
-result); it is refused, keeping your changes, when someone else saved
-the test after the tab read it. **Discard** goes back to the test as
-read; closing with unsaved changes asks first, and a page reload loses
-them. A member who may not change tests, or sees recorded values masked,
-gets the test read-only and masked, without **Run** or **Save**.
+A test is edited, or written by hand, on the flow's **Tests** tab:
+**Edit** in the picked test's details, or **New test** (a GET of the
+pipeline's host, an upstream answer of 200 and an answer for each call
+its Request steps make). The test's request, answers, store seed,
+expectations and ignores are then edited in place
+([tests in the flow](pipelines.md#tests-in-the-flow)). Both are for
+tenant admins and test admins.
 
 ## Call tests
 
@@ -229,7 +191,7 @@ test list marks a call test **call**, with the parameters it passes.
 
 **Review failures** walks the tests whose latest stored run failed, one
 by one, as the Tests page's failure review does. It opens from the
-**Tests** panel (this pipeline's tests), beside **Run all tests** on the
+flow's **Tests** tab (this pipeline's tests), beside **Run all tests** on the
 Pipelines page (every test), from a tree node's actions (the tests under
 it), and as **Review N failures** after the flow's tabs (unless the
 draft has unsaved changes; closing it returns to that tab). It is for
@@ -284,7 +246,7 @@ before response steps changed it. Where staleness scanning is licensed,
 the scheduled scan checks tests too.
 
 A test with a changed answer gets an **Update** badge, and its pipeline
-and tree group count them. **Review N updates** (in the panel, beside
+and tree group count them. **Review N updates** (on the flow's **Tests** tab, beside
 **Review failures** on the Pipelines page, or in a tree node's actions)
 walks them, with the change in status, headers and body:
 
@@ -309,8 +271,8 @@ changes nothing but its own record:
   group's key and value, those of the groups above it and the page's
   label chips (**(no key)** stands for pipelines without that key); a
   pipeline under several groups runs once.
-- **Run and save**, in the editor's **Tests** panel: the pipeline being
-  edited.
+- **Run and save**, on the flow's **Tests** tab: the pipeline it
+  shows.
 
 All three test the saved pipelines, never a draft, and a toast reports
 the outcome. Saving a pipeline also runs and stores its enabled tests,
@@ -323,9 +285,7 @@ orange (stopped matching and answered by another pipeline count as
 failed), **1 error**, and **2 not run** for tests no stored run covered.
 A disabled pipeline's tests show **pipeline disabled**. A tree group
 shows **2 failing** for the failures and errors under it. The list
-follows every stored run as it finishes. In the editor's **Tests** panel
-each test shows its stored result (**saved**) beside the draft's
-(**draft**), summed above as **Saved: 3 passing · Draft: 1 failing**. On
+follows every stored run as it finishes. On
 the flow's **Tests** tab, **Last stored run** shows until a run finishes
 there, and **Review failures** turns red with a count while tests fail.
 
@@ -336,9 +296,8 @@ when, the outcome, and the pipeline version it ran against (**version
 13, saved** with that version's time), so you can see which saved
 change broke it. A run of a pipeline with no saved version reads
 **unsaved version**; draft runs are not listed. Where version history is
-licensed, a row also names who saved that version, and **Changes** opens
-it in the editor's **History** panel unfolded (only a version among the
-panel's loaded pages; **Load more...** reaches older ones).
+licensed, a row also names who saved that version; the flow's
+**History** tab shows what that version changed.
 
 ## Schedules [pro]
 
@@ -349,8 +308,8 @@ stored run started by the schedule. It is a cron expression read in UTC
 The proxy checks schedules once a minute and starts each one matching
 that minute.
 
-- **Set schedule** in the editor's **Tests** panel schedules a saved
-  pipeline; the panel then shows the expression, enabled or paused, and
+- **Schedule** on the flow's **Tests** tab schedules a saved
+  pipeline; the tab then shows the expression, enabled or paused, and
   the last run, with **Edit schedule** and **Remove**.
 - **Schedule tests…**, the clock among a group's buttons in the
   [tree](pipelines.md#grouping-and-filtering-the-list), schedules what that group's
@@ -376,6 +335,6 @@ given in the request (not stored); read stored runs under
 actions (accept, ignore a field, check staleness and update, ignore or
 dismiss). Saving from an exchange for a pipeline a step called on it
 makes a call test. Schedules are under `…/pipeline-test-schedules`. The roles are
-the editor's, and recorded values come back masked as the monitor shows
+the flow's, and recorded values come back masked as the monitor shows
 them to you. Both are listed in the [MCP tools](reference-mcp-tools.md)
 and [JSON:API routes](reference-json-api.md) reference.

@@ -97,7 +97,6 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
-  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
 
@@ -708,7 +707,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
         operation ->
           seed = PipelineSeed.seed_value(to_string(state.definition.id), operation)
-          key = PipelineEditorItem.new_key(%{"from_operation" => seed})
+          key = FlowComponents.new_workbench_key(%{"from_operation" => seed})
           send(self(), {:workbench_open, key, state.tenant_id})
           {:noreply, socket}
       end
