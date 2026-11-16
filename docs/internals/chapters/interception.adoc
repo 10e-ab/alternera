@@ -6697,6 +6697,56 @@ are the path parameters, the request body, the responses, the name and
 summary (only when the definition states them) and the scopes, each
 `:same`, `:differs`, `:definition_only` or `:pipeline_only`, schemas
 equal as JSON (a `registry:` reference is compared as written).
+Two facts read what the chain's steps do rather than its checks, and go
+one way: what the chain does that the definition does not state is
+drift, what the definition states that no step does is a line of the note
+(the upstream may do it). Both walk the stored sections of every
+pipeline in the chain (`Flow.sections/1`), enabled nodes only, inside
+choices, tries and around containers, not inside an inline For each or
+Async, nor into a pipeline a Call runs. `ApiDefinitions.Answers` lists
+each Respond (its `status`, 200 when absent; a `Content-Type` header,
+else `content_type`; `body`, `body_from` counting as computed) and each
+Fail with a `status`, mapped as `ErrorAnswer.status/1` maps it (502
+outside 200..599 and for 204, 205, 304), whose status can reach the
+client. A Fail is left out when its policy is `on_error: continue`, when
+a catch keeps its error (the first catch whose `errors` take its type,
+none or `*` taking any, with no enabled `when` and `then` not
+`propagate`) in a try around it, or for a Fail in After in the try
+around the next outer pipeline's Continue (`Flow.pivot_try?/1`), or when
+the first On error it reaches, its own pipeline's (the next outer one's
+for a Fail in On error) and then outward, has a top-level enabled Respond
+and no Respond with a computed status; an On error with a computed one
+may pass the status on, one with no top-level Respond passes the error
+outward. A value holding `${` or `{{` is computed and only named in the
+note. The `:answers` fact is `:pipeline_only` when a literal
+status has no key in `responses`, itself or its `NXX` range (`default`
+covers nothing), else `:differs` when a covered Respond's content type
+matches none of the response's media types (`*/*` and `type/*`
+included), sends a body against no content or none against content, or
+sends literal JSON that fails the schema of a JSON media type of the
+response (a schema of any other media type is not checked), made
+self-contained
+by `Compile.schema/3` with the side's registry read at once
+(`SchemaRegistry.snapshot/2`, `:newest` or `:live`, only when some answer
+has a literal body) and checked by `JsonSchema.run/2`. Both facts walk
+each distinct chain once per report. `ApiDefinitions.Parameters` collects the request
+headers and query parameters the chain reads: `header` and `query`
+conditions and their legacy forms (`Conditions.field_name/2`) in the
+match conditions and in a node's `when`, `conditions`, `skip_lookup_when`
+and `store_when` lists, `query` and
+`request_headers` locations not under a `to`, `target` or `targets` key,
+and `${header.<name>}` in any text; a location without a name, a URL
+location of the query, `${query}`, and a step whose `StepAnalysis.reads/1`
+is unknown or names `req`, `req.headers`, `req.query` or `req.url` are
+named in the note as unknown. The `:parameters` fact is `:pipeline_only`
+when a read has no declared `query` or `header` parameter
+(`Operations.list/1`'s `parameters`, the `apiKey` security schemes the
+operation's requirements name included); headers are matched in any
+case, and a fixed list of headers that are not parameters (`Accept`,
+`Authorization`, `Content-Type`, `Host`, `X-Forwarded-*`, `Alternera-*`,
+conditional and tracing headers) is not compared. Neither fact is made
+when the chain answers nothing, or reads nothing compared and nothing
+unknown.
 `undocumented` lists the pipelines under the hosts (`Drift.under?/2`, not
 private) and under the base path (`BasePath.under?/2`, from the path facts
 `Matching.Heads` takes from the conditions: none, a prefix on either side
