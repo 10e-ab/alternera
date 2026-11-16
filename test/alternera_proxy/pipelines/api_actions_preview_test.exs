@@ -138,14 +138,16 @@ defmodule AlterneraProxy.Pipelines.ApiActionsPreviewTest do
     assert {:error, %Ash.Error.Action.InvalidArgument{field: :body_max_bytes}} =
              ApiActions.preview(Map.put(args, :body_max_bytes, -1), context)
 
-    # A limit above what may be held in memory refuses; bypass is refused.
+    # Any limit may bypass, one above the in-memory hold and 0 included.
     large = Defaults.in_memory_hold_max_bytes() + 1
 
-    assert {:error, %Ash.Error.Action.InvalidArgument{field: :over_limit}} =
-             ApiActions.preview(
-               Map.merge(args, %{body_max_bytes: large, over_limit: "bypass"}),
-               context
-             )
+    for limit <- [large, 0] do
+      assert {:ok, _result} =
+               ApiActions.preview(
+                 Map.merge(args, %{body_max_bytes: limit, over_limit: "bypass"}),
+                 context
+               )
+    end
 
     assert {:ok, _result} = ApiActions.preview(Map.put(args, :body_max_bytes, large), context)
     assert {:ok, _result} = ApiActions.preview(Map.put(args, :body_max_bytes, 0), context)

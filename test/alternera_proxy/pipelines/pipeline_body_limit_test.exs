@@ -2,7 +2,7 @@ defmodule AlterneraProxy.Pipelines.PipelineBodyLimitTest do
   @moduledoc """
   The pipeline's body limit: `body_max_bytes` (unset by default, 0 for no
   limit, else at least 1 byte, no maximum) and `over_limit` (`"refuse"` by
-  default, or `"bypass"`, which a limit above 16 MiB cannot take), on
+  default, or `"bypass"`, with any limit), on
   create and update and as arguments of the `:validate` and `:preview`
   actions.
   """
@@ -70,25 +70,23 @@ defmodule AlterneraProxy.Pipelines.PipelineBodyLimitTest do
     assert {:error, _} = change(pipeline, tenant, %{body_max_bytes: -1})
   end
 
-  # Bypassing a body over the limit sends on what was read of it, from
-  # memory: a limit that large only refuses. 0 holds up to the instance's
-  # ceiling, larger still.
-  test "a limit of 0 or above 16 MiB refuses; bypass is refused with it", %{
+  # Bypassing a body over the limit sends on what was read of it from the
+  # spool's file, so any limit may bypass; at 0 the hold is the instance's
+  # ceiling, past which the codec refuses whatever over_limit says.
+  test "bypass takes any limit, 0 and one above 16 MiB included", %{
     tenant: tenant,
     pipeline: pipeline
   } do
-    assert {:ok, _} = make(tenant, %{body_max_bytes: @in_memory, over_limit: "bypass"})
-    assert {:error, error} = make(tenant, %{body_max_bytes: 0, over_limit: "bypass"})
-    assert Exception.message(error) =~ "refuse"
-
-    assert {:error, error} = make(tenant, %{body_max_bytes: @in_memory + 1, over_limit: "bypass"})
-    assert Exception.message(error) =~ "refuse"
+    for limit <- [0, @in_memory, @in_memory + 1] do
+      assert {:ok, %{over_limit: "bypass"}} =
+               make(tenant, %{body_max_bytes: limit, over_limit: "bypass"})
+    end
 
     {:ok, large} = change(pipeline, tenant, %{body_max_bytes: @in_memory + 1})
-    assert {:error, _} = change(large, tenant, %{over_limit: "bypass"})
+    assert {:ok, %{over_limit: "bypass"}} = change(large, tenant, %{over_limit: "bypass"})
 
     {:ok, unlimited} = change(pipeline, tenant, %{body_max_bytes: 0})
-    assert {:error, _} = change(unlimited, tenant, %{over_limit: "bypass"})
+    assert {:ok, %{over_limit: "bypass"}} = change(unlimited, tenant, %{over_limit: "bypass"})
   end
 
   test "over_limit accepts bypass and refuses drop, on create and update", %{

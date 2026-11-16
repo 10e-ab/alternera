@@ -7802,13 +7802,11 @@ is) is released there. A decoded spool goes with its disk claim
 (`BodySpool.release_body/2`). `claim_hold/2` and the bridge's spy cap
 read `cap_bytes/1` too.
 
-A `body_max_bytes` of 0 or above `Defaults.in_memory_hold_max_bytes/0`
-must refuse: `Pipelines.Validations.BypassBodyLimit` refuses
-`over_limit: "bypass"` with it (an error on `:over_limit`, both values
-read as they will be after the write), and `ApiActions.preview/3` refuses
-the same pair. A body that crosses its hold and goes on (under a
-bypassing hold, a refusing one whose steps left no stop, or a Request
-step's call body) sends what was read of it ahead of the rest, and a
+Any `body_max_bytes` may bypass. A hold at the ceiling (0, or a limit at
+or above it) refuses a body over it whatever `over_limit` says
+(`hold_cap/3`): that is the codec's refusal. A body that crosses its
+hold and goes on (under a bypassing hold, a refusing one whose steps
+left no stop, or a Request step's call body) sends what was read of it ahead of the rest, and a
 spooled one is never read whole into memory for it. The H1 request
 reads it from the spool's file before the socket: `put_back_held/2`
 opens the file, removes it, and keeps the descriptor in the connection's

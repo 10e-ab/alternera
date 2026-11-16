@@ -2142,12 +2142,11 @@ cap, and every other case in
   without a declared length, when it crosses the limit.
 - **Bypass**: the body goes through untouched and the execution records
   why (`body over the limit`, `body over the cap`, `body transformations
-  are off for this tenant`, …). Bypass is allowed only for a limit up to
-  16 MiB (16,777,216 bytes), since what was read of the body before it
-  crossed the limit is sent on from memory; saving a larger limit, or 0,
-  with **Bypass** is refused. Since the largest limit applies, a
-  pipeline at 0 lifts the limit of every other pipeline the exchange
-  matches.
+  are off for this tenant`, …). Any limit may bypass; with 0, or a limit
+  at or above the ceiling, the body is held up to the ceiling, and a body
+  past it is refused whatever **Over the limit** says (below). Since the
+  largest limit applies, a pipeline at 0 lifts the limit of every other
+  pipeline the exchange matches.
 
 A body past the ceiling is always refused: 413 for a request body, 502
 for a response body, whatever **Over the limit** says. An

@@ -265,7 +265,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 id={@dom_prefix <> "pipeline_body_max_bytes-hint"}
                 align="right"
               >
-                The largest body this pipeline's body steps take; 0 for the proxy's ceiling on a held body (1 GiB unless the operator set another), empty for the tenant's body inspection cap. A body past the tenant's spool threshold is written to disk while the steps run. A limit of 0 or above 16 MiB must refuse.
+                The largest body this pipeline's body steps take; 0 for the proxy's ceiling on a held body (1 GiB unless the operator set another), empty for the tenant's body inspection cap. A body past the tenant's spool threshold is written to disk while the steps run.
               </Panels.field_hint>
             </div>
             <input

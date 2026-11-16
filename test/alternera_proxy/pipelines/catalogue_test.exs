@@ -15,7 +15,6 @@ defmodule AlterneraProxy.Pipelines.CatalogueTest do
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Settings.Defaults
 
   test "describe/0 is JSON-ready: it round-trips through JSON unchanged" do
     described = Catalogue.describe()
@@ -186,12 +185,7 @@ defmodule AlterneraProxy.Pipelines.CatalogueTest do
 
       assert limits.deadline_ms.default == Runner.default_deadline_ms()
 
-      assert limits.body_max_bytes == %{
-               min: 0,
-               max: nil,
-               bypass_max: Defaults.in_memory_hold_max_bytes(),
-               default: nil
-             }
+      assert limits.body_max_bytes == %{min: 0, max: nil, default: nil}
 
       assert limits.over_limit == %{values: ["refuse", "bypass"], default: "refuse"}
       assert limits.max_id_length == Step.max_id_length()

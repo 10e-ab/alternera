@@ -109,15 +109,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     :ok = TestMatcher.invalidate_host_no_match_cache(tenant.id)
   end
 
-  defp start_upstream do
+  # `wait` is the most a read waits for the next bytes (`request/3`'s
+  # `:timeout`).
+  defp start_upstream(wait) do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
     parent = self()
 
     spawn_link(fn ->
-      case :gen_tcp.accept(listener, 5_000) do
+      case :gen_tcp.accept(listener, max(5_000, wait)) do
         {:ok, sock} ->
-          send(parent, {:upstream_request, read_request(sock)})
+          send(parent, {:upstream_request, read_request(sock, <<>>, wait)})
 
           :gen_tcp.send(
             sock,
@@ -134,11 +136,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     port
   end
 
-  defp read_request(sock, acc \\ <<>>) do
-    case :gen_tcp.recv(sock, 0, 2_000) do
+  defp read_request(sock, acc, wait) do
+    case :gen_tcp.recv(sock, 0, wait) do
       {:ok, bytes} ->
         acc = acc <> bytes
-        if request_complete?(acc), do: acc, else: read_request(sock, acc)
+        if request_complete?(acc), do: acc, else: read_request(sock, acc, wait)
 
       _ ->
         acc
@@ -164,8 +166,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
     end
   end
 
+  # Options: `:stream_body`, `:failed`, `:full`, and `:timeout`, the most
+  # a read waits for the next bytes (2 s; longer for a body large enough
+  # that spooling it can stall a loaded machine for longer).
   defp request(tenant, raw, opts \\ []) do
-    upstream_port = start_upstream()
+    wait = Keyword.get(opts, :timeout, 2_000)
+    upstream_port = start_upstream(wait)
 
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
@@ -195,8 +201,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
     :ok = :gen_tcp.send(client, String.replace(raw, "{upstream}", "127.0.0.1:#{upstream_port}"))
     if body = opts[:stream_body], do: stream_body(client, body)
-    response = recv_all(client)
-    result = Task.await(task, 3_000)
+    response = recv_all(client, <<>>, wait)
+    result = Task.await(task, wait + 1_000)
     # A request whose body failed ends the connection with the error.
     unless opts[:failed], do: assert(result == :ok)
 
@@ -214,9 +220,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
 
   defp stream_body(client, rest), do: assert(:ok = :gen_tcp.send(client, rest))
 
-  defp recv_all(sock, acc \\ <<>>) do
-    case :gen_tcp.recv(sock, 0, 2_000) do
-      {:ok, bytes} -> recv_all(sock, acc <> bytes)
+  defp recv_all(sock, acc \\ <<>>, wait \\ 2_000) do
+    case :gen_tcp.recv(sock, 0, wait) do
+      {:ok, bytes} -> recv_all(sock, acc <> bytes, wait)
       {:error, _} -> acc
     end
   end
@@ -831,6 +837,50 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       {_head, forwarded} = split(upstream_request())
       assert dechunk(forwarded) == Enum.join(chunks)
       assert_received {:spilled, _}
+      assert_no_held_files(scratch)
+    end
+
+    # A limit above the 16 MiB a bypass once had to stay under: the held
+    # start, past 16 MiB, goes on from the spool's file, never read whole.
+    test "with Bypass and a limit above 16 MiB, a body over it goes on from its spool's file",
+         %{tenant: tenant, scratch: scratch} do
+      limit = 16_777_216 + 1
+
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => "!"}), @holds],
+        %{body_max_bytes: limit, over_limit: "bypass"}
+      )
+
+      tenant =
+        allow_transformations(tenant, %{
+          spool_threshold_bytes: 65_536,
+          body_inspect_max_bytes: 1024
+        })
+
+      chunks = for i <- 0..259, do: :binary.copy(<<?a + rem(i, 26)>>, 65_536)
+      framed = Enum.map_join(chunks, &("10000\r\n" <> &1 <> "\r\n")) <> "0\r\n\r\n"
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
+                 "Connection: close\r\n\r\n" <> framed,
+               timeout: 15_000
+             ) == "upstream"
+
+      {_head, forwarded} = split(upstream_request())
+      assert dechunk(forwarded) == Enum.join(chunks)
+
+      # The body was held, spilled to this tenant's request spool, and
+      # crossed the limit: the steps were skipped for it.
+      tenant_id = tenant.id
+      assert_received {:spilled, %{tenant_id: ^tenant_id, record_id: record_id}}
+      assert record_id =~ "-held-request"
+
+      assert {%{"status" => "skipped", "reason" => "body over the limit"}, _summary, _} =
+               await_body_outcome(tenant.id, :request)
+
       assert_no_held_files(scratch)
     end
 
