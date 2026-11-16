@@ -24,8 +24,9 @@ what its last step made) is the run's answer.
 
 A failure no Try caught goes to the pipeline's **On error**, as it would
 for a request the pipeline matched, and what On error answers is the
-run's answer. `error.step.id` names the step that failed. When On error
-does not answer, the run fails and answers 502.
+run's answer. `error.step_id` names the step that failed, as it does for
+a request, so an On error written for traffic answers the same way. When
+On error does not answer, the run fails and answers 502.
 
 Each run is an exchange on the forward side, made as the schedule's proxy
 user and recorded under `http://schedules.alternera/<schedule name>`. The

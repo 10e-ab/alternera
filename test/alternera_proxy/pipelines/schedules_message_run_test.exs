@@ -194,7 +194,7 @@ defmodule AlterneraProxy.Pipelines.SchedulesMessageRunTest do
         "plugin" => "respond",
         "settings" => %{
           "status" => "${error.status}",
-          "body" => "${error.type} at ${error.step.id}"
+          "body" => "${error.type} at ${error.step_id} in ${error.step.id}"
         }
       }
     ]
@@ -204,7 +204,9 @@ defmodule AlterneraProxy.Pipelines.SchedulesMessageRunTest do
     assert %{outcome: :failed, status: 400, unfit: false, error: error} =
              MessageRun.run(schedule, message())
 
-    assert error =~ "validation at shape"
+    # `step_id` names the failed step, as on traffic, not the call-harness
+    # step the run's failure passed through.
+    assert error =~ "validation at shape in shape"
 
     # Without an On error the run fails closed, as any unanswered failure does.
     bare = consumer(ctx, validate)

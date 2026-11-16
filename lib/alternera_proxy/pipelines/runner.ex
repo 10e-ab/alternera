@@ -3324,6 +3324,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # `{:error, error, outcomes, vars}`: the error the next handler gets (its
   # own, with `cause`, when it failed). `vars` are the variables as the
   # handler left them.
+  # A pipeline's On error handling a failure of one of its own steps that
+  # reached it through a Call step (`CallHarness`: a trigger's run calls
+  # the pipeline, and the harness's On error is the pipeline's) names that
+  # step in `step_id`, as it does on traffic, not the Call step that passed
+  # the failure on: `error.step` says the step and its pipeline.
+  defp own_step(%Error{step: %{"id" => id, "pipeline_id" => owner}} = error, handler)
+       when is_binary(id) and owner != nil and id != error.step_id do
+    if owner == pipeline_id(handler),
+      do: %{error | step_id: id, pipeline_id: owner},
+      else: error
+  end
+
+  defp own_step(error, _handler), do: error
+
   defp run_on_error(handler, error, phase, {direction, body_opts}, current, exchange) do
     exchange = normalize_exchange(exchange)
     budget_key = {pipeline_id(handler), :on_error}
@@ -3338,7 +3352,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       handler
       |> new_frame(phase, :on_error, %{
         exchange
-        | error: with_answer(error, request, failing, failing_type)
+        | error: error |> own_step(handler) |> with_answer(request, failing, failing_type)
       })
       |> Map.merge(%{handler?: true, budget_key: budget_key})
       |> Map.merge(handler_body_opts(handler, body_opts))

@@ -327,8 +327,10 @@ Unlike a Call step's callee, the scheduled pipeline's On error applies:
 `scheduled_caller/3` sets the harness's `on_error` to the pipeline's
 prepared one, so an error no try caught reaches it from the harness
 (`Runner`, "Errors and On error") and its answer is the run's. The
-error is the Call step's, so `error.step_id` is the harness's
-`call-harness` and `error.step` the pipeline's failed step. Nothing else
+error is the Call step's, but a pipeline's On error handling a failure of
+one of its own steps sees that step as `error.step_id`
+(`Runner.own_step/2`, by `error.step`'s `pipeline_id`), as on traffic; the
+run's recorded error still names `call-harness`. Nothing else
 calls a scheduled pipeline, and without this a step's own status (a
 Validate step's 400, which a consume schedule rejects) never reached the
 verdict: the run failed closed with 502, a retry. An Async step's run

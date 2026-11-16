@@ -206,6 +206,31 @@ defmodule AlterneraProxy.Pipelines.SharedErrorHandlingTest do
       assert error.step_id == "call-inner"
       assert error.step["id"] == "refuse"
     end
+
+    test "the caller's On error sees the Call step as the step, the callee's in error.step",
+         %{tenant: t} do
+      cache(t, [stored(t, "inner", %{implementation: [fail("inner_failed")]})])
+
+      p =
+        pipeline(
+          "outer",
+          %{
+            on_receive: [
+              %{
+                "plugin" => "call",
+                "id" => "call-inner",
+                "settings" => %{"pipeline_id" => "inner"}
+              }
+            ],
+            on_error: [respond(418, "${error.step_id} in ${error.step.id}")]
+          },
+          %{tenant_id: t}
+        )
+
+      {request, _applied} = cascade([p])
+      assert request.pipeline_result.answer.status == 418
+      assert request.pipeline_result.answer.body == "call-inner in refuse"
+    end
   end
 
   describe "a shared On error in an earlier pipeline" do
