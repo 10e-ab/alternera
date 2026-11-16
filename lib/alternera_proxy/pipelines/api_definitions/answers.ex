@@ -41,7 +41,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
     * for a covered status, a Respond step's content type that none of the
       response's media types accepts, a body where the response has no
       content, no body where it has some, or a literal JSON body that does
-      not match the response's JSON schema is drift (`:differs`);
+      not match the response's JSON schema is drift (`:differs`); the
+      schema of a media type that is not JSON is not checked;
     * a status the definition lists that no step gives is not drift (the
       upstream may answer it), only a line of the note.
   """
@@ -470,7 +471,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
       {false, body} ->
         case media_type(answer.content_type, content, body) do
           {:mismatch, line} -> ["#{who}: #{line}"]
-          {:ok, type} -> schema_lines(who, body, content[type], document, lookup)
+          {:ok, type} -> json_schema_lines(who, type, body, content[type], document, lookup)
           :unknown -> []
         end
     end
@@ -513,6 +514,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
       [type, sub] -> [type, sub]
       [type] -> [type, ""]
     end
+  end
+
+  # Only a JSON media type's schema is a check of the body as JSON; the
+  # schema of `text/plain` or `application/xml` describes text the report
+  # does not parse.
+  defp json_schema_lines(who, type, body, schema, document, lookup) do
+    if Operations.json_type?(type),
+      do: schema_lines(who, body, schema, document, lookup),
+      else: []
   end
 
   defp schema_lines(who, {:literal, text}, %{} = schema, document, lookup) do

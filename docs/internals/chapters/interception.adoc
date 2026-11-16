@@ -6720,7 +6720,9 @@ status has no key in `responses`, itself or its `NXX` range (`default`
 covers nothing), else `:differs` when a covered Respond's content type
 matches none of the response's media types (`*/*` and `type/*`
 included), sends a body against no content or none against content, or
-sends literal JSON that fails the response's schema, made self-contained
+sends literal JSON that fails the schema of a JSON media type of the
+response (a schema of any other media type is not checked), made
+self-contained
 by `Compile.schema/3` with the side's registry read at once
 (`SchemaRegistry.snapshot/2`, `:newest` or `:live`, only when some answer
 has a literal body) and checked by `JsonSchema.run/2`. Both facts walk

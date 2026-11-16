@@ -703,6 +703,51 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
       assert answers.note =~ "204 from the pipeline's Respond step unexpected sends a body"
     end
 
+    test "a body of a media type that is not JSON is not read as JSON", ctx do
+      answering!(ctx, [
+        respond("text", %{"status" => 200, "content_type" => "text/plain", "body" => "hello"})
+      ])
+
+      text = %{
+        "description" => "ok",
+        "content" => %{"text/plain" => %{"schema" => %{"type" => "string"}}}
+      }
+
+      {_row, answers} = answers(ctx, get_order(%{"200" => text}))
+
+      assert answers.status == :same
+      refute answers.note
+    end
+
+    test "a Fail in After that the outer pipeline's try around its Continue keeps is left out",
+         ctx do
+      continue_pipeline!(ctx, "Catches", 10, %{
+        implementation: [
+          %{
+            "id" => "try-continue",
+            "type" => "try",
+            "steps" => [%{"id" => "continue", "type" => "continue"}],
+            "catches" => [
+              %{
+                "errors" => ["*"],
+                "then" => "continue",
+                "steps" => [respond("caught", %{"status" => 200})]
+              }
+            ]
+          }
+        ]
+      })
+
+      answering!(ctx, [respond("ok", %{"status" => 200})], %{
+        after: [%{"id" => "late", "plugin" => "fail", "settings" => %{"status" => 418}}]
+      })
+
+      {_row, answers} = answers(ctx, get_order(%{"200" => %{"description" => "ok"}}))
+
+      assert answers.status == :same
+      assert answers.pipeline == ["200"]
+    end
+
     test "a chain that only passes the upstream's answer on has no Answers fact", ctx do
       pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
 
