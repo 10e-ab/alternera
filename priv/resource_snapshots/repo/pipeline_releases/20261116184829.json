@@ -138,7 +138,7 @@
       "references": null,
       "scale": null,
       "size": null,
-      "source": "pinned_schedules",
+      "source": "pinned_triggers",
       "type": "map"
     },
     {
