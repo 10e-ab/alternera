@@ -91,6 +91,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitionRelease do
         :imported
       ]
 
+      change &Versions.ValidVersion.trim/2
       validate {Versions.ValidVersion, []}
       change after_transaction(&__MODULE__.saved/3)
     end

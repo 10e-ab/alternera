@@ -140,6 +140,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
       assert release.revision == shop.revision
     end
 
+    test "a version given with spaces around it is the same version", ctx do
+      common = by_namespace!(ctx, "common")
+      assert release!(ctx, common, " 1.0.0 ").version == "1.0.0"
+
+      assert {:error, message} = Versions.release(ctx.tenant.id, common.id, "1.0.0 ")
+      assert message =~ "released already"
+    end
+
     test "refuses a draft dependency, one that matches nothing, a taken or bad version", ctx do
       common = by_namespace!(ctx, "common")
       release!(ctx, common, "1.0.0")
@@ -348,6 +356,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
       assert Releases.label(given) == "Release 3.0.1"
 
       assert {:error, error} = Releases.create(ctx.tenant.id, ctx.user, version: "3.0.1")
+      assert Exception.message(error) =~ "version 3.0.1 is released already"
+
+      assert {:error, error} = Releases.create(ctx.tenant.id, ctx.user, version: " 3.0.1 ")
       assert Exception.message(error) =~ "version 3.0.1 is released already"
 
       assert {:error, error} = Releases.create(ctx.tenant.id, ctx.user, version: "3")

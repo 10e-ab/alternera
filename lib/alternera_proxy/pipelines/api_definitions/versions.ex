@@ -94,6 +94,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
           {:ok, ApiDefinitionRelease.t()} | {:error, String.t()}
   def release(tenant_id, definition_id, version, opts \\ []) do
     actor = Keyword.get(opts, :actor) || SystemActor.new()
+    version = if is_binary(version), do: String.trim(version), else: version
 
     # The resource's own hook drops the prepared pipelines inside this
     # transaction, before the release is visible: a request in between
