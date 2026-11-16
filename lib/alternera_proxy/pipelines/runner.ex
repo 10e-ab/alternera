@@ -3320,12 +3320,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  # `{:respond, summary, outcomes, vars}` when the handler answered, else
-  # `{:error, error, outcomes, vars}`: the error the next handler gets (its
-  # own, with `cause`, when it failed). `vars` are the variables as the
-  # handler left them.
   # A pipeline's On error handling a failure of one of its own steps that
-  # reached it through a Call step (`CallHarness`: a trigger's run calls
+  # reached it through a Call step (`CallHarness`: a schedule's run calls
   # the pipeline, and the harness's On error is the pipeline's) names that
   # step in `step_id`, as it does on traffic, not the Call step that passed
   # the failure on: `error.step` says the step and its pipeline.
@@ -3338,6 +3334,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp own_step(error, _handler), do: error
 
+  # `{:respond, summary, outcomes, vars}` when the handler answered, else
+  # `{:error, error, outcomes, vars}`: the error the next handler gets (its
+  # own, with `cause`, when it failed). `vars` are the variables as the
+  # handler left them.
   defp run_on_error(handler, error, phase, {direction, body_opts}, current, exchange) do
     exchange = normalize_exchange(exchange)
     budget_key = {pipeline_id(handler), :on_error}
