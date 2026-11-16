@@ -41,6 +41,14 @@
 // The assistant's place (assets/js/assistant_place.js): the lines the
 // selection covers go out as the DOM event "alternera:code-lines" {from,
 // to} on the textarea (bubbling) when they change while it has the focus.
+//
+// A YAML text (a stored schema's, an API definition's document):
+// data-paste-json names the event JSON pasted into the editor goes to, as
+// {text}, at the LiveComponent (or LiveView) the textarea is in; its reply
+// {yaml} is pasted in its place ({error} pastes the text as it is). The
+// server's marks for the text (YAML that does not read) come as the
+// push_event "lua_editor:diagnostics" {id, diagnostics}, [{line,
+// severity, message}], and replace the ones shown.
 
 let loader = null;
 
@@ -85,6 +93,11 @@ export default {
       this.dirty = false;
       if (this.editor) this.editor.setDoc(source);
     });
+    this.handleEvent("lua_editor:diagnostics", ({ id, diagnostics }) => {
+      if (id !== this.el.id) return;
+      this.diagnostics = Array.isArray(diagnostics) ? diagnostics : [];
+      if (this.editor) this.editor.setDiagnosticsList(this.diagnostics);
+    });
 
     loadEditor(this.el.dataset.editorSrc)
       .then((lib) => this.open(lib))
@@ -112,6 +125,17 @@ export default {
       );
     };
     this.el.addEventListener("code-editor:format", this.onFormat);
+  },
+
+  // Pasted JSON as YAML, from the server (data-paste-json names the
+  // event): the reply, or {error} when the push failed.
+  convertJson(text) {
+    return this.pushEventTo(this.el, this.el.dataset.pasteJson, { text }).then((results) => {
+      const result = Array.isArray(results) ? results[0] : null;
+      if (result && result.status === "fulfilled") return result.value.reply || {};
+      console.error("LuaEditor: convert_json failed", result && result.reason);
+      return { error: "no reply" };
+    });
   },
 
   // One note at most: "invalid" or "failed" shows its own, anything else
@@ -145,6 +169,7 @@ export default {
       formatWorkerSrc: this.el.dataset.formatWorkerSrc,
       // data-fill="true": the editor takes its container's height.
       fill: this.el.dataset.fill === "true",
+      pasteJson: this.el.dataset.pasteJson ? (text) => this.convertJson(text) : null,
       onChange: (doc) => {
         this.el.value = doc;
         this.dirty = true;
@@ -164,6 +189,7 @@ export default {
     this.js().ignoreAttributes(this.el, ["hidden"]);
     this.el.hidden = true;
     this.syncError();
+    if (this.diagnostics) this.editor.setDiagnosticsList(this.diagnostics);
 
     this.themeObserver = new MutationObserver(() => this.editor.setDark(isDark()));
     this.themeObserver.observe(document.documentElement, {

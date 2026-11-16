@@ -29,6 +29,7 @@ defmodule AlterneraProxy.YamlText do
   require Logger
 
   alias AlterneraProxy.OrderedMap
+  alias AlterneraProxy.YamlValues
 
   # A key whose value is a block scalar (`|`, `|-`, `>`, …): the lines
   # under it are its text, not YAML.
@@ -52,7 +53,7 @@ defmodule AlterneraProxy.YamlText do
     if String.trim(text) == "" do
       {:error, [error(1, "The #{noun} is empty.")]}
     else
-      case YamlElixir.read_from_string(text) do
+      case YamlValues.parse(text) do
         {:ok, %{} = data} ->
           case twice(text) do
             [] -> {:ok, data}
@@ -67,6 +68,10 @@ defmodule AlterneraProxy.YamlText do
                "The #{noun} must be a map of fields (#{Keyword.fetch!(opts, :example)})."
              )
            ]}
+
+        {:error, %YamlElixir.ParsingError{type: :too_many_values} = error} ->
+          Logger.warning("YamlText: the #{noun} refused: line #{error.line}: #{error.message}")
+          {:error, [error(error.line, "The #{noun} " <> YamlValues.message() <> ".")]}
 
         {:error, %YamlElixir.ParsingError{} = error} ->
           Logger.warning(

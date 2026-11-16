@@ -28,7 +28,8 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
 
   @doc """
   The state for the tenant's `pipelines`, `tests`, `recipes`, registry
-  `schemas` (optional, none by default) and settings `sections`, nothing
+  `schemas` and `api_definitions` (each optional, none by default) and
+  settings `sections`, nothing
   ticked; `opts`: `:pipeline_keys` and `:test_keys`,
   the tenant's default grouping keys for each tree.
   """
@@ -60,6 +61,8 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
       recipes_picked: MapSet.new(),
       schemas: Map.get(records, :schemas, []),
       schemas_picked: MapSet.new(),
+      api_definitions: Map.get(records, :api_definitions, []),
+      api_definitions_picked: MapSet.new(),
       sections: sections,
       sections_picked: MapSet.new(),
       variable_values: true
@@ -80,6 +83,7 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
        |> select(:tests))
       | recipes_picked: MapSet.new(state.recipes, &id/1),
         schemas_picked: MapSet.new(state.schemas, &id/1),
+        api_definitions_picked: MapSet.new(state.api_definitions, &id/1),
         sections_picked: MapSet.new(state.sections)
     }
   end
@@ -340,6 +344,22 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
              PickTree.flip_group(state.schemas_picked, Enum.map(state.schemas, &id/1))
        }}
 
+  def handle("pick_api_definition", %{"id" => id}, state),
+    do:
+      {:ok, %{state | api_definitions_picked: RecordPick.flip(state.api_definitions_picked, id)}}
+
+  def handle("pick_api_definitions_all", _params, state),
+    do:
+      {:ok,
+       %{
+         state
+         | api_definitions_picked:
+             PickTree.flip_group(
+               state.api_definitions_picked,
+               Enum.map(state.api_definitions, &id/1)
+             )
+       }}
+
   def handle("pick_section", %{"section" => section}, state),
     do: {:ok, %{state | sections_picked: RecordPick.flip(state.sections_picked, section)}}
 
@@ -362,6 +382,7 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
          tests_picked: MapSet.new(),
          recipes_picked: MapSet.new(),
          schemas_picked: MapSet.new(),
+         api_definitions_picked: MapSet.new(),
          sections_picked: MapSet.new()
      }}
   end
@@ -373,6 +394,6 @@ defmodule AlterneraProxyWeb.ExportLive.Selection do
   def empty?(state) do
     MapSet.size(state.picked) == 0 and MapSet.size(state.tests_picked) == 0 and
       MapSet.size(state.recipes_picked) == 0 and MapSet.size(state.schemas_picked) == 0 and
-      MapSet.size(state.sections_picked) == 0
+      MapSet.size(state.api_definitions_picked) == 0 and MapSet.size(state.sections_picked) == 0
   end
 end

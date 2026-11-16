@@ -112,6 +112,43 @@ defmodule AlterneraProxy.Pipelines.SiteUpstream do
     end
   end
 
+  @doc """
+  The hostnames of reverse site `site_id` of `tenant_id` (exact, or
+  `*.suffix` for a wildcard), sorted, for an API definition that names the
+  site (`ApiDefinitions.hosts/2`): `{:ok, hostnames}`, `{:ok, []}` for a
+  site gone, or `:error` (logged).
+  """
+  @spec site_hostnames(String.t(), String.t(), module()) :: {:ok, [String.t()]} | :error
+  def site_hostnames(tenant_id, site_id, repo \\ Repo) do
+    sql = """
+    SELECT hostname FROM reverse_site_hostnames
+     WHERE tenant_id = $1 AND reverse_site_id = $2
+     ORDER BY hostname
+    """
+
+    case repo.query(sql, [Ecto.UUID.dump!(tenant_id), Ecto.UUID.dump!(site_id)]) do
+      {:ok, %{rows: rows}} ->
+        {:ok, Enum.map(rows, fn [hostname] -> hostname end)}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read the hostnames of reverse site #{site_id} of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        :error
+    end
+  end
+
+  @doc """
+  A name `hostname` stands for: itself, or for `*.suffix` a name below the
+  suffix (`site-upstream-probe.<suffix>`), the probe this module tries a
+  pattern against.
+  """
+  @spec probe_host(String.t()) :: String.t()
+  def probe_host("*." <> suffix), do: "site-upstream-probe." <> suffix
+  def probe_host(hostname), do: hostname
+
   # A `*.suffix` hostname stands for the names below the suffix: the
   # pattern is tried against one of them. A probe, not a comparison of
   # patterns: it decides `*.suffix` against a pattern for the same suffix,

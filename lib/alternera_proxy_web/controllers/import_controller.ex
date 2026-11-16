@@ -66,8 +66,8 @@ defmodule AlterneraProxyWeb.ImportController do
     included.
 
   `include_tests`, `include_pipelines`, `include_settings`,
-  `include_recipes` and `include_schemas` (`true`/`false`, each defaulting
-  to `true`) pick which
+  `include_recipes`, `include_schemas` and `include_api_definitions`
+  (`true`/`false`, each defaulting to `true`) pick which
   parts of the file are applied. The
   default applies whatever the file contains — a tests-only archive carries
   no `settings.yaml`, so it changes no tenant setting either way.
@@ -136,7 +136,8 @@ defmodule AlterneraProxyWeb.ImportController do
     {"include_pipelines", :include_pipelines},
     {"include_settings", :include_settings},
     {"include_recipes", :include_recipes},
-    {"include_schemas", :include_schemas}
+    {"include_schemas", :include_schemas},
+    {"include_api_definitions", :include_api_definitions}
   ]
 
   # Absent means yes: the endpoint applies what the file contains, which is

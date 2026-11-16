@@ -7,6 +7,12 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Validate do
 
   A reference to the schema's own name is a cycle and allowed: the body
   being saved stands in for the stored one.
+
+  A batch that saves schemas referring to each other (an API definition's
+  import, `ApiDefinitions.Import`) lends their bodies in the changeset's
+  context (`lent_schemas: %{name => body}`): a reference answers from them
+  first, so the batch saves in any order, cycles included, inside one
+  transaction.
   """
 
   use Ash.Resource.Validation
@@ -31,7 +37,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Validate do
     with :ok <- name(name),
          :ok <- labels(labels),
          :ok <- body(body) do
-      closure(tenant_id, name, body)
+      closure(tenant_id, name, body, Map.get(changeset.context, :lent_schemas, %{}))
     end
   end
 
@@ -60,6 +66,13 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Validate do
 
   @max_labels 20
   @max_label_length 100
+
+  @doc """
+  Checks labels as a schema save does: at most 20, text keys and values up
+  to 100 characters. Shared with `ApiDefinitions.Validate`.
+  """
+  @spec check_labels(term()) :: :ok | {:error, keyword()}
+  def check_labels(labels), do: labels(labels)
 
   # Text keys and values, as the tree groups by them.
   defp labels(nil), do: :ok
@@ -129,8 +142,13 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Validate do
 
   defp xema_dialect?(_body), do: false
 
-  defp closure(tenant_id, name, body) do
-    lookup = fn ref -> SchemaRegistry.newest_body(tenant_id, ref) end
+  defp closure(tenant_id, name, body, lent) do
+    lookup = fn ref ->
+      case Map.fetch(lent, ref) do
+        {:ok, lent_body} -> {:ok, lent_body}
+        :error -> SchemaRegistry.newest_body(tenant_id, ref)
+      end
+    end
 
     case check_body(name, body, lookup) do
       :ok ->

@@ -9,8 +9,10 @@ defmodule AlterneraProxy.ExportImport.Archive do
   require Record
 
   alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.ExportImport.ApiDefinitionImport
   alias AlterneraProxy.ExportImport.{Exporter, Format}
   alias AlterneraProxy.Testing.TestMasking
+  alias AlterneraProxy.YamlValues
 
   Record.defrecordp(:zip_file, Record.extract(:zip_file, from_lib: "stdlib/include/zip.hrl"))
   Record.defrecordp(:file_info, Record.extract(:file_info, from_lib: "kernel/include/file.hrl"))
@@ -45,6 +47,12 @@ defmodule AlterneraProxy.ExportImport.Archive do
   `schemas/<name>.yaml` (`Exporter.export_schema/1`), a namespace's `/`
   written `__` in the entry name; the document keeps the real name. Export
   All passes every one, the Export page the ticked ones.
+
+  `api_definitions:` (default none) are the tenant's API definitions
+  (`Pipelines.ApiDefinition`, format version 14), written to
+  `api_definitions/<name>.yaml` (`ApiDefinitionImport.document/2`, a
+  reverse site by its name). Export All passes every one, the Export page
+  the ticked ones.
 
   `settings_sections:` (default all) names the sections of `settings.yaml`
   to write (the keys `Exporter.export_settings/1` writes): the Export page's choice. A section
@@ -83,6 +91,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
       end)
 
     schemas = opts |> Keyword.get(:schemas, []) |> Enum.map(&Exporter.export_schema/1)
+    api_definitions = export_api_definitions(Keyword.get(opts, :api_definitions, []), tenant.id)
 
     # Each pipeline as its file holds it, with its schedules: the
     # manifest in `meta.yaml` reads their variables too.
@@ -105,6 +114,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
           "pipelines" => length(pipelines),
           "recipes" => length(recipes),
           "schemas" => length(schemas),
+          "api_definitions" => length(api_definitions),
           "settings" => if(include_settings, do: 1, else: 0)
         }
       }
@@ -159,6 +169,16 @@ defmodule AlterneraProxy.ExportImport.Archive do
         {[{filename, Exporter.to_yaml(schema)} | acc_files], MapSet.put(used, filename)}
       end)
 
+    # API definitions, named as schemas are.
+    {files, used} =
+      Enum.reduce(api_definitions, {files, used}, fn definition, {acc_files, used} ->
+        entry =
+          definition["name"] |> to_string() |> String.replace("/", "__") |> sanitize_filename()
+
+        filename = unique_filename("api_definitions/#{entry}.yaml", used)
+        {[{filename, Exporter.to_yaml(definition)} | acc_files], MapSet.put(used, filename)}
+      end)
+
     # Tests (organized by type)
     {files, bodies, _used} =
       Enum.reduce(tests, {files, %{}, used}, &add_test_entry(&1, &2, scope))
@@ -203,6 +223,20 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
   defp drop_variable_values(meta, false), do: meta
 
+  # A definition's reverse site is written by its name; without the names
+  # (logged) it keeps the id, which an import then reports as unknown.
+  defp export_api_definitions([], _tenant_id), do: []
+
+  defp export_api_definitions(definitions, tenant_id) do
+    names =
+      case ApiDefinitionImport.site_names(tenant_id) do
+        {:ok, names} -> names
+        :error -> %{}
+      end
+
+    Enum.map(definitions, &ApiDefinitionImport.document(&1, names))
+  end
+
   @doc """
   Extracts a ZIP archive and returns parsed contents.
 
@@ -215,6 +249,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
     tests: [map],
     recipes: [map],
     schemas: [map],
+    api_definitions: [map],
     routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
     bodies: %{hash => binary}
   }
@@ -313,7 +348,8 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
   defp yaml_entry?(filename) do
     (String.starts_with?(filename, "pipelines/") or String.starts_with?(filename, "tests/") or
-       String.starts_with?(filename, "recipes/") or String.starts_with?(filename, "schemas/")) and
+       String.starts_with?(filename, "recipes/") or String.starts_with?(filename, "schemas/") or
+       String.starts_with?(filename, "api_definitions/")) and
       String.ends_with?(filename, ".yaml")
   end
 
@@ -407,6 +443,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
       tests: [],
       recipes: [],
       schemas: [],
+      api_definitions: [],
       bodies: %{}
     }
 
@@ -435,7 +472,8 @@ defmodule AlterneraProxy.ExportImport.Archive do
     "pipelines" => :pipelines,
     "tests" => :tests,
     "recipes" => :recipes,
-    "schemas" => :schemas
+    "schemas" => :schemas,
+    "api_definitions" => :api_definitions
   }
 
   defp classify_and_parse(filename, content, acc) do
@@ -456,7 +494,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
   end
 
   defp parse_yaml_into(content, acc, key) do
-    case YamlElixir.read_from_string(content) do
+    case YamlValues.parse(content) do
       {:ok, parsed} ->
         Map.put(acc, key, parsed)
 
@@ -467,7 +505,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
   end
 
   defp parse_yaml_into_list(content, acc, key) do
-    case YamlElixir.read_from_string(content) do
+    case YamlValues.parse(content) do
       {:ok, parsed} ->
         Map.update!(acc, key, &[parsed | &1])
 

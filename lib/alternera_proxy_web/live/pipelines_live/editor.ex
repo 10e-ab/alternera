@@ -45,6 +45,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Editing.RenamePlan
   alias AlterneraProxy.Editing.StepRename
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
   alias AlterneraProxy.Pipelines.CallAnswers
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
@@ -72,6 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.EditingPanels
   alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
+  alias AlterneraProxyWeb.PipelinesLive.Editor.AddToApi
   alias AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.Events
@@ -235,7 +237,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     {:ok,
      socket
      |> SessionBridge.on_session_message(message)
-     |> TextMode.after_session_message(message, before)}
+     |> TextMode.after_session_message(message, before)
+     |> assign_api_definitions()}
   end
 
   # A folded header's note has been shown long enough (`SessionBridge`'s
@@ -441,6 +444,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       # The flow's Parallel layout (`FlowParallel`): its tabs hold the flow,
       # History and Tests, and it folds a column per tab.
       |> assign_new(:embedded, fn -> false end)
+      # The Workbench tab the editor is drawn in (`notify_host/2`); nil on a page.
+      |> assign_new(:host_tag, fn -> nil end)
       |> assign_new(:force_collapsed, fn -> "" end)
       # The flow's Text layout: the pipeline as YAML in place of the
       # fields and cards (`Editor.TextMode`).
@@ -789,11 +794,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         |> assign(:shared_names, %{})
         |> assign(:configured_by, %{})
         |> assign(:store_names, [])
+        |> assign(:api_definitions, [])
 
       true ->
         socket
         |> assign_other_pipelines()
         |> assign(:store_names, StoreRefs.tenant_names(socket.assigns.tenant_id))
+        |> assign_api_definitions()
     end
   end
 
@@ -824,6 +831,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       end
 
     %{priority: priority, name: name}
+  end
+
+  # What a step naming an API definition picks from
+  # (`ApiDefinitions.StepSettings.editor_list/1`), read once a step whose
+  # plugin has such a field (`names_definition?/1`) is in the sections (at mount, or once one is added or
+  # arrives from another editor), since it reads every definition's
+  # document. Until then, and on the disconnected render, `[]`.
+  defp assign_api_definitions(socket) do
+    cond do
+      socket.assigns[:api_definitions_read?] ->
+        socket
+
+      not connected?(socket) or not is_map(socket.assigns[:sections]) ->
+        assign_new(socket, :api_definitions, fn -> [] end)
+
+      Enum.any?(EditorTree.walk(socket.assigns.sections), fn {node, _list, _index} ->
+        StepSettings.names_definition?(Map.get(node, :plugin))
+      end) ->
+        socket
+        |> assign(:api_definitions, StepSettings.editor_list(socket.assigns.tenant_id))
+        |> assign(:api_definitions_read?, true)
+
+      true ->
+        assign_new(socket, :api_definitions, fn -> [] end)
+    end
   end
 
   defp assign_other_pipelines(socket) do
@@ -941,6 +973,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   @impl true
   def handle_event(event, params, socket) do
     {:noreply, socket} = editor_event(event, params, socket)
+    socket = assign_api_definitions(socket)
 
     cond do
       event in @unsynced_events -> {:noreply, socket}
@@ -1230,6 +1263,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
           embedded={@embedded}
         >
           <:tools>
+            <%!-- Add the saved pipeline to an API definition, in a
+               Workbench tab only (the definition opens beside it): the
+               editor's own tab or the flow's Parallel and Text layouts. --%>
+            <.live_component
+              :if={@pipeline.id && @host_tag && not @read_only_access}
+              module={AddToApi}
+              id={@dom_prefix <> "pipeline-editor-add-to-api-#{@pipeline.id}"}
+              pipeline={@given_pipeline}
+              tenant_id={@tenant_id}
+              current_user={@current_user}
+              dom_prefix={@dom_prefix}
+            />
             <TestsPanel.toggle
               :if={@pipeline.id && not @embedded}
               dom_prefix={@dom_prefix}
@@ -1402,6 +1447,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       call_targets={@call_targets}
                       granted_proxy_users={@granted_proxy_users}
                       store_names={assigns[:store_names] || []}
+                      api_definitions={assigns[:api_definitions] || []}
                       shared_names={assigns[:shared_names] || %{}}
                       configured_by={assigns[:configured_by] || %{}}
                       cascade={cascade_place(@form, @pipeline)}

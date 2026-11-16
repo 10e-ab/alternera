@@ -176,6 +176,7 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       "script" => %{"source" => ~s[return tenant.secret("TOKEN")]},
       "map" => %{},
       "validate" => %{},
+      "validate_api" => %{"api_definition" => "Shop"},
       "request" => %{
         "url" => "http://svc/{{secret.TOKEN}}",
         "headers" => [%{"name" => "X", "value" => "{{secret.TOKEN}}"}]

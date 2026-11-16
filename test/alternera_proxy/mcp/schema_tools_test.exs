@@ -4,6 +4,7 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
   use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.Mcp.SchemaTools
+  alias AlterneraProxy.Mcp.VersionTools
   alias AlterneraProxy.TestHelpers
 
   setup do
@@ -18,18 +19,18 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
   end
 
   test "a schema is saved, listed, read, changed and deleted", ctx do
-    body = %{"type" => "object", "required" => ["id"]}
+    source = "# an order\ntype: object\nrequired: [id]\n"
 
     assert {:ok, %{created: true, revision: 1, reference: %{"$ref" => "registry:orders/Order"}}} =
-             run(:save_schema, %{name: "orders/Order", body: body}, ctx)
+             run(:save_schema, %{name: "orders/Order", source: source}, ctx)
 
     assert {:ok, %{count: 1, schemas: [%{name: "orders/Order", used_by: []}]}} =
              run(:list_schemas, %{}, ctx)
 
-    assert {:ok, %{body: ^body}} = run(:get_schema, %{name: "orders/Order"}, ctx)
+    assert {:ok, %{source: ^source}} = run(:get_schema, %{name: "orders/Order"}, ctx)
 
     assert {:ok, %{created: false, revision: 2}} =
-             run(:save_schema, %{name: "orders/Order", body: %{"type" => "array"}}, ctx)
+             run(:save_schema, %{name: "orders/Order", source: "type: array\n"}, ctx)
 
     assert {:ok, %{created: false, revision: 2, description: "Orders"}} =
              run(:save_schema, %{name: "orders/Order", description: "Orders"}, ctx)
@@ -49,22 +50,54 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
     assert Exception.message(error) =~ "No schema named"
   end
 
-  test "a new schema needs a body, and a bad one is refused with its reason", ctx do
+  test "a new schema needs a source, and a bad one is refused with its reason", ctx do
     assert {:error, error} = run(:save_schema, %{name: "Order"}, ctx)
-    assert Exception.message(error) =~ "needs a body"
+    assert Exception.message(error) =~ "needs a source"
 
-    assert {:error, error} = run(:save_schema, %{name: "Order", body: %{"type" => "nope"}}, ctx)
+    assert {:error, error} =
+             run(:save_schema, %{name: "Order", source: ~s({"type": "nope"})}, ctx)
+
     assert Exception.message(error) =~ "is not a type"
   end
 
   test "a delete is refused while another schema refers to it", ctx do
-    {:ok, _line} = run(:save_schema, %{name: "Line", body: %{"type" => "object"}}, ctx)
+    {:ok, _line} = run(:save_schema, %{name: "Line", source: "type: object\n"}, ctx)
 
     {:ok, _order} =
-      run(:save_schema, %{name: "Order", body: %{"items" => %{"$ref" => "registry:Line"}}}, ctx)
+      run(:save_schema, %{name: "Order", source: "items:\n  $ref: registry:Line\n"}, ctx)
 
     assert {:ok, %{used_by: ["schema Order"]}} = run(:get_schema, %{name: "Line"}, ctx)
     assert {:error, error} = run(:delete_schema, %{name: "Line"}, ctx)
     assert Exception.message(error) =~ "in use by schema Order"
+  end
+
+  test "a schema's versions are listed and compared", ctx do
+    {:ok, %{id: id}} =
+      run(:save_schema, %{name: "Order", source: "type: object\n"}, ctx)
+
+    {:ok, _} = run(:save_schema, %{name: "Order", source: "type: array\n"}, ctx)
+
+    assert {:ok, %{count: 2, versions: [newer, older]}} =
+             VersionTools
+             |> Ash.ActionInput.for_action(:list_schema_versions, %{schema_id: id},
+               actor: ctx.actor,
+               tenant: ctx.tenant.id
+             )
+             |> Ash.run_action()
+
+    assert newer.changes["body"] == %{"type" => "array"}
+    assert older.changes["body"] == %{"type" => "object"}
+
+    assert {:ok, %{changed: diff}} =
+             VersionTools
+             |> Ash.ActionInput.for_action(
+               :compare_versions,
+               %{version_a_id: older.id, version_b_id: newer.id, resource_type: "schema"},
+               actor: ctx.actor,
+               tenant: ctx.tenant.id
+             )
+             |> Ash.run_action()
+
+    assert inspect(diff) =~ "body"
   end
 end

@@ -44,7 +44,7 @@ import {
   snippetCompletion,
   startCompletion,
 } from "@codemirror/autocomplete";
-import { setDiagnostics, lintGutter } from "@codemirror/lint";
+import { setDiagnostics, lintGutter, forceLinting } from "@codemirror/lint";
 import { tags } from "@lezer/highlight";
 import { lua } from "@codemirror/legacy-modes/mode/lua";
 import { json } from "@codemirror/legacy-modes/mode/javascript";
@@ -56,6 +56,8 @@ import { testCompletions, testHover } from "./lua_editor/test_completions";
 import { camelCompletions, camelHover } from "./lua_editor/camel_completions";
 import { templateCompletionSource } from "./lua_editor/template_completions";
 import { jsonSchemaExtensions } from "./lua_editor/json_schema";
+import { jsonSchemaYamlExtensions } from "./lua_editor/json_schema_yaml";
+import { pastedJson, pasteEdit } from "./lua_editor/paste_json";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -810,7 +812,16 @@ const remoteCaretTheme = EditorView.baseTheme({
 // `TemplateSuggestions` lists, lua_editor/template_completions.js), in a
 // shorter box (a body is usually a few lines). "lua_mock" is Lua for a
 // mock's response script: the completions and docs of its context.
-function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFields, fill, onNeed) {
+function languageExtensions(
+  language,
+  getFieldTree,
+  getSchema,
+  onSuggest,
+  getFields,
+  fill,
+  onNeed,
+  getServerMarks,
+) {
   // A pipeline or a test as YAML, its Lua block coloured as Lua, in a box
   // as tall as the page leaves; completion and hover from the schema.
   const text = TEXT_LANGUAGES[language];
@@ -842,6 +853,14 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
   // and values completed, keyword docs on hover, and its problems marked
   // as it is typed (lua_editor/json_schema_core.js). `getFields()` is the
   // tenant's stored schema names, for "registry:" references.
+  // With `fill` the scroller drops the base theme's 38rem cap: the editor
+  // fills its container, and a capped scroller would end above the
+  // editor's bottom, leaving an empty band with the text cut off.
+  const fillTheme = EditorView.theme({
+    "&": { height: "100%" },
+    ".cm-scroller": { maxHeight: "none" },
+  });
+
   // With `fill` (the Workbench tab) the editor takes its container's
   // height, which the tab's layout stretches to the space it has (its
   // container keeps a minimum, so a short window scrolls the tab rather
@@ -852,7 +871,33 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
       StreamLanguage.define(json),
       ...jsonSchemaExtensions(getFields, docTooltip),
       fill
-        ? EditorView.theme({ "&": { height: "100%" } })
+        ? fillTheme
+        : EditorView.theme({ ".cm-scroller": { minHeight: "16rem", maxHeight: "28rem" } }),
+    ];
+  }
+
+  // A stored JSON Schema as YAML (its text, kept as written): YAML's
+  // colouring, with what "json_schema" knows reached through the text's
+  // indentation (lua_editor/json_schema_yaml_core.js), and the server's
+  // marks for YAML that does not read drawn with the linter's.
+  if (language === "json_schema_yaml") {
+    return [
+      StreamLanguage.define(yaml),
+      ...jsonSchemaYamlExtensions(getFields, docTooltip, getServerMarks),
+      fill
+        ? fillTheme
+        : EditorView.theme({ ".cm-scroller": { minHeight: "16rem", maxHeight: "28rem" } }),
+    ];
+  }
+
+  // A plain YAML document (an API definition's OpenAPI document in the
+  // Workbench): YAML's colouring; the server marks what does not read
+  // (setDiagnosticsList). With `fill` it takes its container's height.
+  if (language === "yaml") {
+    return [
+      StreamLanguage.define(yaml),
+      fill
+        ? fillTheme
         : EditorView.theme({ ".cm-scroller": { minHeight: "16rem", maxHeight: "28rem" } }),
     ];
   }
@@ -884,7 +929,10 @@ function languageExtensions(language, getFieldTree, getSchema, onSuggest, getFie
 // the focus, only when they change, and is not told when the focus goes:
 // the assistant's place (assets/js/assistant_place.js) keeps the last
 // lines. `language` is "lua" (the default), "lua_mock", "json_template",
-// "json_schema", "pipeline_yaml", "test_yaml" or "camel_yaml".
+// "json_schema", "json_schema_yaml", "yaml", "pipeline_yaml", "test_yaml"
+// or "camel_yaml". `pasteJson(text)`, when given, turns pasted JSON into
+// YAML: a promise of {yaml} or {error} (the server's answer; on anything
+// but {yaml} the text is pasted as it is).
 function create({
   parent,
   doc,
@@ -902,6 +950,7 @@ function create({
   onNeed,
   formatWorkerSrc,
   fill,
+  pasteJson,
 }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
@@ -912,6 +961,16 @@ function create({
   let fieldTree = buildFieldTree(fields);
   let pipelineSchema = schema || {};
   let lastLines = null;
+  // The server's marks for a language that lints itself
+  // ("json_schema_yaml"): [{line, severity, message}], drawn by its linter.
+  let serverDiagnostics = [];
+  const serverMarks = (doc) =>
+    serverDiagnostics
+      .filter((d) => Number.isInteger(d.line) && d.line >= 1 && d.line <= doc.lines && d.message)
+      .map((d) => {
+        const { from, to } = doc.line(d.line);
+        return { from, to, severity: d.severity === "warning" ? "warning" : "error", message: d.message };
+      });
 
   const view = new EditorView({
     parent,
@@ -929,7 +988,17 @@ function create({
         closeBrackets(),
         highlightActiveLine(),
         EditorState.tabSize.of(2),
-        ...languageExtensions(language, () => fieldTree, () => pipelineSchema, onSuggest, () => rawFields, fill, onNeed),
+        ...languageExtensions(
+          language,
+          () => fieldTree,
+          () => pipelineSchema,
+          onSuggest,
+          () => rawFields,
+          fill,
+          onNeed,
+          serverMarks,
+        ),
+        pasteJson ? pasteJsonHandler(pasteJson) : [],
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -1054,6 +1123,8 @@ function create({
           return "done";
         });
       }
+      // YAML has no formatter that keeps its comments.
+      if (language === "yaml" || language === "json_schema_yaml") return "skipped";
       const formatted = formatJsonTemplate(current);
       if (formatted === null) return "invalid";
       if (formatted !== current) {
@@ -1110,7 +1181,7 @@ function create({
     setError(line, message) {
       // A language that lints itself keeps its marks while the server
       // reports nothing.
-      if (language === "json_schema" && !(line && message)) return;
+      if ((language === "json_schema" || language === "json_schema_yaml") && !(line && message)) return;
       const diagnostics = [];
       if (line && message && line >= 1 && line <= view.state.doc.lines) {
         const { from, to } = view.state.doc.line(line);
@@ -1123,6 +1194,11 @@ function create({
     // layout each message is also written out at its line's end. A line past the
     // end (the text changed since they were worked out) is dropped.
     setDiagnosticsList(diagnostics) {
+      if (language === "json_schema_yaml") {
+        serverDiagnostics = Array.isArray(diagnostics) ? diagnostics : [];
+        forceLinting(view);
+        return;
+      }
       const doc = view.state.doc;
       const marks = (Array.isArray(diagnostics) ? diagnostics : [])
         .filter((d) => Number.isInteger(d.line) && d.line >= 1 && d.line <= doc.lines && d.message)
@@ -1142,6 +1218,48 @@ function create({
       view.destroy();
     },
   };
+}
+
+// Pasting JSON into a YAML text (lua_editor/paste_json.js): the paste is
+// held, `convert(text)` asks the server for the YAML, and its answer goes
+// where the paste would have, placed by `pasteEdit`, as an edit of the
+// user's. A text that changed meanwhile takes it at its selection then;
+// anything but {yaml} (an error, no answer) pastes the text as it is.
+function pasteJsonHandler(convert) {
+  return EditorView.domEventHandlers({
+    paste(event, view) {
+      if (view.state.readOnly || !event.clipboardData) return false;
+      const text = event.clipboardData.getData("text/plain");
+      if (!pastedJson(text)) return false;
+      event.preventDefault();
+
+      const before = view.state.doc;
+      const sel = view.state.selection.main;
+      const insert = (reply) => {
+        if (!view.dom.isConnected || view.state.readOnly) return;
+        const doc = view.state.doc;
+        const { from, to } = doc.eq(before) ? sel : view.state.selection.main;
+        const change =
+          reply && typeof reply.yaml === "string"
+            ? pasteEdit(doc.toString(), from, to, reply.yaml)
+            : { from, to, insert: text };
+        view.dispatch({
+          changes: change,
+          selection: { anchor: change.from + change.insert.length },
+          userEvent: "input.paste",
+          scrollIntoView: true,
+        });
+      };
+
+      Promise.resolve()
+        .then(() => convert(text))
+        .then(insert, (err) => {
+          console.error("LuaEditor: pasted JSON not converted", err);
+          insert(null);
+        });
+      return true;
+    },
+  });
 }
 
 // The completion list and the hover docs are drawn outside the editor, in

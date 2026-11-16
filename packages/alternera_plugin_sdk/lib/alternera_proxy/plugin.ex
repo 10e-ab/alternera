@@ -662,6 +662,26 @@ defmodule AlterneraProxy.Plugin do
       schemas before `init/1` or `load/1` sees the settings
       (`Provisional.JsonSchema`, "Registry references"), so the plugin
       reads a schema that holds everything it refers to.
+    * `api_definition` — `true`: the field holds the name of one of the
+      tenant's API definitions. Before `init/1` or `load/1` sees the
+      settings the host replaces the name with the definition as a step
+      checks against it: `%{"name", "revision", "base_path",
+      "operations"}`, the revision the traffic reads (the active release's
+      on live traffic under release control, the stored one otherwise),
+      `base_path` nil or a path such as `"/v1"`, and each operation
+      `%{"method", "path", "parameters", "request_body", "responses"}`:
+      `method` upper case, `path` as the document keys it (without the
+      base path); `parameters` the path, query and header ones as
+      `%{"name", "in", "required", "schema", "style", "explode"}`;
+      `request_body` nil or `%{"required", "content"}`; `responses`
+      `%{status => %{"content", "headers"}}`, a status as the document
+      keys it (`"200"`, `"4XX"`, `"default"`), `headers` a list of
+      `%{"name", "required", "schema"}`. A `content` is an object of media
+      type to schema (nil where the document gives none). Every schema is
+      self-contained: the document's own `#/components/schemas` and the
+      registry's references are embedded, and a schema without `$schema`
+      is given 2020-12, OpenAPI 3.1's. Where no tenant is at hand (a
+      save's checks, the editor) `init/1` sees the name as stored.
   """
   @type schema_field :: %{
           required(:key) => String.t(),
@@ -676,7 +696,8 @@ defmodule AlterneraProxy.Plugin do
           optional(:configurable) => false | :only,
           optional(:reveal) => boolean(),
           optional(:feature) => atom(),
-          optional(:json_schema) => :one | :by_key
+          optional(:json_schema) => :one | :by_key,
+          optional(:api_definition) => true
         }
 
   @typedoc """

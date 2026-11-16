@@ -22,7 +22,7 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
   to the Workbench after every change (`handle_info/3`); switching to
   another tab and back keeps unsaved edits. The inputs are the modal's
   (`PipelinesLive.SchemaForm.fields/1`), their ids under the pane's
-  `Workbench.dom_prefix/1`. The JSON Schema code editor fills the tab's
+  `Workbench.dom_prefix/1`. The JSON Schema's YAML code editor fills the tab's
   height (`fill`): a flex column from the item's root down hands it what
   the fields above leave, and `app.css` gives the frame all the height it
   may have (`data-schema-fill`), as it does for Replay. Save (the footer,
@@ -45,6 +45,7 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
 
   @log "[Workbench.SchemaItem]"
 
@@ -184,6 +185,18 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
       </button>
     </div>
     <div :if={not @state.close_warning} class="flex flex-wrap items-center gap-2">
+      <%!-- The schema's versions in a tab of their own
+         (`Workbench.SchemaHistoryItem`), as the pipeline editor's
+         History opens. --%>
+      <button
+        :if={@state.schema && AlterneraProxy.Licensing.feature_enabled?(:version_history)}
+        type="button"
+        id={@id_prefix <> "-history"}
+        data-workbench-open={SchemaHistoryItem.key(@state.tenant_id, @state.schema.id)}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        <.icon name="hero-clock" class="w-4 h-4 mr-1" /> History
+      </button>
       <span
         :if={@dirty?}
         id={@id_prefix <> "-unsaved"}
@@ -236,7 +249,7 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
     }
   end
 
-  @form_keys ~w(name description body)
+  @form_keys ~w(name description source)
 
   defp dirty?(state) do
     Map.take(state.params, @form_keys) != Map.take(state.saved_params, @form_keys) or
@@ -260,7 +273,14 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
 
   @impl Phoenix.LiveComponent
   def handle_event("change", %{"schema" => params} = form_params, socket) do
-    push_state(socket, take_form(socket.assigns.state, params, form_params))
+    socket
+    |> push_diagnostics(params)
+    |> push_state(take_form(socket.assigns.state, params, form_params))
+  end
+
+  # JSON pasted into the text's editor, as YAML (`data-paste-json`).
+  def handle_event("convert_json", %{"text" => text}, socket) do
+    {:reply, SchemaForm.convert_json(text, "SchemaItem"), socket}
   end
 
   # Enter in a field submits the form, with what it holds.
@@ -344,6 +364,22 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
 
     {:noreply, socket}
   end
+
+  # The editor's YAML problems, read in a task (`SchemaForm.check_source/4`).
+  @impl true
+  def handle_async({:source_diagnostics, id}, result, socket),
+    do: {:noreply, SchemaForm.push_diagnostics(socket, id, result)}
+
+  # The text's YAML problems marked in its editor when the text changed.
+  defp push_diagnostics(socket, %{"source" => text}) do
+    if text == socket.assigns.state.params["source"] do
+      socket
+    else
+      SchemaForm.check_source(socket, socket.assigns.dom_prefix <> "pipelines-schema-body", text)
+    end
+  end
+
+  defp push_diagnostics(socket, _params), do: socket
 
   # The posted form into the state; a change clears the last refusal.
   defp take_form(state, params, form_params) do

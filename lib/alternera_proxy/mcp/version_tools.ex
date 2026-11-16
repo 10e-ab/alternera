@@ -7,6 +7,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
 
   alias AlterneraProxy.ExportImport.{Archive, Exporter, Importer, VersionCompare}
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Recipes
   alias AlterneraProxy.Pipelines.Schema
@@ -70,6 +71,60 @@ defmodule AlterneraProxy.Mcp.VersionTools do
       end
     end
 
+    action :list_schema_versions, :map do
+      description "List version history for a registry schema."
+
+      argument :schema_id, :uuid do
+        allow_nil? false
+        description "UUID of the schema"
+      end
+
+      argument :limit, :integer do
+        default 20
+        constraints max: 100, min: 1
+      end
+
+      run fn input, context ->
+        if version_history_licensed?() do
+          list_versions(
+            AlterneraProxy.Pipelines.Schema.Version,
+            input.arguments.schema_id,
+            context.tenant,
+            input.arguments.limit
+          )
+        else
+          version_history_unlicensed()
+        end
+      end
+    end
+
+    action :list_api_definition_versions, :map do
+      description "List version history for an API definition."
+
+      argument :api_definition_id, :uuid do
+        allow_nil? false
+        description "UUID of the API definition"
+      end
+
+      argument :limit, :integer do
+        default 20
+        constraints max: 100, min: 1
+      end
+
+      run fn input, context ->
+        if version_history_licensed?() do
+          list_versions(
+            AlterneraProxy.Pipelines.ApiDefinition.Version,
+            input.arguments.api_definition_id,
+            context.tenant,
+            input.arguments.limit
+          )
+        else
+          version_history_unlicensed()
+        end
+      end
+    end
+
     action :list_settings_versions, :map do
       description "List version history for the current tenant's settings."
 
@@ -107,7 +162,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
 
       argument :resource_type, :string do
         allow_nil? false
-        description "Resource type: 'test', 'pipeline', or 'settings'"
+        description "Resource type: test, pipeline, schema, api_definition or settings"
       end
 
       run fn input, context ->
@@ -116,6 +171,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
             case input.arguments.resource_type do
               "test" -> AlterneraProxy.Testing.Test.Version
               "pipeline" -> AlterneraProxy.Pipelines.Pipeline.Version
+              "schema" -> AlterneraProxy.Pipelines.Schema.Version
+              "api_definition" -> AlterneraProxy.Pipelines.ApiDefinition.Version
               "settings" -> AlterneraProxy.Accounts.Tenant.Version
               _ -> nil
             end
@@ -128,7 +185,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
               context.tenant
             )
           else
-            {:error, "Invalid resource_type. Use 'test', 'pipeline', or 'settings'."}
+            {:error,
+             "Invalid resource_type. Use 'test', 'pipeline', 'schema', 'api_definition' or 'settings'."}
           end
         else
           version_history_unlicensed()
@@ -217,7 +275,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas and settings as a ZIP archive. Returns base64-encoded content."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions and settings as a base64-encoded ZIP archive."
 
       run fn _input, context ->
         tenant_id = context.tenant
@@ -228,13 +286,19 @@ defmodule AlterneraProxy.Mcp.VersionTools do
              {:ok, rules} <- Ash.read(Pipeline, authorize?: false, tenant: tenant_id),
              {:ok, recipes} <- Recipes.list(tenant_id),
              {:ok, schemas} <-
-               Schema.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id) do
+               Schema.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id),
+             {:ok, definitions} <-
+               ApiDefinition.list_for_tenant(tenant_id,
+                 authorize?: false,
+                 tenant: tenant_id
+               ) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
 
           case Archive.create_archive(tests, rules, tenant,
                  scope: scope,
                  recipes: recipes,
-                 schemas: schemas
+                 schemas: schemas,
+                 api_definitions: definitions
                ) do
             {:ok, zip_binary} ->
               {:ok,
@@ -243,7 +307,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
                  tests: length(tests),
                  pipelines: length(rules),
                  recipes: length(recipes),
-                 schemas: length(schemas)
+                 schemas: length(schemas),
+                 api_definitions: length(definitions)
                }}
 
             {:error, reason} ->
@@ -332,6 +397,12 @@ defmodule AlterneraProxy.Mcp.VersionTools do
         description "Apply the registry schemas the file contains (default true); they are written before the pipelines that refer to them"
       end
 
+      argument :include_api_definitions, :boolean do
+        default true
+
+        description "Apply the file's API definitions (default true)"
+      end
+
       argument :variables, :map do
         description "Tenant variables to fill in from the preview's `variables`: " <>
                       ~s({"NAME": {"value": "...", "update": "true"}}; `update` only for a ) <>
@@ -353,6 +424,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
               include_settings: input.arguments.include_settings,
               include_recipes: input.arguments.include_recipes,
               include_schemas: input.arguments.include_schemas,
+              include_api_definitions: input.arguments.include_api_definitions,
               variables: input.arguments[:variables]
             )
 
@@ -376,6 +448,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
     policy action([
              :list_test_versions,
              :list_pipeline_versions,
+             :list_schema_versions,
+             :list_api_definition_versions,
              :list_settings_versions,
              :compare_versions,
              :export_test,

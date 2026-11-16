@@ -289,6 +289,12 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
                     "for a release made before schemas were pinned."
     end
 
+    attribute :pinned_definitions, :map do
+      description "Every API definition of the tenant when it was made: definition id => " <>
+                    "revision (`ApiDefinitions`), what release control serves while it is " <>
+                    "active. Nil for a release made before definitions were pinned."
+    end
+
     attribute :activated_at, :utc_datetime_usec do
       public? true
       description "When it went live; nil while it is ready."

@@ -7,6 +7,7 @@ defmodule AlterneraProxyWeb.ExportController do
 
   alias AlterneraProxy.ExportImport.{Archive, Exporter}
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Recipes
   alias AlterneraProxy.Pipelines.Schema
@@ -122,7 +123,8 @@ defmodule AlterneraProxyWeb.ExportController do
   settings hold no recorded values, so they export the same regardless of
   `scope`. The recipes are every one the tenant has, stale ones included
   (`Pipelines.Recipes.list/1`, which every member may read), and so are the
-  registry schemas (`Pipelines.Schema`), read as the actor.
+  registry schemas (`Pipelines.Schema`) and API definitions
+  (`Pipelines.ApiDefinition`), read as the actor.
   """
   def export_all(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
@@ -131,14 +133,17 @@ defmodule AlterneraProxyWeb.ExportController do
          {:ok, pipelines} <- Ash.read(Pipeline, actor: actor, tenant: tenant_id),
          {:ok, tenant} <- Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, actor: actor),
          {:ok, recipes} <- Recipes.list(tenant_id),
-         {:ok, schemas} <- Schema.list_for_tenant(tenant_id, actor: actor, tenant: tenant_id) do
+         {:ok, schemas} <- Schema.list_for_tenant(tenant_id, actor: actor, tenant: tenant_id),
+         {:ok, definitions} <-
+           ApiDefinition.list_for_tenant(tenant_id, actor: actor, tenant: tenant_id) do
       scope = MaskingAccess.scope(actor, tenant_id)
 
       tests
       |> Archive.create_archive(pipelines, tenant,
         scope: scope,
         recipes: recipes,
-        schemas: schemas
+        schemas: schemas,
+        api_definitions: definitions
       )
       |> send_archive(conn, tenant)
     else
@@ -150,8 +155,9 @@ defmodule AlterneraProxyWeb.ExportController do
 
   @doc """
   Export what the Export page (`ExportLive`) ticked as ZIP: the pipelines,
-  tests, recipes and registry schemas by id (`pipelines[]`, `tests[]`,
-  `recipes[]`, `schemas[]`), the
+  tests, recipes, registry schemas and API definitions by id
+  (`pipelines[]`, `tests[]`, `recipes[]`, `schemas[]`,
+  `api_definitions[]`), the
   settings sections by name (`settings[]`; none writes no
   `settings.yaml`), and `variable_values=false` to leave the plain
   variables' values out of `requires`. Each is read as the actor may read
@@ -167,7 +173,9 @@ defmodule AlterneraProxyWeb.ExportController do
          {:ok, pipelines} <- read_ids(Pipeline, ids.("pipelines"), actor, tenant_id),
          {:ok, tests} <- read_ids(TestResource, ids.("tests"), actor, tenant_id),
          {:ok, recipes} <- selected_recipes(tenant_id, ids.("recipes")),
-         {:ok, schemas} <- read_ids(Schema, ids.("schemas"), actor, tenant_id) do
+         {:ok, schemas} <- read_ids(Schema, ids.("schemas"), actor, tenant_id),
+         {:ok, definitions} <-
+           read_ids(ApiDefinition, ids.("api_definitions"), actor, tenant_id) do
       sections = ids.("settings")
       scope = MaskingAccess.scope(actor, tenant_id)
 
@@ -175,6 +183,7 @@ defmodule AlterneraProxyWeb.ExportController do
         scope: scope,
         recipes: recipes,
         schemas: schemas,
+        api_definitions: definitions,
         include_settings: sections != [],
         settings_sections: sections,
         variable_values: params["variable_values"] != "false"

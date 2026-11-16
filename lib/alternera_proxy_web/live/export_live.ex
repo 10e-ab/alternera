@@ -23,6 +23,7 @@ defmodule AlterneraProxyWeb.ExportLive do
 
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.ExportImport.Exporter
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Recipes
   alias AlterneraProxy.Pipelines.Schedules.Transfer
@@ -39,7 +40,7 @@ defmodule AlterneraProxyWeb.ExportLive do
   @events ~w(pick_pipeline pick_pipeline_group pick_pipelines_all pipeline_view
              pipeline_group_toggle pipeline_groups_open pick_test pick_test_group pick_tests_all
              test_view test_group_toggle test_groups_open pick_recipe pick_recipes_all
-             pick_schema pick_schemas_all
+             pick_schema pick_schemas_all pick_api_definition pick_api_definitions_all
              pick_section pick_sections_all variable_values select_everything select_nothing)
 
   @impl true
@@ -91,7 +92,9 @@ defmodule AlterneraProxyWeb.ExportLive do
     with {:ok, pipelines} <- read(Pipeline, user, tenant.id),
          {:ok, tests} <- read_tests(user, tenant.id),
          {:ok, recipes} <- Recipes.list(tenant.id),
-         {:ok, schemas} <- Schema.list_for_tenant(tenant.id, actor: user, tenant: tenant.id) do
+         {:ok, schemas} <- Schema.list_for_tenant(tenant.id, actor: user, tenant: tenant.id),
+         {:ok, definitions} <-
+           ApiDefinition.list_for_tenant(tenant.id, actor: user, tenant: tenant.id) do
       # Each pipeline with its schedules' documents, whose variables the
       # selection's manifest lists as the download's does. The manifest
       # reads no proxy user, so their names are not read (`%{}`).
@@ -106,6 +109,7 @@ defmodule AlterneraProxyWeb.ExportLive do
           tests: Enum.sort_by(tests, & &1.name),
           recipes: Enum.sort_by(recipes, & &1.title),
           schemas: schemas,
+          api_definitions: definitions,
           sections: settings_sections(tenant)
         }
         |> Selection.new(
@@ -247,6 +251,7 @@ defmodule AlterneraProxyWeb.ExportLive do
           <.tests_section selection={@selection} />
           <.recipes_section selection={@selection} />
           <.schemas_section selection={@selection} />
+          <.api_definitions_section selection={@selection} />
           <.settings_section selection={@selection} />
         </div>
 
@@ -287,6 +292,12 @@ defmodule AlterneraProxyWeb.ExportLive do
               value={id}
             />
             <input
+              :for={id <- Enum.sort(@selection.api_definitions_picked)}
+              type="hidden"
+              name="api_definitions[]"
+              value={id}
+            />
+            <input
               :for={section <- Enum.sort(@selection.sections_picked)}
               type="hidden"
               name="settings[]"
@@ -314,6 +325,7 @@ defmodule AlterneraProxyWeb.ExportLive do
         {MapSet.size(selection.tests_picked), "test(s)"},
         {MapSet.size(selection.recipes_picked), "recipe(s)"},
         {MapSet.size(selection.schemas_picked), "schema(s)"},
+        {MapSet.size(selection.api_definitions_picked), "API definition(s)"},
         {MapSet.size(selection.sections_picked), "settings section(s)"}
       ]
       |> Enum.reject(fn {count, _noun} -> count == 0 end)
@@ -717,6 +729,53 @@ defmodule AlterneraProxyWeb.ExportLive do
             <span class="font-mono font-medium text-gray-900 dark:text-gray-100">{schema.name}</span>
             <span :if={schema.description} class="text-gray-500 dark:text-gray-400">
               {schema.description}
+            </span>
+          </label>
+        </div>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  attr :selection, :map, required: true
+
+  defp api_definitions_section(assigns) do
+    ~H"""
+    <div :if={@selection.api_definitions != []} id="export-api-definitions">
+      <.alternera_section
+        title="API definitions"
+        description="The import writes them after the schemas they refer to; tick those schemas too."
+        padding="compact"
+      >
+        <label class="mb-2 inline-flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
+          <input
+            type="checkbox"
+            id="export-api-definitions-all"
+            checked={
+              MapSet.size(@selection.api_definitions_picked) == length(@selection.api_definitions)
+            }
+            phx-click="pick_api_definitions_all"
+            class="alternera-check"
+          /> Tick the API definitions to export.
+        </label>
+        <div class="divide-y divide-gray-200 dark:divide-gray-700">
+          <label
+            :for={definition <- @selection.api_definitions}
+            id={"export-api-definition-#{definition.id}"}
+            class="flex flex-wrap items-center gap-2 py-2 text-sm cursor-pointer"
+          >
+            <input
+              type="checkbox"
+              id={"export-api-definition-#{definition.id}-pick"}
+              checked={MapSet.member?(@selection.api_definitions_picked, Selection.id(definition))}
+              phx-click="pick_api_definition"
+              phx-value-id={definition.id}
+              class="alternera-check"
+            />
+            <span class="font-medium text-gray-900 dark:text-gray-100">{definition.name}</span>
+            <span class="font-mono text-gray-500 dark:text-gray-400">{definition.namespace}</span>
+            <span :if={definition.description} class="text-gray-500 dark:text-gray-400">
+              {definition.description}
             </span>
           </label>
         </div>

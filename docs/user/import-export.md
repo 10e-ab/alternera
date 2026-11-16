@@ -2,12 +2,12 @@
 title: Import and export
 section: Programmatic access
 order: 60
-summary: Move tests, pipelines, recipes, schemas and tenant settings between tenants and installations as YAML.
+summary: Move tests, pipelines, recipes, schemas, API definitions and tenant settings between tenants and installations as YAML.
 verified: "0.1.0"
 ---
 
-Tests, pipelines, [recipes](assistant.md#recipes), schemas and tenant
-settings leave a tenant as YAML and load
+Tests, pipelines, [recipes](assistant.md#recipes), schemas, API
+definitions and tenant settings leave a tenant as YAML and load
 into another tenant or installation: with the export buttons on the
 tenant, [Tests](app:/tests) and [Pipelines](app:/pipelines) pages and
 the [**Import**](app:/import) page, or over the API with an API key.
@@ -21,14 +21,16 @@ What travels:
 | Tests            | Id, name, type, description, priority, host pattern, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response with bodies | Executions, staleness candidates, version history |
 | Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, deadline, body limit and over-limit action, failure log level, parameters and context, the steps of `before`, `implementation`, `after` and `on_error` (each step's plugin and `configuration`), [pipeline tests](pipeline-tests.md) | Compiled versions, executions                 |
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all** only | Id, the pipeline it was saved from, version history |
-| Schemas          | Name, description, labels, format and body of each stored JSON Schema a Validate JSON step, a pipeline parameter or another schema refers to as `registry:<name>` | Id, revision, version history |
+| Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter or another schema refers to as `registry:<name>` | Id, revision, version history |
+| API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name | Id, revision, the schema revisions it recorded, version history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth
 profiles, no proxy users or members, and no recorded traffic. Ids
 survive the trip, so a later import updates the same tests and
 pipelines instead of creating twins. A recipe travels without its id:
-it is matched by its slug, and a schema by its name.
+it is matched by its slug, and a schema or an API definition by its
+name.
 
 ## Walkthrough: copy tests and pipelines to another tenant
 
@@ -225,6 +227,7 @@ settings.yaml          Export all, or the settings sections you ticked
 pipelines/<name>.yaml
 recipes/<slug>.yaml    Export all only
 schemas/<name>.yaml    Export all, or the schemas you ticked
+api_definitions/<name>.yaml  Export all, or the API definitions you ticked
 tests/<type>s/<name>.yaml
 bodies/<sha256>.bin
 ```
@@ -329,9 +332,9 @@ this tenant". The writes need the roles the resources demand:
 - Tests need Test Admin or Administrator. For a Log Viewer the **Tests**
   checkbox is unticked and disabled, marked "(needs the test admin
   role)".
-- Recipes and schemas need the Administrator role, as pipelines do: for
-  anyone else the **Recipes** and **Schemas** checkboxes are unticked and
-  disabled.
+- Recipes, schemas and API definitions need the Administrator role, as
+  pipelines do: for anyone else the **Recipes**, **Schemas** and **API
+  definitions** checkboxes are unticked and disabled.
 
 Over the API an import by a key without the test role counts each test
 as failed; MCP's `import_apply` needs the Administrator role.
@@ -377,7 +380,8 @@ where the import would write it, a pipeline whose save would be refused
 single-file export whose `resource_type` is not `test`, `pipeline`,
 `pipeline_release` or `tenant_settings`, or a document that is not a
 mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
-**Settings**, **Recipes** and **Schemas** leave a group out. Nothing is written until you apply.
+**Settings**, **Recipes**, **Schemas** and **API definitions** leave a
+group out. Nothing is written until you apply.
 
 Schemas are written first, before the tests and pipelines, so a
 pipeline whose Validate JSON step refers to a schema in the same file
@@ -387,6 +391,13 @@ that are all new to the target and refer to each other in a cycle
 cannot be created in any order: the preview refuses them, each with
 that reason. Create one of them on the target first (its body need not
 refer to the others yet), then import again.
+
+API definitions are written after the schemas their documents refer
+to. A definition that refers to a schema neither the target nor the
+file has is refused in the preview. One that follows a reverse site
+names it by its name: the target must have a site of that name, or the
+definition is refused with that reason; create the site first, then
+import again.
 
 The preview also warns about what the target cannot satisfy:
 
@@ -528,7 +539,8 @@ lists it as a failed settings group, while the rest of the file lands.
 and **Failed** for tests and for pipelines, **Created**, **Replaced**,
 **Unchanged**, **Skipped** and **Failed** for recipes,
 **Created**, **Updated**, **Unchanged**, **Skipped** and **Failed** for
-schemas (shown when the file carries any), and **Updated**,
+schemas and for API definitions (each shown when the file carries
+any), and **Updated**,
 **Unchanged** and **Failed** settings groups. Below them, the variables
 the [Variables step](#the-variables-step) created or updated, any it
 could not write, and the ones still missing. A recipe that landed stale
@@ -561,14 +573,16 @@ and `errors`: `200` when the file is valid, `422` with the preview when
 it is not. An unparseable file or an unsupported version answers `422`
 with `errors` alone, and so does apply for a file the preview would
 refuse. Apply answers the counts of **Results**: `tests`, `pipelines`,
-`settings`, `recipes` and `schemas`, each with its `errors` list; `recipes` also
+`settings`, `recipes`, `schemas` and `api_definitions`, each with its
+`errors` list; `recipes` also
 has `landed_stale`, one `<title>: <reason>` line per recipe that landed
 stale, and counts a replace as `updated`. The preview's summary counts
-recipes as `create`, `replace` and `skip`, and schemas as `create`,
-`update` and `skip`. The **Include:** checkboxes are `include_tests`,
-`include_pipelines`, `include_settings`, `include_recipes` and
-`include_schemas`, `true` or `false` and `true` when omitted; any other
-value answers `400`. MCP's `import_apply` takes the same five.
+recipes as `create`, `replace` and `skip`, and schemas and API
+definitions as `create`, `update` and `skip`. The **Include:**
+checkboxes are `include_tests`, `include_pipelines`,
+`include_settings`, `include_recipes`, `include_schemas` and
+`include_api_definitions`, `true` or `false` and `true` when omitted;
+any other value answers `400`. MCP's `import_apply` takes the same six.
 
 The preview's `variables` lists each tenant variable the pipelines
 reference with its `status` (`present`, `differs`, `missing` or
@@ -640,6 +654,9 @@ is brought up to date as it is read, one version at a time:
   revision is not read) and leaves one that matches **Unchanged**. A
   file of an older version imports no schema. A pipeline release carries
   no schemas.
+- Version 14 adds the tenant's API definitions, under
+  `api_definitions/`, matched by name as schemas are. A file of an
+  older version imports none. A pipeline release carries none.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

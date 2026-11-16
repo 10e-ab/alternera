@@ -103,13 +103,28 @@ defmodule AlterneraProxy.ExportImport.SchemaImportTest do
     assert doc["description"] == "A line"
     assert doc["labels"] == %{"area" => "orders"}
     assert doc["format"] == "json_schema"
-    assert doc["body"] == @line
+    assert YamlElixir.read_from_string!(doc["source"]) == @line
     refute Map.has_key?(doc, "revision")
     assert contents.meta["resource_counts"]["schemas"] == 1
 
-    assert Exporter.export_schema(%{name: "a", description: nil, format: :json_schema, body: %{}})[
+    assert Exporter.export_schema(%{
+             name: "a",
+             description: nil,
+             format: :json_schema,
+             source: "{}"
+           })[
              "format_version"
-           ] == 13
+           ] == 14
+  end
+
+  test "an uploaded YAML file whose aliases expand past the limit is refused", ctx do
+    # Ten levels of ten aliases each: 10^11 values from about 900 bytes.
+    block = fn name, item -> "#{name}: &#{name}\n" <> String.duplicate("  - #{item}\n", 10) end
+    laughs = block.("a0", "x") <> Enum.map_join(1..10, "", &block.("a#{&1}", "*a#{&1 - 1}"))
+
+    assert {:error, [message]} = Importer.validate(laughs, ctx.target.id)
+    assert message =~ "The file is not valid YAML: line"
+    assert message =~ "more than 1000000 values"
   end
 
   test "a round trip creates references first, then is unchanged, then updates", ctx do

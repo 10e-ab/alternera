@@ -8,8 +8,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
 
   It holds the fields and the writes: the form's params
   (`blank_params/0`, `params_of/1`), the labels rows (`labels_from_params/2`,
-  `new_label_from_params/1`, `put_label/2`), `save/6`, which parses the body
-  and creates or updates the schema as the user, `delete/3`, and `fields/1`,
+  `new_label_from_params/1`, `put_label/2`), `save/6`, which creates or
+  updates the schema from its YAML text as the user (the resource reads the
+  text, `Pipelines.YamlSource.Change`), `delete/3`, `convert_json/2` (the
+  editor's paste of JSON) and `source_diagnostics/2` (the text's YAML
+  problems, marked in the editor as it is typed, read in a task by
+  `check_source/4`), and `fields/1`,
   the form's inputs, which each caller wraps in its own `<.form>`. Every id
   in `fields/1` starts with `dom_prefix` (none in the modal; the Workbench
   pane's, `Workbench.dom_prefix/1`, in the editor), so the modal and a tab
@@ -22,36 +26,40 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
 
   require Logger
   require Ash.Query
+  require Phoenix.LiveView
 
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxy.Pipelines.YamlSource
+  alias AlterneraProxy.YamlText
 
   @log "[PipelinesLive.SchemaForm]"
 
-  @form_fields ~w(name description body labels)a
+  @form_fields ~w(name description source labels)a
 
-  @default_body %{
-    "$schema" => "https://json-schema.org/draft/2020-12/schema",
-    "type" => "object"
-  }
+  @default_source """
+  $schema: https://json-schema.org/draft/2020-12/schema
+  type: object
+  """
 
   ## Params
 
   @doc "A new schema's form: no name, an object schema in 2020-12."
   def blank_params do
-    %{"name" => "", "description" => "", "body" => pretty(@default_body)}
+    %{"name" => "", "description" => "", "source" => @default_source}
   end
 
-  @doc "A saved schema's form, its body pretty-printed."
+  @doc """
+  A saved schema's form, its YAML text as written (one written from the
+  body for a schema saved without a text).
+  """
   def params_of(%Schema{} = schema) do
     %{
       "name" => schema.name,
       "description" => schema.description || "",
-      "body" => pretty(schema.body)
+      "source" => schema.source
     }
   end
-
-  defp pretty(body), do: Jason.encode!(body, pretty: true)
 
   @doc "The new label row, empty."
   def empty_new_label, do: %{"key" => "", "value" => ""}
@@ -97,54 +105,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
 
   @doc """
   Creates the schema (`editing` nil or `:new`) or updates it from the form's
-  `params` and `labels`, as `user` in `tenant_id`. `{:error, field_errors,
-  other}` when the body is not a JSON object or the resource refuses: the
-  errors for the form's fields, and one sentence for the rest (or nil).
+  `params` and `labels`, as `user` in `tenant_id`: the text goes as
+  `source`, which the resource reads (YAML, or JSON it turns into YAML).
+  `{:error, field_errors, other}` when the resource refuses (a text that
+  does not read is an error on `:source`): the errors for the form's
+  fields, and one sentence for the rest (or nil).
   """
   @spec save(Schema.t() | :new | nil, map(), map(), String.t(), term(), String.t()) ::
           {:ok, Schema.t()} | {:error, keyword(), String.t() | nil}
   def save(editing, params, labels, tenant_id, user, source) do
-    case parse_body(params["body"]) do
-      {:error, message} ->
-        Logger.warning(
-          "#{@log} #{source}: schema #{inspect(params["name"])} of tenant #{tenant_id} " <>
-            "not saved, its body #{message}"
+    description = blank_nil(params["description"])
+    text = params["source"] || ""
+
+    case write(editing, params, description, text, labels, tenant_id, user) do
+      {:ok, schema} ->
+        Logger.info(
+          "#{@log} #{source}: schema #{schema.name} of tenant #{tenant_id} saved at " <>
+            "revision #{schema.revision} by #{user_id(user)}"
         )
 
-        {:error, [body: {message, []}], nil}
+        {:ok, schema}
 
-      {:ok, body} ->
-        description = blank_nil(params["description"])
+      {:error, error} ->
+        Logger.error(
+          "#{@log} #{source}: schema #{inspect(name_of(editing, params))} of tenant " <>
+            "#{tenant_id} not saved for #{user_id(user)}: #{inspect(error)}"
+        )
 
-        case write(editing, params, description, body, labels, tenant_id, user) do
-          {:ok, schema} ->
-            Logger.info(
-              "#{@log} #{source}: schema #{schema.name} of tenant #{tenant_id} saved at " <>
-                "revision #{schema.revision} by #{user_id(user)}"
-            )
-
-            {:ok, schema}
-
-          {:error, error} ->
-            Logger.error(
-              "#{@log} #{source}: schema #{inspect(name_of(editing, params))} of tenant " <>
-                "#{tenant_id} not saved for #{user_id(user)}: #{inspect(error)}"
-            )
-
-            {field_errors, other} = split_errors(error)
-            {:error, field_errors, other}
-        end
+        {field_errors, other} = split_errors(error)
+        {:error, field_errors, other}
     end
   end
 
-  defp write(%Schema{} = schema, _params, description, body, labels, tenant_id, user) do
+  defp write(%Schema{} = schema, _params, description, text, labels, tenant_id, user) do
     # The updated_at the form was opened with: a save made elsewhere since
     # refuses this one rather than be written over (`LockedSave`).
     Schema.update(
       schema,
       %{
         description: description,
-        body: body,
+        source: text,
         labels: labels,
         expected_updated_at: schema.updated_at
       },
@@ -153,13 +153,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
     )
   end
 
-  defp write(_new, params, description, body, labels, tenant_id, user) do
+  defp write(_new, params, description, text, labels, tenant_id, user) do
     Schema.create(
       %{
         tenant_id: tenant_id,
         name: String.trim(params["name"] || ""),
         description: description,
-        body: body,
+        source: text,
         labels: labels
       },
       actor: user,
@@ -170,19 +170,87 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   defp name_of(%Schema{name: name}, _params), do: name
   defp name_of(_new, params), do: params["name"]
 
-  # The body's text: JSON, and an object at the top.
-  defp parse_body(text) do
-    case Jason.decode(text || "") do
-      {:ok, body} when is_map(body) ->
-        {:ok, body}
+  ## The editor's text
 
-      {:ok, _other} ->
-        {:error, "must be a JSON object"}
+  @doc """
+  A pasted JSON text as YAML, for the code editor (`data-paste-json`):
+  `%{yaml: text}`, keys in the JSON's order, or `%{error: message}`
+  (logged), on which the editor pastes the text as it is. `source` names
+  the caller in the log.
+  """
+  @spec convert_json(String.t(), String.t()) :: %{yaml: String.t()} | %{error: String.t()}
+  def convert_json(text, source) when is_binary(text) do
+    case YamlSource.from_json(text) do
+      {:ok, yaml} ->
+        %{yaml: yaml}
 
-      {:error, %Jason.DecodeError{} = error} ->
-        {:error, "is not JSON: " <> Exception.message(error)}
+      {:error, message} ->
+        Logger.warning("#{@log} #{source}: pasted JSON not converted to YAML: #{message}")
+        %{error: message}
     end
   end
+
+  @doc """
+  Why a YAML text does not read, as the editor marks it
+  (`[%{line, severity, message}]`, the hook's `setDiagnosticsList`): none
+  when it reads. `noun` names the document ("schema", "document"). A key
+  written twice in any map, or one that is a list or a map, is marked too:
+  the save refuses it (`YamlSource.keys_problem/1`).
+  """
+  @spec source_diagnostics(String.t() | nil, String.t()) :: [YamlText.diagnostic()]
+  def source_diagnostics(text, noun \\ "schema")
+
+  def source_diagnostics(text, noun) when is_binary(text) do
+    with {:ok, _map} <- YamlText.read(text, noun: noun, example: example(noun)),
+         {line, message} <- YamlSource.keys_problem(text) do
+      [%{line: line, severity: "error", message: message}]
+    else
+      {:error, diagnostics} -> diagnostics
+      _none -> []
+    end
+  end
+
+  def source_diagnostics(_text, _noun), do: []
+
+  @doc """
+  `socket` checking the text for its YAML problems (`source_diagnostics/2`)
+  in a task, as reading a long text takes a while: the answer comes to the
+  caller's `handle_async/3` under `{:source_diagnostics, id}`, which hands
+  it to `push_diagnostics/3`. A check still running for the same editor is
+  stopped first, its text already out of date.
+  """
+  @spec check_source(Phoenix.LiveView.Socket.t(), String.t(), String.t() | nil, String.t()) ::
+          Phoenix.LiveView.Socket.t()
+  def check_source(socket, id, text, noun \\ "schema") do
+    key = {:source_diagnostics, id}
+
+    socket
+    |> Phoenix.LiveView.cancel_async(key)
+    |> Phoenix.LiveView.start_async(key, fn -> source_diagnostics(text, noun) end)
+  end
+
+  @doc """
+  `socket` with a `check_source/4` answer pushed to the code editor whose
+  textarea is `id` (the LuaEditor hook's "lua_editor:diagnostics"); an
+  empty list clears its marks. A check that crashed is logged and leaves
+  the marks as they were.
+  """
+  @spec push_diagnostics(Phoenix.LiveView.Socket.t(), String.t(), {:ok, list()} | {:exit, term()}) ::
+          Phoenix.LiveView.Socket.t()
+  def push_diagnostics(socket, id, {:ok, diagnostics}) do
+    Phoenix.LiveView.push_event(socket, "lua_editor:diagnostics", %{
+      id: id,
+      diagnostics: diagnostics
+    })
+  end
+
+  def push_diagnostics(socket, id, {:exit, reason}) do
+    Logger.error("#{@log} The YAML check of #{id} failed: #{inspect(reason)}")
+    socket
+  end
+
+  defp example("schema"), do: "type: object, properties: …"
+  defp example(_document), do: "openapi: 3.1.0, info: …, paths: …"
 
   @doc """
   Deletes the schema as `user`. The resource refuses while anything refers
@@ -301,7 +369,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
     end
   end
 
-  # The names a body's `$ref` may take: the tenant's schemas and the one
+  # The names a text's `$ref` may take: the tenant's schemas and the one
   # being written (a schema may refer to itself).
   defp ref_names(names, editing, form) do
     own =
@@ -331,7 +399,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   attr :editing, :any, required: true, doc: "the schema, or `:new`"
   attr :labels, :map, required: true
   attr :new_label, :map, required: true
-  attr :names, :list, required: true, doc: "the tenant's schema names, for the body's `$ref`s"
+  attr :names, :list, required: true, doc: "the tenant's schema names, for the text's `$ref`s"
   attr :form_error, :string, default: nil
   attr :dom_prefix, :string, default: ""
   attr :target, :any, required: true
@@ -339,12 +407,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   attr :fill, :boolean,
     default: false,
     doc:
-      "the body's code editor takes the height its parent's flex column leaves " <>
+      "the text's code editor takes the height its parent's flex column leaves " <>
         "(`data-fill` on the LuaEditor textarea; the Workbench's editor)"
 
   @doc """
   The form's inputs: the error callout, the name (on New only) and the
-  reference, the description, the labels rows and the body's code editor.
+  reference, the description, the labels rows and the text's code editor.
   The labels rows send `add_label` and `remove_label` to `target`.
   """
   def fields(assigns) do
@@ -487,34 +555,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
       id={@dom_prefix <> "pipelines-schema-body-block"}
       class={@fill && "flex flex-1 flex-col"}
     >
-      <div class="flex items-center justify-between">
-        <label
-          id={@dom_prefix <> "pipelines-schema-body-label"}
-          for={@dom_prefix <> "pipelines-schema-body"}
-          class="block text-sm font-medium text-gray-700 dark:text-gray-200"
-        >
-          JSON Schema
-        </label>
-        <%!-- Pretty-prints the schema in the editor (the LuaEditor
-          hook's "code-editor:format"). --%>
-        <button
-          type="button"
-          id={@dom_prefix <> "pipelines-schema-body-format"}
-          phx-click={
-            JS.dispatch("code-editor:format", to: "#" <> @dom_prefix <> "pipelines-schema-body")
-          }
-          title="Format the JSON Schema"
-          class="text-xs px-2 py-0.5 text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded transition-colors"
-        >
-          <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
-        </button>
-      </div>
-      <%!-- The code editor (LuaEditor in its json_schema language,
+      <label
+        id={@dom_prefix <> "pipelines-schema-body-label"}
+        for={@dom_prefix <> "pipelines-schema-body"}
+        class="block text-sm font-medium text-gray-700 dark:text-gray-200"
+      >
+        JSON Schema (YAML)
+      </label>
+      <p class="text-xs text-gray-500 dark:text-gray-300">
+        Kept as written, comments included. JSON pasted in is turned into YAML.
+      </p>
+      <%!-- The code editor (LuaEditor in its json_schema_yaml language,
         CodeMirror) draws into this element and hides the textarea,
         which stays the form's field: keywords, types, formats and
         registry names completed, keyword docs on hover, problems
-        marked as they are typed. data-fields is the names a $ref
-        may take: the tenant's schemas and this one's own. --%>
+        marked as they are typed, and the server's word on YAML that
+        does not read ("lua_editor:diagnostics"). data-fields is the
+        names a $ref may take: the tenant's schemas and this one's own.
+        data-paste-json: JSON pasted in goes to the server's
+        "convert_json" and comes back as YAML. --%>
       <div
         id={@dom_prefix <> "pipelines-schema-body-cm"}
         class={["mt-2", @fill && "min-h-64 flex-1 basis-0"]}
@@ -523,31 +582,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
       </div>
       <textarea
         id={@dom_prefix <> "pipelines-schema-body"}
-        name={@form[:body].name}
+        name={@form[:source].name}
         rows="16"
         spellcheck="false"
         phx-hook="LuaEditor"
-        data-language="json_schema"
+        data-language="json_schema_yaml"
+        data-paste-json="convert_json"
         data-fields={Jason.encode!(ref_names(@names, @editing, @form))}
         data-editor-parent={@dom_prefix <> "pipelines-schema-body-cm"}
         data-editor-src={~p"/assets/js/lua_editor.js"}
         data-labelled-by={@dom_prefix <> "pipelines-schema-body-label"}
         data-read-only="false"
-        data-format-error={@dom_prefix <> "pipelines-schema-body-format-error"}
         data-fill={@fill && "true"}
         class={[
           "alternera-input mt-2 block w-full font-mono text-xs",
-          @form[:body].errors != [] && "alternera-input-error"
+          @form[:source].errors != [] && "alternera-input-error"
         ]}
-      >{Phoenix.HTML.Form.normalize_value("textarea", @form[:body].value)}</textarea>
-      <p
-        id={@dom_prefix <> "pipelines-schema-body-format-error"}
-        hidden
-        class="mt-1 text-xs text-amber-700 dark:text-amber-300"
-      >
-        Not JSON, so it was left as it is.
-      </p>
-      <.error :for={message <- field_messages(@form[:body])}>{message}</.error>
+      >{Phoenix.HTML.Form.normalize_value("textarea", @form[:source].value)}</textarea>
+      <.error :for={message <- field_messages(@form[:source])}>{message}</.error>
     </div>
     """
   end

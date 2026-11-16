@@ -1,0 +1,1648 @@
+defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
+  @moduledoc """
+  An API definition (`AlterneraProxy.Pipelines.ApiDefinition`) as a
+  Workbench item (`AlterneraProxyWeb.Workbench.Item`), keyed
+  `"api-definition:<tenant id>:<definition id>"`. The Pipelines page's APIs
+  tab (`PipelinesLive.ApiDefinitionsTab`) opens it from New, Import,
+  Generate and Edit. The tenant is in the key, as in `Workbench.SchemaItem`,
+  and the tab opens with `tenant: :key`; `load/2` reads the definition as
+  the signed-in user, so the resource policies decide what it may see and
+  write.
+
+  ## The tab
+
+  Three sub-tabs (`<.alternera_tabs>`):
+
+    * **Drift**: `ApiDefinitions.Drift.report/2`, read when the tab opens,
+      on Refresh, after a save or a re-import and when the side changes.
+      With release control on, a segmented Candidates / Live control picks
+      the side (`:saved`, the stored definition against the stored
+      pipelines; `:live`, the released revision against the released
+      pipelines); without it there is only the stored side. A segmented
+      All / Drift / Not implemented filter, with counts, picks the
+      operations shown. Per operation, one line: its method and path, the
+      link kind (one-to-one, covered, not implemented) and whether it
+      drifts (with how many facts differ), each a pill that says it in
+      words in colours safe for red-green colour blindness (sky for
+      agreement, orange for a difference, as `ObservatoryLive.StatusColours`).
+      The line opens and closes its details, closed until opened: the chain of pipelines, each opening its editor; the reasons
+      a link only covers it; and the facts that differ, with their status,
+      values and notes, the ones that agree on request (a `:same` value
+      once, across both columns). A value of words is cut to one line and
+      unfolds on a click (`JS.toggle_class`). A not-implemented operation
+      has Create pipeline on its line for writers, which opens a new
+      pipeline editor seeded for it (`ApiDefinitions.PipelineSeed`, the
+      editor's `from_operation`). The pipelines under the hosts that no
+      operation reaches come last, folded with their count. The filter and
+      what is open are the tab's state, kept across a save.
+    * **Document**: the stored OpenAPI document's YAML text, as written
+      (`source`), in the shared code editor (the LuaEditor hook in its
+      `yaml` language), filling the tab's height; JSON pasted in comes
+      back as YAML (`"convert_json"`), and YAML that does not read is
+      marked as it is typed. **Re-import** reads an uploaded file into the
+      definition (`ApiDefinitions.Import.run/4` with `{:existing, def}`)
+      and shows what it did to the registry, the schemas no longer in the
+      file and the parts written without their comments among it;
+      **Download** writes the saved text out whole as YAML, its registry
+      schemas' texts back under `components.schemas`
+      (`ApiDefinitions.whole_source/1`), through the `Download` hook,
+      which the item mounts itself so the file comes on any page.
+    * **Settings**: `PipelinesLive.ApiDefinitionForm.fields/1` (name,
+      namespace, description, labels, a reverse site or a host list).
+
+  The document's text, the settings' params and labels and the chosen
+  sub-tab and side are the tab's state, kept by the component, which sends
+  `{:api_definition_item, key, state, effects}` to the Workbench after
+  every change (`handle_info/3`), so switching to another tab and back
+  keeps unsaved edits. The footer's Save writes the document and the
+  settings in one update with `expected_updated_at`, so a save made
+  elsewhere since the tab read the definition is refused (the error
+  callout says so; Discard reads it again). A refusal under a field
+  selects the sub-tab that shows it. Close with unsaved changes asks
+  first. Readers see everything without Save, Re-import or Create
+  pipeline.
+  """
+
+  use AlterneraProxyWeb, :live_component
+
+  @behaviour AlterneraProxyWeb.Workbench.Item
+
+  require Logger
+
+  alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Import
+  alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.YamlSource
+  alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
+  alias AlterneraProxyWeb.PipelinesLive.SchemaForm
+  alias AlterneraProxyWeb.PipelineWriteAccess
+  alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
+  alias AlterneraProxyWeb.Workbench.PipelineEditorItem
+
+  @log "[Workbench.ApiDefinitionItem]"
+
+  @views ~w(drift document settings)
+
+  @drift_filters [{"all", "All"}, {"drift", "Drift"}, {"not_implemented", "Not implemented"}]
+  @drift_filter_values Enum.map(@drift_filters, &elem(&1, 0))
+  @form_keys ~w(name description namespace hosts_mode reverse_site_id hosts base_path)
+
+  # ---- Keys ------------------------------------------------------------------
+
+  @doc "The key of definition `id`'s tab in `tenant_id`."
+  @spec key(String.t(), String.t()) :: String.t()
+  def key(tenant_id, id), do: "api-definition:#{tenant_id}:#{id}"
+
+  # ---- Item ------------------------------------------------------------------
+
+  @impl Workbench.Item
+  def type, do: "api-definition"
+
+  # An editor: its frame is pinned from the first tab (`Tabs`).
+  @impl Workbench.Item
+  def pins_frame?, do: true
+
+  @impl Workbench.Item
+  def valid_id?(id), do: parse_id(id) != :error
+
+  defp parse_id(id) do
+    with [tenant_id, definition_id] <- String.split(id, ":"),
+         true <- uuid?(tenant_id) and uuid?(definition_id) do
+      {tenant_id, definition_id}
+    else
+      _other -> :error
+    end
+  end
+
+  defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
+
+  @impl Workbench.Item
+  def load(id, %{current_user: user}) do
+    {tenant_id, definition_id} = parse_id(id)
+
+    case ApiDefinitionForm.get(definition_id, tenant_id, user) do
+      {:ok, definition} ->
+        {:ok, new_state(tenant_id, definition, user)}
+
+      {:error, :not_found} ->
+        {:error, "API definition #{definition_id} not found in tenant #{tenant_id}"}
+
+      {:error, error} ->
+        {:error,
+         "API definition #{definition_id} not readable in tenant #{tenant_id} (#{inspect(error)})"}
+    end
+  end
+
+  @impl Workbench.Item
+  def key(%{tenant_id: tenant_id, definition: definition}), do: key(tenant_id, definition.id)
+
+  @impl Workbench.Item
+  def title(%{definition: definition}), do: definition.name
+
+  @impl Workbench.Item
+  def heading(%{definition: definition}), do: "API · " <> definition.name
+
+  @impl Workbench.Item
+  def request_close(%{state: state}) do
+    if dirty?(state), do: {:ask, %{state | close_warning: true}}, else: :close
+  end
+
+  @impl Workbench.Item
+  def closing?(state), do: state.close_warning
+
+  @impl Workbench.Item
+  def deactivate(%{state: state}), do: %{state | close_warning: false}
+
+  # The component's change: the tab's next state and what the Workbench does.
+  @impl Workbench.Item
+  def handle_info({:api_definition_item, key, state, effects}, %{key: key}, _ctx),
+    do: {:ok, state, effects}
+
+  # A pipeline editor's Add to API definition (`Editor.AddToApi`), sent
+  # to this tab right after opening it: the saved pipeline's operations
+  # go into the document, unsaved.
+  def handle_info({:add_pipeline, pipeline_id}, %{state: state}, %{current_user: user}) do
+    if state.can_write? do
+      case Ash.get(Pipeline, pipeline_id, actor: user, tenant: state.tenant_id) do
+        {:ok, pipeline} ->
+          {state, effects} = add_pipeline(state, pipeline)
+          {:ok, state, effects}
+
+        {:error, error} ->
+          Logger.error(
+            "#{@log} pipeline #{pipeline_id} not read to add to API definition " <>
+              "#{state.definition.id}: #{inspect(error)}"
+          )
+
+          {:ok, state, [{:notify, :error, "The pipeline could not be read"}]}
+      end
+    else
+      Logger.warning(
+        "#{@log} refused adding pipeline #{pipeline_id} to API definition " <>
+          "#{state.definition.id}: no write access"
+      )
+
+      {:ok, state,
+       [{:notify, :error, PipelineWriteAccess.refusal_message(state.write_access, "edit")}]}
+    end
+  end
+
+  def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  @doc """
+  The footer: History, and for writers Save (with Discard while there are
+  unsaved changes), or the question Close asks while the tab has unsaved
+  changes.
+  """
+  attr :state, :map, required: true
+  attr :target, :string, required: true
+  attr :pane, :integer, required: true
+
+  @impl Workbench.Item
+  def actions(assigns) do
+    # Called as a function with a plain map (`WorkbenchLive`), not as a
+    # component: no change tracking to keep.
+    assigns =
+      Map.merge(assigns, %{
+        id_prefix: Workbench.pane_id("wb-api-definition", assigns.pane),
+        dirty?: dirty?(assigns.state)
+      })
+
+    ~H"""
+    <div
+      :if={@state.close_warning}
+      id={@id_prefix <> "-close-warning"}
+      role="alertdialog"
+      class="flex flex-wrap items-center gap-2"
+    >
+      <span id={@id_prefix <> "-close-question"} class="text-sm text-gray-700 dark:text-gray-300">
+        Discard your unsaved changes?
+      </span>
+      <button
+        type="button"
+        id={@id_prefix <> "-keep-editing"}
+        phx-click="keep_editing"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        Keep editing
+      </button>
+      <button
+        type="button"
+        id={@id_prefix <> "-discard-close"}
+        phx-click="discard_and_close"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-danger w-full sm:w-auto"
+      >
+        Discard and close
+      </button>
+    </div>
+    <div :if={not @state.close_warning} class="flex flex-wrap items-center gap-2">
+      <%!-- The definition's versions in a tab of their own
+         (`Workbench.ApiDefinitionHistoryItem`), as the schema editor's
+         History opens. --%>
+      <button
+        :if={AlterneraProxy.Licensing.feature_enabled?(:version_history)}
+        type="button"
+        id={@id_prefix <> "-history"}
+        data-workbench-open={ApiDefinitionHistoryItem.key(@state.tenant_id, @state.definition.id)}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        <.icon name="hero-clock" class="w-4 h-4 mr-1" /> History
+      </button>
+      <span
+        :if={@dirty?}
+        id={@id_prefix <> "-unsaved"}
+        class="text-sm text-gray-500 dark:text-gray-300"
+      >
+        Unsaved changes
+      </span>
+      <button
+        :if={@dirty?}
+        type="button"
+        id={@id_prefix <> "-discard"}
+        phx-click="discard"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
+      >
+        Discard
+      </button>
+      <button
+        :if={@state.can_write?}
+        type="button"
+        id={@id_prefix <> "-save"}
+        phx-click="save"
+        phx-target={@target}
+        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
+      >
+        Save
+      </button>
+    </div>
+    """
+  end
+
+  # ---- State -----------------------------------------------------------------
+
+  # Everything the editor shows, read as `user` in `tenant_id`; `keep` are
+  # the view choices a fresh read keeps (the sub-tab, the side, a
+  # re-import's outcome).
+  defp new_state(tenant_id, definition, user, keep \\ %{}) do
+    access = PipelineWriteAccess.check(user, tenant_id)
+    params = ApiDefinitionForm.params_of(definition)
+    labels = definition.labels || %{}
+    document = definition.source
+    release_control? = Releases.control?(tenant_id)
+    side = if release_control?, do: Map.get(keep, :side, :saved), else: :saved
+
+    %{
+      tenant_id: tenant_id,
+      definition: definition,
+      view: Map.get(keep, :view, "drift"),
+      drift_filter: Map.get(keep, :drift_filter, "all"),
+      operations_open: Map.get(keep, :operations_open, %{}),
+      all_facts: Map.get(keep, :all_facts, MapSet.new()),
+      undocumented_open: Map.get(keep, :undocumented_open, false),
+      side: side,
+      release_control?: release_control?,
+      report: report(definition, side),
+      document: document,
+      saved_document: document,
+      params: params,
+      saved_params: params,
+      labels: labels,
+      saved_labels: labels,
+      new_label: SchemaForm.empty_new_label(),
+      field_errors: [],
+      error: nil,
+      sites: ApiDefinitionForm.sites(tenant_id, user),
+      write_access: access,
+      can_write?: PipelineWriteAccess.granted?(access),
+      reimport: Map.get(keep, :reimport),
+      reimport_error: nil,
+      added: nil,
+      close_warning: false
+    }
+  end
+
+  # The drift report, or why there is none (`Drift.report/2` logged it).
+  defp report(definition, side) do
+    case Drift.report(definition, side: side) do
+      {:ok, report} ->
+        {:ok, report}
+
+      {:error, message} ->
+        Logger.warning(
+          "#{@log} no drift report of API definition #{definition.id} (#{side}): #{message}"
+        )
+
+        {:error, message}
+    end
+  end
+
+  defp dirty?(state) do
+    state.document != state.saved_document or
+      Map.take(state.params, @form_keys) != Map.take(state.saved_params, @form_keys) or
+      state.labels != state.saved_labels or
+      String.trim(state.new_label["key"]) != ""
+  end
+
+  # ---- Component -------------------------------------------------------------
+
+  @impl Phoenix.LiveComponent
+  def mount(socket) do
+    {:ok,
+     allow_upload(socket, :openapi,
+       # Any file: the import reads JSON or YAML and says when it is
+       # neither (`.yaml` has no MIME type the accept filter knows).
+       accept: :any,
+       max_entries: 1,
+       max_file_size: Import.max_text_bytes()
+     )}
+  end
+
+  @impl Phoenix.LiveComponent
+  def update(assigns, socket) do
+    %{tab: tab, current_user: current_user} = assigns
+
+    {:ok,
+     socket
+     |> assign(:key, tab.key)
+     |> assign(:state, tab.state)
+     |> assign(:current_user, current_user)
+     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
+  end
+
+  @impl Phoenix.LiveComponent
+  def handle_event("select_view", %{"tab" => view}, socket) when view in @views,
+    do: push_state(socket, %{socket.assigns.state | view: view})
+
+  def handle_event("set_side", %{"side" => side}, socket) when side in ["saved", "live"] do
+    state = socket.assigns.state
+    side = String.to_existing_atom(side)
+    push_state(socket, %{state | side: side, report: report(state.definition, side)})
+  end
+
+  def handle_event("drift_filter", %{"filter" => filter}, socket)
+      when filter in @drift_filter_values,
+      do: push_state(socket, Map.put(socket.assigns.state, :drift_filter, filter))
+
+  def handle_event("toggle_operation", %{"operation" => key}, socket) do
+    state = socket.assigns.state
+
+    open =
+      case state.report do
+        {:ok, report} ->
+          row = Enum.find(report.operations, &(&1.operation.key == key))
+          row != nil and operation_open?(state, row)
+
+        {:error, _message} ->
+          false
+      end
+
+    open_map = Map.put(Map.get(state, :operations_open, %{}), key, not open)
+    push_state(socket, Map.put(state, :operations_open, open_map))
+  end
+
+  def handle_event("toggle_facts", %{"operation" => key}, socket) do
+    state = socket.assigns.state
+    all = Map.get(state, :all_facts, MapSet.new())
+    all = if MapSet.member?(all, key), do: MapSet.delete(all, key), else: MapSet.put(all, key)
+    push_state(socket, Map.put(state, :all_facts, all))
+  end
+
+  def handle_event("toggle_undocumented", _params, socket) do
+    state = socket.assigns.state
+    push_state(socket, Map.put(state, :undocumented_open, not undocumented_open?(state)))
+  end
+
+  def handle_event("refresh", _params, socket) do
+    state = socket.assigns.state
+    push_state(socket, %{state | report: report(state.definition, state.side)})
+  end
+
+  # The Settings form; a change clears the last refusal.
+  def handle_event("change", %{"api_definition" => params} = form_params, socket) do
+    state = socket.assigns.state
+
+    push_state(socket, %{
+      state
+      | params: Map.merge(state.params, Map.take(params, @form_keys)),
+        labels: SchemaForm.labels_from_params(form_params, state.labels),
+        new_label: SchemaForm.new_label_from_params(form_params),
+        field_errors: [],
+        error: nil
+    })
+  end
+
+  def handle_event("change", _params, socket), do: {:noreply, socket}
+
+  # The code editor's text (the hook's input on the textarea).
+  def handle_event("document_change", %{"document" => text}, socket) do
+    state = socket.assigns.state
+
+    socket =
+      if text == state.document,
+        do: socket,
+        else:
+          SchemaForm.check_source(
+            socket,
+            socket.assigns.dom_prefix <> "api-definition-document-text",
+            text,
+            "document"
+          )
+
+    push_state(socket, %{state | document: text, field_errors: [], error: nil})
+  end
+
+  # JSON pasted into the document's editor, as YAML (`data-paste-json`).
+  def handle_event("convert_json", %{"text" => text}, socket) do
+    {:reply, SchemaForm.convert_json(text, "ApiDefinitionItem"), socket}
+  end
+
+  def handle_event("set_hosts_mode", %{"mode" => mode}, socket) when mode in ["site", "hosts"] do
+    state = socket.assigns.state
+    push_state(socket, %{state | params: Map.put(state.params, "hosts_mode", mode)})
+  end
+
+  def handle_event("add_label", _params, socket) do
+    state = socket.assigns.state
+
+    case String.trim(state.new_label["key"]) do
+      "" ->
+        {:noreply, socket}
+
+      _key ->
+        push_state(socket, %{
+          state
+          | labels: SchemaForm.put_label(state.labels, state.new_label),
+            new_label: SchemaForm.empty_new_label()
+        })
+    end
+  end
+
+  def handle_event("remove_label", %{"key" => key}, socket) do
+    state = socket.assigns.state
+    push_state(socket, %{state | labels: Map.delete(state.labels, key)})
+  end
+
+  # Enter in a Settings field submits its form.
+  def handle_event("save", %{"api_definition" => _params} = form_params, socket) do
+    {:noreply, socket} = handle_event("change", form_params, socket)
+    with_write(socket, "save an API definition", &save(&1, socket.assigns.state))
+  end
+
+  def handle_event("save", _params, socket),
+    do: with_write(socket, "save an API definition", &save(&1, socket.assigns.state))
+
+  # Discard reads the definition as it is saved now, which may be a save
+  # made elsewhere since the tab opened.
+  def handle_event("discard", _params, socket) do
+    %{state: state, current_user: user} = socket.assigns
+
+    case ApiDefinitionForm.get(state.definition.id, state.tenant_id, user) do
+      {:ok, definition} ->
+        push_state(socket, new_state(state.tenant_id, definition, user, keep(state)))
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} API definition #{state.definition.id} of tenant #{state.tenant_id} not " <>
+            "reloaded: #{inspect(error)}"
+        )
+
+        push_state(socket, %{
+          state
+          | document: state.saved_document,
+            params: state.saved_params,
+            labels: state.saved_labels,
+            new_label: SchemaForm.empty_new_label(),
+            field_errors: [],
+            error:
+              "The saved definition could not be read again; this shows it as the tab opened it."
+        })
+    end
+  end
+
+  def handle_event("keep_editing", _params, socket),
+    do: push_state(socket, %{socket.assigns.state | close_warning: false})
+
+  def handle_event("discard_and_close", _params, socket),
+    do: push_state(socket, socket.assigns.state, [:close])
+
+  # A not-implemented operation's Create pipeline: a new pipeline editor
+  # seeded for it, as a tab after this one.
+  def handle_event("create_pipeline", %{"operation" => operation_key}, socket) do
+    state = socket.assigns.state
+
+    with_write(socket, "create pipelines", fn socket ->
+      case find_operation(state.report, operation_key) do
+        nil ->
+          Logger.warning(
+            "#{@log} no operation #{inspect(operation_key)} in the report of API definition " <>
+              "#{state.definition.id} to create a pipeline for"
+          )
+
+          {:noreply, socket}
+
+        operation ->
+          seed = PipelineSeed.seed_value(to_string(state.definition.id), operation)
+          key = PipelineEditorItem.new_key(%{"from_operation" => seed})
+          send(self(), {:workbench_open, key, state.tenant_id})
+          {:noreply, socket}
+      end
+    end)
+  end
+
+  # Add to the definition, on a pipeline the document does not describe:
+  # its operations go into the document, unsaved, and the Document view
+  # shows them.
+  def handle_event("add_undocumented", %{"id" => id}, socket) do
+    state = socket.assigns.state
+
+    with_write(socket, "add pipelines to an API definition", fn socket ->
+      case find_undocumented(state.report, id) do
+        nil ->
+          Logger.warning(
+            "#{@log} no undocumented pipeline #{inspect(id)} in the report of API definition " <>
+              "#{state.definition.id} to add"
+          )
+
+          {:noreply, socket}
+
+        pipeline ->
+          {state, effects} = add_pipeline(state, pipeline)
+          push_state(socket, state, effects)
+      end
+    end)
+  end
+
+  # A pipeline of a chain, or an undocumented one: its flow tab, as
+  # every other link to a pipeline opens it; the flow decides what the
+  # user may do there.
+  def handle_event("open_pipeline", %{"id" => id}, socket) do
+    case Ecto.UUID.cast(id) do
+      {:ok, id} ->
+        send(
+          self(),
+          {:workbench_open, FlowComponents.workbench_key(id), socket.assigns.state.tenant_id}
+        )
+
+      :error ->
+        Logger.warning("#{@log} open_pipeline with no pipeline id: #{inspect(id)}")
+    end
+
+    {:noreply, socket}
+  end
+
+  # The re-import form: its upload needs a change event.
+  def handle_event("reimport_validate", _params, socket), do: {:noreply, socket}
+
+  def handle_event("reimport_cancel", %{"ref" => ref}, socket),
+    do: {:noreply, cancel_upload(socket, :openapi, ref)}
+
+  def handle_event("reimport", _params, socket) do
+    with_write(socket, "re-import an API definition", &reimport/1)
+  end
+
+  def handle_event("download", _params, socket) do
+    state = socket.assigns.state
+    definition = state.definition
+
+    case ApiDefinitions.whole_source(definition) do
+      {:ok, {yaml, missing}} ->
+        socket =
+          push_event(socket, "download", %{
+            filename: file_name(definition.name),
+            content: Base.encode64(yaml),
+            content_type: "application/yaml"
+          })
+
+        effects =
+          if missing == [],
+            do: [],
+            else: [
+              {:notify, :warning,
+               "Schemas not found, left as registry references: " <> Enum.join(missing, ", ")}
+            ]
+
+        push_state(socket, state, effects)
+
+      :error ->
+        Logger.error(
+          "#{@log} API definition #{definition.id} not written out for download: its " <>
+            "schemas could not be read"
+        )
+
+        push_state(socket, state, [{:notify, :error, "The document could not be written out."}])
+    end
+  end
+
+  def handle_event(event, params, socket) do
+    Logger.warning(
+      "#{@log} Ignoring #{inspect(event)} (#{inspect(params)}): the API definition tab does " <>
+        "not offer it"
+    )
+
+    {:noreply, socket}
+  end
+
+  # The editor's YAML problems, read in a task (`SchemaForm.check_source/4`).
+  @impl true
+  def handle_async({:source_diagnostics, id}, result, socket),
+    do: {:noreply, SchemaForm.push_diagnostics(socket, id, result)}
+
+  # The tab's next state, and what the Workbench does with it.
+  defp push_state(socket, state, effects \\ []) do
+    send(self(), {:api_definition_item, socket.assigns.key, state, effects})
+    {:noreply, assign(socket, :state, state)}
+  end
+
+  defp keep(state),
+    do:
+      Map.take(state, [
+        :view,
+        :side,
+        :reimport,
+        :drift_filter,
+        :operations_open,
+        :all_facts,
+        :undocumented_open
+      ])
+
+  defp with_write(socket, action, fun) do
+    %{state: state, current_user: user} = socket.assigns
+    access = PipelineWriteAccess.check(user, state.tenant_id)
+
+    if PipelineWriteAccess.granted?(access) do
+      fun.(socket)
+    else
+      PipelineWriteAccess.log_refusal(
+        "ApiDefinitionItem #{action}",
+        user,
+        state.tenant_id,
+        access
+      )
+
+      push_state(socket, state, [
+        {:notify, :error, PipelineWriteAccess.refusal_message(access, action)}
+      ])
+    end
+  end
+
+  defp find_operation({:ok, report}, key),
+    do: Enum.find_value(report.operations, &(&1.operation.key == key && &1.operation))
+
+  defp find_operation(_report, _key), do: nil
+
+  defp file_name(name) do
+    slug =
+      name
+      |> String.downcase()
+      |> String.replace(~r/[^a-z0-9]+/, "-")
+      |> String.trim("-")
+
+    if(slug == "", do: "api", else: slug) <> ".yaml"
+  end
+
+  # ---- Save ----
+
+  defp save(socket, state) do
+    %{current_user: user} = socket.assigns
+    # A pair typed into the new row and not yet added goes with the save.
+    labels = SchemaForm.put_label(state.labels, state.new_label)
+
+    attrs =
+      state.params
+      |> ApiDefinitionForm.attrs(labels)
+      |> Map.put(:source, state.document)
+
+    case ApiDefinitionForm.update(
+           state.definition,
+           attrs,
+           state.tenant_id,
+           user,
+           "ApiDefinitionItem"
+         ) do
+      {:ok, definition} ->
+        fresh = new_state(state.tenant_id, definition, user, keep(state))
+
+        push_state(socket, fresh, [
+          {:notify, :success, "API definition #{definition.name} saved"}
+        ])
+
+      {:error, field_errors, other} ->
+        push_state(socket, %{
+          state
+          | labels: labels,
+            new_label: SchemaForm.empty_new_label(),
+            field_errors: field_errors,
+            error: other,
+            view: view_of_errors(field_errors, state.view)
+        })
+    end
+  end
+
+  # A refusal under a field shows the sub-tab that holds the field.
+  defp view_of_errors(field_errors, view) do
+    cond do
+      document_messages(field_errors) != [] -> "document"
+      field_errors != [] -> "settings"
+      true -> view
+    end
+  end
+
+  # ---- Re-import ----
+
+  defp reimport(socket) do
+    %{state: state, current_user: user} = socket.assigns
+
+    case read_upload(socket) do
+      {:ok, text} ->
+        case Import.run(state.tenant_id, user, text, {:existing, state.definition}) do
+          {:ok, result} ->
+            keep = state |> keep() |> Map.merge(%{view: "document", reimport: result})
+            fresh = new_state(state.tenant_id, result.definition, user, keep)
+
+            push_state(socket, fresh, [
+              {:notify, :success, "API definition #{result.definition.name} re-imported"}
+            ])
+
+          {:error, messages} ->
+            Logger.warning(
+              "#{@log} re-import into API definition #{state.definition.id} refused for " <>
+                "#{user_id(user)}: #{Enum.join(messages, "; ")}"
+            )
+
+            push_state(socket, %{state | reimport_error: Enum.join(messages, " ")})
+        end
+
+      {:error, message} ->
+        push_state(socket, %{state | reimport_error: message})
+    end
+  end
+
+  # The uploaded file's text: `{:ok, text}` or `{:error, message}`.
+  defp read_upload(socket) do
+    case uploaded_entries(socket, :openapi) do
+      {[_entry], []} ->
+        [result] =
+          consume_uploaded_entries(socket, :openapi, fn %{path: path}, entry ->
+            case File.read(path) do
+              {:ok, text} ->
+                {:ok, {:ok, text}}
+
+              {:error, reason} ->
+                Logger.error(
+                  "#{@log} uploaded file #{entry.client_name} not read: #{inspect(reason)}"
+                )
+
+                {:ok, {:error, "The file could not be read."}}
+            end
+          end)
+
+        result
+
+      {[], [_entry | _]} ->
+        {:error, "The file is still uploading; try again in a moment."}
+
+      {[], []} ->
+        {:error, "Choose an OpenAPI file to re-import."}
+    end
+  end
+
+  defp user_id(%{id: id}), do: id
+  defp user_id(_user), do: "nobody"
+
+  # ---- Template helpers --------------------------------------------------------
+
+  defp kind_label(:one_to_one), do: "One-to-one"
+  defp kind_label(:covered), do: "Covered"
+  defp kind_label(:not_implemented), do: "Not implemented"
+
+  # Colour-blind safe, as `ObservatoryLive.StatusColours`: sky where the
+  # two agree, orange where they do not; the words say which.
+  defp kind_colour(:one_to_one), do: "sky"
+  defp kind_colour(:covered), do: "yellow"
+  defp kind_colour(:not_implemented), do: "orange"
+
+  defp kind_title(:one_to_one), do: "A pipeline matches this operation and nothing else"
+
+  defp kind_title(:covered),
+    do: "The pipeline that answers it matches more than this operation"
+
+  defp kind_title(:not_implemented), do: "No pipeline answers this operation"
+
+  defp status_label(:same), do: "Same"
+  defp status_label(:differs), do: "Differs"
+  defp status_label(:definition_only), do: "Only in the definition"
+  defp status_label(:pipeline_only), do: "Only in the pipeline"
+
+  defp status_colour(:same), do: "sky"
+  defp status_colour(:differs), do: "orange"
+  defp status_colour(:definition_only), do: "yellow"
+  defp status_colour(:pipeline_only), do: "purple"
+
+  defp method_colour("GET"), do: "sky"
+  defp method_colour("POST"), do: "emerald"
+  defp method_colour("PUT"), do: "indigo"
+  defp method_colour("PATCH"), do: "indigo"
+  defp method_colour("DELETE"), do: "fuchsia"
+  defp method_colour(_method), do: "gray"
+
+  defp drift_count(report), do: Enum.count(report.operations, & &1.drift?)
+
+  defp drift_filters, do: @drift_filters
+
+  # The view's choices live in the tab's state; a tab opened before they
+  # existed has none, so each is read with its default.
+  defp drift_filter(state), do: Map.get(state, :drift_filter, "all")
+  defp undocumented_open?(state), do: Map.get(state, :undocumented_open, false)
+
+  defp filter_count(report, filter), do: Enum.count(report.operations, &shown?(&1, filter))
+
+  defp shown?(_row, "all"), do: true
+  defp shown?(row, "drift"), do: row.drift?
+  defp shown?(row, "not_implemented"), do: row.link.kind == :not_implemented
+
+  defp filter_noun("drift"), do: "drifting"
+  defp filter_noun("not_implemented"), do: "without a pipeline"
+  defp filter_noun(_all), do: "listed"
+
+  # The rows the filter keeps, with their place in the whole report (the
+  # DOM ids stay put when the filter changes).
+  defp shown_rows(report, state) do
+    filter = drift_filter(state)
+
+    report.operations
+    |> Enum.with_index()
+    |> Enum.filter(fn {row, _index} -> shown?(row, filter) end)
+  end
+
+  # Open by default when it drifts; a click flips that, per operation.
+  defp find_undocumented({:ok, report}, id), do: Enum.find(report.undocumented, &(&1.id == id))
+  defp find_undocumented(_report, _id), do: nil
+
+  # `pipeline`'s operations added to the document as the editor holds it
+  # (`AddPipeline.source/3`), shown in the Document view; why not, as the
+  # tab's error.
+  defp add_pipeline(state, pipeline) do
+    case AddPipeline.source(state.definition, pipeline, state.document) do
+      {:ok, text, keys} ->
+        {%{
+           state
+           | document: text,
+             view: "document",
+             added: %{pipeline: pipeline.name, keys: keys},
+             field_errors: [],
+             error: nil
+         }, []}
+
+      {:error, reason} ->
+        Logger.warning(
+          "#{@log} pipeline #{pipeline.id} not added to API definition " <>
+            "#{state.definition.id}: #{reason}"
+        )
+
+        {%{state | error: "#{pipeline.name} was not added: #{reason}."}, []}
+    end
+  end
+
+  defp addable(%{addable: addable}, id), do: Map.get(addable, id)
+
+  defp operation_open?(state, row),
+    do: Map.get(Map.get(state, :operations_open, %{}), row.operation.key, false)
+
+  defp all_facts?(state, row),
+    do: MapSet.member?(Map.get(state, :all_facts, MapSet.new()), row.operation.key)
+
+  defp drift_label(%{drift?: false}, _differ), do: "In step"
+  defp drift_label(%{link: %{kind: :not_implemented}}, _differ), do: "Drift"
+  defp drift_label(_row, 1), do: "Drift · 1 fact"
+  defp drift_label(_row, differ), do: "Drift · #{differ} facts"
+
+  defp operation_dom_id(dom_prefix, index), do: dom_prefix <> "api-definition-op-#{index}"
+
+  # A fact's value: nothing, words, a list of words, or YAML.
+  defp short_value(nil), do: nil
+  defp short_value(value) when is_binary(value), do: value
+
+  defp short_value(values) when is_list(values) do
+    if Enum.all?(values, &is_binary/1), do: Enum.join(values, ", "), else: nil
+  end
+
+  defp short_value(_value), do: nil
+
+  # A value that is neither words nor a list of words, as YAML: a map as
+  # the document writes it, a list of anything else as a list.
+  defp yaml_value(value) when is_map(value), do: YamlSource.write(value)
+
+  defp yaml_value(values) when is_list(values) do
+    case Ymlr.document(values) do
+      {:ok, yaml} ->
+        String.replace_prefix(yaml, "---\n", "")
+
+      {:error, reason} ->
+        Logger.error("#{@log} a fact's list not written as YAML: #{inspect(reason)}")
+        inspect(values)
+    end
+  end
+
+  defp yaml_value(value), do: to_string(value)
+
+  # The document's errors as text: on the text (`source`, YAML that does
+  # not read) or on the map read from it (`document`).
+  defp document_messages(field_errors) do
+    for {field, {message, _opts}} <- field_errors, field in [:source, :document], do: message
+  end
+
+  # ---- Render ----------------------------------------------------------------
+
+  @impl Phoenix.LiveComponent
+  def render(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :form,
+        to_form(assigns.state.params, as: :api_definition, errors: assigns.state.field_errors)
+      )
+
+    ~H"""
+    <%!-- data-schema-fill on the Document sub-tab: app.css gives the frame
+         all the height it may have, as for a schema, and the column below
+         hands what the rows above leave to the code editor. --%>
+    <div
+      id={Workbench.item_dom_id(@key)}
+      data-workbench-item={@key}
+      data-schema-fill={@state.view == "document"}
+      class="flex min-h-full flex-col gap-3 text-sm"
+    >
+      <%!-- Download pushes a file to the page; this hook saves it on any
+           page, and a page's own hook does not save it twice. --%>
+      <div id={@dom_prefix <> "api-definition-download"} phx-hook="Download" hidden></div>
+
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 shrink-0">
+        <span class="text-gray-500 dark:text-gray-300 tabular-nums">
+          revision {@state.definition.revision}
+        </span>
+        <span class="text-gray-500 dark:text-gray-300">
+          namespace <span class="font-mono">{@state.definition.namespace}</span>
+        </span>
+        <span
+          id={@dom_prefix <> "api-definition-hosts-summary"}
+          class="text-gray-500 dark:text-gray-300"
+        >
+          {ApiDefinitionForm.hosts_text(@state.definition, @state.sites)}
+        </span>
+        <span
+          :if={@state.definition.base_path}
+          id={@dom_prefix <> "api-definition-base-path-summary"}
+          class="text-gray-500 dark:text-gray-300"
+        >
+          base path <span class="font-mono">{@state.definition.base_path}</span>
+        </span>
+      </div>
+
+      <.callout
+        :if={@state.error}
+        id={@dom_prefix <> "api-definition-error"}
+        kind={:error}
+        size={:sm}
+      >
+        {@state.error}
+      </.callout>
+
+      <.alternera_tabs
+        id={@dom_prefix <> "api-definition-tabs"}
+        active={@state.view}
+        on_change="select_view"
+        target={@myself}
+        size="sm"
+        class="shrink-0"
+      >
+        <:tab id="drift" label="Drift" />
+        <:tab id="document" label="Document" />
+        <:tab id="settings" label="Settings" />
+      </.alternera_tabs>
+
+      <.drift
+        :if={@state.view == "drift"}
+        state={@state}
+        dom_prefix={@dom_prefix}
+        myself={@myself}
+      />
+
+      <.document
+        :if={@state.view == "document"}
+        state={@state}
+        dom_prefix={@dom_prefix}
+        myself={@myself}
+        uploads={@uploads}
+      />
+
+      <.form
+        :if={@state.view == "settings"}
+        for={@form}
+        id={@dom_prefix <> "api-definition-settings-form"}
+        phx-change="change"
+        phx-submit="save"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <fieldset disabled={not @state.can_write?} class="space-y-4">
+          <ApiDefinitionForm.fields
+            form={@form}
+            sites={@state.sites}
+            labels={@state.labels}
+            new_label={@state.new_label}
+            dom_prefix={@dom_prefix}
+            target={@myself}
+          />
+        </fieldset>
+      </.form>
+    </div>
+    """
+  end
+
+  # ---- Drift ----
+
+  attr :state, :map, required: true
+  attr :dom_prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  defp drift(assigns) do
+    ~H"""
+    <div id={@dom_prefix <> "api-definition-drift"} class="space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div
+          :if={@state.release_control?}
+          id={@dom_prefix <> "api-definition-side"}
+          role="radiogroup"
+          aria-label="What to compare"
+          class="alternera-segmented"
+        >
+          <button
+            type="button"
+            id={@dom_prefix <> "api-definition-side-saved"}
+            role="radio"
+            aria-checked={to_string(@state.side == :saved)}
+            phx-click="set_side"
+            phx-value-side="saved"
+            phx-target={@myself}
+            title="The saved definition against the saved pipelines"
+            class="alternera-segment px-3"
+          >
+            Candidates
+          </button>
+          <button
+            type="button"
+            id={@dom_prefix <> "api-definition-side-live"}
+            role="radio"
+            aria-checked={to_string(@state.side == :live)}
+            phx-click="set_side"
+            phx-value-side="live"
+            phx-target={@myself}
+            title="The released definition against the released pipelines"
+            class="alternera-segment px-3"
+          >
+            Live
+          </button>
+        </div>
+        <span
+          :if={match?({:ok, _report}, @state.report)}
+          id={@dom_prefix <> "api-definition-drift-summary"}
+          class="text-gray-600 dark:text-gray-300"
+        >
+          {length(elem(@state.report, 1).operations)} operations, {drift_count(elem(@state.report, 1))} with drift<span :if={
+            elem(@state.report, 1).side == :live and elem(@state.report, 1).released?
+          }>, released revision {elem(@state.report, 1).revision}</span>
+        </span>
+        <button
+          type="button"
+          id={@dom_prefix <> "api-definition-refresh"}
+          phx-click="refresh"
+          phx-target={@myself}
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
+          <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
+        </button>
+      </div>
+
+      <%= case @state.report do %>
+        <% {:error, message} -> %>
+          <.callout id={@dom_prefix <> "api-definition-drift-error"} kind={:error} size={:sm}>
+            The drift report could not be made: {message}
+          </.callout>
+        <% {:ok, report} -> %>
+          <.callout
+            :if={report.hosts == []}
+            id={@dom_prefix <> "api-definition-no-hosts"}
+            kind={:warning}
+            size={:sm}
+          >
+            The definition covers no hosts, so no pipeline is compared with it. Pick a reverse site or list hosts under Settings.
+          </.callout>
+          <.callout
+            :if={report.side == :live and not report.released?}
+            id={@dom_prefix <> "api-definition-not-released"}
+            kind={:info}
+            size={:sm}
+          >
+            No release holds this definition yet: it was made after the active release. Make a release to compare what is live.
+          </.callout>
+          <p
+            :if={report.request_host}
+            class="text-xs text-gray-500 dark:text-gray-300"
+          >
+            Each operation is tried as a request to
+            <span class="font-mono">{report.request_host}{report.base_path}</span><span :if={
+              report.base_path
+            }>, followed by its path</span>.
+          </p>
+
+          <p
+            :if={report.operations == [] and not (report.side == :live and not report.released?)}
+            id={@dom_prefix <> "api-definition-no-operations"}
+            class="text-gray-500 dark:text-gray-300"
+          >
+            The document has no operations.
+          </p>
+
+          <div
+            :if={report.operations != []}
+            id={@dom_prefix <> "api-definition-filter"}
+            role="radiogroup"
+            aria-label="Which operations to show"
+            class="alternera-segmented"
+          >
+            <button
+              :for={{filter, label} <- drift_filters()}
+              type="button"
+              id={@dom_prefix <> "api-definition-filter-" <> filter}
+              role="radio"
+              aria-checked={to_string(drift_filter(@state) == filter)}
+              phx-click="drift_filter"
+              phx-value-filter={filter}
+              phx-target={@myself}
+              class="alternera-segment px-3"
+            >
+              {label} ({filter_count(report, filter)})
+            </button>
+          </div>
+
+          <p
+            :if={report.operations != [] and shown_rows(report, @state) == []}
+            id={@dom_prefix <> "api-definition-filter-empty"}
+            class="text-gray-500 dark:text-gray-300"
+          >
+            No operation is {filter_noun(drift_filter(@state))}.
+          </p>
+
+          <div
+            :if={shown_rows(report, @state) != []}
+            id={@dom_prefix <> "api-definition-operations"}
+            class="alternera-card divide-y divide-gray-200 dark:divide-gray-700"
+          >
+            <div
+              :for={{row, index} <- shown_rows(report, @state)}
+              id={operation_dom_id(@dom_prefix, index)}
+              data-operation={row.operation.key}
+            >
+              <.operation_row
+                row={row}
+                index={index}
+                open={operation_open?(@state, row)}
+                all_facts={all_facts?(@state, row)}
+                can_write?={@state.can_write?}
+                dom_prefix={@dom_prefix}
+                myself={@myself}
+              />
+            </div>
+          </div>
+
+          <section
+            :if={report.undocumented != []}
+            id={@dom_prefix <> "api-definition-undocumented"}
+            class="space-y-1"
+          >
+            <button
+              type="button"
+              id={@dom_prefix <> "api-definition-undocumented-toggle"}
+              phx-click="toggle_undocumented"
+              phx-target={@myself}
+              aria-expanded={to_string(undocumented_open?(@state))}
+              class="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              <.disclosure_chevron open={undocumented_open?(@state)} size={:sm} spin={false} />
+              Pipelines the definition does not describe ({length(report.undocumented)})
+            </button>
+            <div :if={undocumented_open?(@state)} class="pl-5 space-y-1">
+              <p class="text-xs text-gray-500 dark:text-gray-300">
+                They answer requests to the definition's hosts<span :if={report.base_path}>
+                  under <span class="font-mono">{report.base_path}</span></span>, but no
+                operation in the document reaches them: an endpoint the document leaves
+                out, or a pipeline that matches any host or path.
+              </p>
+              <ul class="space-y-0.5 text-xs">
+                <li :for={pipeline <- report.undocumented} class="flex items-baseline gap-3">
+                  <button
+                    type="button"
+                    id={@dom_prefix <> "api-definition-undocumented-#{pipeline.id}"}
+                    phx-click="open_pipeline"
+                    phx-value-id={pipeline.id}
+                    phx-target={@myself}
+                    class="text-blue-700 dark:text-blue-300 hover:underline"
+                  >
+                    {pipeline.name}
+                  </button>
+                  <%= if @state.can_write? do %>
+                    <%= case addable(report, pipeline.id) do %>
+                      <% :ok -> %>
+                        <button
+                          type="button"
+                          id={@dom_prefix <> "api-definition-add-#{pipeline.id}"}
+                          phx-click="add_undocumented"
+                          phx-value-id={pipeline.id}
+                          phx-target={@myself}
+                          class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                        >
+                          <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add to the definition
+                        </button>
+                      <% {:skip, reason} -> %>
+                        <span
+                          id={@dom_prefix <> "api-definition-add-skip-#{pipeline.id}"}
+                          class="text-gray-500 dark:text-gray-400"
+                        >
+                          Not added: {reason}
+                        </span>
+                      <% nil -> %>
+                    <% end %>
+                  <% end %>
+                </li>
+              </ul>
+            </div>
+          </section>
+      <% end %>
+    </div>
+    """
+  end
+
+  attr :row, :map, required: true
+  attr :index, :integer, required: true
+  attr :open, :boolean, required: true
+  attr :all_facts, :boolean, required: true
+  attr :can_write?, :boolean, required: true
+  attr :dom_prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  # One operation: a line that says what it is and whether it drifts, and,
+  # opened, its pipelines and the facts that differ (all of them on
+  # request).
+  defp operation_row(assigns) do
+    id = operation_dom_id(assigns.dom_prefix, assigns.index)
+    {differ, same} = Enum.split_with(assigns.row.facts, &(&1.status != :same))
+    facts = if assigns.all_facts, do: assigns.row.facts, else: differ
+
+    assigns = assign(assigns, id: id, differ: differ, same: same, facts: facts)
+
+    ~H"""
+    <div class="flex items-center gap-2 px-3 py-1.5">
+      <button
+        type="button"
+        id={@id <> "-toggle"}
+        phx-click="toggle_operation"
+        phx-value-operation={@row.operation.key}
+        phx-target={@myself}
+        aria-expanded={to_string(@open)}
+        class="flex min-w-0 flex-1 items-center gap-2 text-left"
+      >
+        <.disclosure_chevron open={@open} size={:sm} spin={false} class="shrink-0 text-gray-400" />
+        <.alternera_badge
+          color={method_colour(@row.operation.method)}
+          class="font-mono w-16 justify-center shrink-0"
+        >
+          {@row.operation.method}
+        </.alternera_badge>
+        <span class="font-mono text-gray-900 dark:text-white truncate">
+          {@row.operation.path}
+        </span>
+        <span
+          :if={@row.operation.operation_id || @row.operation.summary}
+          class="text-xs text-gray-500 dark:text-gray-300 truncate"
+        >
+          {@row.operation.operation_id || @row.operation.summary}
+        </span>
+      </button>
+      <button
+        :if={@row.link.kind == :not_implemented and @can_write?}
+        type="button"
+        id={@id <> "-create-pipeline"}
+        phx-click="create_pipeline"
+        phx-value-operation={@row.operation.key}
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-primary alternera-btn-xs shrink-0"
+      >
+        <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Create pipeline
+      </button>
+      <.alternera_badge
+        id={@id <> "-kind"}
+        color={kind_colour(@row.link.kind)}
+        title={kind_title(@row.link.kind)}
+        class="shrink-0"
+      >
+        {kind_label(@row.link.kind)}
+      </.alternera_badge>
+      <.alternera_badge
+        id={@id <> "-drift"}
+        color={if(@row.drift?, do: "orange", else: "sky")}
+        class="shrink-0"
+      >
+        {drift_label(@row, length(@differ))}
+      </.alternera_badge>
+    </div>
+
+    <div :if={@open} id={@id <> "-details"} class="space-y-2 px-3 pb-3 pl-9">
+      <div :if={@row.link.chain != []} class="flex flex-wrap items-center gap-1 text-xs">
+        <span class="text-gray-500 dark:text-gray-300">Pipelines</span>
+        <%= for {pipeline, position} <- Enum.with_index(@row.link.chain) do %>
+          <.icon :if={position > 0} name="hero-chevron-right" class="w-3 h-3 text-gray-400" />
+          <button
+            type="button"
+            id={@id <> "-pipeline-#{position}"}
+            phx-click="open_pipeline"
+            phx-value-id={pipeline.id}
+            phx-target={@myself}
+            title={
+              if @row.link.endpoint && pipeline.id == @row.link.endpoint.id,
+                do: "The endpoint: its Implementation answers",
+                else: "Continues to the next pipeline"
+            }
+            class="text-blue-700 dark:text-blue-300 hover:underline"
+          >
+            {pipeline.name}
+          </button>
+        <% end %>
+      </div>
+
+      <ul
+        :if={@row.link.reasons != []}
+        id={@id <> "-reasons"}
+        class="list-disc pl-5 text-xs text-gray-600 dark:text-gray-300"
+      >
+        <li :for={reason <- @row.link.reasons}>{reason}</li>
+      </ul>
+
+      <p :if={@row.link.kind == :not_implemented} class="text-xs text-gray-600 dark:text-gray-300">
+        No pipeline answers it.
+      </p>
+
+      <div :if={@facts != []} class="overflow-x-auto">
+        <table id={@id <> "-facts"} class="alternera-table alternera-table-compact text-xs">
+          <thead>
+            <tr>
+              <th class="w-32">Fact</th>
+              <th class="w-28">Status</th>
+              <th>Definition</th>
+              <th>Pipeline</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={fact <- @facts} data-fact={fact.fact}>
+              <td class="whitespace-nowrap align-top">{fact.label}</td>
+              <td class="align-top">
+                <.alternera_badge color={status_colour(fact.status)} class="whitespace-nowrap">
+                  {status_label(fact.status)}
+                </.alternera_badge>
+              </td>
+              <%= if fact.status == :same do %>
+                <td colspan="2" class="align-top">
+                  <.fact_value value={fact.definition} />
+                  <p :if={fact.note} class="mt-1 text-gray-500 dark:text-gray-300">{fact.note}</p>
+                </td>
+              <% else %>
+                <td class="align-top"><.fact_value value={fact.definition} /></td>
+                <td class="align-top">
+                  <.fact_value value={fact.pipeline} />
+                  <p :if={fact.note} class="mt-1 text-gray-500 dark:text-gray-300">{fact.note}</p>
+                </td>
+              <% end %>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p :if={@row.facts != [] and @differ == []} class="text-xs text-gray-600 dark:text-gray-300">
+        The definition and the pipeline agree on every fact.
+      </p>
+
+      <button
+        :if={@same != []}
+        type="button"
+        id={@id <> "-all-facts"}
+        phx-click="toggle_facts"
+        phx-value-operation={@row.operation.key}
+        phx-target={@myself}
+        class="text-xs text-blue-700 dark:text-blue-300 hover:underline"
+      >
+        {if @all_facts,
+          do: "Hide the facts that agree",
+          else: "Show the #{length(@same)} facts that agree"}
+      </button>
+    </div>
+    """
+  end
+
+  attr :value, :any, required: true
+
+  defp fact_value(assigns) do
+    # An empty list says nothing either: no path parameters.
+    value = if assigns.value == [], do: nil, else: assigns.value
+    assigns = assign(assigns, value: value, short: short_value(value))
+
+    ~H"""
+    <%= cond do %>
+      <% is_nil(@value) -> %>
+        <span class="text-gray-400 dark:text-gray-500">none</span>
+      <% @short -> %>
+        <%!-- Cut to one line; a click shows it whole (and cuts it again). --%>
+        <div
+          class="max-w-md font-mono break-all line-clamp-1 cursor-pointer"
+          title="Click to show it whole"
+          phx-click={JS.toggle_class("line-clamp-1")}
+        >
+          {@short}
+        </div>
+      <% true -> %>
+        <pre class="max-h-40 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-all">{yaml_value(@value)}</pre>
+    <% end %>
+    """
+  end
+
+  # ---- Document ----
+
+  attr :state, :map, required: true
+  attr :dom_prefix, :string, required: true
+  attr :myself, :any, required: true
+  attr :uploads, :map, required: true
+
+  defp document(assigns) do
+    ~H"""
+    <div id={@dom_prefix <> "api-definition-document"} class="flex flex-1 flex-col gap-3">
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <.form
+          :if={@state.can_write?}
+          for={%{}}
+          as={:reimport}
+          id={@dom_prefix <> "api-definition-reimport-form"}
+          phx-change="reimport_validate"
+          phx-submit="reimport"
+          phx-target={@myself}
+          class="flex flex-wrap items-center gap-2"
+        >
+          <%!-- The browser's own file input says "Choose File No file
+               chosen" in plain text that does not look like a control: it
+               is hidden, and a button-styled label opens it. Re-import
+               shows once a file is chosen. --%>
+          <.live_file_input upload={@uploads.openapi} class="hidden" />
+          <label
+            :if={@uploads.openapi.entries == []}
+            for={@uploads.openapi.ref}
+            id={@dom_prefix <> "api-definition-reimport-choose"}
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs cursor-pointer"
+          >
+            <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Re-import from a file…
+          </label>
+          <span
+            :for={entry <- @uploads.openapi.entries}
+            id={@dom_prefix <> "api-definition-reimport-file"}
+            class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-200"
+          >
+            <.icon name="hero-document" class="w-3.5 h-3.5 text-gray-400" />
+            <span class="font-mono">{entry.client_name}</span>
+            <button
+              type="button"
+              phx-click="reimport_cancel"
+              phx-value-ref={entry.ref}
+              phx-target={@myself}
+              aria-label="Choose another file"
+              title="Choose another file"
+              class="alternera-icon-btn"
+            >
+              <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
+            </button>
+          </span>
+          <button
+            :if={@uploads.openapi.entries != []}
+            type="submit"
+            id={@dom_prefix <> "api-definition-reimport"}
+            data-confirm={
+              if @state.document != @state.saved_document,
+                do: "Re-import replaces the document; your unsaved edits to it are lost."
+            }
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
+          >
+            Re-import
+          </button>
+        </.form>
+        <span class="flex-1"></span>
+        <button
+          type="button"
+          id={@dom_prefix <> "api-definition-download-button"}
+          phx-click="download"
+          phx-target={@myself}
+          title="The saved document as YAML, its schemas written back under components.schemas"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
+          <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Download
+        </button>
+      </div>
+
+      <.callout
+        :if={@state.reimport_error}
+        id={@dom_prefix <> "api-definition-reimport-error"}
+        kind={:error}
+        size={:sm}
+      >
+        {@state.reimport_error}
+      </.callout>
+
+      <.callout
+        :if={@state.reimport}
+        id={@dom_prefix <> "api-definition-reimport-result"}
+        kind={ApiDefinitionForm.import_result_kind(@state.reimport)}
+        size={:sm}
+      >
+        <:title>Re-imported</:title>
+        <ApiDefinitionForm.import_summary
+          id={@dom_prefix <> "api-definition-reimport-summary"}
+          result={@state.reimport}
+        />
+      </.callout>
+
+      <.callout
+        :if={@state.added}
+        id={@dom_prefix <> "api-definition-added"}
+        kind={:info}
+        size={:sm}
+      >
+        <:title>Added from {@state.added.pipeline}</:title>
+        <span class="font-mono">{Enum.join(@state.added.keys, ", ")}</span>
+        is in the document below, not saved yet: look it over, then Save.
+      </.callout>
+
+      <.form
+        for={%{}}
+        as={:document_form}
+        id={@dom_prefix <> "api-definition-document-form"}
+        phx-change="document_change"
+        phx-submit="save"
+        phx-target={@myself}
+        class="flex flex-1 flex-col"
+      >
+        <label
+          id={@dom_prefix <> "api-definition-document-label"}
+          for={@dom_prefix <> "api-definition-document-text"}
+          class="block text-sm font-medium text-gray-700 dark:text-gray-200"
+        >
+          OpenAPI document (YAML)
+        </label>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Kept as written, comments included; JSON pasted in is turned into YAML. Schemas are referred to as <code class="font-mono">{"$ref: registry:<name>"}</code>; Download writes them back as components.
+        </p>
+        <%!-- data-paste-json: JSON pasted in goes to "convert_json" and
+          comes back as YAML; YAML that does not read is marked as it is
+          typed ("lua_editor:diagnostics"). --%>
+        <div
+          id={@dom_prefix <> "api-definition-document-cm"}
+          class="mt-2 min-h-64 flex-1 basis-0"
+          phx-update="ignore"
+        >
+        </div>
+        <textarea
+          id={@dom_prefix <> "api-definition-document-text"}
+          name="document"
+          rows="20"
+          spellcheck="false"
+          phx-hook="LuaEditor"
+          data-language="yaml"
+          data-paste-json="convert_json"
+          data-editor-parent={@dom_prefix <> "api-definition-document-cm"}
+          data-editor-src={~p"/assets/js/lua_editor.js"}
+          data-labelled-by={@dom_prefix <> "api-definition-document-label"}
+          data-read-only={to_string(not @state.can_write?)}
+          data-fill="true"
+          class={[
+            "alternera-input mt-2 block w-full font-mono text-xs",
+            document_messages(@state.field_errors) != [] && "alternera-input-error"
+          ]}
+        >{Phoenix.HTML.Form.normalize_value("textarea", @state.document)}</textarea>
+        <.error :for={message <- document_messages(@state.field_errors)}>{message}</.error>
+      </.form>
+    </div>
+    """
+  end
+end

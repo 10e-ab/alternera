@@ -984,14 +984,20 @@ session must stick to one node.
   and the Export page's download the ticked ones of: one
   `schemas/<name>.yaml` each, a namespace's `/` written `__` in the entry
   name while the document keeps the real name
-  (`Exporter.export_schema/1`: name, description, labels, format and body, not the
-  id nor the revision), counted in `meta.yaml`'s `resource_counts`.
+  (`Exporter.export_schema/1`: name, description, labels, format and
+  `source`, the YAML text as written, not the id nor the revision; a
+  version 13 file wrote `body`, the map, which is read as it is and its
+  text written from it), counted in `meta.yaml`'s `resource_counts`.
+  The importer reads a `source` into the map beside it as a save does
+  (`YamlSource.read/1`, in `normalize_archive`), so the checks and the
+  lent bodies read the map; a text that does not read is refused with
+  the reason.
   `Format.migrate/2` from 12 empties the document's `:schemas`. Apply
   writes them first, before the tests and pipelines, since a pipeline's
   save refuses a reference to a schema the tenant does not have
   (`SchemaRegistry.step_errors/3`). The importer matches one by name:
   `create_only` skips one the tenant has, the other modes update it when
-  its description, labels or body differs (a body change counts a
+  its description, labels, source or body differs (a text change counts a
   revision, the file's revision is never read; a file without `labels`
   keeps the ones here) and count it `unchanged` otherwise. A
   create checks every `registry:` reference against the stored schemas,
@@ -1009,10 +1015,29 @@ session must stick to one node.
   import fails the pipelines that refer to it. `include_schemas` (API,
   MCP `import_apply`, the page's Schemas tick, which follows the
   pipelines' tenant admin role) leaves them out. A release export
-  (`Exporter.export_release/2`) carries no schemas. A `routing_rule`
+  (`Exporter.export_release/2`) carries no schemas. Version 14 adds the
+  tenant's API definitions (`Pipelines.ApiDefinition`), passed as
+  `api_definitions:` the same way and written to
+  `api_definitions/<name>.yaml` by
+  `ExportImport.ApiDefinitionImport.document/2`: name, description,
+  labels, namespace, `base_path` when it has one, `source` (the
+  document's YAML text) and either
+  `hosts` or `reverse_site`, the
+  site's name (an id means nothing in another tenant), not the revision
+  nor the recorded `schema_revisions`. `Format.migrate/2` from 13 empties
+  the document's `:api_definitions`. Apply writes them right after the
+  schemas (`ApiDefinitionImport.apply/5`), since a definition's save
+  refuses a `registry:` reference the tenant does not have; they are
+  matched by name as schemas are, and a `reverse_site` is looked up by
+  name in the target, refused when it has none or two. The preview
+  (`ApiDefinitionImport.preview/4`) checks every reference against the
+  stored schema names and the file's. `include_api_definitions` (API,
+  MCP `import_apply`, the page's API definitions tick) leaves them out.
+  A `routing_rule`
   document or a `rules/` archive entry, written before pipelines, is
   refused rather than migrated. The exporter covers
-  tests, pipelines, recipes, registry schemas and settings only; certificate material is
+  tests, pipelines, recipes, registry schemas, API definitions and
+  settings only; certificate material is
   deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB
@@ -1024,7 +1049,8 @@ session must stick to one node.
   some forty times a document's size in memory, so what reaches it is
   bounded too: `Importer` refuses a YAML file over 10 MB without parsing
   it, and `Archive` refuses an archive with a YAML entry (`meta.yaml`,
-  `settings.yaml`, anything under `pipelines/`, `tests/`, `recipes/` or `schemas/`) declared over
+  `settings.yaml`, anything under `pipelines/`, `tests/`, `recipes/`, `schemas/` or
+  `api_definitions/`) declared over
   1 MB. The exporter keeps those entries small, since a text body over
   64 KB and every binary body go to `bodies/`. Both mount
   `Plugs.AuthorizeTenant`, which answers through

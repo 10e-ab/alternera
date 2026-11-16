@@ -6,11 +6,11 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
   calls, whatever alias wrote them. The editor package,
   `packages/alternera_plugin_editor`, holds the same rule, and so do the
   plugin packages built on the two (Map, Throttle, Circuit breaker,
-  Response cache, Validate JSON, Set, Transform, Script) or on the SDK
-  alone (Rewrite, Request); none of them depends on another. The one shared
-  package besides the SDK and the editor is the plugin hosts' runtime,
-  `packages/alternera_plugin_hosts`, which holds no plugin: Camel and
-  Command are built on it, and it holds the same rule.
+  Response cache, Validate JSON, Validate API definition, Set, Transform,
+  Script) or on the SDK alone (Rewrite, Request); none of them depends on
+  another. The one shared package besides the SDK and the editor is the
+  plugin hosts' runtime, `packages/alternera_plugin_hosts`, which holds no
+  plugin: Camel and Command are built on it, and it holds the same rule.
   """
   use ExUnit.Case, async: true
 
@@ -182,6 +182,13 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
 
   test "the Validate JSON package calls only itself, the SDK and the editor contract" do
     own = modules(:alternera_plugin_validate)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
+
+  test "the Validate API definition package calls only itself, the SDK and the editor contract" do
+    own = modules(:alternera_plugin_validate_api)
 
     assert Map.new(own, &{&1, forbidden_calls(&1, own)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}

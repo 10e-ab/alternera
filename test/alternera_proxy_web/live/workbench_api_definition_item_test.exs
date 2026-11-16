@@ -1,0 +1,545 @@
+defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
+  @moduledoc """
+  An API definition as a Workbench tab (`Workbench.ApiDefinitionItem`): the
+  drift report per operation (link kind, chain, facts, undocumented
+  pipelines) and Create pipeline on a not-implemented operation; the
+  document's YAML text edited and saved as written, a text that is not YAML
+  refused under the editor, pasted JSON turned into YAML, Download writing
+  YAML; Re-import showing the schemas no longer in the file and the parts
+  written without their comments; Settings saved; and the APIs tab's Edit
+  opening it.
+
+  As in `workbench_schema_item_test.exs`, the hook's events are pushed with
+  `render_hook/3`.
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: true
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+  import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
+
+  alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Import
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
+  alias AlterneraProxyWeb.WorkbenchLive
+
+  @host "shop.example.com"
+
+  @paths %{
+    "/orders/{id}" => %{
+      "get" => %{
+        "operationId" => "Get order",
+        "parameters" => [%{"name" => "id", "in" => "path", "required" => true}],
+        "responses" => %{"200" => %{"description" => "An order"}}
+      }
+    },
+    "/orders" => %{"post" => %{"operationId" => "createOrder", "responses" => %{}}}
+  }
+
+  @two_schemas """
+  openapi: 3.1.0
+  info:
+    title: Orders
+    version: "1"
+  paths: {}
+  components:
+    schemas:
+      Order:
+        type: object
+      Line:
+        type: object
+  """
+
+  @one_schema """
+  openapi: 3.1.0
+  info:
+    title: Orders
+    version: "2"
+  paths: {}
+  components:
+    schemas:
+      Order:
+        type: object
+        required: [id]
+  """
+
+  setup %{conn: conn} do
+    set_feature_flag(:workbench_enabled, true)
+    raise_module_level(WorkbenchLive, :info)
+
+    tenant = create_tenant()
+    user = create_user(%{current_tenant_id: tenant.id})
+
+    {:ok, definition} =
+      ApiDefinition.create(
+        %{
+          tenant_id: tenant.id,
+          name: "Shop",
+          namespace: "shop",
+          hosts: [@host],
+          document: %{
+            "openapi" => "3.1.0",
+            "info" => %{"title" => "Shop", "version" => "1"},
+            "paths" => @paths
+          }
+        },
+        actor: user,
+        tenant: tenant.id
+      )
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user, definition: definition}
+  end
+
+  defp mount_workbench(conn, key) do
+    {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+    render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+    render_hook(view, "open", %{"item" => key})
+    view
+  end
+
+  defp pipeline!(ctx, name, conditions, attrs \\ %{}) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: name,
+          host_pattern: @host,
+          priority: 100,
+          conditions: conditions,
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
+        },
+        attrs
+      ),
+      tenant: ctx.tenant.id,
+      actor: ctx.user
+    )
+    |> Ash.create!(tenant: ctx.tenant.id)
+  end
+
+  defp method(m), do: %{"type" => "method", "operator" => "equals", "value" => m}
+  defp template(t), do: %{"type" => "path", "operator" => "template", "pattern" => t}
+
+  defp tab_keys(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#workbench-tabs [data-workbench-tab]")
+    |> LazyHTML.attribute("data-workbench-tab")
+  end
+
+  defp select_view(view, tab),
+    do: view |> element("#p0-api-definition-tabs button[phx-value-tab=#{tab}]") |> render_click()
+
+  defp reload(ctx, definition),
+    do: Ash.get!(ApiDefinition, definition.id, tenant: ctx.tenant.id, authorize?: false)
+
+  # Operations are sorted by path, then method: POST /orders, GET /orders/{id}.
+  @post 0
+  @get 1
+
+  test "the drift report shows each operation's link, chain and facts", ctx do
+    endpoint = pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
+    stray = pipeline!(ctx, "Stray", [method("GET"), template("/stray")])
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+
+    assert has_element?(view, "#workbench-tab-0-select", "Shop")
+    assert has_element?(view, "#p0-api-definition-drift-summary", "2 operations, 1 with drift")
+
+    get = "#p0-api-definition-op-#{@get}"
+    assert has_element?(view, ~s(#{get}[data-operation="GET /orders/{id}"]))
+    assert has_element?(view, "#{get}-kind", "One-to-one")
+    assert has_element?(view, "#{get}-drift", "In step")
+    refute has_element?(view, "#{get}-create-pipeline")
+
+    # Closed until opened: opened, it says the facts agree and shows them
+    # on request, a Same value once across both columns.
+    refute has_element?(view, "#{get}-details")
+    view |> element("#{get}-toggle") |> render_click()
+    assert has_element?(view, "#{get}-pipeline-0", "Get order")
+    refute has_element?(view, "#{get}-facts")
+    assert has_element?(view, "#{get}-details", "agree on every fact")
+
+    view |> element("#{get}-all-facts") |> render_click()
+    assert has_element?(view, "#{get}-facts tr[data-fact=path_params]", "Same")
+    assert has_element?(view, "#{get}-facts tr[data-fact=name] td[colspan='2']")
+
+    post = "#p0-api-definition-op-#{@post}"
+    assert has_element?(view, "#{post}-kind", "Not implemented")
+    assert has_element?(view, "#{post}-drift", "Drift")
+    assert has_element?(view, "#{post}-create-pipeline")
+    # Drifting, and still closed until opened.
+    refute has_element?(view, "#{post}-details")
+    view |> element("#{post}-toggle") |> render_click()
+    assert has_element?(view, "#{post}-details", "No pipeline answers it.")
+
+    # The filter keeps the drifting ones, its counts in its buttons.
+    assert has_element?(view, "#p0-api-definition-filter-drift", "Drift (1)")
+    view |> element("#p0-api-definition-filter-drift") |> render_click()
+    refute has_element?(view, get)
+    assert has_element?(view, post)
+    view |> element("#p0-api-definition-filter-all") |> render_click()
+    assert has_element?(view, get)
+
+    # The pipelines no operation reaches, folded with their count.
+    assert has_element?(view, "#p0-api-definition-undocumented-toggle", "(1)")
+    refute has_element?(view, "#p0-api-definition-undocumented-#{stray.id}")
+    view |> element("#p0-api-definition-undocumented-toggle") |> render_click()
+    assert has_element?(view, "#p0-api-definition-undocumented-#{stray.id}", "Stray")
+
+    # A pipeline of a chain opens its editor.
+    view |> element("#{get}-pipeline-0") |> render_click()
+    assert "pipeline-flow:#{endpoint.id}" in tab_keys(view)
+
+    # Without release control there is no Live side.
+    refute has_element?(view, "#p0-api-definition-side")
+  end
+
+  test "Create pipeline opens a new pipeline seeded for the operation", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+
+    view |> element("#p0-api-definition-op-#{@post}-create-pipeline") |> render_click()
+
+    assert [_definition, new] = tab_keys(view)
+    assert new =~ ~r/^pipeline:new:/
+    assert has_element?(view, "#p0-pipeline-editor-form")
+    assert has_element?(view, "#p0-pipeline_host_pattern[value='#{@host}']")
+  end
+
+  test "Refresh reads the report again after a pipeline is added", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    assert has_element?(view, "#p0-api-definition-op-#{@get}-kind", "Not implemented")
+
+    pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
+    view |> element("#p0-api-definition-refresh") |> render_click()
+
+    assert has_element?(view, "#p0-api-definition-op-#{@get}-kind", "One-to-one")
+  end
+
+  test "edits and saves the document as YAML; text that is not YAML is refused", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "document")
+
+    assert has_element?(
+             view,
+             "[data-schema-fill] #p0-api-definition-document-text" <>
+               "[data-language=yaml][data-paste-json=convert_json][data-fill=true]"
+           )
+
+    refute has_element?(view, "#p0-api-definition-document-format")
+    assert has_element?(view, "#p0-api-definition-document-label", "OpenAPI document (YAML)")
+    assert has_element?(view, "#p0-api-definition-document-text", "openapi: 3.1.0")
+
+    view
+    |> form("#p0-api-definition-document-form", %{"document" => "openapi: [3.1.0\n"})
+    |> render_change()
+
+    assert_push_event(view, "lua_editor:diagnostics", %{
+      id: "p0-api-definition-document-text",
+      diagnostics: [%{severity: "error"}]
+    })
+
+    assert has_element?(view, "#wb-api-definition-unsaved")
+    view |> element("#wb-api-definition-save") |> render_click()
+    assert has_element?(view, "#p0-api-definition-document-form", "is not YAML")
+    assert reload(ctx, ctx.definition).revision == 1
+
+    text = """
+    # The shop's API
+    openapi: 3.1.0
+    info:
+      title: Shop
+      version: "2" # bumped
+    paths:
+      /orders:
+        post:
+          operationId: createOrder
+          responses: {}
+    """
+
+    view
+    |> form("#p0-api-definition-document-form", %{"document" => text})
+    |> render_change()
+
+    view |> element("#wb-api-definition-save") |> render_click()
+
+    saved = reload(ctx, ctx.definition)
+    assert saved.source == text
+    assert saved.document["info"] == %{"title" => "Shop", "version" => "2"}
+    assert saved.revision == 2
+    refute has_element?(view, "#wb-api-definition-unsaved")
+    select_view(view, "drift")
+    assert has_element?(view, "#p0-api-definition-drift-summary", "1 operations")
+  end
+
+  test "pasted JSON comes back as YAML, keys in the JSON's order", ctx do
+    key = ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id)
+    view = mount_workbench(ctx.conn, key)
+    select_view(view, "document")
+    # The hook pushes to the component its textarea is in.
+    item = with_target(view, "#" <> Workbench.item_dom_id(key))
+
+    json = ~s({"responses": {"404": {"description": "Gone"}, "200": {"description": "OK"}}})
+
+    render_hook(item, "convert_json", %{"text" => json})
+
+    assert_reply(view, %{yaml: yaml})
+    assert {first, _} = :binary.match(yaml, "404")
+    assert {second, _} = :binary.match(yaml, "200")
+    assert first < second
+  end
+
+  test "Download writes the document out as YAML", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "document")
+
+    view |> element("#p0-api-definition-download-button") |> render_click()
+
+    assert_push_event(view, "download", %{
+      filename: "shop.yaml",
+      content: content,
+      content_type: "application/yaml"
+    })
+
+    yaml = Base.decode64!(content)
+    assert yaml =~ "openapi: 3.1.0"
+    assert {:ok, %{"info" => %{"title" => "Shop"}}} = YamlElixir.read_from_string(yaml)
+  end
+
+  test "a save made elsewhere since the tab opened is refused", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+
+    {:ok, _elsewhere} =
+      ApiDefinition.update(ctx.definition, %{description: "Saved elsewhere"},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    select_view(view, "settings")
+
+    view
+    |> form("#p0-api-definition-settings-form", api_definition: %{description: "Mine"})
+    |> render_change()
+
+    view |> element("#wb-api-definition-save") |> render_click()
+    assert has_element?(view, "#p0-api-definition-error", "saved elsewhere")
+    assert reload(ctx, ctx.definition).description == "Saved elsewhere"
+  end
+
+  test "saves the settings: name, labels and hosts", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "settings")
+
+    assert has_element?(view, "#p0-api-definition-hosts-mode-hosts[aria-checked=true]")
+
+    view
+    |> form("#p0-api-definition-settings-form", %{
+      "api_definition" => %{"name" => "Shop API", "hosts" => "#{@host}\n*.shop.example.com"},
+      "new_label" => %{"key" => "team", "value" => "shop"}
+    })
+    |> render_change()
+
+    view |> element("#wb-api-definition-save") |> render_click()
+
+    saved = reload(ctx, ctx.definition)
+    assert saved.name == "Shop API"
+    assert saved.hosts == [@host, "*.shop.example.com"]
+    assert saved.labels == %{"team" => "shop"}
+  end
+
+  test "saves the base path; one with a parameter is refused under its field", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "settings")
+
+    view
+    |> form("#p0-api-definition-settings-form", api_definition: %{base_path: "/v1/{version}"})
+    |> render_change()
+
+    view |> element("#wb-api-definition-save") |> render_click()
+    assert has_element?(view, "#p0-api-definition-settings-form", "plain segments")
+    assert reload(ctx, ctx.definition).base_path == nil
+
+    view
+    |> form("#p0-api-definition-settings-form", api_definition: %{base_path: "v1/"})
+    |> render_change()
+
+    view |> element("#wb-api-definition-save") |> render_click()
+    assert reload(ctx, ctx.definition).base_path == "/v1"
+    assert has_element?(view, "#p0-api-definition-base-path-summary", "/v1")
+  end
+
+  test "Re-import replaces the document and lists the schemas no longer in the file", ctx do
+    {:ok, %{definition: definition}} =
+      Import.run(
+        ctx.tenant.id,
+        ctx.user,
+        @two_schemas,
+        {:new, %{name: "Orders", namespace: "orders", hosts: ["orders.example.com"]}}
+      )
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, definition.id))
+    select_view(view, "document")
+
+    file =
+      file_input(view, "#p0-api-definition-reimport-form", :openapi, [
+        %{name: "orders.yaml", content: @one_schema, type: "application/yaml"}
+      ])
+
+    render_upload(file, "orders.yaml")
+    view |> form("#p0-api-definition-reimport-form") |> render_submit()
+
+    assert has_element?(view, "#p0-api-definition-reimport-summary-updated", "orders/Order")
+    assert has_element?(view, "#p0-api-definition-reimport-summary-dropped", "orders/Line")
+
+    assert has_element?(
+             view,
+             "#p0-api-definition-reimport-summary-dropped",
+             "No longer in the file"
+           )
+
+    assert reload(ctx, definition).document["info"]["version"] == "2"
+  end
+
+  test "Add to the definition puts an undescribed pipeline's operations in the document, unsaved",
+       ctx do
+    pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
+    delete = pipeline!(ctx, "Delete order", [method("DELETE"), template("/orders/{id}")])
+
+    health =
+      pipeline!(ctx, "Health", [
+        method("GET"),
+        %{"type" => "path", "operator" => "equals", "pattern" => "/health"}
+      ])
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    view |> element("#p0-api-definition-undocumented-toggle") |> render_click()
+
+    assert has_element?(view, "#p0-api-definition-add-skip-#{health.id}", "no path template")
+    view |> element("#p0-api-definition-add-#{delete.id}") |> render_click()
+
+    # The Document view, the operation in its text, nothing saved.
+    assert has_element?(view, "#p0-api-definition-added", "DELETE /orders/{id}")
+    assert has_element?(view, "#p0-api-definition-document-text", "operationId: Delete order")
+    refute reload(ctx, ctx.definition).document["paths"]["/orders/{id}"]["delete"]
+
+    view |> element("#wb-api-definition-save") |> render_click()
+    saved = reload(ctx, ctx.definition)
+    assert saved.document["paths"]["/orders/{id}"]["delete"]["operationId"] == "Delete order"
+    assert saved.document["paths"]["/orders/{id}"]["get"]["operationId"] == "Get order"
+    refute has_element?(view, "#p0-api-definition-added")
+  end
+
+  test "a pipeline's link opens its flow tab, whose editor has the API menu", ctx do
+    delete = pipeline!(ctx, "Delete order", [method("DELETE"), template("/orders/{id}")])
+
+    # The flow opens in Parallel, where its editor is drawn.
+    Ash.update!(ctx.user, %{default_editor_layout: "parallel"},
+      action: :update_preferences,
+      actor: ctx.user
+    )
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    view |> element("#p0-api-definition-undocumented-toggle") |> render_click()
+    view |> element("#p0-api-definition-undocumented-#{delete.id}") |> render_click()
+
+    assert ("pipeline-flow:" <> delete.id) in tab_keys(view)
+    refute ("pipeline:" <> delete.id) in tab_keys(view)
+
+    view |> element("[id$=pipeline-editor-api]") |> render_click()
+    assert has_element?(view, "[id$=pipeline-editor-api-add-#{ctx.definition.id}]")
+  end
+
+  test "the pipeline editor's API menu adds the pipeline to a definition that covers it", ctx do
+    delete = pipeline!(ctx, "Delete order", [method("DELETE"), template("/orders/{id}")])
+    get = pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
+
+    view = mount_workbench(ctx.conn, "pipeline:" <> get.id)
+    refute has_element?(view, "#p0-pipeline-editor-api-menu")
+    view |> element("#p0-pipeline-editor-api") |> render_click()
+    # Its one operation is in the document already.
+    assert has_element?(view, "#p0-pipeline-editor-api-skip-#{ctx.definition.id}", "already has")
+
+    render_hook(view, "open", %{"item" => "pipeline:" <> delete.id})
+    view |> element("#p0-pipeline-editor-api") |> render_click()
+    view |> element("#p0-pipeline-editor-api-add-#{ctx.definition.id}") |> render_click()
+
+    definition_key = ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id)
+    assert definition_key in tab_keys(view)
+    assert has_element?(view, "#p0-api-definition-added", "DELETE /orders/{id}")
+    assert has_element?(view, "#p0-api-definition-document-text", "operationId: Delete order")
+
+    # Saved, the menu reads the definition again when it opens.
+    view |> element("#wb-api-definition-save") |> render_click()
+    render_hook(view, "open", %{"item" => "pipeline:" <> delete.id})
+    view |> element("#p0-pipeline-editor-api") |> render_click()
+
+    assert has_element?(
+             view,
+             "#p0-pipeline-editor-api-skip-#{ctx.definition.id}",
+             "already has DELETE /orders/{id}"
+           )
+
+    # A pipeline under no definition offers to generate one for its host.
+    other =
+      pipeline!(ctx, "Other", [method("GET"), template("/x")], %{host_pattern: "other.test"})
+
+    render_hook(view, "open", %{"item" => "pipeline:" <> other.id})
+    view |> element("#p0-pipeline-editor-api") |> render_click()
+    assert has_element?(view, "#p0-pipeline-editor-api-none")
+
+    assert has_element?(
+             view,
+             ~s(#p0-pipeline-editor-api-generate[href="/pipelines?pipelines_tab=apis&generate_host=other.test"])
+           )
+  end
+
+  test "the APIs tab opens Generate for the host in its URL", ctx do
+    {:ok, page, _html} =
+      live(ctx.conn, ~p"/pipelines?pipelines_tab=apis&generate_host=other.test")
+
+    assert has_element?(page, "#pipelines-apis-dialog")
+    assert has_element?(page, "textarea[name='api_definition[hosts]']", "other.test")
+
+    # Asked once: the address loses it.
+    assert_patch(page, ~p"/pipelines?pipelines_tab=apis")
+  end
+
+  test "the footer has History, and the APIs tab's Edit opens the tab", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    history = ApiDefinitionHistoryItem.key(ctx.tenant.id, ctx.definition.id)
+    assert has_element?(view, ~s(#wb-api-definition-history[data-workbench-open="#{history}"]))
+
+    {:ok, page, _html} = live(ctx.conn, ~p"/pipelines?pipelines_tab=apis")
+
+    assert has_element?(
+             page,
+             ~s(#pipelines-api-history-#{ctx.definition.id}[data-workbench-open="#{history}"])
+           )
+
+    assert has_element?(page, "#pipelines-api-edit-#{ctx.definition.id}")
+  end
+
+  test "a reader sees the report without the buttons that write", ctx do
+    reader = create_user()
+    create_membership(reader, ctx.tenant, "log_viewer")
+
+    view =
+      mount_workbench(
+        log_in_user(build_conn(), reader),
+        ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id)
+      )
+
+    assert has_element?(view, "#p0-api-definition-op-#{@post}-kind", "Not implemented")
+    refute has_element?(view, "#p0-api-definition-op-#{@post}-create-pipeline")
+    refute has_element?(view, "#wb-api-definition-save")
+
+    select_view(view, "document")
+    assert has_element?(view, "#p0-api-definition-document-text[data-read-only=true]")
+    refute has_element?(view, "#p0-api-definition-reimport-form")
+  end
+end

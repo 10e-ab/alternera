@@ -3045,7 +3045,9 @@ The editor opens at `/pipelines/<id>/edit`, and at `/pipelines/new` for
 a new pipeline, where **Create Pipeline** on a recorded exchange leads.
 It is also the flow's **Parallel** layout ([the flow view](#the-flow-view)).
 Its heading stays in view as you scroll and holds the title, the
-**Enabled** switch, **Flow**, **History** and **Tests**. The switch is
+**Enabled** switch, **Flow**, **History**, **API** (in a Workbench tab:
+add the pipeline to an [API definition](api-definitions.md#from-a-pipeline))
+and **Tests**. The switch is
 saved with the rest of the form; off, it reads **Disabled · matches no
 traffic** and the heading's bottom edge turns amber.
 

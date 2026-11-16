@@ -1341,7 +1341,7 @@ node the `EditingFocus` hook names, a step's stored id, and back on the
 canvas `FlowParallel` selects that step), and the footer is its
 `save_bar`. The editor runs
 `embedded` (its heading drops Flow, History and Tests, which the
-flow's tabs are) and with `force_collapsed`, the column a tab folds
+flow's tabs are, and keeps the API menu) and with `force_collapsed`, the column a tab folds
 (Preview in History, Details in Tests), which `EditorColumns` adds to
 the user's own from `data-forced-collapsed` without storing it; the tab's
 list is the first column, left of the editor. History's comparison
@@ -2494,6 +2494,98 @@ does for Replay. Every write, by the tab or any other writer, broadcasts
 hands it to the Schemas tab (`reload: true`) when that tab is shown. An
 open tab keeps the schema names it read when it opened for `$ref`
 completion.
+
+A schema's version history (`Workbench.SchemaHistoryItem`) is the
+pipeline history tab for a schema, under
+`schema-history:<tenant id>:<schema id>`, opened with `tenant: :key` by
+the editor's footer History and by every row of the Schemas tab when the
+Workbench is on and `version_history` is licensed. It hosts
+`Components.VersionHistory` on `Schema.Version` (snapshots, so each
+version lists what changed since the one before) and answers its restore
+messages. A restore is the schema's `:update` with the version's body,
+description and labels; `VersionHistory` leaves out `name`, `format` and
+`revision` for a schema, so the locked save (`SchemaRegistry.LockedSave`)
+numbers it. Restore needs `PipelineWriteAccess`; readers get the list
+without it. An open editor tab of the schema keeps what it read until
+Discard.
+
+An API definition (`Workbench.ApiDefinitionItem`) is edited under
+`api-definition:<tenant id>:<definition id>`, opened with `tenant: :key`
+by the Pipelines page's APIs tab (`PipelinesLive.ApiDefinitionsTab`):
+by Edit, and after New, Import (`ApiDefinitions.Import.run/4` on an
+uploaded file) or Generate (`ApiDefinitions.Generate.document/4` over
+`Releases.served(tenant_id, :saved)`) creates one. The Workbench is the
+only editor: with it off the tab has no Edit. The settings inputs and
+writes are `PipelinesLive.ApiDefinitionForm`'s, shared by the tab's
+dialog and the item's Settings sub-tab; the labels rows post what
+`SchemaForm`'s do and are read with its functions. The item's state holds
+the document's YAML text (`source`, as written), the settings' params and
+labels, the sub-tab (Drift, Document, Settings), the drift side and the
+drift report itself (`ApiDefinitions.Drift.report/2`), read when the tab
+loads, on Refresh, on a side change, and after a save or a re-import, so
+switching tabs does not read it again. The Candidates / Live control
+shows only with release control on (`Releases.control?/1`). Save writes
+the document and the settings in one `:update` with the `updated_at` the
+tab read (`expected_updated_at`), so a save made elsewhere since is
+refused; a refusal under a field selects the sub-tab that holds it. The
+document is edited in the `LuaEditor` hook's `yaml` language, its
+problems marked as typed (`SchemaForm.check_source/4`, a `start_async`
+whose result `handle_async/3` pushes as `"lua_editor:diagnostics"`) and
+pasted JSON turned into YAML (`data-paste-json`, `"convert_json"`),
+filling the tab's height as the schema editor does (`data-schema-fill`
+while the Document sub-tab is shown). Create pipeline on a not-implemented operation sends
+`{:workbench_open, PipelineEditorItem.new_key(%{"from_operation" => seed}),
+tenant_id}` with `ApiDefinitions.PipelineSeed.seed_value/2`, after
+`PipelineWriteAccess`, as an exchange's Create pipeline does; a chain's
+pipeline, and an undocumented one, opens its flow tab
+(`FlowComponents.workbench_key/1`), as other links to a pipeline do. Add to the
+definition, on a pipeline the report lists as undocumented and its
+`addable` marks `:ok`, writes that pipeline's operations into the text the
+editor holds (`ApiDefinitions.AddPipeline.source/3`, through
+`SourceText.add_operations/3`), switches to the Document sub-tab and
+shows what it added (`added`); nothing is saved until Save. The pipeline
+editor's API menu (`PipelinesLive.Editor.AddToApi`, a LiveComponent in
+the heading's tools, one per pipeline id, drawn only in a Workbench tab:
+`host_tag` set, the flow's Parallel and Text layouts included) is a popover the server toggles; opening it reads the
+definitions whose hosts and base path the saved pipeline answers, each
+with `AddPipeline.check/4`; a pick sends `{:workbench_open, key,
+tenant_id}` for the definition's tab and then `{:workbench_item, key,
+{:add_pipeline, pipeline_id}}`, which the item's `handle_info/3` takes
+the same way, reading the pipeline as the user. Its **Generate an API
+definition…** navigates to the APIs tab with `generate_host`, which
+`PipelinesLive.Index` hands the tab and the tab turns into its Generate
+dialog with that host; it then sends the page `:generate_host_used`, and
+the page patches its address without it (`build_pipelines_uri/1` drops
+it too), so a reload or a return to the tab does not open it again. Re-import and the
+tab's Import take the file through a LiveView upload (`accept: :any`:
+`.yaml` has no MIME type the accept filter knows, and the import says
+when a file is neither JSON nor YAML). Download pushes `"download"` with
+the saved document written out whole as YAML
+(`ApiDefinitions.whole_source/1`); the item mounts a
+`Download` hook of its own so the file comes on any page, and the hook
+marks the payload it saved, so a page's own `Download` hook, which hears
+the same window event, does not save it twice. Every write broadcasts
+`{:api_definitions_changed, tenant_id}` on `ApiDefinitions.topic/1`
+(from the resource), and `PipelinesLive.Index` hands it to the APIs tab
+(`reload: true`) when that tab is shown.
+
+A definition's version history (`Workbench.ApiDefinitionHistoryItem`,
+`api-definition-history:<tenant id>:<definition id>`) is the schema
+history tab on `ApiDefinition.Version`. A restore writes the document
+only: `VersionHistory` skips every other field of an `ApiDefinition`, so
+the settings, namespace and hosts stay (a site deleted since, or a
+namespace another definition took, would refuse the whole restore) and
+the locked save numbers the revision and records the schema revisions
+anew. `VersionHistory` takes an optional `restore_details` function of a
+version, drawn above the Restore button of an opened version; the
+history item passes one that lists the schemas of the version's
+`schema_revisions` that differ today: gone, or at another revision whose
+body (`SchemaRegistry.revision_body/3` against `newest_body/2`) is not
+the recorded one, so a schema restored to that body no longer counts.
+Each has a Restore that saves the recorded revision's body as the
+schema's next revision, or creates the schema again with it, after
+`PipelineWriteAccess`; the list is read again on every draw of the opened
+version.
 
 The counts, lanes and cards are function components
 (`PipelinesLive.ReleaseCompareView`), also drawn by the import page for a

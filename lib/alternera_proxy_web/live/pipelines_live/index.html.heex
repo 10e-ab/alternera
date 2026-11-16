@@ -135,6 +135,7 @@
           <:tab id="stores" label="Stores" />
           <:tab id="schedules" label="Schedules" />
           <:tab id="schemas" label="Schemas" />
+          <:tab id="apis" label="APIs" />
           <:tab id="releases" label="Releases" />
         </.alternera_tabs>
       </div>
@@ -824,6 +825,18 @@
         timezone={@timezone}
         write_access={@pipeline_write_access}
         url_params={@schemas_url_params}
+      />
+
+      <%!-- APIs Tab: OpenAPI definitions compared with the pipelines --%>
+      <.live_component
+        :if={@active_tab == "apis"}
+        module={AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab}
+        id="pipelines-apis-tab-component"
+        tenant_id={@tenant_id}
+        generate_host={@apis_generate_host}
+        current_user={@current_user}
+        timezone={@timezone}
+        write_access={@pipeline_write_access}
       />
 
       <.live_component

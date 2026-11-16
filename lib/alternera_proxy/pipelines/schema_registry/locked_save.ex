@@ -15,6 +15,10 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.LockedSave do
   A concurrent save blocks on the lock until the first commits. A failed
   read is logged and fails the update; a row gone since it was read is left
   to the update to fail on.
+
+  Options, for another resource saved the same way (`Pipelines.ApiDefinition`):
+  `versioned:` the attributes whose change takes the next revision (default
+  `[:body]`) and `noun:` what the messages call the row (default `"schema"`).
   """
 
   use Ash.Resource.Change
@@ -25,22 +29,29 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.LockedSave do
   alias Ash.Error.Changes.InvalidArgument
 
   @impl true
-  def change(changeset, _opts, _context), do: Ash.Changeset.before_action(changeset, &locked/1)
+  def change(changeset, opts, _context) do
+    opts = %{
+      versioned: Keyword.get(opts, :versioned, [:body]),
+      noun: Keyword.get(opts, :noun, "schema")
+    }
 
-  defp locked(changeset) do
+    Ash.Changeset.before_action(changeset, &locked(&1, opts))
+  end
+
+  defp locked(changeset, opts) do
     case locked_row(changeset) do
       {:ok, nil} ->
         changeset
 
       {:ok, row} ->
         if stale?(changeset, row),
-          do: {:error, stale_error(changeset)},
-          else: bump(changeset, row.revision)
+          do: {:error, stale_error(changeset, opts.noun)},
+          else: bump(changeset, row.revision, opts.versioned)
 
       {:error, error} ->
         Logger.error(
-          "Failed to lock schema #{changeset.data.name} (#{changeset.data.id}) for its save: " <>
-            inspect(error)
+          "Failed to lock #{opts.noun} #{changeset.data.name} (#{changeset.data.id}) for its " <>
+            "save: " <> inspect(error)
         )
 
         {:error, error}
@@ -64,23 +75,24 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.LockedSave do
     end
   end
 
-  defp stale_error(changeset) do
+  defp stale_error(changeset, noun) do
     name = changeset.data.name
 
     Logger.warning(
-      "Schema #{name} (#{changeset.data.id}) not saved: it was saved elsewhere since"
+      "#{String.capitalize(noun)} #{name} (#{changeset.data.id}) not saved: it was saved " <>
+        "elsewhere since"
     )
 
     InvalidArgument.exception(
       field: :expected_updated_at,
       message:
-        "#{name} was saved elsewhere since it was opened here. Load the saved schema " <>
+        "#{name} was saved elsewhere since it was opened here. Load the saved #{noun} " <>
           "(Discard, or open it again) and make the change again"
     )
   end
 
-  defp bump(changeset, revision) do
-    if Ash.Changeset.changing_attribute?(changeset, :body),
+  defp bump(changeset, revision, versioned) do
+    if Enum.any?(versioned, &Ash.Changeset.changing_attribute?(changeset, &1)),
       do: Ash.Changeset.force_change_attribute(changeset, :revision, revision + 1),
       else: changeset
   end

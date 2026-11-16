@@ -192,6 +192,7 @@ defmodule AlterneraProxy.MixProject do
       {:alternera_plugin_circuit_breaker, path: "packages/alternera_plugin_circuit_breaker"},
       {:alternera_plugin_response_cache, path: "packages/alternera_plugin_response_cache"},
       {:alternera_plugin_validate, path: "packages/alternera_plugin_validate"},
+      {:alternera_plugin_validate_api, path: "packages/alternera_plugin_validate_api"},
       {:alternera_plugin_set, path: "packages/alternera_plugin_set"},
       {:alternera_plugin_rewrite, path: "packages/alternera_plugin_rewrite"},
       {:alternera_plugin_transform, path: "packages/alternera_plugin_transform"},

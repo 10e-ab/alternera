@@ -415,10 +415,11 @@ defmodule AlterneraProxy.Plugin.Test do
 
   # `role`, `secrecy`, `label_suffix`, `item_label` and `template_label` are the signature's
   # (`Plugin.Signature`); `configurable` and `reveal` are settings by match;
-  # `feature` gates one field.
+  # `feature` gates one field; `json_schema` and `api_definition` are
+  # resolved by the host before `init/1`.
   @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item] ++
                 [:role, :secrecy, :label_suffix, :item_label, :template_label] ++
-                [:configurable, :reveal, :feature, :json_schema]
+                [:configurable, :reveal, :feature, :json_schema, :api_definition]
 
   @doc """
   Whether `settings` hold every required field a Configuration step may

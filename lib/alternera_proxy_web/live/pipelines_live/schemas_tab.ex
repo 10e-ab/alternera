@@ -15,11 +15,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
   hands it here as `reload: true`. With the Workbench off they open the
   form in a modal. Both draw `PipelinesLive.SchemaForm.fields/1`: the name
   (on New only: a name cannot change), the description, the labels and the
-  body in a code editor. The body is parsed there; text that is not JSON,
-  or JSON that is not an object, is a field error before anything is
-  saved. A refused save shows the resource's field errors under the fields
-  (a bad name, a body that does not build, a reference to a missing
-  schema, a body too large).
+  schema's YAML text in a code editor, kept as written (JSON pasted in
+  comes back as YAML, `"convert_json"`). The resource reads the text on
+  save; a refused save shows its field errors under the fields (a bad
+  name, a text that does not read as YAML, a body that does not build, a
+  reference to a missing schema, a body too large).
+
+  With the Workbench on and version history licensed, every row has a
+  History that opens the schema's versions in a Workbench tab
+  (`Workbench.SchemaHistoryItem`), for readers too.
 
   Delete asks first; the resource refuses it while anything refers to the
   schema, and the tab's error callout shows that refusal, which names the
@@ -65,6 +69,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
 
   @log "[PipelinesLive.SchemasTab]"
@@ -141,6 +146,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:workbench?, Workbench.enabled?())
+      # A schema's History is a Workbench tab (`Workbench.SchemaHistoryItem`):
+      # with the Workbench off, or version history not licensed, there is none.
+      |> assign(
+        :history?,
+        Workbench.enabled?() and AlterneraProxy.Licensing.feature_enabled?(:version_history)
+      )
 
     socket =
       if tenant_changed?,
@@ -197,9 +208,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
   def handle_event("validate", %{"schema" => params} = form_params, socket) do
     {:noreply,
      socket
+     |> push_diagnostics(params)
      |> assign(:labels, SchemaForm.labels_from_params(form_params, socket.assigns.labels))
      |> assign(:new_label, SchemaForm.new_label_from_params(form_params))
      |> assign_form(params, [])}
+  end
+
+  # JSON pasted into the text's editor, as YAML (`data-paste-json`).
+  def handle_event("convert_json", %{"text" => text}, socket) do
+    {:reply, SchemaForm.convert_json(text, "SchemasTab"), socket}
   end
 
   def handle_event("save", %{"schema" => params} = form_params, socket) do
@@ -294,6 +311,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
       with_schema(socket, id, "delete", fn schema -> delete(socket, schema) end)
     end)
   end
+
+  # The editor's YAML problems, read in a task (`SchemaForm.check_source/4`).
+  @impl true
+  def handle_async({:source_diagnostics, id}, result, socket),
+    do: {:noreply, SchemaForm.push_diagnostics(socket, id, result)}
 
   ## Loading
 
@@ -574,6 +596,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
 
   ## Forms
 
+  # The text's YAML problems marked in its editor when the text changed.
+  defp push_diagnostics(socket, %{"source" => text}) do
+    if text == socket.assigns.form[:source].value,
+      do: socket,
+      else: SchemaForm.check_source(socket, "pipelines-schema-body", text)
+  end
+
+  defp push_diagnostics(socket, _params), do: socket
+
   defp assign_form(socket, params, errors) do
     assign(socket, :form, to_form(params, as: :schema, errors: errors))
   end
@@ -674,8 +705,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
                   else: "parameter #{use.parameter}"}
               </span>
             <% else %>
-              <span class="text-gray-500 dark:text-gray-300">schema</span>
-              <span class="font-mono">{use.name}</span>
+              <span class="text-gray-500 dark:text-gray-300">
+                {if use.kind == :definition, do: "API definition", else: "schema"}
+              </span>
+              <span class="font-mono">
+                {if use.kind == :definition, do: use.definition_name, else: use.name}
+              </span>
             <% end %>
           </li>
         </ul>
@@ -703,11 +738,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
 
   attr :schema, :any, required: true
   attr :target, :any, required: true
+  attr :tenant_id, :string, required: true
+  attr :can_write, :boolean, required: true
+  attr :history, :boolean, required: true
 
   defp row_buttons(assigns) do
     ~H"""
     <div class="flex justify-end gap-2">
+      <%!-- The schema's versions (`Workbench.SchemaHistoryItem`), for
+         everyone who may read the schema; restoring one asks for write
+         access there. --%>
       <button
+        :if={@history}
+        type="button"
+        id={"pipelines-schema-history-#{@schema.id}"}
+        data-workbench-open={SchemaHistoryItem.key(@tenant_id, @schema.id)}
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+      >
+        History
+      </button>
+      <button
+        :if={@can_write}
         type="button"
         id={"pipelines-schema-edit-#{@schema.id}"}
         phx-click="edit"
@@ -718,6 +769,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
         Edit
       </button>
       <button
+        :if={@can_write}
         type="button"
         id={"pipelines-schema-delete-#{@schema.id}"}
         phx-click="delete"
@@ -776,8 +828,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
           </div>
         </div>
       </div>
-      <div :if={@ctx.can_write} class="flex-shrink-0 basis-full sm:basis-auto">
-        <.row_buttons schema={@item} target={@ctx.myself} />
+      <div
+        :if={@ctx.can_write or @ctx.history}
+        class="flex-shrink-0 basis-full sm:basis-auto"
+      >
+        <.row_buttons
+          schema={@item}
+          target={@ctx.myself}
+          tenant_id={@ctx.tenant_id}
+          can_write={@ctx.can_write}
+          history={@ctx.history}
+        />
       </div>
     </div>
     """
@@ -935,7 +996,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
               <.alternera_expandable_tree
                 entries={tree_entries(@labels_tree, @labels_expanded, @uses, @group_by_keys)}
                 renderer={__MODULE__}
-                ctx={%{myself: @myself, can_write: @can_write}}
+                ctx={
+                  %{
+                    myself: @myself,
+                    can_write: @can_write,
+                    history: @history?,
+                    tenant_id: @tenant_id
+                  }
+                }
                 target={@myself}
                 id_prefix="pipelines-schemas-tree"
               />
@@ -951,7 +1019,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
                       <th>Labels</th>
                       <th class="text-right">Revision</th>
                       <th>Used by</th>
-                      <th :if={@can_write}><span class="sr-only">Actions</span></th>
+                      <th :if={@can_write or @history?}><span class="sr-only">Actions</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -975,8 +1043,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemasTab do
                       <td id={"pipelines-schema-uses-#{schema.id}"} class="min-w-[12rem]">
                         <.uses_list uses={uses_of(@uses, schema.name)} />
                       </td>
-                      <td :if={@can_write} class="whitespace-nowrap text-right">
-                        <.row_buttons schema={schema} target={@myself} />
+                      <td :if={@can_write or @history?} class="whitespace-nowrap text-right">
+                        <.row_buttons
+                          schema={schema}
+                          target={@myself}
+                          tenant_id={@tenant_id}
+                          can_write={@can_write}
+                          history={@history?}
+                        />
                       </td>
                     </tr>
                   </tbody>

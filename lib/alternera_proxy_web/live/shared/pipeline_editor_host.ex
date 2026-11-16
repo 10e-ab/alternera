@@ -33,6 +33,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineFromExchange
   alias AlterneraProxy.Pipelines.Releases
@@ -113,7 +114,9 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
   @doc """
   A pipeline not saved yet, for `params`: a blank one, or one seeded from
   the recorded exchange `"from_exchange"` when the monitor or Search sent
-  the operator here through "Create Pipeline". Nothing is created until the
+  the operator here through "Create Pipeline", or from an API definition's
+  operation `"from_operation"` (`ApiDefinitions.PipelineSeed`) when its
+  drift report did. Nothing is created until the
   operator saves.
 
   Answers `{pipeline, nil}`, or `{blank_pipeline, message}` when the seed
@@ -143,6 +146,18 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
         log.(:error, "Failed to load exchange #{exchange_id}: #{inspect(error)}")
 
         {blank_pipeline(tenant_id), "Request not found."}
+    end
+  end
+
+  def new_pipeline(%{"from_operation" => value}, user, tenant_id, log)
+      when is_binary(value) and value != "" do
+    case PipelineSeed.pipeline(value, tenant_id, user) do
+      {:ok, pipeline} ->
+        {pipeline, nil}
+
+      {:error, message} ->
+        log.(:warning, "Cannot seed a pipeline from operation #{inspect(value)}: #{message}")
+        {blank_pipeline(tenant_id), message}
     end
   end
 

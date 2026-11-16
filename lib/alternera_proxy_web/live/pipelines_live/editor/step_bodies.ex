@@ -179,6 +179,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             step_id={Map.get(@ctx.info, @node.key, %{id: nil}).id}
             cache_ids={@ctx.cache_ids}
             store_names={@ctx.store_names}
+            api_definitions={Map.get(@ctx, :api_definitions, [])}
             shared_names={
               SharedNames.for_plugin(@ctx.shared_names, @node.plugin, @ctx.shared_names_here)
             }

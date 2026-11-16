@@ -254,6 +254,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     default: [],
     doc: "the tenant's store names (`StoreRefs.tenant_names/1`), a step editor's `store_names`"
 
+  attr :api_definitions, :list,
+    default: [],
+    doc:
+      "the tenant's API definitions (`ApiDefinitions.StepSettings.editor_list/1`), a step editor's `api_definitions`"
+
   attr :shared_names, :map,
     default: %{},
     doc:
@@ -334,6 +339,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       name_hints: Map.put(assigns.name_hints || %{}, :vars, Draft.var_hints(sections)),
       error_keys: EditorTree.error_handling_keys(sections),
       store_names: assigns.store_names,
+      api_definitions: assigns.api_definitions,
       shared_names: assigns.shared_names,
       shared_names_here: SharedNames.in_lists(stored),
       configured_by: assigns.configured_by,
