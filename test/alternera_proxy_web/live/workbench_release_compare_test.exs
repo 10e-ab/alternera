@@ -108,7 +108,13 @@ defmodule AlterneraProxyWeb.WorkbenchReleaseCompareTest do
 
     p = "#p0-release-compare"
     assert view |> element("#{p}-count-changed") |> render() =~ "1"
-    assert view |> element("#{p}-meaning") |> render() =~ "activating release #{ctx.ready.number}"
+    # Named by its version (`Releases.create/3` gives the next minor).
+    assert is_binary(ctx.ready.version)
+
+    assert view |> element("#{p}-meaning") |> render() =~
+             "activating release #{ctx.ready.version}"
+
+    assert has_element?(view, "#{p}-to option[selected]", "Release #{ctx.ready.version}: Next")
     assert has_element?(view, "#{p}-host-0 [data-mark='changed']", ctx.pipeline.name)
 
     card = "#{p}-pipeline-#{ctx.pipeline.id}"

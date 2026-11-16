@@ -19,8 +19,10 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   The definition is read when the pipeline is prepared, not while it
   runs: `api_definition` is marked `api_definition: true`
   (`AlterneraProxy.Plugin.schema_field`), so the host hands `init/1` the
-  definition compiled, at the revision the traffic reads (the active
-  release's on live traffic under release control). Where no tenant is at
+  definition compiled: the release that `api_definition_version` (a
+  version range, `^1.4`) picks, or with `draft` or none the revision the
+  traffic reads (the active release's on live traffic under release
+  control). Where no tenant is at
   hand (a save's checks, the editor) `init/1` sees the name and checks
   the rest.
 
@@ -62,7 +64,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   @request_checks ~w(path query headers body)
   @response_checks ~w(status headers body)
-  @keys ~w(direction api_definition on_invalid targets) ++
+  @keys ~w(direction api_definition api_definition_version on_invalid targets) ++
           Enum.uniq(@request_checks ++ @response_checks)
   @on_invalid ~w(fail continue)
   @directions ~w(request response)
@@ -502,7 +504,15 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         configurable: false,
         api_definition: true,
         description:
-          "The name of an API definition on the APIs tab. Live traffic under release control reads the revision the active release pinned; preview traffic and tests read the stored one."
+          "The name of an API definition on the APIs tab. Which of its versions the step checks against is api_definition_version."
+      },
+      %{
+        key: "api_definition_version",
+        type: :string,
+        required: false,
+        configurable: false,
+        description:
+          "The release of the API definition the step checks against: a version range (^1.4, ~1.4.2, 1.x, or an exact 1.4.0) picks the highest release it matches; draft, or none, reads the definition as it is stored. A pipeline release refuses a draft link. Under release control, live traffic picks among the releases made before the active pipeline release went live."
       },
       check("path", "On a request: the operation's path parameters."),
       check("query", "On a request: the operation's query parameters."),
@@ -544,13 +554,23 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
     }
 
   @impl true
-  def describe(%{"api_definition" => name, "direction" => "response"}) when is_binary(name),
-    do: "Checks the response against API definition #{name}"
+  def describe(%{"api_definition" => name, "direction" => "response"} = settings)
+      when is_binary(name),
+      do: "Checks the response against API definition #{name}#{version_text(settings)}"
 
-  def describe(%{"api_definition" => name}) when is_binary(name),
-    do: "Checks the request against API definition #{name}"
+  def describe(%{"api_definition" => name} = settings) when is_binary(name),
+    do: "Checks the request against API definition #{name}#{version_text(settings)}"
 
   def describe(_settings), do: "Checks the message against an API definition"
+
+  defp version_text(%{"api_definition_version" => version}) when is_binary(version) do
+    case String.trim(version) do
+      "" -> " (draft)"
+      version -> " #{version}"
+    end
+  end
+
+  defp version_text(_settings), do: " (draft)"
 
   @impl true
   def raises(_settings), do: ["validation"]

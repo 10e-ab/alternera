@@ -43,11 +43,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
 
   @doc """
   The definition `name` at `revision` with `document` and `base_path`, as
-  the step reads it: `{:ok, compiled}` or `{:error, reason}` (a schema
+  the step reads it (`version`, when given, the release it was read
+  from): `{:ok, compiled}` or `{:error, reason}` (a schema
   that refers to a component or a registry schema there is none of).
   """
   @spec compile(map(), Closure.lookup()) :: {:ok, map()} | {:error, String.t()}
-  def compile(%{name: name, revision: revision, base_path: base_path, document: document}, lookup)
+  def compile(
+        %{name: name, revision: revision, base_path: base_path, document: document} = definition,
+        lookup
+      )
       when is_map(document) do
     paths = if is_map(document["paths"]), do: document["paths"], else: %{}
 
@@ -79,6 +83,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
          %{
            "name" => name,
            "revision" => revision,
+           "version" => Map.get(definition, :version),
            "base_path" => base_path,
            "operations" => Enum.reverse(operations)
          }}

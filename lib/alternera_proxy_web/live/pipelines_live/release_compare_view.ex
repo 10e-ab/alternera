@@ -228,7 +228,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
         >
           <input type="hidden" name="pipeline_id" value={@entry.id} />
           <label for={"#{@id}-revision"} class="text-gray-500 dark:text-gray-400">
-            Release {@edit.number} holds
+            Release {@edit.ref} holds
           </label>
           <select
             id={"#{@id}-revision"}
@@ -392,7 +392,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareView do
               phx-value-id={@entry.id}
               phx-target={@target}
               disabled={not @edit.can_write? or MapSet.size(@taken_out) == 0}
-              data-confirm={"Take #{MapSet.size(@taken_out)} change(s) out of release #{@edit.number}? The release will hold a new save of #{@entry.name} without them; what is saved keeps them."}
+              data-confirm={"Take #{MapSet.size(@taken_out)} change(s) out of release #{@edit.ref}? The release will hold a new save of #{@entry.name} without them; what is saved keeps them."}
               class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
             >
               Remove from release ({MapSet.size(@taken_out)})

@@ -134,7 +134,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
 
     %{
       id: release.id,
-      number: release.number,
+      ref: release.version || release.number,
       held: MapSet.new(Map.keys(selection)),
       pipelines:
         for {id, revision} <- selection, row = rows[id], into: %{} do
@@ -241,10 +241,10 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
 
   # What the comparison stands for, when it is one of the buttons'.
   defp meaning(:live, %{activated_at: nil} = release, _current),
-    do: "What activating release #{release.number} changes for traffic."
+    do: "What activating #{ref(release)} changes for traffic."
 
   defp meaning(:live, %{id: id} = release, current) when id != current,
-    do: "What rolling back to release #{release.number} changes for traffic."
+    do: "What rolling back to #{ref(release)} changes for traffic."
 
   defp meaning(:live, :saved, _current),
     do: "What releasing everything saved would change for traffic."
@@ -256,9 +256,14 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
     do: "What releasing the #{length(ids)} selected pipelines would change for traffic."
 
   defp meaning(%{activated_at: %DateTime{}} = before, %{activated_at: %DateTime{}} = release, _),
-    do: "What changed from release #{before.number} to release #{release.number}."
+    do: "What changed from #{ref(before)} to #{ref(release)}."
 
   defp meaning(_from, _to, _current), do: nil
+
+  # A release in a sentence: by its version, else by its number (one made
+  # live at once, or before releases had versions, has none).
+  defp ref(%{version: version}) when is_binary(version), do: "release #{version}"
+  defp ref(%{number: number}), do: "release #{number}"
 
   # A selection is offered only where it is one of the sides: the tab
   # cannot make up another.
@@ -492,7 +497,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
               phx-click="pick_all"
               phx-target={@myself}
               class="alternera-check"
-            /> Tick the pipelines to take out of release {@state.editable.number}.
+            /> Tick the pipelines to take out of release {@state.editable.ref}.
           </label>
           <span class="flex-1"></span>
           <button
@@ -501,7 +506,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
             phx-click="remove"
             phx-target={@myself}
             disabled={not @state.editable.can_write? or MapSet.size(@state.picked) == 0}
-            data-confirm={"Take #{MapSet.size(@state.picked)} pipeline(s) out of release #{@state.editable.number}?"}
+            data-confirm={"Take #{MapSet.size(@state.picked)} pipeline(s) out of release #{@state.editable.ref}?"}
             class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
           >
             Remove from release ({MapSet.size(@state.picked)})
@@ -525,7 +530,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
             picked={MapSet.member?(@state.picked, entry.id)}
             pick_label={"Take #{entry.name} out of the release"}
             split={split?(edit(@state, entry.id))}
-            split_hint={"Tick the changes to take out of release #{@state.editable && @state.editable.number}."}
+            split_hint={"Tick the changes to take out of release #{@state.editable && @state.editable.ref}."}
             change_label="Take this change out of the release"
             taken_out={Map.get(@state.taken_out, entry.id)}
             edit={edit(@state, entry.id)}
@@ -562,7 +567,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
 
       pipeline ->
         Map.merge(pipeline, %{
-          number: editable.number,
+          ref: editable.ref,
           can_write?: editable.can_write?,
           taken_out: Map.get(state.taken_out, id, MapSet.new())
         })
@@ -726,7 +731,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
       fn ->
         Releases.leave_out(tenant_id, state.editable.id, id, picks, user)
       end,
-      "Took #{length(picks)} change(s) out of release #{state.editable && state.editable.number}"
+      "Took #{length(picks)} change(s) out of release #{state.editable && state.editable.ref}"
     )
   end
 
@@ -743,7 +748,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
         fn ->
           Releases.change_selection(tenant_id, state.editable.id, user, remove: [id])
         end,
-        "Took the pipeline out of release #{state.editable && state.editable.number}"
+        "Took the pipeline out of release #{state.editable && state.editable.ref}"
       )
     end
   end
@@ -761,7 +766,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
               revisions: %{id => revision}
             )
           end,
-          "Release #{state.editable && state.editable.number} holds revision #{revision}"
+          "Release #{state.editable && state.editable.ref} holds revision #{revision}"
         )
 
       _invalid ->

@@ -9,7 +9,9 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   archive's `schemas/` carries them) and either its hosts or its reverse
   site, by the site's name: a site's id means nothing in another tenant.
   Not its revision, nor the schema revisions it recorded, which are the
-  source tenant's.
+  source tenant's. Its releases (`Pipelines.ApiDefinitionRelease`) go
+  with it under `releases`, each whole: document, schemas with their
+  bodies, the dependencies it took.
 
   On import a definition is matched by its name: created when the tenant
   has none, skipped under Create only when it has one, left as it is when
@@ -19,6 +21,12 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   definitions are written after the file's schemas, since a save refuses
   a reference to a schema the tenant does not have; the preview checks
   every reference against the stored schemas and the file's.
+
+  A release the file brings is written, marked imported, when the
+  definition here has no release of that version; one it has is kept, and
+  a file's that differs from it is reported (a release never changes). A
+  definition skipped (Create only) or refused brings none. The preview
+  says how many are new for each definition.
   """
 
   require Logger
@@ -26,10 +34,14 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   alias AlterneraProxy.ExportImport.Format
   alias AlterneraProxy.ExportImport.Refusals
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitionRelease
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
+  alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Repo
+  alias AlterneraProxy.SystemActor
 
   @empty_results %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
 
@@ -41,8 +53,8 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   The export document of `definition`; `site_names` is `%{site id =>
   name}` of its tenant (`site_names/1`).
   """
-  @spec document(map(), %{String.t() => String.t()}) :: map()
-  def document(definition, site_names) do
+  @spec document(map(), %{String.t() => String.t()}, [map()]) :: map()
+  def document(definition, site_names, releases \\ []) do
     base = %{
       "format_version" => Format.current_version(),
       "resource_type" => "api_definition",
@@ -56,9 +68,51 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
     base =
       if definition.base_path, do: Map.put(base, "base_path", definition.base_path), else: base
 
+    base =
+      if releases == [],
+        do: base,
+        else: Map.put(base, "releases", Enum.map(sort_releases(releases), &release_document/1))
+
     case definition.reverse_site_id do
       nil -> Map.put(base, "hosts", definition.hosts || [])
       site_id -> Map.put(base, "reverse_site", Map.get(site_names, site_id, site_id))
+    end
+  end
+
+  defp sort_releases(releases), do: Enum.sort_by(releases, &Semver.sort_key(&1.version))
+
+  defp release_document(release) do
+    %{
+      "version" => release.version,
+      "revision" => release.revision,
+      "base_path" => release.base_path,
+      "document" => release.document,
+      "schemas" => release.schemas,
+      "dependencies" => release.dependencies,
+      "notes" => release.notes
+    }
+  end
+
+  @doc """
+  `{:ok, %{definition id => [release]}}` of `tenant_id`, for `document/3`,
+  or `:error` (logged).
+  """
+  @spec releases_by_definition(String.t()) :: {:ok, %{String.t() => [map()]}} | :error
+  def releases_by_definition(tenant_id) do
+    case ApiDefinitionRelease.list_for_tenant(tenant_id,
+           actor: SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, releases} ->
+        {:ok, Enum.group_by(releases, & &1.api_definition_id)}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read the API definition releases of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        :error
     end
   end
 
@@ -133,7 +187,11 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
         skip: length(unchanged) + length(skipped)
       }
 
-      {summary, changes, Enum.map(errors, &refusal_line/1), duplicate_warnings(definitions)}
+      release_lines =
+        release_warnings(definitions, by_name, Enum.map(errors, &elem(&1, 0)), mode, tenant_id)
+
+      {summary, changes, Enum.map(errors, &refusal_line/1),
+       duplicate_warnings(definitions) ++ release_lines}
     else
       {:error, message} -> {%{create: 0, update: 0, skip: 0}, [], [message], []}
     end
@@ -149,8 +207,8 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   def apply(results, definitions, tenant_id, mode, actor) do
     with {:ok, by_name} <- stored(tenant_id),
          {:ok, sites} <- sites_by_name(tenant_id) do
-      {written, unchanged, skipped, errors} = plan(definitions, by_name, sites, mode)
-      errors = Enum.map(errors, &refusal_line/1)
+      {written, unchanged, skipped, refusals} = plan(definitions, by_name, sites, mode)
+      errors = Enum.map(refusals, &refusal_line/1)
 
       if errors != [],
         do: Logger.warning("Import: API definitions refused: #{Enum.join(errors, "; ")}")
@@ -171,11 +229,192 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
           do: [tenant: tenant_id, actor: actor],
           else: [tenant: tenant_id, authorize?: false]
 
-      Enum.reduce(written, results, &write(&1, tenant_id, opts, &2))
+      {results, failed} =
+        Enum.reduce(written, {results, []}, fn {data, _attrs, _existing} = entry, {acc, failed} ->
+          case write(entry, tenant_id, opts, acc) do
+            {:ok, acc} -> {acc, failed}
+            {:error, acc} -> {acc, [data["name"] | failed]}
+          end
+        end)
+
+      # A definition skipped, refused or not written brings no releases.
+      blocked =
+        MapSet.new(Enum.map(skipped, & &1["name"]) ++ Enum.map(refusals, &elem(&1, 0)) ++ failed)
+
+      write_releases(results, definitions, blocked, tenant_id, actor)
     else
       {:error, message} ->
         Enum.reduce(definitions, results, &failure(&2, &1["name"], message))
     end
+  end
+
+  # ---- Releases ----------------------------------------------------------------
+
+  # A release the file brings is written when this tenant's definition of
+  # that name has no release of its version; one it has is left when it
+  # holds the same document and schemas, and reported when it differs (a
+  # release never changes). A definition skipped or refused brings none.
+  defp write_releases(results, definitions, blocked, tenant_id, actor) do
+    with {:ok, by_name} <- stored(tenant_id),
+         {:ok, existing} <- stored_versions(tenant_id) do
+      definitions
+      |> Enum.uniq_by(& &1["name"])
+      |> Enum.reject(&MapSet.member?(blocked, &1["name"]))
+      |> Enum.reduce(results, fn data, acc ->
+        case Map.get(by_name, data["name"]) do
+          nil ->
+            acc
+
+          definition ->
+            here = Map.get(existing, definition.id, %{})
+
+            data
+            |> file_releases()
+            |> Enum.reduce(acc, &write_release(&1, definition, here, tenant_id, actor, &2))
+        end
+      end)
+    else
+      _failed ->
+        failure(results, "(releases)", "the stored releases could not be read")
+    end
+  end
+
+  # `{:ok, %{definition id => %{version => release id}}}`: which versions
+  # are taken, without reading the releases whole; one is read only when
+  # the file brings the same version (`same_as_here?/3`).
+  defp stored_versions(tenant_id) do
+    case Versions.index(tenant_id) do
+      {:ok, entries} ->
+        {:ok,
+         entries
+         |> Enum.group_by(& &1.api_definition_id)
+         |> Map.new(fn {id, rows} -> {id, Map.new(rows, &{&1.version, &1.id})} end)}
+
+      # Logged by `index/1`.
+      :error ->
+        :error
+    end
+  end
+
+  defp same_as_here?(tenant_id, release_id, data) do
+    case Versions.fetch(tenant_id, release_id) do
+      {:ok, release} -> same_release?(release, data)
+      # Logged by `fetch/2`; reported as differing, so nothing is written.
+      {:error, _message} -> false
+    end
+  end
+
+  defp write_release(data, definition, here, tenant_id, actor, results) do
+    case Map.get(here, data["version"]) do
+      nil ->
+        %{
+          tenant_id: tenant_id,
+          api_definition_id: definition.id,
+          name: definition.name,
+          namespace: definition.namespace,
+          version: data["version"],
+          revision: data["revision"],
+          base_path: data["base_path"],
+          document: data["document"],
+          schemas: data["schemas"],
+          dependencies: data["dependencies"] || %{},
+          notes: data["notes"],
+          imported: true
+        }
+        |> then(
+          &Ash.Changeset.for_create(ApiDefinitionRelease, :create, &1,
+            actor: actor || SystemActor.new()
+          )
+        )
+        |> Ash.create(tenant: tenant_id)
+        |> case do
+          {:ok, _release} ->
+            results
+
+          {:error, error} ->
+            Logger.warning(
+              "Failed to import release #{data["version"]} of API definition " <>
+                "#{definition.name}: #{inspect(error)}"
+            )
+
+            failure(results, definition.name, "release #{data["version"]}: #{error_line(error)}")
+        end
+
+      release_id ->
+        if same_as_here?(tenant_id, release_id, data) do
+          results
+        else
+          Logger.warning(
+            "Import: release #{data["version"]} of API definition #{definition.name} " <>
+              "differs from the one here; not imported"
+          )
+
+          failure(
+            results,
+            definition.name,
+            "release #{data["version"]} differs from the one here, which is kept"
+          )
+        end
+    end
+  end
+
+  defp same_release?(release, data),
+    do:
+      release.document == data["document"] and
+        bodies(release.schemas) == bodies(data["schemas"])
+
+  defp bodies(schemas) when is_map(schemas),
+    do: Map.new(schemas, fn {name, entry} -> {name, entry["body"]} end)
+
+  defp bodies(_schemas), do: %{}
+
+  # The file's releases that read: a version, a document and its schemas.
+  defp file_releases(%{"releases" => releases}) when is_list(releases) do
+    Enum.filter(releases, fn release ->
+      is_map(release) and Semver.valid?(release["version"]) and is_map(release["document"]) and
+        is_map(release["schemas"]) and is_integer(release["revision"])
+    end)
+  end
+
+  defp file_releases(_data), do: []
+
+  defp release_warnings(definitions, by_name, refused, mode, tenant_id) do
+    existing =
+      case stored_versions(tenant_id) do
+        {:ok, existing} -> existing
+        :error -> %{}
+      end
+
+    for data <- Enum.uniq_by(definitions, & &1["name"]),
+        data["name"] not in refused,
+        releases = file_releases(data),
+        releases != [],
+        stored = Map.get(by_name, data["name"]),
+        not (stored != nil and mode == :create_only),
+        line <- release_lines(data, releases, stored, existing, tenant_id),
+        do: line
+  end
+
+  defp release_lines(data, releases, stored, existing, tenant_id) do
+    here = if stored, do: Map.get(existing, stored.id, %{}), else: %{}
+
+    {new, kept} = Enum.split_with(releases, &(not Map.has_key?(here, &1["version"])))
+
+    differing =
+      for release <- kept,
+          not same_as_here?(tenant_id, Map.fetch!(here, release["version"]), release),
+          do: release["version"]
+
+    versions = releases |> Enum.map(& &1["version"]) |> Semver.sort_desc() |> Enum.join(", ")
+
+    [
+      "API definition #{data["name"]}: the file holds releases #{versions}; " <>
+        "#{length(new)} new here"
+    ] ++
+      for version <- differing,
+          do:
+            "API definition #{data["name"]}: release #{version} differs from the one here, " <>
+              "which is kept"
   end
 
   defp write({data, attrs, nil}, tenant_id, opts, results) do
@@ -192,11 +431,11 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   end
 
   defp count({:ok, _definition}, key, _data, results),
-    do: update_in(results, [:api_definitions, key], &(&1 + 1))
+    do: {:ok, update_in(results, [:api_definitions, key], &(&1 + 1))}
 
   defp count({:error, error}, _key, data, results) do
     Logger.warning("Failed to import API definition #{inspect(data["name"])}: #{inspect(error)}")
-    failure(results, data["name"], error_line(error))
+    {:error, failure(results, data["name"], error_line(error))}
   end
 
   defp failure(results, name, message) do

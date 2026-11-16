@@ -22,7 +22,7 @@ What travels:
 | Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, deadline, body limit and over-limit action, failure log level, parameters and context, the steps of `before`, `implementation`, `after` and `on_error` (each step's plugin and `configuration`), [pipeline tests](pipeline-tests.md) | Compiled versions, executions                 |
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all** only | Id, the pipeline it was saved from, version history |
 | Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter or another schema refers to as `registry:<name>` | Id, revision, version history |
-| API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name | Id, revision, the schema revisions it recorded, version history |
+| API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name; its [releases](api-definitions.md#releases), each with its document, schemas and the library versions it took | Id, revision, the schema revisions it recorded, version history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth
@@ -95,6 +95,12 @@ this": untick what you want to leave out or keep as it is.
   refers to a schema you left out then needs the target to have it, or
   the preview refuses it. Untick **Schemas** or **API definitions** under
   **Include:** to leave them all out.
+  A definition brings its releases: one whose version the target's
+  definition has not got is added, marked imported; one it has is kept,
+  and a warning says when the file's differs from it (a release never
+  changes). The preview says how many releases are new for each
+  definition. Import the definitions before a pipeline release that uses
+  them, so that its live traffic sees them.
 - **Settings** are listed by group, with each setting whose value
   differs from the target's, old and new. Untick a group to leave it out
   whole, or one setting to keep the target's value. A group that would

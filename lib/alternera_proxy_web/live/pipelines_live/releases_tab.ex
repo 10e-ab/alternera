@@ -25,10 +25,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Pipelines.VariableManifest
   alias AlterneraProxy.Testing.ManifestVariables
@@ -52,7 +54,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
      |> assign(:variables_for, nil)
      |> assign(:added, [])
      |> assign(:call_graph, %{})
-     |> assign(:proxy_user_filter, "")}
+     |> assign(:proxy_user_filter, "")
+     |> assign(:version, nil)
+     |> assign(:version_errors, [])
+     |> assign(:refusal, nil)
+     |> assign(:control_refusal, nil)}
   end
 
   @impl true
@@ -108,6 +114,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
           }
         />
       </div>
+
+      <.callout :if={@control_refusal} id="pipelines-releases-control-refusal" kind={:error}>
+        <:title>{@control_refusal.title}</:title>
+        {@control_refusal.message}
+      </.callout>
 
       <%= if @tenant && @tenant.release_control do %>
         <.alternera_section title="Not released">
@@ -198,7 +209,50 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                 </button>
               </div>
             </.callout>
-            <div class="flex items-center gap-2">
+            <.callout :if={@refusal} id="pipelines-releases-refusal" kind={:error}>
+              <:title>{@refusal.title}</:title>
+              {@refusal.message}
+            </.callout>
+            <div class="flex flex-wrap items-start gap-2">
+              <div id="pipelines-releases-version-field">
+                <div class="flex items-center gap-1">
+                  <input
+                    type="text"
+                    id="pipelines-releases-version"
+                    name="version"
+                    value={@version}
+                    maxlength="40"
+                    placeholder="1.0.0"
+                    aria-label="Release version"
+                    aria-invalid={@version_errors != [] && "true"}
+                    aria-describedby={@version_errors != [] && "pipelines-releases-version-errors"}
+                    title="MAJOR.MINOR.PATCH, unique among the releases"
+                    class={[
+                      "alternera-input-sm w-28 font-mono",
+                      @version_errors != [] && "alternera-input-error"
+                    ]}
+                  />
+                  <button
+                    :for={part <- ~w(patch minor major)}
+                    type="button"
+                    id={"pipelines-releases-version-#{part}"}
+                    phx-click="suggest_version"
+                    phx-value-part={part}
+                    phx-target={@myself}
+                    title={"Fill in the next #{part}: #{next_version(@releases, part)}"}
+                    class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                  >
+                    {String.capitalize(part)}
+                  </button>
+                </div>
+                <p
+                  :if={@version_errors != []}
+                  id="pipelines-releases-version-errors"
+                  class="mt-1 text-xs text-red-600 dark:text-red-400"
+                >
+                  {Enum.join(@version_errors, "; ")}
+                </p>
+              </div>
               <input
                 type="text"
                 name="name"
@@ -400,6 +454,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
           <thead>
             <tr>
               <th>#</th>
+              <th>Version</th>
               <th>Name</th>
               <th>Status</th>
               <th>When</th>
@@ -410,6 +465,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
           <tbody>
             <tr :for={release <- @releases} id={"release-#{release.id}"}>
               <td>{release.number}</td>
+              <td id={"release-version-#{release.id}"} class="font-mono">
+                {release.version || "—"}
+              </td>
               <td>
                 {release.name || "—"}
                 <span
@@ -481,7 +539,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                     phx-click="activate"
                     phx-value-id={release.id}
                     phx-target={@myself}
-                    data-confirm={"Everyone gets release #{release.number}'s pipelines. Activate?"}
+                    data-confirm={"Everyone gets #{ref(release)}'s pipelines. Activate?"}
                     class="alternera-btn alternera-btn-primary alternera-btn-xs"
                   >
                     Activate
@@ -504,7 +562,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                   phx-click="discard"
                   phx-value-id={release.id}
                   phx-target={@myself}
-                  data-confirm={"Delete release #{release.number}? The saved pipelines stay."}
+                  data-confirm={"Delete #{ref(release)}? The saved pipelines stay."}
                   class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
                 >
                   Delete
@@ -519,7 +577,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                   phx-click="roll_back"
                   phx-value-id={release.id}
                   phx-target={@myself}
-                  data-confirm={"Everyone goes back to release #{release.number}. Roll back?"}
+                  data-confirm={"Everyone goes back to #{ref(release)}. Roll back?"}
                   class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
                 >
                   Roll back
@@ -541,7 +599,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
         phx-mounted={JS.dispatch("alternera:scroll-into-view")}
       >
         <.alternera_section
-          title={"Release #{panel.release.number} needs tenant variables"}
+          title={"#{Releases.label(panel.release)} needs tenant variables"}
           description="Its pipelines reference these. Activate is refused while any is missing or of the other kind; a differing value is yours to update or keep."
         >
           <VariableManifestForm.variables_form
@@ -579,7 +637,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                   if VariableManifest.missing(panel.items) != [],
                     do: "Fill in the missing variables first"
                 }
-                data-confirm={"Everyone gets release #{panel.release.number}'s pipelines. Activate?"}
+                data-confirm={"Everyone gets #{ref(panel.release)}'s pipelines. Activate?"}
                 class="alternera-btn alternera-btn-primary"
               >
                 Activate
@@ -603,8 +661,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
           else: Releases.turn_on(tenant, user)
 
       case result do
-        {:ok, _tenant} -> socket |> assign(:new_token, nil) |> load()
-        {:error, _logged} -> put_flash(socket, :error, "Release control could not be changed")
+        {:ok, _tenant} ->
+          socket |> assign(:new_token, nil) |> assign(:control_refusal, nil) |> load()
+
+        {:error, error} ->
+          {_version, message} = refusal_messages(error)
+
+          assign(
+            socket,
+            :control_refusal,
+            refusal("Release control could not be changed", message)
+          )
       end
     end)
   end
@@ -622,6 +689,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     {:noreply,
      socket
      |> assign(:chosen, chosen)
+     |> assign(:version, Map.get(params, "version", socket.assigns.version))
      |> assign(:add_to, params["add_to"] || socket.assigns.add_to)
      |> assign(:compare_with, params["compare_with"] || socket.assigns.compare_with)}
   end
@@ -642,8 +710,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             )
             |> load()
 
-          {:error, _logged} ->
-            put_flash(socket, :error, "The pipelines could not be added to the release")
+          {:error, error} ->
+            {_version, message} = refusal_messages(error)
+
+            socket
+            |> assign(:version_errors, [])
+            |> assign(
+              :refusal,
+              refusal("The pipelines could not be added to the release", message)
+            )
         end
       end
     end)
@@ -664,18 +739,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     with_write(socket, "create a release", fn socket ->
       %{tenant_id: tenant_id, current_user: user} = socket.assigns
 
+      version = text(params["version"])
+
       case Releases.create(tenant_id, user,
              pipeline_ids: params["pipeline_ids"] || [],
+             version: version,
              name: text(params["name"]),
              note: text(params["note"])
            ) do
         {:ok, release} ->
-          socket |> put_flash(:info, "Release #{release.number} is ready") |> load()
+          socket |> put_flash(:info, "#{Releases.label(release)} is ready") |> load()
 
-        {:error, _logged} ->
-          put_flash(socket, :error, "The release could not be created")
+        # Logged by `Releases.create/3`; the version field shows its own
+        # errors, the callout every other reason in full.
+        {:error, error} ->
+          {version_errors, message} = refusal_messages(error)
+
+          socket
+          |> assign(:version, version)
+          |> assign(:version_errors, version_errors)
+          |> assign(:refusal, refusal("The release could not be created", message))
       end
     end)
+  end
+
+  def handle_event("suggest_version", %{"part" => part}, socket) do
+    {:noreply,
+     socket
+     |> assign(:version, next_version(socket.assigns.releases, part))
+     |> assign(:version_errors, [])}
   end
 
   def handle_event("compare_selected", _params, socket) do
@@ -704,7 +796,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
         {:ok, release} ->
           socket
           |> assign(:variables_for, nil)
-          |> put_flash(:info, "Release #{release.number} is live")
+          |> put_flash(:info, "#{Releases.label(release)} is live")
           |> load()
 
         # The variables changed since the page was drawn: the forms open.
@@ -789,7 +881,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
          {:ok, exported} <- Exporter.export_release(release, scope) do
       {:noreply,
        push_event(socket, "download", %{
-         filename: "release-#{release.number}.yaml",
+         filename: "release-#{release.version || release.number}.yaml",
          content: exported |> Exporter.to_yaml() |> Base.encode64(),
          content_type: "application/x-yaml"
        })}
@@ -805,7 +897,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
       case Releases.roll_back(tenant_id, id, user) do
         {:ok, release} ->
-          socket |> put_flash(:info, "Release #{release.number} is live") |> load()
+          socket |> put_flash(:info, "#{Releases.label(release)} is live") |> load()
 
         {:error, _logged} ->
           put_flash(socket, :error, "The release could not be rolled back")
@@ -884,10 +976,64 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     |> assign(:added, [])
     |> assign_call_graph(tenant_id, user)
     |> assign_releases(list_or_empty(Releases.list(tenant_id, user)))
+    |> assign_version_suggestion()
     |> assign(:proxy_users_licensed, Licensing.feature_enabled?(:compiled_proxy_users))
     |> assign(:proxy_users, proxy_users(tenant_id, user))
     |> assign(:workbench?, Workbench.enabled?())
   end
+
+  # A fresh form suggests the next minor; the errors of an earlier try go.
+  defp assign_version_suggestion(socket) do
+    socket
+    |> assign(:version, next_version(socket.assigns.releases, "minor"))
+    |> assign(:version_errors, [])
+    |> assign(:refusal, nil)
+  end
+
+  defp next_version(releases, part) when part in ~w(patch minor major) do
+    releases
+    |> Enum.map(& &1.version)
+    |> Enum.reject(&is_nil/1)
+    |> Semver.next(String.to_existing_atom(part))
+  end
+
+  # A refused create or add: the messages about the version, for the field,
+  # and one sentence for everything else (nil when there is nothing else),
+  # each in the words of the check that refused it (a draft link names
+  # every pipeline and step).
+  defp refusal_messages(%Ash.Error.Invalid{errors: errors}) do
+    {version, others} = Enum.split_with(errors, &match?(%{field: :version}, &1))
+
+    message =
+      case others |> Enum.map(&other_message/1) |> Enum.uniq() do
+        [] -> nil
+        messages -> Enum.map_join(messages, " ", &sentence/1)
+      end
+
+    {Enum.map(version, &ErrorMessage.field_message/1), message}
+  end
+
+  defp refusal_messages(error), do: {[], sentence(ErrorMessage.human(error))}
+
+  defp refusal(_title, nil), do: nil
+  defp refusal(title, message), do: %{title: title, message: message}
+
+  defp other_message(%{field: field} = error) when not is_nil(field),
+    do: "#{field} #{ErrorMessage.field_message(error)}"
+
+  defp other_message(error), do: ErrorMessage.field_message(error)
+
+  # Backend messages are lower case and unpunctuated, for joining.
+  defp sentence(message) do
+    {first, rest} = String.split_at(message, 1)
+    text = String.upcase(first) <> rest
+    if String.ends_with?(text, [".", "!", "?"]), do: text, else: text <> "."
+  end
+
+  # A release in a sentence: by its version, else by its number (one made
+  # live at once, or before releases had versions, has none).
+  defp ref(%{version: version}) when is_binary(version), do: "release #{version}"
+  defp ref(%{number: number}), do: "release #{number}"
 
   defp matches_filter?(user, filter) do
     String.contains?(

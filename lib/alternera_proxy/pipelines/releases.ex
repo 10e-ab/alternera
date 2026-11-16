@@ -104,6 +104,9 @@ defmodule AlterneraProxy.Pipelines.Releases do
 
   @doc "A release as a person reads it."
   @spec label(PipelineRelease.t()) :: String.t()
+  def label(%{version: version, name: name}) when is_binary(version),
+    do: if(name, do: "Release #{version}: #{name}", else: "Release #{version}")
+
   def label(%{number: number, name: nil}), do: "Release #{number}"
   def label(%{number: number, name: name}), do: "Release #{number}: #{name}"
 
@@ -514,6 +517,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
   @spec create(String.t(), term(), keyword()) :: {:ok, PipelineRelease.t()} | {:error, term()}
   def create(tenant_id, actor, opts \\ []) do
     write_row(:prepare, tenant_id, actor, %{
+      version: opts[:version],
       name: opts[:name],
       note: opts[:note],
       imported_from: opts[:imported_from],

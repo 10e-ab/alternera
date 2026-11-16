@@ -10,6 +10,10 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
   each other and going back to a release is one more release with its
   `items` (`Changes.ApplyRelease`). `items` is nil on a ready release.
 
+  `version` is a semantic version (`Pipelines.Semver`), unique in the
+  tenant; `number` counts every release, those made live at once (release
+  control turned on, a rollback) included, which have no version.
+
   `pinned_tests` holds the tests of those pipelines as the release froze them
   (`Testing.PipelineTests.freeze/2`), which its file carries. They hold
   recorded values and are not public: they leave only through
@@ -28,6 +32,7 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions.ValidVersion
   alias AlterneraProxy.Pipelines.ReleaseApi
 
   postgres do
@@ -80,6 +85,10 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
       argument :pipeline_ids, {:array, :uuid},
         description: "The pipelines it holds; every pipeline without it"
 
+      argument :version, :string,
+        constraints: [max_length: 40],
+        description: "MAJOR.MINOR.PATCH; the next minor without one"
+
       argument :name, :string, constraints: [max_length: 200]
       argument :note, :string, constraints: [max_length: 5000]
       run fn input, context -> ReleaseApi.create(input.arguments, context) end
@@ -122,7 +131,9 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
     create :prepare do
       primary? true
       description "A ready release: the chosen pipelines pinned, nothing live changes."
-      accept [:tenant_id, :name, :note, :imported_from]
+      accept [:tenant_id, :version, :name, :note, :imported_from]
+      change &ValidVersion.trim/2
+      validate {ValidVersion, []}
 
       argument :pipeline_ids, {:array, :uuid} do
         description "The pipelines to hold, at their current revision."
@@ -142,7 +153,9 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
 
     create :release do
       description "A release live at once: release control turned on, or a rollback."
-      accept [:tenant_id, :name, :note]
+      accept [:tenant_id, :version, :name, :note]
+      change &ValidVersion.trim/2
+      validate {ValidVersion, []}
 
       argument :from_release_id, :uuid do
         description "An earlier release of the tenant to go back to."
@@ -252,6 +265,15 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
       description "The tenant's release number, 1 for its first."
     end
 
+    attribute :version, :string do
+      public? true
+      constraints max_length: 40
+
+      description "MAJOR.MINOR.PATCH, unique in the tenant; a ready release made without " <>
+                    "one gets the next minor. Nil on one made live at once (release control " <>
+                    "turned on, a rollback) and on one made before releases had versions."
+    end
+
     attribute :name, :string do
       public? true
       constraints max_length: 200
@@ -295,6 +317,13 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
                     "active. Nil for a release made before definitions were pinned."
     end
 
+    attribute :api_releases_as_of, :utc_datetime_usec do
+      description "While it is active, live traffic picks among the API definition " <>
+                    "releases made by then (`ApiDefinitions.Versions.cutoff/2`): when it " <>
+                    "went live (a ready one when it was activated), or a rollback's release's. Nil before it was recorded: " <>
+                    "inserted_at stands in."
+    end
+
     attribute :activated_at, :utc_datetime_usec do
       public? true
       description "When it went live; nil while it is ready."
@@ -328,5 +357,6 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
 
   identities do
     identity :unique_number, [:tenant_id, :number]
+    identity :unique_version, [:tenant_id, :version]
   end
 end

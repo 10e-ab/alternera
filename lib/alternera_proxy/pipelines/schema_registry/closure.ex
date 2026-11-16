@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Closure do
   no `$id` of this form.
   """
 
+  alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
 
   @prefix "registry:"
@@ -32,7 +33,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Closure do
     "http://json-schema.org/draft-06/schema"
   ]
 
-  @type lookup :: (String.t() -> {:ok, map()} | :error)
+  @type lookup :: (String.t() -> {:ok, map()} | :error | {:error, String.t()})
 
   @doc "The `$ref` prefix of a registry reference."
   def prefix, do: @prefix
@@ -47,6 +48,42 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Closure do
   @spec valid_name?(term()) :: boolean()
   def valid_name?(name) when is_binary(name), do: Regex.match?(@name, name)
   def valid_name?(_), do: false
+
+  @doc """
+  A reference's name and version: `registry:orders/Order@^1.4` names
+  `orders/Order` in the release of `orders` that `^1.4` picks
+  (`ApiDefinitions.Versions`). `{"orders/Order", "^1.4"}`, the version nil
+  for a reference without one, which reads the stored schema.
+  """
+  @spec split_version(String.t()) :: {String.t(), String.t() | nil}
+  def split_version(reference) when is_binary(reference) do
+    case String.split(reference, "@", parts: 2) do
+      [name, version] -> {name, version}
+      [name] -> {name, nil}
+    end
+  end
+
+  @doc "A reference's name without its version (`split_version/1`)."
+  @spec base_name(String.t()) :: String.t()
+  def base_name(reference), do: reference |> split_version() |> elem(0)
+
+  @doc """
+  True when `reference` is a valid name (`valid_name?/1`), alone or with a
+  version: `draft` or a range (`Pipelines.Semver.parse_range/1`).
+  """
+  @spec valid_reference?(term()) :: boolean()
+  def valid_reference?(reference) when is_binary(reference) do
+    case split_version(reference) do
+      {name, nil} ->
+        valid_name?(name)
+
+      {name, version} ->
+        valid_name?(name) and
+          (Semver.draft?(version) or Semver.valid_range?(version))
+    end
+  end
+
+  def valid_reference?(_reference), do: false
 
   @doc "The `$ref` value naming `name`."
   @spec ref(String.t()) :: String.t()
@@ -105,6 +142,9 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Closure do
     case lookup.(name) do
       {:ok, body} when is_map(body) ->
         reach(references(body) ++ rest, lookup, Map.put(found, name, body))
+
+      {:error, reason} when is_binary(reason) ->
+        {:error, "#{name}: #{reason}"}
 
       _missing ->
         {:error, "no schema named #{name} in the registry"}

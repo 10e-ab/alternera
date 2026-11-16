@@ -249,6 +249,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
          "name" => release.name,
          "note" => release.note,
          "number" => release.number,
+         "version" => release.version,
          "exported_at" => DateTime.to_iso8601(DateTime.utc_now()),
          "pipelines" => exported
        }
@@ -729,7 +730,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     @pipeline_key_rank
     | head:
         Enum.uniq(
-          ~w(format_version resource_type name note number exported_at requires) ++
+          ~w(format_version resource_type name note number version exported_at requires) ++
             @pipeline_key_rank.head
         ),
       tail: (@pipeline_key_rank.tail -- ~w(requires)) ++ ~w(pipelines)

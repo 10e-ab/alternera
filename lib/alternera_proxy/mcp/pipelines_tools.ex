@@ -1493,7 +1493,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
     action :list_pipeline_releases, :map do
       description """
-      The tenant's pipeline releases, newest first: number, name, state (ready, active or earlier) and the pipeline revisions each holds. The same as GET /tenants/:tenant_id/pipeline-releases.
+      The tenant's pipeline releases, newest first: number, version, name, state (ready, active or earlier) and the pipeline revisions each holds. The same as GET /tenants/:tenant_id/pipeline-releases.
       """
 
       run fn input, context -> ReleaseApi.list(input.arguments, context) end
@@ -1501,11 +1501,13 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
     action :create_pipeline_release, :map do
       description """
-      A ready release: the chosen pipelines pinned at their current revisions, with their tests frozen. Nothing live changes until it is activated. The same as POST /tenants/:tenant_id/pipeline-releases.
+      A ready release: the chosen pipelines pinned at their current revisions, with their tests frozen. Nothing live changes until it is activated. Refused while a pipeline links to a draft API definition or schema. The same as POST /tenants/:tenant_id/pipeline-releases.
       """
 
       argument :pipeline_ids, {:array, :uuid},
         description: "The pipelines it holds; every pipeline when omitted"
+
+      argument :version, :string, description: "MAJOR.MINOR.PATCH; default the next minor"
 
       argument :name, :string, description: "The release's name"
       argument :note, :string, description: "What it is for"

@@ -19,18 +19,28 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
     brings back the bodies its release was made with. A release made
     before schemas were pinned pins none; the stored rows stand in.
 
+  A reference may carry a version: `registry:orders/Order@^1.4` reads
+  `orders/Order` from the release of `orders` that the range picks
+  (`ApiDefinitions.Versions`), with the bodies it reaches as that release
+  holds them; `@draft` reads the name as above. With release control on,
+  live traffic picks among the releases the active pipeline release saw
+  (`Versions.cutoff/2`).
+
   A save drops the tenant's prepared pipelines on every node (`saved/1`),
   so the next request prepares them with the new body.
   """
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
+  alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SystemActor
@@ -48,9 +58,12 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
   @spec lookup(String.t() | nil, source()) :: Closure.lookup()
   def lookup(nil, _source), do: fn _name -> :error end
 
-  def lookup(tenant_id, :newest), do: &newest_body(tenant_id, &1)
+  def lookup(tenant_id, source),
+    do: versioned(tenant_id, source, stored_lookup(tenant_id, source), :lazy)
 
-  def lookup(tenant_id, :live) do
+  defp stored_lookup(tenant_id, :newest), do: &newest_body(tenant_id, &1)
+
+  defp stored_lookup(tenant_id, :live) do
     case pinned(tenant_id) do
       {:ok, nil} -> &newest_body(tenant_id, &1)
       {:ok, by_name} -> &pinned_body(tenant_id, by_name, &1)
@@ -59,6 +72,106 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
       :error -> fn _name -> :error end
     end
   end
+
+  # ---- References with a version ---------------------------------------------
+
+  # `base` with the names that carry a version (`Closure.split_version/1`)
+  # read from a release (`ApiDefinitions.Versions`): `@draft` is the name
+  # alone; a range picks the release of the name's namespace, for `source`
+  # traffic. A released body's own references are pinned to that release
+  # (`ns=version`), so its closure is the release's. The releases are listed
+  # at once for a list's read-ahead (`:eager`). A lookup (`:lazy`) lists
+  # them for each versioned name it is asked for, and for none when it is
+  # asked for none: it cannot keep what it read between calls, and it is
+  # made for each pipeline prepared, most of which name no version.
+  defp versioned(tenant_id, source, base, mode) do
+    releases =
+      case mode do
+        :eager -> constant(release_index(tenant_id, source))
+        :lazy -> fn -> release_index(tenant_id, source) end
+      end
+
+    fn name ->
+      case Closure.split_version(name) do
+        {_plain, nil} ->
+          base.(name)
+
+        {plain, version} ->
+          if Semver.draft?(version),
+            do: base.(plain),
+            else: released_body(tenant_id, plain, version, releases.())
+      end
+    end
+  end
+
+  defp constant(value), do: fn -> value end
+
+  defp release_index(tenant_id, source) do
+    with {:ok, entries} <- Versions.index(tenant_id),
+         {:ok, cutoff} <- Versions.cutoff(tenant_id, source) do
+      {:ok, entries, cutoff}
+    else
+      # Logged by `index/1` or `cutoff/2`.
+      :error -> {:error, "the releases could not be read"}
+    end
+  end
+
+  defp released_body(_tenant_id, _plain, _version, {:error, message}), do: {:error, message}
+
+  defp released_body(tenant_id, plain, version, {:ok, entries, cutoff}) do
+    case ApiDefinitions.namespace_of(plain) do
+      nil ->
+        {:error, "a name without a namespace has no releases"}
+
+      namespace ->
+        with {:ok, entry} <- Versions.pick(entries, {:namespace, namespace}, version, cutoff),
+             {:ok, body} <- release_schema(tenant_id, entry, plain) do
+          {:ok, pin_references(body, "@#{entry.namespace}=#{entry.version}")}
+        end
+    end
+  end
+
+  defp release_schema(tenant_id, entry, name) do
+    case Versions.schema_body(tenant_id, entry.id, name) do
+      {:ok, body} -> {:ok, body}
+      :error -> {:error, "#{entry.namespace} #{entry.version} has no schema #{name}"}
+    end
+  end
+
+  @data_keywords ~w(const enum default examples)
+  @named_keywords ~w(properties patternProperties $defs definitions dependentSchemas dependencies)
+
+  @doc false
+  # Every registry reference without a version in `schema` with `suffix`
+  # after it; data keywords are left alone, as `Closure.references/1`
+  # reads them.
+  @spec pin_references(term(), String.t()) :: term()
+  def pin_references(%{"$ref" => "registry:" <> name} = schema, suffix) do
+    ref = if String.contains?(name, "@"), do: name, else: name <> suffix
+
+    schema
+    |> Map.delete("$ref")
+    |> pin_references(suffix)
+    |> Map.put("$ref", Closure.ref(ref))
+  end
+
+  def pin_references(schema, suffix) when is_map(schema) do
+    Map.new(schema, fn
+      {key, value} when key in @data_keywords ->
+        {key, value}
+
+      {key, named} when key in @named_keywords and is_map(named) ->
+        {key, Map.new(named, fn {sub, value} -> {sub, pin_references(value, suffix)} end)}
+
+      {key, value} ->
+        {key, pin_references(value, suffix)}
+    end)
+  end
+
+  def pin_references(list, suffix) when is_list(list),
+    do: Enum.map(list, &pin_references(&1, suffix))
+
+  def pin_references(other, _suffix), do: other
 
   @doc """
   `lookup/2` read ahead: every body a name may stand for, read at once (one
@@ -71,16 +184,19 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
   @spec snapshot(String.t() | nil, source()) :: Closure.lookup()
   def snapshot(nil, _source), do: fn _name -> :error end
 
-  def snapshot(tenant_id, :newest) do
+  def snapshot(tenant_id, source),
+    do: versioned(tenant_id, source, stored_snapshot(tenant_id, source), :eager)
+
+  defp stored_snapshot(tenant_id, :newest) do
     case newest_bodies(tenant_id) do
       {:ok, bodies} -> &Map.fetch(bodies, &1)
       :error -> fn _name -> :error end
     end
   end
 
-  def snapshot(tenant_id, :live) do
+  defp stored_snapshot(tenant_id, :live) do
     case pinned(tenant_id) do
-      {:ok, nil} -> snapshot(tenant_id, :newest)
+      {:ok, nil} -> stored_snapshot(tenant_id, :newest)
       {:ok, pins} -> pinned_snapshot(tenant_id, pins)
       :error -> fn _name -> :error end
     end

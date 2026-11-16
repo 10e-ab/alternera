@@ -723,7 +723,7 @@ defmodule AlterneraProxyWeb.ImportLive do
               class="mb-6"
             >
               <:title>
-                Release {@preview.release["name"] || @preview.release["number"]}
+                {release_heading(@preview.release)}
               </:title>
               Importing writes its pipelines as they are in the file and adds a ready release. Nothing goes live until you activate it.
               <label
@@ -1069,7 +1069,8 @@ defmodule AlterneraProxyWeb.ImportLive do
             >
               <:title>
                 {if @results[:release],
-                  do: "Release #{@results.release} is not ready to activate",
+                  do:
+                    "Release #{@results[:release_version] || @results.release} is not ready to activate",
                   else: "Variables still missing"}
               </:title>
               {if @results[:release],
@@ -1097,7 +1098,7 @@ defmodule AlterneraProxyWeb.ImportLive do
               kind={:success}
               class="mt-6"
             >
-              Release {@results.release} is ready. Preview and activate it on the
+              Release {@results[:release_version] || @results.release} is ready. Preview and activate it on the
               <.link navigate={~p"/pipelines?pipelines_tab=releases"} class="underline">Releases</.link>
               tab.
             </.callout>
@@ -1608,6 +1609,17 @@ defmodule AlterneraProxyWeb.ImportLive do
     do: VariableManifest.attention?(items)
 
   defp variables_step?(_assigns), do: false
+
+  # A release file as its heading: by its version (else its name, else its
+  # number), its name after the version.
+  defp release_heading(%{"version" => version} = release) when is_binary(version) do
+    case release["name"] do
+      name when is_binary(name) -> "Release #{version}: #{name}"
+      _none -> "Release #{version}"
+    end
+  end
+
+  defp release_heading(release), do: "Release #{release["name"] || release["number"]}"
 
   defp variables_intro(%{release: %{}}),
     do:

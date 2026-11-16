@@ -46,9 +46,13 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # each, the drift report, generate, import, add a pipeline), which
     # the Schemas and APIs tabs had and the assistant did not; about
     # 7,100 bytes. Their lists read no bodies and their drift report
-    # names agreeing facts without their values.
-    config_only: %{tools: 157_000, count: 199},
-    masked: %{tools: 193_500, count: 237},
+    # names agreeing facts without their values. 201 and 239 on
+    # 2026-11-16: list_api_definition_releases and release_api_definition,
+    # since a pipeline release refuses a step linked to an unreleased
+    # definition and the agent otherwise cannot release one; about 800
+    # bytes, with the version argument of create_pipeline_release.
+    config_only: %{tools: 157_800, count: 201},
+    masked: %{tools: 194_300, count: 239},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

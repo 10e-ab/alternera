@@ -10,13 +10,16 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
   is added is pinned (`Revisions.pin/2`) as `ApplyRelease` pins a new
   release, and its tests frozen into `pinned_tests` beside the others; a
   release made before tests were frozen keeps nil, frozen on activation.
-  Its triggers go into `pinned_triggers` the same way.
+  Its triggers go into `pinned_triggers` the same way. A pipeline added
+  that links to a draft is refused, as a new release refuses it
+  (`ApiDefinitions.DraftLinks`).
   """
 
   use Ash.Resource.Change
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks
   alias AlterneraProxy.Pipelines.Changes.ApplyRelease
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Revisions
@@ -42,6 +45,7 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
          selection = selection |> Map.drop(remove) |> Map.merge(added),
          :ok <- not_empty(selection),
          :ok <- Revisions.pin(tenant_id, added),
+         :ok <- DraftLinks.check(tenant_id, added),
          {:ok, tests} <- tests(tests, Map.keys(added), remove, tenant_id) do
       changeset
       |> Ash.Changeset.force_change_attribute(:selection, selection)
@@ -129,6 +133,7 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
   defp freeze([], _tenant_id), do: {:ok, %{}}
   defp freeze(ids, tenant_id), do: Hooks.freeze_pipeline_tests(ids, tenant_id)
 
+  defp message({:draft_links, messages}), do: DraftLinks.message(messages)
   defp message(:release_not_ready), do: "an activated release cannot be changed"
   defp message(:empty_release), do: "a release must hold a pipeline: discard it instead"
   defp message(_error), do: "could not change the release"

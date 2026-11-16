@@ -77,6 +77,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
          %{
            name: definition["name"],
            revision: definition["revision"],
+           version: definition["version"],
            base_path: definition["base_path"],
            operations:
              operations

@@ -1019,12 +1019,20 @@ session must stick to one node.
   tenant's API definitions (`Pipelines.ApiDefinition`), passed as
   `api_definitions:` the same way and written to
   `api_definitions/<name>.yaml` by
-  `ExportImport.ApiDefinitionImport.document/2`: name, description,
+  `ExportImport.ApiDefinitionImport.document/3`: name, description,
   labels, namespace, `base_path` when it has one, `source` (the
   document's YAML text) and either
   `hosts` or `reverse_site`, the
   site's name (an id means nothing in another tenant), not the revision
-  nor the recorded `schema_revisions`. `Format.migrate/2` from 13 empties
+  nor the recorded `schema_revisions`; and `releases`, each
+  `Pipelines.ApiDefinitionRelease` whole (version, revision, base path,
+  document, `schemas` with bodies, `dependencies`, notes), lowest version
+  first. After the definitions are written, a file release whose version
+  the stored definition lacks is created with `imported: true`; one it has
+  is kept, and a failure line says when the file's document or schema
+  bodies differ. Releases of a definition skipped (Create only) or refused
+  are not written; the preview adds a warning per definition with how many
+  are new and which differ. `Format.migrate/2` from 13 empties
   the document's `:api_definitions`. Apply writes them right after the
   schemas (`ApiDefinitionImport.apply/5`), since a definition's save
   refuses a `registry:` reference the tenant does not have; they are

@@ -63,11 +63,15 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
     |> Ash.update!(tenant: ctx.dev.id)
 
     {:ok, prod} = Releases.turn_on(ctx.prod, ctx.prod_user)
-    assert {:ok, %{release: number}} = import!(yaml, prod, ctx.prod_user)
+
+    assert {:ok, %{release: number, release_version: version}} =
+             import!(yaml, prod, ctx.prod_user)
 
     [row] = Ash.read!(Pipeline, tenant: prod.id, authorize?: false)
     assert row.priority == 10
     assert number == 2
+    # The file's version, which prod has not taken.
+    assert version == "1.0.0"
   end
 
   describe "a pipeline's tests" do
@@ -379,8 +383,8 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
 
     keys = Regex.scan(~r/^(?:- )?([a-z_]+):/m, yaml, capture: :all_but_first) |> List.flatten()
 
-    assert Enum.take(keys, 7) ==
-             ~w(format_version resource_type name note number exported_at pipelines)
+    assert Enum.take(keys, 8) ==
+             ~w(format_version resource_type name note number version exported_at pipelines)
 
     assert Enum.find_index(keys, &(&1 == "pipelines")) <
              Enum.find_index(keys, &(&1 == "host_pattern"))

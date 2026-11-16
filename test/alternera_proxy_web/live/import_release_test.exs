@@ -64,7 +64,8 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
 
     view = upload(conn, ctx)
 
-    assert has_element?(view, "#import-release-notice", "Moved set")
+    # Named by the file's version (the source's first release, 1.0.0).
+    assert has_element?(view, "#import-release-notice", "Release 1.0.0: Moved set")
     refute has_element?(view, "#import-mode-form")
     # The comparison counts against what is live; the tiles, against what
     # is saved, are not shown.
@@ -72,9 +73,9 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
 
     view |> element("button[phx-click='apply_import']") |> render_click()
 
-    assert has_element?(view, "#import-release-ready")
+    assert has_element?(view, "#import-release-ready", "Release 1.0.0 is ready")
 
-    assert {:ok, [%{activated_at: nil, name: "Moved set"} | _older]} =
+    assert {:ok, [%{activated_at: nil, name: "Moved set", version: "1.0.0"} | _older]} =
              Releases.list(ctx.target.id, ctx.admin)
   end
 

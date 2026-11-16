@@ -46,6 +46,7 @@ defmodule AlterneraProxy.Pipelines do
     resource AlterneraProxy.Pipelines.Trigger
     resource AlterneraProxy.Pipelines.Schema
     resource AlterneraProxy.Pipelines.ApiDefinition
+    resource AlterneraProxy.Pipelines.ApiDefinitionRelease
     resource AlterneraProxy.Pipelines.TriggerState
   end
 

@@ -224,7 +224,8 @@ defmodule AlterneraProxy.ExportImport.Archive do
   defp drop_variable_values(meta, false), do: meta
 
   # A definition's reverse site is written by its name; without the names
-  # (logged) it keeps the id, which an import then reports as unknown.
+  # (logged) it keeps the id, which an import then reports as unknown. Its
+  # releases go with it; without them (logged) it goes alone.
   defp export_api_definitions([], _tenant_id), do: []
 
   defp export_api_definitions(definitions, tenant_id) do
@@ -234,7 +235,16 @@ defmodule AlterneraProxy.ExportImport.Archive do
         :error -> %{}
       end
 
-    Enum.map(definitions, &ApiDefinitionImport.document(&1, names))
+    releases =
+      case ApiDefinitionImport.releases_by_definition(tenant_id) do
+        {:ok, releases} -> releases
+        :error -> %{}
+      end
+
+    Enum.map(
+      definitions,
+      &ApiDefinitionImport.document(&1, names, Map.get(releases, &1.id, []))
+    )
   end
 
   @doc """
