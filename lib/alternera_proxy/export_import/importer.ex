@@ -642,18 +642,21 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # the file without them and what was taken off, by group; the file as
   # it is when nothing is left out.
   defp leave_out_named(parsed, opts) do
-    if Keyword.get(opts, :leave_out_schemas, []) == [] and
-         Keyword.get(opts, :leave_out_api_definitions, []) == [],
+    if names_left_out(opts, :leave_out_schemas) == [] and
+         names_left_out(opts, :leave_out_api_definitions) == [],
        do: {parsed, %{schemas: [], api_definitions: []}},
        else: take_off_named(parsed, opts)
   end
+
+  # nil (a caller passing the option through unset) leaves nothing out.
+  defp names_left_out(opts, option), do: Keyword.get(opts, option) || []
 
   defp take_off_named(parsed, opts) do
     Enum.reduce(
       [schemas: :leave_out_schemas, api_definitions: :leave_out_api_definitions],
       {parsed, %{schemas: [], api_definitions: []}},
       fn {group, option}, {parsed, left_out} ->
-        names = MapSet.new(Keyword.get(opts, option, []))
+        names = MapSet.new(names_left_out(opts, option))
 
         {out, kept} =
           parsed

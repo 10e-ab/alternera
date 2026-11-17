@@ -596,6 +596,14 @@ checkboxes are `include_tests`, `include_pipelines`,
 `include_settings`, `include_recipes`, `include_schemas` and
 `include_api_definitions`, `true` or `false` and `true` when omitted;
 any other value answers `400`. MCP's `import_apply` takes the same six.
+The pick lists' unticked schemas and API definitions are
+`leave_out_schemas` and `leave_out_api_definitions`, each a list of the
+file's names. A multipart upload repeats the field
+(`leave_out_schemas[]=shop/Order`), sends the list as JSON text
+(`["shop/Order"]`) or sends one name as it is; left out, or `null`,
+leaves nothing out, and anything else answers `400`. Both validate and apply
+take them, and so do MCP's `import_validate` and `import_apply`: the
+preview still lists an entry left out, marked `left_out`.
 
 The preview's `variables` lists each tenant variable the pipelines
 reference with its `status` (`present`, `differs`, `missing` or

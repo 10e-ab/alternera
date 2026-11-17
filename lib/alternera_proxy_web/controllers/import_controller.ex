@@ -19,12 +19,17 @@ defmodule AlterneraProxyWeb.ImportController do
   the same `import_mode` you intend to apply. It defaults to `create_only`,
   like `apply_import/2`.
 
+  `leave_out_schemas` and `leave_out_api_definitions` take the names of
+  the file's schemas and API definitions not to import, as `apply_import/2`
+  does: the preview still lists each, marked `left_out`.
+
   Answers 200 when the file is valid, 422 with the preview when it is not.
   """
   def validate(conn, %{"tenant_id" => tenant_id} = params) do
     with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
-         {:ok, data} <- read_upload(params) do
-      opts = [actor: conn.assigns[:current_user], mode: mode]
+         {:ok, data} <- read_upload(params),
+         {:ok, leave_outs} <- leave_out_opts(params) do
+      opts = [actor: conn.assigns[:current_user], mode: mode] ++ leave_outs
 
       case Importer.validate(data, tenant_id, opts) do
         {:ok, %{valid: true} = preview} ->
@@ -72,6 +77,14 @@ defmodule AlterneraProxyWeb.ImportController do
   default applies whatever the file contains — a tests-only archive carries
   no `settings.yaml`, so it changes no tenant setting either way.
 
+  `leave_out_schemas` and `leave_out_api_definitions` leave single
+  entries out where the include toggles leave out a whole group: each a
+  list of the file's schema or API definition names. A multipart upload
+  repeats the field (`leave_out_schemas[]`), sends the list as JSON text,
+  or sends one name as plain text. Absent or null leaves nothing out; a
+  name the file does not hold changes nothing. A pipeline or definition referring to a schema left
+  out then needs the tenant to have it.
+
   `variables` fills in the tenant variables the preview's `variables` lists
   as missing, of the other kind, or differing:
   `{"NAME": {"value": "...", "update": "true"}}` (`update` only for a
@@ -81,9 +94,11 @@ defmodule AlterneraProxyWeb.ImportController do
   def apply_import(conn, %{"tenant_id" => tenant_id} = params) do
     with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
          {:ok, data} <- read_upload(params),
-         {:ok, includes} <- include_opts(params) do
+         {:ok, includes} <- include_opts(params),
+         {:ok, leave_outs} <- leave_out_opts(params) do
       opts =
-        [actor: conn.assigns[:current_user], variables: variables_param(params)] ++ includes
+        [actor: conn.assigns[:current_user], variables: variables_param(params)] ++
+          includes ++ leave_outs
 
       case Importer.apply_import(data, tenant_id, mode, opts) do
         {:ok, results} ->
@@ -157,6 +172,46 @@ defmodule AlterneraProxyWeb.ImportController do
       end
     end)
   end
+
+  @leave_out_params [
+    {"leave_out_schemas", :leave_out_schemas},
+    {"leave_out_api_definitions", :leave_out_api_definitions}
+  ]
+
+  # A list of names (JSON, or repeated `name[]` fields), that list as JSON
+  # text, or one name as plain text. Absent or null leaves nothing out;
+  # any other shape is a 400 rather than a guess, naming the shape only:
+  # the value itself can be anything a client sent, of any size.
+  defp leave_out_opts(params) do
+    Enum.reduce_while(@leave_out_params, {:ok, []}, fn {param, key}, {:ok, acc} ->
+      case names_param(Map.get(params, param)) do
+        {:ok, names} ->
+          {:cont, {:ok, [{key, names} | acc]}}
+
+        {:error, shape} ->
+          {:halt, {:error, "Invalid #{param}: expected a list of names, got #{shape}"}}
+      end
+    end)
+  end
+
+  defp names_param(nil), do: {:ok, []}
+
+  defp names_param(names) when is_list(names) do
+    if Enum.all?(names, &is_binary/1),
+      do: {:ok, names},
+      else: {:error, "a list holding something other than text"}
+  end
+
+  defp names_param("[" <> _rest = json) do
+    case Jason.decode(json) do
+      {:ok, names} when is_list(names) -> names_param(names)
+      _other -> {:error, "text that is not a JSON list"}
+    end
+  end
+
+  defp names_param(name) when is_binary(name), do: {:ok, [name]}
+  defp names_param(map) when is_map(map), do: {:error, "an object"}
+  defp names_param(_other), do: {:error, "a number or a boolean"}
 
   defp read_upload(%{"file" => %Plug.Upload{} = upload}) do
     # Use Erlang :file module to read Plug.Upload temp path
