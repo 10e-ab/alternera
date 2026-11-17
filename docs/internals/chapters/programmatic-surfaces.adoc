@@ -1040,7 +1040,12 @@ session must stick to one node.
   name in the target, refused when it has none or two. The preview
   (`ApiDefinitionImport.preview/4`) checks every reference against the
   stored schema names and the file's. `include_api_definitions` (API,
-  MCP `import_apply`, the page's API definitions tick) leaves them out.
+  MCP `import_apply`, the page's API definitions tick) leaves them out;
+  `leave_out_schemas` and `leave_out_api_definitions` (the page's pick
+  lists, the API's validate and apply as a list of names, that list as
+  JSON text or one name as text, MCP `import_validate` and
+  `import_apply`) leave single ones out by name
+  (`Importer.leave_out_named/2`); `nil` leaves nothing out.
   A `routing_rule`
   document or a `rules/` archive entry, written before pipelines, is
   refused rather than migrated. The exporter covers

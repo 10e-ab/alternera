@@ -16,6 +16,13 @@ defmodule AlterneraProxy.Mcp.VersionTools do
   require Ash.Query
   require Logger
 
+  # Shared by import_validate and import_apply, so the two read alike.
+  @leave_out_schemas "Names of the file's registry schemas not to import; a preview still " <>
+                       "lists each, marked left_out. A pipeline or definition referring to " <>
+                       "one then needs the tenant to have it"
+  @leave_out_api_definitions "Names of the file's API definitions not to import; a preview " <>
+                               "still lists each, marked left_out"
+
   actions do
     action :list_test_versions, :map do
       description "List version history for a specific test."
@@ -338,6 +345,16 @@ defmodule AlterneraProxy.Mcp.VersionTools do
         default "create_only"
       end
 
+      argument :leave_out_schemas, {:array, :string} do
+        default []
+        description @leave_out_schemas
+      end
+
+      argument :leave_out_api_definitions, {:array, :string} do
+        default []
+        description @leave_out_api_definitions
+      end
+
       run fn input, context ->
         tenant_id = context.tenant
 
@@ -345,7 +362,9 @@ defmodule AlterneraProxy.Mcp.VersionTools do
           {:ok, data} ->
             Importer.validate(data, tenant_id,
               mode: import_mode(input.arguments.mode),
-              actor: Map.get(context, :actor)
+              actor: Map.get(context, :actor),
+              leave_out_schemas: input.arguments.leave_out_schemas,
+              leave_out_api_definitions: input.arguments.leave_out_api_definitions
             )
 
           :error ->
@@ -403,6 +422,16 @@ defmodule AlterneraProxy.Mcp.VersionTools do
         description "Apply the file's API definitions (default true)"
       end
 
+      argument :leave_out_schemas, {:array, :string} do
+        default []
+        description @leave_out_schemas
+      end
+
+      argument :leave_out_api_definitions, {:array, :string} do
+        default []
+        description @leave_out_api_definitions
+      end
+
       argument :variables, :map do
         description "Tenant variables to fill in from the preview's `variables`: " <>
                       ~s({"NAME": {"value": "...", "update": "true"}}; `update` only for a ) <>
@@ -425,6 +454,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
               include_recipes: input.arguments.include_recipes,
               include_schemas: input.arguments.include_schemas,
               include_api_definitions: input.arguments.include_api_definitions,
+              leave_out_schemas: input.arguments.leave_out_schemas,
+              leave_out_api_definitions: input.arguments.leave_out_api_definitions,
               variables: input.arguments[:variables]
             )
 
