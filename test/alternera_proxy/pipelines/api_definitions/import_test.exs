@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
 
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DocumentRefs
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.Schema
@@ -478,6 +479,50 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
                "#/components/schemas/common.Money"
 
       assert merged["components"]["schemas"]["common.Money"] == %{"type" => "number"}
+    end
+
+    test "rewrites every reference DocumentRefs reads, and nothing else" do
+      order = %{"$ref" => "registry:orders/Order"}
+
+      document = %{
+        "openapi" => "3.1.0",
+        "paths" => %{
+          "/a" => %{
+            "get" => %{
+              "x-note" => %{"schema" => order},
+              "responses" => %{
+                "default" => %{
+                  "headers" => %{
+                    "examples" => %{"schema" => order},
+                    "example" => %{"schema" => order}
+                  },
+                  "content" => %{
+                    "application/json" => %{
+                      "schema" => order,
+                      "examples" => %{"e" => %{"value" => order}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      assert DocumentRefs.references(document) == ["orders/Order"]
+
+      lookup = &Map.fetch(%{"orders/Order" => %{"type" => "object"}}, &1)
+      {merged, []} = OpenApi.merge(document, "orders", lookup)
+
+      assert DocumentRefs.references(merged) == []
+      default = merged["paths"]["/a"]["get"]["responses"]["default"]
+      assert default["headers"]["examples"]["schema"]["$ref"] == "#/components/schemas/Order"
+      assert default["headers"]["example"]["schema"]["$ref"] == "#/components/schemas/Order"
+
+      assert merged["paths"]["/a"]["get"]["x-note"]["schema"]["$ref"] ==
+               "#/components/schemas/Order"
+
+      assert default["content"]["application/json"]["examples"]["e"]["value"] == order
     end
 
     test "leaves a reference in data as written" do

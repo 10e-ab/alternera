@@ -25,6 +25,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
   """
 
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DocumentRefs
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.YamlSource
 
@@ -270,51 +271,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
   defp to_registry(_ref), do: :keep
 
   # `$ref` values `parse` recognises, as `rename` turns them, in a whole
-  # document: only where a reference can be one, as
-  # `ApiDefinitions.DocumentRefs` reads them. `components.examples` and
-  # `components.links` are data; each `components.schemas` entry is a
-  # schema (`rewrite_schema/3`); every other section maps names to objects.
-  defp rewrite_document(%{"components" => %{} = components} = document, parse, rename) do
-    components =
-      Map.new(components, fn
-        {section, value} when section in ~w(examples links) ->
-          {section, value}
-
-        {"schemas", %{} = schemas} ->
-          {"schemas",
-           Map.new(schemas, fn {name, body} -> {name, rewrite_schema(body, parse, rename)} end)}
-
-        {section, %{} = named} ->
-          {section,
-           Map.new(named, fn {name, object} -> {name, rewrite_object(object, parse, rename)} end)}
-
-        {section, value} ->
-          {section, rewrite_object(value, parse, rename)}
+  # document: at the schema positions `DocumentRefs` reads references at,
+  # so what counts as a reference there is what is rewritten here.
+  defp rewrite_document(document, parse, rename) do
+    {document, nil} =
+      DocumentRefs.map_reduce_schemas(document, nil, fn
+        {:schema, schema}, nil -> {rewrite_schema(schema, parse, rename), nil}
+        {:misplaced, _kind, _name}, nil -> {nil, nil}
       end)
 
     document
-    |> Map.delete("components")
-    |> rewrite_object(parse, rename)
-    |> Map.put("components", components)
   end
-
-  defp rewrite_document(document, parse, rename), do: rewrite_object(document, parse, rename)
-
-  # Inside the document's objects: an `example` or `examples` is data, a
-  # `schema` field holds a schema.
-  defp rewrite_object(%{} = map, parse, rename) do
-    Map.new(map, fn
-      {"$ref", ref} when is_binary(ref) -> {"$ref", rewrite_ref(ref, parse, rename)}
-      {key, value} when key in ~w(example examples) -> {key, value}
-      {"schema", schema} -> {"schema", rewrite_schema(schema, parse, rename)}
-      {key, value} -> {key, rewrite_object(value, parse, rename)}
-    end)
-  end
-
-  defp rewrite_object(list, parse, rename) when is_list(list),
-    do: Enum.map(list, &rewrite_object(&1, parse, rename))
-
-  defp rewrite_object(other, _parse, _rename), do: other
 
   # Inside a schema: the data keywords are left as written, as
   # `Closure.references/1` reads them.

@@ -6761,9 +6761,11 @@ there on, are `Closure.references/1`'s. A registry Reference object in
 place of a Path Item, Parameter, Header, Request Body, Response or
 Callback (`DocumentRefs.misplaced/1`) is refused on save: the step follows
 only `#/` pointers there. `OpenApi.merge/3` and `split/2` rewrite
-references by the same positions: inside a schema the JSON Schema data
-keywords, and in the document's objects `example` and `examples`, keep
-their `$ref` values as written.
+references through the same walk (`DocumentRefs.map_reduce_schemas/3`), so
+what is read as a reference is what is rewritten; inside a schema the JSON
+Schema data keywords keep their `$ref` values as written. A map keyed by
+names (`content`, `headers`, a components section) is read by value, so a
+header named `examples` is a header, not data.
 
 `Versions.pick/4` chooses the highest version a range matches among a
 definition's (`{:definition, id}`) or a namespace's releases; ranges are
