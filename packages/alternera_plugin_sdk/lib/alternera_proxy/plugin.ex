@@ -471,7 +471,16 @@ defmodule AlterneraProxy.Plugin do
   such as an API key. A Configuration value for a `:template` field holds
   literals and `{{NAME}}` / `{{secret.NAME}}` references, never a `${…}`.
   A list or map is set and replaced whole. `configurable_fields/1` and
-  `configurable?/2` answer which.
+  `configurable?/2` answer which; `configurable_fields/2` and
+  `configurable?/3` answer for one step, leaving out a field marked
+  `configurable_on` the other side.
+
+  A configurable `:enum` may list `skips`: values that skip the step for
+  the requests the Configuration step matches, as if it were disabled
+  there. The runner checks them before `init/1`, so the plugin never runs
+  with one, and a step's stored settings may not hold one
+  (`skip_errors/2`). With `configurable_on: :response` that turns a check
+  in After off by match while the same plugin's steps in Before still run.
 
   A `required` field that is configurable may be empty in the step:
   `init/1` must accept settings without it (the contract kit checks), and
@@ -687,9 +696,21 @@ defmodule AlterneraProxy.Plugin do
       one key (`t:schema_variants/0`), or objects all of one shape
       (`%{fields: [schema_field]}`).
     * `role` — what the value means to the exchange (`Plugin.Signature`).
+    * `label` — the name the proxy's UI shows for the field where it
+      names it apart from the plugin's own editor (a Configuration step's
+      Plugin settings, the "Set by Configuration steps" list), in place of
+      `key` (`field_label/1`); YAML and the Text layout keep the key.
     * `configurable` — whether a Configuration step may set the field for
       the requests it matches (see "Settings by match"): absent for the
       default, `false` for never, `:only` for only there.
+    * `configurable_on` — `:request` or `:response`: on a directional
+      plugin, a Configuration step fills the field only on steps of that
+      side (`"direction"` `response`, or any other for `:request`), so a
+      setting meant for After never reaches a step in Before.
+    * `skips` — values of a configurable `:enum` that, set by a
+      Configuration step, skip the step for the requests it matches: the
+      step does not run, holds no body and records the outcome `skipped`.
+      A step never stores one (`Plugin.CallAdapter.init/2` refuses it).
     * `reveal` — whether the step may read the secret the field references
       in-process (`Plugin.Secret.reveal/3`).
     * `feature` — a licence feature of the proxy's that gates this field
@@ -741,7 +762,10 @@ defmodule AlterneraProxy.Plugin do
           optional(:range) => {integer(), integer()},
           optional(:item) => :string | schema_variants() | %{fields: [schema_field()]},
           optional(:role) => :location | :target | :targets | :template,
+          optional(:label) => String.t(),
           optional(:configurable) => false | :only,
+          optional(:configurable_on) => :request | :response,
+          optional(:skips) => [String.t()],
           optional(:reveal) => boolean(),
           optional(:feature) => atom(),
           optional(:json_schema) => :one | :by_key,
@@ -1131,10 +1155,80 @@ defmodule AlterneraProxy.Plugin do
       :ok
   end
 
+  @doc """
+  The configurable fields a Configuration step fills on one step with
+  stored `settings`: `configurable_fields/1` without those marked
+  `configurable_on` the side the step is not on.
+  """
+  @spec configurable_fields(module(), map() | nil) :: [schema_field()]
+  def configurable_fields(module, settings) do
+    side = step_side(module, settings)
+
+    Enum.filter(configurable_fields(module), fn field ->
+      case Map.get(field, :configurable_on) do
+        nil -> true
+        on -> on == side
+      end
+    end)
+  end
+
+  # A directional step's side from its `"direction"`: `response`, or
+  # `:request` for the rest (`request`, `answer`). Nil for a plugin that is
+  # not directional.
+  defp step_side(module, settings) do
+    if Map.get(module.__plugin__(), :directional, false) do
+      direction = if is_map(settings), do: Map.get(settings, "direction")
+      if direction in ["response", :response], do: :response, else: :request
+    end
+  end
+
+  @doc "The name the UI shows for a schema field: its `label`, else its `key`."
+  @spec field_label(schema_field()) :: String.t()
+  def field_label(%{label: label}) when is_binary(label) and label != "", do: label
+  def field_label(%{key: key}), do: key
+
+  @doc "`field_label/1` of `module`'s field `key`, or `key` when it has none."
+  @spec field_label(module(), String.t()) :: String.t()
+  def field_label(module, key) do
+    case Enum.find(module.settings_schema(), &(&1.key == key)) do
+      nil -> key
+      field -> field_label(field)
+    end
+  end
+
   @doc "Whether a Configuration step may set `key` of `module`'s settings."
   @spec configurable?(module(), String.t()) :: boolean()
   def configurable?(module, key),
     do: Enum.any?(configurable_fields(module), &(&1.key == key))
+
+  @doc "Whether a Configuration step may set `key` on a step with stored `settings`."
+  @spec configurable?(module(), String.t(), map() | nil) :: boolean()
+  def configurable?(module, key, settings),
+    do: Enum.any?(configurable_fields(module, settings), &(&1.key == key))
+
+  @doc """
+  The values of `module`'s fields that skip a step when a Configuration
+  step sets them (`skips`), as `%{key => [value]}`; `%{}` for none.
+  """
+  @spec skip_values(module()) :: %{String.t() => [String.t()]}
+  def skip_values(module) do
+    for %{skips: [_ | _] = values, key: key} <- configurable_fields(module),
+        into: %{},
+        do: {key, values}
+  end
+
+  @doc """
+  Messages for a skip value (`skips`) a step's stored `settings` hold:
+  only a Configuration step sets one.
+  """
+  @spec skip_errors(module(), term()) :: [String.t()]
+  def skip_errors(module, settings) when is_map(settings) do
+    for {key, skips} <- skip_values(module),
+        (value = Map.get(settings, key)) in skips,
+        do: "#{key} #{value} is set only by a Configuration step, not on the step"
+  end
+
+  def skip_errors(_module, _settings), do: []
 
   @doc "The keys of `module`'s settings set only by a Configuration step (`configurable: :only`)."
   @spec configuration_only_keys(module()) :: [String.t()]

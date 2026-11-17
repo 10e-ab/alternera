@@ -1727,8 +1727,13 @@ step per request.
   `templates/1` gives it, `:plain` where it gives none, so the save checks
   their references.
   `Runner.Prepare` keeps a `fill` on a step whose plugin has configurable
-  fields the step leaves empty (`Runner.Fill.prepare/2`): those keys,
-  the required ones among them, and the stored settings. Such a step
+  fields the step leaves empty (`Runner.Fill.prepare/2`, over
+  `Plugin.configurable_fields/2`, so a field marked `configurable_on` the
+  other side is never kept): those keys,
+  the required ones among them, the values among them that skip the
+  step, and the settings the step was inited with, an API definition or
+  registry schema it names already read (`load/3`), so a filled step
+  checks against what the unfilled one does. Such a step
   loads the tenant's variables (`tenant_vars?`) and counts its secret
   parts as `:unknown`, since a filled value may reference either.
   `run_plugin/3` and the stream start take the step's opts and adapter
@@ -1755,6 +1760,24 @@ step per request.
    nor on a draft checked on every edit (`Pipelines.Validation` with
    `plugin_checks: false`, as the editing session and the Text layout
    call it), where a plugin host's round trip would hold each edit up.
++
+A filled value its field lists in `skips` skips the step
+(`Fill.skipping/2`, over the step's `fill.skips`, worked out once in
+`prepare/2`): `visit_step/2` checks it before anything else runs and
+records the step `skipped`, its reason "a Configuration step set <key>
+to <value>", once, in a head phase, or in the one phase a For each walks
+its callee in. Since Configuration steps set directives in the request
+head phase only, their values are final when the cascade ends:
+`Runner.finish_cascade/2` first puts the applied pipelines' merged
+plugin settings on each of them as `fill_directives`
+(`Runner.skip_configured/1`), when there are any. The phase checks read
+them (`asks_for?/3`, through `needs_phase?/2`, `holds_body?/4` and the
+doors' `BodyRewrite.pipelines_for/2`): a skipped step asks for no body
+phase, only the response head phase, where it is recorded, so the
+response body is not held for it. A Call's callee is checked with the
+same values, so a skipped step in a called pipeline holds no body
+either, and its Call walks the callee in the response head phase, where
+the skip is recorded.
 +
 A fill whose signature reads or writes differently from the prepared
 one fails the step `invalid_config`. So does settings that `init/1`

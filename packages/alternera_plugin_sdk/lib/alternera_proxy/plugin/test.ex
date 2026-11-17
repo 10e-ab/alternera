@@ -419,7 +419,8 @@ defmodule AlterneraProxy.Plugin.Test do
   # resolved by the host before `init/1`.
   @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item] ++
                 [:role, :secrecy, :label_suffix, :item_label, :template_label] ++
-                [:configurable, :reveal, :feature, :json_schema, :api_definition]
+                [:label, :configurable, :configurable_on, :skips, :reveal, :feature] ++
+                [:json_schema, :api_definition]
 
   @doc """
   Whether `settings` hold every required field a Configuration step may
@@ -507,6 +508,17 @@ defmodule AlterneraProxy.Plugin.Test do
         do: [],
         else: ["#{field[:key]}: configurable is false or :only"]
       ),
+      if(Map.get(field, :configurable_on) in [nil, :request, :response],
+        do: [],
+        else: ["#{field[:key]}: configurable_on is :request or :response"]
+      ),
+      skips_problems(field),
+      if(
+        Map.get(field, :label) == nil or
+          (is_binary(field.label) and String.trim(field.label) != ""),
+        do: [],
+        else: ["#{field[:key]}: label is a non-empty string"]
+      ),
       if(is_boolean(Map.get(field, :reveal, false)),
         do: [],
         else: ["#{field[:key]}: reveal must be a boolean"]
@@ -518,6 +530,23 @@ defmodule AlterneraProxy.Plugin.Test do
       json_schema_problems(field)
     ]
   end
+
+  # Skip values are some of a configurable enum's own values.
+  defp skips_problems(%{skips: skips} = field) do
+    cond do
+      field[:type] != :enum or Map.get(field, :configurable) == false ->
+        ["#{field[:key]}: skips is for a configurable :enum"]
+
+      not (is_list(skips) and skips != [] and
+               Enum.all?(skips, &(&1 in List.wrap(field[:values])))) ->
+        ["#{field[:key]}: skips lists some of the enum's values"]
+
+      true ->
+        []
+    end
+  end
+
+  defp skips_problems(_field), do: []
 
   # A field that holds a JSON Schema is a map: one schema, or names to them.
   defp json_schema_problems(%{json_schema: kind} = field) do

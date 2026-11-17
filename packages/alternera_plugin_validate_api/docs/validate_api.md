@@ -154,6 +154,47 @@ A body the proxy does not hold is a mismatch with one error saying why,
 as for Validate JSON ([When the body is not
 held](plugin-validate.md#when-the-body-is-not-held)).
 
+## Turning checks off by environment
+
+A response check is worth having where an API is being built and can be
+expensive where it is in use: the proxy holds the whole response body
+to check it, instead of streaming it to the client. So a
+[Configuration step](pipelines.md#plugin-settings) can turn the checks
+off for the requests it matches, with two plugin settings that only a
+Configuration step sets, one per side:
+
+| Setting | `skip` turns off | Leaves running |
+|---------|------------------|----------------|
+| **Response check** (`response_check`) | the steps that check the response, in After | the steps that check the request |
+| **Request check** (`request_check`) | the steps that check the request, in Before or in an Implementation | the steps that check the response |
+
+`run`, also what happens with no Configuration step, keeps the steps on.
+A skipped step does not run: nothing is checked, and the proxy holds no
+body for it. A skipped request check also lets a request through that
+the definition does not have, which the step would otherwise fail, so it
+is rarely what production wants; a response check only
+reports on what the upstream sent.
+
+For production, put the Configuration step in a pipeline that matches
+production's hosts and runs outermost (a low **Priority**, Implementation
+**Continue**):
+
+```yaml
+- plugin: configuration
+  configuration:
+    plugins:
+      validate_api:
+        response_check: skip
+```
+
+A pipeline that runs later and sets `run` turns the checks back on for
+its requests. A skipped step's execution lists it as skipped, "a
+Configuration step set response_check to skip". It is skipped in a
+pipeline a [Call](plugin-call.md) reaches too. The body still goes
+through the proxy's body phase when another step of that side works on
+the body, or follows one (a Respond or Fail placed after it), and is
+held when such a step needs it held.
+
 ## In the drift report
 
 The [drift report](api-definitions.md) reads the step: a pipeline whose

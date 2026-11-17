@@ -754,6 +754,25 @@ stored settings. `CallAdapter.init_filled/2` is the same check without
 that refusal, for settings the runner has filled. Lists and maps are set
 and replaced whole.
 
+Two more keys narrow a configurable field. `configurable_on: :request` or
+`:response`, on a directional plugin, fills the field only on steps of
+that side: `Plugin.configurable_fields/2` and `configurable?/3` take the
+step's stored settings and read its `"direction"` (`response` is the
+response side, `request` and `answer` the request side). The runner's
+fill and the "Set by Configuration steps" list go by these; the
+Configuration step's own editor offers the field whatever the side,
+since it fills steps of both. `skips`, on a
+configurable `:enum`, lists values that skip the step for the requests a
+Configuration step sets them for: `Plugin.skip_values/1` lists them,
+the runner finds one among the filled values (`Runner.Fill.skipping/2`),
+and `Plugin.skip_errors/2`, from `CallAdapter.init/2`, refuses one in a
+step's stored settings. The contract kit checks both keys' shape
+(`schema_field_problems/1`) and that a stored skip value is refused.
+A field's `label`, when it has one, is the name the proxy's UI shows for
+it outside the plugin's own editor (`Plugin.field_label/1,2`: the
+Configuration step's Plugin settings and card, the "Set by Configuration
+steps" list); YAML and the Text layout keep the key.
+
 A `required` field that is configurable may be empty in the step.
 `init/1` accepts settings without it, so a step can be saved and
 prepared before anything fills it, and the field's absence reaches the

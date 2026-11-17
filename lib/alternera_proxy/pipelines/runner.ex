@@ -1347,6 +1347,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   def finish_cascade(request, []), do: {request, []}
 
   def finish_cascade(request, applied) do
+    applied = skip_configured(applied)
     last = List.last(applied)
 
     case Map.get(last, :result) do
@@ -1363,6 +1364,31 @@ defmodule AlterneraProxy.Pipelines.Runner do
       _cont ->
         finish_unanswered(request, applied, last)
     end
+  end
+
+  @doc """
+  The applied pipelines, each carrying the plugin settings their
+  Configuration steps set (`:fill_directives`), when they set any.
+  Configuration steps run only in the request head phase, so once the
+  cascade is done these are the values every response step runs with. The
+  phase checks (`needs_phase?/2`, `holds_body?/4`) read them: a step they
+  skip (a value its field lists in `skips`, `Runner.Fill.skipping/2`) asks
+  for its side's head phase only, where the walk records it skipped, and
+  for no body, so the proxy holds none for it. A Call or For each
+  whose callee has such a step is checked the same way, the values passed
+  down.
+  """
+  @spec skip_configured([map()]) :: [map()]
+  def skip_configured(applied) when is_list(applied) do
+    settings =
+      applied
+      |> Enum.map(&Map.get(&1, :directives, %{}))
+      |> merge_directives()
+      |> Map.get(:plugin_settings, %{})
+
+    if settings == %{},
+      do: applied,
+      else: Enum.map(applied, &Map.put(&1, :fill_directives, %{plugin_settings: settings}))
   end
 
   # The innermost pipeline's request side went on: its own Implementation
@@ -4617,6 +4643,27 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp visit_step(step, frame) do
+    case Fill.skipping(step, Map.get(frame.ex, :directives, %{})) do
+      nil -> visit_unskipped(step, frame)
+      {key, value} -> {:cont, record_configured_skip(step, frame, key, value)}
+    end
+  end
+
+  # Skipped by a Configuration step (`Runner.Fill.skipping/2`): recorded
+  # once, in the head phase, as a disabled step is. The step asks for its
+  # side's head phase (`asks_for?/3`), so a Call reaching it walks its
+  # callee there too; a For each walks its callee in one phase only, and
+  # records it there.
+  defp record_configured_skip(step, frame, key, value) do
+    if head_phase?(frame) or frame.handler? or iteration?(frame) do
+      reason = "a Configuration step set #{key} to #{value}"
+      record(frame, outcome(step, frame, :skipped, %{reason: reason}, nil))
+    else
+      frame
+    end
+  end
+
+  defp visit_unskipped(step, frame) do
     case phase_context(step, frame) do
       nil ->
         cond do
@@ -6117,10 +6164,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # or On error decides what the client gets. Every other step, and every
   # other pipeline's, runs as for a body that was not held.
   defp call_body(step, context, %{refused: %{} = refused} = frame) do
-    if refusing?(frame, refused) and holds_body?(step, frame.phase, frame_callees(frame)),
-      do:
-        {:failed, step_error(step, frame, refused.type, refused.message, refused.status), frame},
-      else: call_unheld(step, context, frame, Map.get(frame, :unheld))
+    if refusing?(frame, refused) and
+         holds_body?(step, frame.phase, frame_callees(frame), Map.get(frame.ex, :directives)),
+       do:
+         {:failed, step_error(step, frame, refused.type, refused.message, refused.status), frame},
+       else: call_unheld(step, context, frame, Map.get(frame, :unheld))
   end
 
   # A body the codec could not hold: a step that answers or fails where the
@@ -6303,10 +6351,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
   before it (`follows?`) do not. A step that streams the body counts: it
   runs only where the body is held or streamed, never on a body not held.
   """
-  @spec holds_body?(map(), :request_body | :response_body, CallTargets.callees() | nil) ::
-          boolean()
-  def holds_body?(step, phase, callees \\ nil) when phase in [:request_body, :response_body] do
-    asks_for?(step, phase, %{callees: callees, depth: 0}) and not phase_free?(step) and
+  @spec holds_body?(
+          map(),
+          :request_body | :response_body,
+          CallTargets.callees() | nil,
+          map() | nil
+        ) :: boolean()
+  def holds_body?(step, phase, callees \\ nil, directives \\ nil)
+      when phase in [:request_body, :response_body] do
+    needs = %{callees: callees, depth: 0, directives: directives}
+
+    asks_for?(step, phase, needs) and not phase_free?(step) and
       Map.get(step, :follows?) != true
   end
 
@@ -6321,7 +6376,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       when is_list(pipelines) and phase in [:request_body, :response_body] do
     Enum.any?(pipelines, fn pipeline ->
       callees = Map.get(pipeline, :callees)
-      Enum.any?(section_steps(pipeline, phase), &holds_body?(&1, phase, callees))
+      directives = Map.get(pipeline, :fill_directives)
+      Enum.any?(section_steps(pipeline, phase), &holds_body?(&1, phase, callees, directives))
     end)
   end
 
@@ -8440,8 +8496,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # What a phase check knows besides the step (`asks_for?/3`): the callees
   # the run finds its Call steps among (`CallTargets.find/3`'s `callees`),
-  # and how deep in calls the check is.
-  defp needs_context(pipeline), do: %{callees: Map.get(pipeline, :callees), depth: 0}
+  # how deep in calls the check is, and the plugin settings Configuration
+  # steps set (`skip_configured/1`), which may skip a step.
+  defp needs_context(pipeline),
+    do: %{
+      callees: Map.get(pipeline, :callees),
+      depth: 0,
+      directives: Map.get(pipeline, :fill_directives)
+    }
 
   # The callees a running step's run finds: its own, on the request
   # (`callee/3`).
@@ -8452,17 +8514,31 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp asks_for?(%{error: [_ | _]}, _phase, _needs), do: false
   defp asks_for?(%{module: nil}, _phase, _needs), do: false
 
-  defp asks_for?(step, phase, needs) when not is_map_key(step, :construct),
-    do: asks_for?(with_construct(step), phase, needs)
+  # A step a Configuration step skips for this exchange
+  # (`Runner.Fill.skipping/2`) asks for no body: the proxy holds none for
+  # it. It asks for the head phase of its side instead (its section is
+  # walked on that side only), cheap, where the walk records it skipped,
+  # so the execution says why it did not run.
+  defp asks_for?(%{fill: %{}} = step, phase, %{directives: %{} = directives} = needs) do
+    case Fill.skipping(step, directives) do
+      nil -> runs_in?(step, phase, needs)
+      _skip -> phase in [:request, :response]
+    end
+  end
+
+  defp asks_for?(step, phase, needs), do: runs_in?(step, phase, needs)
+
+  defp runs_in?(step, phase, needs) when not is_map_key(step, :construct),
+    do: runs_in?(with_construct(step), phase, needs)
 
   # A call asks for a phase when its callee does (looked up now: the callee
   # may change after the caller was prepared), at most as deep as calls go.
-  defp asks_for?(%{construct: :call} = step, phase, needs),
+  defp runs_in?(%{construct: :call} = step, phase, needs),
     do: callee_needs?(step, phase, needs)
 
-  defp asks_for?(%{needs: needs}, phase, _needs), do: phase in needs
+  defp runs_in?(%{needs: needs}, phase, _needs), do: phase in needs
 
-  defp asks_for?(step, phase, _needs),
+  defp runs_in?(step, phase, _needs),
     do: phase in StepKinds.requirements(step.module, step.opts, Map.get(step, :adapter))
 
   defp callee_needs?(_step, _phase, %{depth: depth}) when depth >= @max_call_depth, do: false
@@ -8472,7 +8548,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:ok, callee} ->
         # The callee's own Call steps find their callees as its run would:
         # among those it carries, else the ones this call was found among.
-        inner = %{callees: Map.get(callee, :callees) || needs.callees, depth: needs.depth + 1}
+        inner = %{
+          callees: Map.get(callee, :callees) || needs.callees,
+          depth: needs.depth + 1,
+          directives: Map.get(needs, :directives)
+        }
 
         # The nodes a call runs (`callee_nodes/2`), not the callee's own
         # flow: in a call its Implementation is on the caller's side, so

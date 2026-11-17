@@ -53,7 +53,7 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
     render_component(Editor,
       id: "validate",
       prefix: @prefix,
-      settings: Map.put(settings, "direction", "request"),
+      settings: Map.put_new(settings, "direction", "request"),
       api_definitions: @definitions
     )
   end
@@ -125,5 +125,11 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
 
   test "has no Version field until a definition is picked" do
     refute render_with(%{}) =~ ~s(id="p-api-definition-version")
+  end
+
+  test "says on a response step only that a Configuration step may turn it off" do
+    assert render_with(%{"direction" => "response"}) =~ "Response check set to skip"
+    refute render_with(%{"direction" => "request"}) =~ "Response check"
+    assert render_with(%{"direction" => "request"}) =~ "Request check set to skip"
   end
 end

@@ -48,7 +48,8 @@ has none of them stored, so it checks only the first half.
 
 `init/1` refuses a setting it does not know, a check key of the other
 side (`query` on a response, `status` on a request), a check that is not
-a boolean, an `on_invalid` other than `fail` or `continue` and a To row
+a boolean, an `on_invalid` other than `fail` or `continue`, a `request_check` or
+`response_check` other than `run` or `skip` and a To row
 `Targets.parse/3` refuses. Given the name (a save's checks, the editor) it
 keeps `{:name, name}`; given the compiled definition it runs
 `Check.prepare/1`, which builds every schema with `JsonSchema.check/1`,
@@ -91,6 +92,20 @@ since definitions often leave `content` out of responses that have a
 body. The message is cut at 2,000 bytes and
 names at most ten errors; `errors` holds at most 50 entries of at most 500
 bytes each, as Validate JSON's do.
+
+`request_check` and `response_check` are the fields a Configuration
+step may fill, and the only ones no step stores: their schema entries
+say `configurable: :only`, `configurable_on: :request` or `:response`,
+and `skips: ["skip"]`
+(xref:plugins.adoc#plugin-sdk-settings-by-match[Settings by match]), and
+carry the labels "Request check" and "Response check". So each reaches
+only its own side's steps (`answer`, an Implementation's, counts as the
+request side), and `skip` never reaches `call/3`: the runner reads it
+first and records the step skipped, and `CallAdapter.init/2` refuses the
+fields in a step's stored settings. `init/1` checks a filled value and
+otherwise ignores it: `run`, the default, changes nothing. `on_invalid`
+stays the step's own (`configurable: false`). The editor says on each
+side that a Configuration step may turn it off.
 
 [[validate-api-plugin-drift]]
 === In the drift report

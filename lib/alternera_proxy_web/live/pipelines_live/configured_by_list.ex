@@ -5,16 +5,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ConfiguredByList do
   setting depends on the request, so every one that may is listed, with
   its pipeline's host and conditions and a link to it. A setting the step holds a value
   for keeps its own, which the row says. Read-only, and nothing when no
-  Configuration step sets any of the plugin's settings.
+  Configuration step sets any of the plugin's settings. A setting the
+  step's side never takes (`configurable_on`, `Plugin.configurable?/3`) is
+  left out: a Configuration step that sets it for After fills no step in
+  Before.
   """
   use AlterneraProxyWeb, :html
 
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Plugin
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
 
   attr :id, :string, required: true
   attr :settings, :map, default: %{}, doc: "the step's settings as written"
+  attr :plugin, :string, default: nil, doc: "the step's plugin id, to leave out the other side's"
 
   attr :entries, :list,
     required: true,
@@ -23,7 +28,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ConfiguredByList do
   def configured_by(assigns) do
     assigns =
       assign(assigns,
-        rows: rows(assigns.entries, assigns.settings || %{})
+        rows: rows(assigns.entries, assigns.settings || %{}, assigns.plugin)
       )
 
     ~H"""
@@ -34,8 +39,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ConfiguredByList do
       <.alternera_detail_list layout="rows" size="xs" class="mt-1">
         <:item
           :for={row <- @rows}
-          label={row.key}
-          label_class="font-mono"
+          label={row.label}
+          label_class={if(row.label == row.key, do: "font-mono")}
           row_class="items-start"
         >
           <ul class="space-y-0.5" data-configured-key={row.key}>
@@ -75,9 +80,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.ConfiguredByList do
     """
   end
 
-  defp rows(entries, settings) do
-    for {key, list} <- entries, list != [] do
-      %{key: key, entries: list, own?: not Plugin.empty_setting?(Map.get(settings, key))}
+  defp rows(entries, settings, plugin) do
+    module = module(plugin)
+    takes? = takes(module, settings)
+
+    for {key, list} <- entries, list != [], takes?.(key) do
+      %{
+        key: key,
+        label: if(module, do: Plugin.field_label(module, key), else: key),
+        entries: list,
+        own?: not Plugin.empty_setting?(Map.get(settings, key))
+      }
     end
   end
+
+  defp module(plugin) when is_binary(plugin) do
+    case PluginRegistry.fetch(plugin) do
+      {:ok, module} -> module
+      _none -> nil
+    end
+  end
+
+  defp module(_plugin), do: nil
+
+  # Whether the step takes `key` from a Configuration step on its side.
+  defp takes(nil, _settings), do: fn _key -> true end
+  defp takes(module, settings), do: &Plugin.configurable?(module, &1, settings)
 end
