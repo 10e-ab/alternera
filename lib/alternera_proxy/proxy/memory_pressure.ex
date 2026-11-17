@@ -33,7 +33,9 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
   | ≥ 90 %                   | 10 %                  |
 
   Like the window it changes only when the tier does, and it logs each
-  change. `pool_internals: [memory_pressure_budget: false]` leaves the
+  change. A lower share comes in at once; a share is given back only once
+  the VM's share is 5 points below the tier's threshold, so a VM hovering
+  at one does not flip the limit on every poll. `pool_internals: [memory_pressure_budget: false]` leaves the
   budget alone (the test config does, so a test's limit is its own).
   """
 
@@ -69,6 +71,10 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
   # The VM's share of the memory it may use (percent) → the share of the
   # held-bytes budget's limit in force (percent), highest first.
   @budget_tiers [{90, 10}, {80, 25}, {70, 50}]
+
+  # How far below a tier's threshold the VM's share must fall before the
+  # budget's share is raised again (`budget_scale/2`).
+  @hysteresis_percent 5
 
   @cgroup_limit_files ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]
 
@@ -222,9 +228,10 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
   @spec rescale_budget(non_neg_integer(), pos_integer(), atom()) ::
           :ok | :unchanged | {:error, :not_running}
   def rescale_budget(used, ceiling, budget \\ HeldBytesBudget) do
-    scale = budget_scale(div(used * 100, ceiling))
+    current = Map.get(HeldBytesBudget.stats(budget), :scale_percent)
+    scale = budget_scale(div(used * 100, ceiling), current)
 
-    if scale == Map.get(HeldBytesBudget.stats(budget), :scale_percent) do
+    if scale == current do
       :unchanged
     else
       with :ok <- HeldBytesBudget.scale_limit(scale, budget) do
@@ -248,6 +255,23 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
     Enum.find_value(@budget_tiers, 100, fn {threshold, scale} ->
       if used_percent >= threshold, do: scale
     end)
+  end
+
+  @doc """
+  As `budget_scale/1`, from the share in force now (`current`, nil when
+  unknown): a lower share comes in as soon as the VM's share reaches its
+  tier, but a share is given back only once the VM's share is
+  `@hysteresis_percent` points below the tier's threshold, so a VM
+  hovering at a threshold does not flip the budget's limit (each flip a
+  `:persistent_term` write, a global GC, and a log line) on every poll.
+  """
+  @spec budget_scale(non_neg_integer(), 1..100 | nil) :: 1..100
+  def budget_scale(used_percent, current) do
+    scale = budget_scale(used_percent)
+
+    if is_integer(current) and scale > current,
+      do: max(current, budget_scale(used_percent + @hysteresis_percent)),
+      else: scale
   end
 
   @doc """

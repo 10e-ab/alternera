@@ -1421,7 +1421,15 @@ budget's limit in force (`budget_scale/1`, `HeldBytesBudget.scale_limit/2`),
 out of it rather than after (`rescale_budget/3`). It compares the tier's
 share with the budget's own share in force (`HeldBytesBudget.stats/1`'s
 `scale_percent`), not one it remembers, so a budget that restarted, back
-at 100 %, is lowered again on the next tick; it logs each change (a
+at 100 %, is lowered again on the next tick. A lower share comes in as
+soon as the VM's share reaches its tier, but a share is given back only
+once the VM's share is 5 points below the tier's threshold
+(`budget_scale/2`, `@hysteresis_percent`), so a VM hovering at a
+threshold does not flip the limit, a `:persistent_term` write and a
+global GC, on every poll. The budget's own process makes each change
+(`set_limit/2` and `scale_limit/2` call it), so an operator's
+`set_limit/2` and the poll's `scale_limit/2` never overwrite each
+other. It logs each change (a
 warning while lowered), and leaves a budget that is not running (it
 starts after this process) for the next tick. A step's claim that could
 never fit (`Pipelines.BodyClaim`'s `:size`) is judged against the limit

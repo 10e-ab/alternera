@@ -158,4 +158,30 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudgetTest do
         flunk("condition never held")
     end
   end
+
+  test "set_limit/2 and scale_limit/2 from many processes at once keep the limit in step" do
+    budget = start_budget(1_000_000)
+
+    # Each change is made whole by the budget's process, so the limit in
+    # force is always the share of the base as set, whatever the order.
+    1..200
+    |> Enum.map(fn n ->
+      Task.async(fn ->
+        if rem(n, 2) == 0,
+          do: HeldBytesBudget.set_limit(1_000_000 + n, budget),
+          else: HeldBytesBudget.scale_limit(Enum.at([10, 25, 50, 100], rem(n, 4)), budget)
+      end)
+    end)
+    |> Task.await_many()
+
+    %{limit_bytes: limit, base_limit_bytes: base, scale_percent: scale} =
+      HeldBytesBudget.stats(budget)
+
+    assert limit == div(base * scale, 100)
+  end
+
+  test "set_limit/2 raises and scale_limit/2 answers when the budget is not running" do
+    assert_raise ArgumentError, fn -> HeldBytesBudget.set_limit(1, :no_such_budget) end
+    assert {:error, :not_running} = HeldBytesBudget.scale_limit(10, :no_such_budget)
+  end
 end

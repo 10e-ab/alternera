@@ -92,13 +92,16 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   `:held_memory_budget_bytes`. Unlike `claim/2`, `release/1` and `stats/1`,
   it raises (`ArgumentError`) when the budget is not running: there is no
   limit to replace. Each call rewrites a `:persistent_term`, which costs a
-  global GC; `claim/2` only reads it.
+  global GC; `claim/2` only reads it. The budget's process makes the
+  change, as it makes `scale_limit/2`'s, so the two never overwrite each
+  other's.
   """
   @spec set_limit(non_neg_integer(), atom()) :: non_neg_integer()
   def set_limit(bytes, budget \\ __MODULE__) when is_integer(bytes) and bytes >= 0 do
-    %{base: before, scale: scale} = tables = :persistent_term.get({__MODULE__, budget})
-    put_tables(budget, %{tables | base: bytes, limit: scaled(bytes, scale)})
-    before
+    GenServer.call(budget, {:set_limit, bytes})
+  catch
+    :exit, {:noproc, _call} ->
+      raise ArgumentError, "the held-bytes budget #{inspect(budget)} is not running"
   end
 
   @doc """
@@ -111,15 +114,12 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   @spec scale_limit(1..100, atom()) :: :ok | {:error, :not_running}
   def scale_limit(percent, budget \\ __MODULE__) when percent in 1..100 do
     case tables(budget) do
-      nil ->
-        {:error, :not_running}
-
-      %{scale: ^percent} ->
-        :ok
-
-      tables ->
-        put_tables(budget, %{tables | scale: percent, limit: scaled(tables.base, percent)})
+      nil -> {:error, :not_running}
+      %{scale: ^percent} -> :ok
+      _tables -> GenServer.call(budget, {:scale_limit, percent})
     end
+  catch
+    :exit, {:noproc, _call} -> {:error, :not_running}
   end
 
   defp scaled(0, _percent), do: 0
@@ -264,6 +264,24 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
     Logger.info("[HeldBytesBudget] limit #{limit} bytes#{if limit == 0, do: " (off)", else: ""}")
 
     {:ok, %{name: name, monitored: %{}}}
+  end
+
+  # The limit's changes (`set_limit/2`, `scale_limit/2`) are made here, one
+  # at a time: each reads the tables and writes them back whole.
+  @impl true
+  def handle_call({:set_limit, bytes}, _from, state) do
+    %{base: before, scale: scale} = tables = :persistent_term.get({__MODULE__, state.name})
+    put_tables(state.name, %{tables | base: bytes, limit: scaled(bytes, scale)})
+    {:reply, before, state}
+  end
+
+  def handle_call({:scale_limit, percent}, _from, state) do
+    tables = :persistent_term.get({__MODULE__, state.name})
+
+    unless tables.scale == percent,
+      do: put_tables(state.name, %{tables | scale: percent, limit: scaled(tables.base, percent)})
+
+    {:reply, :ok, state}
   end
 
   @impl true
