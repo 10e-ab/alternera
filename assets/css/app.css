@@ -311,6 +311,34 @@
     @apply cursor-not-allowed bg-gray-50 text-gray-400 hover:bg-gray-50 dark:bg-gray-800/60 dark:text-gray-500 dark:hover:bg-gray-800/60;
   }
 
+  /* One answer of a decision shown with what it does (the Fix drifts
+   * wizard's fix per fact): a framed row with a radio mark, the rows of a
+   * `role="radiogroup"`. As with `alternera-segment`, the selected row is
+   * the one with aria-checked="true" (`role="radio"`), so the class list
+   * stays static. A blue edge and a filled mark show the choice, not a
+   * tinted background (which turns muddy on the dark theme), and not the
+   * solid fill of a segment, which reads as a button to press. */
+  .alternera-choice {
+    @apply flex w-full items-start gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-left transition-colors hover:border-gray-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500;
+  }
+
+  .alternera-choice[aria-checked="true"] {
+    @apply border-blue-600 ring-1 ring-blue-600 dark:border-blue-400 dark:ring-blue-400;
+  }
+
+  .alternera-choice-mark {
+    @apply mt-0.5 flex h-4 w-4 flex-none items-center justify-center rounded-full border-2 border-gray-400 dark:border-gray-500;
+  }
+
+  .alternera-choice[aria-checked="true"] .alternera-choice-mark {
+    @apply border-blue-600 dark:border-blue-400;
+  }
+
+  .alternera-choice[aria-checked="true"] .alternera-choice-mark::after {
+    content: "";
+    @apply h-2 w-2 rounded-full bg-blue-600 dark:bg-blue-400;
+  }
+
   /* A field of an edit-in-place settings page
    * (`AlterneraProxyWeb.TenantShow.SettingsFields`). A field whose value
    * differs from the stored one carries `data-changed` and shows a blue left
@@ -2129,6 +2157,17 @@ body:has([role="dialog"][aria-modal="true"]) #assistant-sidebar[data-state="open
    navbar's toggle exists: a super admin while the assistant is available.
    While the sidebar is open it reads as pressed, like the navbar's. */
 body:has(#assistant-toggle) .modal-assistant-toggle {
+  display: inline-flex;
+}
+
+/* A page's Ask the assistant (`AlterneraProxyWeb.Components.AskAssistant`),
+   shown under the same condition. Outside a layer, so it wins over
+   `alternera-btn`'s own display. */
+.alternera-ask-assistant {
+  display: none;
+}
+
+body:has(#assistant-toggle) .alternera-ask-assistant {
   display: inline-flex;
 }
 

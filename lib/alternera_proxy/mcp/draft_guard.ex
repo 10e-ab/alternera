@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Mcp.DraftGuard do
 
   require Logger
 
+  alias AlterneraProxy.Editing.Kind
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
 
@@ -17,7 +18,7 @@ defmodule AlterneraProxy.Mcp.DraftGuard do
   `force?`), else an `editing_session_open` error naming them. The tenant
   is the document's own, so a caller without one cannot pass the guard.
   """
-  @spec check(String.t() | nil, :pipeline | :test, String.t(), boolean()) ::
+  @spec check(String.t() | nil, :pipeline | :test | :api_definition, String.t(), boolean()) ::
           :ok | {:error, String.t()}
   def check(tenant_id, kind, id, force?), do: check(tenant_id, kind, id, force?, nil)
 
@@ -28,7 +29,13 @@ defmodule AlterneraProxy.Mcp.DraftGuard do
   the saved pipeline as its new base, and nothing is lost. A draft on
   another instance is not looked into and refuses as before.
   """
-  @spec check(String.t() | nil, :pipeline | :test, String.t(), boolean(), term()) ::
+  @spec check(
+          String.t() | nil,
+          :pipeline | :test | :api_definition,
+          String.t(),
+          boolean(),
+          term()
+        ) ::
           :ok | {:error, String.t()}
   def check(_tenant_id, _kind, _id, true, _actor), do: :ok
 
@@ -69,11 +76,17 @@ defmodule AlterneraProxy.Mcp.DraftGuard do
       end)
 
     Logger.warning("update_#{kind} #{id} refused: its draft is open (#{names})")
+    noun = Kind.module(kind).noun()
+
+    # An API definition's tools take no force: its draft is the way in.
+    force =
+      if kind == :api_definition,
+        do: "",
+        else: ", or pass force: true to save anyway; their drafts then show the #{noun} changed"
 
     {:error,
-     "editing_session_open: #{names} have this #{kind}'s draft open. Work in the draft " <>
-       "with join_editing_session (or list_editing_sessions), or pass force: true to save " <>
-       "anyway; their drafts then show the #{kind} changed"}
+     "editing_session_open: #{names} have this #{noun}'s draft open. Work in the draft " <>
+       "with join_editing_session (kind #{kind}, or list_editing_sessions)" <> force}
   end
 
   @doc "`expected_updated_at` as given to an update tool: nil when omitted."

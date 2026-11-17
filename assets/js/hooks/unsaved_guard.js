@@ -38,8 +38,10 @@ export default {
       }
     };
     window.addEventListener("beforeunload", this.onBeforeUnload);
+    // `data-reload-only`: changes a LiveView navigation keeps (a Workbench
+    // tab's, which outlives the page), so only a reload or a closed tab asks.
     // Capturing, ahead of LiveView's own listener.
-    window.addEventListener("click", this.onClick, true);
+    if (!("reloadOnly" in this.el.dataset)) window.addEventListener("click", this.onClick, true);
   },
   destroyed() {
     window.removeEventListener("beforeunload", this.onBeforeUnload);

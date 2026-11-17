@@ -11,10 +11,14 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   ## The tab
 
-  Five sub-tabs (`<.alternera_tabs>`):
+  Six sub-tabs (`<.alternera_tabs>`), History only with version history
+  licensed:
 
     * **Drift**: `ApiDefinitions.Drift.report/2`, read when the tab opens,
-      on Refresh, after a save or a re-import and when the side changes.
+      on Refresh, after a save or a re-import, when the side changes, on a
+      definition write elsewhere, and once half a second after a pipeline
+      write in the tenant (`{:pipeline_changed, …}` / `{:pipelines_deleted,
+      …}`, a burst read once; not while the Fix drifts wizard is open).
       With release control on, a segmented Candidates / Live control picks
       the side (`:saved`, the stored definition against the stored
       pipelines; `:live`, the released revision against the released
@@ -50,7 +54,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       (`source`), in the shared code editor (the LuaEditor hook in its
       `yaml` language), filling the tab's height; JSON pasted in comes
       back as YAML (`"convert_json"`), and YAML that does not read is
-      marked as it is typed. **Re-import** reads an uploaded file into the
+      marked as it is typed. Its `x-alternera-dependencies` is completed
+      from `data-fields`: every other namespace with a release and its
+      versions (`dependency_choices`, `Versions.index/1`), read with the
+      state and again on every definition write in the tenant. **Re-import** reads an uploaded file into the
       definition (`ApiDefinitions.Import.run/4` with `{:existing, def}`)
       and shows what it did to the registry, the schemas no longer in the
       file and the parts written without their comments among it;
@@ -89,6 +96,11 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       every tab), a release included.
     * **Settings**: `PipelinesLive.ApiDefinitionForm.fields/1` (name,
       namespace, description, labels, a reverse site or a host list).
+    * **History**: the definition's versions, `ApiDefinitionHistoryItem`
+      drawn `embedded` (`embedded_state/3`), as a pipeline's History is a
+      sub-tab: what each save changed, a comparison, a restore of the
+      document and of the schemas a version reached. Its restore messages
+      come to this tab (`handle_info/3`).
 
   The document's text, the settings' params and labels and the chosen
   sub-tab and side are the tab's state, kept by the component, which sends
@@ -97,7 +109,11 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   keeps unsaved edits. The footer's Save writes the document and the
   settings in one update with `expected_updated_at`, so a save made
   elsewhere since the tab read the definition is refused (the error
-  callout says so; Discard reads it again). A refusal under a field
+  callout says so; Discard reads it again). A save made elsewhere (the
+  assistant's `save_api_definition`, another tab) reaches the tab as
+  `{:api_definitions_changed, tenant_id}`: a tab without unsaved changes
+  or an open Fix drifts wizard reads the definition again at once; one
+  with them keeps them and shows the callout before Save is tried. A refusal under a field
   selects the sub-tab that shows it. Close with unsaved changes asks
   first. Readers see everything without Save, Re-import or Create
   pipeline.
@@ -114,7 +130,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Mcp.DriftFixes
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
   alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
@@ -125,19 +143,23 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
   alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Pipelines.YamlSource
+  alias AlterneraProxyWeb.Components.AskAssistant
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
   alias AlterneraProxyWeb.PipelineWriteAccess
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionDraft
   alias AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
+  alias AlterneraProxyWeb.Workbench.EditorActions
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
 
   @log "[Workbench.ApiDefinitionItem]"
 
-  @views ~w(drift document schemas releases settings)
+  @views ~w(drift document schemas releases settings history)
 
   @release_parts %{"patch" => :patch, "minor" => :minor, "major" => :major}
   @empty_release_form %{"version" => "", "notes" => ""}
@@ -145,6 +167,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   @drift_filters [{"all", "All"}, {"drift", "Drift"}, {"not_implemented", "Not implemented"}]
   @drift_filter_values Enum.map(@drift_filters, &elem(&1, 0))
   @form_keys ~w(name description namespace hosts_mode reverse_site_id hosts base_path)
+
+  # How long after a pipeline write the drift report is read again
+  # (`handle_info/3`): one read for a burst of writes.
+  @drift_refresh_ms 500
 
   # ---- Keys ------------------------------------------------------------------
 
@@ -210,7 +236,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   def closing?(state), do: state.close_warning
 
   @impl Workbench.Item
-  def deactivate(%{state: state}), do: %{state | close_warning: false}
+  def deactivate(%{state: state}),
+    do: %{ApiDefinitionDraft.leave(state) | close_warning: false}
 
   # The component's change: the tab's next state and what the Workbench does.
   @impl Workbench.Item
@@ -225,7 +252,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       case Ash.get(Pipeline, pipeline_id, actor: user, tenant: state.tenant_id) do
         {:ok, pipeline} ->
           {state, effects} = add_pipeline(state, pipeline)
-          {:ok, state, effects}
+          {:ok, ApiDefinitionDraft.sync(state), effects}
 
         {:error, error} ->
           Logger.error(
@@ -250,7 +277,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # tab opened on the new, empty definition: the inferred text becomes the
   # unsaved document, for the user to review and save.
   def handle_info({:inferred, text, summary}, %{state: state}, _ctx) do
-    {:ok, %{state | document: text, inferred: summary, view: "document"}, []}
+    state = %{state | document: text, inferred: summary, view: "document"}
+    {:ok, ApiDefinitionDraft.sync(state), []}
   end
 
   # A registry schema written in the page's tenant (every tab hears it,
@@ -263,21 +291,100 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       do: {:ok, %{state | schemas: read_schemas(state, user)}, []}
 
   # A definition written in the page's tenant, a release included (every
-  # tab hears it, `WorkbenchLive`): the Releases sub-tab's list, once read,
-  # is read again.
+  # tab hears it, `WorkbenchLive`): see `after_write_elsewhere/2`.
   def handle_info(
         {:api_definitions_changed, tenant_id},
-        %{state: %{tenant_id: tenant_id, releases: %{}} = state},
+        %{state: %{tenant_id: tenant_id} = state},
         %{current_user: user}
       ),
-      do: {:ok, with_releases(state, user), []}
+      do: {:ok, after_write_elsewhere(state, user), []}
+
+  # A pipeline saved or deleted in the page's tenant (every tab hears it,
+  # `WorkbenchLive`): the drift report is read again, once, @drift_refresh_ms
+  # after the first of a burst (an import writes hundreds), so a pipeline
+  # changed by the assistant or in another tab shows without Refresh.
+  def handle_info(
+        {event, tenant_id, _ids, _meta},
+        %{key: key, state: %{tenant_id: tenant_id} = state},
+        _ctx
+      )
+      when event in [:pipeline_changed, :pipelines_deleted] do
+    if Map.get(state, :drift_refresh) do
+      {:ok, state, []}
+    else
+      Process.send_after(self(), {:api_definition_drift_refresh, key}, @drift_refresh_ms)
+      {:ok, Map.put(state, :drift_refresh, :scheduled), []}
+    end
+  end
+
+  # The read scheduled above. Not while the Fix drifts wizard is open: it
+  # works from the report it opened on, and its Apply reads the tab again.
+  def handle_info({:api_definition_drift_refresh, key}, %{key: key, state: state}, _ctx) do
+    state = Map.put(state, :drift_refresh, nil)
+    if state.fix, do: {:ok, state, []}, else: {:ok, with_report(state), []}
+  end
+
+  # The History sub-tab's restores (`VersionHistory`, and the schema
+  # restores of `ApiDefinitionHistoryItem`): the toast. The definition's
+  # own write reaches the tab as any save does (its draft, the report).
+  def handle_info({:version_restored, id}, %{state: %{definition: %{id: id}} = state}, _ctx),
+    do: {:ok, state, [{:notify, :success, "The document of #{state.definition.name} restored"}]}
+
+  def handle_info(
+        {:version_restore_failed, id},
+        %{state: %{definition: %{id: id}} = state},
+        _ctx
+      ),
+      do: {:ok, state, [{:notify, :error, "Failed to restore #{state.definition.name}"}]}
+
+  def handle_info(
+        {:version_restore_refused, id},
+        %{state: %{definition: %{id: id}} = state},
+        _ctx
+      ),
+      do:
+        {:ok, state,
+         [{:notify, :error, PipelineWriteAccess.refusal_message(state.write_access, "restore")}]}
+
+  def handle_info(
+        {:api_definition_history_notify, history_key, kind, message},
+        %{state: state},
+        _ctx
+      )
+      when is_map_key(state, :definition) do
+    if history_key == ApiDefinitionHistoryItem.key(state.tenant_id, state.definition.id),
+      do: {:ok, state, [{:notify, kind, message}]},
+      else: :unhandled
+  end
+
+  # The text held back while typing (`ApiDefinitionDraft.sync/1`), sent now.
+  def handle_info(
+        {:api_definition_draft_flush, key},
+        %{state: %{draft: %{key: key}} = state},
+        _ctx
+      ),
+      do: {:ok, ApiDefinitionDraft.flush(state), []}
+
+  def handle_info({:api_definition_join, key}, %{key: key, state: state}, %{current_user: user}),
+    do:
+      {:ok, if(Map.get(state, :draft), do: state, else: ApiDefinitionDraft.join(state, user)), []}
+
+  # The shared draft's messages (`Editing.Session`, routed here by
+  # `editing_key/1`): another client's edits, a resync, who is in it.
+  def handle_info({:editing, key, message}, %{state: %{draft: %{key: key}} = state}, _ctx),
+    do: {:ok, ApiDefinitionDraft.on_message(state, message), []}
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
 
+  # The tab's shared draft, while it is in one.
+  @impl Workbench.Item
+  def editing_key(%{state: %{draft: %{key: key}}}), do: key
+  def editing_key(_tab), do: nil
+
   @doc """
-  The footer: History, and for writers Save (with Discard while there are
-  unsaved changes), or the question Close asks while the tab has unsaved
-  changes.
+  The footer: for writers Save and Discard (`EditorActions`), or the
+  question Close asks while the tab has unsaved changes. History is a
+  sub-tab.
   """
   attr :state, :map, required: true
   attr :target, :string, required: true
@@ -322,47 +429,16 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         Discard and close
       </button>
     </div>
-    <div :if={not @state.close_warning} class="flex flex-wrap items-center gap-2">
-      <%!-- The definition's versions in a tab of their own
-         (`Workbench.ApiDefinitionHistoryItem`), as the schema editor's
-         History opens. --%>
-      <button
-        :if={AlterneraProxy.Licensing.feature_enabled?(:version_history)}
-        type="button"
-        id={@id_prefix <> "-history"}
-        data-workbench-open={ApiDefinitionHistoryItem.key(@state.tenant_id, @state.definition.id)}
-        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
-      >
-        <.icon name="hero-clock" class="w-4 h-4 mr-1" /> History
-      </button>
-      <span
-        :if={@dirty?}
-        id={@id_prefix <> "-unsaved"}
-        class="text-sm text-gray-500 dark:text-gray-300"
-      >
-        Unsaved changes
-      </span>
-      <button
-        :if={@dirty?}
-        type="button"
-        id={@id_prefix <> "-discard"}
-        phx-click="discard"
-        phx-target={@target}
-        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
-      >
-        Discard
-      </button>
-      <button
-        :if={@state.can_write?}
-        type="button"
-        id={@id_prefix <> "-save"}
-        phx-click="save"
-        phx-target={@target}
-        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
-      >
-        Save
-      </button>
-    </div>
+    <EditorActions.editor_actions
+      :if={not @state.close_warning}
+      id_prefix={@id_prefix}
+      target={@target}
+      dirty?={@dirty?}
+      saved?={true}
+      can_save?={@state.can_write?}
+      save_label="Save"
+    >
+    </EditorActions.editor_actions>
     """
   end
 
@@ -408,6 +484,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       field_errors: [],
       error: nil,
       sites: ApiDefinitionForm.sites(tenant_id, user),
+      dependency_choices: dependency_choices(tenant_id, definition.namespace),
       write_access: access,
       can_write?: PipelineWriteAccess.granted?(access),
       reimport: Map.get(keep, :reimport),
@@ -416,6 +493,11 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       # unsaved: its summary, and Save writes the text as a re-import does.
       inferred: nil,
       added: nil,
+      # What Add to the definition put into the unsaved document since the
+      # tab last read the definition: pipeline ids and traffic groups
+      # ("METHOD path"). The report reads the saved definition, so these
+      # are marked as added rather than offered again.
+      pending_adds: MapSet.new(),
       close_warning: false,
       # The Schemas sub-tab's list: nil until the sub-tab is shown.
       schemas: nil,
@@ -427,7 +509,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       release_error: nil
     }
 
-    state = with_report(state)
+    state = state |> Map.put(:draft, Map.get(keep, :draft)) |> with_report()
 
     case view do
       "schemas" -> %{state | schemas: read_schemas(state, user)}
@@ -588,8 +670,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   # The traffic check, or why there is none (`TrafficDrift.report/3`
   # logged it).
-  defp traffic(definition, side, user) do
-    case TrafficDrift.report(definition, user, side: side) do
+  defp traffic(definition, side, user, pipelines) do
+    case TrafficDrift.report(definition, user, side: side, pipelines: pipelines) do
       {:ok, report} ->
         {:ok, report}
 
@@ -619,6 +701,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
      # component, not in the tab's state, so that a remount never waits
      # for a task it does not have.
      |> assign(:traffic_checking, false)
+     # What an Add to the definition is reading the traffic for (a
+     # pipeline's id, or "METHOD path" of a traffic group), in a task
+     # (`add_from_traffic`): kept on the component, as `traffic_checking`.
+     |> assign(:adding, nil)
      |> allow_upload(:openapi,
        # Any file: the import reads JSON or YAML and says when it is
        # neither (`.yaml` has no MIME type the accept filter knows).
@@ -636,9 +722,25 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
      socket
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
+     |> assign(:fix_running, fix_running?(socket, tab.state))
      |> assign(:current_user, current_user)
+     # The user's timezone (`WorkbenchLive`), for the times of exchanges.
+     |> assign(:timezone, assigns[:timezone] || "UTC")
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
-     |> fix_interrupted()}
+     |> fix_interrupted()
+     |> join_draft()}
+  end
+
+  # Drawn: the tab joins its definition's shared draft
+  # (`ApiDefinitionDraft`), once per mount; it left it when it was last
+  # hidden (`deactivate/1`). The join runs in `handle_info/3`, on the tab's
+  # state as the Workbench holds it then: one built from this render could
+  # drop a change handed to the tab as it opened (an Add to API definition).
+  defp join_draft(%{assigns: %{draft_tried: true}} = socket), do: socket
+
+  defp join_draft(%{assigns: %{state: state}} = socket) do
+    unless Map.get(state, :draft), do: send(self(), {:api_definition_join, socket.assigns.key})
+    assign(socket, :draft_tried, true)
   end
 
   @impl Phoenix.LiveComponent
@@ -772,12 +874,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # document, read now and only now, in a task, so that the Workbench
   # stays live while thousands of bodies are read and checked.
   def handle_event("check_traffic", _params, socket) do
-    %{state: %{definition: definition, side: side}, current_user: user} = socket.assigns
+    %{state: %{definition: definition, side: side} = state, current_user: user} = socket.assigns
+    pipelines = traffic_pipelines(state)
 
     {:noreply,
      socket
      |> assign(:traffic_checking, true)
-     |> start_async(:traffic_check, fn -> {side, traffic(definition, side, user)} end)}
+     |> start_async(:traffic_check, fn -> {side, traffic(definition, side, user, pipelines)} end)}
   end
 
   def handle_event("drift_filter", %{"filter" => filter}, socket)
@@ -896,6 +999,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # made elsewhere since the tab opened.
   def handle_event("discard", _params, socket) do
     %{state: state, current_user: user} = socket.assigns
+    # The draft's copy goes back to the stored one too, for everyone in it.
+    state = ApiDefinitionDraft.discard(state)
 
     case ApiDefinitionForm.get(state.definition.id, state.tenant_id, user) do
       {:ok, definition} ->
@@ -924,8 +1029,22 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   def handle_event("keep_editing", _params, socket),
     do: push_state(socket, %{socket.assigns.state | close_warning: false})
 
-  def handle_event("discard_and_close", _params, socket),
-    do: push_state(socket, socket.assigns.state, [:close])
+  def handle_event("discard_and_close", _params, socket) do
+    state = ApiDefinitionDraft.discard(socket.assigns.state)
+    push_state(socket, ApiDefinitionDraft.leave(state), [:close])
+  end
+
+  # A divergence (saved elsewhere while the draft had changes): take the
+  # saved definition, or keep the draft to save over it.
+  def handle_event("draft_take_theirs", _params, socket),
+    do: resolved(socket, ApiDefinitionDraft.resolve(socket.assigns.state, :take_theirs))
+
+  # Keep mine saves the draft over theirs at once.
+  def handle_event("draft_keep_mine", _params, socket) do
+    with_write(socket, "save an API definition", fn socket ->
+      resolved(socket, ApiDefinitionDraft.resolve(socket.assigns.state, :overwrite))
+    end)
+  end
 
   # A not-implemented operation's Create pipeline: a new pipeline editor
   # seeded for it, as a tab after this one.
@@ -968,9 +1087,33 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           {:noreply, socket}
 
         pipeline ->
-          {state, effects} = add_pipeline(state, pipeline)
-          push_state(socket, state, effects)
+          definition = state.definition
+          user = socket.assigns.current_user
+
+          {:noreply,
+           socket
+           |> assign(:adding, pipeline.id)
+           |> start_async(:add_from_traffic, fn ->
+             {:pipeline, pipeline, recorded(definition, user)}
+           end)}
       end
+    end)
+  end
+
+  # A group of the traffic check's requests that no operation matches and
+  # no undocumented pipeline answers: an operation inferred from them goes
+  # into the document, unsaved, as a pipeline's does.
+  def handle_event("add_traffic_group", %{"method" => method, "path" => path}, socket) do
+    with_write(socket, "add traffic to an API definition", fn socket ->
+      definition = socket.assigns.state.definition
+      user = socket.assigns.current_user
+
+      {:noreply,
+       socket
+       |> assign(:adding, "#{method} #{path}")
+       |> start_async(:add_from_traffic, fn ->
+         {:group, method, path, recorded(definition, user)}
+       end)}
     end)
   end
 
@@ -1149,6 +1292,32 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       else: {:noreply, socket}
   end
 
+  # Add to the definition, with the recorded traffic read: a pipeline's
+  # operations filled from it, or a traffic group's operation.
+  def handle_async(:add_from_traffic, {:ok, {:pipeline, pipeline, samples}}, socket) do
+    socket = assign(socket, :adding, nil)
+    {state, effects} = add_pipeline(socket.assigns.state, pipeline, samples)
+    push_state(socket, state, effects)
+  end
+
+  def handle_async(:add_from_traffic, {:ok, {:group, method, path, samples}}, socket) do
+    socket = assign(socket, :adding, nil)
+    push_state(socket, add_traffic_group(socket.assigns.state, method, path, samples))
+  end
+
+  def handle_async(:add_from_traffic, {:exit, reason}, socket) do
+    state = socket.assigns.state
+
+    Logger.error(
+      "#{@log} adding to API definition #{state.definition.id} from traffic stopped: " <>
+        inspect(reason)
+    )
+
+    socket
+    |> assign(:adding, nil)
+    |> push_state(%{state | error: "Nothing was added: reading the traffic stopped."})
+  end
+
   def handle_async(:traffic_check, {:exit, reason}, socket) do
     state = socket.assigns.state
 
@@ -1165,7 +1334,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # result that comes after the wizard moved on (Cancel, Back) changes
   # nothing (`ApiDefinitionFixWizard.checked/2`).
   def handle_async(:fix_check, result, socket) do
-    socket = assign(socket, :fix_running, false)
+    # `fix_running` stays until the state this result makes reaches the
+    # component (`update/2`): a render with the state from before it, which
+    # another message (the draft's) can bring in between, is not a tab left
+    # mid-task (`fix_interrupted/1`).
 
     with_fix(socket, "the fixes' check", fn socket, wizard ->
       outcome =
@@ -1190,7 +1362,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # The wizard's save (`DriftFixes.save/4`): the tab read again with what
   # was saved, the wizard on its done stage; a refusal back on the summary.
   def handle_async(:fix_save, result, socket) do
-    socket = assign(socket, :fix_running, false)
+    # `fix_running` stays until the state this result makes reaches the
+    # component (`update/2`): a render with the state from before it, which
+    # another message (the draft's) can bring in between, is not a tab left
+    # mid-task (`fix_interrupted/1`).
     id = socket.assigns.state.definition.id
 
     case result do
@@ -1223,14 +1398,117 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   # The tab's next state, and what the Workbench does with it.
+  # Every change the tab makes goes to its draft as well
+  # (`ApiDefinitionDraft.sync/1`), so the others in it see it.
   defp push_state(socket, state, effects \\ []) do
+    state = ApiDefinitionDraft.sync(state)
     send(self(), {:api_definition_item, socket.assigns.key, state, effects})
     {:noreply, assign(socket, :state, state)}
+  end
+
+  # After a definition write in the tenant, made anywhere (the assistant's
+  # `save_api_definition`, another tab, a release). When this definition's
+  # stored row moved on, a clean tab reads it again, as Discard does; a tab
+  # with unsaved changes or an open Fix drifts wizard keeps them and says
+  # so, since its Save would be refused. Otherwise only the Releases list,
+  # once read, is read again.
+  defp after_write_elsewhere(state, user) do
+    case ApiDefinitionForm.get(state.definition.id, state.tenant_id, user) do
+      {:ok, %{updated_at: updated_at}} when updated_at == state.definition.updated_at ->
+        refresh_releases(state, user)
+
+      {:ok, definition} ->
+        moved_elsewhere(state, definition, user)
+
+      # Deleted elsewhere: the tab stays as it is until closed.
+      {:error, :not_found} ->
+        Logger.warning(
+          "#{@log} API definition #{state.definition.id} of tenant #{state.tenant_id} " <>
+            "no longer found after a write elsewhere"
+        )
+
+        state
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} API definition #{state.definition.id} of tenant #{state.tenant_id} not " <>
+            "read again after a write elsewhere: #{inspect(error)}"
+        )
+
+        refresh_releases(state, user)
+    end
+  end
+
+  # The stored definition moved on: a clean tab reads it again; one with
+  # unsaved changes or an open wizard keeps them, and says so unless its
+  # shared draft says it itself (Take theirs or Keep mine).
+  defp moved_elsewhere(state, definition, user) do
+    cond do
+      not (dirty?(state) or state.fix != nil) ->
+        new_state(state.tenant_id, definition, user, keep(state))
+
+      Map.get(state, :draft) != nil ->
+        refresh_releases(state, user)
+
+      true ->
+        %{
+          refresh_releases(state, user)
+          | error:
+              "This definition was saved elsewhere since this tab read it. " <>
+                "Discard reads the saved version; Save would be refused."
+        }
+    end
+  end
+
+  defp refresh_releases(state, user) do
+    state =
+      Map.put(
+        state,
+        :dependency_choices,
+        dependency_choices(state.tenant_id, state.definition.namespace)
+      )
+
+    case state.releases do
+      %{} -> with_releases(state, user)
+      nil -> state
+    end
+  end
+
+  # What the document's `x-alternera-dependencies` may list, for the
+  # editor's completion (`lua_editor/openapi_completions.js`): every other
+  # namespace with a release, `[%{namespace, name, versions: [%{version,
+  # released}]}]` by namespace; none when the releases cannot be read
+  # (`Versions.index/1` logs it).
+  defp dependency_choices(tenant_id, own_namespace) do
+    case Versions.index(tenant_id) do
+      {:ok, entries} ->
+        entries
+        |> Enum.reject(&(&1.namespace == own_namespace))
+        |> Enum.group_by(& &1.namespace)
+        |> Enum.map(fn {namespace, [newest | _] = releases} ->
+          %{
+            namespace: namespace,
+            name: newest.name,
+            versions:
+              Enum.map(releases, fn release ->
+                %{
+                  version: release.version,
+                  released: release.inserted_at |> DateTime.to_date() |> Date.to_iso8601()
+                }
+              end)
+          }
+        end)
+        |> Enum.sort_by(& &1.namespace)
+
+      :error ->
+        []
+    end
   end
 
   defp keep(state),
     do:
       Map.take(state, [
+        :draft,
         :view,
         :side,
         :reimport,
@@ -1289,6 +1567,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # under that namespace).
   defp save(socket, %{inferred: %{}} = state) do
     %{current_user: user} = socket.assigns
+    # Written here, not through the draft (an import writes the schemas
+    # too): the draft first lets go of its copy, so the write is not taken
+    # for one made elsewhere over unsaved changes.
+    state = ApiDefinitionDraft.discard(state)
 
     with {:ok, definition} <- update_settings(state, user),
          {:ok, result} <- reimport_inferred(state, definition, user) do
@@ -1323,9 +1605,86 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   defp save(socket, state) do
-    %{current_user: user} = socket.assigns
     # A pair typed into the new row and not yet added goes with the save.
     labels = SchemaForm.put_label(state.labels, state.new_label)
+    state = %{state | labels: labels, new_label: SchemaForm.empty_new_label()}
+
+    case ApiDefinitionDraft.commit(state) do
+      {:no_draft, state} -> save_directly(socket, state)
+      {result, state} -> saved_through_draft(socket, state, result)
+    end
+  end
+
+  defp resolved(socket, {:ok, state}), do: push_state(socket, %{state | error: nil})
+
+  defp resolved(socket, {:saved, state}), do: saved_through_draft(socket, state, {:ok, nil})
+
+  defp resolved(socket, {:error, state}),
+    do: push_state(socket, %{state | error: "The draft could not be resolved; try again."})
+
+  # Save through the shared draft (`Session.commit/3`): the session writes
+  # the definition with its stale guard, and everyone in the draft follows.
+  defp saved_through_draft(socket, state, {:ok, _info}) do
+    %{current_user: user} = socket.assigns
+
+    case ApiDefinitionForm.get(state.definition.id, state.tenant_id, user) do
+      {:ok, definition} ->
+        push_state(socket, new_state(state.tenant_id, definition, user, keep(state)), [
+          {:notify, :success, "API definition #{definition.name} saved"}
+        ])
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} API definition #{state.definition.id} saved, but not read again: " <>
+            inspect(error)
+        )
+
+        push_state(socket, %{state | error: "Saved, but the saved definition could not be read."})
+    end
+  end
+
+  defp saved_through_draft(socket, state, {:error, {:base_moved, _info}}) do
+    Logger.warning("#{@log} API definition #{state.definition.id} not saved: saved elsewhere")
+
+    push_state(socket, %{
+      state
+      | error:
+          "#{state.definition.name} was saved elsewhere since this draft started. Take " <>
+            "theirs, or keep yours to save over it."
+    })
+  end
+
+  defp saved_through_draft(socket, state, {:error, {:not_in_draft, reason}}) do
+    Logger.error(
+      "#{@log} API definition #{state.definition.id} not saved: the draft refused the tab's " <>
+        "last change: #{inspect(reason)}"
+    )
+
+    push_state(socket, %{
+      state
+      | error: "Not saved: the shared draft did not take your last change. Try Save again."
+    })
+  end
+
+  defp saved_through_draft(socket, state, {:error, error}) do
+    Logger.error(
+      "#{@log} API definition #{state.definition.id} not saved through its draft: " <>
+        inspect(error)
+    )
+
+    {field_errors, other} = ApiDefinitionForm.split_errors(error)
+
+    push_state(socket, %{
+      state
+      | field_errors: field_errors,
+        error: other,
+        view: view_of_errors(field_errors, state.view)
+    })
+  end
+
+  defp save_directly(socket, state) do
+    %{current_user: user} = socket.assigns
+    labels = state.labels
 
     attrs =
       state.params
@@ -1564,6 +1923,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   # A check or save that was running when the tab was left: its component
   # went with it, and its outcome with the component, so the wizard says so.
+  # The wizard's task runs until the state it was given is no longer busy.
+  defp fix_running?(socket, state),
+    do:
+      Map.get(socket.assigns, :fix_running, false) and
+        ApiDefinitionFixWizard.busy?(Map.get(state, :fix))
+
   defp fix_interrupted(socket) do
     state = socket.assigns.state
     wizard = Map.get(state, :fix)
@@ -1641,6 +2006,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
     case read_upload(socket) do
       {:ok, text} ->
+        # Written here (an import writes the schemas too): the draft lets
+        # go of its copy first, as Save of an inferred text does.
+        state = ApiDefinitionDraft.discard(state)
+
         case Import.run(state.tenant_id, user, text, {:existing, state.definition}) do
           {:ok, result} ->
             keep = state |> keep() |> Map.merge(%{view: "document", reimport: result})
@@ -1741,11 +2110,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   def status_label(:definition_only), do: "Only in the definition"
   def status_label(:pipeline_only), do: "Only in the pipeline"
 
+  # Sky for agreement, orange for any drift (a missing side is drift too),
+  # as the operation's Drift pill: safe for red-green colour blindness; the
+  # label says which kind.
   @doc false
   def status_colour(:same), do: "sky"
-  def status_colour(:differs), do: "orange"
-  def status_colour(:definition_only), do: "yellow"
-  def status_colour(:pipeline_only), do: "purple"
+  def status_colour(_drift), do: "orange"
 
   @doc false
   def method_colour("GET"), do: "sky"
@@ -1796,17 +2166,24 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # `pipeline`'s operations added to the document as the editor holds it
   # (`AddPipeline.source/3`), shown in the Document view; why not, as the
   # tab's error.
-  defp add_pipeline(state, pipeline) do
-    case AddPipeline.source(state.definition, pipeline, state.document) do
-      {:ok, text, keys} ->
+  defp add_pipeline(state, pipeline, samples \\ {:ok, []}) do
+    {samples, unread} =
+      case samples do
+        {:ok, samples} -> {samples, false}
+        {:error, _message} -> {[], true}
+      end
+
+    case AddPipeline.source(state.definition, pipeline, state.document, samples) do
+      {:ok, text, keys, used} ->
         {%{
            state
            | document: text,
              view: "document",
-             added: %{pipeline: pipeline.name, keys: keys},
+             added: %{from: pipeline.name, keys: keys, used: used, unread: unread},
              field_errors: [],
              error: nil
-         }, []}
+         }
+         |> pending_add(pipeline.id), []}
 
       {:error, reason} ->
         Logger.warning(
@@ -1818,7 +2195,87 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     end
   end
 
+  # A traffic group's operation added to the document as the editor holds
+  # it (`AddPipeline.traffic_source/5`); why not, as the tab's error.
+  defp add_traffic_group(state, method, path, {:error, message}) do
+    Logger.warning(
+      "#{@log} #{method} #{path} not added to API definition #{state.definition.id}: " <>
+        message
+    )
+
+    %{state | error: "#{method} #{path} was not added: #{message}"}
+  end
+
+  defp add_traffic_group(state, method, path, {:ok, samples}) do
+    case AddPipeline.traffic_source(state.definition, state.document, method, path, samples) do
+      {:ok, text, keys, used} ->
+        %{
+          state
+          | document: text,
+            view: "document",
+            added: %{from: nil, keys: keys, used: used, unread: false},
+            field_errors: [],
+            error: nil
+        }
+        |> pending_add("#{String.upcase(method)} #{path}")
+
+      {:error, reason} ->
+        Logger.warning(
+          "#{@log} #{method} #{path} not added to API definition " <>
+            "#{state.definition.id}: #{reason}"
+        )
+
+        %{state | error: "#{method} #{path} was not added: #{reason}."}
+    end
+  end
+
+  # The recorded traffic to the definition's hosts, read as `user` within
+  # their masking access (`Traffic.samples/4`, which logs a failure).
+  defp recorded(definition, user) do
+    case ApiDefinitions.hosts(definition) do
+      {:ok, [_ | _] = hosts} ->
+        Traffic.samples(definition.tenant_id, hosts, user)
+
+      {:ok, []} ->
+        {:ok, []}
+
+      error ->
+        Logger.error(
+          "#{@log} the hosts of API definition #{definition.id} could not be read: " <>
+            inspect(error)
+        )
+
+        {:error, "the definition's hosts could not be read"}
+    end
+  end
+
+  # The undocumented pipelines the traffic check groups requests by
+  # (`TrafficDrift.report/3`'s `pipelines`): the ones Add to the definition
+  # can add, with their methods and their template under the base path.
+  defp traffic_pipelines(%{report: {:ok, report}}) do
+    for pipeline <- report.undocumented,
+        Map.get(report.addable, pipeline.id) == :ok,
+        {:ok, methods, template} <- [Generate.shape(Contract.of(pipeline), report.base_path)],
+        do: %{
+          id: pipeline.id,
+          name: pipeline.name,
+          methods: Enum.map(methods, &String.upcase/1),
+          template: template
+        }
+  end
+
+  defp traffic_pipelines(_state), do: []
+
+  defp pending_add(state, key),
+    do: Map.put(state, :pending_adds, MapSet.put(pending_adds(state), to_string(key)))
+
+  defp pending_adds(state), do: Map.get(state, :pending_adds) || MapSet.new()
+
+  defp pending_add?(state, key), do: MapSet.member?(pending_adds(state), to_string(key))
+
   defp addable(%{addable: addable}, id), do: Map.get(addable, id)
+
+  defp history?, do: AlterneraProxy.Licensing.feature_enabled?(:version_history)
 
   defp operation_open?(state, row),
     do: Map.get(Map.get(state, :operations_open, %{}), row.operation.key, false)
@@ -1913,7 +2370,52 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         >
           base path <span class="font-mono">{@state.definition.base_path}</span>
         </span>
+        <%!-- The others in the shared draft (`ApiDefinitionDraft`): what they
+             change shows here as they make it. --%>
+        <span
+          :if={ApiDefinitionDraft.others(@state) != []}
+          id={@dom_prefix <> "api-definition-draft-others"}
+          class="flex items-center gap-1 text-gray-600 dark:text-gray-300"
+        >
+          <.icon name="hero-users" class="h-4 w-4" /> Also in this draft:
+          <.alternera_badge
+            :for={client <- ApiDefinitionDraft.others(@state)}
+            color={if(client[:client_kind] in [:agent, "agent"], do: "purple", else: "sky")}
+          >
+            {client[:name] || "someone"}{if client[:mode] in [:watch, "watch"], do: " (reading)"}
+          </.alternera_badge>
+        </span>
       </div>
+
+      <.callout
+        :if={match?(%{diverged: %{}}, Map.get(@state, :draft))}
+        id={@dom_prefix <> "api-definition-draft-diverged"}
+        kind={:warning}
+        size={:sm}
+      >
+        <:title>Saved elsewhere while this draft had unsaved changes</:title>
+        Take the saved definition (this draft's changes are dropped), or keep this draft: Keep mine saves it over the other at once.
+        <div :if={@state.can_write?} class="mt-2 flex flex-wrap gap-2">
+          <.alternera_button
+            id={@dom_prefix <> "api-definition-draft-take-theirs"}
+            variant="secondary"
+            size="xs"
+            phx-click="draft_take_theirs"
+            phx-target={@myself}
+          >
+            Take theirs
+          </.alternera_button>
+          <.alternera_button
+            id={@dom_prefix <> "api-definition-draft-keep-mine"}
+            variant="outline"
+            size="xs"
+            phx-click="draft_keep_mine"
+            phx-target={@myself}
+          >
+            Keep mine
+          </.alternera_button>
+        </div>
+      </.callout>
 
       <.callout
         :if={@state.error}
@@ -1937,7 +2439,30 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         <:tab id="schemas" label="Schemas" />
         <:tab id="releases" label="Releases" />
         <:tab id="settings" label="Settings" />
+        <:tab :if={history?()} id="history" label="History" />
       </.alternera_tabs>
+
+      <%!-- The definition's versions (`ApiDefinitionHistoryItem`, embedded):
+           a sub-tab, as a pipeline's History is. --%>
+      <div :if={@state.view == "history" and history?()} id={@dom_prefix <> "api-definition-history"}>
+        <.live_component
+          module={ApiDefinitionHistoryItem}
+          id={@dom_prefix <> "api-definition-history-panel"}
+          tab={
+            %{
+              key: ApiDefinitionHistoryItem.key(@state.tenant_id, @state.definition.id),
+              state:
+                ApiDefinitionHistoryItem.embedded_state(
+                  @state.tenant_id,
+                  @state.definition,
+                  @state.write_access
+                )
+            }
+          }
+          current_user={@current_user}
+          embedded
+        />
+      </div>
 
       <.schemas
         :if={@state.view == "schemas"}
@@ -1957,6 +2482,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         :if={@state.view == "drift"}
         state={@state}
         traffic_checking={@traffic_checking}
+        adding={@adding}
+        timezone={@timezone}
         dom_prefix={@dom_prefix}
         myself={@myself}
       />
@@ -2383,6 +2910,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   attr :state, :map, required: true
   attr :traffic_checking, :boolean, required: true
+  attr :adding, :any, required: true
+  attr :timezone, :string, required: true
   attr :dom_prefix, :string, required: true
   attr :myself, :any, required: true
 
@@ -2598,7 +3127,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                     {pipeline.name}
                   </button>
                   <%= if @state.can_write? do %>
-                    <%= case addable(report, pipeline.id) do %>
+                    <%= case if(pending_add?(@state, pipeline.id), do: :pending, else: addable(report, pipeline.id)) do %>
+                      <% :pending -> %>
+                        <.added_unsaved id={@dom_prefix <> "api-definition-added-#{pipeline.id}"} />
                       <% :ok -> %>
                         <button
                           type="button"
@@ -2606,9 +3137,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                           phx-click="add_undocumented"
                           phx-value-id={pipeline.id}
                           phx-target={@myself}
+                          disabled={@adding != nil}
+                          title="Its operations, with what its recorded traffic shows that it does not state"
                           class="alternera-btn alternera-btn-outline alternera-btn-xs"
                         >
-                          <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add to the definition
+                          <.icon name="hero-plus" class="w-3 h-3 mr-1" />
+                          {if @adding == pipeline.id, do: "Adding…", else: "Add to the definition"}
                         </button>
                       <% {:skip, reason} -> %>
                         <span
@@ -2628,7 +3162,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           <.traffic_check
             :if={report.hosts != []}
             traffic={@state.traffic}
+            definition_name={@state.definition.name}
             checking={@traffic_checking}
+            adding={@adding}
+            timezone={@timezone}
+            pending_adds={pending_adds(@state)}
+            can_write={@state.can_write?}
             side={report.side}
             dom_prefix={@dom_prefix}
             myself={@myself}
@@ -2639,7 +3178,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   attr :traffic, :any, required: true
+  attr :definition_name, :string, required: true
   attr :checking, :boolean, required: true
+  attr :adding, :any, required: true
+  attr :timezone, :string, required: true
+  attr :pending_adds, :any, required: true
+  attr :can_write, :boolean, required: true
   attr :side, :atom, required: true
   attr :dom_prefix, :string, required: true
   attr :myself, :any, required: true
@@ -2714,14 +3258,42 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                       {if(operation.drift?, do: "Drift", else: "In step")}
                     </.alternera_badge>
                   </div>
+                  <AskAssistant.button
+                    :if={operation.drift?}
+                    id={@dom_prefix <> "api-definition-traffic-op-#{index}-ask"}
+                    text={traffic_question(@definition_name, @side, operation)}
+                    class="mt-1"
+                  />
                 </td>
                 <td class="align-top text-right">{operation.requests}</td>
-                <td class="align-top font-mono">
+                <td class="align-top">
                   <span :if={operation.statuses == []} class="text-gray-400">–</span>
-                  <span :for={{status, count} <- operation.statuses} class="mr-2">{status} ×{count}</span>
+                  <div :for={{status, count} <- operation.statuses}>
+                    <span class="font-mono">{status} ×{count}</span>
+                    <.exchange_links
+                      timezone={@timezone}
+                      id={@dom_prefix <> "api-definition-traffic-op-#{index}-status-#{status}"}
+                      examples={Map.get(Map.get(operation, :status_examples, %{}), status, [])}
+                      lead="answered in the exchanges of"
+                      what={"the exchange answered #{status}"}
+                      total={count}
+                    />
+                  </div>
                 </td>
-                <td class="align-top"><.body_check check={operation.request_body} /></td>
-                <td class="align-top"><.body_check check={operation.response_body} /></td>
+                <td class="align-top">
+                  <.body_check
+                    timezone={@timezone}
+                    id={@dom_prefix <> "api-definition-traffic-op-#{index}-request"}
+                    check={operation.request_body}
+                  />
+                </td>
+                <td class="align-top">
+                  <.body_check
+                    timezone={@timezone}
+                    id={@dom_prefix <> "api-definition-traffic-op-#{index}-response"}
+                    check={operation.response_body}
+                  />
+                </td>
                 <td class="align-top font-mono">
                   <span :if={operation.query_names == []} class="text-gray-400">–</span>
                   {Enum.join(operation.query_names, ", ")}
@@ -2740,10 +3312,67 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
               |> Enum.map(& &1.requests)
               |> Enum.sum()})
             </p>
-            <ul class="pl-3 space-y-0.5 text-xs">
-              <li :for={group <- traffic.unmatched} class="flex items-baseline gap-3">
+            <ul class="pl-3 space-y-1 text-xs">
+              <li
+                :for={{group, n} <- Enum.with_index(traffic.unmatched)}
+                id={@dom_prefix <> "api-definition-traffic-unmatched-#{n}"}
+                class="flex flex-wrap items-baseline gap-x-3 gap-y-1"
+              >
                 <span class="font-mono">{group.method} {group.path}</span>
                 <span class="text-gray-500 dark:text-gray-400">×{group.requests}</span>
+                <%= case Map.get(group, :pipeline) do %>
+                  <% %{id: id, name: name} -> %>
+                    <span class="text-gray-500 dark:text-gray-400">
+                      answered by pipeline
+                      <span class="text-gray-700 dark:text-gray-200">{name}</span>
+                    </span>
+                    <.added_unsaved
+                      :if={@can_write and MapSet.member?(@pending_adds, to_string(id))}
+                      id={@dom_prefix <> "api-definition-traffic-unmatched-#{n}-added"}
+                    />
+                    <.alternera_button
+                      :if={@can_write and not MapSet.member?(@pending_adds, to_string(id))}
+                      id={@dom_prefix <> "api-definition-traffic-unmatched-#{n}-add"}
+                      variant="outline"
+                      size="xs"
+                      phx-click="add_undocumented"
+                      phx-value-id={id}
+                      phx-target={@myself}
+                      disabled={@adding != nil}
+                      title="The pipeline's operations, with what this traffic shows that it does not state"
+                    >
+                      <.icon name="hero-plus" class="w-3 h-3 mr-1" />
+                      {if @adding == id, do: "Adding…", else: "Add with its pipeline"}
+                    </.alternera_button>
+                  <% nil -> %>
+                    <span class="text-gray-500 dark:text-gray-400">no pipeline</span>
+                    <.added_unsaved
+                      :if={
+                        @can_write and MapSet.member?(@pending_adds, "#{group.method} #{group.path}")
+                      }
+                      id={@dom_prefix <> "api-definition-traffic-unmatched-#{n}-added"}
+                    />
+                    <.alternera_button
+                      :if={
+                        @can_write and
+                          not MapSet.member?(@pending_adds, "#{group.method} #{group.path}")
+                      }
+                      id={@dom_prefix <> "api-definition-traffic-unmatched-#{n}-add"}
+                      variant="outline"
+                      size="xs"
+                      phx-click="add_traffic_group"
+                      phx-value-method={group.method}
+                      phx-value-path={group.path}
+                      phx-target={@myself}
+                      disabled={@adding != nil}
+                      title="An operation inferred from these requests: their statuses, query names and JSON body schemas"
+                    >
+                      <.icon name="hero-plus" class="w-3 h-3 mr-1" />
+                      {if @adding == "#{group.method} #{group.path}",
+                        do: "Adding…",
+                        else: "Add to the definition"}
+                    </.alternera_button>
+                <% end %>
               </li>
             </ul>
           </div>
@@ -2761,11 +3390,16 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     """
   end
 
+  attr :id, :string, required: true
   attr :check, :map, required: true
+  attr :timezone, :string, required: true
 
-  # What the bodies of one side said: checked, refused with the first
-  # refusal's errors, skipped. A side with no schema checks nothing.
+  # What the bodies of one side said: checked, refused (each of the newest
+  # refused exchanges linked, with its errors), skipped. A side with no
+  # schema checks nothing.
   defp body_check(assigns) do
+    assigns = assign(assigns, :refused, Map.get(assigns.check, :refused, []))
+
     ~H"""
     <div class="space-y-0.5">
       <span :if={@check.checked == 0 and @check.skipped == 0} class="text-gray-400">–</span>
@@ -2775,8 +3409,27 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           class="text-orange-700 dark:text-orange-300"
         >, {@check.failed} refused</span>
       </div>
-      <div :if={@check.first_error} class="font-mono text-gray-600 dark:text-gray-300 break-all">
+      <div
+        :if={@refused == [] and @check.first_error}
+        class="font-mono text-gray-600 dark:text-gray-300 break-all"
+      >
         {@check.first_error}
+      </div>
+      <div :for={{refused, n} <- Enum.with_index(@refused)} class="space-y-0.5">
+        <.exchange_links
+          timezone={@timezone}
+          id={@id <> "-refused-#{n}"}
+          examples={[refused]}
+          lead="Refused body in the exchange of"
+          what="the exchange whose body the schema refused"
+        />
+        <div class="font-mono text-gray-600 dark:text-gray-300 break-all">{refused.error}</div>
+      </div>
+      <div
+        :if={@check.failed > length(@refused) and @refused != []}
+        class="text-gray-500 dark:text-gray-400"
+      >
+        and {@check.failed - length(@refused)} more
       </div>
       <div :if={@check.skipped > 0} class="text-gray-500 dark:text-gray-400">
         {@check.skipped} not checked (cut, unreadable or not JSON)
@@ -2784,6 +3437,95 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     </div>
     """
   end
+
+  attr :id, :string, required: true
+
+  # In place of Add to the definition once it put the operations into the
+  # unsaved document: the report reads the saved one until Save.
+  defp added_unsaved(assigns) do
+    ~H"""
+    <.alternera_badge
+      id={@id}
+      color="sky"
+      title="In the document, not saved yet: Save, and the report reads it"
+    >
+      <.icon name="hero-check" class="mr-0.5 h-3 w-3" /> Added, not saved
+    </.alternera_badge>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :timezone, :string, required: true
+  attr :examples, :list, required: true
+  attr :lead, :string, required: true, doc: "What the links are, before them"
+  attr :what, :string, required: true, doc: "One link's tooltip: which exchange it opens"
+
+  attr :total, :integer,
+    default: nil,
+    doc: "How many there are in all, when the check keeps only the newest"
+
+  # Recorded exchanges the traffic check names, after a lead saying what
+  # they are, each opening its tab (or Search without the Workbench), by
+  # the time it was made. `data-place` names the exchange to the
+  # assistant when the user clicks it.
+  defp exchange_links(assigns) do
+    ~H"""
+    <span :if={@examples != []} id={@id} class="block text-gray-600 dark:text-gray-300">
+      {@lead}
+      <%= for {example, n} <- Enum.with_index(@examples) do %>
+        <span :if={n > 0}>, </span>
+        <.link
+          navigate={"/search?exchange_id=#{example.id}"}
+          data-workbench-open={"exchange:#{example.id}"}
+          data-place={"exchange:#{example.id}"}
+          title={"Open " <> @what}
+          class="text-blue-700 underline decoration-dotted underline-offset-2 hover:decoration-solid dark:text-blue-300"
+        >
+          {exchange_time(example.at, @timezone)}<.icon
+            name="hero-arrow-top-right-on-square"
+            class="ml-0.5 h-3 w-3 align-[-1px]"
+          />
+        </.link>
+      <% end %>
+      <span :if={@total && @total > length(@examples)}>
+        and {@total - length(@examples)} more
+      </span>
+    </span>
+    """
+  end
+
+  # In the user's timezone, as the exchange's own tab shows it.
+  defp exchange_time(nil, _timezone), do: "exchange"
+  defp exchange_time(at, timezone), do: FormatHelpers.format_timestamp(at, timezone)
+
+  # What Ask the assistant puts in its box for a drifting row: what the
+  # check found and the exchanges, which the assistant's tools read by id.
+  defp traffic_question(name, side, operation) do
+    statuses =
+      for {status, count} <- operation.statuses do
+        ids = operation |> Map.get(:status_examples, %{}) |> Map.get(status, []) |> ids()
+        "status #{status} (#{count}×, not listed#{ids})"
+      end
+
+    bodies =
+      for {label, check} <- [request: operation.request_body, response: operation.response_body],
+          check.failed > 0 do
+        errors =
+          check
+          |> Map.get(:refused, [])
+          |> Enum.map_join("; ", &"#{&1.id}: #{&1.error}")
+
+        "#{check.failed} of #{check.checked} #{label} bodies refused by the schema (#{errors})"
+      end
+
+    "API definition #{name}, #{operation.method} #{operation.path}: the traffic check of the " <>
+      "#{if(side == :live, do: "released", else: "saved")} document found " <>
+      Enum.join(statuses ++ bodies, "; ") <>
+      ". Read those exchanges, explain what differs from the definition, and propose a fix."
+  end
+
+  defp ids([]), do: ""
+  defp ids(examples), do: "; exchanges " <> Enum.map_join(examples, ", ", & &1.id)
 
   defp traffic_summary(%{read: 0, window_days: days}),
     do: "No request to the definition's hosts was recorded in the last #{days} days."
@@ -3133,9 +3875,23 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         kind={:info}
         size={:sm}
       >
-        <:title>Added from {@state.added.pipeline}</:title>
+        <:title>
+          {if from = Map.get(@state.added, :from) || Map.get(@state.added, :pipeline),
+            do: "Added from " <> from,
+            else: "Added from the recorded traffic"}
+        </:title>
         <span class="font-mono">{Enum.join(@state.added.keys, ", ")}</span>
         is in the document below, not saved yet: look it over, then Save.
+        <span :if={Map.get(@state.added, :used, 0) > 0}>
+          What the pipeline does not state was filled from {Map.get(@state.added, :used)} recorded {if(
+            Map.get(@state.added, :used) == 1,
+            do: "request",
+            else: "requests"
+          )}: statuses, content types and query names. Body schemas come from the pipeline's Validate JSON steps.
+        </span>
+        <span :if={Map.get(@state.added, :unread)}>
+          The recorded traffic could not be read, so only what the pipeline states was added.
+        </span>
       </.callout>
 
       <.form
@@ -3173,6 +3929,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           spellcheck="false"
           phx-hook="LuaEditor"
           data-language="yaml"
+          data-fields={Jason.encode!(Map.get(@state, :dependency_choices, []))}
           data-paste-json="convert_json"
           data-editor-parent={@dom_prefix <> "api-definition-document-cm"}
           data-editor-src={~p"/assets/js/lua_editor.js"}

@@ -1504,6 +1504,9 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   defp field(_input), do: {"", "(empty text)"}
 
   @doc "The LiveComponent's `render/1`."
+  # Each branch picks one assign of a flat list the template reads; split,
+  # the list would be read across helpers that each repeat its conditions.
+  # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   def render(%__MODULE__{} = editor, assigns) do
     step = editor.step
     kind = step.plugin

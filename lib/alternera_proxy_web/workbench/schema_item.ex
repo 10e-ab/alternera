@@ -55,8 +55,10 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
+  alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
+  alias AlterneraProxyWeb.Workbench.EditorActions
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
 
   @log "[Workbench.SchemaItem]"
@@ -171,7 +173,45 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
   def handle_info({:schema_item, key, state, effects}, %{key: key}, _ctx),
     do: {:ok, state, effects}
 
+  # The History sub-tab's restore (`VersionHistory`, embedded): the schema
+  # read again, as a save reads it, on the History sub-tab still.
+  # With unsaved changes on the Schema sub-tab they stay, and the tab says
+  # what happened: Discard shows the restored schema (its Save would be
+  # refused as saved elsewhere).
+  def handle_info({:version_restored, id}, %{state: %{schema: %{id: id}} = state}, ctx) do
+    if dirty?(state),
+      do:
+        {:ok,
+         %{
+           state
+           | error:
+               "The schema was restored, and your unsaved changes are kept. Discard shows " <>
+                 "the restored schema; Save would be refused as saved elsewhere."
+         }, [{:notify, :success, "Schema #{state.schema.name} restored"}]},
+      else: restored(state, id, ctx)
+  end
+
+  def handle_info({:version_restore_failed, id}, %{state: %{schema: %{id: id}} = state}, _ctx),
+    do: {:ok, state, [{:notify, :error, "Failed to restore the schema #{state.schema.name}"}]}
+
+  def handle_info({:version_restore_refused, id}, %{state: %{schema: %{id: id}} = state}, _ctx),
+    do:
+      {:ok, state,
+       [{:notify, :error, PipelineWriteAccess.refusal_message(state.write_access, "restore")}]}
+
   def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  defp restored(state, id, ctx) do
+    case SchemaForm.get(id, state.tenant_id, ctx.current_user) do
+      {:ok, schema} ->
+        fresh = %{new_state(state.tenant_id, schema, ctx.current_user) | view: "history"}
+        {:ok, fresh, [{:notify, :success, "Schema #{schema.name} restored"}]}
+
+      {:error, error} ->
+        Logger.error("#{@log} schema #{id} restored, but not read again: #{inspect(error)}")
+        {:ok, state, [{:notify, :success, "Schema #{state.schema.name} restored"}]}
+    end
+  end
 
   @doc """
   The footer: Save (with Discard while there are unsaved changes), or the
@@ -223,46 +263,16 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
         Discard and close
       </button>
     </div>
-    <div :if={not @state.close_warning} class="flex flex-wrap items-center gap-2">
-      <%!-- The schema's versions in a tab of their own
-         (`Workbench.SchemaHistoryItem`), as the pipeline editor's
-         History opens. --%>
-      <button
-        :if={@state.schema && AlterneraProxy.Licensing.feature_enabled?(:version_history)}
-        type="button"
-        id={@id_prefix <> "-history"}
-        data-workbench-open={SchemaHistoryItem.key(@state.tenant_id, @state.schema.id)}
-        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
-      >
-        <.icon name="hero-clock" class="w-4 h-4 mr-1" /> History
-      </button>
-      <span
-        :if={@dirty?}
-        id={@id_prefix <> "-unsaved"}
-        class="text-sm text-gray-500 dark:text-gray-300"
-      >
-        Unsaved changes
-      </span>
-      <button
-        :if={@dirty? and @state.schema}
-        type="button"
-        id={@id_prefix <> "-discard"}
-        phx-click="discard"
-        phx-target={@target}
-        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
-      >
-        Discard
-      </button>
-      <button
-        type="button"
-        id={@id_prefix <> "-save"}
-        phx-click="save"
-        phx-target={@target}
-        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
-      >
-        {if @state.schema, do: "Save", else: "Create schema"}
-      </button>
-    </div>
+    <EditorActions.editor_actions
+      :if={not @state.close_warning}
+      id_prefix={@id_prefix}
+      target={@target}
+      dirty?={@dirty?}
+      saved?={@state.schema != nil}
+      can_save?={true}
+      save_label={if(@state.schema, do: "Save", else: "Create schema")}
+    >
+    </EditorActions.editor_actions>
     """
   end
 
@@ -293,7 +303,11 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
       field_errors: [],
       error: nil,
       close_warning: false,
-      names: SchemaForm.names(tenant_id, current_user)
+      names: SchemaForm.names(tenant_id, current_user),
+      # Schema or History (a saved schema's versions, with version history
+      # licensed), and the access History's restores ask for.
+      view: "schema",
+      write_access: PipelineWriteAccess.check(current_user, tenant_id)
     }
   end
 
@@ -414,6 +428,9 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
     end
   end
 
+  def handle_event("select_view", %{"tab" => view}, socket) when view in ["schema", "history"],
+    do: push_state(socket, Map.put(socket.assigns.state, :view, view))
+
   def handle_event(event, params, socket) do
     Logger.warning(
       "#{@log} Ignoring #{inspect(event)} (#{inspect(params)}): the schema tab does not offer it"
@@ -514,7 +531,46 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
       data-schema-fill
       class="flex min-h-full flex-col text-sm"
     >
+      <.alternera_tabs
+        :if={history?(@state)}
+        id={@dom_prefix <> "pipelines-schema-tabs"}
+        active={view(@state)}
+        on_change="select_view"
+        target={@myself}
+        size="sm"
+        class="mb-3 shrink-0"
+      >
+        <:tab id="schema" label="Schema" />
+        <:tab id="history" label="History" />
+      </.alternera_tabs>
+
+      <%!-- The schema's versions (`SchemaHistoryItem`, embedded): a
+           sub-tab, as a pipeline's History is. --%>
+      <div
+        :if={history?(@state) and view(@state) == "history"}
+        id={@dom_prefix <> "pipelines-schema-history"}
+      >
+        <.live_component
+          module={SchemaHistoryItem}
+          id={@dom_prefix <> "pipelines-schema-history-panel"}
+          tab={
+            %{
+              key: SchemaHistoryItem.key(@state.tenant_id, @state.schema.id),
+              state:
+                SchemaHistoryItem.embedded_state(
+                  @state.tenant_id,
+                  @state.schema,
+                  Map.get(@state, :write_access, :unknown)
+                )
+            }
+          }
+          current_user={@current_user}
+          embedded
+        />
+      </div>
+
       <.form
+        :if={view(@state) == "schema"}
         for={@form}
         id={@dom_prefix <> "pipelines-schema-form"}
         phx-change="change"
@@ -568,6 +624,12 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
     </div>
     """
   end
+
+  defp view(state), do: Map.get(state, :view, "schema")
+
+  # A saved schema's History sub-tab, with version history licensed.
+  defp history?(state),
+    do: state.schema != nil and AlterneraProxy.Licensing.feature_enabled?(:version_history)
 
   # Which API definition owns the schema: a link that opens its tab, the
   # namespace when it has no definition (yet: a new schema's save makes

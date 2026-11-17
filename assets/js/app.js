@@ -58,6 +58,7 @@ import AssistantTranscript from "./hooks/assistant_transcript";
 import AssistantInput from "./hooks/assistant_input";
 import AssistantPlace from "./hooks/assistant_place";
 import { initAssistantPlace } from "./assistant_place";
+import { initAskAssistant } from "./ask_assistant";
 import { initPlaceHighlight } from "./assistant_place_highlight";
 import StepsScrollAnchor from "./hooks/steps_scroll_anchor";
 import { SortableSteps, SortableGroupBy, SortableColumns, SortableConditions, SortableNodes } from "./hooks/sortable";
@@ -2563,6 +2564,7 @@ ensureToastRegion();
 initKeyboardShortcuts();
 initLiveLinkUrls();
 initAssistantPlace();
+initAskAssistant();
 initPlaceHighlight();
 // expose liveSocket on window for web console debug logs and latency simulation:
 // >> liveSocket.enableDebug()

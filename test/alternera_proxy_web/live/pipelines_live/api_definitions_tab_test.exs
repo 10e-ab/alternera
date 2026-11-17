@@ -364,6 +364,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     definition = definition!(ctx)
     {:ok, view, _html} = live(ctx.conn, @tab_path)
 
+    # Delete is in the row's details, as a test's is.
+    view |> element(~s(#row-#{definition.id} .main-row-content)) |> render_click()
+    assert has_element?(view, "#pipelines-api-details-#{definition.id}")
+
     view |> element("#pipelines-api-delete-#{definition.id}") |> render_click()
 
     assert {:ok, nil} = by_name(ctx, "Shop")
@@ -389,6 +393,51 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     refute has_element?(view, "#pipelines-apis-import")
     refute has_element?(view, "#pipelines-api-delete-#{definition.id}")
     refute has_element?(view, "#pipelines-api-edit-#{definition.id}")
+
+    # Opened, the details still offer nothing that writes.
+    view |> element(~s(#row-#{definition.id} .main-row-content)) |> render_click()
+    assert has_element?(view, "#pipelines-api-details-#{definition.id}")
+    refute has_element?(view, "#pipelines-api-delete-#{definition.id}")
+    refute has_element?(view, "#pipelines-api-details-edit-#{definition.id}")
+  end
+
+  test "the table sorts by a column and opens a row's details", ctx do
+    shop = definition!(ctx)
+
+    {:ok, _orders} =
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Accounts",
+          namespace: "accounts",
+          hosts: ["accounts.example.com"],
+          source: "openapi: 3.1.0\ninfo: {title: Accounts, version: '1'}\npaths: {}\n"
+        },
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    assert row_names(view) == ["Accounts", "Shop"]
+
+    # Name again: descending.
+    view
+    |> element(~s([data-table-id="pipelines-apis-table"] [phx-value-field=name]))
+    |> render_click()
+
+    assert row_names(view) == ["Shop", "Accounts"]
+
+    view |> element(~s(#row-#{shop.id} .main-row-content)) |> render_click()
+    assert has_element?(view, "#pipelines-api-details-#{shop.id}", shop.id)
+    assert has_element?(view, "#pipelines-api-delete-#{shop.id}")
+  end
+
+  defp row_names(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([id^="row-"] [id^="pipelines-api-"][class~="min-w-0"] span.truncate))
+    |> Enum.map(&LazyHTML.text/1)
   end
 
   describe "the New menu" do

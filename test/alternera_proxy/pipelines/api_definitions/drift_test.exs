@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Schema
@@ -128,6 +129,109 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
     assert fact(row, :name).status == :same
     refute row.drift?
     assert report.undocumented == []
+  end
+
+  describe "a library's schema written two ways" do
+    # common/Money released as 1.0.0; the shop definition refers to it
+    # without a version and lists common under its dependencies.
+    setup ctx do
+      {:ok, _money} =
+        Schema.create(%{tenant_id: ctx.tenant.id, name: "common/Money", body: @order},
+          actor: ctx.user,
+          tenant: ctx.tenant.id
+        )
+
+      # The schema made its namespace's library definition.
+      {:ok, definitions} =
+        ApiDefinition.list_for_tenant(ctx.tenant.id, actor: ctx.user, tenant: ctx.tenant.id)
+
+      common = Enum.find(definitions, &(&1.namespace == "common"))
+      {:ok, _release} = Versions.release(ctx.tenant.id, common.id, "1.0.0", actor: ctx.user)
+      {:ok, common: common}
+    end
+
+    defp money_definition!(ctx, dependencies) do
+      operation = %{
+        "get" => %{
+          "operationId" => "Get price",
+          "parameters" => [%{"name" => "id", "in" => "path", "required" => true}],
+          "responses" => %{
+            "200" => %{
+              "description" => "ok",
+              "content" => %{
+                "application/json" => %{"schema" => %{"$ref" => "registry:common/Money"}}
+              }
+            }
+          }
+        }
+      }
+
+      {:ok, definition} =
+        ApiDefinition.create(
+          %{
+            tenant_id: ctx.tenant.id,
+            name: "Shop",
+            namespace: "shop",
+            hosts: [@host],
+            document:
+              Map.merge(
+                %{
+                  "openapi" => "3.1.0",
+                  "info" => %{"title" => "Shop", "version" => "1"},
+                  "paths" => %{"/prices/{id}" => operation}
+                },
+                dependencies
+              )
+          },
+          actor: ctx.user,
+          tenant: ctx.tenant.id
+        )
+
+      definition
+    end
+
+    defp responses_status(ctx, definition, ref) do
+      pipeline!(ctx, "Get price #{ref}", [method("GET"), template("/prices/{id}")], %{
+        after: [
+          validate("response", nil, %{"schemas" => %{"200" => %{"$ref" => ref}}})
+          |> Map.update!("settings", &Map.delete(&1, "schema"))
+        ]
+      })
+
+      {:ok, report} = Drift.report(definition)
+      fact(row(report, "GET /prices/{id}"), :responses).status
+    end
+
+    @dependency %{"x-alternera-dependencies" => %{"common" => "^1.0"}}
+
+    test "a range in the pipeline is the definition's dependency", ctx do
+      definition = money_definition!(ctx, @dependency)
+      assert responses_status(ctx, definition, "registry:common/Money@^1.0") == :same
+    end
+
+    test "the exact release the dependency picks is the same too", ctx do
+      definition = money_definition!(ctx, @dependency)
+      assert responses_status(ctx, definition, "registry:common/Money@1.0.0") == :same
+    end
+
+    test "a range that picks another release differs", ctx do
+      {:ok, _release} = Versions.release(ctx.tenant.id, ctx.common.id, "2.0.0", actor: ctx.user)
+
+      definition =
+        money_definition!(ctx, %{"x-alternera-dependencies" => %{"common" => "^2.0"}})
+
+      assert responses_status(ctx, definition, "registry:common/Money@^1.0") == :differs
+    end
+
+    test "without the dependency the definition reads the stored schema", ctx do
+      definition = money_definition!(ctx, %{})
+      assert responses_status(ctx, definition, "registry:common/Money@^1.0") == :differs
+    end
+
+    test "draft is the stored schema, as no version is", ctx do
+      definition = money_definition!(ctx, %{})
+      assert responses_status(ctx, definition, "registry:common/Money@draft") == :same
+    end
   end
 
   test "differences, a covered link, a Validate that is no contract and undocumented pipelines",

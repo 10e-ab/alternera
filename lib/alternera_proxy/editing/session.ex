@@ -721,7 +721,9 @@ defmodule AlterneraProxy.Editing.Session do
                :pipeline_changed,
                :pipelines_deleted,
                :test_changed,
-               :tests_deleted
+               :tests_deleted,
+               :api_definition_changed,
+               :api_definitions_deleted
              ] do
     case kind_of(state).outside(message, state.tenant_id, stored_id(state)) do
       :changed -> {:noreply, follow_stored(state)}
@@ -2057,8 +2059,9 @@ defmodule AlterneraProxy.Editing.Session do
   defp kind_of(state), do: Kind.module(state.kind)
   defp document_of(state), do: kind_of(state).document()
 
-  # What a save returns and broadcasts. `pipeline_id` / `test_id` name the
-  # saved document for the clients that read it by its kind's name;
+  # What a save returns and broadcasts. `pipeline_id` / `test_id` /
+  # `api_definition_id` name the saved document for the clients that read
+  # it by its kind's name;
   # `warnings` are the save's own (a pipeline's validations put them on the
   # record's metadata, `Pipelines.Changes.ValidateDeclarations`), for the
   # editor to show.
@@ -2071,7 +2074,7 @@ defmodule AlterneraProxy.Editing.Session do
       by: client.name,
       at: now_iso()
     }
-    |> Map.put(String.to_existing_atom("#{kind_of(state).noun()}_id"), record.id)
+    |> Map.put(String.to_existing_atom("#{state.kind}_id"), record.id)
   end
 
   defp new_document?(%{document_id: "new:" <> _}), do: true

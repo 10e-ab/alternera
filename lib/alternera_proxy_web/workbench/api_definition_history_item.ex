@@ -28,6 +28,11 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem do
   a definition does; everyone who may read the definition may read its
   history. The footer's Edit opens the definition's editor tab, or selects
   it.
+
+  The definition's editor (`Workbench.ApiDefinitionItem`) draws the same
+  component as its History sub-tab (`embedded`, with `embedded_state/3`):
+  it then claims no Workbench tab of its own, and the editor takes its
+  restore messages.
   """
 
   use AlterneraProxyWeb, :live_component
@@ -98,6 +103,20 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem do
     end
   end
 
+  @doc """
+  The state `load/2` gives, for the editor's History sub-tab: from the
+  definition and the write access the editor already holds.
+  """
+  @spec embedded_state(String.t(), map(), term()) :: map()
+  def embedded_state(tenant_id, definition, write_access),
+    do: %{
+      tenant_id: tenant_id,
+      definition_id: to_string(definition.id),
+      name: definition.name,
+      write_access: write_access,
+      can_restore?: PipelineWriteAccess.granted?(write_access)
+    }
+
   @impl Workbench.Item
   def key(%{tenant_id: tenant_id, definition_id: definition_id}),
     do: key(tenant_id, definition_id)
@@ -157,16 +176,22 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem do
      socket
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
+     |> assign(:embedded, Map.get(assigns, :embedded, false))
      |> assign(:current_user, assigns.current_user)}
   end
 
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key}>
+    <%!-- Embedded in the editor, it is not a Workbench tab: no
+         data-workbench-item, which the assistant's place reads. --%>
+    <div
+      id={if(@embedded, do: @key <> "-embedded", else: Workbench.item_dom_id(@key))}
+      data-workbench-item={if(@embedded, do: nil, else: @key)}
+    >
       <.live_component
         module={AlterneraProxyWeb.Components.VersionHistory}
-        id={"wb-api-definition-history-#{@state.definition_id}"}
+        id={"wb-api-definition-history-#{@state.definition_id}" <> if(@embedded, do: "-embedded", else: "")}
         version_module={AlterneraProxy.Pipelines.ApiDefinition.Version}
         resource_id={@state.definition_id}
         tenant_id={@state.tenant_id}

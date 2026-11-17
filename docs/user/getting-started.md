@@ -201,6 +201,11 @@ is open already); the page behind stays as it was.
   close**, **Close and keep the draft**, **Save and close**); switching
   tabs never asks, and the draft stays. A tab you come back to opens
   where you left it, scrolled as it was.
+- An editor's **Save** and **Discard** stay in place, greyed out while
+  there is nothing to save, with **Unsaved changes** beside them once
+  there is; **Discard** asks first. While a tab has unsaved
+  changes, reloading or closing the browser tab asks first; moving to
+  another page does not, since the Workbench and its tabs stay open.
 - **Minimise** hides the Workbench behind a **Workbench · N** button at
   the bottom centre of the window, which brings every tab back as it
   was. **Close all** closes the tabs, stopping to ask at the first editor

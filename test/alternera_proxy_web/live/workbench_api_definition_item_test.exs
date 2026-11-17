@@ -20,7 +20,9 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
 
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
@@ -245,6 +247,17 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert has_element?(view, "#p0-pipeline_host_pattern[value='#{@host}']")
   end
 
+  test "a pipeline saved elsewhere reaches the report without Refresh", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    assert has_element?(view, "#p0-api-definition-op-#{@get}-kind", "Not implemented")
+
+    pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
+
+    assert_eventually(fn ->
+      assert has_element?(view, "#p0-api-definition-op-#{@get}-kind", "One-to-one")
+    end)
+  end
+
   test "Refresh reads the report again after a pipeline is added", ctx do
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
     assert has_element?(view, "#p0-api-definition-op-#{@get}-kind", "Not implemented")
@@ -311,6 +324,149 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert has_element?(view, "#p0-api-definition-drift-summary", "1 operations")
   end
 
+  test "the document's editor gets the other namespaces' releases for its dependencies",
+       ctx do
+    {:ok, common} =
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Common",
+          namespace: "common",
+          hosts: [],
+          source: "openapi: 3.1.0\ninfo: {title: Common, version: '1'}\npaths: {}\n"
+        },
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    {:ok, _release} = Versions.release(ctx.tenant.id, common.id, "1.2.0", actor: ctx.user)
+    {:ok, _own} = Versions.release(ctx.tenant.id, ctx.definition.id, "1.0.0", actor: ctx.user)
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "document")
+
+    [fields] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#p0-api-definition-document-text")
+      |> LazyHTML.attribute("data-fields")
+
+    # The definition's own namespace (shop) is not a dependency.
+    assert [%{"namespace" => "common", "name" => "Common", "versions" => [release]}] =
+             Jason.decode!(fields)
+
+    assert release["version"] == "1.2.0"
+
+    # A release made elsewhere reaches the open tab.
+    {:ok, _release} = Versions.release(ctx.tenant.id, common.id, "1.3.0", actor: ctx.user)
+
+    [fields] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#p0-api-definition-document-text")
+      |> LazyHTML.attribute("data-fields")
+
+    assert [%{"versions" => versions}] = Jason.decode!(fields)
+    assert Enum.map(versions, & &1["version"]) |> Enum.sort() == ["1.2.0", "1.3.0"]
+  end
+
+  test "the footer's Save and Discard are disabled until something changes", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+
+    refute has_element?(view, "#wb-api-definition-unsaved")
+    assert has_element?(view, "#wb-api-definition-save[disabled]")
+    assert has_element?(view, "#wb-api-definition-discard[disabled][data-confirm]")
+    refute has_element?(view, "#wb-api-definition-unsaved-guard")
+
+    select_view(view, "settings")
+
+    view
+    |> form("#p0-api-definition-settings-form", api_definition: %{description: "Changed"})
+    |> render_change()
+
+    assert has_element?(view, "#wb-api-definition-unsaved", "Unsaved changes")
+    refute has_element?(view, "#wb-api-definition-save[disabled]")
+    refute has_element?(view, "#wb-api-definition-discard[disabled]")
+    # A reload asks first; a navigation keeps the Workbench and its tab.
+    assert has_element?(view, "#wb-api-definition-unsaved-guard[data-reload-only]")
+  end
+
+  describe "the shared draft" do
+    alias AlterneraProxy.Editing.Session
+    alias AlterneraProxy.Editing.Sessions
+
+    setup ctx do
+      key = Sessions.key(ctx.tenant.id, :api_definition, ctx.definition.id)
+
+      on_exit(fn ->
+        if pid = Sessions.lookup(key),
+          do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+      end)
+
+      bob = create_user(%{name: "Bob"})
+      create_membership(bob, ctx.tenant, "tenant_admin")
+      %{key: key, bob: bob}
+    end
+
+    test "another client's edit reaches the open tab, and the tab's reaches the draft", ctx do
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+      # The tab joined when it was drawn.
+      _ = render(view)
+      pid = Sessions.lookup(ctx.key)
+      assert is_pid(pid)
+
+      parent = self()
+
+      task =
+        Task.async(fn ->
+          {:ok, client, _snap} = Session.join(pid, ctx.bob)
+          send(parent, {:bob, client})
+
+          receive do
+            {:apply, op} -> send(parent, {:applied, Session.apply(pid, client, op)})
+          end
+
+          receive do
+            :stop -> :ok
+          end
+        end)
+
+      assert_receive {:bob, _client}, 2_000
+      assert has_element?(view, "#p0-api-definition-draft-others", "Bob")
+
+      send(
+        task.pid,
+        {:apply, %{"type" => "set_field", "field" => "description", "value" => "Bob's"}}
+      )
+
+      assert_receive {:applied, {:ok, _rev}}, 2_000
+
+      select_view(view, "settings")
+
+      assert has_element?(view, ~s(#p0-api-definition-settings-form textarea), "Bob's") or
+               has_element?(view, ~s(#p0-api-definition-settings-form [value="Bob's"]))
+
+      assert has_element?(view, "#wb-api-definition-unsaved")
+
+      view
+      |> form("#p0-api-definition-settings-form", api_definition: %{namespace: "shop2"})
+      |> render_change()
+
+      assert Session.snapshot(pid).document["namespace"] == "shop2"
+
+      # Save goes through the draft: both changes are saved.
+      view |> element("#wb-api-definition-save") |> render_click()
+      saved = reload(ctx, ctx.definition)
+      assert saved.description == "Bob's"
+      assert saved.namespace == "shop2"
+      refute Session.snapshot(pid).dirty
+
+      send(task.pid, :stop)
+    end
+  end
+
   test "pasted JSON comes back as YAML, keys in the JSON's order", ctx do
     key = ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id)
     view = mount_workbench(ctx.conn, key)
@@ -345,8 +501,13 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert {:ok, %{"info" => %{"title" => "Shop"}}} = YamlElixir.read_from_string(yaml)
   end
 
-  test "a save made elsewhere since the tab opened is refused", ctx do
+  test "a save made elsewhere over unsaved edits keeps them, says so, and refuses Save", ctx do
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "settings")
+
+    view
+    |> form("#p0-api-definition-settings-form", api_definition: %{description: "Mine"})
+    |> render_change()
 
     {:ok, _elsewhere} =
       ApiDefinition.update(ctx.definition, %{description: "Saved elsewhere"},
@@ -354,6 +515,48 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
         tenant: ctx.tenant.id
       )
 
+    # The shared draft says so, with Take theirs and Keep mine; no second
+    # message beside it.
+    assert_eventually(fn ->
+      assert has_element?(view, "#p0-api-definition-draft-diverged", "Saved elsewhere")
+    end)
+
+    refute has_element?(view, "#p0-api-definition-error")
+    assert has_element?(view, "#wb-api-definition-unsaved")
+
+    view |> element("#wb-api-definition-save") |> render_click()
+    assert has_element?(view, "#p0-api-definition-error", "saved elsewhere")
+    assert reload(ctx, ctx.definition).description == "Saved elsewhere"
+
+    # Keep mine saves the draft over theirs at once.
+    view |> element("#p0-api-definition-draft-keep-mine") |> render_click()
+    assert reload(ctx, ctx.definition).description == "Mine"
+    refute has_element?(view, "#wb-api-definition-unsaved")
+  end
+
+  test "a save made elsewhere is read into a tab without unsaved edits", ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "document")
+    refute has_element?(view, "#p0-api-definition-document-text", "x-alternera-note")
+
+    source = """
+    openapi: 3.1.0
+    x-alternera-note: from elsewhere
+    info: {title: Shop, version: "2"}
+    paths: {}
+    """
+
+    {:ok, _elsewhere} =
+      ApiDefinition.update(ctx.definition, %{source: source},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    assert has_element?(view, "#p0-api-definition-document-text", "x-alternera-note")
+    refute has_element?(view, "#p0-api-definition-error")
+    refute has_element?(view, "#wb-api-definition-unsaved")
+
+    # The tab's Save goes through: it read the stored row again.
     select_view(view, "settings")
 
     view
@@ -361,8 +564,8 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     |> render_change()
 
     view |> element("#wb-api-definition-save") |> render_click()
-    assert has_element?(view, "#p0-api-definition-error", "saved elsewhere")
-    assert reload(ctx, ctx.definition).description == "Saved elsewhere"
+    refute has_element?(view, "#p0-api-definition-error")
+    assert reload(ctx, ctx.definition).description == "Mine"
   end
 
   test "saves the settings: name, labels and hosts", ctx do
@@ -440,12 +643,13 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
   end
 
   test "Check traffic reports the recorded requests against the document", ctx do
-    for {path, status} <- [{"/orders/1", 200}, {"/orders/2", 500}, {"/carts/1", 200}] do
-      AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
-        url: "https://#{@host}#{path}",
-        status_code: status
-      })
-    end
+    [_ok, failing, _cart] =
+      for {path, status} <- [{"/orders/1", 200}, {"/orders/2", 500}, {"/carts/1", 200}] do
+        AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+          url: "https://#{@host}#{path}",
+          status_code: status
+        })
+      end
 
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
     refute has_element?(view, "#p0-api-definition-traffic-summary")
@@ -466,9 +670,51 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
              "500 ×1"
            )
 
+    # The unlisted status links its exchange, which names it to the
+    # assistant; the drifting row asks the assistant with the exchange's id.
+    assert has_element?(
+             view,
+             ~s(#p0-api-definition-traffic-op-0-status-500 a[data-workbench-open="exchange:#{failing.id}"][data-place="exchange:#{failing.id}"])
+           )
+
+    [click] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#p0-api-definition-traffic-op-0-ask")
+      |> LazyHTML.attribute("phx-click")
+
+    assert click =~ "status 500"
+    assert click =~ to_string(failing.id)
+
     assert has_element?(view, "#p0-api-definition-traffic-unmatched", "GET /carts/{cartId}")
     assert has_element?(view, "#p0-api-definition-traffic-none", "POST /orders")
     assert has_element?(view, "#p0-api-definition-check-traffic", "Check again")
+  end
+
+  test "a status's links stop at the newest five and say how many more there are", ctx do
+    for n <- 1..7 do
+      AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+        url: "https://#{@host}/orders/#{n}",
+        status_code: 500
+      })
+    end
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    view |> element("#p0-api-definition-check-traffic") |> render_click()
+    render_async(view)
+
+    status = "#p0-api-definition-traffic-op-0-status-500"
+    assert has_element?(view, status, "and 2 more")
+
+    links =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(status <> " a[data-workbench-open]")
+      |> Enum.count()
+
+    assert links == 5
   end
 
   test "an inferred document opens unsaved; Save writes it, its schemas into the registry",
@@ -584,17 +830,108 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
 
     assert has_element?(view, "#p0-api-definition-add-skip-#{health.id}", "no path template")
     view |> element("#p0-api-definition-add-#{delete.id}") |> render_click()
+    # The recorded traffic is read in a task.
+    render_async(view)
 
     # The Document view, the operation in its text, nothing saved.
     assert has_element?(view, "#p0-api-definition-added", "DELETE /orders/{id}")
     assert has_element?(view, "#p0-api-definition-document-text", "operationId: Delete order")
     refute reload(ctx, ctx.definition).document["paths"]["/orders/{id}"]["delete"]
 
+    # Back on the report, which reads the saved definition: marked, not
+    # offered again.
+    select_view(view, "drift")
+    assert has_element?(view, "#p0-api-definition-added-#{delete.id}", "Added, not saved")
+    refute has_element?(view, "#p0-api-definition-add-#{delete.id}")
+
     view |> element("#wb-api-definition-save") |> render_click()
+    refute has_element?(view, "#p0-api-definition-undocumented-#{delete.id}")
     saved = reload(ctx, ctx.definition)
     assert saved.document["paths"]["/orders/{id}"]["delete"]["operationId"] == "Delete order"
     assert saved.document["paths"]["/orders/{id}"]["get"]["operationId"] == "Get order"
     refute has_element?(view, "#p0-api-definition-added")
+  end
+
+  test "Add to the definition fills what the pipeline does not state from its traffic", ctx do
+    pipeline!(ctx, "Delete order", [method("DELETE"), template("/orders/{id}")])
+
+    for {n, status, body} <- [{7, 204, nil}, {8, 409, ~s({"error": "in use"})}] do
+      AlterneraProxy.ListFixtures.create_http_exchange(
+        ctx.tenant,
+        Map.merge(
+          %{method: "DELETE", url: "https://#{@host}/orders/#{n}?force=1", status_code: status},
+          if(body,
+            do: %{
+              response_text_body: body,
+              response_storage_type: :inline_text,
+              response_content_type: "application/json"
+            },
+            else: %{}
+          )
+        )
+      )
+    end
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+
+    # The traffic check groups those requests under the pipeline that answers them.
+    view |> element("#p0-api-definition-check-traffic") |> render_click()
+    render_async(view)
+
+    assert has_element?(
+             view,
+             "#p0-api-definition-traffic-unmatched",
+             "answered by pipeline Delete order"
+           )
+
+    view |> element("#p0-api-definition-traffic-unmatched-0-add") |> render_click()
+    render_async(view)
+
+    assert has_element?(view, "#p0-api-definition-added", "filled from 2 recorded requests")
+
+    select_view(view, "drift")
+    assert has_element?(view, "#p0-api-definition-traffic-unmatched-0-added", "Added, not saved")
+    refute has_element?(view, "#p0-api-definition-traffic-unmatched-0-add")
+    select_view(view, "document")
+
+    {:ok, document, _text} =
+      view
+      |> element("#p0-api-definition-document-text")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+      |> YamlSource.read()
+
+    added = document["paths"]["/orders/{id}"]["delete"]
+    assert added["operationId"] == "Delete order"
+    # The placeholder default gave way to the statuses seen; the 409's
+    # content type, without a schema the pipeline does not check.
+    assert Map.keys(added["responses"]) |> Enum.sort() == ["204", "409"]
+    assert added["responses"]["409"]["content"] == %{"application/json" => %{}}
+
+    assert Enum.any?(added["parameters"], &(&1["in"] == "query" and &1["name"] == "force"))
+  end
+
+  test "a traffic group no pipeline answers is added as an inferred operation", ctx do
+    for n <- [1, 2] do
+      AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+        method: "GET",
+        url: "https://#{@host}/carts/#{n}",
+        status_code: 200
+      })
+    end
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    view |> element("#p0-api-definition-check-traffic") |> render_click()
+    render_async(view)
+
+    assert has_element?(view, "#p0-api-definition-traffic-unmatched-0", "no pipeline")
+    view |> element("#p0-api-definition-traffic-unmatched-0-add") |> render_click()
+    render_async(view)
+
+    assert has_element?(view, "#p0-api-definition-added", "GET /carts/{cartId}")
+    assert has_element?(view, "#p0-api-definition-added", "Added from the recorded traffic")
+    assert has_element?(view, "#p0-api-definition-document-text", "/carts/{cartId}:")
   end
 
   test "a pipeline's link opens its flow tab, whose editor has the API section", ctx do
@@ -743,12 +1080,18 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert_patch(page, ~p"/pipelines?pipelines_tab=apis")
   end
 
-  test "the footer has History, and the APIs tab's Edit opens the tab", ctx do
+  test "History is a sub-tab, and the APIs tab's Edit opens the tab", ctx do
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
     history = ApiDefinitionHistoryItem.key(ctx.tenant.id, ctx.definition.id)
-    assert has_element?(view, ~s(#wb-api-definition-history[data-workbench-open="#{history}"]))
+    refute has_element?(view, "#wb-api-definition-history")
+
+    select_view(view, "history")
+    assert has_element?(view, "#p0-api-definition-history [id='#{history}-embedded']")
 
     {:ok, page, _html} = live(ctx.conn, ~p"/pipelines?pipelines_tab=apis")
+
+    # History is in the row's details, as a test's is.
+    page |> element(~s(#row-#{ctx.definition.id} .main-row-content)) |> render_click()
 
     assert has_element?(
              page,

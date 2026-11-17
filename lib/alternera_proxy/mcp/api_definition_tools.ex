@@ -3,9 +3,17 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   MCP tools for the tenant's API definitions (`Pipelines.ApiDefinition`):
   OpenAPI 3.1 documents whose `components.schemas` live in the schema
   registry under the definition's namespace. List, read, save, import an
-  OpenAPI file, generate a document from the pipelines, read the drift
-  report, list, preview and apply its fixes (`Mcp.DriftFixes`, as the
+  OpenAPI file, generate a document from the pipelines, infer one from the
+  recorded traffic (`infer_api_definition`, as the APIs tab's From
+  traffic), read the drift report and check the recorded traffic against a
+  definition (`check_api_definition_traffic`, the Drift tab's Check
+  traffic), list, preview and apply its fixes (`Mcp.DriftFixes`, as the
   Workbench's Fix drifts wizard does) and delete.
+
+  The two that read recorded traffic read it as the caller
+  (`ApiDefinitions.Traffic.samples/4`), within their masking access, and
+  are the assistant's only where the tenant lets it read traffic
+  (`Assistant.ToolScope.traffic_tools/0`).
 
   The tools run with `authorize?: false`, as the other admin tools do; the
   policies below hold the role. A save goes through the resource's checks
@@ -18,6 +26,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   require Logger
 
   alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.Mcp.DraftGuard
   alias AlterneraProxy.Mcp.DriftFixes
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Pipelines.ApiDefinition
@@ -27,7 +36,10 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Infer
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
+  alias AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
@@ -137,7 +149,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
               create(tenant_id, args, opts)
 
             {:ok, definition} ->
-              update(definition, args, opts)
+              with :ok <- no_open_draft(tenant_id, definition, opts),
+                   do: update(definition, args, opts)
 
             {:error, error} ->
               {:error, "Failed to read API definition: #{ErrorMessage.detailed(error)}"}
@@ -192,7 +205,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
                   |> Map.put(:tenant_id, tenant_id)}}
 
               {:ok, definition} ->
-                {:ok, {:existing, definition}}
+                with :ok <- no_open_draft(tenant_id, definition, opts),
+                     do: {:ok, {:existing, definition}}
 
               {:error, error} ->
                 {:error, error}
@@ -214,6 +228,10 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
             {:error, messages} when is_list(messages) ->
               Logger.warning("MCP import_api_definition refused: #{inspect(messages)}")
               {:error, "Import refused: " <> Enum.join(messages, " ")}
+
+            # `DraftGuard` worded (and logged) it.
+            {:error, "editing_session_open" <> _ = message} ->
+              {:error, message}
 
             {:error, error} ->
               {:error, "Failed to read API definition: #{ErrorMessage.detailed(error)}"}
@@ -273,6 +291,93 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
               Logger.warning("MCP generate_api_definition: hosts or pipelines unreadable")
               {:error, "The hosts of the site or the pipelines could not be read"}
           end
+        end)
+      end
+    end
+
+    action :infer_api_definition, :map do
+      description """
+      Infer an OpenAPI 3.1 document (YAML source) from the last 7 days of
+      requests recorded to some hosts: operations, path parameters, query
+      names, statuses, JSON body schemas (no values). Nothing is saved;
+      import_api_definition saves it with its schemas.
+      """
+
+      argument :title, :string, allow_nil?: false, description: "The document's info.title"
+      argument :hosts, {:array, :string}, description: @hosts_description
+      argument :reverse_site_id, :uuid, description: @site_description
+
+      argument :base_path, :string,
+        description: "Only requests under this path, written after it (save as base_path)"
+
+      run fn input, context ->
+        with_context(context, "infer_api_definition", fn tenant_id, opts ->
+          args = input.arguments
+
+          stub = %{
+            tenant_id: tenant_id,
+            hosts: args[:hosts] || [],
+            reverse_site_id: args[:reverse_site_id]
+          }
+
+          base_path = BasePath.normalize(args[:base_path])
+
+          with {:ok, [_ | _] = hosts} <- ApiDefinitions.hosts(stub),
+               {:ok, samples} <- Traffic.samples(tenant_id, hosts, opts[:actor]) do
+            {document, summary} = Infer.document(args.title, samples, base_path)
+
+            {:ok,
+             %{
+               source: YamlSource.write(document),
+               summary: summary,
+               hosts: hosts,
+               base_path: base_path,
+               window_days: Traffic.window_days()
+             }}
+          else
+            {:ok, []} ->
+              {:error, "Give hosts or a reverse_site_id with hostnames"}
+
+            :error ->
+              Logger.warning("MCP infer_api_definition: the site's hosts unreadable")
+              {:error, "The hosts of the site could not be read"}
+
+            # `Traffic.samples/4` logged it.
+            {:error, message} ->
+              {:error, message}
+          end
+        end)
+      end
+    end
+
+    action :check_api_definition_traffic, :map do
+      description """
+      Check the last 7 days of requests recorded to an API definition's
+      hosts against its document: per operation, unlisted statuses and
+      refused bodies with their exchange ids and errors; requests no
+      operation matches; operations no request reached. Read-only.
+      """
+
+      argument :name, :string, allow_nil?: false, description: "The definition's name"
+
+      argument :side, :string,
+        default: "saved",
+        description: "'saved' checks the stored document; 'live' the released one"
+
+      run fn input, context ->
+        with_context(context, "check_api_definition_traffic", fn tenant_id, opts ->
+          with_definition(tenant_id, input.arguments.name, opts, fn definition ->
+            side = if input.arguments.side == "live", do: :live, else: :saved
+
+            case TrafficDrift.report(definition, opts[:actor], side: side) do
+              {:ok, report} ->
+                {:ok, traffic_json(report)}
+
+              # `TrafficDrift.report/3` logged it.
+              {:error, message} ->
+                {:error, message}
+            end
+          end)
         end)
       end
     end
@@ -343,7 +448,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       run fn input, context ->
         with_context(context, "add_pipeline_to_api_definition", fn tenant_id, opts ->
           with_definition(tenant_id, input.arguments.name, opts, fn definition ->
-            add_pipeline(definition, input.arguments.pipeline_id, opts)
+            with :ok <- no_open_draft(tenant_id, definition, opts),
+                 do: add_pipeline(definition, input.arguments.pipeline_id, opts)
           end)
         end)
       end
@@ -513,7 +619,9 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
              :list_api_definitions,
              :get_api_definition,
              :generate_api_definition,
+             :infer_api_definition,
              :get_api_definition_drift,
+             :check_api_definition_traffic,
              :get_api_definition_drift_fixes,
              :check_api_definition_drift_fixes,
              :list_api_definition_releases
@@ -594,6 +702,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
             side: option.side,
             title: option.title,
             detail: option.detail,
+            # What applying it leaves to be done by hand.
+            manual: if(option.manual == [], do: nil, else: option.manual),
             pipeline: option.pipeline && pipeline_ref(option.pipeline)
           }
           |> Map.reject(fn {_key, value} -> is_nil(value) end)
@@ -641,6 +751,37 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       released_at: release.inserted_at
     }
   end
+
+  # The traffic check as JSON: a status's count and examples as maps.
+  defp traffic_json(report) do
+    %{
+      report
+      | operations:
+          Enum.map(report.operations, fn operation ->
+            examples = Map.get(operation, :status_examples, %{})
+
+            operation
+            |> Map.delete(:status_examples)
+            |> Map.put(
+              :statuses,
+              Enum.map(operation.statuses, fn {status, count} ->
+                %{
+                  status: status,
+                  count: count,
+                  exchanges: Enum.map(Map.get(examples, status, []), & &1.id)
+                }
+              end)
+            )
+          end)
+    }
+  end
+
+  # A write while someone has the definition's draft open would leave it on
+  # a stale base (`Mcp.DraftGuard`): refused, the draft named, unless the
+  # only one in it is the caller's own user with nothing unsaved.
+  defp no_open_draft(tenant_id, definition, opts),
+    do:
+      DraftGuard.check(tenant_id, :api_definition, to_string(definition.id), false, opts[:actor])
 
   defp with_definition(tenant_id, name, opts, fun) do
     case get(tenant_id, name, opts) do

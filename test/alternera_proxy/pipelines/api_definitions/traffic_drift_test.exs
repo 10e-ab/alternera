@@ -103,8 +103,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDriftTest do
       Map.merge(json(~s({"id": 1})), %{query_params: %{"expand" => "x", "debug" => "1"}})
     )
 
-    exchange(ctx, "GET", base <> "/orders/2", %{status_code: 500})
-    exchange(ctx, "GET", base <> "/orders/3", json(~s({"id": "three"})))
+    failing = exchange(ctx, "GET", base <> "/orders/2", %{status_code: 500})
+    refused = exchange(ctx, "GET", base <> "/orders/3", json(~s({"id": "three"})))
     exchange(ctx, "GET", base <> "/orders/4", json(~s({"id": "masked:0123abcd"})))
     exchange(ctx, "GET", base <> "/orders/5", %{status_code: 404})
 
@@ -149,13 +149,25 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDriftTest do
     assert %{checked: 3, failed: 1, skipped: 0} = get.response_body
     assert get.response_body.first_error == "$.id: type must be integer"
     refute get.response_body.first_error =~ "three"
+
+    # The exchanges behind each finding, for the tab's links and the
+    # assistant: the refused body with its own errors, the unlisted status.
+    assert [%{id: refused_id, error: "$.id: type must be integer", at: %DateTime{}}] =
+             get.response_body.refused
+
+    assert refused_id == to_string(refused.id)
+    assert [%{id: failing_id}] = get.status_examples[500]
+    assert failing_id == to_string(failing.id)
     assert get.drift?
 
     post = Enum.find(report.operations, &(&1.key == "POST /orders"))
     assert %{checked: 1, failed: 1, skipped: 1} = post.request_body
     assert post.request_body.first_error =~ "$.sku"
 
-    assert report.unmatched == [%{method: "GET", path: "/carts/{cartId}", requests: 2}]
+    assert report.unmatched == [
+             %{method: "GET", path: "/carts/{cartId}", requests: 2, pipeline: nil}
+           ]
+
     assert report.without_traffic == ["GET /ping"]
   end
 

@@ -213,6 +213,7 @@ defmodule AlterneraProxy.Editing.Sessions do
        do: name
 
   defp draft_name(_draft, :test, "new:" <> _), do: "New test"
+  defp draft_name(_draft, :api_definition, "new:" <> _), do: "New API definition"
   defp draft_name(_draft, _kind, "new:" <> _), do: "New pipeline"
   defp draft_name(_draft, _kind, _id), do: "Untitled"
 

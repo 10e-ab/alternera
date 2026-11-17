@@ -85,7 +85,8 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
     # A definition holds the schemas under its namespace: one area.
     apis: ~w(
       list_api_definitions get_api_definition save_api_definition import_api_definition
-      generate_api_definition get_api_definition_drift add_pipeline_to_api_definition
+      generate_api_definition infer_api_definition get_api_definition_drift
+      check_api_definition_traffic add_pipeline_to_api_definition
       get_api_definition_drift_fixes check_api_definition_drift_fixes
       apply_api_definition_drift_fixes
       list_schemas get_schema save_schema list_schema_versions

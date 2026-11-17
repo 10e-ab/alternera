@@ -167,9 +167,9 @@ comment included. A save that changes only the description or the labels
 keeps the revision. Every save is
 kept, with who made it.
 
-**History**, on a schema's row in the list and in the footer of its
-Workbench tab, opens the schema's saves in a Workbench tab of their own,
-newest first, each with who made it and what it changed since the save
+**History**, a tab of a saved schema's Workbench editor (or, from a
+schema's row in the list, a Workbench tab of its own), lists the
+schema's saves, newest first, each with who made it and what it changed since the save
 before. Tick two saves and press **Compare Selected** to see what differs
 between them, the text line by line. Tenant admins can **Restore** a
 save: its text, description and labels become the schema's again, as a

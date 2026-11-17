@@ -53,9 +53,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   `:same`, whatever the definition says; against another definition,
   `:differs`, its note naming that one. Either way a body or responses
   this definition does not state is no fact.
-  Two schemas are the same when they are equal as JSON, a `registry:`
-  reference included: the report compares what each side says, not what
-  the names resolve to.
+  Two schemas are the same when they are equal as JSON once each
+  `registry:` reference is read as the schema it names
+  (`ApiDefinitions.SchemaRefs`): `registry:common/Address` in a definition
+  that lists `common: ^2.1` under `x-alternera-dependencies` is the same
+  as a pipeline's `registry:common/Address@^2.1`, or `@2.1.0` when that is
+  the release the range picks. The fact still shows each side as written.
 
   With a base path (`ApiDefinition.base_path`, the released revision's on
   the live side) each operation is tried at the base path followed by its
@@ -78,6 +81,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Links
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.ApiDefinitions.Parameters
+  alias AlterneraProxy.Pipelines.ApiDefinitions.SchemaRefs
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Refs.Walk
@@ -175,40 +179,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
           do: {ids, {Answers.of_chain(link.chain), Parameters.of_chain(link.chain)}}
 
     lookup = schema_lookup(definition.tenant_id, side, walked)
+    same? = SchemaRefs.comparer(definition.tenant_id, document, side)
 
-    rows =
-      Enum.map(links, fn {operation, link} ->
-        endpoint = link.endpoint
+    seen = %{
+      walked: walked,
+      contracts: contracts,
+      document: document,
+      lookup: lookup,
+      name: definition.name,
+      same?: same?
+    }
 
-        facts =
-          if endpoint do
-            {answers, reads} = Map.fetch!(walked, Enum.map(link.chain, & &1.id))
-
-            facts(
-              operation,
-              Map.fetch!(contracts, endpoint.id),
-              Contract.chain_sides(link.chain),
-              endpoint,
-              definition.name
-            ) ++
-              Enum.reject(
-                [
-                  Answers.fact(operation, answers, document, endpoint, lookup),
-                  Parameters.fact(operation, reads, endpoint)
-                ],
-                &is_nil/1
-              )
-          else
-            []
-          end
-
-        %{
-          operation: operation,
-          link: link,
-          facts: facts,
-          drift?: link.kind == :not_implemented or Enum.any?(facts, &(&1.status != :same))
-        }
-      end)
+    rows = Enum.map(links, fn {operation, link} -> row(operation, link, seen) end)
 
     reached = for row <- rows, pipeline <- row.link.chain, into: MapSet.new(), do: pipeline.id
 
@@ -229,6 +211,40 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
       operations: rows,
       undocumented: undocumented,
       addable: addable(side, document, undocumented, contracts, {hosts, base_path})
+    }
+  end
+
+  # One operation's row: its link and, when an endpoint answers it, its facts.
+  defp row(operation, link, seen) do
+    facts =
+      case link.endpoint do
+        nil ->
+          []
+
+        endpoint ->
+          {answers, reads} = Map.fetch!(seen.walked, Enum.map(link.chain, & &1.id))
+
+          facts(
+            operation,
+            Map.fetch!(seen.contracts, endpoint.id),
+            Contract.chain_sides(link.chain),
+            endpoint,
+            {seen.name, seen.same?}
+          ) ++
+            Enum.reject(
+              [
+                Answers.fact(operation, answers, seen.document, endpoint, seen.lookup),
+                Parameters.fact(operation, reads, endpoint)
+              ],
+              &is_nil/1
+            )
+      end
+
+    %{
+      operation: operation,
+      link: link,
+      facts: facts,
+      drift?: link.kind == :not_implemented or Enum.any?(facts, &(&1.status != :same))
     }
   end
 
@@ -277,7 +293,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
 
   # The bodies come from the whole chain (`Contract.chain_sides/1`); every
   # other fact from the endpoint.
-  defp facts(operation, contract, sides, endpoint, name) do
+  defp facts(operation, contract, sides, endpoint, {name, same?}) do
     {request, request_owner} = sides.request
     {response, response_owner} = sides.response
 
@@ -289,9 +305,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
         operation.request_schema,
         request,
         holder(request_owner, endpoint),
-        name
+        name,
+        same?
       ),
-      responses(operation, response, holder(response_owner, endpoint), name),
+      responses(operation, response, holder(response_owner, endpoint), name, same?),
       text_fact(:name, "Name", operation.operation_id, contract.name),
       text_fact(:summary, "Summary", operation.summary, contract.description),
       security(operation, contract)
@@ -318,6 +335,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   defp status(same, same), do: :same
   defp status(_definition, _pipeline), do: :differs
 
+  # Two schemas' status, their `registry:` references read as the schemas
+  # they name (`SchemaRefs`): written differently is not drift.
+  defp schema_status(definition, pipeline, same?) do
+    case status(definition, pipeline) do
+      :differs -> if same?.(definition, pipeline), do: :same, else: :differs
+      other -> other
+    end
+  end
+
   defp path_params(_operation, %{template: nil}), do: nil
 
   defp path_params(operation, contract),
@@ -332,7 +358,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   defp outer_note("the pipeline's"), do: nil
   defp outer_note(holder), do: "checked by #{holder} Validate JSON"
 
-  defp body(key, label, schema, side, holder, name) do
+  defp body(key, label, schema, side, holder, name, same?) do
     case side do
       {:definition, ^name} ->
         if schema,
@@ -352,7 +378,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
         )
 
       {:contract, contract} ->
-        fact(key, label, schema, contract, note: outer_note(holder))
+        fact(key, label, schema, contract,
+          note: outer_note(holder),
+          status: schema_status(schema, contract, same?)
+        )
 
       {:not_contract, reason} ->
         fact(key, label, schema, nil, note: not_contract_note(holder, reason))
@@ -362,7 +391,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
     end
   end
 
-  defp responses(operation, side, holder, name) do
+  defp responses(operation, side, holder, name, same?) do
     defined = for {status, %{} = schema} <- operation.responses, into: %{}, do: {status, schema}
 
     case side do
@@ -371,12 +400,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
 
       {:contract, %{"by_status" => by_status}} ->
         fact(:responses, "Responses", empty_nil(defined), empty_nil(by_status),
-          note: outer_note(holder)
+          note: outer_note(holder),
+          status: schema_status(empty_nil(defined), empty_nil(by_status), same?)
         )
 
       {:contract, schema} ->
         fact(:responses, "Responses", empty_nil(defined), %{"default" => schema},
-          note: "#{holder} Validate JSON checks every status against one schema"
+          note: "#{holder} Validate JSON checks every status against one schema",
+          status: schema_status(empty_nil(defined), %{"default" => schema}, same?)
         )
 
       {:not_contract, reason} ->

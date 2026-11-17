@@ -33,10 +33,11 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
     assert prompt =~ "never a draft per pipeline"
   end
 
-  test "the prompt joins a draft only when the user asks, and asks on a refused save" do
+  test "the prompt joins a draft with unsaved changes, else only when asked, and asks on a refused save" do
     prompt = PageContext.api_system_prompt()
 
-    assert prompt =~ "Join a pipeline's shared draft only when the user asks for it in a message"
+    assert prompt =~ "has a draft with unsaved changes, join it and work there"
+    assert prompt =~ "join a draft only when the user asks in a message"
     assert prompt =~ "agreed to join after being asked"
     assert prompt =~ "do not retry the save"
     assert prompt =~ "join the draft (keeping those changes) or save over it"
@@ -77,7 +78,7 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
     prompt = PageContext.system_prompt(PageContext.new(page: :pipelines))
 
     assert prompt =~ "Do not save on your own"
-    assert prompt =~ "starts with new:"
+    assert prompt =~ "A new: id is only a draft"
   end
 
   test "the prompt has the agent check a change with one preview and show it before saving" do

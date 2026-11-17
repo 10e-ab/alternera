@@ -89,7 +89,7 @@ defmodule AlterneraProxy.Editing.Client do
 
     attribute :kind, :atom do
       allow_nil? false
-      constraints one_of: [:pipeline, :test, :review]
+      constraints one_of: [:pipeline, :test, :api_definition, :review]
       public? true
     end
 

@@ -63,10 +63,10 @@ defmodule AlterneraProxy.Mcp.EditingTools do
 
   actions do
     action :list_editing_sessions, :map do
-      description "Pipeline and test drafts people or agents are editing now."
+      description "Pipeline, test and API definition drafts people or agents are editing now."
 
       argument :kind, :string do
-        description ~s|Document kind, "pipeline" or "test"; omit for both|
+        description ~s|Document kind, "pipeline", "test" or "api_definition"; omit for all|
       end
 
       run fn input, context ->
@@ -85,12 +85,11 @@ defmodule AlterneraProxy.Mcp.EditingTools do
     end
 
     action :join_editing_session, :map do
-      description "Join a pipeline's or a test's shared draft. Only when the user asks to " <>
-                    "work in the open editor: a pipeline's draft holds no pipeline tests, so to " <>
-                    "change a pipeline and its tests use get_pipeline_text, check_pipeline_text " <>
-                    "and save_pipeline_text with tests."
+      description "Join a pipeline's, test's or API definition's shared draft: the unsaved " <>
+                    "changes the user sees. A pipeline's draft holds no tests: to change both, " <>
+                    "use save_pipeline_text with tests."
 
-      argument :kind, :string, description: ~s|Document kind; "pipeline" (default) or "test"|
+      argument :kind, :string, description: "pipeline (default), test or api_definition"
 
       argument :document_id, :string do
         description "The pipeline's or test's id; omit to start a draft of a new one"
@@ -102,7 +101,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
       end
 
       argument :text, :boolean do
-        description "true to get a pipeline draft as YAML text in place of its document"
+        description "true for a pipeline or API definition draft as YAML text"
         default false
       end
 
@@ -174,16 +173,15 @@ defmodule AlterneraProxy.Mcp.EditingTools do
     end
 
     action :apply_editing_text, :map do
-      description "Change a joined pipeline draft to what its YAML text says. The draft " <>
-                    "holds the pipeline, not its tests: a test changes through " <>
-                    "save_pipeline_text with tests."
+      description "Change a joined pipeline or API definition draft to what its YAML text " <>
+                    "says. A pipeline draft holds the pipeline, not its tests."
 
       argument :token, :string, allow_nil?: false, description: "From join_editing_session"
 
       argument :text, :string,
         allow_nil?: false,
-        description:
-          "The whole pipeline as YAML text, as join_editing_session (text: true) gives it"
+        constraints: [trim?: false],
+        description: "The whole YAML text, as join_editing_session (text: true) gives it"
 
       run fn input, context ->
         apply_text(context, input.arguments)
@@ -367,35 +365,67 @@ defmodule AlterneraProxy.Mcp.EditingTools do
     with_session(context, token, operation, fn pid, client_id ->
       snapshot = Session.snapshot(pid)
 
-      with :ok <- pipeline_draft(snapshot, operation),
-           {:ok, fields, warnings} <-
-             PipelineTextTools.read_for_draft(text, stored_id(snapshot.document_id), context) do
-        wanted =
-          fields
-          |> Map.put("source_exchange_id", snapshot.document["source_exchange_id"])
-          |> Document.from_fields(snapshot.document)
-
-        %{ops: ops, refused: refused} = Diff.diff(snapshot.document, wanted)
-
-        case apply_ops(pid, client_id, ops, snapshot.rev) do
-          {:ok, rev, failed} ->
-            changes = length(ops) - length(failed)
-
-            {:ok,
-             %{
-               changes: changes,
-               rev: rev,
-               failed: failed ++ Enum.map(refused, &failure/1),
-               warnings: warnings
-             }
-             |> with_tests(pid, context, changes > 0)
-             |> jsonify()}
-
-          {:error, reason} ->
-            session_error(operation, reason)
-        end
-      end
+      if snapshot.kind == :api_definition,
+        do: apply_definition_text(pid, client_id, snapshot, text, operation),
+        else: apply_pipeline_text(pid, client_id, snapshot, text, context, operation)
     end)
+  end
+
+  # An API definition's text is one field of its draft
+  # (`ApiDefinitions.DraftDocument`): set as a whole, the later write
+  # winning; the draft marks text that does not read as YAML.
+  defp apply_definition_text(pid, client_id, snapshot, text, operation) do
+    ops =
+      if snapshot.document["source"] == text,
+        do: [],
+        else: [%{"type" => "set_field", "field" => "source", "value" => text}]
+
+    case apply_ops(pid, client_id, ops, snapshot.rev) do
+      {:ok, rev, failed} ->
+        errors = Session.snapshot(pid).errors
+
+        {:ok,
+         jsonify(%{
+           changes: length(ops) - length(failed),
+           rev: rev,
+           failed: failed,
+           errors: errors
+         })}
+
+      {:error, reason} ->
+        session_error(operation, reason)
+    end
+  end
+
+  defp apply_pipeline_text(pid, client_id, snapshot, text, context, operation) do
+    with :ok <- pipeline_draft(snapshot, operation),
+         {:ok, fields, warnings} <-
+           PipelineTextTools.read_for_draft(text, stored_id(snapshot.document_id), context) do
+      wanted =
+        fields
+        |> Map.put("source_exchange_id", snapshot.document["source_exchange_id"])
+        |> Document.from_fields(snapshot.document)
+
+      %{ops: ops, refused: refused} = Diff.diff(snapshot.document, wanted)
+
+      case apply_ops(pid, client_id, ops, snapshot.rev) do
+        {:ok, rev, failed} ->
+          changes = length(ops) - length(failed)
+
+          {:ok,
+           %{
+             changes: changes,
+             rev: rev,
+             failed: failed ++ Enum.map(refused, &failure/1),
+             warnings: warnings
+           }
+           |> with_tests(pid, context, changes > 0)
+           |> jsonify()}
+
+        {:error, reason} ->
+          session_error(operation, reason)
+      end
+    end
   end
 
   defp stored_id("new:" <> _), do: nil
@@ -532,6 +562,14 @@ defmodule AlterneraProxy.Mcp.EditingTools do
       :text,
       PipelineTextTools.render_document(document, %{actor: actor, tenant: tenant_id})
     )
+  end
+
+  # An API definition's draft: its YAML text as `text`, the settings left
+  # in `document`.
+  defp as_text(%{document: document} = result, :api_definition, true, _actor, _tenant_id) do
+    result
+    |> Map.put(:document, Map.delete(document, "source"))
+    |> Map.put(:text, document["source"])
   end
 
   defp as_text(result, _kind, _text?, _actor, _tenant_id), do: result
@@ -863,13 +901,15 @@ defmodule AlterneraProxy.Mcp.EditingTools do
 
   defp check_kind(kind) when kind in [nil, "pipeline"], do: {:ok, :pipeline}
   defp check_kind("test"), do: {:ok, :test}
+  defp check_kind("api_definition"), do: {:ok, :api_definition}
 
   defp check_kind(kind),
     do:
       {:error,
-       "Unsupported kind #{inspect(kind)}; \"pipeline\" or \"test\" can be edited together"}
+       ~s|Unsupported kind #{inspect(kind)}; "pipeline", "test" or "api_definition" | <>
+         "can be edited together"}
 
-  defp list_kinds(nil), do: {:ok, [:pipeline, :test]}
+  defp list_kinds(nil), do: {:ok, [:pipeline, :test, :api_definition]}
 
   defp list_kinds(kind) do
     with {:ok, kind} <- check_kind(kind), do: {:ok, [kind]}
@@ -877,6 +917,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
 
   defp editor_roles(:pipeline), do: "it needs the tenant_admin role"
   defp editor_roles(:test), do: "it needs the tenant_admin or test_admin role"
+  defp editor_roles(:api_definition), do: "it needs the tenant_admin role"
 
   # A test's body over 64 KiB is left out of results (the draft keeps it).
   defp cut_bodies(%{document: %{} = document} = result, :test),

@@ -89,6 +89,17 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     refute has_element?(view, "#wb-schema-unsaved")
   end
 
+  test "a History restore keeps unsaved edits and says so", %{schema: schema} = ctx do
+    view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
+    change(view, %{"schema" => %{"description" => "Mine"}})
+
+    # What the embedded VersionHistory sends when a restore went through.
+    send(view.pid, {:version_restored, schema.id})
+
+    assert has_element?(view, "#p0-pipelines-schema-form-error", "unsaved changes are kept")
+    assert has_element?(view, "#wb-schema-unsaved")
+  end
+
   test "a save made elsewhere since the tab opened refuses its save; Discard loads it",
        %{schema: schema} = ctx do
     view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))

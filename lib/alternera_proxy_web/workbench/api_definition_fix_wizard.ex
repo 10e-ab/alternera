@@ -17,7 +17,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
   back (`checked/2`, `saved/2`, `failed/2`).
 
   The state holds no closure and no stored struct: `open/2` keeps of each
-  fix only its id, side, title and detail, and of each fact what the
+  fix only its id, side, title, detail and what it leaves to be done by
+  hand (`manual`, listed under the option and again in the summary), and of each fact what the
   report shows. The choices are option ids, which `DriftFix` makes from
   the operation, the fact and the side, so they still name the same fix in
   the fresh report `DriftFixes` reads at the check and at the save; a fix
@@ -37,6 +38,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
   require Logger
 
   alias AlterneraProxy.Pipelines.ApiDefinitions.DriftFix
+  alias AlterneraProxyWeb.Components.AskAssistant
+  alias AlterneraProxyWeb.Components.VersionDiff
+  alias AlterneraProxyWeb.DiffHelper
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
 
   @skip "skip"
@@ -50,7 +54,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
           check: nil | {:ok, map()} | {:error, String.t()},
           result: nil | map(),
           error: nil | String.t(),
-          seen: %{definition: DateTime.t() | nil, pipelines: %{String.t() => DateTime.t()}}
+          seen: %{definition: DateTime.t() | nil, pipelines: %{String.t() => DateTime.t()}},
+          definition_name: String.t()
         }
 
   # ---- Opening ------------------------------------------------------------------
@@ -80,7 +85,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
         check: nil,
         result: nil,
         error: nil,
-        seen: %{definition: definition.updated_at, pipelines: seen_pipelines(rows)}
+        seen: %{definition: definition.updated_at, pipelines: seen_pipelines(rows)},
+        # For the questions Ask the assistant puts in its box.
+        definition_name: definition.name
       }
     end
   end
@@ -111,7 +118,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
       definition: Map.get(fact, :definition),
       pipeline: Map.get(fact, :pipeline),
       note: Map.get(fact, :note),
-      options: Enum.map(item.options, &Map.take(&1, [:id, :side, :title, :detail])),
+      options: Enum.map(item.options, &Map.take(&1, [:id, :side, :title, :detail, :manual])),
       suggested: item.suggested,
       reason: item.reason
     }
@@ -228,7 +235,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
     kept = %{
       plan: Map.take(check.plan, [:applied, :skipped]),
       definition: check.definition,
-      pipelines: check.pipelines
+      pipelines: check.pipelines,
+      # Each changed pipeline's text before and after, for the review's
+      # diff with context.
+      pipeline_texts: Map.get(check, :pipeline_texts, %{})
     }
 
     %{wizard | stage: :summary, check: {:ok, kept}, error: nil}
@@ -288,6 +298,26 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
 
   # ---- Template helpers --------------------------------------------------------------
 
+  # Ask the assistant's questions: what the wizard leaves, with the
+  # definition, the operation and the pipeline named, so the assistant can
+  # find them with its tools; it makes the change with its own review and
+  # save, apart from Apply.
+  defp unfixable_question(wizard, step, item) do
+    "API definition #{definition_name(wizard)}, #{step.method} #{step.path}: the " <>
+      "#{item.label} fact drifts against pipeline #{step.endpoint.name}, and the Fix " <>
+      "drifts wizard cannot fix it (#{item.reason}). Look at the definition and the " <>
+      "pipeline, explain what differs, and propose a fix."
+  end
+
+  defp manual_question(wizard, step, option) do
+    "API definition #{definition_name(wizard)}, #{step.method} #{step.path}: I am applying " <>
+      "the Fix drifts fix \"#{option.title}\". It leaves this to do by hand: " <>
+      Enum.join(option.manual, " ") <>
+      " Once it is applied, propose that change."
+  end
+
+  defp definition_name(wizard), do: Map.get(wizard, :definition_name) || "(this one)"
+
   defp option_label(:definition), do: "Change the definition"
   defp option_label(:pipeline), do: "Change the pipeline"
 
@@ -312,10 +342,6 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
 
   defp changed_pipelines(%{pipelines: %{pipelines: rows}}), do: Enum.filter(rows, & &1.changed)
   defp changed_pipelines(_check), do: []
-
-  defp diff_class("+" <> _rest), do: "text-green-700 dark:text-green-300"
-  defp diff_class("-" <> _rest), do: "text-red-700 dark:text-red-300"
-  defp diff_class(_line), do: "text-gray-500 dark:text-gray-400"
 
   defp plural(count, noun, nouns \\ nil)
   defp plural(1, noun, _nouns), do: "1 #{noun}"
@@ -480,65 +506,89 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
         </div>
 
         <%= if item.options == [] do %>
-          <p id={@id <> "-item-#{index}-none"} class="text-gray-500 dark:text-gray-400">
-            No automatic fix: {item.reason}
-          </p>
+          <.callout id={@id <> "-item-#{index}-none"} kind={:info} size={:sm}>
+            <:title>Not fixed here</:title>
+            The wizard cannot fix this fact: {item.reason}.
+            <div class="mt-2">
+              <AskAssistant.button
+                id={@id <> "-item-#{index}-ask"}
+                text={unfixable_question(@wizard, @step, item)}
+              />
+            </div>
+          </.callout>
         <% else %>
-          <div
-            id={@id <> "-item-#{index}-choice"}
-            role="radiogroup"
-            aria-label={"How to fix " <> item.label}
-            class="alternera-segmented"
-          >
-            <button
-              :for={option <- item.options}
-              type="button"
-              id={@id <> "-item-#{index}-#{option.side}"}
-              role="radio"
-              aria-checked={to_string(Map.get(@wizard.choices, item.key) == option.id)}
-              phx-click="fix_choose"
-              phx-value-item={item.key}
-              phx-value-choice={option.id}
-              phx-target={@myself}
-              disabled={@busy?}
-              class="alternera-segment px-3"
+          <%!-- One row per fix, each with what it does, so the rows read as
+          the answers to a question rather than as buttons (`alternera-choice`
+          in app.css; the choice is the row's aria-checked). --%>
+          <div class="space-y-1.5">
+            <p id={@id <> "-item-#{index}-question"} class="text-gray-600 dark:text-gray-300">
+              Fix this fact by
+            </p>
+            <div
+              id={@id <> "-item-#{index}-choice"}
+              role="radiogroup"
+              aria-labelledby={@id <> "-item-#{index}-question"}
+              class="grid gap-1.5"
             >
-              {option_label(option.side)}
-              <.alternera_badge
-                :if={item.suggested == option.side}
-                color="sky"
-                variant="small"
-                class="ml-1"
+              <button
+                :for={option <- item.options}
+                type="button"
+                id={@id <> "-item-#{index}-#{option.side}"}
+                role="radio"
+                aria-checked={to_string(Map.get(@wizard.choices, item.key) == option.id)}
+                phx-click="fix_choose"
+                phx-value-item={item.key}
+                phx-value-choice={option.id}
+                phx-target={@myself}
+                disabled={@busy?}
+                class="alternera-choice"
               >
-                suggested
-              </.alternera_badge>
-            </button>
-            <button
-              type="button"
-              id={@id <> "-item-#{index}-skip"}
-              role="radio"
-              aria-checked={to_string(Map.get(@wizard.choices, item.key) == "skip")}
-              phx-click="fix_choose"
-              phx-value-item={item.key}
-              phx-value-choice="skip"
-              phx-target={@myself}
-              disabled={@busy?}
-              class="alternera-segment px-3"
-            >
-              Leave it
-            </button>
+                <span class="alternera-choice-mark" aria-hidden="true"></span>
+                <span class="min-w-0">
+                  <span class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-medium text-gray-900 dark:text-white">
+                      {option_label(option.side)}
+                    </span>
+                    <.alternera_badge
+                      :if={item.suggested == option.side}
+                      color="sky"
+                      variant="small"
+                    >
+                      suggested
+                    </.alternera_badge>
+                  </span>
+                  <span class="block text-gray-700 dark:text-gray-200">{option.title}</span>
+                  <span :if={option.detail} class="block text-gray-500 dark:text-gray-400">
+                    {option.detail}
+                  </span>
+                  <.manual_steps
+                    steps={Map.get(option, :manual, [])}
+                    id={@id <> "-item-#{index}-#{option.side}-manual"}
+                  />
+                </span>
+              </button>
+              <button
+                type="button"
+                id={@id <> "-item-#{index}-skip"}
+                role="radio"
+                aria-checked={to_string(Map.get(@wizard.choices, item.key) == "skip")}
+                phx-click="fix_choose"
+                phx-value-item={item.key}
+                phx-value-choice="skip"
+                phx-target={@myself}
+                disabled={@busy?}
+                class="alternera-choice"
+              >
+                <span class="alternera-choice-mark" aria-hidden="true"></span>
+                <span class="min-w-0">
+                  <span class="block font-medium text-gray-900 dark:text-white">Leave it</span>
+                  <span class="block text-gray-500 dark:text-gray-400">
+                    Nothing changes for this fact; it stays in the report.
+                  </span>
+                </span>
+              </button>
+            </div>
           </div>
-          <%= case chosen_option(@wizard, item) do %>
-            <% nil -> %>
-              <p class="text-gray-500 dark:text-gray-400">Nothing changes for this fact.</p>
-            <% option -> %>
-              <div id={@id <> "-item-#{index}-chosen"}>
-                <p class="text-gray-800 dark:text-gray-200">{option.title}</p>
-                <p :if={option.detail} class="text-gray-500 dark:text-gray-400">
-                  {option.detail}
-                </p>
-              </div>
-          <% end %>
         <% end %>
       </div>
 
@@ -616,7 +666,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
           <h4 class="text-sm font-medium text-gray-900 dark:text-white">
             {plural(@chosen, "chosen fix", "chosen fixes")}
           </h4>
-          <div :for={{step, options} <- @by_step} class="space-y-0.5">
+          <div :for={{{step, options}, step_index} <- Enum.with_index(@by_step)} class="space-y-0.5">
             <div class="flex items-center gap-2">
               <span class="font-mono font-semibold text-gray-700 dark:text-gray-200">
                 {step.method}
@@ -624,7 +674,17 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
               <span class="font-mono text-gray-900 dark:text-white">{step.path}</span>
             </div>
             <ul class="list-disc pl-5 text-gray-700 dark:text-gray-300">
-              <li :for={option <- options}>{option.title}</li>
+              <li :for={{option, n} <- Enum.with_index(options)}>
+                {option.title}
+                <.manual_steps steps={Map.get(option, :manual, [])} />
+                <AskAssistant.button
+                  :if={Map.get(option, :manual, []) != []}
+                  id={@id <> "-ask-#{step_index}-#{n}"}
+                  text={manual_question(@wizard, step, option)}
+                  label="Ask the assistant to do this after Apply"
+                  class="mt-1"
+                />
+              </li>
             </ul>
           </div>
         </div>
@@ -656,7 +716,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
 
         <div :if={@check.definition} id={@id <> "-definition-diff"} class="space-y-1">
           <h4 class="text-sm font-medium text-gray-900 dark:text-white">The definition</h4>
-          <.diff lines={@check.definition.diff} />
+          <.diff from={@check.definition.before} to={@check.definition.after} />
         </div>
 
         <div
@@ -673,7 +733,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
           >
             <li :for={warning <- row.warnings}>{warning}</li>
           </ul>
-          <.diff lines={Map.get(row, :diff, [])} />
+          <.diff texts={Map.get(@check.pipeline_texts, to_string(row.pipeline_id))} />
         </div>
 
         <%= cond do %>
@@ -745,14 +805,48 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
     """
   end
 
-  attr :lines, :list, required: true
+  # What a fix leaves to be done by hand, set apart from what it does: the
+  # callout's look written out (it sits in a button, where a callout's
+  # block markup cannot go), with an amber stripe.
+  attr :steps, :list, required: true
+  attr :id, :string, default: nil
+
+  defp manual_steps(assigns) do
+    ~H"""
+    <span
+      :if={@steps != []}
+      id={@id}
+      class="mt-1.5 block border border-gray-200 border-l-4 border-l-amber-500 bg-white py-1 pl-2 pr-2 dark:border-gray-700 dark:bg-gray-900/60"
+    >
+      <span class="flex items-center gap-1 font-medium text-gray-900 dark:text-white">
+        <.icon name="hero-wrench-screwdriver" class="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+        Not done by this fix: do it by hand afterwards
+      </span>
+      <span :for={step <- @steps} class="block text-gray-700 dark:text-gray-300">{step}</span>
+    </span>
+    """
+  end
+
+  # The whole text before and after, drawn as the version history draws a
+  # change: both sides' line numbers and three lines of context around each
+  # change (`DiffHelper.numbered_diff/2`, `VersionDiff.diff_lines/1`).
+  attr :from, :string, default: nil
+  attr :to, :string, default: nil
+  attr :texts, :map, default: nil
+
+  defp diff(%{texts: %{before: before, after: later}} = assigns) do
+    assigns
+    |> assign(:texts, nil)
+    |> assign(:from, before)
+    |> assign(:to, later)
+    |> diff()
+  end
 
   defp diff(assigns) do
     ~H"""
-    <pre class="alternera-card max-h-64 overflow-auto p-2 font-mono text-[11px] whitespace-pre-wrap break-all"><span
-        :for={line <- @lines}
-        class={["block", diff_class(line)]}
-      >{line}</span></pre>
+    <div class="alternera-card max-h-96 overflow-auto p-1">
+      <VersionDiff.diff_lines lines={DiffHelper.numbered_diff(@from || "", @to || "")} />
+    </div>
     """
   end
 

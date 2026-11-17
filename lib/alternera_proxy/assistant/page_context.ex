@@ -37,6 +37,12 @@ defmodule AlterneraProxy.Assistant.PageContext do
   parts as one text.
   """
 
+  require Logger
+
+  alias AlterneraProxy.Editing.Draft
+  alias AlterneraProxy.Editing.Session
+  alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
 
@@ -589,7 +595,8 @@ defmodule AlterneraProxy.Assistant.PageContext do
     "pipeline-executions" => {"the pipeline executions of exchange ~s", :exchange},
     "test-execution" => {"test execution ~s", nil},
     "release-compare" => {"a comparison of pipeline sets (~s)", nil},
-    "proxy-user" => {"a proxy user's editor (~s)", nil}
+    "proxy-user" => {"a proxy user's editor (~s)", nil},
+    "api-definition" => {"the editor of API definition ~s", :api_definition}
   }
 
   # A Workbench key read once: `{type, line, what the id names}`, the line
@@ -598,10 +605,22 @@ defmodule AlterneraProxy.Assistant.PageContext do
     [type, id] = String.split(key, ":", parts: 2)
 
     case {type, Map.get(@workbench_tabs, type)} do
-      {"replay", nil} -> replay_tab(id)
-      {_type, {line, nil}} -> {type, String.replace(line, "~s", id), nil}
-      {_type, {line, kind}} -> {type, String.replace(line, "~s", id), {kind, id}}
-      {_type, nil} -> {type, "a #{type} tab", nil}
+      # `api-definition:<tenant id>:<definition id>`.
+      {"api-definition", {line, kind}} ->
+        id = id |> String.split(":") |> List.last()
+        {type, String.replace(line, "~s", id), {kind, id}}
+
+      {"replay", nil} ->
+        replay_tab(id)
+
+      {_type, {line, nil}} ->
+        {type, String.replace(line, "~s", id), nil}
+
+      {_type, {line, kind}} ->
+        {type, String.replace(line, "~s", id), {kind, id}}
+
+      {_type, nil} ->
+        {type, "a #{type} tab", nil}
     end
   end
 
@@ -642,7 +661,23 @@ defmodule AlterneraProxy.Assistant.PageContext do
   # How to read what the tab in focus shows, as `modal_hint/2` does for a
   # modal. A pipeline or test editor's unsaved changes are in its editing
   # session, under the same document id.
-  defp workbench_hint(%{workbench_tab: key}, data_access) do
+  defp workbench_hint(%{workbench_tab: key} = context, data_access) do
+    case workbench_tab(key) do
+      {_type, _line, {kind, id}} when kind in [:pipeline, :test, :api_definition] ->
+        # The running session, when there is one (the open tab joined it):
+        # the definition's name and whether the draft has changes, read
+        # from it rather than from the database.
+        session = session_snapshot(context.tenant_id, kind, id)
+
+        tab_hint(key, data_access, context.tenant_id, session) <>
+          draft_hint(context.tenant_id, kind, id, session)
+
+      _other ->
+        tab_hint(key, data_access, context.tenant_id, nil)
+    end
+  end
+
+  defp tab_hint(key, data_access, tenant_id, session) do
     case workbench_tab(key) do
       {_type, _line, {:pipeline, "new:" <> _ = id}} ->
         " The pipeline in focus is not saved yet: its draft is the editing session of kind " <>
@@ -657,6 +692,12 @@ defmodule AlterneraProxy.Assistant.PageContext do
         " The test in focus has its draft, if any, in the editing session of kind test with " <>
           "document_id #{id}."
 
+      {_type, _line, {:api_definition, id}} ->
+        " When the user says this API (definition), they mean " <>
+          definition_named(tenant_id, id, session) <>
+          ", the one in focus; its editing session, if any, is of kind api_definition with " <>
+          "document_id #{id}."
+
       {"trace", _line, {:exchange, id}} when data_access in [:masked, :unmasked] ->
         exchange_tools_hint(:trace, id)
 
@@ -665,6 +706,95 @@ defmodule AlterneraProxy.Assistant.PageContext do
 
       _other ->
         ""
+    end
+  end
+
+  # The definition in focus by its name, which the API definition tools
+  # take; its id when it cannot be read.
+  defp definition_named(_tenant_id, _id, %{document: %{"name" => name}}) when is_binary(name),
+    do: "API definition #{name} (get_api_definition name = #{name})"
+
+  defp definition_named(nil, id, _session), do: "API definition #{id}"
+
+  defp definition_named(tenant_id, id, _session) do
+    case Ash.get(ApiDefinition, id,
+           authorize?: false,
+           tenant: tenant_id,
+           not_found_error?: false
+         ) do
+      {:ok, %{name: name}} ->
+        "API definition #{name} (get_api_definition name = #{name})"
+
+      {:ok, nil} ->
+        "API definition #{id}"
+
+      {:error, error} ->
+        Logger.warning("Assistant page context: API definition #{id} not read: #{inspect(error)}")
+        "API definition #{id}"
+    end
+  end
+
+  # Whether the document in focus has a shared draft with unsaved changes:
+  # then it, not the saved document, is what the user looks at, and the
+  # agent joins it (the system prompt's draft rule). Read from the running
+  # session, or else from the draft's row; nothing when there is none.
+  defp draft_hint(tenant_id, kind, id, session) when is_binary(tenant_id) do
+    case open_draft(tenant_id, kind, id, session) do
+      {:dirty, names} ->
+        " It has a shared draft with unsaved changes" <>
+          if(names == [], do: "", else: " (in it: #{Enum.join(names, ", ")})") <>
+          ": what the user sees is that draft, not the saved one. Join it with " <>
+          "join_editing_session (kind #{kind}, document_id #{id}" <>
+          if(kind == :test, do: "", else: ", text: true") <> ") and work in it."
+
+      _clean_or_none ->
+        ""
+    end
+  end
+
+  defp draft_hint(_tenant_id, _kind, _id, _session), do: ""
+
+  defp open_draft(_tenant_id, _kind, _id, %{} = snapshot) do
+    names = for client <- snapshot[:clients] || [], is_binary(client[:name]), do: client[:name]
+    if snapshot.dirty, do: {:dirty, Enum.uniq(names)}, else: :clean
+  end
+
+  defp open_draft(tenant_id, kind, id, nil), do: stored_draft(tenant_id, kind, id)
+
+  # The document's running session's snapshot, or nil when none runs here.
+  defp session_snapshot(tenant_id, kind, id) when is_binary(tenant_id) do
+    case Sessions.lookup(Sessions.key(tenant_id, kind, id)) do
+      pid when is_pid(pid) -> Session.snapshot(pid)
+      nil -> nil
+    end
+  catch
+    :exit, reason ->
+      Logger.warning(
+        "Assistant page context: draft #{inspect({kind, id})} not read: #{inspect(reason)}"
+      )
+
+      nil
+  end
+
+  defp session_snapshot(_tenant_id, _kind, _id), do: nil
+
+  defp stored_draft(tenant_id, kind, id) do
+    Draft
+    |> Ash.Query.for_read(:by_key, %{kind: kind, document_id: id})
+    |> Ash.read_one(actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, %{dirty: true}} ->
+        {:dirty, []}
+
+      {:ok, _clean_or_none} ->
+        nil
+
+      {:error, error} ->
+        Logger.warning(
+          "Assistant page context: draft row #{inspect({kind, id})} not read: #{inspect(error)}"
+        )
+
+        nil
     end
   end
 
@@ -799,9 +929,9 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "then save_pipeline_text with the same tests to keep it; the sidebar asks the user to " <>
         "confirm each save. Do this on a pipeline's own page too: the user's open editor takes " <>
         "the saved pipeline. A refactor across several pipelines too, never a draft per pipeline.",
-      "Join a pipeline's shared draft only when the user asks for it in a message (to edit " <>
-        "together, or to review before saving), or agreed to join after being asked. An id that " <>
-        "starts with new: is a pipeline not saved yet, only a draft: join it to change it.",
+      "If the message says what is in focus has a draft with unsaved changes, join it and work " <>
+        "there. Else join a draft only when the user asks in a message, or agreed to join " <>
+        "after being asked. A new: id is only a draft: join it to change it.",
       "If a save answers editing_session_open (unsaved changes or other people in the draft), " <>
         "do not retry the save: say who has it open and ask whether to join the " <>
         "draft (keeping those changes) or save over it. If the pipeline is part of a refactor " <>

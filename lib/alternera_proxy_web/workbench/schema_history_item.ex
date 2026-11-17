@@ -85,6 +85,21 @@ defmodule AlterneraProxyWeb.Workbench.SchemaHistoryItem do
     end
   end
 
+  @doc """
+  The state `load/2` gives, for the schema editor's History sub-tab
+  (`Workbench.SchemaItem`, which draws this component `embedded` and takes
+  its restore messages): from the schema and the editor's write access.
+  """
+  @spec embedded_state(String.t(), map(), term()) :: map()
+  def embedded_state(tenant_id, schema, write_access),
+    do: %{
+      tenant_id: tenant_id,
+      schema_id: to_string(schema.id),
+      name: schema.name,
+      write_access: write_access,
+      can_restore?: PipelineWriteAccess.granted?(write_access)
+    }
+
   @impl Workbench.Item
   def key(%{tenant_id: tenant_id, schema_id: schema_id}), do: key(tenant_id, schema_id)
 
@@ -135,16 +150,21 @@ defmodule AlterneraProxyWeb.Workbench.SchemaHistoryItem do
      socket
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
+     |> assign(:embedded, Map.get(assigns, :embedded, false))
      |> assign(:current_user, assigns.current_user)}
   end
 
   @impl Phoenix.LiveComponent
   def render(assigns) do
     ~H"""
-    <div id={Workbench.item_dom_id(@key)} data-workbench-item={@key}>
+    <%!-- Embedded in the schema editor, it is not a Workbench tab. --%>
+    <div
+      id={if(@embedded, do: @key <> "-embedded", else: Workbench.item_dom_id(@key))}
+      data-workbench-item={if(@embedded, do: nil, else: @key)}
+    >
       <.live_component
         module={AlterneraProxyWeb.Components.VersionHistory}
-        id={"wb-schema-history-#{@state.schema_id}"}
+        id={"wb-schema-history-#{@state.schema_id}" <> if(@embedded, do: "-embedded", else: "")}
         version_module={AlterneraProxy.Pipelines.Schema.Version}
         resource_id={@state.schema_id}
         tenant_id={@state.tenant_id}

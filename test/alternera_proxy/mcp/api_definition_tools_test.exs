@@ -86,6 +86,74 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert Exception.message(error) =~ "No API definition named"
   end
 
+  test "a document is inferred from the recorded traffic, and a definition checked against it",
+       ctx do
+    {:ok, _pid} = AlterneraProxy.SettingsCache.start_test_instance(self())
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(ctx.tenant.id, ctx.tenant)
+
+    AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+      method: "GET",
+      url: "https://#{@host}/orders/1",
+      status_code: 200,
+      response_text_body: ~s({"id": 1}),
+      response_storage_type: :inline_text,
+      response_content_type: "application/json"
+    })
+
+    failing =
+      AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+        method: "GET",
+        url: "https://#{@host}/orders/2",
+        status_code: 500
+      })
+
+    assert {:ok, %{source: inferred, summary: %{requests: 2, operations: 1}}} =
+             run(:infer_api_definition, %{title: "Shop", hosts: [@host]}, ctx)
+
+    assert [path] = Map.keys(YamlElixir.read_from_string!(inferred)["paths"])
+    assert path =~ ~r{^/orders/\{[a-zA-Z]+\}$}
+
+    # Nothing was saved.
+    assert {:ok, %{count: 0}} = run(:list_api_definitions, %{}, ctx)
+
+    {:ok, _saved} =
+      run(
+        :save_api_definition,
+        %{
+          name: "Shop",
+          namespace: "shop",
+          hosts: [@host],
+          source: """
+          openapi: 3.1.0
+          info: {title: Shop, version: "1"}
+          paths:
+            /orders/{id}:
+              get:
+                parameters:
+                  - {name: id, in: path, required: true}
+                responses:
+                  "200": {description: ok}
+          """
+        },
+        ctx
+      )
+
+    assert {:ok, report} = run(:check_api_definition_traffic, %{name: "Shop"}, ctx)
+    assert [operation] = report.operations
+    assert operation.key == "GET /orders/{id}"
+    assert operation.drift?
+
+    assert operation.statuses == [
+             %{status: 500, count: 1, exchanges: [to_string(failing.id)]}
+           ]
+
+    # The answer goes out as JSON.
+    assert {:ok, _json} = Jason.encode(report)
+
+    assert {:error, error} = run(:infer_api_definition, %{title: "Shop"}, ctx)
+    assert Exception.message(error) =~ "Give hosts or a reverse_site_id"
+  end
+
   test "a refused import says why and saves nothing", ctx do
     assert {:error, error} =
              run(

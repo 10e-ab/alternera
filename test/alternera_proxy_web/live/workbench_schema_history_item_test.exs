@@ -67,11 +67,19 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaHistoryItemTest do
     create
   end
 
-  test "the editor's footer and the definition's Schemas rows open the history", ctx do
+  test "the editor's History sub-tab shows it, and the definition's Schemas rows open it", ctx do
     key = SchemaHistoryItem.key(ctx.tenant.id, ctx.schema.id)
     view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, ctx.schema.id))
 
-    assert has_element?(view, ~s(#wb-schema-history[data-workbench-open="#{key}"]), "History")
+    refute has_element?(view, "#wb-schema-history")
+
+    view
+    |> element("#p0-pipelines-schema-tabs button[phx-value-tab=history]")
+    |> render_click()
+
+    # Embedded: the versions in the editor, which is the only Workbench tab.
+    assert has_element?(view, "#p0-pipelines-schema-history [id='#{key}-embedded']")
+    refute has_element?(view, "#p0-pipelines-schema-form")
 
     {:ok, definition} =
       ApiDefinition.get_by_name(ctx.tenant.id, ApiDefinitions.namespace_of(ctx.schema.name),

@@ -1,0 +1,439 @@
+defmodule AlterneraProxyWeb.Workbench.ApiDefinitionDraft do
+  @moduledoc """
+  The shared draft (`Editing.Session` of kind `:api_definition`) behind a
+  Workbench API definition tab (`Workbench.ApiDefinitionItem`), so people
+  and the assistant edit one copy: what the tab holds unsaved (the YAML
+  text, the settings and the labels) is the draft's document
+  (`ApiDefinitions.DraftDocument`).
+
+  The tab keeps its own working copy in its state (`document`, `params`,
+  `labels`) and this module keeps it and the draft in step, in the
+  Workbench's process (the session sends `{:editing, key, message}` there,
+  and the Workbench hands it to the tab whose `editing_key/1` it is):
+
+    * `join/2` when the tab is drawn: a writer edits, a reader watches; a
+      draft with unsaved changes (the user's from before, or the
+      assistant's) becomes the tab's working copy;
+    * `sync/1` after every change the tab makes: the fields that differ
+      from the draft's copy go to the session as operations
+      (`set_field`, `set_label`, `remove_label`);
+    * `on_message/2`: another client's operations, applied in order (a gap
+      reads the snapshot again), a resync, who is in it, and divergence. A
+      snapshot older than what this tab already sent is ignored;
+    * `commit/1` and `discard/1`: Save and Discard through the session, so
+      the save is the draft's own and the other clients follow it;
+    * `leave/1` when the tab is no longer drawn; the draft stays.
+
+  State: `draft` is nil (no session: the tab saves on its own, as before)
+  or `%{key, pid, client_id, rev, doc, mode, clients, diverged}`.
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Editing.Session
+  alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DraftDocument
+  alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
+
+  @log "[Workbench.ApiDefinitionDraft]"
+  @settings ~w(name description namespace base_path reverse_site_id hosts)
+
+  @doc "The draft's session key for `state`'s definition."
+  def key(state), do: Sessions.key(state.tenant_id, :api_definition, state.definition.id)
+
+  @doc """
+  Joins the definition's draft as `user` (edit for a writer, else watch):
+  the state with `draft` set and the draft's copy taken, or unchanged with
+  `draft` nil when it cannot be joined (logged).
+  """
+  def join(state, user) do
+    key = key(state)
+    mode = if state.can_write?, do: :edit, else: :watch
+
+    with {:ok, pid} <- Sessions.open(key),
+         {:ok, client_id, snapshot, mode} <- join_as(pid, user, mode) do
+      draft = %{
+        key: key,
+        pid: pid,
+        client_id: client_id,
+        rev: snapshot.rev,
+        doc: snapshot.document,
+        mode: mode,
+        clients: Map.get(snapshot, :clients, []),
+        diverged: snapshot.diverged
+      }
+
+      state = Map.put(state, :draft, draft)
+
+      # A draft with unsaved changes is what the tab shows; a clean one
+      # takes what the tab already changed before it joined (an inferred
+      # document handed to it as it opened).
+      if snapshot.dirty,
+        do: take(state, snapshot.document),
+        else: state |> sync_result(true) |> elem(1)
+    else
+      {:error, reason} ->
+        Logger.error("#{@log} draft #{inspect(key)} not joined: #{inspect(reason)}")
+        Map.put(state, :draft, nil)
+    end
+  catch
+    :exit, reason ->
+      Logger.error("#{@log} draft of #{state.definition.id} not joined: #{inspect(reason)}")
+      Map.put(state, :draft, nil)
+  end
+
+  defp join_as(pid, user, mode) do
+    case Session.join(pid, user, mode: mode) do
+      {:ok, client_id, snapshot} ->
+        {:ok, client_id, snapshot, mode}
+
+      # One editor at a time (the licence), or a role that may not edit:
+      # the tab reads along.
+      {:error, reason} when mode == :edit ->
+        Logger.warning("#{@log} joining to edit refused (#{inspect(reason)}); watching")
+        join_as(pid, user, :watch)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  @doc "Leaves the draft (it stays for the next join): the state without `draft`."
+  def leave(%{draft: %{pid: pid, client_id: client_id}} = state) do
+    Session.leave(pid, client_id)
+    Map.put(state, :draft, nil)
+  catch
+    :exit, reason ->
+      Logger.warning("#{@log} leaving a draft that is gone: #{inspect(reason)}")
+      Map.put(state, :draft, nil)
+  end
+
+  def leave(state), do: Map.put(state, :draft, nil)
+
+  @doc """
+  Sends what the tab's working copy changes against the draft's copy as
+  operations; the state with the draft's copy and revision moved on.
+  Nothing to send, or no draft to edit, leaves it as it is.
+  """
+  def sync(state) do
+    {_result, state} = sync_result(state, false)
+    state
+  end
+
+  # While the text is being typed it goes at most once a second
+  # (`@text_every_ms`): each send is the whole text, which the session
+  # checks and writes to the draft's row. A change held back is sent by
+  # `flush/1`, which the Workbench calls (`{:api_definition_draft_flush,
+  # key}`) a second later, and at once by Save, Discard and the join
+  # (`force`). The settings and labels go at once.
+  @text_every_ms 1_000
+
+  defp sync_result(%{draft: %{mode: :edit} = draft} = state, force) do
+    now = System.monotonic_time(:millisecond)
+    wanted = wanted(state)
+    ops = ops(draft.doc, wanted)
+
+    {ops, held?} =
+      if force or now - Map.get(draft, :text_at, 0) >= @text_every_ms,
+        do: {ops, false},
+        else:
+          {Enum.reject(ops, &(&1["field"] == "source")),
+           Enum.any?(ops, &(&1["field"] == "source"))}
+
+    draft =
+      if held? and not Map.get(draft, :flush_scheduled, false) do
+        Process.send_after(self(), {:api_definition_draft_flush, draft.key}, @text_every_ms)
+        Map.put(draft, :flush_scheduled, true)
+      else
+        draft
+      end
+
+    text_at =
+      if Enum.any?(ops, &(&1["field"] == "source")), do: now, else: Map.get(draft, :text_at, 0)
+
+    case ops do
+      [] ->
+        {:ok, %{state | draft: draft}}
+
+      ops ->
+        case send_ops(draft, ops) do
+          {:ok, rev} ->
+            draft =
+              draft
+              |> Map.merge(%{doc: apply_ops(draft.doc, ops), rev: rev})
+              |> Map.put(:text_at, text_at)
+
+            {:ok, %{state | draft: draft}}
+
+          {:error, reason} ->
+            Logger.error(
+              "#{@log} draft #{inspect(draft.key)} refused a change: #{inspect(reason)}"
+            )
+
+            {{:error, reason}, %{state | draft: draft}}
+        end
+    end
+  end
+
+  defp sync_result(state, _force), do: {:ok, state}
+
+  @doc "A held-back text sent now (`sync/1`'s throttle)."
+  def flush(%{draft: %{} = draft} = state) do
+    state = %{state | draft: Map.put(draft, :flush_scheduled, false)}
+    {_result, state} = sync_result(state, true)
+    state
+  end
+
+  def flush(state), do: state
+
+  defp send_ops(draft, ops) do
+    Enum.reduce_while(ops, {:ok, draft.rev}, fn op, {:ok, rev} ->
+      case Session.apply(draft.pid, draft.client_id, op) do
+        {:ok, rev} -> {:cont, {:ok, rev}}
+        # A label removed meanwhile by someone else.
+        {:error, :gone} -> {:cont, {:ok, rev}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
+  catch
+    :exit, reason -> {:error, {:session_down, reason}}
+  end
+
+  @doc "What the session told this tab: the state with it taken in."
+  def on_message(%{draft: %{} = draft} = state, {:ops, rev, entries}) do
+    others = Enum.reject(entries, &(Map.get(&1, :client_id) == draft.client_id))
+
+    cond do
+      # Our own, already in our copy.
+      others == [] ->
+        state
+
+      # Right after what we have: applied in order.
+      rev - length(entries) == draft.rev ->
+        doc = apply_ops(draft.doc, Enum.map(entries, & &1.op))
+        %{state | draft: %{draft | doc: doc, rev: rev}} |> take(doc, draft.doc)
+
+      # Someone else's, landed between ours or after a gap: the session's
+      # order decides, so its copy is read again rather than guessed at.
+      true ->
+        resync(state)
+    end
+  end
+
+  def on_message(%{draft: %{} = draft} = state, {:resync, snapshot}) do
+    if snapshot.rev <= draft.rev,
+      do: state,
+      else:
+        %{
+          state
+          | draft: %{
+              draft
+              | doc: snapshot.document,
+                rev: snapshot.rev,
+                diverged: snapshot.diverged
+            }
+        }
+        |> take(snapshot.document, draft.doc)
+  end
+
+  def on_message(%{draft: %{} = draft} = state, {:presence, clients}),
+    do: %{state | draft: %{draft | clients: clients}}
+
+  def on_message(%{draft: %{} = draft} = state, {:diverged, info}),
+    do: %{state | draft: %{draft | diverged: info}}
+
+  def on_message(%{draft: %{}} = state, :discarded) do
+    Logger.info(
+      "#{@log} the draft of #{state.definition.id} was discarded or its definition deleted"
+    )
+
+    Map.put(state, :draft, nil)
+  end
+
+  def on_message(state, _message), do: state
+
+  defp resync(%{draft: draft} = state) do
+    snapshot = Session.snapshot(draft.pid)
+
+    %{
+      state
+      | draft: %{draft | doc: snapshot.document, rev: snapshot.rev, diverged: snapshot.diverged}
+    }
+    |> take(snapshot.document, draft.doc)
+  catch
+    :exit, reason ->
+      Logger.error("#{@log} the draft is gone (#{inspect(reason)})")
+      Map.put(state, :draft, nil)
+  end
+
+  @doc """
+  Saves the draft as the definition (`Session.commit/3`), after sending
+  what the tab holds: `{:ok, info}`, `{:error, reason}`, or `:no_draft`
+  when the tab has none to save through.
+  """
+  def commit(%{draft: %{mode: :edit} = draft} = state) do
+    # The whole working copy first; a change the draft refused stops the
+    # save, so it never saves less than the tab shows.
+    case sync_result(state, true) do
+      {:ok, state} -> {Session.commit(draft.pid, draft.client_id), state}
+      {{:error, reason}, state} -> {{:error, {:not_in_draft, reason}}, state}
+    end
+  catch
+    :exit, reason ->
+      Logger.error("#{@log} save through the draft failed: #{inspect(reason)}")
+      {{:error, {:session_down, reason}}, state}
+  end
+
+  def commit(state), do: {:no_draft, state}
+
+  @doc """
+  Drops the draft's unsaved changes (everyone in it follows): the state
+  with the draft's copy at the stored one and its revision moved on, so the
+  snapshot the discard sends this tab is one it already has and does not
+  overwrite the tab's working copy (Save of inferred text and Re-import
+  discard before they write the definition themselves, and keep the text
+  when that write is refused).
+  """
+  def discard(%{draft: %{mode: :edit, pid: pid, client_id: client_id} = draft} = state) do
+    case Session.discard(pid, client_id) do
+      :ok ->
+        snapshot = Session.snapshot(pid)
+        %{state | draft: %{draft | doc: snapshot.document, rev: snapshot.rev, diverged: nil}}
+
+      {:error, reason} ->
+        Logger.warning("#{@log} discard refused: #{inspect(reason)}")
+        state
+    end
+  catch
+    :exit, reason ->
+      Logger.warning("#{@log} discard of a draft that is gone: #{inspect(reason)}")
+      Map.put(state, :draft, nil)
+  end
+
+  def discard(state), do: state
+
+  @doc """
+  Resolves a divergence: `:take_theirs` drops the draft's changes for the
+  saved definition (`{:ok, state}`, the tab showing it); `:overwrite`
+  saves the draft over it at once (`{:saved, state}`, the tab to read the
+  saved definition again). `{:error, state}` when the session refused
+  (logged).
+  """
+  def resolve(%{draft: %{pid: pid, client_id: client_id} = draft} = state, choice) do
+    case Session.resolve_divergence(pid, client_id, choice) do
+      {:ok, %{document: document, rev: rev}} ->
+        {:ok,
+         %{state | draft: %{draft | doc: document, rev: rev, diverged: nil}} |> take(document)}
+
+      {:ok, _saved_info} ->
+        {:saved, %{state | draft: %{draft | diverged: nil}}}
+
+      {:error, reason} ->
+        Logger.warning("#{@log} divergence not resolved (#{choice}): #{inspect(reason)}")
+        {:error, state}
+    end
+  catch
+    :exit, reason ->
+      Logger.warning("#{@log} resolving a draft that is gone: #{inspect(reason)}")
+      {:error, Map.put(state, :draft, nil)}
+  end
+
+  def resolve(state, _choice), do: {:error, state}
+
+  @doc "The others in the draft (not this tab), for the tab to name."
+  def others(%{draft: %{clients: clients, client_id: own}}),
+    do: Enum.reject(clients || [], &(&1[:id] == own))
+
+  def others(_state), do: []
+
+  # ── the working copy and the draft's document ───────────────────────────
+
+  # The draft document the tab's working copy says.
+  defp wanted(state) do
+    attrs = ApiDefinitionForm.attrs(state.params, state.labels)
+
+    %{
+      "source" => state.document || "",
+      "name" => attrs.name,
+      "description" => attrs.description,
+      "namespace" => attrs.namespace,
+      "base_path" => attrs.base_path,
+      "reverse_site_id" => attrs.reverse_site_id,
+      "hosts" => attrs.hosts,
+      "labels" => state.labels || %{}
+    }
+  end
+
+  defp ops(doc, wanted) do
+    fields =
+      for field <- ["source" | @settings], Map.get(doc, field) != Map.get(wanted, field) do
+        %{"type" => "set_field", "field" => field, "value" => Map.get(wanted, field)}
+      end
+
+    from = doc["labels"] || %{}
+    to = wanted["labels"] || %{}
+
+    set =
+      for {key, value} <- to,
+          Map.get(from, key) != value,
+          do: %{"type" => "set_label", "key" => key, "value" => value}
+
+    removed =
+      for key <- Map.keys(from),
+          not Map.has_key?(to, key),
+          do: %{"type" => "remove_label", "key" => key}
+
+    fields ++ set ++ removed
+  end
+
+  defp apply_ops(doc, ops) do
+    Enum.reduce(ops, doc, fn op, doc ->
+      case DraftDocument.apply(doc, op) do
+        {:ok, doc, _applied} ->
+          doc
+
+        {:error, reason} ->
+          Logger.warning("#{@log} an operation does not apply to the copy: #{inspect(reason)}")
+          doc
+      end
+    end)
+  end
+
+  # The draft's document as the tab's working copy. With `before` (the
+  # draft's copy this one replaces), only what changed from it is taken:
+  # the tab's own change not sent yet (the text, throttled while typing)
+  # stays. A setting whose value the tab already means (its own text for
+  # it, `"a, b"` for two hosts) is left as typed.
+  defp take(state, doc, before \\ nil) do
+    mine = wanted(state)
+    changed? = fn field -> before == nil or Map.get(before, field) != Map.get(doc, field) end
+
+    params =
+      Enum.reduce(@settings, state.params, fn field, params ->
+        if not changed?.(field) or Map.get(mine, field) == Map.get(doc, field),
+          do: params,
+          else: put_setting(params, field, doc)
+      end)
+
+    %{
+      state
+      | document: if(changed?.("source"), do: doc["source"] || "", else: state.document),
+        params: params,
+        labels: if(changed?.("labels"), do: doc["labels"] || %{}, else: state.labels)
+    }
+  end
+
+  defp put_setting(params, "hosts", doc) do
+    params
+    |> Map.put("hosts", Enum.join(doc["hosts"] || [], "\n"))
+    |> Map.put("hosts_mode", if(doc["reverse_site_id"], do: "site", else: "hosts"))
+  end
+
+  defp put_setting(params, "reverse_site_id", doc) do
+    params
+    |> Map.put("reverse_site_id", doc["reverse_site_id"] || "")
+    |> Map.put("hosts_mode", if(doc["reverse_site_id"], do: "site", else: "hosts"))
+  end
+
+  defp put_setting(params, field, doc), do: Map.put(params, field, doc[field] || "")
+end

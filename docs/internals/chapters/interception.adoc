@@ -6774,7 +6774,13 @@ is no fact either way. The facts compared
 are the path parameters, the request body, the responses, the name and
 summary (only when the definition states them) and the scopes, each
 `:same`, `:differs`, `:definition_only` or `:pipeline_only`, schemas
-equal as JSON (a `registry:` reference is compared as written).
+equal as JSON once every `registry:` reference is read as the schema it
+names (`ApiDefinitions.SchemaRefs`, a `comparer/3` built once per
+report): a definition's reference without a version takes the range its
+`x-alternera-dependencies` gives the namespace, a range becomes the
+release it picks among the side's (`ns=version`, `Versions.pick/4` under
+`Versions.cutoff/2`), and `draft` is no version; a range no release
+matches stays as written. The fact keeps each side as written.
 Two facts read what the chain's steps do rather than its checks, and go
 one way: what the chain does that the definition does not state is
 drift, what the definition states that no step does is a line of the note
@@ -6845,7 +6851,7 @@ scheme-and-userinfo prefix, lower-cased), `= ANY` for exact hosts and
 rows are streamed (`Repo.stream/2`, 200 a batch, in a transaction of at
 most two minutes), and a cut body (`*_is_truncated` or `:capture_failed`)
 is not selected at all (a `CASE` gives `NULL`). Each
-row becomes a sample: method, path, query names
+row becomes a sample: the exchange's id and `requested_at`, method, path, query names
 (`DataMasker.mask_query_params/2` under `MaskingAccess.scope/2` of the
 reader), status and each body as `{:json, value}` (decoded after
 `DataMasker.mask_body/2`; a content type naming JSON, or none), `:none`,
@@ -6857,14 +6863,21 @@ compiled (`Compile.compile/2`, `SchemaRegistry.lookup/2` at `:newest` or
 rest are matched to an operation by `PathTemplate.match/2` (fewest
 parameters wins, then the method, a `HEAD` falling back to `GET`). Per
 operation with traffic the report gives the statuses its responses do not
-list (exact, `NXX` or `default`), the request and response bodies checked
+list (exact, `NXX` or `default`) with the newest five exchanges of each
+(`status_examples`), the request and response bodies checked
 against their `application/json` (else first `+json`) schema with
-`Provisional.JsonSchema.run/2`, the refusals counted and the first one's
-`JsonSchema.summary/2` kept (paths and constraints, no value), an error at
+`Provisional.JsonSchema.run/2`, the refusals counted, the first one's
+`JsonSchema.summary/2` kept (paths and constraints, no value) and the
+newest ten refused exchanges each with its own summary (`refused`, which
+the Drift tab links to the exchange tabs and puts, ids and summaries, in
+its Ask the assistant question), an error at
 a place whose value is a mask token (`MaskToken.token?/1`) dropped, and
 the bodies it could not check counted as skipped; and the query names the
 operation does not declare. The samples no operation matches are grouped
-by method and `ApiDefinitions.PathInference.templates/1`.
+by the pipeline that answers them when `opts[:pipelines]` names one (its
+method, and its template under the base path by `PathTemplate.match/2`;
+the group carries the pipeline's id and name), and the rest by method and
+`ApiDefinitions.PathInference.templates/1` (`pipeline` nil).
 
 `PathInference` turns a segment into a parameter when it looks like an
 identifier (digits, a UUID, 16 or more hex characters, a token of 20 or
@@ -6954,9 +6967,14 @@ operation's block, or added at its end; the whole written from the map
 when the operation is not a block under `paths` or the text does not
 read back), and applies the pipeline options in turn to each stored
 pipeline map. `Mcp.DriftFixes` reads the report itself: `check/3`
-gives the definition's diff (`PipelineChangeSet.diff/2`) and
+gives the definition's diff (`PipelineChangeSet.diff/2`, the changed
+lines alone, which the MCP tool returns),
 `PipelineChangeSet.check/3` of the pipelines rendered with
-`PipelineText.render/2`; `save/4` passes `ApiDefinition.update/3` of
+`PipelineText.render/2`, and each changed pipeline's text before and
+after (`pipeline_texts`), from which the wizard's review, like the
+definition's `before` and `after`, draws a numbered diff with three
+lines of context (`DiffHelper.numbered_diff/2`,
+`VersionDiff.diff_lines/1`); `save/4` passes `ApiDefinition.update/3` of
 the new `source` (with `Pipelines.in_transaction_context/0` and the
 caller's `expected_updated_at`) to `PipelineChangeSet.save/3` as its
 `:also`, which runs it in the change set's transaction after the
