@@ -329,6 +329,24 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
       BodySpool.discard(spool)
     end
 
+    test "the sweep keeps the claims of a live spool: its file exists before it claims" do
+      budget = :"spool_swept_budget_#{System.unique_integer([:positive])}"
+
+      start_supervised!(
+        {HeldDiskBudget, name: budget, limit_bytes: 10 * 1024 * 1024, sweep_ms: 5},
+        id: budget
+      )
+
+      spool = open(disk_budget: budget) |> feed_all([:binary.copy("x", 2000)])
+      {:ok, spool} = BodySpool.feed(spool, :binary.copy("y", 2000))
+      Process.sleep(50)
+
+      step = HeldDiskBudget.step_bytes()
+      assert %{held_bytes: ^step, files: 1} = HeldDiskBudget.stats(budget)
+      BodySpool.discard(spool)
+      assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
+    end
+
     test "a declared length under a step claims its own size", %{budget: budget} do
       spool = open(disk_budget: budget, declared: 3000) |> feed_all([:binary.copy("x", 3000)])
 
