@@ -125,7 +125,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
   # A side's body column, or NULL when `body/4` skips it: cut, failed, or
   # recorded larger than `max_bytes`.
   defmacrop held(e, side, column, max_bytes) do
-    field = &{:field, [], [e, :"#{side}_#{&1}"]}
+    field = fn name ->
+      name = :"#{side}_#{name}"
+      quote do: field(unquote(e), unquote(name))
+    end
 
     quote do
       fragment(
