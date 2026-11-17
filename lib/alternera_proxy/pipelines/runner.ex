@@ -152,6 +152,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Constructs.Pivot
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.ErrorAnswer
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
@@ -6714,7 +6715,25 @@ defmodule AlterneraProxy.Pipelines.Runner do
     type = to_string(type)
     type = if Error.valid_type?(type), do: type, else: "failed"
     status = if is_integer(status) and status in 100..599, do: status
-    step_error(step, frame, type, to_string(message), status)
+    error = step_error(step, frame, type, to_string(message), status)
+
+    if declared_status?(step, frame, type, status),
+      do: %{error | declared_status: true},
+      else: error
+  end
+
+  # Whether the failure's status is the one its type is declared with:
+  # by the step's plugin on the settings it ran with (`raises/1`,
+  # `refuses:`, `Fill.declared_statuses/2`), or by a Throttle or Circuit
+  # breaker container whose refusal a Request step carries
+  # (`Guards.refusal_status/1`).
+  defp declared_status?(_step, _frame, _type, nil), do: false
+
+  defp declared_status?(step, frame, type, status) do
+    directives = Map.get(frame.ex, :directives, %{})
+
+    Map.get(Fill.declared_statuses(step, directives), type) == status or
+      Guards.refusal_status(type) == status
   end
 
   defp calls([_ | _] = calls), do: calls

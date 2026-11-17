@@ -787,7 +787,8 @@ say) and the error goes on outward.
 **What can arrive.** The editor lists in On error the error types that
 can reach it from this pipeline's Before, Implementation and After:
 each type with the steps that raise it and the status the client gets
-when nothing answers (429 for `throttled`, 503 for `circuit_open`, an
+when nothing answers (429 for `throttled` and a Rate limit's
+`rate_limited`, 503 for `circuit_open`, an
 upstream 4xx as it is for `http_status`, a Fail step's own status, 502
 otherwise). The list follows the settings: a Store get with a default
 cannot miss, a Request step with authorize can fail with `auth_failed`,
@@ -810,6 +811,46 @@ and never removes one. Each type not handled yet also has a **+ branch**
 button on its own row, which adds the branch for that type alone: to
 that Choice, or, before there is one, as a new Choice holding just that
 branch.
+
+**Possible responses.** The editor lists in Implementation the statuses
+the client may get for a request this pipeline takes, worked out from
+the settings, nothing run, in three groups in the order the request
+meets them:
+
+- **The proxy, before any step**: what the proxy answers itself. On a
+  [reverse site](reverse-proxy.md) that signs callers in, 401 when the
+  sign-in fails or is missing, 403 for a signed-in user outside its
+  allowed networks and 429 for too many failed sign-ins; 429 for a
+  caller's [usage plan](usage-plans.md) over its rate or quota; 403
+  when the pipeline's access block refuses the caller; 404 on a site
+  with no upstream when no pipeline answers; 503 while the database is
+  down when the tenant refuses then. A pipeline also takes the forward
+  proxy's requests for its host, so 407 when the proxy sign-in fails and
+  429 for the proxy user's usage plan are always listed. A disabled site
+  answers every request with 421 and adds nothing. The limits every request meets (a malformed
+  request, one too large or too slow) are left out.
+- **Outer pipeline** *name*, one group for each pipeline with a Continue
+  that can wrap this one, outermost first: the statuses its own steps
+  answer with (a Respond in its Before answers before this pipeline runs,
+  one in its After replaces this pipeline's answer) and its errors'
+  statuses. **may wrap** marks one that takes only some of this
+  pipeline's requests (a header, query or pattern condition decides).
+- **This pipeline**: each status its steps answer with and which steps
+  do, in any section (a [Respond](plugin-respond.md)'s status, 200 when
+  it sets none; a Rate limit, Throttle or Circuit breaker that skips to
+  After on a refusal answers 429 or 503; Serve API definition answers
+  200; a [Script](plugin-script.md) the statuses its `outputs.status =
+  …` lines set); **any** for the upstream's own status, or what the
+  pipelines inside a Continue answer; the steps whose status is only
+  known when they run (a Respond whose status is a template, a script,
+  a step whose To list writes **Response status**); and the status an
+  error nothing answers gets, with its types, as the On error list
+  shows them. When On error holds a step that answers, those statuses
+  apply only when it does not.
+
+Click a step of this pipeline to bring it into view. The outer
+pipelines' and the proxy's groups follow the saved pipelines and
+settings, read when the editor opens; this pipeline's follows the draft.
 
 **One handler for many pipelines.** A pipeline that matches first, with
 a Continue, wraps every pipeline after it on the same host. Put its

@@ -52,7 +52,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     * a plugin with `refuses:` takes an `on_refusal` setting, popped before
       its `init/1` sees the settings (`init/2`): `"fail"` (the
       default) fails the step with the refusal, `"skip_to_after"` answers
-      with it and skips to After below the step's Close; `raises/1` follows;
+      with it and skips to After below the step's Close; `raises/1` and
+      `responses/1` follow;
     * with `previews: :skip` (a holding plugin's default), a dry run or a
       pipeline test does not call `call/3`: a holding step's traffic is not
       the partner's, so it holds nothing and `leave/3` is not called, and
@@ -1258,13 +1259,41 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
 
   @doc false
   def raises(_refuses, %{"on_refusal" => "skip_to_after"}), do: []
-  def raises(refuses, _settings), do: refuses |> Map.keys() |> Enum.sort()
+  def raises(refuses, _settings), do: refuses |> Enum.to_list() |> Enum.sort()
+
+  @doc """
+  The statuses `module` declares for its error types under `settings`:
+  its refusals' (`refuses:`, whatever `on_refusal` says, since a refusal
+  skipped to After is answered with its error answer too) and the
+  `{type, status}` entries of its `raises/1`. The error answer keeps a
+  failure's status only when it is the one declared for its type.
+  """
+  @spec declared_statuses(module(), map()) :: %{String.t() => 200..599}
+  def declared_statuses(module, settings) do
+    refuses =
+      if function_exported?(module, :__call__, 0), do: module.__call__().refuses, else: %{}
+
+    raised =
+      if function_exported?(module, :raises, 1),
+        do: for({type, status} <- module.raises(settings), into: %{}, do: {type, status}),
+        else: %{}
+
+    Map.merge(raised, refuses)
+  end
+
+  # A refusal answers only when the step skips to After on it; else it is
+  # an error, which `raises/2` names.
+  @doc false
+  def responses(refuses, %{"on_refusal" => "skip_to_after"}),
+    do: refuses |> Map.values() |> Enum.uniq() |> Enum.sort()
+
+  def responses(_refuses, _settings), do: []
 
   # What the adapter defines; a plugin may not define it itself.
   @doc false
   def generated(%{holds?: holds?, refuses: refuses}) do
     [{:templates, 1}, {:exchange_templates, 1}, {:writes, 2}, {:secret_references?, 1}] ++
-      if(refuses == %{}, do: [], else: [{:raises, 1}, {:load, 1}]) ++
+      if(refuses == %{}, do: [], else: [{:raises, 1}, {:responses, 1}, {:load, 1}]) ++
       if(holds?, do: [{:sides, 0}], else: [])
   end
 
@@ -1313,6 +1342,14 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
         def raises(settings),
           do:
             CallAdapter.raises(
+              unquote(Macro.escape(refuses)),
+              settings
+            )
+
+        @impl AlterneraProxy.Plugin
+        def responses(settings),
+          do:
+            CallAdapter.responses(
               unquote(Macro.escape(refuses)),
               settings
             )

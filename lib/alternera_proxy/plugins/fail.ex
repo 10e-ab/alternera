@@ -40,6 +40,10 @@ defmodule AlterneraProxy.Plugins.Fail do
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def produces_response?(_settings), do: true
 
+  # Its answer is an error, which `raises/1` names with its status.
+  @impl AlterneraProxy.Plugin
+  def responses(_settings), do: []
+
   alias AlterneraProxy.Plugin.Error
   alias AlterneraProxy.Plugin.Inputs
 

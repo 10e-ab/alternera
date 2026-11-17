@@ -30,6 +30,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Pipelines.Callers
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.ReleaseApi
+  alias AlterneraProxy.Pipelines.Responses
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Testing.PipelineTestApi
 
@@ -178,6 +179,49 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
         rescue
           error ->
             Logger.error("Error in get_pipeline: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :get_pipeline_responses, :map do
+      description """
+      What a pipeline may answer the client with, from its settings, nothing
+      run: answers (each status its steps answer with, from: step id, path,
+      plugin, section), pivot (upstream: the upstream's own status;
+      continue: what the pipelines inside answer; null: its own steps),
+      run_time (steps whose status is set when they run), errors (the
+      status the client gets for an error nothing answers, with its types;
+      on_error_answers says On error may answer them instead), outer (each
+      pipeline that can wrap it, outermost first, with class matches or
+      may_match and the same fields) and proxy (what the proxy answers
+      itself before any step: sign-in, usage plans, the access block, an
+      answer-only site, the database outage policy; status and reason).
+      """
+
+      argument :pipeline_id, :string do
+        description "UUID of the pipeline"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          read_opts = [actor: Map.get(context, :actor), tenant: context.tenant]
+
+          case Ash.get(Pipeline, input.arguments.pipeline_id, read_opts) do
+            {:ok, nil} ->
+              {:error, "Pipeline not found"}
+
+            {:ok, rule} ->
+              {:ok, responses(rule, read_opts)}
+
+            {:error, error} ->
+              ErrorLog.log("get pipeline responses", error)
+              {:error, "Failed to get pipeline: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_pipeline_responses: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
@@ -1822,6 +1866,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
     policy action([
              :list_pipelines,
              :get_pipeline,
+             :get_pipeline_responses,
              :list_pipeline_executions,
              :get_pipelines_compilation_status,
              :validate_pipeline,
@@ -2177,6 +2222,49 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
         ErrorLog.log("read pipelines for nesting", error)
         %{inner: nil, wrappers: nil}
     end
+  end
+
+  # `get_pipeline_responses`: the pipeline's own answers, its wrappers'
+  # and the proxy's (`Pipelines.Responses`). The wrappers are read as the
+  # caller, as the editor reads them: a pipeline it may not read is not
+  # named.
+  defp responses(rule, read_opts) do
+    others =
+      Pipeline
+      |> Ash.Query.filter(id != ^rule.id)
+      |> Ash.read(read_opts)
+      |> case do
+        {:ok, others} ->
+          others
+
+        {:error, error} ->
+          ErrorLog.log("read pipelines for the outer pipelines' responses", error)
+          []
+      end
+
+    rule
+    |> Responses.of()
+    |> responses_json()
+    |> Map.put(
+      :outer,
+      for wrapper <- Responses.around(rule, others) do
+        wrapper.responses
+        |> responses_json()
+        |> Map.merge(%{id: wrapper.id, name: wrapper.name, class: Atom.to_string(wrapper.class)})
+        |> Map.delete(:pivot)
+      end
+    )
+    |> Map.put(:proxy, Responses.proxy(rule, rule.tenant_id))
+  end
+
+  defp responses_json(responses) do
+    %{
+      answers: responses.answers,
+      pivot: responses.pivot && Atom.to_string(responses.pivot),
+      run_time: responses.run_time,
+      errors: responses.errors,
+      on_error_answers: responses.on_error_answers?
+    }
   end
 
   # Format pipeline with full details

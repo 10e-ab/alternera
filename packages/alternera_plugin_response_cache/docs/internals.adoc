@@ -65,8 +65,8 @@ reads the key and the store from it
 (`StepAnalysis.response_cache_settings/1`) for the key's warnings, a Store
 step's invalidate, the pipeline's cache containers and the preview's
 Clear. `exchange_opener/0` ranks it 0 with no refusal status and says that
-its hits land below the Close; `raises/1` lists `cache_miss` for
-`on_miss: "fail"`.
+its hits land below the Close; `raises/1` lists `{"cache_miss", 504}` for
+`on_miss: "fail"`, so the error answer keeps that status.
 
 `flow_errors/2` (`Plugin.Provisional.Checks`) checks the settings as a
 container's, through the host: the key, `ttl`, `wait_ms`, `store`,

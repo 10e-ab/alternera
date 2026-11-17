@@ -60,8 +60,12 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # traffic: masked and up), where the agent otherwise searched the
     # exchanges and wrote the document, or matched them to operations, by
     # hand; about 1,000 bytes, with their descriptions cut to the minimum.
-    config_only: %{tools: 159_000, count: 204},
-    masked: %{tools: 196_500, count: 244},
+    # 205 and 245 on 2026-11-17: get_pipeline_responses, what a pipeline,
+    # its wrappers and the proxy may answer, which the editor's Possible
+    # responses list shows and the agent otherwise worked out from every
+    # outer pipeline's text and the sites' settings; about 500 bytes.
+    config_only: %{tools: 159_500, count: 205},
+    masked: %{tools: 197_000, count: 245},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

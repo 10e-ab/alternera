@@ -497,6 +497,30 @@ defmodule AlterneraProxy.Plugin do
   with a computed type, a called pipeline's). A plugin without it is
   shown as raising types of its own, unnamed.
 
+  A type may carry the status the client gets when nothing answers the
+  error, `{type, status}` (a Response cache's `{"cache_miss", 504}`): the
+  error answer keeps the status a failure of that type carries when it is
+  the declared one (`call/3`'s `{:error, type, message, %{status: s}}`),
+  and the editor shows it. A type without one answers 502, whatever
+  status the failure carries for On error to read. A plugin with
+  `refuses:` gets its refusals declared this way from `use`. A status
+  raised on purpose (a Fail step, a script's `fail(...)`, `on_purpose`)
+  is the author's own and needs no declaration.
+
+  ## The answers a step makes
+
+  The optional `responses/1` lists, for the stored settings, the statuses
+  a step of the plugin answers the client with (`t:responses/0`), so the
+  editor can show what a pipeline may answer: a Respond's status, Serve
+  API's 200. `:others` says the step may answer with a status its
+  settings do not show (a template, one a script computes). An error is
+  no answer: what a step fails with is `raises/1`'s, with the status the
+  client gets for it. A plugin without the callback whose
+  step makes a response (`produces_response?/1`) counts as `:others`; one
+  that makes none answers nothing. A plugin with `refuses:` gets it from
+  `use`: the refusals' statuses when its `on_refusal` is
+  `skip_to_after`, else none.
+
   A plain reference resolves when the step runs, never in `init/1` or
   `load/1`. A secret reference is checked then and left as written: no
   step ever sees a secret's value, which goes in where the request is
@@ -615,9 +639,17 @@ defmodule AlterneraProxy.Plugin do
 
   @typedoc """
   What `raises/1` answers: error types (slugs, `Plugin.Error.valid_type?/1`),
-  and `:others` when the step may fail with types its settings do not name.
+  each alone or with the status the client gets for it (`{type, status}`,
+  200..599 but 204, 205 and 304), and `:others` when the step may fail
+  with types its settings do not name.
   """
-  @type raises :: [String.t() | :others]
+  @type raises :: [String.t() | {String.t(), 200..599} | :others]
+
+  @typedoc """
+  What `responses/1` answers: the statuses (100..599) a step answers with,
+  and `:others` when it may answer with one its settings do not show.
+  """
+  @type responses :: [100..599 | :others]
 
   @type metadata :: %{
           required(:id) => String.t(),
@@ -782,6 +814,7 @@ defmodule AlterneraProxy.Plugin do
   @callback exchange_templates(settings()) :: [{label :: String.t(), text :: String.t()}]
   @callback outputs() :: [output()]
   @callback raises(settings()) :: raises()
+  @callback responses(settings()) :: responses()
   @callback output_keys(settings()) :: %{String.t() => [String.t()]}
   @callback on_error() :: :fail | :continue
   @doc """
@@ -878,6 +911,7 @@ defmodule AlterneraProxy.Plugin do
                       templates: 1,
                       exchange_templates: 1,
                       raises: 1,
+                      responses: 1,
                       output_keys: 1,
                       on_error: 0,
                       save_warnings: 2,

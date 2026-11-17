@@ -290,6 +290,6 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
   end
 
   @impl true
-  def raises(%{"on_miss" => "fail"}), do: ["cache_miss"]
+  def raises(%{"on_miss" => "fail"}), do: [{"cache_miss", 504}]
   def raises(_settings), do: []
 end

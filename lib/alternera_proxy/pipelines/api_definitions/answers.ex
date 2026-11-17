@@ -26,7 +26,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
       (a top-level Respond) and none of its Respond steps has a computed
       status. Those catches' and On errors' own steps are read. A Fail
       without a status answers 502 as any failing step does, and is not
-      listed.
+      listed;
+    * a step of another plugin: the statuses its plugin's `responses/1`
+      gives (`AlterneraProxy.Plugin`: Serve API's 200, a script's
+      literal `outputs.status = N`, a refusal skipped to After), `:others`
+      as a computed status; and each error type its `raises/1` declares
+      with a status (`{type, status}`, a Response cache's `cache_miss`
+      504), when that status can reach the client as a Fail's does. Its
+      content type and body are not read.
 
   A value that holds a template (`${…}`, a tenant variable `{{NAME}}`) is
   computed: it is listed as such and never guessed. The steps of an inline
@@ -54,6 +61,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
+  alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
 
   @log "[ApiDefinitions.Answers]"
@@ -62,7 +70,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
   @type answer :: %{
           pipeline: map(),
           step: String.t(),
-          kind: :respond | :fail,
+          kind: :respond | :fail | :step | :error,
+          plugin: String.t() | nil,
           status: 100..599 | {:computed, String.t()},
           content_type: value(),
           body: value()
@@ -123,13 +132,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
     settings = Node.settings(node)
     label = Node.id(node) || path
 
-    case Node.step_kind(node) do
+    kind = Node.step_kind(node)
+
+    case kind do
       "respond" ->
         [
           %{
             pipeline: pipeline,
             step: label,
             kind: :respond,
+            plugin: kind,
             status: respond_status(Map.get(settings, "status", 200)),
             content_type: content_type(settings),
             body: body(settings)
@@ -146,6 +158,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
               pipeline: pipeline,
               step: label,
               kind: :fail,
+              plugin: kind,
               status: status,
               content_type: nil,
               body: nil
@@ -153,10 +166,55 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
           ],
           else: []
 
-      _other ->
+      nil ->
+        []
+
+      plugin ->
+        plugin_answers(to_string(plugin), node, label, pipeline, place)
+    end
+  end
+
+  # Another plugin's step: what its `responses/1` answers, and the errors
+  # its `raises/1` declares with a status that reach the client.
+  defp plugin_answers(plugin, node, label, pipeline, place) do
+    settings = Node.settings(node)
+
+    case StepKinds.fetch(plugin) do
+      {:ok, module} ->
+        answer = %{pipeline: pipeline, step: label, plugin: plugin, content_type: nil, body: nil}
+
+        own =
+          for status <- callback(module, :responses, settings),
+              status = step_status(status),
+              do: Map.merge(answer, %{kind: :step, status: status})
+
+        errors =
+          for {type, status} <- callback(module, :raises, settings),
+              is_integer(status),
+              fails?(node),
+              reaches?(type, place),
+              do: Map.merge(answer, %{kind: :error, status: status})
+
+        Enum.uniq_by(own ++ errors, &{&1.kind, &1.status})
+
+      :error ->
         []
     end
   end
+
+  defp callback(module, name, settings) do
+    if Code.ensure_loaded?(module) and function_exported?(module, name, 1),
+      do: List.wrap(apply(module, name, [settings])),
+      else: []
+  rescue
+    error ->
+      Logger.error("#{@log} #{inspect(module)}.#{name}/1 raised: #{Exception.message(error)}")
+      []
+  end
+
+  defp step_status(:others), do: {:computed, "set when it runs"}
+  defp step_status(status) when is_integer(status) and status in 100..599, do: status
+  defp step_status(_invalid), do: nil
 
   # A step whose failure policy is Go on (`on_error: continue`) records
   # its failure and the steps after it run.
@@ -466,20 +524,24 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
   end
 
   defp whose(answer, endpoint) do
-    step = "#{kind_name(answer.kind)} step #{answer.step}"
+    step = "#{kind_name(answer)} step #{answer.step}"
 
     if answer.pipeline.id == endpoint.id,
       do: "the pipeline's #{step}",
       else: "pipeline #{answer.pipeline.name}'s #{step}"
   end
 
-  defp kind_name(:respond), do: "Respond"
-  defp kind_name(:fail), do: "Fail"
+  defp kind_name(%{kind: :respond}), do: "Respond"
+  defp kind_name(%{kind: :fail}), do: "Fail"
+  defp kind_name(%{plugin: plugin}), do: plugin
 
   # ---- One covered answer against its response ------------------------------
 
-  # A Fail answers in the proxy's error format: its status alone is the step's.
-  defp mismatch(%{kind: :fail}, _content, _document, _lookup, _endpoint), do: []
+  # A Fail answers in the proxy's error format: its status alone is the
+  # step's; another plugin's content type and body are not read.
+  defp mismatch(%{kind: kind}, _content, _document, _lookup, _endpoint)
+       when kind in [:fail, :step, :error],
+       do: []
 
   defp mismatch(answer, content, document, lookup, endpoint) do
     who = "#{answer.status} from #{whose(answer, endpoint)}"

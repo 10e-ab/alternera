@@ -831,8 +831,7 @@ defmodule AlterneraProxy.Plugins.Script do
   def raises(%{"source" => source}) when is_binary(source) do
     calls =
       source
-      |> String.replace(~r/--\[(=*)\[.*?\]\1\]/s, "")
-      |> String.replace(~r/--[^\n]*/, "")
+      |> without_comments()
       |> String.replace(~r/function\s+fail\s*\(/, "")
       |> then(&Regex.scan(~r/(?<![\w.:])fail\s*\(\s*(?:(["'])([^"'\n]*)\1\s*[,)])?/, &1))
 
@@ -846,6 +845,44 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   def raises(_settings), do: ["script_error"]
+
+  # The literal statuses its `outputs.status = N` lines set (comments left
+  # out), and `:others`: a script that writes the response may leave the
+  # status alone or compute it. One that makes no response answers none.
+  @impl true
+  def responses(settings) when is_map(settings) do
+    case {produces_response?(settings), Map.get(settings, "source")} do
+      {false, _source} ->
+        []
+
+      {true, source} when is_binary(source) ->
+        literal =
+          source
+          |> without_comments()
+          |> then(&Regex.scan(~r/(?<![\w.:])outputs\.status\s*=\s*(\d{3})(?![\w.])/, &1))
+          |> Enum.map(fn [_line, digits] -> String.to_integer(digits) end)
+          |> Enum.filter(&(&1 in 100..599))
+
+        Enum.uniq(Enum.sort(literal) ++ [:others])
+
+      {true, _none} ->
+        [:others]
+    end
+  end
+
+  def responses(_settings), do: []
+
+  # A Lua comment (`--` to the line's end, `--[[ … ]]`, `--[==[ … ]==]`)
+  # removed; a string literal ('…', "…", `[[ … ]]`) kept whole, so a `--`
+  # inside one starts no comment.
+  @lua_comment_or_string ~r/("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\[(=*)\[.*?\]\2\])|--\[(=*)\[.*?\]\3\]|--[^\n]*/s
+
+  defp without_comments(source) do
+    Regex.replace(@lua_comment_or_string, source, fn
+      whole, string, _string_level, _comment_level when string != "" -> whole
+      _comment, _string, _string_level, _comment_level -> ""
+    end)
+  end
 
   @impl true
   def describe(settings), do: Settings.describe(settings)

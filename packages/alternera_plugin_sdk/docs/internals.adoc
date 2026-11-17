@@ -158,6 +158,22 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   pipeline is saved (`Pipelines.PluginSaveWarnings`, all at once, each
   with 6 s before it gives a "could not be checked" warning instead), and
   never on an import or a draft checked on every edit. A warning never refuses the save.
+* `responses(settings)` (optional) lists the statuses a step answers the
+  client with, on the stored settings, and `:others` for one the
+  settings do not show (Respond's status when it is a template). An
+  error is no answer: `raises/1` names those, a type with the status
+  the client gets for it when the plugin declares one (`{type,
+  status}`, the Response cache's `{"cache_miss", 504}`). The error
+  answer keeps a failure's status only when it is the one declared for
+  its type (`CallAdapter.declared_statuses/2`, prepared on the step);
+  any other plugin failure answers 502. `Pipelines.Responses`
+  reads it for the editor's list of what a pipeline may answer
+  (xref:index.adoc#pipeline-responses[What a pipeline may answer]); a
+  plugin without it whose step makes a response
+  (`produces_response?/1`) counts as `:others`. Respond answers its
+  status (200 by default), Fail none (its status is its error's), Serve
+  API 200, Script the literal statuses of its `outputs.status = N`
+  lines plus `:others`.
 
 A WebSocket-message phase is reserved.
 
@@ -527,8 +543,10 @@ Close (`{:skip_to_after, …}`, request head only). `on_refusal` (`"fail"`,
 the default, or `"skip_to_after"`, `CallAdapter.on_refusal_values/0`) is
 a setting of every step of a plugin with `refuses:`, which the adapter
 takes off before the plugin's `init/1` sees the settings
-(`CallAdapter.init/2`); `raises/1` and `load/1` follow from it, so such a
-plugin defines neither. A type the plugin did not declare fails the step
+(`CallAdapter.init/2`); `raises/1` (each refusal as `{type, status}`,
+none under `skip_to_after`), `responses/1` (the refusals' statuses
+under `skip_to_after`, else none) and `load/1` follow from it, so such a
+plugin defines none of them. A type the plugin did not declare fails the step
 `invalid_result`.
 
 [[plugin-sdk-stream-shape]]

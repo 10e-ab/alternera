@@ -33,6 +33,7 @@ defmodule AlterneraProxy.Plugins.Throttle.Gate do
 
   require Logger
 
+  alias AlterneraProxy.Plugins.Throttle
   alias AlterneraProxy.Plugins.Throttle.Server
 
   @registry AlterneraProxy.Plugins.Throttle.Registry
@@ -172,14 +173,16 @@ defmodule AlterneraProxy.Plugins.Throttle.Gate do
 
   @doc """
   What a step that the throttle refused fails with besides its type: the
-  status, 429 (its limit is a rate), and when to try again, which the
-  answer sends as `Retry-After` (`Runner.Error`'s `retry_after_ms`).
+  status the Throttle plugin declares for it (`refuses:`, 429: its limit
+  is a rate), and when to try again, which the answer sends as
+  `Retry-After` (`Runner.Error`'s `retry_after_ms`).
   """
   @spec refusal(String.t(), pos_integer() | nil) :: %{
-          status: 429,
+          status: 100..599,
           retry_after_ms: pos_integer() | nil
         }
-  def refusal("throttled", retry_in_ms), do: %{status: 429, retry_after_ms: retry_in_ms}
+  def refusal("throttled" = type, retry_in_ms),
+    do: %{status: Map.fetch!(Throttle.__call__().refuses, type), retry_after_ms: retry_in_ms}
 
   @doc "Gives back the turns of `passes`, with what the attempt came back with."
   @spec leave(list(), outcome()) :: :ok

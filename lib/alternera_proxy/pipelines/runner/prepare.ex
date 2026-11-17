@@ -1414,6 +1414,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             secret_parts:
               SecretParts.of(id, settings, ctx.direction, if(fill, do: :unknown, else: refs)),
             fill: fill,
+            # The statuses its plugin declares for its error types, which
+            # the error answer keeps (`Runner`'s `plugin_error/5`).
+            declared_statuses: declared_statuses(module, settings, label(path, step_id, id)),
             # The construct the step is (`Pipelines.Constructs`), which the
             # runner runs itself (`Runner`'s `call_step/3`), or nil.
             construct: construct
@@ -1634,6 +1637,20 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       contexts: %{},
       needs: []
     }
+  end
+
+  # What `CallAdapter.declared_statuses/2` gives; a plugin whose
+  # `raises/1` fails declares none, so its errors answer 502.
+  defp declared_statuses(module, settings, label) do
+    CallAdapter.declared_statuses(module, settings)
+  rescue
+    exception ->
+      Logger.error(
+        "[Runner] #{label}: could not read the statuses its plugin declares: " <>
+          Exception.message(exception)
+      )
+
+      %{}
   end
 
   @doc false

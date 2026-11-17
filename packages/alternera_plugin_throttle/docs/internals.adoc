@@ -49,7 +49,7 @@ the process at the next turn or the next deadline, and a waiter past its
 deadline is answered `{:error, reason, retry_in_ms}`: with a full
 window, until the oldest start leaves it, else 1000 ms, since a cap frees
 a turn at no known time (`retry_in/2`). `Gate.refusal/2` makes it the
-error's `retry_after_ms`, beside the status 429; the proxy's
+error's `retry_after_ms`, beside the status 429 its `refuses:` declares; the proxy's
 `Runner.Error` carries it, and its `ErrorAnswer` turns it into a
 `Retry-After` header in whole seconds, rounded up. What a call came back
 with does not change the turns; the `Retry-After` of a 429 or 503 is read
@@ -89,7 +89,8 @@ It exports `exchange_opener/0` (`Plugin.Provisional.Analysis`) with rank
 after a throttle, and `enter_all/2` enters it after any breaker.
 `on_refusal` (`"fail"` or `"skip_to_after"`) picks between failing
 `throttled` and answering the refusal and skipping to After below the
-Close; `raises/1`, the adapter's, lists `throttled` only for the first.
+Close; `raises/1`, the adapter's, lists `throttled` only for the first,
+and `responses/1` 429 only for the second.
 
 `Plugins.Throttle.Editor` is the step's Configuration section, a
 `Phoenix.LiveComponent` on `Plugin.Editor`: the container's fields, read

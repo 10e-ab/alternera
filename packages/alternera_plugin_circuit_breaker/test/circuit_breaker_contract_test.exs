@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Plugins.CircuitBreakerContractTest do
              PluginTest.run_step(step, :request, @request)
 
     assert CircuitBreaker.raises(settings) == []
-    assert CircuitBreaker.raises(%{}) == ["circuit_open"]
+    assert CircuitBreaker.raises(%{}) == [{"circuit_open", 503}]
   end
 
   test "init/1 refuses an unknown setting and an outcome it does not know" do

@@ -140,6 +140,79 @@ defmodule AlterneraProxy.Pipelines.SiteUpstream do
     end
   end
 
+  @typedoc """
+  A reverse site a host pattern matches (`matching_sites/2`), with what
+  decides the answers the door makes before a pipeline runs.
+  """
+  @type site_row :: %{
+          id: String.t(),
+          name: String.t(),
+          enabled: boolean(),
+          upstream?: boolean(),
+          sign_in: :open | :optional | :required,
+          default_plan?: boolean(),
+          anonymous_plan?: boolean()
+        }
+
+  @doc """
+  The reverse sites of `tenant_id` a hostname of which `host_pattern`
+  matches (as `site/3` decides; `*` matches every one), once each, by
+  name; `[]` for none, no pattern, or sites that cannot be read
+  (logged). `anonymous_plan?`
+  holds only for a site whose sign-in is optional, the one place the door
+  uses it.
+  """
+  @spec matching_sites(String.t() | nil, String.t() | nil, module()) :: [site_row()]
+  def matching_sites(tenant_id, host_pattern, repo \\ Repo)
+
+  def matching_sites(tenant_id, host_pattern, repo)
+      when is_binary(tenant_id) and is_binary(host_pattern) and host_pattern != "" do
+    sql = """
+    SELECT h.hostname, h.wildcard, s.id, s.name, s.enabled, s.upstream_host IS NOT NULL,
+           s.sign_in, s.default_usage_plan_id IS NOT NULL, s.anonymous_usage_plan_id IS NOT NULL
+      FROM reverse_site_hostnames h
+      JOIN reverse_sites s ON s.id = h.reverse_site_id
+     WHERE h.tenant_id = $1
+    """
+
+    case repo.query(sql, [Ecto.UUID.dump!(tenant_id)]) do
+      {:ok, %{rows: rows}} ->
+        rows
+        |> Enum.filter(fn [hostname, wildcard? | _site] ->
+          matches?(host_pattern, hostname, wildcard?)
+        end)
+        |> Enum.map(fn [_hostname, _wildcard?, id, name, enabled, up?, sign_in, default?, anon?] ->
+          sign_in = sign_in_atom(sign_in)
+
+          %{
+            id: Ecto.UUID.cast!(id),
+            name: name,
+            enabled: enabled,
+            upstream?: up?,
+            sign_in: sign_in,
+            default_plan?: default?,
+            anonymous_plan?: anon? and sign_in == :optional
+          }
+        end)
+        |> Enum.uniq_by(& &1.id)
+        |> Enum.sort_by(& &1.name)
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read the reverse sites of tenant #{tenant_id} that pattern " <>
+            "#{inspect(host_pattern)} matches: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  def matching_sites(_tenant_id, _host_pattern, _repo), do: []
+
+  defp sign_in_atom("optional"), do: :optional
+  defp sign_in_atom("required"), do: :required
+  defp sign_in_atom(_open), do: :open
+
   @doc """
   A name `hostname` stands for: itself, or for `*.suffix` a name below the
   suffix (`site-upstream-probe.<suffix>`), the probe this module tries a

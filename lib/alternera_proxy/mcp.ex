@@ -457,6 +457,14 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    tool :get_pipeline_responses, AlterneraProxy.Mcp.PipelinesTools, :get_pipeline_responses do
+      description """
+      The statuses a pipeline may answer with, nothing run: its steps', its
+      pivot's, its unanswered errors', each outer pipeline's, and the
+      proxy's own (sign-in, usage plan, access block).
+      """
+    end
+
     # The format itself (`Mcp.PipelineGuide`, about 13,000 tokens) is
     # get_pipeline_guide's result, not part of this description: a client
     # sends every tool's description with every model request.

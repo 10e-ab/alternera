@@ -75,7 +75,7 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
 
     test "the schema names every key init takes" do
       assert Enum.map(RateLimit.settings_schema(), & &1.key) == ~w(requests per_seconds burst key)
-      assert RateLimit.raises(%{}) == ["rate_limited"]
+      assert RateLimit.raises(%{}) == [{"rate_limited", 429}]
 
       assert RateLimit.describe(%{"requests" => 10, "per_seconds" => 1, "burst" => 20}) ==
                "Rate limit: 10 per 1 s, burst 20 per ${caller.key}"
@@ -148,7 +148,7 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
              })
 
     assert RateLimit.raises(%{"requests" => 1, "on_refusal" => "skip_to_after"}) == []
-    assert RateLimit.raises(%{"requests" => 1}) == ["rate_limited"]
+    assert RateLimit.raises(%{"requests" => 1}) == [{"rate_limited", 429}]
   end
 
   test "an empty key, or none, counts by the caller's key" do

@@ -55,7 +55,7 @@ a warning on opening. A breaker that cannot be asked lets the call
 through, logged as an error. A closed breaker with no failures counted
 stops after 60 s idle; an open one is kept. A refusal waits the time left
 open, which `Gate.refusal/2` makes the error's `retry_after_ms`, beside
-the status 503; the proxy's `ErrorAnswer` turns it into a `Retry-After`
+the status 503 its `refuses:` declares; the proxy's `ErrorAnswer` turns it into a `Retry-After`
 header. `Gate.leave/2` reports a breaker's passes and logs and skips
 anything else.
 
@@ -89,7 +89,8 @@ It exports `exchange_opener/0` (`Plugin.Provisional.Analysis`) with rank
 a throttle, and `enter_all/2` enters it before any throttle. `on_refusal`
 (`"fail"` or `"skip_to_after"`) picks between failing `circuit_open` and
 answering the refusal and skipping to After below the Close; `raises/1`,
-the adapter's, lists `circuit_open` only for the first.
+the adapter's, lists `circuit_open` only for the first, and `responses/1`
+503 only for the second.
 
 `Plugins.CircuitBreaker.Editor` is the step's Configuration section, a
 `Phoenix.LiveComponent` on `Plugin.Editor`: the container's fields, read

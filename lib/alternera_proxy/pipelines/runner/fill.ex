@@ -22,6 +22,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Fill do
   without the kit's tests from running on a wrong signature.
   """
 
+  require Logger
+
   alias AlterneraProxy.Pipelines.PluginCache
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.CallAdapter
@@ -86,6 +88,40 @@ defmodule AlterneraProxy.Pipelines.Runner.Fill do
   end
 
   def opts(step, opts, _directives), do: {:ok, opts, Map.get(step, :adapter)}
+
+  @doc """
+  The statuses the step's plugin declares for its error types
+  (`Plugin.CallAdapter.declared_statuses/2`) on the settings it runs with:
+  the prepared ones (`declared_statuses`) when nothing fills it, else
+  those of its settings filled from `directives`, so a filled field a
+  declaration depends on (a Response cache's `on_miss`) counts.
+  """
+  @spec declared_statuses(map(), map()) :: %{String.t() => 100..599}
+  def declared_statuses(%{fill: %{} = fill, module: module} = step, directives) do
+    case values(fill, module, directives) do
+      values when values == %{} ->
+        Map.get(step, :declared_statuses) || %{}
+
+      values ->
+        filled_declared_statuses(module, Map.merge(fill.settings, values))
+    end
+  end
+
+  def declared_statuses(step, _directives), do: Map.get(step, :declared_statuses) || %{}
+
+  # A plugin whose `raises/1` fails on the filled settings declares none,
+  # so the error answers 502 rather than the error path crashing.
+  defp filled_declared_statuses(module, filled) do
+    CallAdapter.declared_statuses(module, filled)
+  rescue
+    exception ->
+      Logger.error(
+        "#{inspect(module)}: could not read the statuses it declares on the settings a " <>
+          "Configuration step filled in: " <> Exception.message(exception)
+      )
+
+      %{}
+  end
 
   # The directive's values for the keys the step leaves empty.
   defp values(fill, module, directives) do

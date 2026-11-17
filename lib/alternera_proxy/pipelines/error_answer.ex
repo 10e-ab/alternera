@@ -99,14 +99,16 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
 
   @doc """
   The answer's status: the `status` a Fail step or a script's `fail(...)`
-  sets, when it can carry the answer's body (not 1xx, 204, 205 or 304); for
-  `http_status`, an upstream 4xx as it is and anything else 502; for
-  `body_too_large`, 413 for a request body and 502 for a response body;
-  for `pipelines_unavailable`, 503 (the proxy could not read the tenant's
-  pipelines, and the client may retry), as for `circuit_open`; 429 or 503
-  for `throttled`; 429 for `rate_limited`; 504 for `cache_miss` (as a cache answers a request for
-  `only-if-cached` it cannot serve); for `forbidden`, 403 (a pipeline's
-  access block refused the caller, `Pipelines.Access`); 502 otherwise.
+  sets, or the one the failed step's plugin declares for the type
+  (`Runner.Error`'s `declared_status`: `{type, status}` in its `raises/1`,
+  a refusal's `refuses:`, such as 429 for `rate_limited`, 503 for
+  `circuit_open`, 504 for `cache_miss`), when it can carry the answer's
+  body (not 1xx, 204, 205 or 304); for `http_status`, an upstream 4xx as
+  it is and anything else 502; for `body_too_large`, 413 for a request
+  body and 502 for a response body; for `pipelines_unavailable`, 503 (the
+  proxy could not read the tenant's pipelines, and the client may retry);
+  for `forbidden`, 403 (a pipeline's access block refused the caller,
+  `Pipelines.Access`); 502 otherwise.
   """
   @spec status(Error.t()) :: 100..599
   def status(%Error{status: status} = error) when is_integer(status) do
@@ -120,17 +122,15 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
        when status in 200..599 and status not in [204, 205, 304],
        do: true
 
+  defp keeps_status?(%Error{declared_status: true}, status)
+       when status in 200..599 and status not in [204, 205, 304],
+       do: true
+
   defp keeps_status?(%Error{type: "http_status"}, status), do: status in 400..499
   defp keeps_status?(%Error{type: "body_too_large"}, status), do: status in [413, 502]
 
-  defp keeps_status?(%Error{type: type}, status)
-       when type in ["pipelines_unavailable", "circuit_open"],
-       do: status == 503
-
-  defp keeps_status?(%Error{type: "throttled"}, status), do: status in [429, 503]
-  defp keeps_status?(%Error{type: "rate_limited"}, status), do: status == 429
+  defp keeps_status?(%Error{type: "pipelines_unavailable"}, status), do: status == 503
   defp keeps_status?(%Error{type: "forbidden"}, status), do: status == 403
-  defp keeps_status?(%Error{type: "cache_miss"}, status), do: status == 504
 
   defp keeps_status?(%Error{}, _status), do: false
 

@@ -60,6 +60,17 @@ defmodule AlterneraProxy.Plugins.Respond do
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def produces_response?(_settings), do: true
 
+  # Its status, 200 when left out; a template is one only the run knows.
+  @impl AlterneraProxy.Plugin
+  def responses(settings) when is_map(settings) do
+    case status(Map.get(settings, "status", 200)) do
+      {:ok, status} when is_integer(status) -> [status]
+      _template_or_invalid -> [:others]
+    end
+  end
+
+  def responses(_settings), do: [200]
+
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
