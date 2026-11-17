@@ -95,6 +95,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.PipelineWriteAccess
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
 
   # What a read-only editor still answers: the history panel and the
   # preview are reads (the preview sends and writes nothing), and so are
@@ -853,11 +854,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     %{priority: priority, name: name}
   end
 
-  # What a step naming an API definition picks from
-  # (`ApiDefinitions.StepSettings.editor_list/1`), read once a step whose
-  # plugin has such a field (`names_definition?/1`) is in the sections (at mount, or once one is added or
-  # arrives from another editor), since it reads every definition's
-  # document. Until then, and on the disconnected render, `[]`.
+  @doc """
+  The step editors' `api_definitions` for `tenant_id`:
+  `ApiDefinitions.StepSettings.editor_list/1`, each entry with `href`
+  (the APIs tab) and, with the Workbench on, `open_key` (the
+  definition's tab), so an editor can link to the definition.
+  """
+  @spec api_definitions(String.t() | nil) :: [map()]
+  def api_definitions(tenant_id) do
+    workbench? = AlterneraProxyWeb.Workbench.enabled?()
+    href = ~p"/pipelines?#{[pipelines_tab: "apis"]}"
+
+    for entry <- StepSettings.editor_list(tenant_id) do
+      entry
+      |> Map.put(:href, href)
+      |> Map.put(:open_key, if(workbench?, do: ApiDefinitionItem.key(tenant_id, entry.id)))
+    end
+  end
+
+  # What a step naming an API definition, or a schema of one, picks from
+  # (`api_definitions/1`), read once a step whose plugin lists them
+  # (`StepSettings.lists_definitions?/1`) is in the sections (at mount, or
+  # once one is added or arrives from another editor), since it reads
+  # every definition's document. Until then, and on the disconnected
+  # render, `[]`.
   defp assign_api_definitions(socket) do
     cond do
       socket.assigns[:api_definitions_read?] ->
@@ -867,10 +887,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         assign_new(socket, :api_definitions, fn -> [] end)
 
       Enum.any?(EditorTree.walk(socket.assigns.sections), fn {node, _list, _index} ->
-        StepSettings.names_definition?(Map.get(node, :plugin))
+        StepSettings.lists_definitions?(Map.get(node, :plugin))
       end) ->
         socket
-        |> assign(:api_definitions, StepSettings.editor_list(socket.assigns.tenant_id))
+        |> assign(:api_definitions, api_definitions(socket.assigns.tenant_id))
         |> assign(:api_definitions_read?, true)
 
       true ->

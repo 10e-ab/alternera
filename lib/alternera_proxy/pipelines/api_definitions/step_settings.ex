@@ -71,13 +71,23 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
         do: {key, mode}
   end
 
-  @doc "Whether the plugin `id` has a setting that names an API definition."
-  @spec names_definition?(term()) :: boolean()
-  def names_definition?(id) do
+  @doc """
+  Whether the editor of plugin `id` lists the tenant's definitions
+  (`editor_list/1`): it names one, or it has a JSON Schema setting
+  (`json_schema:` in its `settings_schema/0`), whose `registry:`
+  references name a definition's schemas and the version they read.
+  """
+  @spec lists_definitions?(term()) :: boolean()
+  def lists_definitions?(id) do
     case PluginRegistry.fetch(id) do
-      {:ok, module} -> fields(module) != []
+      {:ok, module} -> fields(module) != [] or json_schema?(module)
       :error -> false
     end
+  end
+
+  defp json_schema?(module) do
+    function_exported?(module, :settings_schema, 0) and
+      Enum.any?(module.settings_schema(), &Map.get(&1, :json_schema))
   end
 
   @doc """
@@ -419,9 +429,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   end
 
   @doc """
-  The tenant's definitions as the step editors list them: `%{name,
-  base_path, operations, versions}`, `operations` as `"GET /orders/{id}"`,
-  `versions` its releases highest first, sorted by name. `[]` when they cannot be read (logged).
+  The tenant's definitions as the step editors list them: `%{id, name,
+  namespace, base_path, operations, versions}`, `operations` as
+  `"GET /orders/{id}"`, `namespace` the one its schemas are referred to
+  under (`registry:<namespace>/<schema>`), `versions` its releases
+  highest first, sorted by name. `[]` when they cannot be read (logged).
   """
   @spec editor_list(String.t() | nil) :: [map()]
   def editor_list(nil), do: []
@@ -439,7 +451,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
         |> Enum.sort_by(& &1.name)
         |> Enum.map(fn definition ->
           %{
+            id: definition.id,
             name: definition.name,
+            namespace: definition.namespace,
             base_path: definition.base_path,
             operations: Enum.map(Operations.list(definition.document), & &1.key),
             versions: Semver.sort_desc(Map.get(versions, definition.id, []))

@@ -118,10 +118,16 @@ defmodule AlterneraProxy.Plugin.Editor do
     * `store_names`: the tenant's store names, a sorted list of strings, `[]`
       until they are read: the stores the instance holds and those
       configured. The Store and Response cache editors suggest them.
-    * `api_definitions`: the tenant's API definitions, `%{name, base_path,
-      operations}` (`operations` as `"GET /orders/{id}"`), sorted by name,
-      `[]` until they are read. The Validate API definition editor's
-      picker.
+    * `api_definitions`: the tenant's API definitions, `%{id, name,
+      namespace, base_path, operations, versions, href, open_key}`
+      (`operations` as `"GET /orders/{id}"`, `namespace` the one its
+      schemas are referred to under, `versions` its releases highest
+      first, `href` the page that lists it and `open_key` its Workbench
+      tab, nil without the Workbench), sorted by name, `[]` until they are
+      read; only for a plugin that names a definition or has a JSON
+      Schema setting. The Validate API and Serve API editors' picker and
+      the Validate JSON editor's schema versions
+      (`Plugin.Editor.DefinitionVersion`).
     * `shared_names`: the names steps of this step's plugin share state
       under across the tenant's pipelines
       (`c:AlterneraProxy.Plugin.Provisional.Analysis.shared_names/1`, and a

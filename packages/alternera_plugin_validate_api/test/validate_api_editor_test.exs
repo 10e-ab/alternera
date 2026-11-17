@@ -17,7 +17,14 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
       operations: ["GET /orders/{id}"],
       versions: ["2.0.0", "1.4.2", "1.4.0", "1.3.0", "1.2.0", "1.1.0", "1.0.0"]
     },
-    %{name: "Stock", base_path: nil, operations: [], versions: []}
+    %{
+      name: "Stock",
+      base_path: nil,
+      operations: [],
+      versions: [],
+      href: "/pipelines?pipelines_tab=apis",
+      open_key: "api-definition:t:stock"
+    }
   ]
 
   defp socket(settings) do
@@ -101,14 +108,17 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
 
       html = render_with(settings)
       assert html =~ ~s(id="p-api-definition-version-draft")
-      assert html =~ "a pipeline release refuses a step linked to a draft"
+      assert html =~ "a pipeline release refuses while the tenant requires released API definitions"
     end
   end
 
-  test "says a definition with no releases reads the draft" do
+  test "says a definition with no releases reads the draft, and links to it" do
     html = render_with(%{"api_definition" => "Stock"})
 
-    assert html =~ "No releases yet: the step reads the draft, and a pipeline release refuses it."
+    assert html =~ "Stock has no releases yet, so the step reads the draft."
+    assert html =~ ~s(id="p-api-definition-versions-open")
+    assert html =~ ~s(data-workbench-open="api-definition:t:stock")
+    assert html =~ ~s(href="/pipelines?pipelines_tab=apis")
     refute html =~ ~s(id="p-api-definition-version-draft")
     refute html =~ ~s(id="p-api-definition-versions")
   end

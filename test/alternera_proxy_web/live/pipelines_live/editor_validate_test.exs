@@ -12,6 +12,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
 
@@ -272,5 +273,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
 
       refute has_element?(view, "##{@card}-schema-mode-status")
     end
+  end
+
+  test "Schema versions lists a referenced namespace, links its unreleased definition and writes a version",
+       ctx do
+    {:ok, shop} =
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Shop",
+          namespace: "shop",
+          hosts: ["shop.example.com"],
+          document: %{"openapi" => "3.1.0", "info" => %{"title" => "Shop", "version" => "1"}}
+        },
+        authorize?: false,
+        tenant: ctx.tenant.id
+      )
+
+    {:ok, view, _html} =
+      live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/flow?pipeline_layout=parallel")
+
+    add_step(view)
+    refute has_element?(view, "##{@card}-schema-versions")
+
+    type_schema(
+      view,
+      ~s({"type": "object", "properties": {"order": {"$ref": "registry:shop/Order"}}})
+    )
+
+    assert has_element?(view, "##{@card}-namespace-0 label", "shop")
+    assert has_element?(view, "##{@card}-namespace-0-versions-none", "Shop has no releases yet")
+
+    assert has_element?(
+             view,
+             "a##{@card}-namespace-0-versions-open[href='/pipelines?pipelines_tab=apis']"
+           )
+
+    if AlterneraProxyWeb.Workbench.enabled?() do
+      assert has_element?(
+               view,
+               "##{@card}-namespace-0-versions-open[data-workbench-open='api-definition:#{ctx.tenant.id}:#{shop.id}']"
+             )
+    end
+
+    name = "#{@card}-namespace-0-version"
+    view |> element("##{name}") |> render_change(%{"_target" => [name], name => "^1.0"})
+
+    assert has_element?(view, "##{@card}-schema", "registry:shop/Order@^1.0")
+    assert has_element?(view, "##{name}[value='^1.0']")
   end
 end
