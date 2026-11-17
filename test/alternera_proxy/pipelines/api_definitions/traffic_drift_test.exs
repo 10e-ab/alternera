@@ -248,6 +248,20 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDriftTest do
     assert sample.response == :cut
   end
 
+  test "an inline body over the limit is skipped when its recorded size is 0", ctx do
+    big = ~s({"pad": "#{String.duplicate("x", 1_100_000)}"})
+
+    exchange(
+      ctx,
+      "GET",
+      "https://#{@host}/v1/carts/7",
+      Map.put(json(big), :response_body_size, 0)
+    )
+
+    {:ok, [sample]} = Traffic.samples(ctx.tenant.id, [@host], ctx.user)
+    assert sample.response == :cut
+  end
+
   test "one check decodes at most its total of body bytes", ctx do
     for id <- 7..9,
         do: exchange(ctx, "GET", "https://#{@host}/v1/carts/#{id}", json(~s({"items": []})))

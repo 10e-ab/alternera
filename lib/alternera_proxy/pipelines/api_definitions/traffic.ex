@@ -259,10 +259,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
     end
   end
 
-  # Decodes a body the budget still has room for; past it, the body is
-  # left out as too large to read.
+  # Decodes a body the budget still has room for; past it, or over the
+  # per-body limit its recorded size did not show (a size left at 0), the
+  # body is left out as too large to read.
   defp spend(raw, type, scope, budget) when is_binary(raw) do
-    if byte_size(raw) > budget.left,
+    if byte_size(raw) > budget.left or byte_size(raw) > budget.max,
       do: {:cut, budget},
       else: {decode(raw, type, scope), %{budget | left: budget.left - byte_size(raw)}}
   end
