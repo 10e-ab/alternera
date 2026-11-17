@@ -62,6 +62,20 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PathInferenceTest do
     assert templates["/api/v1/orders/12"] == "/api/v1/orders/{orderId}"
   end
 
+  test "leaf resources under a namespace stay literal" do
+    resources =
+      ~w(orders users products carts invoices payments shipments reviews coupons categories)
+
+    for prefix <- ["/api", "/api/v1", "/rest/V2.1"] do
+      templates = PathInference.templates(Enum.map(resources, &"#{prefix}/#{&1}"))
+      assert Enum.all?(templates, fn {path, template} -> path == template end)
+    end
+
+    # The same values under a collection are still values.
+    names = Enum.map(resources, &"/api/v1/users/#{&1}")
+    assert PathInference.templates(names)["/api/v1/users/orders"] == "/api/v1/users/{userId}"
+  end
+
   test "a few values at a place stay literal" do
     assert PathInference.templates(["/users/me", "/users/admin"]) == %{
              "/users/me" => "/users/me",

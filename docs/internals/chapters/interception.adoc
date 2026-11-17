@@ -6906,13 +6906,18 @@ host is taken from the stored `url` in SQL (a `substring` on the
 scheme-and-userinfo prefix, lower-cased), `= ANY` for exact hosts and
 `LIKE ANY` for `*.suffix` ones (`%.suffix`, so not the bare domain). The
 rows are streamed (`Repo.stream/2`, 200 a batch, in a transaction of at
-most two minutes), and a cut body (`*_is_truncated` or `:capture_failed`)
-is not selected at all (a `CASE` gives `NULL`). Each
+most two minutes), and a cut body (`*_is_truncated`, `:capture_failed`,
+or a `*_body_size` over the tenant's `Settings.get_body_inspect_max_bytes/1`,
+1 MiB by default) is not selected at all (a `CASE` gives `NULL`); a stored
+file is measured with `File.stat/1` against the same limit before it is
+read, since its recorded size is not always filled in. One check decodes
+at most `total_body_bytes/0` (64 MiB) of bodies, newest first, and leaves
+the rest out as cut. Each
 row becomes a sample: the exchange's id and `requested_at`, method, path, query names
 (`DataMasker.mask_query_params/2` under `MaskingAccess.scope/2` of the
 reader), status and each body as `{:json, value}` (decoded after
 `DataMasker.mask_body/2`; a content type naming JSON, or none), `:none`,
-`:cut` (`*_is_truncated` or `:capture_failed`), `:not_json` or
+`:cut` (any of those, or past the 64 MiB), `:not_json` or
 `:unreadable` (a `BodyStorage.retrieve_body/1` failure, logged). Headers
 are not read. The report's side's document (`Drift.side_document/2`) is
 compiled (`Compile.compile/2`, `SchemaRegistry.lookup/2` at `:newest` or
@@ -6941,9 +6946,11 @@ identifier (digits, a UUID, 16 or more hex characters, a token of 20 or
 more of `[A-Za-z0-9_-]` holding a digit) or when 10
 (`distinct_values/0`) or more literals stand at one place under the same
 prefix, left to right. That second rule needs a literal right before the
-place, and neither counts nor replaces a literal some path follows with a
-parameter (a collection, `orders` in `/api/orders/12`), so ten resources
-side by side stay ten literals. It names a parameter after the literal before it, made
+place that is not a namespace (`api`, `rest` or a version such as `v1`,
+`@namespace`), and neither counts nor replaces a literal some path follows
+with a parameter (a collection, `orders` in `/api/orders/12`), so ten
+resources side by side, at the top or under `/api/v1`, stay ten literals;
+a slug right after a namespace (`/api/acme/orders`) stays a literal too. It names a parameter after the literal before it, made
 singular, in camel case with `Id` (`{id}`, then `{id2}`, without one).
 `ApiDefinitions.Infer.document/3` writes a document from samples: an
 operation per method and inferred template under the base path, path

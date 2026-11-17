@@ -2072,7 +2072,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       summary.outside_base > 0 &&
         "#{summary.outside_base} outside the base path were left out.",
       summary.cut > 0 &&
-        "#{summary.cut} #{plural(summary.cut, "body")} recorded only in part were left out; " <>
+        "#{summary.cut} #{plural(summary.cut, "body")} recorded only in part or too large " <>
+          "to read were left out; " <>
           "the schemas they belong to say so.",
       "Review it: Save writes it, its #{summary.schemas} #{plural(summary.schemas, "schema")} " <>
         "under #{namespace}/ in the registry; Discard leaves the definition empty."
@@ -3432,7 +3433,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         and {@check.failed - length(@refused)} more
       </div>
       <div :if={@check.skipped > 0} class="text-gray-500 dark:text-gray-400">
-        {@check.skipped} not checked (cut, unreadable or not JSON)
+        {@check.skipped} not checked (recorded only in part, too large, unreadable or not JSON)
       </div>
     </div>
     """
