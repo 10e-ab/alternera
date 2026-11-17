@@ -127,7 +127,8 @@ fault. Without an [On error](pipelines.md#on-error) the client gets that
 status; an On error that answers with `status: ${error.status}` sends it
 too. A definition the proxy could not read, or a part of the message the
 step could not read, fails with 502 on either side: that is the proxy's
-fault, not the client's.
+fault, not the client's. So does a body the proxy did not hold, when
+nothing else in the request failed.
 
 **On mismatch** (`on_invalid`) **Continue** reports a mismatch instead of
 failing: the step writes **Valid** and **Errors** where its **To** rows

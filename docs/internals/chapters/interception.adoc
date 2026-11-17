@@ -5930,7 +5930,7 @@ execution record.
 A status is declared when the failed step's plugin names the type with
 it: `{type, status}` in its `raises/1`, one entry per status when the type
 has several (Validate API's request `validation`: 400, 404 and 405; Validate
-JSON's 400 on a request; both 502 on a response), or its `refuses:` map (`Runner.Prepare`
+JSON's 400 on a request), or its `refuses:` map (`Runner.Prepare`
 keeps both on the prepared step as `declared_statuses`, through
 `CallAdapter.declared_statuses/2`, a refusal's whatever its
 `on_refusal`; `Fill.declared_statuses/2` reads them again on the filled

@@ -446,7 +446,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
             "200" => %{
               "description" => "ok",
               "content" => %{"application/json" => %{"schema" => @order_ref}}
-            }
+            },
+            # What the request check answers a body that does not match.
+            "400" => %{"description" => "not an order"}
           }
         }
       }

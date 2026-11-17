@@ -3,7 +3,8 @@ defmodule AlterneraProxy.Plugins.Validate do
   Checks the body of its section's message against a JSON Schema (2020-12
   and drafts 4, 6 and 7, `Plugin.Provisional.JsonSchema`) and fails with
   type `validation` when it does not hold (FR-091). The error's `status` is 400 for a
-  request body and 502 for a response body (the upstream's). The client
+  request body and 502 for a response body (the upstream's), and 502 on
+  either side for a body the host did not hold or could not read. The client
   gets it when nothing answers the error (`raises/1` declares it), and an
   On error answering with `${error.status}` gets it too. The body is not
   changed.
@@ -285,15 +286,24 @@ defmodule AlterneraProxy.Plugins.Validate do
          %{outputs: %{"valid" => true, "errors" => []}}}
 
       {:invalid, message, errors} ->
-        values = %{"valid" => false, "errors" => errors}
+        failed(opts, status, message, errors)
 
-        case opts.on_invalid do
-          :continue ->
-            {:ok, [], %{validated: false, errors: length(errors)}, %{outputs: values}}
+      # A body the host did not hold or could not read: its fault, not the
+      # client's, so 502 on either side.
+      {:unread, message, errors} ->
+        failed(opts, 502, message, errors)
+    end
+  end
 
-          :fail ->
-            {:error, "validation", message, %{status: status, outputs: values}}
-        end
+  defp failed(opts, status, message, errors) do
+    values = %{"valid" => false, "errors" => errors}
+
+    case opts.on_invalid do
+      :continue ->
+        {:ok, [], %{validated: false, errors: length(errors)}, %{outputs: values}}
+
+      :fail ->
+        {:error, "validation", message, %{status: status, outputs: values}}
     end
   end
 
@@ -323,7 +333,7 @@ defmodule AlterneraProxy.Plugins.Validate do
     do: unchecked("the #{side} has no body for the schema to check")
 
   defp outcome(_inputs, _opts, %{unheld: reason}, side) when is_binary(reason),
-    do: unchecked("the #{side} body could not be checked: #{reason}")
+    do: unread("the #{side} body could not be checked: #{reason}")
 
   # A body the step cannot read is not reported as not JSON: the read's
   # reason is logged and named, since it is the host's or the signature's
@@ -332,7 +342,7 @@ defmodule AlterneraProxy.Plugins.Validate do
     case Inputs.read(inputs, own_body(opts.direction)) do
       {:error, reason} ->
         Logger.error("Validate could not read the #{side} body: #{reason}")
-        unchecked("the #{side} body could not be read: #{reason}")
+        unread("the #{side} body could not be read: #{reason}")
 
       {:ok, body} when is_binary(body) ->
         case Jason.decode(body) do
@@ -353,6 +363,7 @@ defmodule AlterneraProxy.Plugins.Validate do
   end
 
   defp unchecked(message), do: {:invalid, message, [%{"path" => "", "message" => message}]}
+  defp unread(message), do: {:unread, message, [%{"path" => "", "message" => message}]}
 
   defp validate(schema, value, side) do
     case JsonSchema.validate(schema, value) do
@@ -459,10 +470,10 @@ defmodule AlterneraProxy.Plugins.Validate do
   def describe(_settings), do: "Validates the body against a JSON Schema"
 
   @impl true
-  def raises(%{"direction" => "response"}), do: [{"validation", 502}]
-
+  # 400 on a request, kept by the error answer; 502, any failure's
+  # default, on a response.
   def raises(%{"direction" => direction}) when direction in ["request", "answer"],
     do: [{"validation", 400}]
 
-  def raises(_settings), do: [{"validation", 400}, {"validation", 502}]
+  def raises(_settings), do: ["validation"]
 end

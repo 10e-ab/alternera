@@ -208,9 +208,9 @@ defmodule AlterneraProxy.Pipelines.TriggersMessageRunTest do
     # step the run's failure passed through.
     assert error =~ "validation at shape in shape"
 
-    # Without an On error the run fails closed, as any unanswered failure does.
+    # Without an On error the run gets the status the step declares for it.
     bare = consumer(ctx, validate)
-    assert %{outcome: :failed, status: 502} = MessageRun.run(bare, message())
+    assert %{outcome: :failed, status: 400} = MessageRun.run(bare, message())
   end
 
   test "a 2xx answer is done, recorded under the message's URL", ctx do

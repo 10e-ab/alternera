@@ -116,6 +116,9 @@ allow none; where an operation's body is optional, a
 [Validate API definition](plugin-validate_api.md) step reads that from
 the definition. A response that has no
 body by the protocol (to a `HEAD`, a `204`, a `304`) is not checked.
+A body the proxy did not hold fails with status 502 on a request too:
+that is the proxy's limit, not something wrong with the client's
+request. A request without a body keeps 400.
 **Allow body transformations** is on for a new tenant; keep it on for a
 tenant whose pipelines validate bodies.
 

@@ -141,7 +141,7 @@ defmodule AlterneraProxy.Pipelines.Raises do
       :step ->
         own =
           node
-          |> step_types()
+          |> step_types(path)
           |> Enum.reject(fn {type, _declared} -> caught?(type, catching) end)
           |> Enum.map(fn {type, declared} -> raised(type, declared, node, path) end)
 
@@ -178,12 +178,12 @@ defmodule AlterneraProxy.Pipelines.Raises do
     |> Enum.flat_map(fn {segment, list} -> walk(list, path, segment, catching) end)
   end
 
-  defp step_types(node) do
+  defp step_types(node, path) do
     if Step.policy(node) == "continue" do
       []
     else
       plugin = get(node, "plugin")
-      settings = get(node, "settings") || %{}
+      settings = Flow.with_section_direction(get(node, "settings") || %{}, path)
 
       case StepKinds.fetch(plugin) do
         {:ok, module} ->
