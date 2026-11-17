@@ -35,7 +35,17 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       pipeline editor seeded for it (`ApiDefinitions.PipelineSeed`, the
       editor's `from_operation`). The pipelines under the hosts that no
       operation reaches come last, folded with their count. The filter and
-      what is open are the tab's state, kept across a save.
+      what is open are the tab's state, kept across a save. On the saved
+      side, writers whose report has a drifting fact with a fix
+      (`ApiDefinitions.DriftFix`) get **Fix drifts**, with that count,
+      disabled while the tab has unsaved changes: the fixes are made from
+      the stored definition. It opens `Workbench.ApiDefinitionFixWizard`
+      in the sub-tab's place (`fix` in the state, closed by a reload): one
+      operation at a time, each fact's fix chosen (the definition, the
+      pipeline, or left), then the changes checked with
+      `Mcp.DriftFixes.check/3` and applied with `Mcp.DriftFixes.save/4`,
+      both in a task (`start_async`) as they run the pipelines' tests. An
+      applied save reads the tab again, as Save does.
     * **Document**: the stored OpenAPI document's YAML text, as written
       (`source`), in the shared code editor (the LuaEditor hook in its
       `yaml` language), filling the tab's height; JSON pasted in comes
@@ -101,6 +111,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   require Logger
 
   alias AlterneraProxy.Accounts.User
+  alias AlterneraProxy.Mcp.DriftFixes
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
@@ -119,6 +130,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
@@ -379,9 +391,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       undocumented_open: Map.get(keep, :undocumented_open, false),
       side: side,
       release_control?: release_control?,
-      report: report(definition, side),
+      report: nil,
+      fixable: 0,
       # The traffic check: nil until Check traffic is pressed.
       traffic: nil,
+      # The Fix drifts wizard (`ApiDefinitionFixWizard`): nil while closed,
+      # and closed again by a reload.
+      fix: nil,
       document: document,
       saved_document: document,
       params: params,
@@ -410,6 +426,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       release_form: Map.get(keep, :release_form, @empty_release_form),
       release_error: nil
     }
+
+    state = with_report(state)
 
     case view do
       "schemas" -> %{state | schemas: read_schemas(state, user)}
@@ -536,6 +554,23 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     %{list: list, uses: uses}
   end
 
+  # The state with its drift report read again (`report/2`) and how many
+  # of its drifting facts have a fix (only the saved side has any).
+  defp with_report(state) do
+    report = report(state.definition, state.side)
+
+    fixable =
+      case report do
+        {:ok, %{side: :saved} = report} ->
+          ApiDefinitionFixWizard.fixable_count(state.definition, report)
+
+        _live_or_error ->
+          0
+      end
+
+    Map.merge(state, %{report: report, fixable: fixable})
+  end
+
   # The drift report, or why there is none (`Drift.report/2` logged it).
   defp report(definition, side) do
     case Drift.report(definition, side: side) do
@@ -602,7 +637,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
      |> assign(:current_user, current_user)
-     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
+     |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
+     |> fix_interrupted()}
   end
 
   @impl Phoenix.LiveComponent
@@ -729,7 +765,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     state = socket.assigns.state
     side = String.to_existing_atom(side)
 
-    push_state(socket, %{state | side: side, report: report(state.definition, side), traffic: nil})
+    push_state(socket, with_report(%{state | side: side, traffic: nil}))
   end
 
   # Check traffic: the recorded requests to the hosts against the side's
@@ -779,7 +815,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   def handle_event("refresh", _params, socket) do
     state = socket.assigns.state
-    push_state(socket, %{state | report: report(state.definition, state.side)})
+    push_state(socket, with_report(state))
   end
 
   # The Settings form; a change clears the last refusal.
@@ -999,6 +1035,95 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     end
   end
 
+  # ---- Fix drifts (`ApiDefinitionFixWizard`) ----
+
+  # The wizard over the saved side's report as the tab shows it; refused
+  # while the tab has unsaved edits, as the fixes are made from the stored
+  # definition and the save reloads the tab.
+  def handle_event("fix_open", _params, socket) do
+    with_write(socket, "fix drifts", fn socket ->
+      state = socket.assigns.state
+
+      cond do
+        dirty?(state) ->
+          Logger.warning(
+            "#{@log} Fix drifts of API definition #{state.definition.id} refused: the tab " <>
+              "has unsaved changes"
+          )
+
+          push_state(socket, state, [{:notify, :warning, unsaved_fix_message()}])
+
+        state.side != :saved ->
+          Logger.warning(
+            "#{@log} Fix drifts of API definition #{state.definition.id} refused on the " <>
+              "#{state.side} side"
+          )
+
+          push_state(socket, state, [
+            {:notify, :warning, "Drifts are fixed on the Candidates side."}
+          ])
+
+        true ->
+          open_fix(socket, state)
+      end
+    end)
+  end
+
+  def handle_event("fix_choose", %{"item" => item, "choice" => choice}, socket),
+    do: update_fix(socket, "fix_choose", &ApiDefinitionFixWizard.choose(&1, item, choice))
+
+  def handle_event("fix_previous", _params, socket),
+    do: update_fix(socket, "fix_previous", &ApiDefinitionFixWizard.previous/1)
+
+  # Next, and on the last step the review.
+  def handle_event("fix_next", _params, socket) do
+    with_fix(socket, "fix_next", fn socket, wizard ->
+      case ApiDefinitionFixWizard.next(wizard) do
+        :review -> review_fixes(socket, wizard)
+        wizard -> put_fix(socket, wizard)
+      end
+    end)
+  end
+
+  def handle_event("fix_goto", %{"index" => index}, socket) do
+    case Integer.parse(to_string(index)) do
+      {at, ""} ->
+        update_fix(socket, "fix_goto", &ApiDefinitionFixWizard.go(&1, at))
+
+      _bad ->
+        Logger.warning("#{@log} fix_goto with no step index: #{inspect(index)}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("fix_review", _params, socket),
+    do: with_fix(socket, "fix_review", &review_fixes/2)
+
+  def handle_event("fix_back", _params, socket),
+    do: update_fix(socket, "fix_back", &ApiDefinitionFixWizard.back/1)
+
+  def handle_event("fix_apply", params, socket) do
+    force_tests? = Map.get(params, "force_tests") == "true"
+    with_fix(socket, "fix_apply", &apply_fixes(&1, &2, force_tests?))
+  end
+
+  # Cancel, and Close once applied: the report read again. Not while the
+  # save runs, whose outcome the wizard is there to show.
+  def handle_event("fix_close", _params, socket) do
+    case Map.get(socket.assigns.state, :fix) do
+      %{stage: :saving} ->
+        Logger.warning(
+          "#{@log} fix_close ignored for API definition " <>
+            "#{socket.assigns.state.definition.id}: the fixes are being saved"
+        )
+
+        {:noreply, socket}
+
+      _wizard ->
+        push_state(socket, with_report(Map.put(socket.assigns.state, :fix, nil)))
+    end
+  end
+
   def handle_event(event, params, socket) do
     Logger.warning(
       "#{@log} Ignoring #{inspect(event)} (#{inspect(params)}): the API definition tab does " <>
@@ -1034,6 +1159,67 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     socket
     |> assign(:traffic_checking, false)
     |> push_state(%{state | traffic: {:error, "The check stopped before it finished."}})
+  end
+
+  # The Fix drifts wizard's check (`DriftFixes.check/3`): the summary. A
+  # result that comes after the wizard moved on (Cancel, Back) changes
+  # nothing (`ApiDefinitionFixWizard.checked/2`).
+  def handle_async(:fix_check, result, socket) do
+    socket = assign(socket, :fix_running, false)
+
+    with_fix(socket, "the fixes' check", fn socket, wizard ->
+      outcome =
+        case result do
+          # `DriftFixes.check/3` logged a refusal.
+          {:ok, outcome} ->
+            outcome
+
+          {:exit, reason} ->
+            Logger.error(
+              "#{@log} the drift fixes' check of API definition " <>
+                "#{socket.assigns.state.definition.id} exited: #{inspect(reason)}"
+            )
+
+            {:error, "The check stopped before it finished."}
+        end
+
+      put_fix(socket, ApiDefinitionFixWizard.checked(wizard, outcome))
+    end)
+  end
+
+  # The wizard's save (`DriftFixes.save/4`): the tab read again with what
+  # was saved, the wizard on its done stage; a refusal back on the summary.
+  def handle_async(:fix_save, result, socket) do
+    socket = assign(socket, :fix_running, false)
+    id = socket.assigns.state.definition.id
+
+    case result do
+      {:ok, {:ok, saved}} ->
+        fixes_saved(socket, saved)
+
+      {:ok, {:error, message}} ->
+        Logger.warning("#{@log} the drift fixes of API definition #{id} not saved: #{message}")
+
+        with_fix(socket, "the fixes' save", fn socket, wizard ->
+          put_fix(socket, ApiDefinitionFixWizard.failed(wizard, message))
+        end)
+
+      {:exit, reason} ->
+        Logger.error(
+          "#{@log} the drift fixes' save of API definition #{id} exited: #{inspect(reason)}"
+        )
+
+        with_fix(socket, "the fixes' save", fn socket, wizard ->
+          put_fix(
+            socket,
+            ApiDefinitionFixWizard.failed(
+              wizard,
+              "The save stopped before it finished. Cancel and read the report again before " <>
+                "applying anything."
+            )
+          )
+        end)
+    end
   end
 
   # The tab's next state, and what the Workbench does with it.
@@ -1216,6 +1402,186 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     end
   end
 
+  # ---- Fix drifts ----
+
+  defp unsaved_fix_message,
+    do: "Save or discard your changes first: the fixes are made from the saved definition."
+
+  defp open_fix(socket, state) do
+    case state.report do
+      {:ok, report} ->
+        case ApiDefinitionFixWizard.open(state.definition, report) do
+          nil ->
+            Logger.warning(
+              "#{@log} Fix drifts of API definition #{state.definition.id}: no drift has a fix"
+            )
+
+            push_state(socket, state, [{:notify, :warning, "No drift has a fix to choose."}])
+
+          wizard ->
+            push_state(socket, Map.put(state, :fix, wizard))
+        end
+
+      # `report/2` logged it.
+      {:error, message} ->
+        push_state(socket, state, [
+          {:notify, :error, "The drift report could not be made: #{message}"}
+        ])
+    end
+  end
+
+  # `fun` on the open wizard; an event or a result with none is ignored.
+  defp with_fix(socket, what, fun) do
+    case Map.get(socket.assigns.state, :fix) do
+      nil ->
+        Logger.warning(
+          "#{@log} #{what} ignored: the Fix drifts wizard of API definition " <>
+            "#{socket.assigns.state.definition.id} is not open"
+        )
+
+        {:noreply, socket}
+
+      wizard ->
+        fun.(socket, wizard)
+    end
+  end
+
+  defp update_fix(socket, what, fun),
+    do: with_fix(socket, what, fn socket, wizard -> put_fix(socket, fun.(wizard)) end)
+
+  defp put_fix(socket, wizard, effects \\ []),
+    do: push_state(socket, Map.put(socket.assigns.state, :fix, wizard), effects)
+
+  defp fix_context(socket),
+    do: %{tenant: socket.assigns.state.tenant_id, actor: socket.assigns.current_user}
+
+  # The summary: the chosen fixes checked in a task, as the check runs the
+  # pipelines' tests; nothing chosen goes straight to a summary that
+  # changes nothing.
+  defp review_fixes(socket, wizard) do
+    with_write(socket, "check drift fixes", fn socket ->
+      case ApiDefinitionFixWizard.checking(wizard) do
+        %{stage: :checking} = wizard ->
+          definition = socket.assigns.state.definition
+          ids = ApiDefinitionFixWizard.chosen_ids(wizard)
+          context = fix_context(socket)
+
+          socket
+          |> assign(:fix_running, true)
+          |> start_async(:fix_check, fn -> DriftFixes.check(definition, ids, context) end)
+          |> put_fix(wizard)
+
+        wizard ->
+          put_fix(socket, wizard)
+      end
+    end)
+  end
+
+  # Apply: the chosen fixes saved in a task, refused over anything written
+  # since the wizard read it, and over failing tests unless `force_tests?`.
+  defp apply_fixes(socket, wizard, force_tests?) do
+    with_write(socket, "apply drift fixes", fn socket ->
+      state = socket.assigns.state
+      ids = ApiDefinitionFixWizard.chosen_ids(wizard)
+
+      cond do
+        dirty?(state) ->
+          Logger.warning(
+            "#{@log} drift fixes of API definition #{state.definition.id} refused: the tab " <>
+              "has unsaved changes"
+          )
+
+          put_fix(socket, ApiDefinitionFixWizard.failed(wizard, unsaved_fix_message()))
+
+        wizard.stage != :summary or ids == [] ->
+          Logger.warning(
+            "#{@log} fix_apply ignored for API definition #{state.definition.id}: " <>
+              "#{length(ids)} fixes chosen, stage #{wizard.stage}"
+          )
+
+          {:noreply, socket}
+
+        true ->
+          definition = state.definition
+          context = fix_context(socket)
+
+          opts =
+            [
+              expected_updated_at: wizard.seen.definition,
+              pipelines_updated_at: wizard.seen.pipelines
+            ] ++ if(force_tests?, do: [allow_failing_tests: true], else: [])
+
+          socket
+          |> assign(:fix_running, true)
+          |> start_async(:fix_save, fn -> DriftFixes.save(definition, ids, context, opts) end)
+          |> put_fix(ApiDefinitionFixWizard.saving(wizard))
+      end
+    end)
+  end
+
+  # The tab read again as `save/2` does, with the saved definition (read
+  # again when only pipelines changed), the wizard on its done stage.
+  defp fixes_saved(socket, saved) do
+    %{state: state, current_user: user} = socket.assigns
+
+    definition =
+      case saved.definition do
+        nil ->
+          case ApiDefinitionForm.get(state.definition.id, state.tenant_id, user) do
+            {:ok, definition} ->
+              definition
+
+            {:error, error} ->
+              Logger.error(
+                "#{@log} API definition #{state.definition.id} of tenant #{state.tenant_id} " <>
+                  "not read again after its drift fixes: #{inspect(error)}"
+              )
+
+              state.definition
+          end
+
+        definition ->
+          definition
+      end
+
+    wizard = Map.get(state, :fix)
+    count = length(saved.applied)
+
+    done =
+      if wizard,
+        do: ApiDefinitionFixWizard.saved(wizard, saved),
+        else: nil
+
+    fresh =
+      state.tenant_id
+      |> new_state(definition, user, keep(state))
+      |> Map.put(:fix, done)
+
+    push_state(socket, fresh, [
+      {:notify, :success, "#{count} #{if count == 1, do: "fix", else: "fixes"} applied"}
+    ])
+  end
+
+  # A check or save that was running when the tab was left: its component
+  # went with it, and its outcome with the component, so the wizard says so.
+  defp fix_interrupted(socket) do
+    state = socket.assigns.state
+    wizard = Map.get(state, :fix)
+
+    if ApiDefinitionFixWizard.busy?(wizard) and not Map.get(socket.assigns, :fix_running, false) do
+      Logger.warning(
+        "#{@log} the Fix drifts wizard of API definition #{state.definition.id} was " <>
+          "#{wizard.stage} when its tab was left"
+      )
+
+      state = Map.put(state, :fix, ApiDefinitionFixWizard.interrupted(wizard))
+      send(self(), {:api_definition_item, socket.assigns.key, state, []})
+      assign(socket, :state, state)
+    else
+      socket
+    end
+  end
+
   # ---- Release ----
 
   defp release_form_of(params) do
@@ -1369,24 +1735,32 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp kind_title(:not_implemented), do: "No pipeline answers this operation"
 
-  defp status_label(:same), do: "Same"
-  defp status_label(:differs), do: "Differs"
-  defp status_label(:definition_only), do: "Only in the definition"
-  defp status_label(:pipeline_only), do: "Only in the pipeline"
+  @doc false
+  def status_label(:same), do: "Same"
+  def status_label(:differs), do: "Differs"
+  def status_label(:definition_only), do: "Only in the definition"
+  def status_label(:pipeline_only), do: "Only in the pipeline"
 
-  defp status_colour(:same), do: "sky"
-  defp status_colour(:differs), do: "orange"
-  defp status_colour(:definition_only), do: "yellow"
-  defp status_colour(:pipeline_only), do: "purple"
+  @doc false
+  def status_colour(:same), do: "sky"
+  def status_colour(:differs), do: "orange"
+  def status_colour(:definition_only), do: "yellow"
+  def status_colour(:pipeline_only), do: "purple"
 
-  defp method_colour("GET"), do: "sky"
-  defp method_colour("POST"), do: "emerald"
-  defp method_colour("PUT"), do: "indigo"
-  defp method_colour("PATCH"), do: "indigo"
-  defp method_colour("DELETE"), do: "fuchsia"
-  defp method_colour(_method), do: "gray"
+  @doc false
+  def method_colour("GET"), do: "sky"
+  def method_colour("POST"), do: "emerald"
+  def method_colour("PUT"), do: "indigo"
+  def method_colour("PATCH"), do: "indigo"
+  def method_colour("DELETE"), do: "fuchsia"
+  def method_colour(_method), do: "gray"
 
   defp drift_count(report), do: Enum.count(report.operations, & &1.drift?)
+
+  # Fix drifts: for writers, on the saved side, when a drifting fact has a
+  # fix to choose.
+  defp fix_offered?(state),
+    do: state.can_write? and state.side == :saved and Map.get(state, :fixable, 0) > 0
 
   defp drift_filters, do: @drift_filters
 
@@ -2015,7 +2389,17 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   defp drift(assigns) do
     ~H"""
     <div id={@dom_prefix <> "api-definition-drift"} class="space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
+      <%!-- While the Fix drifts wizard is open it takes the sub-tab's place. --%>
+      <ApiDefinitionFixWizard.wizard
+        :if={Map.get(@state, :fix)}
+        wizard={@state.fix}
+        dom_prefix={@dom_prefix}
+        myself={@myself}
+      />
+      <div
+        :if={is_nil(Map.get(@state, :fix))}
+        class="flex flex-wrap items-center justify-between gap-2"
+      >
         <div
           :if={@state.release_control?}
           id={@dom_prefix <> "api-definition-side"}
@@ -2059,18 +2443,34 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             elem(@state.report, 1).side == :live and elem(@state.report, 1).released?
           }>, released revision {elem(@state.report, 1).revision}</span>
         </span>
-        <button
-          type="button"
-          id={@dom_prefix <> "api-definition-refresh"}
-          phx-click="refresh"
-          phx-target={@myself}
-          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-        >
-          <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
-        </button>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            id={@dom_prefix <> "api-definition-refresh"}
+            phx-click="refresh"
+            phx-target={@myself}
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+          >
+            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
+          </button>
+          <button
+            :if={fix_offered?(@state)}
+            type="button"
+            id={@dom_prefix <> "api-definition-fix-open"}
+            phx-click="fix_open"
+            phx-target={@myself}
+            disabled={dirty?(@state)}
+            title={if(dirty?(@state), do: unsaved_fix_message())}
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
+          >
+            <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5 mr-1" />
+            Fix drifts ({@state.fixable})
+          </button>
+        </div>
       </div>
 
-      <%= case @state.report do %>
+      <%= case if(is_nil(Map.get(@state, :fix)), do: @state.report, else: :wizard) do %>
+        <% :wizard -> %>
         <% {:error, message} -> %>
           <.callout id={@dom_prefix <> "api-definition-drift-error"} kind={:error} size={:sm}>
             The drift report could not be made: {message}
@@ -2581,7 +2981,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   # A note, one paragraph per line: the Answers and Parameters facts write
   # one line per finding.
-  defp fact_note(assigns) do
+  @doc false
+  def fact_note(assigns) do
     ~H"""
     <div :if={@note} class="mt-1 space-y-0.5 text-gray-500 dark:text-gray-300">
       <p :for={line <- String.split(@note, "\n")}>{line}</p>
@@ -2591,7 +2992,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   attr :value, :any, required: true
 
-  defp fact_value(assigns) do
+  @doc false
+  def fact_value(assigns) do
     # An empty list says nothing either: no path parameters.
     value = if assigns.value == [], do: nil, else: assigns.value
     assigns = assign(assigns, value: value, short: short_value(value))

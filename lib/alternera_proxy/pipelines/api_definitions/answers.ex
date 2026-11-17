@@ -376,8 +376,37 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
       pipeline: produced(answers),
       status: status,
       note: if(notes == [], do: nil, else: Enum.join(notes, "\n")),
-      to_definition_only: false
+      to_definition_only: false,
+      findings: %{
+        uncovered: uncovered |> Enum.map(&finding/1) |> Enum.uniq(),
+        media_types: media_types(covered, keys, content)
+      }
     }
+  end
+
+  # An uncovered answer as a fix needs it: no pipeline, no step.
+  defp finding(answer) do
+    %{
+      status: answer.status,
+      kind: answer.kind,
+      content_type: literal(answer.content_type),
+      body?: answer.kind == :respond and answer.body != {:literal, ""}
+    }
+  end
+
+  defp literal({:literal, text}), do: text
+  defp literal(_value), do: nil
+
+  # `{status key, content type}` of each covered Respond whose literal
+  # content type none of its response's media types accepts.
+  defp media_types(covered, keys, content) do
+    for %{kind: :respond, content_type: {:literal, given}} = answer <- covered,
+        key = covering(answer.status, keys),
+        media = Map.get(content, key, %{}),
+        media != %{},
+        not Enum.any?(Map.keys(media), &accepts?(&1, given)),
+        uniq: true,
+        do: {key, given}
   end
 
   # The definition's key that covers `status`: itself, else its range.

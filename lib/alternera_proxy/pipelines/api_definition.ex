@@ -358,6 +358,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
   end
 
   @doc false
+  # A save inside a surrounding transaction (`Mcp.DriftFixes`) is announced
+  # by its caller once that transaction committed, as
+  # `ClearCacheAfterChange` does for pipelines.
+  def saved(%{context: %{announce: :after_commit}}, {:ok, _record} = result, _context),
+    do: result
+
   def saved(_changeset, {:ok, record}, _context) do
     ApiDefinitions.saved(record.tenant_id)
     {:ok, record}

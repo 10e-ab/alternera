@@ -38,6 +38,7 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
 
   require Logger
 
+  alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Mcp.DraftGuard
   alias AlterneraProxy.Mcp.ErrorLog
@@ -412,7 +413,13 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
   transaction: `:stub_updates`, `[%{stub, attrs}]` (a step renamed, or
   moved to another pipeline: `step_id`, `pipeline_id`), `:stub_renames`,
   `[%{stub, step_id}]`, the same for a rename, and `:stub_deletes`, the
-  mocks of a call that is gone.
+  mocks of a call that is gone. `:also`, a function of no arguments that
+  writes something else in the same transaction (an API definition the
+  drift fixes change), runs after the pipelines and the mocks and returns
+  `{:ok, value}`, kept as the result's `also`, or `{:error, message}`,
+  which rolls everything back and is the error returned. What it writes
+  must not announce itself before the commit: its caller does that once
+  `save/3` returned.
   """
   @spec save([map()], map(), keyword()) :: {:ok, map()} | {:error, String.t()}
   def save(changes, context, opts \\ []) do
@@ -420,7 +427,8 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
          {:ok, tested} <- run_tests(entries, context, opts),
          :ok <- tests_allow(tested, opts),
          :ok <- drafts_allow(entries, context, opts),
-         {:ok, saved} <- write(changed(entries), stub_ops(opts), context) do
+         {:ok, saved, also} <-
+           write(changed(entries), stub_ops(opts), context, Keyword.get(opts, :also)) do
       {:ok,
        entries
        |> result(tested)
@@ -429,7 +437,8 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
          saved: true,
          pipelines_saved: saved,
          undo: undo(changed(entries), saved, stub_ops(opts))
-       })}
+       })
+       |> then(&if(also == nil, do: &1, else: Map.put(&1, :also, also)))}
     end
   end
 
@@ -585,9 +594,9 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
 
   defp changed(entries), do: Enum.filter(entries, &(&1.before != &1.after))
 
-  defp write([], %{updates: [], deletes: []}, _context), do: {:ok, []}
+  defp write([], %{updates: [], deletes: []}, _context, nil), do: {:ok, [], nil}
 
-  defp write(entries, stub_ops, context) do
+  defp write(entries, stub_ops, context, also) do
     actor = Map.get(context, :actor)
     # New pipelines first, so the updates may call them; deletions last,
     # once the updates no longer call them.
@@ -611,6 +620,7 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
           end
         end)
         |> then(&write_stubs(&1, stub_ops, context))
+        |> then(&write_also(&1, also))
         # `Ash.transact/2` wraps what the function returns in `{:ok, _}`
         # and rolls back on `{:error, _}`.
         |> case do
@@ -619,14 +629,17 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
         end
       end)
       |> case do
-        {:ok, written} ->
+        {:ok, {written, also_value}} ->
           written = Enum.reverse(written)
 
           Enum.each(written, fn {_entry, record, changeset} ->
             Pipelines.announce_committed(changeset, record, actor)
           end)
 
-          {:ok, Enum.map(written, &saved_row/1)}
+          {:ok, Enum.map(written, &saved_row/1), also_value}
+
+        {:error, {:also, message}} ->
+          {:error, message}
 
         {:error, {name, error}} ->
           {:error,
@@ -635,7 +648,7 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
 
         {:error, error} ->
           ErrorLog.log("save a pipeline change set", error)
-          {:error, "The changes could not be saved: #{inspect(error)}"}
+          {:error, "The changes could not be saved: #{ErrorMessage.detailed(error)}"}
       end
     end
   end
@@ -682,6 +695,24 @@ defmodule AlterneraProxy.Mcp.PipelineChangeSet do
   end
 
   defp write_stubs(error, _stub_ops, _context), do: error
+
+  defp write_also({:ok, written}, nil), do: {:ok, {written, nil}}
+
+  defp write_also({:ok, written}, also) do
+    case also.() do
+      {:ok, value} ->
+        {:ok, {written, value}}
+
+      {:error, message} ->
+        Logger.warning(
+          "pipeline change set: rolled back, the write saved with it failed: #{message}"
+        )
+
+        {:error, {:also, message}}
+    end
+  end
+
+  defp write_also(error, _also), do: error
 
   defp delete_stubs(stubs, context) do
     Enum.reduce_while(stubs, :ok, fn stub, :ok ->
