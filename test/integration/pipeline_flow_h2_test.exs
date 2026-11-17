@@ -170,6 +170,53 @@ defmodule AlterneraProxy.Integration.PipelineFlowH2Test do
     assert {"404", _headers, "Not Found"} = h2_get(ctx.tls_port, host, "/cont")
   end
 
+  test "case 16: a pivotless C's answer waits for A's request check, on a GET with no body",
+       ctx do
+    user = AlterneraProxy.TestHelpers.create_user(%{current_tenant_id: ctx.tenant.id})
+
+    {:ok, _definition} =
+      Pipelines.ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Orders",
+          namespace: "orders",
+          hosts: [ctx.host],
+          document: %{
+            "openapi" => "3.1.0",
+            "info" => %{"title" => "Orders", "version" => "1"},
+            "paths" => %{
+              "/sixteen/orders" => %{
+                "get" => %{"responses" => %{"200" => %{"description" => "the orders"}}}
+              }
+            }
+          }
+        },
+        actor: user,
+        tenant: ctx.tenant.id
+      )
+
+    add(ctx, "A", 10, "/sixteen", [
+      %{
+        "id" => "check-request",
+        "plugin" => "validate_api",
+        "settings" => %{"api_definition" => "Orders"}
+      },
+      continue()
+    ])
+
+    add(ctx, "C", 100, "/sixteen", [
+      %{
+        "id" => "answer",
+        "plugin" => "respond",
+        "settings" => %{"status" => 200, "body" => "from C", "content_type" => "text/plain"}
+      }
+    ])
+
+    assert {"404", _headers, _body} = h2_get(ctx.tls_port, ctx.host, "/sixteen/missing")
+    assert {"200", _headers, "from C"} = h2_get(ctx.tls_port, ctx.host, "/sixteen/orders")
+    assert RP.upstream_connection_count(ctx.upstream) == 0
+  end
+
   test "case 14: two streams on one connection, an answer and a forward", ctx do
     add(ctx, "C", 100, "/answered", [
       %{

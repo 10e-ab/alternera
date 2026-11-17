@@ -2482,8 +2482,18 @@ nothing, so it notes `would_write?` instead (`writes_response` in its
 `building_answer/2` returns `:would_write`, neither answer nor failure,
 and a preview goes on with the recorded response. That happens in `finish_cascade/2`, or in the request body
 phase's tail (`request_body_tail/2`) when a step of the pipeline's
-request side reads the request body: `plan_body/4` then holds the body, and `runs_unheld?/3`
-makes the codec run the phase on a request without one. The stop is served
+request side, or of an outer pipeline's, reads the request body: `plan_body/4` then holds the body, and `runs_unheld?/3`
+makes the codec run the phase on a request without one. A Respond in
+the innermost pipeline's Before answers in `finish_cascade/2` the same
+way, unless an outer pipeline's request side reads the request body (a
+Validate API in Before checks the request in that phase): its answer
+waits for the phase, which runs the outer pipelines' body steps and
+answers with it in the tail, or fails the exchange when one of them
+fails. A waiting pipeline is marked `answers_after_request_body?`
+(`answer_after_request_body/1`), which makes `needs_phase?/2` ask for
+the phase for it, so `BodyRewrite.pipelines_for/2` runs the phase over
+it as well; the phase walks none of the steps of one that answered on
+the head. The stop is served
 as a pipeline answer (<<local-answers>>), never dialled, and the
 pipeline's own After runs on it before the outer pipelines' response
 sides (<<pipeline-nesting>>).

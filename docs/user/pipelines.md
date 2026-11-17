@@ -2444,6 +2444,14 @@ outside it still run on its answer. A step in After that answers
 replaces the response, and the outer After steps run on the answer.
 Every pipeline that matched is listed on the exchange.
 
+Steps that check the request body (a Validate API or Validate JSON
+step in Before) run once the body is in, after the steps that only read
+the request's head. When an outer pipeline has such a step and an inner
+pipeline answers by itself (a Respond in its Before, or an
+implementation of its own), the answer waits for the outer check, even
+on a request with no body: a request the check refuses gets the check's
+error, never the inner answer.
+
 ```mermaid
 flowchart TB
   R[Request] --> A1[Outer pipeline: Before, then Continue]
