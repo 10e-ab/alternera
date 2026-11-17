@@ -6903,6 +6903,68 @@ new path at the end of `paths` (`paths: {}` opened, a missing `paths`
 added), each written by `YamlSource.write/1`, and the whole written from
 the map when the text does not read back as it.
 
+`ApiDefinitions.DriftFix` turns a saved-side report into fixes, the
+live side into none. Each fact that is not `:same` of an operation with
+an endpoint is an item with up to two options, `:definition` and
+`:pipeline`, the suggested side, and a reason when there is no option.
+The `:answers` and `:parameters` facts carry `findings` for it (the
+uncovered answers' statuses, kinds and literal content types, the
+`{status key, content type}` pairs no media type accepts; the undeclared
+reads as `%{in, name}`); the other facts have `findings: nil`. Name and
+summary set the `operationId` or `summary`, or the pipeline's name or
+description; an `operationId` another operation has is not offered.
+A body sets the schema under the content's JSON media type
+(`application/json` when there is none) from a `{:contract, schema}`, or
+per status from `schemas`, a missing response added with its reason
+phrase; one schema for every status, and a `requestBody` or response
+that is a `$ref`, get no definition option. Its pipeline option replaces
+the endpoint's own first enabled top-level Validate JSON of that side
+(Before, else the Implementation, for the request; After for the
+response) with a `validate_api` step on the definition's name, `path`,
+`query` and `headers` off and `status` off in After, keeping its `id`,
+`description`, `enabled`, `on_error`, `timeout_ms`, `on_invalid` and
+`targets`, or with `:none` adds one at the start of the section under a
+free `check-api-<direction>` id; a check held by a wrapper is not
+replaced. Scopes go on the operation as its only requirement, on the
+scheme of its one single-scheme requirement, else, with no requirement,
+the document's only `oauth2` or `openIdConnect` scheme. Answers add a
+response per uncovered status (a Respond's literal content type with a
+body as empty media types) and the missing media types; parameters
+append each undeclared read with `schema: {type: string}`. Path
+parameters get none; with the operation behind a `$ref` a fact without
+an option says so. `plan/3` makes the suggestions again from the
+report it is given, skips an id no longer offered, both ids of one
+fact, the `operationId` options that would give two operations one id,
+and the pipeline options of operations sharing an endpoint that set one
+place (its name, its description, a side's check) to different values
+(equal ones are applied once), applies the definition options in turn
+to each operation's map
+and writes the keys that changed with
+`SourceText.put_operation_fields/4` (each key's lines replaced in the
+operation's block, or added at its end; the whole written from the map
+when the operation is not a block under `paths` or the text does not
+read back), and applies the pipeline options in turn to each stored
+pipeline map. `Mcp.DriftFixes` reads the report itself: `check/3`
+gives the definition's diff (`PipelineChangeSet.diff/2`) and
+`PipelineChangeSet.check/3` of the pipelines rendered with
+`PipelineText.render/2`; `save/4` passes `ApiDefinition.update/3` of
+the new `source` (with `Pipelines.in_transaction_context/0` and the
+caller's `expected_updated_at`) to `PipelineChangeSet.save/3` as its
+`:also`, which runs it in the change set's transaction after the
+pipelines and the mocks, so a refused definition rolls the pipelines
+back. `ApiDefinition.saved/3` skips a write whose context has
+`announce: :after_commit`, and `DriftFixes` calls
+`ApiDefinitions.saved/1` once the change set returned, as the change
+set announces its pipelines after the commit. Without a pipeline to
+change the definition is updated on its own. The Workbench's Fix drifts
+wizard and three MCP tools of `Mcp.ApiDefinitionTools` call it:
+`get_api_definition_drift_fixes` (`suggest/1`, the options without their
+`edit`), `check_api_definition_drift_fixes` (`check/3`) and
+`apply_api_definition_drift_fixes` (`save/4` with `allow_failing_tests`
+and `force`, no `updated_at`s: the plan is made from what is stored when
+the tool runs). The apply is a tenant admin's and asks first in the
+assistant (`Assistant.ToolScope`'s writes); the other two are read-only.
+
 [[body-transformations]]
 === Body transformations
 

@@ -4,7 +4,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   OpenAPI 3.1 documents whose `components.schemas` live in the schema
   registry under the definition's namespace. List, read, save, import an
   OpenAPI file, generate a document from the pipelines, read the drift
-  report and delete.
+  report, list, preview and apply its fixes (`Mcp.DriftFixes`, as the
+  Workbench's Fix drifts wizard does) and delete.
 
   The tools run with `authorize?: false`, as the other admin tools do; the
   policies below hold the role. A save goes through the resource's checks
@@ -17,6 +18,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   require Logger
 
   alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.Mcp.DriftFixes
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
@@ -347,6 +349,97 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       end
     end
 
+    action :get_api_definition_drift_fixes, :map do
+      description """
+      The fixes for an API definition's drift (saved side): per drifting
+      fact, options that change the definition or the pipeline, each with
+      an id; suggested is the side to prefer, reason why a fact has none.
+      Read-only.
+      """
+
+      argument :name, :string, allow_nil?: false, description: "The definition's name"
+
+      run fn input, context ->
+        with_context(context, "get_api_definition_drift_fixes", fn tenant_id, opts ->
+          with_definition(tenant_id, input.arguments.name, opts, fn definition ->
+            case DriftFixes.suggest(definition) do
+              {:ok, _report, items} ->
+                {:ok, %{fixes: Enum.map(items, &fix_json/1)}}
+
+              {:error, message} ->
+                Logger.warning("MCP drift fixes of #{definition.name}: #{message}")
+                {:error, message}
+            end
+          end)
+        end)
+      end
+    end
+
+    action :check_api_definition_drift_fixes, :map do
+      description """
+      Preview drift fixes by id, saving nothing: applied and skipped ids,
+      the document's changed lines, and the pipelines as
+      check_pipeline_changes shows them.
+      """
+
+      argument :name, :string, allow_nil?: false, description: "The definition's name"
+
+      argument :fix_ids, {:array, :string},
+        allow_nil?: false,
+        description: "Option ids, one per fact"
+
+      run fn input, context ->
+        with_context(context, "check_api_definition_drift_fixes", fn tenant_id, opts ->
+          with_definition(tenant_id, input.arguments.name, opts, fn definition ->
+            case DriftFixes.check(definition, input.arguments.fix_ids, fix_context(opts)) do
+              {:ok, checked} ->
+                {:ok,
+                 %{
+                   applied: checked.plan.applied,
+                   skipped: checked.plan.skipped,
+                   definition: checked.definition && %{diff: checked.definition.diff},
+                   pipelines: checked.pipelines
+                 }}
+
+              # `DriftFixes.check/3` logged it.
+              {:error, message} ->
+                {:error, message}
+            end
+          end)
+        end)
+      end
+    end
+
+    action :apply_api_definition_drift_fixes, :map do
+      description """
+      Save drift fixes by id: the document and the pipelines in one
+      transaction; a fix no longer offered is skipped. Refused when a
+      test fails or a draft is open, unless allowed.
+      """
+
+      argument :name, :string, allow_nil?: false, description: "The definition's name"
+
+      argument :fix_ids, {:array, :string},
+        allow_nil?: false,
+        description: "Option ids, one per fact"
+
+      argument :allow_failing_tests, :boolean,
+        default: false,
+        description: "Save although a test fails"
+
+      argument :force, :boolean,
+        default: false,
+        description: "Save although a draft is open"
+
+      run fn input, context ->
+        with_context(context, "apply_api_definition_drift_fixes", fn tenant_id, opts ->
+          with_definition(tenant_id, input.arguments.name, opts, fn definition ->
+            apply_fixes(definition, input.arguments, opts)
+          end)
+        end)
+      end
+    end
+
     action :list_api_definition_releases, :map do
       description "An API definition's releases, highest first: version, revision, dependencies taken, schema count, notes."
 
@@ -421,6 +514,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
              :get_api_definition,
              :generate_api_definition,
              :get_api_definition_drift,
+             :get_api_definition_drift_fixes,
+             :check_api_definition_drift_fixes,
              :list_api_definition_releases
            ]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole,
@@ -431,6 +526,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
              :save_api_definition,
              :import_api_definition,
              :add_pipeline_to_api_definition,
+             :apply_api_definition_drift_fixes,
              :release_api_definition,
              :delete_api_definition
            ]) do
@@ -465,6 +561,45 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
         ErrorLog.log("add a pipeline to an API definition", error)
         {:error, "The pipeline was not added: #{ErrorMessage.detailed(error)}"}
     end
+  end
+
+  defp fix_context(opts), do: %{tenant: opts[:tenant], actor: opts[:actor]}
+
+  defp apply_fixes(definition, args, opts) do
+    save_opts = [allow_failing_tests: args.allow_failing_tests, force: args.force]
+
+    # `DriftFixes.save/4` logged a refusal.
+    with {:ok, saved} <- DriftFixes.save(definition, args.fix_ids, fix_context(opts), save_opts) do
+      {:ok,
+       %{
+         applied: saved.applied,
+         skipped: saved.skipped,
+         api_definition: saved.definition && summary(saved.definition),
+         pipelines: saved.pipelines
+       }}
+    end
+  end
+
+  defp fix_json(item) do
+    %{
+      operation: item.operation,
+      fact: item.fact,
+      label: item.label,
+      suggested: item.suggested,
+      reason: item.reason,
+      options:
+        Enum.map(item.options, fn option ->
+          %{
+            id: option.id,
+            side: option.side,
+            title: option.title,
+            detail: option.detail,
+            pipeline: option.pipeline && pipeline_ref(option.pipeline)
+          }
+          |> Map.reject(fn {_key, value} -> is_nil(value) end)
+        end)
+    }
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
   end
 
   defp release(tenant_id, definition, args, opts) do

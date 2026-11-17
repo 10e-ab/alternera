@@ -250,6 +250,80 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
     before ++ new ++ rest
   end
 
+  @doc """
+  `text` with `fields` (`%{key => value}`) set on the operation at `path`
+  and `method` (lower case) of `document`, the map `text` reads as: a key
+  the operation has is written over, its lines replaced; a new one goes at
+  the end of the operation's block. Each is written by `YamlSource.write/1`
+  and indented as its neighbours, so the comments inside a replaced key
+  go and every other line stays as it is. A text whose operation is not a
+  block under `paths`, or a result that does not read back as `document`
+  with the fields set, is written from that map instead.
+  """
+  @spec put_operation_fields(String.t(), map(), {String.t(), String.t()}, map()) :: String.t()
+  def put_operation_fields(text, document, {path, method}, fields) do
+    expected =
+      update_in(document, ["paths", path, method], fn operation ->
+        Map.merge(operation || %{}, fields)
+      end)
+
+    lines = String.split(text, "\n")
+    unit = unit(lines)
+
+    written =
+      Enum.reduce_while(Enum.sort(fields), {:ok, lines}, fn {key, value}, {:ok, lines} ->
+        case operation_block(lines, path, method, unit) do
+          {:ok, block} -> {:cont, {:ok, put_field(lines, block, key, value)}}
+          :error -> {:halt, :error}
+        end
+      end)
+
+    with {:ok, lines} <- written,
+         joined = Enum.join(lines, "\n"),
+         {:ok, ^expected, _text} <- YamlSource.read(joined) do
+      joined
+    else
+      _other -> YamlSource.write(expected)
+    end
+  end
+
+  # The operation's key line, the range of its block and the indentation
+  # of its keys.
+  defp operation_block(lines, path, method, unit) do
+    with {:ok, paths} <- top_key(lines, "paths"),
+         {first, last} = block(lines, paths, 0),
+         indent when is_integer(indent) <- child_indent(lines, first, last),
+         {:ok, item} <- key_in(lines, path, first, last, indent),
+         {item_first, item_last} = block(lines, item, indent),
+         item_indent when is_integer(item_indent) <- child_indent(lines, item_first, item_last),
+         {:ok, at} <- key_in(lines, method, item_first, item_last, item_indent) do
+      {op_first, op_last} = block(lines, at, item_indent)
+      {:ok, {at, op_first, op_last, child_indent(lines, op_first, op_last) || item_indent + unit}}
+    else
+      _other -> :error
+    end
+  end
+
+  defp put_field(lines, {at, first, last, indent}, key, value) do
+    new = yaml_lines(%{key => value}, indent)
+
+    case Enum.find(first..last//1, &field_line?(Enum.at(lines, &1), key, indent)) do
+      nil ->
+        insert_after(lines, max(last, at), new)
+
+      index ->
+        {_first, field_last} = block(lines, index, indent)
+        {before, rest} = Enum.split(lines, index)
+        before ++ new ++ Enum.drop(rest, max(field_last, index) - index + 1)
+    end
+  end
+
+  # `key:` at `indent`, with its value on the line or under it.
+  defp field_line?(line, key, indent) do
+    indent(line) == indent and
+      Regex.match?(~r/\A\s*["']?#{Regex.escape(key)}["']?\s*:(\s|\z)/, line)
+  end
+
   # ---- Cutting ---------------------------------------------------------------
 
   defp yaml(text) do

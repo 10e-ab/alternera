@@ -50,9 +50,13 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # 2026-11-16: list_api_definition_releases and release_api_definition,
     # since a pipeline release refuses a step linked to an unreleased
     # definition and the agent otherwise cannot release one; about 800
-    # bytes, with the version argument of create_pipeline_release.
-    config_only: %{tools: 157_800, count: 201},
-    masked: %{tools: 194_300, count: 239},
+    # bytes, with the version argument of create_pipeline_release. 204
+    # and 242 on 2026-11-17: get_, check_ and apply_api_definition_drift_
+    # fixes, the Fix drifts wizard's fixes, where the agent otherwise
+    # rewrote the document and the pipelines by hand from the drift
+    # report; about 1,150 bytes.
+    config_only: %{tools: 159_000, count: 204},
+    masked: %{tools: 195_500, count: 242},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

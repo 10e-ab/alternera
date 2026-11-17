@@ -275,6 +275,56 @@ A pipeline with a [**Serve API definition**](plugin-serve_api.md) step
 naming this definition is not listed among the pipelines the definition
 does not describe: it serves the document.
 
+### Fixing drift
+
+Tenant admins get **Fix drifts** above the list when facts can be fixed,
+with how many. It walks through the drifting operations one at a time
+and, for each fact that differs, offers to change the definition, to
+change the pipeline, or to leave it, with the suggested choice already
+picked. **Previous** and **Next** move between operations, and
+**Review**, from any operation, shows what the chosen fixes would do
+before anything is saved:
+the lines of the document that change, the lines of each pipeline that
+change, and the pipelines' tests, run with the changes. **Apply** saves
+the definition and the pipelines together; if a test fails, **Apply
+anyway** saves them all the same. **Cancel** leaves everything as it was.
+
+The fixes work on the saved definition and the saved pipelines, so
+**Fix drifts** waits while the definition has unsaved changes, and is not
+offered on the **Live** side, which shows what releases serve.
+
+What each fact can be fixed with:
+
+- **Name** and **Summary**: the `operationId` or `summary` takes the
+  pipeline's name or description, or the pipeline takes the
+  definition's. Renaming a pipeline keeps the pipelines that call it
+  working.
+- **Request body** and **Responses**: the definition takes the schema
+  the pipeline's **Validate JSON** step checks, or the pipeline's
+  **Validate JSON** step becomes a [**Validate API
+  definition**](plugin-validate_api.md) step that checks the body against
+  this definition, so the two cannot drift apart again. Where the pipeline
+  checks nothing, a check can be added, but it is not suggested: requests
+  or responses that pass today may then fail. A check that a shared,
+  wrapping pipeline holds is not changed, since it checks other operations
+  too.
+- **Scopes**, **Answers** and **Parameters** change the definition only:
+  the scopes go on the operation's security scheme, a status the
+  pipelines answer becomes a response, and a header or query parameter
+  they read becomes a parameter.
+- **Path parameters** have no fix: renaming them renames them for every
+  operation under the path, and the pipeline's path decides what it
+  matches.
+
+A fact that cannot be fixed says why. The document keeps its comments,
+except inside a part a fix rewrites. If the definition or a pipeline was
+saved by someone else while the wizard was open, or someone has a pipeline
+open with unsaved changes, nothing is saved and the wizard says why.
+
+The [assistant](assistant.md) can do the same: it lists the fixes,
+shows what the chosen ones would change, and asks before it applies
+them.
+
 ## From a pipeline
 
 A saved pipeline shows where it stands in the API definitions in an

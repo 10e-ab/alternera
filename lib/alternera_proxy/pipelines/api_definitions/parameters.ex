@@ -294,7 +294,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Parameters do
         pipeline: names(reads),
         status: if(undeclared == [], do: :same, else: :pipeline_only),
         note: if(notes == [], do: nil, else: Enum.join(notes, "\n")),
-        to_definition_only: false
+        to_definition_only: false,
+        findings: %{
+          undeclared:
+            Enum.map(undeclared, fn {_key, [first | _]} -> Map.take(first, [:in, :name]) end)
+        }
       }
     end
   end

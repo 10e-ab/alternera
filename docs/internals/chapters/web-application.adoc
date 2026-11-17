@@ -2611,7 +2611,18 @@ definition, on a pipeline the report lists as undocumented and its
 `addable` marks `:ok`, writes that pipeline's operations into the text the
 editor holds (`ApiDefinitions.AddPipeline.source/3`, through
 `SourceText.add_operations/3`), switches to the Document sub-tab and
-shows what it added (`added`); nothing is saved until Save. A saved, non-private
+shows what it added (`added`); nothing is saved until Save. Fix drifts
+opens `Workbench.ApiDefinitionFixWizard` in the Drift sub-tab: its state
+(`fix` in the item's state; the button's count, `fixable`, is
+`ApiDefinitions.DriftFix.suggest/2` over each saved-side report the tab
+reads) holds the fixable items by operation, the option chosen per item
+(the suggested one at first) and the definition's and pipelines'
+`updated_at` as read when it opened. Review runs `Mcp.DriftFixes.check/3`
+in a `start_async`, Apply runs `Mcp.DriftFixes.save/4` with those
+`updated_at`s (and `allow_failing_tests` for Apply anyway), refused while
+the tab has unsaved changes; a saved result reads the tab again as Save
+does. A check or save still running when the tab is left is lost with
+the component, and the wizard reopens saying so. A saved, non-private
 pipeline's API section (`PipelinesLive.ApiSection`, a LiveComponent) is
 drawn under its card on the flow canvas, after the Schedules sheet (not
 while Parallel or Text hide the canvas, nor at an earlier revision), and

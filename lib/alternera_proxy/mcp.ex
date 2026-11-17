@@ -1272,6 +1272,24 @@ defmodule AlterneraProxy.Mcp do
       description "Add a pipeline's operations to an API definition's document and save it."
     end
 
+    tool :get_api_definition_drift_fixes,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :get_api_definition_drift_fixes do
+      description "List the fixes for an API definition's drift."
+    end
+
+    tool :check_api_definition_drift_fixes,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :check_api_definition_drift_fixes do
+      description "Preview drift fixes without saving."
+    end
+
+    tool :apply_api_definition_drift_fixes,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :apply_api_definition_drift_fixes do
+      description "Save drift fixes to the definition and pipelines."
+    end
+
     tool :list_api_definition_releases,
          AlterneraProxy.Mcp.ApiDefinitionTools,
          :list_api_definition_releases do

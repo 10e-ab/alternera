@@ -211,6 +211,111 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert inspect(error) =~ "already has GET /orders"
   end
 
+  test "drift fixes are listed, previewed and applied", ctx do
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Read order",
+          host_pattern: @host,
+          priority: 100,
+          conditions: [
+            %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            %{"type" => "path", "operator" => "template", "pattern" => "/orders/{id}"}
+          ],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
+        },
+        tenant: ctx.tenant.id,
+        authorize?: false
+      )
+      |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+
+    source = """
+    openapi: 3.1.0
+    info: {title: Shop, version: "1"}
+    paths:
+      /orders/{id}:
+        get:
+          operationId: getOrder  # kept
+          summary: Reads one order
+          parameters:
+            - {name: id, in: path, required: true}
+          responses:
+            "200": {description: ok}
+    """
+
+    assert {:ok, %{created: true}} =
+             run(
+               :save_api_definition,
+               %{name: "Shop", namespace: "shop", hosts: [@host], source: source},
+               ctx
+             )
+
+    assert {:ok, %{fixes: fixes}} = run(:get_api_definition_drift_fixes, %{name: "Shop"}, ctx)
+    name = Enum.find(fixes, &(&1.fact == :name))
+    summary = Enum.find(fixes, &(&1.fact == :summary))
+    assert name.operation == "GET /orders/{id}"
+
+    assert %{side: :pipeline, pipeline: %{name: "Read order"}} =
+             Enum.find(summary.options, &(&1.side == :pipeline))
+
+    refute Enum.any?(fixes, fn fix -> Enum.any?(fix.options, &Map.has_key?(&1, :edit)) end)
+
+    ids = [
+      Enum.find(name.options, &(&1.side == :definition)).id,
+      Enum.find(summary.options, &(&1.side == :pipeline)).id
+    ]
+
+    assert {:ok, %{applied: ^ids, skipped: [], definition: %{diff: diff}, pipelines: checked}} =
+             run(:check_api_definition_drift_fixes, %{name: "Shop", fix_ids: ids}, ctx)
+
+    assert Enum.any?(diff, &(&1 =~ "operationId: Read order"))
+    assert [%{diff: lines}] = checked.pipelines
+    assert Enum.any?(lines, &(&1 =~ "Reads one order"))
+
+    assert {:ok, %{source: ^source}} = run(:get_api_definition, %{name: "Shop"}, ctx)
+
+    assert {:ok, %{applied: ^ids, api_definition: %{revision: 2}}} =
+             run(:apply_api_definition_drift_fixes, %{name: "Shop", fix_ids: ids}, ctx)
+
+    assert {:ok, %{source: saved}} = run(:get_api_definition, %{name: "Shop"}, ctx)
+    assert saved =~ "operationId: Read order"
+
+    assert Ash.get!(Pipeline, pipeline.id, tenant: ctx.tenant.id, authorize?: false).description ==
+             "Reads one order"
+
+    assert {:ok, %{fixes: []}} = run(:get_api_definition_drift_fixes, %{name: "Shop"}, ctx)
+
+    # A fix applied already is no longer offered: skipped, nothing saved.
+    assert {:ok, %{applied: [], skipped: [%{reason: reason}, _]}} =
+             run(:apply_api_definition_drift_fixes, %{name: "Shop", fix_ids: ids}, ctx)
+
+    assert reason =~ "no longer offered"
+  end
+
+  test "a log viewer previews drift fixes but cannot apply them", ctx do
+    viewer = %{ctx | actor: TestHelpers.member_with_key(ctx.tenant, :log_viewer)}
+
+    assert {:ok, %{created: true}} =
+             run(
+               :save_api_definition,
+               %{
+                 name: "Shop",
+                 namespace: "shop",
+                 hosts: [@host],
+                 source: "openapi: 3.1.0\ninfo: {title: Shop, version: '1'}\npaths: {}\n"
+               },
+               ctx
+             )
+
+    assert {:ok, %{fixes: []}} = run(:get_api_definition_drift_fixes, %{name: "Shop"}, viewer)
+
+    assert {:error, %Ash.Error.Forbidden{}} =
+             run(:apply_api_definition_drift_fixes, %{name: "Shop", fix_ids: []}, viewer)
+  end
+
   test "generate, save, drift and versions", ctx do
     Pipeline
     |> Ash.Changeset.for_create(

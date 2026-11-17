@@ -4,7 +4,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
   handle it (`ApiDefinitions.Links`) and each fact on which the definition
   and the pipelines disagree: the endpoint for every fact but the bodies,
   the whole chain for those. Read-only: nothing here changes a
-  pipeline or the definition (the apply actions are a later step).
+  pipeline or the definition; `ApiDefinitions.DriftFix` makes the fixes
+  from the report, the Answers and Parameters facts' `findings` included
+  (every other fact's are nil).
 
   Two sides can be compared (`side:`):
 
@@ -91,7 +93,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
           pipeline: term(),
           status: status(),
           note: String.t() | nil,
-          to_definition_only: boolean()
+          to_definition_only: boolean(),
+          findings: map() | nil
         }
 
   @doc """
@@ -304,7 +307,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Drift do
       pipeline: pipeline,
       status: Keyword.get_lazy(opts, :status, fn -> status(definition, pipeline) end),
       note: Keyword.get(opts, :note),
-      to_definition_only: Keyword.get(opts, :to_definition_only, false)
+      to_definition_only: Keyword.get(opts, :to_definition_only, false),
+      findings: nil
     }
   end
 
