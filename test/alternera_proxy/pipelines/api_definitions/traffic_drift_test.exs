@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDriftTest do
 
   import AlterneraProxy.ListFixtures, only: [create_http_exchange: 2]
 
+  alias AlterneraProxy.PipelineFactory
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions.Infer
   alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
@@ -270,6 +271,39 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDriftTest do
     responses = Enum.map(samples, & &1.response)
     assert Enum.count(responses, &(&1 == :cut)) == 1
     assert Enum.count(responses, &match?({:json, _}, &1)) == 2
+  end
+
+  test "what a Serve API definition step answered is not traffic", ctx do
+    pipeline_id = Ecto.UUID.generate()
+    answered = %{answered_by: "pipeline", applied_pipeline_ids: [pipeline_id]}
+
+    steps = [
+      %{"id" => "serve", "plugin" => "serve_api", "outcome" => "responded"},
+      %{"id" => "mock", "plugin" => "respond", "outcome" => "responded"}
+    ]
+
+    served =
+      exchange(ctx, "GET", "https://#{@host}/v1/openapi.json", Map.merge(json("{}"), answered))
+
+    # The same pipeline answering with another step, or letting the
+    # upstream answer, is traffic.
+    mocked = exchange(ctx, "GET", "https://#{@host}/v1/carts/8", Map.merge(json("{}"), answered))
+    exchange(ctx, "GET", "https://#{@host}/v1/carts/7", %{applied_pipeline_ids: [pipeline_id]})
+
+    for {exchange, step_id} <- [{served, "serve"}, {mocked, "mock"}] do
+      PipelineFactory.insert_pipeline_execution(%{
+        tenant_id: ctx.tenant.id,
+        pipeline_id: pipeline_id,
+        exchange_id: exchange.id,
+        summary: %{
+          "steps" => steps,
+          "answered_by" => %{"pipeline_id" => pipeline_id, "step_id" => step_id}
+        }
+      })
+    end
+
+    {:ok, samples} = Traffic.samples(ctx.tenant.id, [@host], ctx.user)
+    assert samples |> Enum.map(& &1.path) |> Enum.sort() == ["/v1/carts/7", "/v1/carts/8"]
   end
 
   test "the samples infer a document", ctx do

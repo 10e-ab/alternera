@@ -10,7 +10,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
   `window_days/0` days, the newest `limit/0` of them, both directions,
   with one of the methods an OpenAPI operation can have
   (`Operations.methods/0`): a `CONNECT` tunnel or a `PURGE` is no
-  operation. A definition with no hosts reads nothing.
+  operation. An exchange a Serve API definition step answered (the step
+  its pipeline execution names as the one that answered) is a
+  definition's document, not a request to the API, and is left out. A
+  definition with no hosts reads nothing.
 
   Each becomes a sample of what the checks need, read within the reader's
   masking access (`MaskingAccess.scope/2`): the query is masked
@@ -149,6 +152,21 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
       where:
         e.tenant_id == ^tenant_id and is_nil(e.parent_exchange_id) and
           e.requested_at >= ^since and fragment("upper(?)", e.method) in ^methods(),
+      # Served by a Serve API definition step: the execution of the
+      # pipeline that answered names the step, as recorded then.
+      where:
+        not fragment(
+          """
+          coalesce(? = 'pipeline', false) AND EXISTS (
+            SELECT 1 FROM pipeline_executions pe,
+              jsonb_array_elements(pe.summary->'steps') step
+            WHERE pe.exchange_id = ?
+              AND step->>'id' = pe.summary->'answered_by'->>'step_id'
+              AND step->>'plugin' = 'serve_api')
+          """,
+          e.answered_by,
+          e.id
+        ),
       where:
         fragment(
           "lower(substring(? from '^[a-zA-Z][a-zA-Z0-9+.-]*://(\\?:[^/@]*@)\\?([^/:\\?#]+)')) = ANY(?)",

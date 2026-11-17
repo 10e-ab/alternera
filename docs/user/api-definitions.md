@@ -57,7 +57,11 @@ admins add a definition in one of four ways:
   left out are listed above the table, each with the reason.
 - **From traffic** writes a document from the requests the proxy
   recorded to the hosts you pick in the last 7 days (the newest 2,000),
-  read within what you may see unmasked. It takes an operation for each
+  read within what you may see unmasked. A request a
+  [Serve API definition](plugin-serve_api.md) step answered is a
+  document, not a call to the API, and is left out, here and in
+  **Check traffic**; what another step of the same pipeline answered is
+  read. It takes an operation for each
   method and path, turning what looks like an id (a number, a UUID, a long
   hex or token string) or a place with ten or more different values
   under one collection (`/users/alice`, `/users/bob`, ...) into

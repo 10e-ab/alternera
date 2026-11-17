@@ -6910,7 +6910,12 @@ method an OpenAPI operation can have (`Operations.methods/0`, compared
 upper-cased in SQL: a `CONNECT` tunnel or a `PURGE` is not read); the
 host is taken from the stored `url` in SQL (a `substring` on the
 scheme-and-userinfo prefix, lower-cased), `= ANY` for exact hosts and
-`LIKE ANY` for `*.suffix` ones (`%.suffix`, so not the bare domain). The
+`LIKE ANY` for `*.suffix` ones (`%.suffix`, so not the bare domain). An
+exchange with `answered_by` `"pipeline"` that one of its
+`pipeline_executions` says a `serve_api` step answered (the step its
+`summary.answered_by.step_id` names, among `summary.steps`, as recorded
+then) is not read: it is a definition's document, not a request to the
+API. Another step of the same pipeline answering is read. The
 rows are streamed (`Repo.stream/2`, 200 a batch, in a transaction of at
 most two minutes), and a cut body (`*_is_truncated`, `:capture_failed`,
 or a `*_body_size` over the tenant's `Settings.get_body_inspect_max_bytes/1`,
