@@ -515,9 +515,9 @@ defmodule AlterneraProxy.Plugin do
   `refuses:` gets its refusals declared this way from `use`. A type
   listed with several statuses (Validate API's `{"validation", 400}`,
   `{"validation", 404}` and `{"validation", 405}` on a request) keeps any
-  of them. A status
-  raised on purpose (a Fail step, a script's `fail(...)`, `on_purpose`)
-  is the author's own and needs no declaration.
+  of them. A status raised on purpose (a Fail step, a script's
+  `fail(...)`, `on_purpose`) is the author's own and needs no
+  declaration.
 
   ## The answers a step makes
 
