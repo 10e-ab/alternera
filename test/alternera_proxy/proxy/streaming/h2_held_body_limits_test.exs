@@ -177,6 +177,36 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HeldBodyLimitsTest do
       assert resp_body == Enum.map_join(~w(a b c d e f g h), &:binary.copy(&1, 400_000))
       assert_no_held_files(ctx.scratch)
     end
+
+    # The client's window stays at its 65,535-byte default while the
+    # upstream sends the rest: the held start cannot be read out of its
+    # file, so the live DATA queues behind it, in the source's tail. A
+    # source with no tail yet once crashed the connection here.
+    test "the upstream's DATA queues behind a held start the client's window holds back",
+         ctx do
+      tenant =
+        pipeline(
+          ctx.tenant,
+          %{
+            body_max_bytes: 1_200_000,
+            over_limit: "bypass",
+            conditions: [%{"type" => "path", "pattern" => "/download", "operator" => "equals"}],
+            request_transformations: [],
+            response_transformations: [@holds]
+          },
+          %{body_inspect_max_bytes: 1024}
+        )
+
+      conn = send_request(connect(tenant.id), 1, get_headers(ctx.authority, "/download"))
+      Process.sleep(500)
+      conn = open_receive_windows(conn, 1, 4_000_000)
+
+      {_conn, status, resp_body, _headers} = read_response(conn, 1)
+
+      assert status == "200"
+      assert resp_body == Enum.map_join(~w(a b c d e f g h), &:binary.copy(&1, 400_000))
+      assert_no_held_files(ctx.scratch)
+    end
   end
 
   describe "the disk budget for held bodies" do

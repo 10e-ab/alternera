@@ -12961,12 +12961,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # upstream's window: its bytes are credited when they are written.
   defp send_data_with_flow_control(state, sid, bytes, end_stream?) do
     case Map.get(Map.get(state, :send_sources, %{}), sid) do
+      # A fresh source has no `tail` yet: `Map.merge/2`, not `%{source | …}`,
+      # which raised when upstream DATA came before the file was read out.
       %{} = source ->
-        put_source(state, sid, %{
-          source
-          | tail: [Map.get(source, :tail, []) | bytes],
+        put_source(
+          state,
+          sid,
+          Map.merge(source, %{
+            tail: [Map.get(source, :tail, []) | bytes],
             end_stream?: source.end_stream? or end_stream?
-        })
+          })
+        )
 
       nil ->
         send_data_now(state, sid, bytes, end_stream?)
