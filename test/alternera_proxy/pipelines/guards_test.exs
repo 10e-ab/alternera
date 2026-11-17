@@ -188,6 +188,19 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       assert Guards.refusal("throttled", 1_000) == %{status: 429, retry_after_ms: 1_000}
       assert Guards.refusal("circuit_open", nil) == %{status: 503, retry_after_ms: nil}
     end
+
+    # `refusal_status/1` reads the status with no retry time; a gate whose
+    # status depended on one would make the declared status disagree with
+    # the refusal the runner sends.
+    test "refusal_status/1 is the status a refusal answers, with or without a retry time" do
+      for type <- ["throttled", "circuit_open"], retry <- [nil, 1, 60_000] do
+        assert Guards.refusal_status(type) == Guards.refusal(type, retry).status
+      end
+
+      assert Guards.refusal_status("throttled") == 429
+      assert Guards.refusal_status("circuit_open") == 503
+      assert Guards.refusal_status("rate_limited") == nil
+    end
   end
 
   # ── the save checks ───────────────────────────────────────────────────
