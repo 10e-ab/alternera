@@ -2790,7 +2790,19 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
           :if={!@sending && !@response && !@response_error}
           class="flex flex-col items-center justify-center h-64 text-gray-600 dark:text-gray-300"
         >
-          <.icon name="hero-paper-airplane" class="w-8 h-8 mb-2" />
+          <%!-- Submits the request form from outside it (`form=`), as Send
+               does, so the send is the same in every way. --%>
+          <button
+            type="submit"
+            form={"#{@id}-form"}
+            id={"#{@id}-send-placeholder"}
+            disabled={@url == ""}
+            class="alternera-icon-btn mb-2 p-2"
+            aria-label="Send the request"
+            title="Send the request"
+          >
+            <.icon name="hero-paper-airplane" class="w-8 h-8" />
+          </button>
           <p class="text-sm">Send the request to see the response here</p>
         </div>
 

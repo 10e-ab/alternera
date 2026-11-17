@@ -65,7 +65,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
 
   def heading(assigns) do
     ~H"""
-    <div id={@dom_prefix <> "pipeline-editor-heading"} class={heading_row_class()}>
+    <div id={@dom_prefix <> "pipeline-editor-heading"} class={heading_row_class(@embedded)}>
       <%!-- An h2: under the page's h1, or beside the Workbench dialog's h2,
            it skips no level. --%>
       <h2 class="text-lg font-bold text-gray-900 dark:text-white">
@@ -319,8 +319,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
   # is off. `--alternera-editor-top` moves it, and the column and section headers
   # stacked under it, below whatever sticks above the editor: the flow's
   # Parallel mode row (`.alternera-flow[data-layout="parallel"]` in app.css).
-  defp heading_row_class,
+  # Embedded in the flow, nothing floats over its end (the flow's own header
+  # is above it), so it keeps no room for the controls (`pr-36`) and its
+  # last tool (the flow's Send request) ends at the right edge.
+  defp heading_row_class(embedded?),
     do:
-      "sticky top-[calc(var(--alternera-editor-top,0px)-1rem)] -mt-4 pt-4 h-14 z-20 mb-2 pr-36 flex items-center gap-3 bg-white dark:bg-gray-800 " <>
+      "sticky top-[calc(var(--alternera-editor-top,0px)-1rem)] -mt-4 pt-4 h-14 z-20 mb-2 #{if embedded?, do: "", else: "pr-36 "}flex items-center gap-3 bg-white dark:bg-gray-800 " <>
         EnabledSwitch.heading_class()
 end

@@ -448,6 +448,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       # The flow's Parallel layout (`FlowParallel`): its tabs hold the flow,
       # History and Tests, and it folds a column per tab.
       |> assign_new(:embedded, fn -> false end)
+      # The flow's Send request in the heading line, `%{id, target}` from
+      # `FlowParallelEditor`; nil where the flow offers none.
+      |> assign_new(:send_request, fn -> nil end)
       # The Workbench tab the editor is drawn in (`notify_host/2`); nil on a page.
       |> assign_new(:host_tag, fn -> nil end)
       |> assign_new(:force_collapsed, fn -> "" end)
@@ -1341,6 +1344,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
               }
               target={@myself}
             />
+            <%!-- The flow's event, so the flow's target (nil on the page:
+               its LiveView). --%>
+            <.alternera_button
+              :if={@send_request}
+              id={@send_request.id}
+              size="sm"
+              variant="secondary"
+              class="shrink-0"
+              phx-click="flow_execution_replay"
+              phx-target={@send_request.target}
+            >
+              <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send request
+            </.alternera_button>
           </:tools>
         </Heading.heading>
 
