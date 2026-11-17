@@ -1399,7 +1399,8 @@ outside a spool) and a response cache's copies are stored bodies, kept
 until retention removes them, and are not counted. `set_limit/2`
 replaces the limit of a running instance, in the budget's own process so
 two changes at once cannot lose one; a restart recreates the tables
-empty.
+empty, so the files claimed before it go uncounted until they are
+removed, and claims made while the process is down succeed uncounted.
 `HeldDiskBudget.body_max_bytes/0` is the ceiling on one held body
 (`held_body_max_bytes`, `ALTERNERA_PROXY_HELD_BODY_MAX_BYTES`, 1 GiB by
 default), which bounds every hold.

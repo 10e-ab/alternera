@@ -120,9 +120,10 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   budget at once when the spool spills) and `:recording` (true for a spool
   that keeps a body for the recording alone: a full disk budget stops it
   instead of failing it). `:disk_budget` names the budget it claims from,
-  `Proxy.HeldDiskBudget` by default (a test's own instance). An `:exchange_id` with a `_`, or a `:side` that is not one of
-  the sides `BodyStorage.held_file?/1` names, raises `ArgumentError`: the
-  sweep could never match its file.
+  `Proxy.HeldDiskBudget` by default (a test's own instance). An
+  `:exchange_id` with a `_`, or a `:side` that is not one of the sides
+  `BodyStorage.held_file?/1` names, raises `ArgumentError`: the sweep
+  could never match its file.
   """
   @spec open(keyword()) :: t()
   def open(opts) do

@@ -31,6 +31,11 @@ defmodule AlterneraProxy.Proxy.HeldDiskBudget do
   whose file is gone and gives them back. Claims are counted as the memory budget's are
   (`Proxy.HeldBytesBudget`): an `:atomics` sum and an ETS ledger, from the
   claiming process, no call.
+
+  A restart of this process starts the sum at 0: files claimed before it
+  are no longer counted (their release finds no row), and until it is back
+  every claim succeeds uncounted. The budget undercounts for as long as
+  those files live, never overcounts.
   """
 
   use GenServer
