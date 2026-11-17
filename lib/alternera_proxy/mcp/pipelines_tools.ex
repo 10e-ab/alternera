@@ -1598,6 +1598,19 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       run fn input, context -> ReleaseApi.new_preview_token(input.arguments, context) end
     end
 
+    action :set_pipeline_release_control, :map do
+      description """
+      Switch release control, and whether a release needs released API definitions and schemas, as the Releases tab's switches do; give either or both. Turning control on releases what is served now; off, what is stored goes live. The same as POST /tenants/:tenant_id/pipeline-releases/control.
+      """
+
+      argument :release_control, :boolean, description: "On (true) or off (false)"
+
+      argument :require_released_apis, :boolean,
+        description: "Refuse a release whose steps read a draft definition or schema"
+
+      run fn input, context -> ReleaseApi.set_control(input.arguments, context) end
+    end
+
     action :revoke_release_preview_token, :map do
       description """
       Revoke the preview token. The same as DELETE /tenants/:tenant_id/pipeline-releases/preview-token.
@@ -1892,6 +1905,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
              :discard_pipeline_release,
              :new_release_preview_token,
              :revoke_release_preview_token,
+             :set_pipeline_release_control,
              :create_pipeline,
              :create_pipeline_from_exchange,
              :update_pipeline,

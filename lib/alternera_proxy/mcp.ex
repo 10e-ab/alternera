@@ -615,6 +615,14 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    tool :set_pipeline_release_control,
+         AlterneraProxy.Mcp.PipelinesTools,
+         :set_pipeline_release_control do
+      description """
+      Switch release control, and whether a release needs released API definitions and schemas, as the Releases tab's switches do; give either or both. Turning control on releases what is served now; off, what is stored goes live. The same as POST /tenants/:tenant_id/pipeline-releases/control.
+      """
+    end
+
     tool :revoke_release_preview_token,
          AlterneraProxy.Mcp.PipelinesTools,
          :revoke_release_preview_token do

@@ -148,7 +148,12 @@ defmodule AlterneraProxy.Pipelines.Store.Ring do
   def handle_info({ref, _join_or_leave, _other_group, _pids}, %{pg_ref: ref} = state),
     do: {:noreply, state}
 
-  def handle_info({:store_configs_changed, tenant_id}, state) do
+  # A change made here dropped this node's copy already
+  # (`Limits.broadcast_invalidate/1`).
+  def handle_info({:store_configs_changed, _tenant_id, origin}, state) when origin == node(),
+    do: {:noreply, state}
+
+  def handle_info({:store_configs_changed, tenant_id, _origin}, state) do
     Limits.invalidate(tenant_id)
     {:noreply, state}
   end

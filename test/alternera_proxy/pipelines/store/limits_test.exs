@@ -82,6 +82,46 @@ defmodule AlterneraProxy.Pipelines.Store.LimitsTest do
     assert max == Defaults.store_max_entries()
   end
 
+  describe "a change to a store's row" do
+    # The changing node dropped its copy already; its Ring dropping it again,
+    # whenever the message arrives, would throw away a copy read since, and
+    # a process that cannot read the database (a script's) would then count
+    # every store as secret.
+    test "is not dropped a second time by this node's Ring", %{tenant: t} do
+      ring = AlterneraProxy.Pipelines.Store.Ring
+
+      # Held, the Ring reads its message only after the copy is read again,
+      # as a busy one does.
+      :ok = :sys.suspend(ring)
+
+      try do
+        {:ok, _} =
+          StoreConfig.upsert(t.id, "plain", %{secret: false}, authorize?: false, tenant: t.id)
+
+        refute Limits.secret?(t.id, {:named, "plain"})
+      after
+        :sys.resume(ring)
+      end
+
+      _ = :sys.get_state(ring)
+
+      assert [{_tenant, %{"plain" => _row}, _at}] = :ets.lookup(:pipeline_store_limits, t.id)
+    end
+
+    test "on another node drops this node's copy", %{tenant: t} do
+      refute Limits.secret?(t.id, {:named, "plain"})
+      assert [_cached] = :ets.lookup(:pipeline_store_limits, t.id)
+
+      send(
+        AlterneraProxy.Pipelines.Store.Ring,
+        {:store_configs_changed, t.id, :"elsewhere@127.0.0.1"}
+      )
+
+      _ = :sys.get_state(AlterneraProxy.Pipelines.Store.Ring)
+      assert [] = :ets.lookup(:pipeline_store_limits, t.id)
+    end
+  end
+
   describe "when the store configs cannot be read" do
     # A tenant id that is not a uuid makes the read fail, as an outage does.
     test "every store counts as secret, and the failure is remembered" do

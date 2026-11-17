@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
       route :get, "/", :api_list
       route :post, "/", :api_create
       route :post, "/preview-token", :api_new_preview_token
+      route :post, "/control", :api_set_control
       route :delete, "/preview-token", :api_revoke_preview_token
       route :get, "/:id", :api_get
       route :post, "/:id/activate", :api_activate
@@ -121,6 +122,16 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
         description: "Hours until it expires (default 720, 30 days)"
 
       run fn input, context -> ReleaseApi.new_preview_token(input.arguments, context) end
+    end
+
+    action :api_set_control, :map do
+      description "Switch release control and whether a release needs released API " <>
+                    "definitions; either may be left out. Turning release control on " <>
+                    "releases what is served, so traffic does not change."
+
+      argument :release_control, :boolean
+      argument :require_released_apis, :boolean
+      run fn input, context -> ReleaseApi.set_control(input.arguments, context) end
     end
 
     action :api_revoke_preview_token, :map do
@@ -231,7 +242,8 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
              :api_activate,
              :api_discard,
              :api_new_preview_token,
-             :api_revoke_preview_token
+             :api_revoke_preview_token,
+             :api_set_control
            ]) do
       forbid_if {AlterneraProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
       authorize_if {AlterneraProxy.Checks.ActorTenantMembership, roles: [:tenant_admin]}

@@ -10,6 +10,7 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
   alias AlterneraProxy.Assistant.ToolScope
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Releases
@@ -57,6 +58,51 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
     conn
     |> put_req_header("authorization", "Bearer #{api_key.__metadata__[:plaintext_api_key]}")
     |> put_req_header("content-type", "application/vnd.api+json")
+  end
+
+  # A step naming an API definition without a version reads its draft,
+  # which a release refuses while released definitions are required
+  # (`ApiDefinitions.DraftLinks`).
+  defp draft_linked_pipeline!(ctx) do
+    {:ok, _definition} =
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Shop",
+          namespace: "shop",
+          hosts: ["releases-api.example.com"],
+          base_path: "/v1",
+          document: %{
+            "openapi" => "3.1.0",
+            "info" => %{"title" => "Shop", "version" => "1"},
+            "paths" => %{}
+          }
+        },
+        actor: ctx.admin,
+        tenant: ctx.tenant.id
+      )
+
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: ctx.tenant.id,
+        name: "Draft linked",
+        host_pattern: "releases-api.example.com",
+        priority: 50,
+        before: [
+          %{
+            "id" => "check",
+            "plugin" => "validate_api",
+            "settings" => %{"api_definition" => "Shop"}
+          }
+        ],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
+      },
+      tenant: ctx.tenant.id,
+      actor: ctx.admin
+    )
+    |> Ash.create!(tenant: ctx.tenant.id)
   end
 
   defp base(ctx), do: "/api/tenants/#{ctx.tenant.id}/pipeline-releases"
@@ -135,6 +181,71 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
       assert conn.status == 403
     end
 
+    test "release control and the released-definitions rule are switched", ctx do
+      admin = fn -> key_conn(build_conn(), ctx.tenant, :tenant_admin) end
+      control = fn args -> admin.() |> post("#{base(ctx)}/control", body(args)) end
+
+      assert %{"release_control" => false, "release" => nil} =
+               control.(%{release_control: false}) |> json_response(201)
+
+      # Turned on again, it releases what is served: the release is active.
+      assert %{
+               "release_control" => true,
+               "require_released_apis" => true,
+               "release" => %{"state" => "active", "name" => "Release control turned on"}
+             } =
+               control.(%{release_control: true, require_released_apis: true})
+               |> json_response(201)
+
+      # Leaving one out keeps it; what is already so changes nothing.
+      assert %{"release_control" => true, "require_released_apis" => false} =
+               control.(%{require_released_apis: false}) |> json_response(201)
+
+      assert %{"release_control" => true, "require_released_apis" => false} =
+               control.(%{release_control: true}) |> json_response(201)
+
+      assert {:ok, %{release_control: true, release_requires_released_apis: false}} =
+               Ash.get(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
+
+      conn =
+        build_conn()
+        |> key_conn(ctx.tenant, :test_admin)
+        |> post("#{base(ctx)}/control", body(%{release_control: false}))
+
+      assert conn.status == 403
+    end
+
+    test "a requirement turned off goes before release control is turned on", ctx do
+      control = fn args ->
+        build_conn()
+        |> key_conn(ctx.tenant, :tenant_admin)
+        |> post("#{base(ctx)}/control", body(args))
+      end
+
+      assert %{"release_control" => false} =
+               control.(%{release_control: false}) |> json_response(201)
+
+      {:ok, tenant} = Releases.require_released_apis(ctx.tenant, true, ctx.admin)
+      draft_linked_pipeline!(%{ctx | tenant: tenant})
+
+      # Still required, the release that turning it on makes is refused.
+      conn = control.(%{release_control: true})
+      assert %{"errors" => [error]} = json_response(conn, 400)
+      assert error["detail"] =~ "api_definition Shop has no version"
+
+      assert {:ok, %{release_control: false}} =
+               Ash.get(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
+
+      # Asked for in one call, the requirement goes first and it is let in.
+      assert %{
+               "release_control" => true,
+               "require_released_apis" => false,
+               "release" => %{"state" => "active"}
+             } =
+               control.(%{release_control: true, require_released_apis: false})
+               |> json_response(201)
+    end
+
     test "a member of another tenant sees nothing", ctx do
       stranger = create_tenant()
       conn = ctx.conn |> key_conn(stranger, :tenant_admin) |> get(base(ctx))
@@ -181,7 +292,8 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
 
       for tool <- ~w(list_pipeline_releases create_pipeline_release activate_pipeline_release
                      discard_pipeline_release export_pipeline_release
-                     new_release_preview_token revoke_release_preview_token)a do
+                     new_release_preview_token revoke_release_preview_token
+                     set_pipeline_release_control)a do
         assert tool in tools
       end
 
@@ -197,11 +309,17 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
       assert {:ok, %{state: "active"}} = run(:activate_pipeline_release, %{id: ready.id}, ctx)
       assert {:ok, %{token: _shown}} = run(:new_release_preview_token, %{}, ctx)
       assert {:ok, %{revoked: true}} = run(:revoke_release_preview_token, %{}, ctx)
+
+      assert {:ok, %{release_control: true, require_released_apis: true}} =
+               run(:set_pipeline_release_control, %{require_released_apis: true}, ctx)
     end
 
     test "a write needs a tenant admin", ctx do
       assert {:error, _forbidden} = run(:create_pipeline_release, %{}, ctx, :test_admin)
       assert {:error, _forbidden} = run(:new_release_preview_token, %{}, ctx, :log_viewer)
+
+      assert {:error, _forbidden} =
+               run(:set_pipeline_release_control, %{release_control: false}, ctx, :test_admin)
     end
 
     test "the assistant never gets the token", _ctx do
