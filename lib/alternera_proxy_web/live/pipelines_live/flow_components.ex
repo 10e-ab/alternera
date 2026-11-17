@@ -67,6 +67,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.RenameWizard
+  alias AlterneraProxyWeb.PipelinesLive.ResponsesList
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.PipelinesLive.TriggersTab
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -282,6 +283,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           preview_method: preview_method(assigns.state),
           target: assigns.target,
           raises: raises_summary(assigns.state),
+          responses: responses_summary(assigns.state),
           raises_source_attrs: raises_source_attrs(assigns.target),
           test_result: FlowTests.shown_run(assigns.state),
           # The steps' Play buttons (`FlowRuns.play_button/1`); nil when
@@ -878,7 +880,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                   <% end %>
                   <%= for section <- @state.flow.sections do %>
                     <div class="alternera-flow-arrow" aria-hidden="true"></div>
-                    <.flow_section section={section} inner={[]} ctx={@ctx} />
+                    <.flow_section
+                      section={section}
+                      responses={section.key == :implementation && @ctx.responses}
+                      inner={[]}
+                      ctx={@ctx}
+                    />
                   <% end %>
                   <div class="alternera-flow-arrow" aria-hidden="true"></div>
                   <.terminal side="response" ctx={@ctx} />
@@ -2202,6 +2209,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <div :if={index > 0} class="alternera-flow-arrow" aria-hidden="true"></div>
           <.flow_section
             section={section}
+            responses={@frame.target? and section.key == :implementation and @ctx.responses}
             scope={@frame.scope}
             owner={owner(@frame)}
             inner={@inner}
@@ -2275,6 +2283,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # in edit mode, else the pipeline or the revision shown.
   defp raises_summary(state), do: OnErrorRaises.summary(state.drawn_from)
 
+  # The Implementation's list of what the pipeline may answer
+  # (`ResponsesList`): the pipeline drawn, and what its wrappers and the
+  # proxy answer as `FlowState` read them.
+  defp responses_summary(state) do
+    ResponsesList.summary(
+      state.drawn_from,
+      Map.get(state, :responses_around, []),
+      Map.get(state, :responses_proxy, [])
+    )
+  end
+
   # A step the list names is picked on the canvas, as a click on it does.
   defp raises_source_attrs(target) do
     fn source ->
@@ -2294,6 +2313,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :inner, :list, required: true
   attr :ctx, :map, required: true
 
+  attr :responses, :any,
+    default: nil,
+    doc:
+      "Implementation's: what the pipeline may answer (`ResponsesList.summary/3`), nil or false for none drawn"
+
   attr :raises, :map,
     default: nil,
     doc:
@@ -2309,6 +2333,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <header class="alternera-flow-section-label">
         {@section.label}
       </header>
+      <ResponsesList.responses_list
+        :if={@responses}
+        id={"#{@ctx.id}-implementation-responses"}
+        summary={@responses}
+        source_attrs={@ctx.raises_source_attrs}
+        class="mb-2 w-[26rem] max-w-full"
+      />
       <OnErrorRaises.raises_list
         :if={@raises}
         id={"#{@ctx.id}-on_error-raises"}

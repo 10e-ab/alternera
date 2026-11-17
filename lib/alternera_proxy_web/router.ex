@@ -290,6 +290,7 @@ defmodule AlterneraProxyWeb.Router do
         # Pipelines tools
         :list_pipelines,
         :get_pipeline,
+        :get_pipeline_responses,
         :grep_pipelines,
         :find_pipeline_references,
         :lint_pipelines,

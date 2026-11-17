@@ -852,6 +852,23 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
       assert answers.pipeline == ["200"]
     end
 
+    test "another plugin's declared answers and error statuses count", ctx do
+      answering!(ctx, [
+        %{
+          "id" => "limit",
+          "plugin" => "rate_limit",
+          "settings" => %{"requests" => 1, "per_seconds" => 1}
+        },
+        respond("ok", %{"status" => 200, "body" => ""})
+      ])
+
+      {_row, answers} = answers(ctx, get_order(%{"200" => %{"description" => "ok"}}))
+
+      assert answers.status == :pipeline_only
+      assert answers.pipeline == ["200", "429"]
+      assert answers.note =~ "429 is not in the definition: the pipeline's rate_limit step limit"
+    end
+
     test "a chain that only passes the upstream's answer on has no Answers fact", ctx do
       pipeline!(ctx, "Get order", [method("GET"), template("/orders/{id}")])
 

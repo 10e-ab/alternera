@@ -2217,8 +2217,9 @@ summary, and a failure makes the row `success: false` with
 *What can reach On error.* The editor lists it from the settings alone,
 nothing run (`Pipelines.Raises`). A plugin names the types a step of it
 fails with by itself through the optional `raises/1` callback, on the
-stored settings, as a list of slugs and `:others` for types the settings
-do not show: a Call's callee, a For each that calls a pipeline, a script
+stored settings, as a list of slugs, each alone or with the status the
+client gets for it (`{type, status}`), and `:others` for types the
+settings do not show: a Call's callee, a For each that calls a pipeline, a script
 `fail(...)` with a computed type. A plugin without the callback counts as
 `:others`. `Raises.of/1` walks Before, Implementation and After, leaving
 out disabled nodes and what a disabled container holds. Each step's
@@ -2238,7 +2239,43 @@ the runner's own `crashed` and `timeout`, plus `deadline` when the
 pipeline sets `deadline_ms`. `handled/1` reads the types that On error's
 choice branches name in an `error` condition on `type`. The body limits
 (`body_too_large`, `body_unavailable`, `memory_limit`) depend on the
-exchange and are not listed.
+exchange and are not listed. A type declared with a status shows it (a
+`refuses:` plugin's are generated that way: `rate_limited` 429), and a
+container's type its refusal's (`Guards.refusal_status/1`).
+
+[[pipeline-responses]]
+*What a pipeline may answer.* Implementation's list beside it
+(`PipelinesLive.ResponsesList`, and the MCP tool `get_pipeline_responses`)
+comes from `Pipelines.Responses`, from the settings too. `of/1` walks all
+four sections with `Node.flatten/3`, disabled nodes and what a disabled
+container holds left out. A step's statuses are its plugin's optional
+`responses/1` (xref:plugins.adoc#plugin-contract[the plugin contract]): Respond's status (200 by default), a
+`refuses:` plugin's refusal statuses when `on_refusal` is
+`skip_to_after`, Serve API's 200, a script's literal `outputs.status =
+N`. `:others` there, a plugin without the callback whose step
+`produces_response?/1`, and a step whose To rows write
+`response_status` go to `run_time`: a status only the run knows. A Call
+is not followed into its callee. `pivot` is the Implementation's
+(`Flow.pivot_kind/1`). `errors` groups `Raises.of/1`'s types by their
+status with `any_step/1`'s at 502, `others` for unnamed types, and
+`body_too_large` when `BodySteps.effect/2` says the pipeline refuses a
+body it holds; `on_error_answers?` says a step in On error answers.
+`around/2` is `of/1` for each of `Nesting.wrappers/2`, with its class.
+`proxy/2` lists the doors' own answers from the settings that turn them
+on (<<reverse-sign-in>>). A pipeline takes both doors, the forward
+proxy's requests for its host as well as a reverse site's, so 407 and
+429 on the forward proxy are always listed. The reverse sites the host
+pattern matches (`SiteUpstream.matching_sites/3`, as `site/3` decides
+them; a disabled one answers 421 to everything and is left out) add 401,
+403 and 429 for a site that signs in, 429 for a site with a default or
+anonymous usage plan, or for any signing site, and 404 for a site with
+no upstream unless the pipeline's own steps answer. 403 for an access
+block (<<pipeline-access>>); 503 when the tenant's
+`database_outage_policy` is `refuse`. The editor reads the
+outer pipelines' and the proxy's once, with the tenant's pipelines
+(`Editor`'s `assign_other_pipelines`, `FlowState.build/3`, which hands
+`Responses.wrapped/1` the wrappers it found); its own from the draft on
+each render, sharing one `Raises.of/1` with On error's list.
 
 [[pipeline-access]]
 ==== A pipeline's access block
@@ -5846,12 +5883,28 @@ is not text is written with `inspect/1`, and the XML form drops the
 control characters XML 1.0 does not allow. No other byte of the
 upstream's body, and no header, reaches the answer.
 
-`ErrorAnswer.status/1` is the `status` of an error raised on purpose
-(unless it is 1xx, 204, 205 or 304, which cannot carry the answer's
-body), an `http_status` error's when it is 400..499, a `body_too_large`
-error's 413 or 502, and 502 otherwise; another step's status (a
-Validate's 400, a Request step's 504 on its own timeout) stays in the
-execution record.
+`ErrorAnswer.status/1` is the `status` of an error raised on purpose or
+of one whose status is declared for its type (unless it is 1xx, 204, 205
+or 304, which cannot carry the answer's body), an `http_status` error's
+when it is 400..499, a `body_too_large` error's 413 or 502, 503 for
+`pipelines_unavailable`, 403 for `forbidden`, and 502 otherwise; another
+step's status (a Validate's 400, a Request step's 504 on its own timeout)
+stays in the execution record.
+
+A status is declared when the failed step's plugin names the type with
+it: `{type, status}` in its `raises/1`, or its `refuses:` map (`Runner.Prepare`
+keeps both on the prepared step as `declared_statuses`, through
+`CallAdapter.declared_statuses/2`, a refusal's whatever its
+`on_refusal`; `Fill.declared_statuses/2` reads them again on the filled
+settings when a Configuration step filled a field in), or when the type is a Throttle or Circuit breaker
+container's refusal carried by a Request step with the status
+`Guards.refusal_status/1` gives (the gate's `refusal/2`, which reads its
+plugin's `refuses:`; `Guards.Unprepared` refuses with the same).
+`Runner.plugin_error/5` then sets
+`Runner.Error`'s `declared_status`, which is not recorded either. So
+`rate_limited` answers 429, `throttled` 429, `circuit_open` 503 and
+`cache_miss` 504 from their plugins' declarations, not from a list in
+the proxy.
 
 An error is raised on purpose when the pipeline's author raised it: a
 Fail step returns its error with `on_purpose: true` in the extras map,
@@ -6801,7 +6854,11 @@ the first On error it reaches, its own pipeline's (the next outer one's
 for a Fail in On error) and then outward, has a top-level enabled Respond
 and no Respond with a computed status; an On error with a computed one
 may pass the status on, one with no top-level Respond passes the error
-outward. A value holding `${` or `{{` is computed and only named in the
+outward. Another plugin's step adds the statuses its `responses/1` gives
+(`:others` as a computed status) and each error type its `raises/1`
+declares with a status (`{type, status}`), left out as a Fail is; its
+content type and body are not read, so it is never `:differs`. A value
+holding `${` or `{{` is computed and only named in the
 note. The `:answers` fact is `:pipeline_only` when a literal
 status has no key in `responses`, itself or its `NXX` range (`default`
 covers nothing), else `:differs` when a covered Respond's content type

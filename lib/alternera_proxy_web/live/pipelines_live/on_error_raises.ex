@@ -50,11 +50,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
   What the list shows of `pipeline` (section keys holding node lists, as
   `Pipelines.Raises` takes them): the types, each with `handled?`, the
   others, the any-step types, the types not handled yet (`missing`) and
-  On error's error switch, if it has one (`switch/1`).
+  On error's error switch, if it has one (`switch/1`). `raises` is
+  `Raises.of(pipeline)` when the caller has it already.
   """
-  @spec summary(map()) :: summary()
-  def summary(pipeline) when is_map(pipeline) do
-    %{types: types, others: others} = Raises.of(pipeline)
+  @spec summary(map(), map() | nil) :: summary()
+  def summary(pipeline, raises \\ nil) when is_map(pipeline) do
+    %{types: types, others: others} = raises || Raises.of(pipeline)
     handled = Raises.handled(pipeline)
     types = Enum.map(types, &Map.put(&1, :handled?, &1.type in handled))
 

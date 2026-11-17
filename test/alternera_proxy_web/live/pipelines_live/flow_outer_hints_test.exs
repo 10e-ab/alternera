@@ -108,9 +108,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowOuterHintsTest do
 
     view |> element("#pipeline-flow-wrapped-by-#{outer.id}-show") |> render_click()
 
-    # Only that one is drawn; the other is still offered.
-    assert has_element?(view, ".alternera-flow-frame", "platform · context")
-    refute has_element?(view, ".alternera-flow-frame", "platform · health")
+    # Only that one is drawn; the other is still offered. A frame's head
+    # names its pipeline (the own frame's Possible responses name both).
+    assert has_element?(view, ".alternera-flow-frame-head", "platform · context")
+    refute has_element?(view, ".alternera-flow-frame-head", "platform · health")
     refute has_element?(view, "#pipeline-flow-wrapped-by-#{outer.id}-show")
     assert has_element?(view, "#pipeline-flow-wrapped-by", "on the canvas")
 

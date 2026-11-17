@@ -195,4 +195,7 @@ defmodule AlterneraProxy.Plugins.ServeApi do
 
   @impl true
   def raises(_settings), do: ["api_definition_unread"]
+
+  @impl true
+  def responses(_settings), do: [200]
 end

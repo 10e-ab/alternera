@@ -239,6 +239,9 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :get_pipeline_text,
     :check_pipeline_text,
     :save_pipeline_text,
+    # What a pipeline, its wrappers and the proxy may answer: statuses,
+    # step ids and reasons, never a recorded value.
+    :get_pipeline_responses,
     :save_recipe,
     :match_test_pipelines,
     :forget_pipeline_step_output,

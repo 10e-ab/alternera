@@ -35,6 +35,7 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker.Gate do
 
   require Logger
 
+  alias AlterneraProxy.Plugins.CircuitBreaker
   alias AlterneraProxy.Plugins.CircuitBreaker.Server
 
   @registry AlterneraProxy.Plugins.CircuitBreaker.Registry
@@ -192,14 +193,19 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker.Gate do
 
   @doc """
   What a step that the breaker refused fails with besides its type: the
-  status, 503 (its partner is down), and when to try again, which the
-  answer sends as `Retry-After` (`Runner.Error`'s `retry_after_ms`).
+  status the Circuit breaker plugin declares for it (`refuses:`, 503: its
+  partner is down), and when to try again, which the answer sends as
+  `Retry-After` (`Runner.Error`'s `retry_after_ms`).
   """
   @spec refusal(String.t(), pos_integer() | nil) :: %{
-          status: 503,
+          status: 100..599,
           retry_after_ms: pos_integer() | nil
         }
-  def refusal("circuit_open", retry_in_ms), do: %{status: 503, retry_after_ms: retry_in_ms}
+  def refusal("circuit_open" = type, retry_in_ms),
+    do: %{
+      status: Map.fetch!(CircuitBreaker.__call__().refuses, type),
+      retry_after_ms: retry_in_ms
+    }
 
   @doc "Reports an attempt's outcome to every breaker it passed."
   @spec leave(list(), outcome()) :: :ok

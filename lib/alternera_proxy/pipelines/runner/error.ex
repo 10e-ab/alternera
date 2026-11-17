@@ -19,6 +19,11 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       was written for the client and its status asked for, so the error
       answer passes both on (`Pipelines.ErrorAnswer`); nil otherwise. Not
       recorded: the step's plugin and type already say it.
+    * `declared_status` — true when `status` is the one the failed step's
+      plugin declares for the type (`{type, status}` in its `raises/1`, a
+      refusal's `refuses:`) or a container's refusal declares
+      (`Pipelines.Guards.refusal_status/1`): the error answer keeps it
+      (`Pipelines.ErrorAnswer.status/1`); nil otherwise. Not recorded.
     * `target` — what in the request the error is about, as a Fail step's
       `error_target` resolved (`q`, a field's name), or nil; the OData
       `target` of the error answer (`Pipelines.ErrorAnswer`).
@@ -76,6 +81,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
             attempt: 1,
             status: nil,
             on_purpose: nil,
+            declared_status: nil,
             target: nil,
             outputs: nil,
             header_vars: nil,
@@ -98,6 +104,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
           attempt: pos_integer(),
           status: 100..599 | nil,
           on_purpose: true | nil,
+          declared_status: true | nil,
           target: String.t() | nil,
           outputs: map() | nil,
           header_vars: map() | nil,
@@ -361,6 +368,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       attempt: Keyword.get(opts, :attempt, 1),
       status: Keyword.get(opts, :status),
       on_purpose: if(Keyword.get(opts, :on_purpose) == true, do: true),
+      declared_status: if(Keyword.get(opts, :declared_status) == true, do: true),
       target: Keyword.get(opts, :target),
       outputs: Keyword.get(opts, :outputs),
       header_vars: Keyword.get(opts, :header_vars),
@@ -438,13 +446,21 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
   end
 
   # `outbound_us`, `calls` and `summary` go on the failed step's own
-  # summary (`Pipelines.Runner`), not on its error. `answer`, `on_purpose`
-  # and `error_detail` follow from the rest and the exchange's settings,
-  # and are not recorded.
+  # summary (`Pipelines.Runner`), not on its error. `answer`, `on_purpose`,
+  # `declared_status` and `error_detail` follow from the rest and the
+  # exchange's settings, and are not recorded.
   defp flat_summary(error) do
     error
     |> Map.from_struct()
-    |> Map.drop([:outbound_us, :calls, :summary, :answer, :on_purpose, :error_detail])
+    |> Map.drop([
+      :outbound_us,
+      :calls,
+      :summary,
+      :answer,
+      :on_purpose,
+      :declared_status,
+      :error_detail
+    ])
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Map.new()
   end

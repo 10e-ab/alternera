@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Pipelines.RecordedCalls
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.ResponseCacheStores
+  alias AlterneraProxy.Pipelines.Responses
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StepKinds
@@ -137,6 +138,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           tenant_id: String.t(),
           flow: FlowGraph.t(),
           wrappers: [wrapper()],
+          responses_around: [map()],
+          responses_proxy: [Responses.proxy_answer()],
           callers: [%{id: String.t(), name: String.t()}],
           triggers: [FlowTriggers.row()],
           called: %{String.t() => String.t()},
@@ -535,6 +538,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       tenant_id: tenant_id,
       flow: flow,
       wrappers: wrappers,
+      # What the wrappers and the proxy may answer, for the
+      # Implementation's list of responses (`ResponsesList`).
+      responses_around: Responses.wrapped(wrappers),
+      responses_proxy: Responses.proxy(pipeline, tenant_id),
       callers: callers,
       triggers: FlowTriggers.load(pipeline, new?, user),
       called: called,
@@ -3395,7 +3402,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         :private,
         :conditions,
         :context,
-        :parameters
+        :parameters,
+        :deadline_ms,
+        :over_limit
       ] ++
         Flow.keys()
     )

@@ -61,6 +61,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Responses
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StepEditing
@@ -810,6 +811,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         |> assign(:outer_names, [])
         |> assign(:shared_names, %{})
         |> assign(:configured_by, %{})
+        |> assign(:responses_around, [])
+        |> assign(:responses_proxy, [])
         |> assign(:store_names, [])
         |> assign(:api_definitions, [])
 
@@ -883,13 +886,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     |> assign(:call_targets, Enum.map(pipelines, &call_target/1))
     |> assign(:nesting_pipelines, nesting)
     # The Outer pipeline parameter suggestions, worked out once here.
-    |> assign(:outer_names, outer_names(socket.assigns[:pipeline], nesting))
+    |> assign(
+      :outer_names,
+      outer_names(socket.assigns[:given_pipeline] || socket.assigns[:pipeline], nesting)
+    )
     # The names the other pipelines' Throttle and Circuit breaker steps
     # and containers share gates under, which the step editors suggest.
     |> assign(:shared_names, SharedNames.by_plugin(pipelines))
     # The Configuration steps of the other pipelines that set a
     # plugin's settings, which a step's editor lists (`ConfiguredBy`).
     |> assign(:configured_by, ConfiguredBy.by_plugin(pipelines))
+    # What the outer pipelines and the proxy may answer, for the
+    # Implementation's list of responses (`ResponsesList`): from the
+    # stored match, worked out once here.
+    |> assign_responses(pipelines)
+  end
+
+  # From the pipeline as given: the editor's own copy holds its
+  # conditions as the form's map, which `Nesting` reads as none.
+  defp assign_responses(socket, pipelines) do
+    case socket.assigns[:given_pipeline] || socket.assigns[:pipeline] do
+      %{} = pipeline ->
+        socket
+        |> assign(:responses_around, Responses.around(pipeline, pipelines))
+        |> assign(:responses_proxy, Responses.proxy(pipeline, socket.assigns.tenant_id))
+
+      _none ->
+        socket
+        |> assign(:responses_around, [])
+        |> assign(:responses_proxy, [])
+    end
   end
 
   defp read_tenant_pipelines(%{tenant_id: tenant_id, current_user: user} = assigns) do
@@ -898,7 +924,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     Pipelines.Pipeline
     |> Ash.Query.select(
       [:id, :name, :parameters, :context, :host_pattern, :priority, :enabled, :private] ++
-        [:conditions] ++
+        [:conditions, :deadline_ms, :over_limit] ++
         Flow.keys()
     )
     |> Ash.Query.sort(name: :asc)
@@ -1456,6 +1482,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       api_definitions={assigns[:api_definitions] || []}
                       shared_names={assigns[:shared_names] || %{}}
                       configured_by={assigns[:configured_by] || %{}}
+                      responses_around={assigns[:responses_around] || []}
+                      responses_proxy={assigns[:responses_proxy] || []}
                       cascade={cascade_place(@form, @pipeline)}
                       pipeline_id={@pipeline.id}
                       over_limit={@form[:over_limit].value}

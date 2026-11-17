@@ -423,7 +423,11 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
   describe "a refused call" do
     test "a throttle's answers 429 and says when to come back, in whole seconds" do
       error =
-        Error.new("throttled", "no turn within the wait", status: 429, retry_after_ms: 59_001)
+        Error.new("throttled", "no turn within the wait",
+          status: 429,
+          retry_after_ms: 59_001,
+          declared_status: true
+        )
 
       answer = ErrorAnswer.build(error, :pipeline, @id, @json)
 
@@ -432,18 +436,34 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
     end
 
     test "an open breaker's answers 503 with Retry-After" do
-      error = Error.new("circuit_open", "the circuit is open", status: 503, retry_after_ms: 4_000)
+      error =
+        Error.new("circuit_open", "the circuit is open",
+          status: 503,
+          retry_after_ms: 4_000,
+          declared_status: true
+        )
+
       answer = ErrorAnswer.build(error, :pipeline, @id, @json)
 
       assert answer.status == 503
       assert {"Retry-After", "4"} in answer.headers
     end
 
-    test "no retry time, no Retry-After; and only a throttle answers 429" do
-      refute ErrorAnswer.build(Error.new("throttled", "x", status: 429), :pipeline, @id, @json).headers
-             |> List.keymember?("Retry-After", 0)
+    test "no retry time, no Retry-After" do
+      error = Error.new("throttled", "x", status: 429, declared_status: true)
 
-      assert ErrorAnswer.status(Error.new("circuit_open", "x", status: 429)) == 502
+      refute ErrorAnswer.build(error, :pipeline, @id, @json).headers
+             |> List.keymember?("Retry-After", 0)
+    end
+
+    test "a status is kept only when it is declared for the type" do
+      assert ErrorAnswer.status(Error.new("circuit_open", "x", status: 503)) == 502
+      assert ErrorAnswer.status(Error.new("cache_miss", "x", status: 504)) == 502
+
+      assert ErrorAnswer.status(Error.new("cache_miss", "x", status: 504, declared_status: true)) ==
+               504
+
+      assert ErrorAnswer.status(Error.new("ok", "x", status: 204, declared_status: true)) == 502
     end
   end
 end

@@ -4,13 +4,16 @@ defmodule AlterneraProxy.Pipelines.Guards.Unprepared do
   could not be prepared from its settings (`Runner.Prepare`, which logs
   why). It refuses every call with its kind's
   refusal, so a container that cannot gate never lets calls through
-  ungated.
+  ungated. The statuses are the kinds' own (`Guards.refusal_status/1`).
   """
 
-  @refuses %{"throttled" => 429, "circuit_open" => 503}
+  alias AlterneraProxy.Pipelines.Guards
 
   @doc false
-  def __call__, do: %{holds?: true, refuses: @refuses, previews: :skip}
+  def __call__ do
+    refuses = Map.new(["throttled", "circuit_open"], &{&1, Guards.refusal_status(&1)})
+    %{holds?: true, refuses: refuses, previews: :skip}
+  end
 
   @doc false
   def call(_inputs, :throttle, _context),

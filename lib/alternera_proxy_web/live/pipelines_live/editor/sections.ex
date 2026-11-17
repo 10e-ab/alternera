@@ -151,6 +151,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   alias AlterneraProxy.Pipelines.CallAnswers
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.ConfiguredBy
+  alias AlterneraProxy.Pipelines.Raises
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.StepKinds
@@ -166,6 +167,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.GuardText
   alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
+  alias AlterneraProxyWeb.PipelinesLive.ResponsesList
   alias Phoenix.LiveView.JS
 
   @section_titles %{
@@ -269,6 +271,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     doc:
       "the Configuration steps of the tenant's other pipelines that set plugins' settings (`ConfiguredBy.by_plugin/1`)"
 
+  attr :responses_around, :list,
+    default: [],
+    doc: "what the pipelines that can wrap this one answer (`Responses.around/2`)"
+
+  attr :responses_proxy, :list,
+    default: [],
+    doc: "what the proxy answers itself for this pipeline's requests (`Responses.proxy/2`)"
+
   attr :pipeline_id, :string, default: nil
 
   attr :cascade, :map,
@@ -325,6 +335,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     sections = assigns.sections
     info = Draft.node_info(sections, assigns.previous)
     stored = Draft.stored_sections(sections)
+    draft = stored_draft(stored, assigns)
+    raises = Raises.of(draft)
 
     ctx = %{
       info: info,
@@ -376,7 +388,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
         "before" | Enum.flat_map(sections["before"] || [], &EditorTree.inner_list_keys/1)
       ],
       pairs: ExchangePairs.sections_pairs(sections),
-      raises: raises_summary(sections, assigns.previous, assigns.deadline_ms),
+      raises: OnErrorRaises.summary(draft, raises),
+      responses:
+        ResponsesList.summary(
+          draft,
+          assigns.responses_around,
+          assigns.responses_proxy,
+          raises
+        ),
       raises_source_attrs: raises_source_attrs(info, assigns.myself),
       private?: assigns.private?,
       cache_ids: cache_ids(sections, info),
@@ -576,6 +595,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
                   />
                 </h3>
                 <p class="text-xs text-gray-600 dark:text-gray-300">{section_note(name)}</p>
+                <%!-- What the pipeline may answer (`ResponsesList`), out of
+                     the header's fold as the picker is. --%>
+                <div
+                  :if={name == "implementation"}
+                  id={"#{@dom_prefix}pipeline-section-implementation-responses-wrap"}
+                  phx-click={%JS{}}
+                  class="mt-1 cursor-default"
+                >
+                  <ResponsesList.responses_list
+                    id={"#{@dom_prefix}pipeline-implementation-responses"}
+                    summary={@ctx.responses}
+                    source_attrs={@ctx.raises_source_attrs}
+                  />
+                </div>
                 <%!-- The errors that can arrive here (`OnErrorRaises`), out of
                      the header's fold as the picker is. --%>
                 <div
@@ -847,16 +880,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
         do: id
   end
 
-  # On error's list of the errors that can arrive there
-  # (`OnErrorRaises.summary/1`), from the draft with the ids save gives, so
-  # every step that raises is named. The deadline is the form's, else the
-  # one save gives (`Editor.Save`): a pipeline always has one.
-  defp raises_summary(sections, previous, deadline_ms) do
-    sections
-    |> Draft.stored_sections()
-    |> EditorTree.with_ids(previous)
-    |> Map.put("deadline_ms", deadline(deadline_ms))
-    |> OnErrorRaises.summary()
+  # The draft as On error's errors list (`OnErrorRaises.summary/2`) and
+  # the Implementation's list of answers (`ResponsesList.summary/4`) read
+  # it, worked out once for both: the ids save gives, so every step is
+  # named; the deadline the form's, else the one save gives
+  # (`Editor.Save`: a pipeline always has one); the over-limit the form's.
+  defp stored_draft(stored, assigns) do
+    stored
+    |> EditorTree.with_ids(assigns.previous)
+    |> Map.put("deadline_ms", deadline(assigns.deadline_ms))
+    |> Map.put("over_limit", assigns.over_limit || "refuse")
   end
 
   defp deadline(ms) when is_integer(ms), do: ms

@@ -28,11 +28,13 @@ defmodule AlterneraProxy.Pipelines.Raises do
 
   The status is what the client gets when nothing answers the error
   (`Pipelines.ErrorAnswer.status/1`), as text: a Fail step's own status, an
-  upstream 4xx for `http_status`, 429 for `throttled`, 503 for
-  `circuit_open`, else 502.
+  upstream 4xx for `http_status`, the status a plugin declares for the
+  type (`{type, status}` in its `raises/1`, a refusal's `refuses:`) or
+  a Throttle or Circuit breaker container's refusal declares, else 502.
   """
 
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
@@ -137,8 +139,12 @@ defmodule AlterneraProxy.Pipelines.Raises do
   defp node_raises(node, path, catching) do
     case Node.type(node) do
       :step ->
-        own = node |> step_types() |> Enum.reject(&caught?(&1, catching))
-        own = Enum.map(own, &raised(&1, node, path))
+        own =
+          node
+          |> step_types()
+          |> Enum.reject(fn {type, _declared} -> caught?(type, catching) end)
+          |> Enum.map(fn {type, declared} -> raised(type, declared, node, path) end)
+
         own ++ children(node, path, catching)
 
       :try ->
@@ -153,7 +159,12 @@ defmodule AlterneraProxy.Pipelines.Raises do
 
       guard when guard in [:throttle, :circuit_breaker] ->
         type = if guard == :throttle, do: "throttled", else: "circuit_open"
-        own = if caught?(type, catching), do: [], else: [raised(type, node, path)]
+
+        own =
+          if caught?(type, catching),
+            do: [],
+            else: [raised(type, guard_status(type), node, path)]
+
         own ++ children(node, path, catching)
 
       _choice_or_cache ->
@@ -181,10 +192,15 @@ defmodule AlterneraProxy.Pipelines.Raises do
               do: module.raises(settings),
               else: [:others]
 
-          Enum.uniq(declared ++ variables(module, settings))
+          (declared ++ variables(module, settings))
+          |> Enum.map(fn
+            {type, status} -> {type, status}
+            type -> {type, nil}
+          end)
+          |> Enum.uniq_by(fn {type, _status} -> type end)
 
         :error ->
-          [:others]
+          [{:others, nil}]
       end
     end
   end
@@ -197,21 +213,19 @@ defmodule AlterneraProxy.Pipelines.Raises do
     if references?, do: ["unresolved_variable"], else: []
   end
 
-  defp raised(type, node, path) do
+  defp raised(type, declared, node, path) do
     %{
       type: type,
-      status: status(type, node),
+      status: status(type, declared, node),
       source: %{id: Node.id(node), path: path, plugin: get(node, "plugin")}
     }
   end
 
   # The client's status when nothing answers (`ErrorAnswer.status/1`).
-  defp status("throttled", _node), do: "429"
-  defp status("circuit_open", _node), do: "503"
-  defp status("cache_miss", _node), do: "504"
-  defp status("http_status", _node), do: "upstream 4xx, else 502"
+  defp status(_type, declared, _node) when is_integer(declared), do: Integer.to_string(declared)
+  defp status("http_status", nil, _node), do: "upstream 4xx, else 502"
 
-  defp status(type, node) do
+  defp status(type, nil, node) do
     case {get(node, "plugin"), get(node, "settings")} do
       {"fail", %{"status" => status}} when is_integer(status) and status in 200..599 ->
         if status in [204, 205, 304], do: "502", else: Integer.to_string(status)
@@ -221,10 +235,14 @@ defmodule AlterneraProxy.Pipelines.Raises do
 
       # A type the step names itself (a script's `fail(...)`) may carry a
       # status of its own; the proxy's own types answer 502.
-      _other ->
+      {_plugin, _settings} ->
         if type in @proxy_types, do: "502", else: "its fail status, else 502"
     end
   end
+
+  # What a Throttle or Circuit breaker container's refusal answers: the
+  # status its plugin declares (`Guards.refusal_status/1`).
+  defp guard_status(type), do: Guards.refusal_status(type)
 
   # The types a try's catches take for sure: a catch with no conditions
   # that does not propagate.

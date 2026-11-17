@@ -268,6 +268,16 @@ defmodule AlterneraProxy.Pipelines.Guards do
     do: impl(Map.fetch!(@refusals, type)).refusal(type, retry_in_ms)
 
   @doc """
+  The status a container's refusal of `type` answers when nothing answers
+  the error (`c:refusal/2`'s), nil for a type no container refuses with.
+  The error answer keeps it (`Runner`'s declared statuses) as it keeps a
+  status a plugin declares.
+  """
+  @spec refusal_status(String.t()) :: 100..599 | nil
+  def refusal_status(type) when is_map_key(@refusals, type), do: refusal(type, nil).status
+  def refusal_status(_type), do: nil
+
+  @doc """
   The pause a 429 or 503 asks for in its Retry-After, in milliseconds
   (the Request step's own retry waits it out, `Plugins.Request`): a
   delay in seconds or an HTTP date (RFC 9110 §10.2.3), read by

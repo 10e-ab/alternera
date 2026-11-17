@@ -262,14 +262,24 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
           end
         end
 
-        test "raises/1, when exported, names error types or :others" do
+        test "raises/1, when exported, names error types, with an answer's status or not, or :others" do
           if function_exported?(@contract_plugin, :raises, 1) do
             for settings <- [%{} | @contract_settings] do
               raises = PluginTest.call(@contract_plugin, :raises, [settings])
               assert is_list(raises)
 
-              for type <- raises,
-                  do: assert(type == :others or PluginError.valid_type?(type))
+              for entry <- raises do
+                case entry do
+                  {type, status} ->
+                    assert PluginError.valid_type?(type)
+
+                    assert is_integer(status) and status in 200..599 and
+                             status not in [204, 205, 304]
+
+                  type ->
+                    assert type == :others or PluginError.valid_type?(type)
+                end
+              end
             end
           end
         end

@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Plugins.ThrottleContractTest do
 
     PluginTest.release(Throttle, passes, {:response, 200, []})
     assert Throttle.raises(settings) == []
-    assert Throttle.raises(%{}) == ["throttled"]
+    assert Throttle.raises(%{}) == [{"throttled", 429}]
   end
 
   test "init/1 refuses an unknown setting, a bad on_refusal and a throttle with no rule" do
