@@ -30,7 +30,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
   2 MiB at most), by its recorded size or, for a stored file, the file's
   own, is neither fetched nor decoded. And one check decodes at most
   `total_body_bytes/0` (64 MiB) of bodies, newest first; the bodies past
-  it are left out the same way, so a check never holds more than that.
+  it are left out the same way. The bound is on the stored bytes (bodies
+  are stored decompressed); the decoded terms take more memory than those
+  bytes, but in proportion to them, not to the number of exchanges.
   """
 
   import Ecto.Query
