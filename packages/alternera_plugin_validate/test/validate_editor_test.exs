@@ -141,4 +141,22 @@ defmodule AlterneraProxy.Plugins.ValidateEditorTest do
 
     assert written["$ref"] == "registry:common/Health@1.0.0"
   end
+
+  test "a property or definition named like a data keyword is still a schema" do
+    schema = %{
+      "properties" => %{"default" => %{"$ref" => "registry:common/Health"}},
+      "$defs" => %{"enum" => %{"$ref" => "registry:common/Status"}},
+      "default" => %{"$ref" => "registry:common/Data"}
+    }
+
+    html = render_with(%{"direction" => "request", "schema" => schema})
+    assert html =~ ~s(id="p-namespace-0-version")
+
+    assert %{"schema" => written} =
+             change(%{"direction" => "request", "schema" => schema}, "namespace-0-version", "^1.0")
+
+    assert written["properties"]["default"] == %{"$ref" => "registry:common/Health@^1.0"}
+    assert written["$defs"]["enum"] == %{"$ref" => "registry:common/Status@^1.0"}
+    assert written["default"] == %{"$ref" => "registry:common/Data"}
+  end
 end

@@ -24,7 +24,9 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
       every status's schema; `draft`, or nothing, drops it, so the
       references read the stored schemas. References that name different
       versions show none until one is typed. Only data keywords (`const`,
-      `enum`, `default`, `examples`) are left as written.
+      `enum`, `default`, `examples`) are left as written; under
+      `properties`, `$defs` and the other keywords that map names to
+      schemas, such a word is a name and its schema is read.
     * **On mismatch**, Fail or Continue (`on_invalid`): stored only as
       `"continue"`, the key left out for the default, Fail. While a
       Configuration step may set it (`Editor.ByMatch`), a first choice
@@ -67,6 +69,9 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
 
   # Keywords whose values are data, not schemas: a `$ref` there is a value.
   @data_keywords ~w(const enum default examples)
+  # Keywords whose values map names to schemas: a name there (`default`
+  # under `properties`) is not a keyword.
+  @named_keywords ~w(properties patternProperties $defs definitions dependentSchemas dependencies)
 
   @impl true
   def update(assigns, socket) do
@@ -318,12 +323,16 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
   defp references(schema) when is_map(schema) do
     Enum.flat_map(schema, fn
       {key, _value} when key in @data_keywords -> []
+      {key, named} when key in @named_keywords and is_map(named) -> named_references(named)
       {_key, value} -> references(value)
     end)
   end
 
   defp references(list) when is_list(list), do: Enum.flat_map(list, &references/1)
   defp references(_other), do: []
+
+  defp named_references(named),
+    do: Enum.flat_map(named, fn {_name, schema} -> references(schema) end)
 
   # `common/Health@^1.0` as its namespace (`common`, nil without a `/`),
   # its name and its version (nil without one).
@@ -377,8 +386,14 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
 
   defp rewrite(schema, namespace, version) when is_map(schema) do
     Map.new(schema, fn
-      {key, value} when key in @data_keywords -> {key, value}
-      {key, value} -> {key, rewrite(value, namespace, version)}
+      {key, value} when key in @data_keywords ->
+        {key, value}
+
+      {key, named} when key in @named_keywords and is_map(named) ->
+        {key, Map.new(named, fn {name, sub} -> {name, rewrite(sub, namespace, version)} end)}
+
+      {key, value} ->
+        {key, rewrite(value, namespace, version)}
     end)
   end
 
