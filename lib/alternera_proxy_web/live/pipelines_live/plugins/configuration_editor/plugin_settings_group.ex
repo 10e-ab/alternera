@@ -474,7 +474,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
         class="alternera-input-xs"
       >
         <option value="">Add setting…</option>
-        <option :for={field <- @addable} value={field.key}>{field.key}</option>
+        <option :for={field <- @addable} value={field.key}>{Plugin.field_label(field)}</option>
       </select>
     </div>
     """
@@ -499,7 +499,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSett
     <div id={"#{@dom}-row"}>
       <div class="flex items-center justify-between gap-2">
         <label for={@dom} class="block text-xs font-medium text-gray-700 dark:text-gray-300">
-          <span class="font-mono">{@field.key}</span>
+          <span class={if(Plugin.field_label(@field) == @field.key, do: "font-mono")}>
+            {Plugin.field_label(@field)}
+          </span>
           <.alternera_badge
             :if={Map.get(@field, :configurable) == :only}
             color="indigo"

@@ -280,6 +280,8 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
       :only -> "only"
       other -> other
     end)
+    # A field a Configuration step fills on one side's steps only.
+    |> maybe_update(:configurable_on, &Atom.to_string/1)
   end
 
   defp item(:string), do: "string"

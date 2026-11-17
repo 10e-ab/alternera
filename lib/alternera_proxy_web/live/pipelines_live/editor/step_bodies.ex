@@ -190,6 +190,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         <ConfiguredByList.configured_by
           id={"#{@dom}-configured-by"}
           settings={@settings}
+          plugin={@node.plugin}
           entries={
             ConfiguredBy.for_plugin(
               Map.get(@ctx, :configured_by, %{}),

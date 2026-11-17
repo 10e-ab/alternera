@@ -41,6 +41,18 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   To rows (`"targets"`) may write. `on_invalid` `"continue"` reports a
   mismatch instead of failing: the step writes `valid: false` and the
   errors and the walk goes on.
+
+  ## Turned off by match
+
+  `request_check` and `response_check` are set only by a Configuration
+  step (`configurable: :only`), each for the steps of its side
+  (`configurable_on`): `skip` turns the steps that check requests (in
+  Before, and in an Implementation of own steps) or responses (in After)
+  off for the requests the Configuration step matches, so a pipeline
+  matching production's hosts keeps the response checks out of there, and
+  `run` turns them back on. The runner reads them before the step runs
+  (the fields' `skips`): a skipped step does not run and the proxy holds
+  no body for it. Each reaches only its own side's steps.
   """
 
   use AlterneraProxy.Plugin,
@@ -65,8 +77,10 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   @request_checks ~w(path query headers body)
   @response_checks ~w(status headers body)
   @keys ~w(direction api_definition api_definition_version on_invalid targets) ++
+          ~w(request_check response_check) ++
           Enum.uniq(@request_checks ++ @response_checks)
   @on_invalid ~w(fail continue)
+  @run_or_skip ~w(run skip)
   @directions ~w(request response)
   @max_errors 50
   @max_error_message_bytes 500
@@ -82,6 +96,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
          {:ok, checks} <- checks(settings, direction),
          {:ok, definition} <- definition(Map.get(settings, "api_definition")),
          {:ok, on_invalid} <- on_invalid(Map.get(settings, "on_invalid")),
+         :ok <- run_or_skip(settings, "request_check"),
+         :ok <- run_or_skip(settings, "response_check"),
          {:ok, rows} <- rows(settings, access) do
       {:ok,
        %{
@@ -161,6 +177,18 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   defp on_invalid(other),
     do: {:error, "on_invalid #{inspect(other)} is not one of #{Enum.join(@on_invalid, ", ")}"}
+
+  # Read by the runner before the step runs (the fields' `skips`): a step
+  # filled with `skip` never runs, so a filled value is only checked here.
+  defp run_or_skip(settings, key) do
+    case Map.get(settings, key) do
+      value when value in [nil | @run_or_skip] ->
+        :ok
+
+      other ->
+        {:error, "#{key} #{inspect(other)} is not one of #{Enum.join(@run_or_skip, ", ")}"}
+    end
+  end
 
   defp rows(settings, direction) do
     case Targets.parse(settings, outputs(), direction) do
@@ -536,6 +564,30 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         values: @on_invalid,
         description:
           "What a mismatch is: `fail` (default) fails the step with type validation, the To rows' values on the error (error.outputs); `continue` writes valid false and the errors and goes on."
+      },
+      %{
+        key: "request_check",
+        label: "Request check",
+        type: :enum,
+        required: false,
+        configurable: :only,
+        configurable_on: :request,
+        skips: ["skip"],
+        values: @run_or_skip,
+        description:
+          "Turns request checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the request (in Before, or in an Implementation) do not run, so nothing is checked, a request the definition does not have goes on, and no request body is held for them. `run` (default): they run. Response checks are not affected (response_check)."
+      },
+      %{
+        key: "response_check",
+        label: "Response check",
+        type: :enum,
+        required: false,
+        configurable: :only,
+        configurable_on: :response,
+        skips: ["skip"],
+        values: @run_or_skip,
+        description:
+          "Turns response checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the response (in After) do not run, so nothing is checked and no response body is held for them. `run` (default): they run. Request checks are not affected (request_check)."
       },
       Targets.schema_field(
         outputs(),

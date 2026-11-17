@@ -142,6 +142,18 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
           end
         end
 
+        test "refuses a value that skips the step on the step itself" do
+          for settings <- @contract_settings,
+              {:ok, _opts} <- [PluginCallAdapter.init(@contract_plugin, settings)],
+              {key, values} <- AlterneraProxy.Plugin.skip_values(@contract_plugin),
+              value <- values do
+            assert {:error, messages} =
+                     PluginCallAdapter.init(@contract_plugin, Map.put(settings, key, value))
+
+            assert Enum.any?(messages, &String.contains?(&1, key))
+          end
+        end
+
         test "refuses garbage settings with messages, never a raise" do
           for garbage <- [%{"no-such-setting" => 1}, %{"request" => "x", "timeout_ms" => "x"}] do
             assert {:error, [message | _]} = PluginTest.call(@contract_plugin, :init, [garbage])

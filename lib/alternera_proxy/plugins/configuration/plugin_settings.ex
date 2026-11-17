@@ -238,9 +238,17 @@ defmodule AlterneraProxy.Plugins.Configuration.PluginSettings do
     ids = (Map.keys(plugins) ++ Map.keys(defaults)) |> Enum.uniq() |> Enum.sort()
 
     for id <- ids do
-      keys = plugins |> Map.get(id, %{}) |> Map.keys() |> Enum.sort()
+      keys = plugins |> Map.get(id, %{}) |> Map.keys() |> Enum.sort() |> Enum.map(&label(id, &1))
       new_steps = defaults |> Map.get(id, %{}) |> describe_defaults()
       "#{id} #{Enum.join(keys ++ new_steps, ", ")}"
+    end
+  end
+
+  # A setting's name as the UI shows it (`Plugin.field_label/2`).
+  defp label(id, key) do
+    case PluginRegistry.fetch(id) do
+      {:ok, module} -> Plugin.field_label(module, key)
+      _none -> key
     end
   end
 

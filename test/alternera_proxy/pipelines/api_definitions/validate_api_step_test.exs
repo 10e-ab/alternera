@@ -333,4 +333,70 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ValidateApiStepTest do
       refute Enum.find(row.facts, &(&1.fact == :responses))
     end
   end
+
+  describe "a value a Configuration step fills" do
+    # `Runner.Fill` re-inits a filled step. It must do so over the settings
+    # the step was prepared with, the definition the step names read, not
+    # the bare name, or the step checks nothing ("was not read").
+    test "re-inits over the definition the step names, read", ctx do
+      definition!(ctx, "Orders", %{
+        "/orders" => %{
+          "get" => %{
+            "responses" => %{
+              "200" => %{
+                "description" => "the orders",
+                "content" => %{"application/json" => %{"schema" => %{"type" => "array"}}}
+              }
+            }
+          }
+        }
+      })
+
+      configure = %{
+        "id" => "settings",
+        "plugin" => "configuration",
+        "settings" => %{"plugins" => %{"validate_api" => %{"response_check" => "run"}}}
+      }
+
+      check = %{
+        "id" => "check-response",
+        "plugin" => "validate_api",
+        "settings" => %{"api_definition" => "Orders"}
+      }
+
+      pipeline =
+        Runner.prepare_pipeline(
+          %{id: "p", name: "p", priority: 100, on_receive: [configure], on_send: [check]},
+          %{tenant_id: ctx.tenant.id, pipeline_id: "p", pipeline_name: "p"}
+        )
+
+      request = %{
+        id: "exch-1",
+        method: "GET",
+        host: @host,
+        url: "http://#{@host}/v1/orders",
+        path: "/v1/orders",
+        headers: %{},
+        tenant_id: ctx.tenant.id
+      }
+
+      {next, applied, _continue?} = Runner.cascade_step(pipeline, request)
+      {request, applied} = Runner.finish_cascade(next, [applied])
+
+      response = %{status: 200, headers: %{"content-type" => "text/plain"}}
+      head = Runner.run_response(applied, response, Runner.exchange(request))
+
+      body =
+        Runner.run_body(applied, :response_body, "hello", "text/plain", %{
+          head.exchange
+          | response: response
+        })
+
+      assert %{outcome: :failed, error: error} =
+               body.outcomes |> List.flatten() |> Enum.find(&(&1.id == "check-response"))
+
+      assert error =~ "does not match API definition Orders"
+      refute error =~ "was not read"
+    end
+  end
 end

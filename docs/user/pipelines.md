@@ -2352,7 +2352,15 @@ and runs outermost (the lowest priority number, Implementation
 [Rate limit](plugin-rate_limit.md#one-rate-for-the-tenant) shows such a
 pipeline giving every Rate limit step of the tenant one rate.
 
-Which settings a plugin offers is up to the plugin. Never one that
+Which settings a plugin offers is up to the plugin. Some apply to one
+side only: a Configuration step's **Response check** `skip` for
+[Validate API definition](plugin-validate_api.md) turns its response
+checks in After off for the requests it matches, while its request
+checks still run, and **Request check** does the same for the request
+checks ([Turning checks off by
+environment](plugin-validate_api.md#turning-checks-off-by-environment)).
+The step's list under **Set by Configuration steps** leaves out a
+setting its side does not take. Never one that
 decides what the step reads, writes or runs (a location, a To list, a
 script, a list of operations); a setting marked **Configuration only**
 is set here and nowhere else, such as a key the plugin's steps never

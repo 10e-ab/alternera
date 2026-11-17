@@ -231,7 +231,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   The plugin's `init/1` over the settings without the model's own keys,
   those checked here: what a host that validates stored settings calls in
   place of `init/1`. A key the schema declares `configurable: :only` is
-  refused: only a Configuration step sets it (`Plugin.configurable_fields/1`).
+  refused: only a Configuration step sets it (`Plugin.configurable_fields/1`);
+  so is a value a field lists in `skips` (`Plugin.skip_errors/2`).
   """
   @spec init(module(), term()) :: {:ok, term()} | {:error, [String.t()]}
   def init(module, settings) do
@@ -261,9 +262,12 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   end
 
   defp configuration_only_errors(module, settings) when is_map(settings) do
-    for key <- Plugin.configuration_only_keys(module),
-        not Plugin.empty_setting?(Map.get(settings, key)),
-        do: "#{key} is set only in a Configuration step, not on the step"
+    only =
+      for key <- Plugin.configuration_only_keys(module),
+          not Plugin.empty_setting?(Map.get(settings, key)),
+          do: "#{key} is set only in a Configuration step, not on the step"
+
+    only ++ Plugin.skip_errors(module, settings)
   end
 
   defp configuration_only_errors(_module, _settings), do: []

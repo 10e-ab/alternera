@@ -258,8 +258,10 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
         <p class="text-xs text-gray-500 dark:text-gray-300">
           <%= if @side == "response" do %>
             Checks the response against the operation the request reached in an API definition: that the definition gives its status, its declared headers and its body. A mismatch fails with type validation and status 502.
+            A Configuration step may turn response checks off for the requests it matches (Plugin settings, Validate API definition, Response check set to skip), for example in production: the step then does not run and no response body is held for it.
           <% else %>
             Checks the request against an API definition: the operation its method and path reach under the base path, then that operation's parameters and body. A mismatch fails with type validation and status 400 (404 for a path the definition does not have, 405 for a method it does not have there). To check responses too, add this step in After.
+            A Configuration step may turn request checks off for the requests it matches (Plugin settings, Validate API definition, Request check set to skip): the step then does not run, and a request the definition does not have goes on.
           <% end %>
         </p>
 

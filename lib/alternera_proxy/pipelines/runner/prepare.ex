@@ -1330,7 +1330,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
     try do
       case load(module, settings, identity) do
-        {:ok, opts, skipped} ->
+        {:ok, opts, skipped, resolved} ->
           log_skipped(skipped, label(path, step_id, id), identity)
           # The adapter's data beside the plugin's own opts (`Plugin.CallAdapter`):
           # a `call/3` plugin's signature, an around one's
@@ -1363,8 +1363,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           refs = var_refs(module, settings)
           # What a Configuration step may fill in at run time (`Runner.Fill`):
           # a filled value may reference the tenant's variables, so such a
-          # step loads them and counts its secret parts as unknown.
-          fill = Fill.prepare(module, settings)
+          # step loads them and counts its secret parts as unknown. The fill
+          # re-inits over the settings `load/3` inited with (an API
+          # definition or registry schema named there already resolved), so
+          # a filled step reads what the unfilled one does, and checks its
+          # signature over the stored ones, as `adapter` is built.
+          fill = Fill.prepare(module, settings, resolved)
 
           %{
             plugin: id,
@@ -1567,15 +1571,22 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # otherwise). A field that names an API definition is replaced with the
   # definition of that same traffic, compiled
   # (`ApiDefinitions.StepSettings`).
+  #
+  # `{:ok, opts, skipped, resolved}`, `resolved` the settings it inited with.
   defp load(module, settings, identity) do
     with {:ok, settings} <- resolve_schemas(module, settings, identity),
          {:ok, settings} <-
-           StepSettings.resolve_settings(module, settings, identity, schema_lookup(identity)) do
-      if function_exported?(module, :load, 1) do
-        module.load(settings)
-      else
-        with {:ok, opts} <- StepKinds.init(module, settings), do: {:ok, opts, []}
-      end
+           StepSettings.resolve_settings(module, settings, identity, schema_lookup(identity)),
+         {:ok, opts, skipped} <- init_loaded(module, settings) do
+      {:ok, opts, skipped, settings}
+    end
+  end
+
+  defp init_loaded(module, settings) do
+    if function_exported?(module, :load, 1) do
+      module.load(settings)
+    else
+      with {:ok, opts} <- StepKinds.init(module, settings), do: {:ok, opts, []}
     end
   end
 

@@ -476,7 +476,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
             </fieldset>
             <ConfiguredByList.configured_by
               id={"#{@id}-configured-by"}
-              settings={@latest || @node.settings}
+              settings={@latest || Draft.editor_settings(@node.plugin, @node.settings, @node.side)}
+              plugin={@node.plugin}
               entries={configured_by(@configured_by, @flow, @node)}
             />
           </form>
