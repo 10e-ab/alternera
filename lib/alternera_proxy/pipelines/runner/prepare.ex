@@ -63,6 +63,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
+  alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.StepOutputs
 
   @type phase :: :request | :response | :request_body | :response_body
@@ -1390,6 +1391,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # (`Runner`'s `traced_templates/2`).
             templates: templates(settings),
             keeps_request_body?: optional_flag.(:keeps_request_body?),
+            # The bodies the step's view carries besides its phase's own
+            # (`Runner`'s `with_view/4`): those its signature reads or
+            # writes, or `:all`.
+            view_bodies: view_bodies(adapter),
             any_phase?: any_phase?,
             neutral?: neutral?,
             # Placed in the body phase after the body step it reads, though
@@ -1539,6 +1544,15 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # no template shows (`Plugin.Signature`'s `tenant_vars`).
   defp signature_tenant_vars?(%{signature: %{tenant_vars: true}}), do: true
   defp signature_tenant_vars?(_adapter), do: false
+
+  # A step reads only the bodies its signature names (`Plugin.Inputs` holds
+  # it to that, a `reads_any` one too), so a body it neither reads nor
+  # writes stays out of its view: the runner then never reads that body for
+  # it, claims its bytes or counts it against the step's heap. A step
+  # without a signature may read every body.
+  defp view_bodies(%{signature: %Signature{} = signature}), do: Signature.bodies(signature)
+
+  defp view_bodies(_adapter), do: :all
 
   @doc """
   The tenant-variable references a step's stored `settings` hold in the

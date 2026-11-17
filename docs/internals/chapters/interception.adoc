@@ -7970,6 +7970,21 @@ process of its own; it runs inline unless its body or a view body is a
 file, which always puts the step in a task. The task gets the caller's
 `SettingsCache.instance_pdict_entries/0`.
 
+A step's view carries only the bodies the step uses: its phase's own and
+those its signature reads or writes (`Plugin.Signature.bodies/1`, kept as
+`Runner.Prepare`'s `view_bodies` and applied in `Runner.with_view/4` by
+`Plugin.Location.only_bodies/2`, which the SDK's `Plugin.Test.run/5`
+applies too). A step reads only what its signature names (strict
+`Plugin.Inputs` holds it to that), and a `reads_any` signature names each
+body it reads as well (Script names `req.body`, and its own
+body whenever `Script.Reads` cannot follow the source), so the runner
+reads, claims and counts against the heap no body a step cannot read: a
+response step that does not read the request body is handed `nil` there,
+even when another step had the exchange keep it. An Implementation's
+steps keep the response body they make, which the runner takes back from
+their view (`building_from_view/2`); a step prepared without a signature
+gets every body.
+
 The other guard is instance-wide: `Proxy.HeldBytesBudget`
 (<<held-bytes-budget>>). Before holding a body for the steps each codec
 claims `min(Content-Length, cap)`, or the cap when the length is not

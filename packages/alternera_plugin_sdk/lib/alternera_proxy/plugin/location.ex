@@ -612,6 +612,18 @@ defmodule AlterneraProxy.Plugin.Location do
 
   def answer_write?(_location), do: false
 
+  @doc """
+  `view` with every body not in `keep` set to nil: what a host hands a step
+  whose signature reads or writes those bodies (`Signature.bodies/1`,
+  plus its phase's own), so it reads, holds and counts no other.
+  """
+  @spec only_bodies(map(), [:request_body | :response_body]) :: map()
+  def only_bodies(view, keep) do
+    Enum.reduce(@bodies, view, fn key, view ->
+      if key in keep, do: view, else: Map.put(view, key, nil)
+    end)
+  end
+
   @doc "The body a location names, or nil."
   @spec body(t()) :: :request_body | :response_body | nil
   def body(%{in: kind}) when kind in @bodies, do: kind

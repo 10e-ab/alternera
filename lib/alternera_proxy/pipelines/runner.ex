@@ -6225,10 +6225,32 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # tenant's variable cap (`with_limits/2`): the step's scratch holds its
   # variables to it, since the runner adopts a scratch the step hands back
   # without writing it again (`adopt_all/4`).
-  defp with_view(context, %{exchange?: true}, frame, view_fun),
-    do: Map.put(context, :view, view_fun.() |> with_limits(frame) |> put_view_vars(context))
+  defp with_view(context, %{exchange?: true} = step, frame, view_fun) do
+    view =
+      view_fun.()
+      |> only_bodies(Map.get(step, :view_bodies, :all), frame)
+      |> with_limits(frame)
+      |> put_view_vars(context)
+
+    Map.put(context, :view, view)
+  end
 
   defp with_view(context, _step, _frame, _view_fun), do: context
+
+  # The view carries the phase's own body and the bodies the step reads or
+  # writes (`Prepare`'s `view_bodies`), no other: a response step that does
+  # not read the request body is not handed it, so the runner neither reads
+  # it nor claims its bytes for the step (`run_claimed/3`) nor counts it
+  # against the step's heap (`heap_limit_words/3`). An Implementation's
+  # steps keep the response they make, which the runner takes back from
+  # their view (`building_from_view/2`).
+  defp only_bodies(view, :all, _frame), do: view
+
+  defp only_bodies(view, bodies, frame) do
+    own = if frame.phase in [:request_body, :response_body], do: [frame.phase], else: []
+    building = if building_frame?(frame), do: [:response_body], else: []
+    Location.only_bodies(view, bodies ++ own ++ building)
+  end
 
   defp put_view_vars(view, %{tenant_vars: %{} = scope}), do: Map.put(view, :tenant_vars, scope)
   defp put_view_vars(view, _context), do: view

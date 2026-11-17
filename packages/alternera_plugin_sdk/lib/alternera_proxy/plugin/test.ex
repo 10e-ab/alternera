@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Plugin.Test do
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Source
+  alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Test.Host, as: TestHost
   alias AlterneraProxy.Plugin.UnresolvedVariableError
 
@@ -224,13 +225,15 @@ defmodule AlterneraProxy.Plugin.Test do
   settings when the context has none. The step reads the exchange from
   `context.view`, as the runner hands it one: `message` goes into the
   view's slot for the phase (`request`, `response`, `request_body` or
-  `response_body`) when the slot is empty.
+  `response_body`) when the slot is empty. As the runner does, the view
+  keeps only the bodies the signature reads or writes, besides the phase's
+  own (`Location.only_bodies/2`): a body the step does not name is nil.
   """
   @spec run(module(), Plugin.phase(), map() | binary(), Plugin.opts(), map() | nil) :: term()
   def run(plugin, phase, message, opts, context \\ nil) when phase in @phases do
     context = context || context(%{phase: phase, side: side_of(phase)})
-    context = with_message(context, phase, message)
     adapter = Map.get(context, :adapter) || CallAdapter.extras(plugin, %{})
+    context = context |> with_message(phase, message) |> only_bodies(phase, adapter)
     CallAdapter.run(plugin, phase, message, opts, adapter, context)
   rescue
     error in UnresolvedVariableError ->
@@ -244,6 +247,13 @@ defmodule AlterneraProxy.Plugin.Test do
   end
 
   defp with_message(context, _phase, _message), do: context
+
+  defp only_bodies(%{view: %{} = view} = context, phase, %{signature: signature}) do
+    own = if phase in [:request_body, :response_body], do: [phase], else: []
+    %{context | view: Location.only_bodies(view, Signature.bodies(signature) ++ own)}
+  end
+
+  defp only_bodies(context, _phase, _adapter), do: context
 
   @doc false
   def side_of(phase) when phase in [:request, :request_body], do: :request

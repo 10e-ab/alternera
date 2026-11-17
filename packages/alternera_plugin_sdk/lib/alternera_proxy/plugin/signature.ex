@@ -61,7 +61,9 @@ defmodule AlterneraProxy.Plugin.Signature do
   accept every read, and the step uses the exchange (`exchange?/1`). Such
   a signature may still name the places it is known to read, a whole part
   among them (`part_entry/1`), for what follows from its reads (the body
-  phase, `follows?/1`, `keeps_request_body?/1`). `secret_references:
+  phase, `follows?/1`, `keeps_request_body?/1`); a body it reads it must
+  name, since the host hands a step only the bodies its signature reads or
+  writes, besides its phase's own (`bodies/1`). `secret_references:
   true` is a step that may reach a secret without a template the runner
   resolves for it (a script naming `tenant.secret`): what it writes may
   then hold a stamped reference, so the recording's masking scans the
@@ -375,6 +377,20 @@ defmodule AlterneraProxy.Plugin.Signature do
       (neutral?(signature) or
          (requirements(signature) == [side(signature)] and signature.direction == :answer and
             Enum.all?(signature.writes, &Location.answer_write?(&1.location))))
+  end
+
+  @doc """
+  The bodies the step reads or writes, each once. A host hands the step
+  these in its view besides its phase's own, and no other
+  (`Location.only_bodies/2`): a `reads_any` step names each body it reads
+  as well, which strict inputs check (`Plugin.Inputs`).
+  """
+  @spec bodies(t()) :: [:request_body | :response_body]
+  def bodies(%__MODULE__{reads: reads, writes: writes}) do
+    (reads ++ writes)
+    |> Enum.map(&Location.body(&1.location))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq()
   end
 
   @doc "Whether a response-side step reads the request's body, which must then be kept."

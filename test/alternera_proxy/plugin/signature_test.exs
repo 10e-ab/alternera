@@ -94,4 +94,51 @@ defmodule AlterneraProxy.Plugin.SignatureTest do
       Inputs.with_write(inputs, other, "v")
     end
   end
+
+  test "the bodies a step uses are those it reads or writes, a body it only writes among them" do
+    request_body = %{"in" => "request_body", "path" => "a"}
+    response_body = %{"in" => "response_body", "path" => "b"}
+
+    assert Signature.bodies(signature("response", [%{"to" => var("a"), "from" => header("X")}])) ==
+             []
+
+    assert Signature.bodies(signature("response", [%{"to" => var("a"), "from" => request_body}])) ==
+             [:request_body]
+
+    assert Signature.bodies(signature("response", [%{"to" => response_body, "value" => "v"}])) ==
+             [:response_body]
+  end
+
+  test "only_bodies leaves the bodies kept and nils the others" do
+    view = %{Location.empty_view() | request_body: "req", response_body: "res"}
+
+    assert %{request_body: nil, response_body: "res"} =
+             Location.only_bodies(view, [:response_body])
+
+    assert %{request_body: "req", response_body: "res"} =
+             Location.only_bodies(view, [:request_body, :response_body])
+
+    assert %{request_body: nil, response_body: nil} = Location.only_bodies(view, [])
+  end
+
+  test "strict inputs refuse a reads_any step a body it neither names nor was handed" do
+    request_body = %{in: :request_body, path: nil}
+    response_body = %{in: :response_body, path: nil}
+    any = %Signature{direction: :response, reads_any: true}
+    # The host's view of a response body step: its own body, not the request's.
+    view = %{Location.empty_view() | response_body: "res", vars: %{"x" => 1}}
+
+    assert {:ok, "res"} = Inputs.read(Inputs.new(view, any), response_body)
+    # Its other reads go through, named or not.
+    assert {:ok, 1} = Inputs.read(Inputs.new(view, any), %{in: :vars, name: "x"})
+
+    assert_raise ArgumentError, ~r/a reads_any step names each body it reads/, fn ->
+      Inputs.read(Inputs.new(view, any), request_body)
+    end
+
+    named = %{any | reads: [%{location: request_body, at: []}]}
+
+    assert {:error, "the request body is not held"} =
+             Inputs.read(Inputs.new(view, named), request_body)
+  end
 end

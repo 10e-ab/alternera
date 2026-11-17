@@ -2,6 +2,8 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Cache
   alias AlterneraProxy.Plugin.Test.Host
   alias AlterneraProxy.Plugin.UnresolvedVariableError
@@ -25,6 +27,39 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
       Variables.resolve("{{NOPE}}", %{tenant_vars: context.vars})
       {:ok, []}
     end
+  end
+
+  # A `reads_any` step that reads its own body and tells the test which
+  # bodies its view held.
+  defmodule SeesBodies do
+    use AlterneraProxy.Plugin,
+      sdk: 1,
+      id: "test_host_sees_bodies",
+      name: "Sees bodies",
+      description: "Tells the test which bodies its view holds."
+
+    def init(settings), do: {:ok, settings}
+    def describe(_settings), do: "sees bodies"
+    def editor, do: __MODULE__
+
+    def signature(_settings, derived) do
+      own = %{location: %{in: :response_body, path: nil}, at: []}
+      %{derived | reads_any: true, reads: derived.reads ++ [own]}
+    end
+
+    def call(inputs, _opts, _context) do
+      view = Inputs.view(inputs)
+      send(self(), {:bodies, view.request_body, view.response_body})
+      {:ok, []}
+    end
+  end
+
+  test "Plugin.Test.run hands a step only the bodies it names and its phase's own, as the runner does" do
+    view = %{Location.empty_view() | request_body: "req", response_body: "res"}
+    context = Plugin.Test.context(%{phase: :response, side: :response, view: view})
+
+    Plugin.Test.run(SeesBodies, :response, %{status: 200, headers: %{}}, %{}, context)
+    assert_received {:bodies, nil, "res"}
   end
 
   test "the SDK defaults to the stand-in, and the proxy names its own host" do

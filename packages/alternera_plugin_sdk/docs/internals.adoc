@@ -432,8 +432,13 @@ cannot: `reads_any`, a step that reads the exchange as a whole (Script,
 whose code reads what it names at run time), which may then name whole
 parts among its reads (`:steps` too, every step output) for the ordering
 they give, gets the whole view from `Inputs.view/1` and counts as
-`exchange?`; and `secret_references`, a step whose settings name a
-secret where no template holds it (a Script's `tenant.secret("…")`),
+`exchange?`, but must still name each body it reads, since the host
+hands a step only the bodies its signature reads or writes besides its
+phase's own (`Signature.bodies/1`, `Location.only_bodies/2`,
+xref:index.adoc#body-hold[the body hold]; `Plugin.Test.run/5` does the
+same, and strict inputs refuse a body neither named nor handed over);
+and `secret_references`, a step whose settings name a secret where no
+template holds it (a Script's `tenant.secret("…")`),
 which the generated `secret_references?/1` answers. A part
 entry is a declaration: the write check and strict mode accept any write
 of its kind, masking covers the part (`Signature.parts/1`), and a write
