@@ -14,16 +14,23 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
       actions' policies, then the resources' through the actor).
     * **Release control.** Activating and a preview token need it on, as the
       tab offers them only then: without it a save is live already, and turning
-      it off revokes the token anyway. Turning it on stays in the tab: it
-      releases what is served, and is a decision a person makes.
+      it off revokes the token anyway. `set_control/2` switches it, and
+      whether a release needs released API definitions, as the tab's two
+      switches do, so a tenant built by a script can end released; turning
+      it on releases what is served first, so traffic does not change.
     * **Masking.** `export/2` holds recorded values, shown under the caller's
       `MaskingAccess.scope/2`. The token is shown once, by `new_preview_token/2`;
       only its hash is stored.
   """
 
+  require Ash.Query
+  require Logger
+
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Hooks
+  alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Triggers.Transfer
   alias AlterneraProxy.Pipelines.VariableManifest
@@ -158,6 +165,115 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     end
   end
 
+  @doc """
+  Switches release control and whether a release needs released API
+  definitions (`Releases.turn_on/2`, `turn_off/2`,
+  `require_released_apis/3`), each only when given and different from now.
+  The release that turning control on makes is checked for draft links
+  when released definitions are required, so the order follows the
+  request: a requirement being turned off goes first, one being turned on
+  goes last, and that release pins what is served, drafts included.
+
+  The two are separate writes. When the second fails after the first went
+  through, the error says what was changed. Answers both switches as they
+  are after, and `release`, the active release, while release control is on.
+  """
+  @spec set_control(map(), map()) :: result()
+  def set_control(args, context) do
+    control = Map.get(args, :release_control)
+    required = Map.get(args, :require_released_apis)
+
+    steps =
+      if required == false,
+        do: [{:required, required}, {:control, control}],
+        else: [{:control, control}, {:required, required}]
+
+    with {:ok, tenant} <- tenant(context),
+         {:ok, tenant} <- switch_in_order(tenant, steps, [], context),
+         {:ok, active} <- active_release(tenant, context) do
+      {:ok,
+       %{
+         release_control: tenant.release_control,
+         require_released_apis: tenant.release_requires_released_apis,
+         release: active
+       }}
+    end
+  end
+
+  defp switch_in_order(tenant, [], _done, _context), do: {:ok, tenant}
+
+  defp switch_in_order(tenant, [step | rest], done, context) do
+    case switch(tenant, step, context) do
+      {:ok, ^tenant} ->
+        switch_in_order(tenant, rest, done, context)
+
+      {:ok, switched} ->
+        switch_in_order(switched, rest, [step | done], context)
+
+      {:error, error} when done == [] ->
+        {:error, error}
+
+      {:error, error} ->
+        Logger.error(
+          "Release control of tenant #{tenant.id} changed only in part " <>
+            "(#{Enum.map_join(done, ", ", &done_text/1)}): #{inspect(error)}"
+        )
+
+        {:error,
+         InvalidArgument.exception(
+           field: step_field(step),
+           message:
+             "#{Enum.map_join(done, " and ", &done_text/1)}, but then: " <>
+               ErrorMessage.detailed(error)
+         )}
+    end
+  end
+
+  defp switch(%{release_control: same} = tenant, {:control, same}, _context), do: {:ok, tenant}
+  defp switch(tenant, {_which, nil}, _context), do: {:ok, tenant}
+  defp switch(tenant, {:control, true}, context), do: Releases.turn_on(tenant, context.actor)
+  defp switch(tenant, {:control, false}, context), do: Releases.turn_off(tenant, context.actor)
+
+  defp switch(%{release_requires_released_apis: same} = tenant, {:required, same}, _context),
+    do: {:ok, tenant}
+
+  defp switch(tenant, {:required, required}, context),
+    do: Releases.require_released_apis(tenant, required, context.actor)
+
+  defp step_field({:control, _on}), do: :release_control
+  defp step_field({:required, _on}), do: :require_released_apis
+
+  defp done_text({:control, true}), do: "release control was turned on"
+  defp done_text({:control, false}), do: "release control was turned off"
+  defp done_text({:required, true}), do: "released API definitions were required"
+  defp done_text({:required, false}), do: "released API definitions were no longer required"
+
+  # The newest release activated, as `list/2` and the Releases tab call the
+  # active one, read alone.
+  defp active_release(%{release_control: false}, _context), do: {:ok, nil}
+
+  defp active_release(tenant, context) do
+    PipelineRelease
+    |> Ash.Query.filter(not is_nil(activated_at))
+    |> Ash.Query.sort(number: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.read_one(actor: context.actor, tenant: tenant.id)
+    |> case do
+      {:ok, nil} ->
+        {:ok, nil}
+
+      {:ok, release} ->
+        {:ok, view(release, release.id)}
+
+      {:error, error} = failed ->
+        Logger.error(
+          "Could not read the active release of tenant #{tenant.id}: #{inspect(error)}"
+        )
+
+        failed
+    end
+  end
+
   @doc "Revokes the preview token."
   @spec revoke_preview_token(map(), map()) :: result()
   def revoke_preview_token(_args, context) do
@@ -178,7 +294,9 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
         {:error,
          InvalidArgument.exception(
            field: :release_control,
-           message: "needs release control, turned on on the Releases tab"
+           message:
+             "needs release control, turned on on the Releases tab " <>
+               "or with set_pipeline_release_control"
          )}
 
       {:error, _unread} = failed ->

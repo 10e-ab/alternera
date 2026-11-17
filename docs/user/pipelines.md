@@ -4792,8 +4792,10 @@ was released.
 A program does the same through the [API](api.md)
 (`/tenants/:tenant_id/pipeline-releases`) or the [MCP
 tools](mcp.md#tools), with this tab's roles: list, create, activate,
-export, delete and the preview token. Release control is switched only
-on this tab.
+export, delete, the preview token and the two switches, **Release
+control** and **Require released API definitions**, so a tenant built by a
+script can end with a release live. Turning release control on that way
+releases what is served, as the switch here does.
 
 ## A pipeline as the engine sees it
 

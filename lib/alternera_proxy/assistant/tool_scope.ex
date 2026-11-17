@@ -221,6 +221,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :activate_pipeline_release,
     :discard_pipeline_release,
     :revoke_release_preview_token,
+    :set_pipeline_release_control,
     :delete_pipeline_test,
     :pipeline_test_history,
     :check_pipeline_test_staleness,
@@ -543,6 +544,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # auth profile sends upstream.
     trust: [
       :revoke_release_preview_token,
+      # Release control decides whether a save is live at once
+      :set_pipeline_release_control,
       :update_proxy_user_api_key,
       :update_trusted_issuer,
       :update_usage_plan,
