@@ -233,13 +233,16 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   defp claim_ahead(spool, _bytes), do: {:ok, spool}
 
   # Claims up to `need` bytes: a step past what is claimed when the length
-  # is unknown, all of a declared one at once.
+  # is unknown, all of a declared one at once and no more: a small
+  # declared body claims its own size, not a step.
   defp claim_to(%__MODULE__{claimed: claimed} = spool, need) when need <= claimed,
     do: {:ok, spool}
 
   defp claim_to(%__MODULE__{tee: tee} = spool, need) do
-    want = max(need - spool.claimed, HeldDiskBudget.step_bytes())
-    want = if spool.declared, do: max(want, spool.declared - spool.claimed), else: want
+    want =
+      if spool.declared,
+        do: max(need, spool.declared) - spool.claimed,
+        else: max(need - spool.claimed, HeldDiskBudget.step_bytes())
 
     case HeldDiskBudget.grow(tee.file_path, want, spool.disk_budget) do
       :ok -> {:ok, %{spool | claimed: spool.claimed + want}}

@@ -329,6 +329,14 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
       BodySpool.discard(spool)
     end
 
+    test "a declared length under a step claims its own size", %{budget: budget} do
+      spool = open(disk_budget: budget, declared: 3000) |> feed_all([:binary.copy("x", 3000)])
+
+      assert %{held_bytes: 3000, files: 1} = HeldDiskBudget.stats(budget)
+      BodySpool.discard(spool)
+      assert %{held_bytes: 0} = HeldDiskBudget.stats(budget)
+    end
+
     test "a full budget at the spill hands every byte back as :disk_budget",
          %{budget: budget, scratch: scratch} do
       HeldDiskBudget.set_limit(1, budget)
