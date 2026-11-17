@@ -55,6 +55,21 @@ defmodule AlterneraProxy.Proxy.HeldDiskBudgetTest do
   test "a budget that is not running claims nothing and refuses nothing" do
     assert :ok = HeldDiskBudget.grow("/held/a", 10, :no_such_budget)
     assert :ok = HeldDiskBudget.release("/held/a", :no_such_budget)
+    assert_raise ArgumentError, fn -> HeldDiskBudget.set_limit(1, :no_such_budget) end
+  end
+
+  test "set_limit/2 from many processes at once returns each limit before exactly once" do
+    budget = start_budget(0)
+
+    # Each change is made whole by the budget's process: every limit set is
+    # returned as the one before by exactly one other call, or is the last.
+    befores =
+      1..200
+      |> Enum.map(fn n -> Task.async(fn -> HeldDiskBudget.set_limit(n, budget) end) end)
+      |> Task.await_many()
+
+    %{limit_bytes: last} = HeldDiskBudget.stats(budget)
+    assert Enum.sort([last | befores]) == Enum.to_list(0..200)
   end
 
   test "the sweep gives back the claim of a file that is gone" do

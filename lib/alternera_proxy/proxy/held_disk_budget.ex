@@ -128,13 +128,15 @@ defmodule AlterneraProxy.Proxy.HeldDiskBudget do
   @doc """
   Replaces the limit of a running budget; the bytes claimed stay counted.
   Returns the limit before. For tests and an operator's remote shell;
-  raises when the budget is not running.
+  raises when the budget is not running. The budget's process makes the
+  change, so two at once cannot lose one, as in `HeldBytesBudget`.
   """
   @spec set_limit(non_neg_integer(), atom()) :: non_neg_integer()
   def set_limit(bytes, budget \\ __MODULE__) when is_integer(bytes) and bytes >= 0 do
-    %{limit: before} = tables = :persistent_term.get({__MODULE__, budget})
-    :persistent_term.put({__MODULE__, budget}, %{tables | limit: bytes})
-    before
+    GenServer.call(budget, {:set_limit, bytes})
+  catch
+    :exit, {:noproc, _call} ->
+      raise ArgumentError, "the held-disk budget #{inspect(budget)} is not running"
   end
 
   @doc "The limit, the bytes claimed and the number of files claiming."
@@ -240,6 +242,13 @@ defmodule AlterneraProxy.Proxy.HeldDiskBudget do
     sweep_ms = Keyword.get(opts, :sweep_ms, @sweep_ms)
     Process.send_after(self(), :sweep, sweep_ms)
     {:ok, %{name: name, sweep_ms: sweep_ms}}
+  end
+
+  @impl true
+  def handle_call({:set_limit, bytes}, _from, state) do
+    %{limit: before} = tables = :persistent_term.get({__MODULE__, state.name})
+    :persistent_term.put({__MODULE__, state.name}, %{tables | limit: bytes})
+    {:reply, before, state}
   end
 
   # Claims whose file is gone: removed by whoever released the body.
