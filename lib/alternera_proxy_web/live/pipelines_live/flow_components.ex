@@ -1030,6 +1030,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             module={AlterneraProxyWeb.PipelinesLive.FlowParallelEditor}
             id={"#{@id}-parallel"}
             flow={@state}
+            flow_id={@id}
+            target={@target}
             current_user={@current_user}
             host_tag={@host_tag}
             dom_prefix={@dom_prefix}

@@ -12,6 +12,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelEditor do
   use AlterneraProxyWeb, :live_component
 
   alias AlterneraProxyWeb.PipelinesLive.Editor
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
 
   @impl true
@@ -22,6 +23,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelEditor do
         assigns.current_user,
         assigns.host_tag,
         assigns.dom_prefix
+      )
+      # The canvas's Send request, in the editor's heading line: Parallel and
+      # Text have no preview bar. The click goes to the flow, as there.
+      |> Map.put(
+        :send_request,
+        if(FlowExecutions.replay_offered?(assigns.flow),
+          do: %{id: "#{assigns.flow_id}-send-request", target: assigns[:target]}
+        )
       )
 
     {:ok, socket |> assign(:id, assigns.id) |> assign(:editor, editor)}

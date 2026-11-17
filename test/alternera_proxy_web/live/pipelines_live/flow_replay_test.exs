@@ -240,6 +240,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowReplayTest do
       assert replay(view).exchange_id == connected.id
     end
 
+    for layout <- ["parallel", "text"] do
+      test "in #{layout}, which has no preview bar", %{conn: conn, tenant: tenant} do
+        pipeline = pipeline(tenant)
+        last = exchange(tenant, "/last-match")
+        record(tenant, pipeline, last)
+
+        {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+        view |> element("#pipeline-flow-layout-#{unquote(layout)}") |> render_click()
+
+        refute has_element?(view, "#pipeline-flow-preview-bar")
+        view |> element("#pipeline-flow-send-request") |> render_click()
+
+        assert replay(view).exchange_id == last.id
+      end
+    end
+
     test "with none connected, the last match", %{conn: conn, tenant: tenant} do
       pipeline = pipeline(tenant)
       last = exchange(tenant, "/last-match")

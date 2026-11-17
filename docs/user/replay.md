@@ -35,13 +35,15 @@ Workbench off, Replay opens as the **Replay Request** dialog.
 
 **Send** also goes with Cmd+Enter on a Mac and Ctrl+Enter on Windows and
 Linux, from anywhere in the Replay (the button's tooltip names the keys),
-and does nothing while a send is running or the URL is empty.
+and does nothing while a send is running or the URL is empty. Before the
+first send, the send icon in the empty **Response** column sends too.
 
 ### Replaying from a pipeline
 
 The [flow's Executions](pipelines.md#executions-in-the-flow) offer
 **Replay this request…** in the **Execution** panel and a send icon on
-the selected row. **Send request** in the flow's heading opens the picked
+the selected row. **Send request** in the flow's heading, in every
+layout, opens the picked
 execution, else the connected exchange, else the last match. In the
 [pipelines list](app:/pipelines) a row's send icon, or **Send a
 request…** in the table's **Actions** menu, lists the connected exchange
