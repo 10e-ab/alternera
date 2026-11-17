@@ -3,9 +3,10 @@ defmodule AlterneraProxy.Plugins.Validate do
   Checks the body of its section's message against a JSON Schema (2020-12
   and drafts 4, 6 and 7, `Plugin.Provisional.JsonSchema`) and fails with
   type `validation` when it does not hold (FR-091). The error's `status` is 400 for a
-  request body and 502 for a response body (the upstream's): an On error
-  answering with `${error.status}` uses it; uncaught, the step fails closed
-  (502) as any step does. The body is not changed.
+  request body and 502 for a response body (the upstream's). The client
+  gets it when nothing answers the error (`raises/1` declares it), and an
+  On error answering with `${error.status}` gets it too. The body is not
+  changed.
 
       %{"schema" => %{"type" => "object", "required" => ["texts"]}}
 
@@ -458,5 +459,10 @@ defmodule AlterneraProxy.Plugins.Validate do
   def describe(_settings), do: "Validates the body against a JSON Schema"
 
   @impl true
-  def raises(_settings), do: ["validation"]
+  def raises(%{"direction" => "response"}), do: [{"validation", 502}]
+
+  def raises(%{"direction" => direction}) when direction in ["request", "answer"],
+    do: [{"validation", 400}]
+
+  def raises(_settings), do: [{"validation", 400}, {"validation", 502}]
 end

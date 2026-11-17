@@ -205,16 +205,26 @@ defmodule AlterneraProxy.Pipelines.Raises do
     end
   end
 
-  # Each type once, where it first appears, with the status any of its
-  # entries declares: a plain entry does not hide a `{type, status}` one.
+  # Each type where it first appears, once per status its entries declare
+  # (Validate API's request `validation` has three), or once with none: a
+  # plain entry does not hide a `{type, status}` one.
   @doc false
   def declared_first(entries) do
     declared =
-      for {type, status} when is_integer(status) <- entries, into: %{}, do: {type, status}
+      Enum.group_by(
+        for({type, status} when is_integer(status) <- entries, do: {type, status}),
+        fn {type, _status} -> type end,
+        fn {_type, status} -> status end
+      )
 
     entries
     |> Enum.uniq_by(fn {type, _status} -> type end)
-    |> Enum.map(fn {type, status} -> {type, Map.get(declared, type, status)} end)
+    |> Enum.flat_map(fn {type, status} ->
+      case Map.get(declared, type) do
+        nil -> [{type, status}]
+        statuses -> statuses |> Enum.uniq() |> Enum.map(&{type, &1})
+      end
+    end)
   end
 
   defp variables(module, settings) do

@@ -182,6 +182,31 @@ defmodule AlterneraProxy.Pipelines.ResponsesTest do
       entries = [{"twice", nil}, {"other", nil}, {"twice", 409}]
       assert Raises.declared_first(entries) == [{"twice", 409}, {"other", nil}]
     end
+
+    test "a type declared with several statuses keeps each" do
+      entries = [{"v", nil}, {"v", 404}, {"other", nil}, {"v", 400}, {"v", 404}]
+      assert Raises.declared_first(entries) == [{"v", 404}, {"v", 400}, {"other", nil}]
+    end
+
+    test "a request check lists every status a mismatch answers, a response check 502" do
+      validation = fn section, plugin, settings ->
+        %{section => [step("check", plugin, settings)]}
+        |> Raises.of()
+        |> Map.fetch!(:types)
+        |> Enum.find(&(&1.type == "validation"))
+      end
+
+      api = %{"api_definition" => "D"}
+
+      assert %{status: "400 or 404 or 405"} =
+               validation.("before", "validate_api", Map.put(api, "direction", "request"))
+
+      assert %{status: "502"} =
+               validation.("after", "validate_api", Map.put(api, "direction", "response"))
+
+      assert %{status: "400"} =
+               validation.("before", "validate", %{"direction" => "request", "schema" => %{}})
+    end
   end
 
   describe "around/2 and proxy/2" do

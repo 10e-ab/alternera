@@ -28,9 +28,11 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   A mismatch fails with status 400 on a request (404 when no path of the
   definition matches, 405 when the path has no operation for the method)
-  and 502 on a response, the upstream's fault, which an On error answering
-  with `${error.status}` uses; uncaught, the step fails closed (502) as any
-  step does. The message names the operation and where each check failed,
+  and 502 on a response, the upstream's fault; a definition the host did
+  not read, or a part of the message the step could not read, 502 on
+  either side. The client gets that
+  status when nothing answers the error (`raises/1` declares them), and an
+  On error answering with `${error.status}` gets it too. The message names the operation and where each check failed,
   never a value from the exchange. Nothing is changed.
 
   ## Outputs
@@ -292,7 +294,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   defp outcome(_inputs, %{definition: {:name, name}}, _context, side) do
     Logger.error("Validate API definition ran with API definition #{name} not read by the host")
     message = "API definition #{name} was not read; the #{side} could not be checked"
-    {:invalid, failure_status(side), message, [%{"path" => "", "message" => message}], nil}
+    # The proxy's fault, not the client's: fails closed, as on a response.
+    {:invalid, 502, message, [%{"path" => "", "message" => message}], nil}
   end
 
   defp outcome(inputs, opts, context, side) do
@@ -329,7 +332,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
       {:error, reason} ->
         message = "the #{side} could not be checked: #{reason}"
-        {:invalid, failure_status(side), message, [%{"path" => "", "message" => message}], nil}
+        {:invalid, 502, message, [%{"path" => "", "message" => message}], nil}
     end
   end
 
@@ -624,6 +627,16 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   defp version_text(_settings), do: " (draft)"
 
+  # The statuses a mismatch answers with (`failure_status/1`, and the 404
+  # and 405 an operation lookup gives), by side; with no direction yet,
+  # either side's.
+  @request_statuses [400, 404, 405]
+
   @impl true
-  def raises(_settings), do: ["validation"]
+  def raises(%{"direction" => "response"}), do: [{"validation", 502}]
+
+  def raises(%{"direction" => direction}) when direction in ["request", "answer"],
+    do: Enum.map(@request_statuses, &{"validation", &1})
+
+  def raises(_settings), do: Enum.map(@request_statuses ++ [502], &{"validation", &1})
 end

@@ -1269,20 +1269,24 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   The statuses `module` declares for its error types under `settings`:
   its refusals' (`refuses:`, whatever `on_refusal` says, since a refusal
   skipped to After is answered with its error answer too) and the
-  `{type, status}` entries of its `raises/1`. The error answer keeps a
-  failure's status only when it is the one declared for its type.
+  `{type, status}` entries of its `raises/1`, each type with its
+  statuses, more than one when the type is listed with several. The
+  error answer keeps a failure's status only when it is one declared for
+  its type.
   """
-  @spec declared_statuses(module(), map()) :: %{String.t() => 200..599}
+  @spec declared_statuses(module(), map()) :: %{String.t() => [200..599]}
   def declared_statuses(module, settings) do
     refuses =
       if function_exported?(module, :__call__, 0), do: module.__call__().refuses, else: %{}
 
     raised =
       if function_exported?(module, :raises, 1),
-        do: for({type, status} <- module.raises(settings), into: %{}, do: {type, status}),
-        else: %{}
+        do: for({type, status} <- module.raises(settings), do: {type, status}),
+        else: []
 
-    Map.merge(raised, refuses)
+    (raised ++ Enum.to_list(refuses))
+    |> Enum.group_by(fn {type, _status} -> type end, fn {_type, status} -> status end)
+    |> Map.new(fn {type, statuses} -> {type, statuses |> Enum.uniq() |> Enum.sort()} end)
   end
 
   # A refusal answers only when the step skips to After on it; else it is

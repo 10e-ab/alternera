@@ -19,8 +19,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       was written for the client and its status asked for, so the error
       answer passes both on (`Pipelines.ErrorAnswer`); nil otherwise. Not
       recorded: the step's plugin and type already say it.
-    * `declared_status` — true when `status` is the one the failed step's
-      plugin declares for the type (`{type, status}` in its `raises/1`, a
+    * `declared_status` — true when `status` is one the failed step's
+      plugin declares for the type (a `{type, status}` in its `raises/1`, a
       refusal's `refuses:`) or a container's refusal declares
       (`Pipelines.Guards.refusal_status/1`): the error answer keeps it
       (`Pipelines.ErrorAnswer.status/1`); nil otherwise. Not recorded.

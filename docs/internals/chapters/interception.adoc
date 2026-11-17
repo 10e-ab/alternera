@@ -5914,11 +5914,13 @@ of one whose status is declared for its type (unless it is 1xx, 204, 205
 or 304, which cannot carry the answer's body), an `http_status` error's
 when it is 400..499, a `body_too_large` error's 413 or 502, 503 for
 `pipelines_unavailable`, 403 for `forbidden`, and 502 otherwise; another
-step's status (a Validate's 400, a Request step's 504 on its own timeout)
-stays in the execution record.
+step's status (a Request step's 504 on its own timeout) stays in the
+execution record.
 
 A status is declared when the failed step's plugin names the type with
-it: `{type, status}` in its `raises/1`, or its `refuses:` map (`Runner.Prepare`
+it: `{type, status}` in its `raises/1`, one entry per status when the type
+has several (Validate API's request `validation`: 400, 404 and 405; Validate
+JSON's 400 on a request; both 502 on a response), or its `refuses:` map (`Runner.Prepare`
 keeps both on the prepared step as `declared_statuses`, through
 `CallAdapter.declared_statuses/2`, a refusal's whatever its
 `on_refusal`; `Fill.declared_statuses/2` reads them again on the filled

@@ -7,7 +7,8 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
   untouched, without holding the response body for the step
   (`Runner.skip_configured/1`). `request_check: skip` does the same for a
   step in Before, which otherwise fails a path the definition does not
-  have.
+  have, answering the 404 or 405 its error carries (declared in its
+  `raises/1`), never the 502 of an undeclared one.
   """
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
@@ -162,8 +163,8 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     orders_requests(ctx)
 
     assert {:ok, response} = h1_request(ctx.http_port, "GET", "/missing", [{"Host", ctx.host}])
-    # Failed by the check (the door's answer for a validation error).
-    refute response.status == 200
+    # Failed by the check, with the status its error carries.
+    assert response.status == 404
     assert response.body =~ ~s("code":"validation")
 
     production(ctx, "skip", "request_check")
@@ -171,5 +172,14 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     assert {:ok, response} = h1_request(ctx.http_port, "GET", "/missing", [{"Host", ctx.host}])
     assert response.status == 200
     assert response.body == "upstream-ok"
+  end
+
+  test "an uncaught request mismatch answers the status the check declares", ctx do
+    orders_requests(ctx)
+
+    # A path the definition has, with a method it does not.
+    assert {:ok, response} = h1_request(ctx.http_port, "DELETE", "/orders", [{"Host", ctx.host}])
+    assert response.status == 405
+    assert response.body =~ ~s("code":"validation")
   end
 end

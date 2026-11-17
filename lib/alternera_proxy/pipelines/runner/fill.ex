@@ -135,7 +135,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Fill do
   those of its settings filled from `directives`, so a filled field a
   declaration depends on (a Response cache's `on_miss`) counts.
   """
-  @spec declared_statuses(map(), map()) :: %{String.t() => 100..599}
+  @spec declared_statuses(map(), map()) :: %{String.t() => [100..599]}
   def declared_statuses(%{fill: %{} = fill, module: module} = step, directives) do
     case values(fill, module, directives) do
       values when values == %{} ->

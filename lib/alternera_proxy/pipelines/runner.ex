@@ -6778,7 +6778,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       else: error
   end
 
-  # Whether the failure's status is the one its type is declared with:
+  # Whether the failure's status is one its type is declared with:
   # by the step's plugin on the settings it ran with (`raises/1`,
   # `refuses:`, `Fill.declared_statuses/2`), or by a Throttle or Circuit
   # breaker container whose refusal a Request step carries
@@ -6788,7 +6788,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp declared_status?(step, frame, type, status) do
     directives = Map.get(frame.ex, :directives, %{})
 
-    Map.get(Fill.declared_statuses(step, directives), type) == status or
+    status in Map.get(Fill.declared_statuses(step, directives), type, []) or
       Guards.refusal_status(type) == status
   end
 

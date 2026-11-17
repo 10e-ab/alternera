@@ -31,13 +31,13 @@ defmodule AlterneraProxy.Pipelines.FillDeclaredStatusesTest do
 
   test "a filled field the declaration depends on counts" do
     directives = %{plugin_settings: %{"missing_test" => %{"on_miss" => "fail"}}}
-    assert Fill.declared_statuses(@step, directives) == %{"miss" => 504}
+    assert Fill.declared_statuses(@step, directives) == %{"miss" => [504]}
   end
 
   test "with nothing filled, the prepared statuses" do
-    step = %{@step | declared_statuses: %{"other" => 429}}
-    assert Fill.declared_statuses(step, %{}) == %{"other" => 429}
-    assert Fill.declared_statuses(%{declared_statuses: %{"x" => 503}}, %{}) == %{"x" => 503}
+    step = %{@step | declared_statuses: %{"other" => [429]}}
+    assert Fill.declared_statuses(step, %{}) == %{"other" => [429]}
+    assert Fill.declared_statuses(%{declared_statuses: %{"x" => [503]}}, %{}) == %{"x" => [503]}
   end
 
   @tag :capture_log

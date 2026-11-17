@@ -679,8 +679,9 @@ the upstream's status when it is a 4xx (404 stays 404, the client's
 problem), else 502; 413 for a request body over a
 [body limit](#body-size) and 502 for a response body over one; 429 for
 `throttled` and 503 for `circuit_open`, with a `Retry-After` header; 503
-for `pipelines_unavailable`; 502 for every other error. A Validate JSON step's
-400 reaches the client only through an On error.
+for `pipelines_unavailable`; for `validation`, a Validate JSON or Validate
+API step's own status (400 on a request, 404 or 405 for a path or method
+the API definition lacks, 502 on a response); 502 for every other error.
 
 The tenant's **Pipeline error detail**, on the **Resilience** card of the
 [**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page,

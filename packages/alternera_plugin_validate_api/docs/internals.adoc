@@ -73,7 +73,11 @@ matches, retried without a trailing `/` when none does, then its path's
 operation for the method, `HEAD` falling back to `GET`), then collects
 the errors (`Check.request_errors/3`, `Check.response_errors/3`). The
 failure statuses are 404 and 405 from the lookup on a request, 400 for
-any other request mismatch and 502 on a response. On a response
+any other request mismatch and 502 on a response; a definition the host
+did not read, or an input the step could not read, 502 on either side.
+`raises/1` declares them by the step's direction (`{"validation", 400}`,
+404 and 405 on a request, 502 on a response, all four with none), so the
+error answer keeps them. On a response
 (`outside_base: :as_is`) a path outside the base path is looked up as it
 stands, since a rewrite may have stripped it, and a lookup that finds
 nothing passes with `unchecked` in the summary: the request side refuses

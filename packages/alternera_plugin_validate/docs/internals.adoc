@@ -43,7 +43,8 @@ most 500 bytes, plus one counting the rest); a body that is not JSON or
 not held (`context.unheld`) is invalid with one entry naming why. A match,
 and a mismatch under `:continue`, answer `{:ok, [], summary, %{outputs:
 values}}`; a mismatch under `:fail` fails with `validation`, `%{status:,
-outputs:}`, 400 on the request and 502 on the response. The step never
+outputs:}`, 400 on the request and 502 on the response, which `raises/1`
+declares by the step's direction so the error answer keeps them. The step never
 writes its own To rows: the SDK writes them from the outputs, and from a
 failure's `outputs` keeps what the rows pick, the `outputs` of the
 runner's error (xref:plugins.adoc#plugin-sdk-call-outputs[Outputs and the
