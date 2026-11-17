@@ -77,6 +77,7 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.EditorActions
 
   @log "[Workbench.TriggerItem]"
 
@@ -309,34 +310,16 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
         Discard and close
       </button>
     </div>
-    <div :if={not @state.close_warning} class="flex flex-wrap items-center gap-2">
-      <span
-        :if={@dirty?}
-        id={@id_prefix <> "-unsaved"}
-        class="text-sm text-gray-500 dark:text-gray-300"
-      >
-        Unsaved changes
-      </span>
-      <button
-        :if={@dirty? and @state.trigger}
-        type="button"
-        id={@id_prefix <> "-discard"}
-        phx-click="discard"
-        phx-target={@target}
-        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
-      >
-        Discard
-      </button>
-      <button
-        type="button"
-        id={@id_prefix <> "-save"}
-        phx-click="save"
-        phx-target={@target}
-        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
-      >
-        {if @state.trigger, do: "Save", else: "Create trigger"}
-      </button>
-    </div>
+    <EditorActions.editor_actions
+      :if={not @state.close_warning}
+      id_prefix={@id_prefix}
+      target={@target}
+      dirty?={@dirty?}
+      saved?={@state.trigger != nil}
+      can_save?={true}
+      save_label={if(@state.trigger, do: "Save", else: "Create trigger")}
+    >
+    </EditorActions.editor_actions>
     """
   end
 

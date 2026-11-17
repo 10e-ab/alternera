@@ -20,7 +20,9 @@
 
 const DRAFT_KEY = "alterneraProxy.assistantDraft";
 
-const readDraft = () => {
+// Also ask_assistant.js's: a page's Ask the assistant puts its question in
+// the draft before it opens the sidebar, and this hook puts it in the box.
+export const readDraft = () => {
   try {
     return sessionStorage.getItem(DRAFT_KEY) || "";
   } catch (_error) {
@@ -28,7 +30,7 @@ const readDraft = () => {
   }
 };
 
-const writeDraft = (text) => {
+export const writeDraft = (text) => {
   try {
     if (text === "") sessionStorage.removeItem(DRAFT_KEY);
     else sessionStorage.setItem(DRAFT_KEY, text);

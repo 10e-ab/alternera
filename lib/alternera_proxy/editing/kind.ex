@@ -4,7 +4,8 @@ defmodule AlterneraProxy.Editing.Kind do
   of document it edits: how to read, check and save the stored one, its
   document and diff modules, its versions and the PubSub topic that says
   it changed. One module per kind: `Editing.Kinds.Pipeline`,
-  `Editing.Kinds.Test`. The session itself is the same process for both.
+  `Editing.Kinds.Test`, `Editing.Kinds.ApiDefinition`. The session itself is
+  the same process for all of them.
   """
 
   @type document :: map()
@@ -56,7 +57,7 @@ defmodule AlterneraProxy.Editing.Kind do
   @callback outside(message :: term(), tenant_id :: String.t(), record_id :: String.t() | nil) ::
               :changed | :deleted | :other
 
-  @doc ~s|The noun the activity log and messages use ("pipeline", "test").|
+  @doc ~s|The noun the activity log and messages use ("pipeline", "test", "API definition").|
   @callback noun() :: String.t()
 
   @doc """
@@ -79,7 +80,8 @@ defmodule AlterneraProxy.Editing.Kind do
   @optional_callbacks saved: 3, in_transaction_context: 0, committed: 2
 
   @doc "The module of `kind`."
-  @spec module(:pipeline | :test) :: module()
+  @spec module(:pipeline | :test | :api_definition) :: module()
   def module(:pipeline), do: AlterneraProxy.Editing.Kinds.Pipeline
   def module(:test), do: AlterneraProxy.Editing.Kinds.Test
+  def module(:api_definition), do: AlterneraProxy.Editing.Kinds.ApiDefinition
 end

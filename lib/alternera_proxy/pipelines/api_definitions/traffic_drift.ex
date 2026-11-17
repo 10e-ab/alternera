@@ -14,23 +14,33 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
   with traffic, the report gives:
 
     * `statuses`: the statuses answered that the operation does not list
-      (by code, by its `2XX` range or under `default`), with how often;
+      (by code, by its `2XX` range or under `default`), with how often,
+      and `status_examples`, the newest 5 exchanges of each;
     * `request_body` and `response_body`: how many JSON bodies were checked
       against the schema their content gives, how many it refused, and
       the first refusal's errors (`JsonSchema.summary/2`: where and what
-      the schema asked, never the value); `skipped` counts the bodies
+      the schema asked, never the value), and `refused`, the newest
+      10 refused exchanges with each one's errors, for the tab to link
+      them and the assistant to read them; `skipped` counts the bodies
       that could not be checked (cut, unreadable or not JSON). An error at
       a place whose recorded value was masked to a token is not counted:
       the token says nothing of the value's type;
     * `query_names`: query parameter names seen that the operation does
       not declare, as information, not drift.
 
-  The requests that match no operation are grouped by method and an
-  inferred path template (`PathInference.templates/1`), with how many.
+  The requests that match no operation are grouped, with how many: by the
+  pipeline that answers them when `opts[:pipelines]` names one (the
+  undocumented pipelines of the drift report, each `%{id, name, methods,
+  template}`, its template under the base path; the group is that
+  template, `pipeline` its id and name), and otherwise by method and an
+  inferred path template (`PathInference.templates/1`, `pipeline` nil).
   Headers are not checked.
   """
 
   require Logger
+
+  @status_examples 5
+  @refused_examples 10
 
   alias AlterneraProxy.MaskToken
   alias AlterneraProxy.Matching.PathTemplate
@@ -43,10 +53,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
 
+  @type example :: %{id: String.t(), at: DateTime.t() | nil}
+
   @type body_check :: %{
           checked: non_neg_integer(),
           failed: non_neg_integer(),
           first_error: String.t() | nil,
+          refused: [%{id: String.t(), at: DateTime.t() | nil, error: String.t()}],
           skipped: non_neg_integer()
         }
 
@@ -56,6 +69,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
           path: String.t(),
           requests: pos_integer(),
           statuses: [{integer(), pos_integer()}],
+          status_examples: %{integer() => [example()]},
           request_body: body_check(),
           response_body: body_check(),
           query_names: [String.t()],
@@ -68,7 +82,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
           limit: pos_integer(),
           outside_base: non_neg_integer(),
           operations: [operation()],
-          unmatched: [%{method: String.t(), path: String.t(), requests: pos_integer()}],
+          unmatched: [
+            %{
+              method: String.t(),
+              path: String.t(),
+              requests: pos_integer(),
+              pipeline: %{id: String.t(), name: String.t()} | nil
+            }
+          ],
           without_traffic: [String.t()]
         }
 
@@ -84,7 +105,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
     with {:ok, hosts} <- hosts(definition),
          {:ok, compiled} <- compiled(definition, side),
          {:ok, samples} <- Traffic.samples(tenant_id, hosts, actor, opts) do
-      {:ok, build(compiled, samples, Keyword.get(opts, :limit, Traffic.limit()))}
+      {:ok,
+       build(
+         compiled,
+         samples,
+         Keyword.get(opts, :limit, Traffic.limit()),
+         Keyword.get(opts, :pipelines, [])
+       )}
     end
   end
 
@@ -120,7 +147,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
 
   # ---- The report -------------------------------------------------------------
 
-  defp build(compiled, samples, limit) do
+  defp build(compiled, samples, limit, pipelines) do
     base = compiled["base_path"]
     operations = compiled["operations"]
 
@@ -152,7 +179,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
       limit: limit,
       outside_base: outside,
       operations: checked,
-      unmatched: unmatched(Enum.map(unmatched, &elem(&1, 1))),
+      unmatched: unmatched(Enum.map(unmatched, &elem(&1, 1)), pipelines),
       without_traffic:
         operations
         |> Enum.map(&key/1)
@@ -194,14 +221,20 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
 
     request_schema = json_schema(operation["request_body"])
 
+    status_examples =
+      samples
+      |> Enum.filter(&(&1.status in Enum.map(statuses, fn {status, _count} -> status end)))
+      |> Enum.group_by(& &1.status, &example/1)
+      |> Map.new(fn {status, examples} -> {status, Enum.take(examples, @status_examples)} end)
+
     request_body =
       samples
-      |> Enum.map(&{request_schema, &1.request})
+      |> Enum.map(&{request_schema, &1.request, &1})
       |> body_check()
 
     response_body =
       samples
-      |> Enum.map(&{json_schema(response(responses, &1.status)), &1.response})
+      |> Enum.map(&{json_schema(response(responses, &1.status)), &1.response, &1})
       |> body_check()
 
     query_names =
@@ -217,6 +250,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
       path: operation["path"],
       requests: length(samples),
       statuses: statuses,
+      status_examples: status_examples,
       request_body: request_body,
       response_body: response_body,
       query_names: query_names,
@@ -251,32 +285,45 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
 
   defp json_schema(_body), do: nil
 
-  defp body_check(pairs) do
-    Enum.reduce(pairs, %{checked: 0, failed: 0, first_error: nil, skipped: 0}, fn
-      {nil, _body}, acc ->
+  # The samples are newest first, so `refused` keeps the newest.
+  defp body_check(triples) do
+    triples
+    |> Enum.reduce(%{checked: 0, failed: 0, first_error: nil, refused: [], skipped: 0}, fn
+      {nil, _body, _sample}, acc ->
         acc
 
-      {_schema, :none}, acc ->
+      {_schema, :none, _sample}, acc ->
         acc
 
-      {schema, {:json, value}}, acc ->
+      {schema, {:json, value}, sample}, acc ->
         case errors(schema, value) do
           [] ->
             %{acc | checked: acc.checked + 1}
 
           errors ->
+            summary = JsonSchema.summary(errors, 3)
+
+            refused =
+              if length(acc.refused) < @refused_examples,
+                do: [Map.put(example(sample), :error, summary) | acc.refused],
+                else: acc.refused
+
             %{
               acc
               | checked: acc.checked + 1,
                 failed: acc.failed + 1,
-                first_error: acc.first_error || JsonSchema.summary(errors, 3)
+                first_error: acc.first_error || summary,
+                refused: refused
             }
         end
 
-      {_schema, _cut_or_unreadable}, acc ->
+      {_schema, _cut_or_unreadable, _sample}, acc ->
         %{acc | skipped: acc.skipped + 1}
     end)
+    |> Map.update!(:refused, &Enum.reverse/1)
   end
+
+  defp example(sample), do: %{id: to_string(sample.id), at: Map.get(sample, :requested_at)}
 
   defp errors(schema, value) do
     case JsonSchema.run(schema, value) do
@@ -309,12 +356,43 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
   defp step({:ok, value}), do: {:cont, value}
   defp step(:error), do: {:halt, :none}
 
-  defp unmatched(samples) do
-    templates = samples |> Enum.map(&trim(&1.path)) |> PathInference.templates()
+  defp unmatched(samples, pipelines) do
+    {answered, rest} =
+      samples
+      |> Enum.map(&{answering(pipelines, &1), &1})
+      |> Enum.split_with(fn {pipeline, _sample} -> pipeline end)
 
-    samples
-    |> Enum.frequencies_by(&{&1.method, Map.fetch!(templates, trim(&1.path))})
-    |> Enum.map(fn {{method, path}, count} -> %{method: method, path: path, requests: count} end)
-    |> Enum.sort_by(&{-&1.requests, &1.path, &1.method})
+    by_pipeline =
+      answered
+      |> Enum.frequencies_by(fn {pipeline, sample} -> {sample.method, pipeline} end)
+      |> Enum.map(fn {{method, pipeline}, count} ->
+        %{
+          method: method,
+          path: pipeline.template,
+          requests: count,
+          pipeline: %{id: to_string(pipeline.id), name: pipeline.name}
+        }
+      end)
+
+    rest = Enum.map(rest, &elem(&1, 1))
+    templates = rest |> Enum.map(&trim(&1.path)) |> PathInference.templates()
+
+    inferred =
+      rest
+      |> Enum.frequencies_by(&{&1.method, Map.fetch!(templates, trim(&1.path))})
+      |> Enum.map(fn {{method, path}, count} ->
+        %{method: method, path: path, requests: count, pipeline: nil}
+      end)
+
+    Enum.sort_by(by_pipeline ++ inferred, &{-&1.requests, &1.path, &1.method})
+  end
+
+  # The undocumented pipeline that answers `sample`: its method, and its
+  # template matching the path (under the base path).
+  defp answering(pipelines, sample) do
+    Enum.find(pipelines, fn pipeline ->
+      sample.method in pipeline.methods and
+        PathTemplate.match(trim(sample.path), pipeline.template) != :no_match
+    end)
   end
 end

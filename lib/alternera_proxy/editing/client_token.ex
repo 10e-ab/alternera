@@ -74,5 +74,6 @@ defmodule AlterneraProxy.Editing.ClientToken do
 
   defp kind("pipeline"), do: {:ok, :pipeline}
   defp kind("test"), do: {:ok, :test}
+  defp kind("api_definition"), do: {:ok, :api_definition}
   defp kind(_kind), do: :error
 end

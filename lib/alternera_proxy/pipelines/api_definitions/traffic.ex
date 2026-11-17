@@ -127,6 +127,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
       select:
         merge(
           map(e, [
+            :id,
+            :requested_at,
             :method,
             :url,
             :query_params,
@@ -193,6 +195,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
     uri = URI.parse(row.url || "")
 
     %{
+      # The exchange, for the traffic check's links to the ones it faults.
+      id: row.id,
+      requested_at: row.requested_at,
       method: String.upcase(row.method || "GET"),
       path: if(uri.path in [nil, ""], do: "/", else: uri.path),
       query_names: query_names(row.query_params, uri.query, scope),

@@ -206,6 +206,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
       require_atomic? false
       validate {ApiDefinitions.NotInUse, []}, before_action?: true
       change before_action(&ApiDefinitions.delete_held_schemas/2)
+      change {AlterneraProxy.Pipelines.Changes.DiscardEditingDraft, kind: :api_definition}
       change after_transaction(&__MODULE__.saved/3)
     end
   end
@@ -364,8 +365,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
   def saved(%{context: %{announce: :after_commit}}, {:ok, _record} = result, _context),
     do: result
 
-  def saved(_changeset, {:ok, record}, _context) do
+  def saved(changeset, {:ok, record}, _context) do
     ApiDefinitions.saved(record.tenant_id)
+
+    ApiDefinitions.changed(
+      record.tenant_id,
+      record.id,
+      if(changeset.action_type == :destroy, do: :deleted, else: :changed)
+    )
+
     {:ok, record}
   end
 

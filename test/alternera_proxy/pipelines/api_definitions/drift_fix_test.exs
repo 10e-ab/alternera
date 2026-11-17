@@ -259,6 +259,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFixTest do
 
     assert answers.suggested == :definition
     assert option(answers, :definition).title =~ "410"
+
+    # The detail says what is written; what is left to do by hand is apart.
+    assert option(answers, :definition).detail ==
+             "Writes the 410 response (Gone) with the content type the Respond step names."
+
+    assert option(answers, :definition).manual == [
+             "Add a schema to the content: it is written without one."
+           ]
+
+    assert option(parameters, :definition).manual == []
     assert option(answers, :pipeline) == nil
     assert option(parameters, :definition).title =~ "header X-Shop"
 

@@ -46,6 +46,7 @@ defmodule AlterneraProxyWeb.Workbench.ReverseSiteItem do
 
   alias AlterneraProxyWeb.TenantShow.{ReverseSiteForm, ReverseSitesTab, UsagePlansTab}
   alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.EditorActions
 
   @log "[Workbench.ReverseSiteItem]"
 
@@ -202,34 +203,16 @@ defmodule AlterneraProxyWeb.Workbench.ReverseSiteItem do
         Discard and close
       </button>
     </div>
-    <div :if={not @state.close_warning} class="flex flex-wrap items-center gap-2">
-      <span
-        :if={@dirty?}
-        id={@id_prefix <> "-unsaved"}
-        class="text-sm text-gray-500 dark:text-gray-300"
-      >
-        Unsaved changes
-      </span>
-      <button
-        :if={@dirty? and @state.site}
-        type="button"
-        id={@id_prefix <> "-discard"}
-        phx-click="discard"
-        phx-target={@target}
-        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
-      >
-        Discard
-      </button>
-      <button
-        type="button"
-        id={@id_prefix <> "-save"}
-        phx-click="save"
-        phx-target={@target}
-        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
-      >
-        {if @state.site, do: "Save", else: "Create site"}
-      </button>
-    </div>
+    <EditorActions.editor_actions
+      :if={not @state.close_warning}
+      id_prefix={@id_prefix}
+      target={@target}
+      dirty?={@dirty?}
+      saved?={@state.site != nil}
+      can_save?={true}
+      save_label={if(@state.site, do: "Save", else: "Create site")}
+    >
+    </EditorActions.editor_actions>
     """
   end
 

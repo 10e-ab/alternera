@@ -45,7 +45,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFix do
       for every operation under it, and a pipeline's path decides what it
       matches.
 
-  A fact without a fix says why (`reason`).
+  A fact without a fix says why (`reason`). An option says what it writes
+  (`detail`) and what applying it leaves to be done by hand (`manual`, a
+  list of sentences, empty for most): the answers' fix writes a content
+  type without a schema, and nothing for a body without a literal
+  Content-Type.
 
   ## Applying
 
@@ -74,6 +78,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFix do
           side: side(),
           title: String.t(),
           detail: String.t() | nil,
+          manual: [String.t()],
           pipeline: map() | nil,
           edit: (map() -> map())
         }
@@ -233,6 +238,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFix do
         side: :definition,
         title: title,
         detail: detail,
+        manual: [],
         pipeline: nil,
         edit: edit,
         writes: writes,
@@ -248,6 +254,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFix do
       side: :pipeline,
       title: title,
       detail: detail,
+      manual: [],
       pipeline: pipeline,
       edit: edit,
       writes: {pipeline.id, place},
@@ -255,6 +262,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFix do
     }
 
   defp compact(options), do: Enum.reject(options, &is_nil/1)
+
+  # What an option leaves to be done by hand after it is applied.
+  defp with_manual(nil, _manual), do: nil
+  defp with_manual(option, manual), do: %{option | manual: manual}
 
   # ---- Name and summary -------------------------------------------------------
 
@@ -408,12 +419,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFix do
 
     option =
       if title != "" do
-        definition_option(
-          context,
+        {detail, manual} = answers_detail(uncovered, media_types)
+
+        context
+        |> definition_option(
           upcase_first(title),
-          "A body the Respond step sends without a Content-Type gets no content: add it by hand.",
+          detail,
           &(&1 |> add_responses(uncovered) |> add_media_types(media_types))
         )
+        |> with_manual(manual)
       end
 
     {compact([option]), :definition,
@@ -564,6 +578,49 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFix do
     media = if is_map(content[type]), do: content[type], else: %{}
     Map.put(content, type, Map.put(media, "schema", schema))
   end
+
+  # What adding the answers writes, and what it leaves to be done by hand
+  # (`manual`): each status with its description and the content types the
+  # Respond steps name, without a schema; a body whose content type is not
+  # a literal gets no content. `{detail, manual}`.
+  defp answers_detail(uncovered, media_types) do
+    statuses = Enum.map(uncovered, &elem(&1, 0))
+
+    bodies =
+      for {status, answers} <- uncovered, %{body?: true} = answer <- answers, do: {status, answer}
+
+    typed? =
+      media_types != [] or
+        Enum.any?(bodies, fn {_status, answer} -> is_binary(answer.content_type) end)
+
+    untyped =
+      for {status, %{content_type: type}} <- bodies, not is_binary(type), uniq: true, do: status
+
+    detail =
+      cond do
+        statuses == [] -> nil
+        typed? -> "Writes #{responses(statuses)} with the content type the Respond step names."
+        bodies == [] -> "Writes #{responses(statuses)} with no content: no step sends a body."
+        true -> "Writes #{responses(statuses)}."
+      end
+
+    manual =
+      compact([
+        if(typed?, do: "Add a schema to the content: it is written without one."),
+        if(untyped != [],
+          do:
+            "Describe the #{Enum.join(untyped, ", ")} response's content: the Respond step " <>
+              "sends a body with no literal Content-Type, so none is written."
+        )
+      ])
+
+    {detail, manual}
+  end
+
+  defp responses([status]), do: "the #{status} response (#{description(status)})"
+
+  defp responses(statuses),
+    do: "the responses " <> Enum.map_join(statuses, ", ", &"#{&1} (#{description(&1)})")
 
   defp add_responses(operation, []), do: operation
 

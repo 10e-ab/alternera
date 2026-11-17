@@ -168,6 +168,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizardTest do
     review(view)
     assert has_element?(view, "#{@wizard}-summary")
     assert has_element?(view, "#{@wizard}-definition-diff", "operationId: Read order")
+    # The unchanged lines around the change come with it, numbered.
+    assert has_element?(
+             view,
+             "#{@wizard}-definition-diff [data-diff-line=equal]",
+             "summary: Reads one order"
+           )
+
     refute has_element?(view, "#{@wizard}-pipeline-diff-0")
 
     apply_fixes(view)
@@ -192,6 +199,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizardTest do
 
     review(view)
     assert has_element?(view, "#{@wizard}-pipeline-diff-0", "Reads one order")
+    assert has_element?(view, "#{@wizard}-pipeline-diff-0 [data-diff-line=equal]")
     refute has_element?(view, "#{@wizard}-definition-diff")
 
     apply_fixes(view)
@@ -201,6 +209,93 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizardTest do
 
     assert stored_definition(ctx).document["paths"]["/orders/{id}"]["get"]["operationId"] ==
              "getOrder"
+  end
+
+  test "what a fix leaves to be done by hand is set apart, and again in the summary",
+       ctx do
+    # The endpoint answers 410 with a JSON body the definition lacks: the
+    # fix writes the status and its content type, but no schema.
+    ctx.pipeline
+    |> Ash.Changeset.for_update(
+      :update,
+      %{
+        before: [
+          %{
+            "id" => "gone",
+            "plugin" => "respond",
+            "settings" => %{"status" => 410, "body" => "{}", "content_type" => "application/json"}
+          }
+        ]
+      },
+      actor: ctx.user,
+      tenant: ctx.tenant.id
+    )
+    |> Ash.update!(tenant: ctx.tenant.id)
+
+    view = open_tab(ctx)
+    view |> element("#p0-api-definition-fix-open") |> render_click()
+
+    assert has_element?(
+             view,
+             "#{@wizard}-step [data-fact=answers] [id$=-definition-manual]",
+             "Add a schema to the content"
+           )
+
+    review(view)
+    assert has_element?(view, "#{@wizard}-summary", "Not done by this fix")
+
+    # The assistant is asked to do it after Apply, the operation named.
+    assert ask_text(view, "#{@wizard}-summary .alternera-ask-assistant") =~
+             ~r/API definition Shop, GET \/orders\/\{id\}: .*Add a schema to the content/
+  end
+
+  test "a fact the wizard cannot fix says so and offers to ask the assistant", ctx do
+    # The path parameter's name differs from the pipeline's: no fix.
+    {:ok, _definition} =
+      ApiDefinition.update(
+        ctx.definition,
+        %{
+          source: """
+          openapi: 3.1.0
+          info: {title: Shop, version: "1"}
+          paths:
+            /orders/{order_id}:
+              get:
+                operationId: getOrder
+                summary: Reads one order
+                parameters:
+                  - {name: order_id, in: path, required: true}
+                responses:
+                  "200": {description: ok}
+          """
+        },
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    view = open_tab(ctx)
+    view |> element("#p0-api-definition-fix-open") |> render_click()
+
+    assert has_element?(view, "#{@wizard}-step [data-fact=path_params]", "Not fixed here")
+
+    assert ask_text(view, "#{@wizard}-step [data-fact=path_params] .alternera-ask-assistant") =~
+             ~r/API definition Shop, GET \/orders\/\{order_id\}: the Path parameters fact drifts against pipeline Read order/
+  end
+
+  # The question an Ask the assistant button puts in the box: its
+  # `alternera:ask-assistant` detail.
+  defp ask_text(view, selector) do
+    [click] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(selector)
+      |> LazyHTML.attribute("phx-click")
+
+    [["dispatch", %{"event" => "alternera:ask-assistant", "detail" => %{"text" => text}}]] =
+      Jason.decode!(click)
+
+    text
   end
 
   test "nothing chosen reviews to a summary without Apply", ctx do

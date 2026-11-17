@@ -1748,6 +1748,51 @@ each response header row's name, which also refuses the save
 MCP editing tools take `kind: "test"`, cutting a body over 64 KiB from
 their results.
 
+*API definitions.* An API definition (`Pipelines.ApiDefinition`) is edited
+in the same kind of session, keyed `{tenant_id, :api_definition,
+document_id}` (`Editing.Kinds.ApiDefinition`). Its document,
+`ApiDefinitions.DraftDocument`, is what the Workbench tab edits: the YAML
+text as `"source"`, the settings (`name`, `description`, `namespace`,
+`base_path`, `reverse_site_id`, `hosts`) and the labels; its operations
+are `set_field` (the text as one field, the later write winning) and the
+label operations, and its live check marks text that does not read as
+YAML. A save writes the fields that differ from the stored definition
+with `expected_updated_at`, which `SchemaRegistry.LockedSave` refuses
+with an `InvalidArgument` on that field (`Kinds.ApiDefinition.stale?/1`).
+The definition's after-transaction hook (`ApiDefinition.saved/3`, and
+`Mcp.DriftFixes` once its transaction committed) sends
+`{:api_definition_changed, tenant_id, id, meta}` or
+`{:api_definitions_deleted, tenant_id, [id], meta}` on
+`ApiDefinitions.change_topic/1`, beside the id-less
+`{:api_definitions_changed, tenant_id}` the lists read; a destroy drops
+the draft (`DiscardEditingDraft`, `kind: :api_definition`). Only tenant
+admins edit (`Editing.Access`). `Session.saved_info/5` names the saved
+document by the kind (`api_definition_id`), so a kind's noun is free for
+messages ("API definition").
+
+The Workbench tab (`Workbench.ApiDefinitionItem`) joins its draft when it
+is drawn (`Workbench.ApiDefinitionDraft`, in `handle_info/3` on the
+Workbench's own state, so a change handed to the tab as it opened is
+kept): a writer edits, a reader watches, and a draft with unsaved changes
+becomes the tab's working copy (a clean one takes the tab's). Every state
+the tab pushes is diffed against the draft's copy and sent as operations;
+another client's operations come back through `editing_key/1` and are
+applied in order, a gap read again from the snapshot, and a snapshot no
+newer than what the tab sent is ignored. Save is `Session.commit/3`;
+Discard is `Session.discard/2`; Save of inferred text and Re-import,
+which write the definition (and its schemas) themselves, discard the
+draft first. The tab leaves the draft in `deactivate/1`, names the others
+in it under its heading, and offers Take theirs or Keep mine
+(`Session.resolve_divergence/3`) when a save elsewhere diverged it. The
+MCP editing tools take `kind: "api_definition"`: `text: true` gives the
+YAML as `text`, `apply_editing_text` sets it, and `save_api_definition`,
+`import_api_definition` and `add_pipeline_to_api_definition` refuse while
+someone has unsaved changes in the draft (`Mcp.DraftGuard`, without
+`force`). The assistant's page context says when the pipeline, test or
+API definition in focus has a draft with unsaved changes, and who is in
+it (`PageContext`, from the running session or the draft row); the
+system prompt then has it join that draft and work there.
+
 `TestsLive.Editor` is a client the way the pipeline editor is: it joins
 on its connected render, keeps its own working copy, and after every
 event sends the difference (`TestDiff`) to the session. What it compares
@@ -2543,8 +2588,14 @@ completion.
 A schema's version history (`Workbench.SchemaHistoryItem`) is the
 pipeline history tab for a schema, under
 `schema-history:<tenant id>:<schema id>`, opened with `tenant: :key` by
-the editor's footer History and by every row of a definition's Schemas
-sub-tab when `version_history` is licensed. It hosts
+every row of a definition's Schemas sub-tab when `version_history` is
+licensed. The schema editor (`Workbench.SchemaItem`) draws the same
+component as its History sub-tab (a Schema | History tab bar for a saved
+schema), `embedded` with `SchemaHistoryItem.embedded_state/3`: without
+`data-workbench-item`, and with the editor taking the restore messages
+(a restore reads the schema again, on the History sub-tab). The
+definition editor does the same with `ApiDefinitionHistoryItem`, as its
+History sub-tab. It hosts
 `Components.VersionHistory` on `Schema.Version` (snapshots, so each
 version lists what changed since the one before) and answers its restore
 messages. A restore is the schema's `:update` with the version's body,
@@ -2584,7 +2635,13 @@ the document's YAML text (`source`, as written), the settings' params and
 labels, the sub-tab (Drift, Document, Settings), the drift side and the
 drift report itself (`ApiDefinitions.Drift.report/2`), read when the tab
 loads, on Refresh, on a side change, and after a save or a re-import, so
-switching tabs does not read it again. Check traffic at the foot of the
+switching tabs does not read it again. A pipeline write in the tenant
+(`{:pipeline_changed, …}` or `{:pipelines_deleted, …}`, which the
+Workbench hands every tab) schedules one more read 500 ms later
+(`Process.send_after/3` of `{:api_definition_drift_refresh, key}` to the
+Workbench, which routes it back to the tab); `drift_refresh` in the state
+absorbs the rest of a burst, and the read is skipped while the Fix drifts
+wizard is open. Check traffic at the foot of the
 Drift sub-tab (shown when the definition has hosts) reads
 `ApiDefinitions.TrafficDrift.report/3` for the side as the signed-in user
 in a task (`start_async(:traffic_check, …)`, the button Checking… meanwhile
@@ -2596,9 +2653,22 @@ shows only with release control on (`Releases.control?/1`). Save writes
 the document and the settings in one `:update` with the `updated_at` the
 tab read (`expected_updated_at`), so a save made elsewhere since is
 refused; a refusal under a field selects the sub-tab that holds it. The
+tab hears `{:api_definitions_changed, tenant_id}` (the Workbench hands it
+every tab) and reads its definition again: when the row's `updated_at`
+moved on, a tab without unsaved changes or an open Fix drifts wizard
+takes a fresh state (`new_state/4` with the view choices kept, the drift
+report read again), as Discard does; one with them keeps them and sets
+the error callout, so a save by the assistant (`save_api_definition`)
+or another tab shows before Save is refused. The
 document is edited in the `LuaEditor` hook's `yaml` language, its
 problems marked as typed (`SchemaForm.check_source/4`, a `start_async`
-whose result `handle_async/3` pushes as `"lua_editor:diagnostics"`) and
+whose result `handle_async/3` pushes as `"lua_editor:diagnostics"`),
+its `x-alternera-dependencies` completed from `data-fields` (every other
+namespace's releases from `Versions.index/1`, kept in the state as
+`dependency_choices` and read again on every such broadcast;
+`lua_editor/openapi_completions.js`: the key at the root, a namespace not
+yet listed, then a `^` range from each major's newest release and each
+release on its own) and
 pasted JSON turned into YAML (`data-paste-json`, `"convert_json"`),
 filling the tab's height as the schema editor does (`data-schema-fill`
 while the Document sub-tab is shown). Create pipeline on a not-implemented operation sends
@@ -2608,10 +2678,25 @@ tenant_id}` with `ApiDefinitions.PipelineSeed.seed_value/2`, after
 pipeline, and an undocumented one, opens its flow tab
 (`FlowComponents.workbench_key/1`), as other links to a pipeline do. Add to the
 definition, on a pipeline the report lists as undocumented and its
-`addable` marks `:ok`, writes that pipeline's operations into the text the
-editor holds (`ApiDefinitions.AddPipeline.source/3`, through
+`addable` marks `:ok`, reads the recorded traffic to the hosts as the user
+in a task (`start_async(:add_from_traffic, …)`, `Traffic.samples/4`, the
+button reading Adding… from the component's `adding` assign) and writes
+that pipeline's operations, filled from the requests its methods and
+template match (`ApiDefinitions.AddPipeline.source/4` over
+`Infer.inline_operation/3`, the pipeline's facts winning, the traffic
+giving statuses, content types and query names but no schemas, which a
+pipeline without the matching Validate JSON would show as drift), into the text the editor holds (through
 `SourceText.add_operations/3`), switches to the Document sub-tab and
-shows what it added (`added`); nothing is saved until Save. Fix drifts
+shows what it added and from how many requests (`added`); traffic that
+does not read leaves the pipeline's own operations. Check traffic hands
+`TrafficDrift.report/3` those addable pipelines' methods and templates
+(`Generate.shape/2`, `pipelines`), so a request one answers is grouped
+under it with Add with its pipeline (the same add), and a group no
+pipeline answers has Add to the definition (`add_traffic_group`,
+`AddPipeline.traffic_source/5`: an operation inferred from those requests
+alone). The pipeline editor's Add to API definition
+(`{:add_pipeline, id}`) and the MCP tool stay on `source/3`, the
+pipeline's facts only. Nothing is saved until Save. Fix drifts
 opens `Workbench.ApiDefinitionFixWizard` in the Drift sub-tab: its state
 (`fix` in the item's state; the button's count, `fixable`, is
 `ApiDefinitions.DriftFix.suggest/2` over each saved-side report the tab

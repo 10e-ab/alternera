@@ -1260,6 +1260,18 @@ defmodule AlterneraProxy.Mcp do
       description "Write an OpenAPI 3.1 document from the pipelines under some hosts, without saving it."
     end
 
+    tool :infer_api_definition,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :infer_api_definition do
+      description "Infer an OpenAPI 3.1 document from recorded traffic, without saving it."
+    end
+
+    tool :check_api_definition_traffic,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :check_api_definition_traffic do
+      description "Check recorded traffic against an API definition."
+    end
+
     tool :get_api_definition_drift,
          AlterneraProxy.Mcp.ApiDefinitionTools,
          :get_api_definition_drift do

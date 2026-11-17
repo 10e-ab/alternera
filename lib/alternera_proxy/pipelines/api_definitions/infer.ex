@@ -71,7 +71,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
       groups
       |> Enum.zip(stems)
       |> Enum.map(fn {{{template, method}, group}, stem} ->
-        operation(template, method, stem, group)
+        operation(template, method, stem, group, :components)
       end)
 
     paths =
@@ -107,16 +107,32 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
      }}
   end
 
+  @doc """
+  The operation `samples` (each already matched to `template` and
+  `method`, its path under the base path) give, as `document/3` writes
+  one, with its schemas in place (`content.application/json.schema`)
+  rather than under `components.schemas`: for an operation added to a
+  document that already exists, whose schemas are registry references
+  (`ApiDefinitions.AddPipeline`, a traffic group of the Drift tab).
+  """
+  @spec inline_operation(String.t(), String.t(), [Traffic.sample()]) :: map()
+  def inline_operation(template, method, samples) do
+    samples = Enum.map(samples, &%{&1 | path: trim(&1.path)})
+    operation(template, method, name_stem(method, template), samples, :inline).body
+  end
+
   defp trim("/"), do: "/"
   defp trim(path), do: String.trim_trailing(path, "/")
 
-  defp operation(template, method, stem, samples) do
+  # `mode`: `:components` refers to each schema under `components.schemas`
+  # (`document/3`), `:inline` writes it in place (`inline_operation/3`).
+  defp operation(template, method, stem, samples, mode) do
     lower = String.downcase(method)
 
     {request_body, request_schemas, request_cut} =
-      request_body(stem <> "Request", Enum.map(samples, & &1.request))
+      request_body(stem <> "Request", Enum.map(samples, & &1.request), mode)
 
-    {responses, response_schemas, response_cut} = responses(stem, samples)
+    {responses, response_schemas, response_cut} = responses(stem, samples, mode)
 
     parameters = path_parameters(template, samples) ++ query_parameters(samples)
 
@@ -179,19 +195,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
     |> Enum.map(&%{"name" => &1, "in" => "query", "schema" => %{"type" => "string"}})
   end
 
-  defp request_body(name, bodies) do
+  defp request_body(name, bodies, mode) do
     case schema_of(bodies) do
       no_json when no_json in [:no_body, {:not_json, 0}] ->
         {nil, [], 0}
 
       {schema, cut} ->
         required = Enum.all?(bodies, &(&1 != :none))
-        {content, schemas} = content(name, schema)
+        {content, schemas} = content(name, schema, mode)
         {%{"required" => required} |> Map.merge(content), schemas, cut}
     end
   end
 
-  defp responses(stem, samples) do
+  defp responses(stem, samples, mode) do
     samples
     |> Enum.group_by(& &1.status)
     |> Enum.sort()
@@ -204,7 +220,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
           {Map.put(responses, key, described), schemas, cut}
 
         {schema, more_cut} ->
-          {content, more} = content("#{stem}Response#{status_word(status)}", schema)
+          {content, more} = content("#{stem}Response#{status_word(status)}", schema, mode)
 
           {Map.put(responses, key, Map.merge(described, content)), schemas ++ more,
            cut + more_cut}
@@ -215,11 +231,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
   defp status_word(nil), do: "Default"
   defp status_word(status), do: Integer.to_string(status)
 
-  # A JSON body's content and its schema under `components.schemas`, or no
-  # content when the bodies were not JSON.
-  defp content(_name, :not_json), do: {%{}, []}
+  # A JSON body's content and its schema under `components.schemas` (or in
+  # place, `:inline`), or no content when the bodies were not JSON.
+  defp content(_name, :not_json, _mode), do: {%{}, []}
 
-  defp content(name, schema) do
+  defp content(_name, schema, :inline),
+    do: {%{"content" => %{"application/json" => %{"schema" => schema}}}, []}
+
+  defp content(name, schema, :components) do
     {%{
        "content" => %{
          "application/json" => %{"schema" => %{"$ref" => "#/components/schemas/" <> name}}

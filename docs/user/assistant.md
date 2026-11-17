@@ -818,9 +818,12 @@ draft has unsaved changes, or other people are in it, the agent does
 not save over it: it says who has it open and asks whether to join the
 draft, keeping those changes, or to save over it.
 
-The agent works in the pipeline's shared draft only when you ask for it
-in a message ("in my draft", "edit it together", "let me look before it
-is saved"), or after you agreed to join when it asked. It then joins the
+The agent works in the shared draft of the pipeline, test or API
+definition you have in front of you when that draft has unsaved changes
+(yours, or someone else's): it joins it, so it reads what you see and
+not the saved version. Otherwise it works in a shared draft only when
+you ask for it in a message ("in my draft", "edit it together", "let me
+look before it is saved"), or after you agreed to join when it asked. It then joins the
 draft the way a second editor does and makes the whole change in one
 step, from the pipeline's text. A new pipeline you have open in the
 editor and have not saved yet exists only as a draft, so the agent

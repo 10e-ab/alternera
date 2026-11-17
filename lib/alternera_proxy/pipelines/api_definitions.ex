@@ -73,6 +73,40 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   @spec topic(String.t()) :: String.t()
   def topic(tenant_id), do: "api_definitions:" <> tenant_id
 
+  @doc """
+  After definition `id` of `tenant_id` was saved (`:changed`) or deleted
+  (`:deleted`): `{:api_definition_changed, tenant_id, id, meta}` or
+  `{:api_definitions_deleted, tenant_id, [id], meta}` on `change_topic/1`,
+  which an editing session of that definition hears
+  (`Editing.Kinds.ApiDefinition`). Apart from `topic/1`, whose listeners
+  read the whole list again and need no id.
+  """
+  @spec changed(String.t(), String.t(), :changed | :deleted) :: :ok
+  def changed(tenant_id, id, what) do
+    message =
+      case what do
+        :changed -> {:api_definition_changed, tenant_id, to_string(id), %{}}
+        :deleted -> {:api_definitions_deleted, tenant_id, [to_string(id)], %{}}
+      end
+
+    case Phoenix.PubSub.broadcast(AlterneraProxy.PubSub, change_topic(tenant_id), message) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to announce a change of API definition #{id} in tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        :ok
+    end
+  end
+
+  @doc "The topic of `changed/3`'s messages, one definition at a time."
+  @spec change_topic(String.t()) :: String.t()
+  def change_topic(tenant_id), do: "api_definition_changes:" <> tenant_id
+
   @doc false
   # A save's `before_action`: the revision of every registry schema the
   # document reaches now, so the version holds them.

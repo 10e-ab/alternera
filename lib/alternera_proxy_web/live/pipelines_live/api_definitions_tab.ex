@@ -6,13 +6,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   the hosts it covers (a reverse site's, or a typed list) and the namespace
   its schemas live under in the registry.
 
-  A table lists the definitions by name, each with its description, its
-  hosts (the site's name, or the list; "schemas only", and a Library badge
-  by the name, for a definition with no operation and no hosts,
-  `ApiDefinitionForm.schemas_only?/1`), how
-  many operations its document has, how many registry schemas it owns (the
-  ones directly under its namespace, `ApiDefinitions.namespace_of/1`, from
-  one read of the tenant's schema names), its revision and its labels. The
+  A table lists the definitions as the Tests table lists tests
+  (`<.alternera_expandable_table>`): each with its name, namespace and
+  description, its hosts (the site's name, or the list; "schemas only",
+  and a Library badge by the name, for a definition with no operation and
+  no hosts, `ApiDefinitionForm.schemas_only?/1`), how many operations its
+  document has, how many registry schemas it owns (the ones directly under
+  its namespace, `ApiDefinitions.namespace_of/1`, from one read of the
+  tenant's schema names), its revision, its labels and when it was last
+  saved. Name, Operations, Schemas, Revision and Updated sort (`sort`,
+  by name on ties); a row's Edit pencil opens the editor, and a click on
+  the row opens its details in place (`toggle_expand`, `expanded_ids`):
+  Edit, History and Delete, its hosts, its operations, its labels, its id
+  and its times. The
   schemas that no definition owns (a name stored before names took a
   namespace, or a namespace without a definition) are listed below the
   table, each opening its tab in the Workbench (`Workbench.SchemaItem`). A
@@ -91,6 +97,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
   alias AlterneraProxyWeb.PipelineWriteAccess
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
@@ -104,6 +111,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
      socket
      |> assign(:tenant_id, :unset)
      |> assign(:definitions, [])
+     # The table's sort and its opened rows (as the Tests table's).
+     |> assign(:sort_field, :name)
+     |> assign(:sort_direction, :asc)
+     |> assign(:expanded_ids, MapSet.new())
      |> assign(:schema_counts, %{})
      |> assign(:loose_schemas, [])
      |> assign(:sites, [])
@@ -284,6 +295,39 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     with_write(socket, "create an API definition", fn socket ->
       create(socket, socket.assigns.dialog, params)
     end)
+  end
+
+  @sort_fields %{
+    "name" => :name,
+    "operations" => :operations,
+    "schemas" => :schemas,
+    "revision" => :revision,
+    "updated_at" => :updated_at
+  }
+
+  def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
+    case {Map.fetch(@sort_fields, field), direction} do
+      {{:ok, field}, direction} when direction in ["asc", "desc"] ->
+        {:noreply,
+         socket
+         |> assign(:sort_field, field)
+         |> assign(:sort_direction, String.to_existing_atom(direction))}
+
+      _other ->
+        Logger.warning("#{@log} refused sorting by #{inspect(field)} #{inspect(direction)}")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("toggle_expand", %{"id" => id}, socket) do
+    expanded = socket.assigns.expanded_ids
+
+    expanded =
+      if MapSet.member?(expanded, id),
+        do: MapSet.delete(expanded, id),
+        else: MapSet.put(expanded, id)
+
+    {:noreply, assign(socket, :expanded_ids, expanded)}
   end
 
   def handle_event("edit", %{"id" => id}, socket) do
@@ -763,7 +807,181 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   defp schema_count(:unknown, _namespace), do: "?"
   defp schema_count(counts, namespace), do: Map.get(counts, namespace, 0)
 
+  # The table's rows in the chosen order; ties by name.
+  defp sorted_definitions(definitions, counts, field, direction) do
+    definitions
+    |> Enum.sort_by(&String.downcase(&1.name))
+    |> Enum.sort_by(&sort_key(&1, field, counts), sorter(field, direction))
+  end
+
+  defp sort_key(definition, :name, _counts), do: String.downcase(definition.name)
+
+  defp sort_key(definition, :operations, _counts),
+    do: ApiDefinitionForm.operation_count(definition.document)
+
+  defp sort_key(definition, :schemas, counts) do
+    case schema_count(counts, definition.namespace) do
+      count when is_integer(count) -> count
+      _unknown -> -1
+    end
+  end
+
+  defp sort_key(definition, :revision, _counts), do: definition.revision || 0
+  defp sort_key(definition, :updated_at, _counts), do: definition.updated_at
+
+  defp sorter(:updated_at, direction), do: {direction, DateTime}
+  defp sorter(_field, direction), do: direction
+
   ## Components
+
+  attr :definition, :map, required: true
+  attr :sites, :list, required: true
+
+  # Where a definition answers: its site's name or its hosts, and its base
+  # path; "schemas only" for a library.
+  defp definition_hosts(assigns) do
+    ~H"""
+    <span
+      :if={ApiDefinitionForm.schemas_only?(@definition)}
+      id={"pipelines-api-schemas-only-#{@definition.id}"}
+      class="text-xs text-gray-500 dark:text-gray-300 italic"
+    >
+      schemas only
+    </span>
+    <span
+      :if={not ApiDefinitionForm.schemas_only?(@definition)}
+      class={@definition.reverse_site_id == nil && "font-mono text-xs"}
+    >
+      {ApiDefinitionForm.hosts_text(@definition, @sites)}
+    </span>
+    <span
+      :if={@definition.base_path}
+      class="block font-mono text-xs text-gray-500 dark:text-gray-300"
+    >
+      {@definition.base_path}
+    </span>
+    """
+  end
+
+  attr :definition, :map, required: true
+  attr :sites, :list, required: true
+  attr :can_write, :boolean, required: true
+  attr :workbench?, :boolean, required: true
+  attr :history?, :boolean, required: true
+  attr :tenant_id, :string, required: true
+  attr :timezone, :string, required: true
+  attr :myself, :any, required: true
+
+  # An opened row, as a test's: its actions, where it answers, its
+  # operations and labels, and its id and times.
+  defp definition_details(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :operations,
+        if(is_map(assigns.definition.document),
+          do: ApiDefinitions.Operations.list(assigns.definition.document),
+          else: []
+        )
+      )
+
+    ~H"""
+    <div id={"pipelines-api-details-#{@definition.id}"} class="space-y-3 text-sm">
+      <div :if={@definition.description not in [nil, ""]} class="text-gray-700 dark:text-gray-200">
+        {@definition.description}
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <.alternera_button
+          :if={@can_write and @workbench?}
+          id={"pipelines-api-details-edit-#{@definition.id}"}
+          size="sm"
+          phx-click="edit"
+          phx-value-id={@definition.id}
+          phx-target={@myself}
+        >
+          <.icon name="hero-pencil-square" class="mr-1 h-4 w-4" /> Edit
+        </.alternera_button>
+        <%!-- The definition's versions (`Workbench.ApiDefinitionHistoryItem`),
+             for everyone who may read it; restoring asks for write access
+             there. --%>
+        <.alternera_button
+          :if={@history?}
+          id={"pipelines-api-history-#{@definition.id}"}
+          variant="secondary"
+          size="sm"
+          data-workbench-open={ApiDefinitionHistoryItem.key(@tenant_id, @definition.id)}
+        >
+          <.icon name="hero-clock" class="mr-1 h-4 w-4" /> History
+        </.alternera_button>
+        <.alternera_button
+          :if={@can_write}
+          id={"pipelines-api-delete-#{@definition.id}"}
+          variant="danger-outline"
+          size="sm"
+          phx-click="delete"
+          phx-value-id={@definition.id}
+          phx-target={@myself}
+          data-confirm={"Delete the API definition #{@definition.name}? Its schemas stay in the registry, and its revisions stay readable for the releases that pinned them."}
+        >
+          <.icon name="hero-trash" class="mr-1 h-4 w-4" /> Delete
+        </.alternera_button>
+      </div>
+
+      <.alternera_detail_list layout="rows">
+        <:item label="Namespace" class="font-mono">{@definition.namespace}</:item>
+        <:item label="Hosts">
+          <.definition_hosts definition={@definition} sites={@sites} />
+        </:item>
+        <:item label="Revision">{@definition.revision}</:item>
+      </.alternera_detail_list>
+
+      <div :if={@operations != []} class="space-y-1">
+        <h4 class="font-medium text-gray-900 dark:text-white">
+          Operations ({length(@operations)})
+        </h4>
+        <ul
+          id={"pipelines-api-details-operations-#{@definition.id}"}
+          class="max-h-56 overflow-auto font-mono text-xs space-y-0.5"
+        >
+          <li :for={operation <- @operations} class="flex gap-2">
+            <span class="w-16 shrink-0 font-semibold text-gray-700 dark:text-gray-200">
+              {String.upcase(operation.method)}
+            </span>
+            <span class="text-gray-900 dark:text-white">{operation.path}</span>
+            <span :if={operation.summary} class="truncate font-sans text-gray-500 dark:text-gray-400">
+              {operation.summary}
+            </span>
+          </li>
+        </ul>
+      </div>
+
+      <div :if={sorted_labels(@definition) != []} class="space-y-1">
+        <h4 class="font-medium text-gray-900 dark:text-white">Labels</h4>
+        <.label_pills
+          id={"pipelines-api-details-labels-#{@definition.id}"}
+          labels={sorted_labels(@definition)}
+        />
+      </div>
+
+      <div class="flex flex-wrap items-center gap-x-1 text-xs text-gray-600 dark:text-gray-300">
+        <span>ID</span>
+        <span class="font-mono">{@definition.id}</span>
+        <.copy_button
+          id={"copy-api-definition-id-#{@definition.id}"}
+          text={@definition.id}
+          size={:sm}
+        />
+        <span :if={@definition.inserted_at}>
+          · Created {FormatHelpers.format_timestamp(@definition.inserted_at, @timezone)}
+        </span>
+        <span :if={@definition.updated_at}>
+          · Updated {FormatHelpers.format_timestamp(@definition.updated_at, @timezone)}
+        </span>
+      </div>
+    </div>
+    """
+  end
 
   attr :id, :string, required: true
   attr :labels, :list, required: true
@@ -956,133 +1174,117 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
           </div>
         </div>
       <% else %>
-        <div id="pipelines-apis-card" class="alternera-card">
-          <div class="overflow-x-auto">
-            <table id="pipelines-apis-table" class="alternera-table text-sm">
-              <thead>
-                <tr>
-                  <th>Name</th>
-                  <th>Hosts</th>
-                  <th class="text-right">Operations</th>
-                  <th class="text-right">Schemas</th>
-                  <th class="text-right">Revision</th>
-                  <th>Labels</th>
-                  <th :if={@can_write or @history?}>
-                    <span class="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr :for={definition <- @definitions} id={"pipelines-api-#{definition.id}"}>
-                  <td class="min-w-[12rem]">
-                    <div class="flex items-center gap-2 font-medium text-gray-900 dark:text-white">
-                      {definition.name}
-                      <.alternera_badge
-                        :if={ApiDefinitionForm.schemas_only?(definition)}
-                        id={"pipelines-api-library-#{definition.id}"}
-                        color="sky"
-                        variant="small"
-                        title="A schema library: schemas other definitions refer to, no operations and no hosts"
-                      >
-                        Library
-                      </.alternera_badge>
-                    </div>
-                    <div class="text-xs text-gray-500 dark:text-gray-300">
-                      <span class="font-mono">{definition.namespace}</span>
-                      <span :if={definition.description not in [nil, ""]}>
-                        · {definition.description}
-                      </span>
-                    </div>
-                  </td>
-                  <td
-                    id={"pipelines-api-hosts-#{definition.id}"}
-                    class="min-w-[10rem] text-gray-700 dark:text-gray-200"
+        <%!-- As the Tests table: sortable columns, a row opening its
+             details in place, Edit in the row's gutter. A list, not a
+             stream: a tenant has a handful of definitions. --%>
+        <div id="pipelines-apis-card" data-palette-section="APIs">
+          <.alternera_expandable_table
+            id="pipelines-apis-table"
+            rows={sorted_definitions(@definitions, @schema_counts, @sort_field, @sort_direction)}
+            row_id={& &1.id}
+            row_label={& &1.name}
+            timezone={@timezone}
+            sort_field={@sort_field}
+            sort_direction={@sort_direction}
+            sort_event="sort"
+            sort_target={@myself}
+            expanded_ids={@expanded_ids}
+            expand_event="toggle_expand"
+            expand_target={@myself}
+            expanded_title="API Details"
+          >
+            <:col :let={definition} label="Name / Description" field={:name} sortable={true}>
+              <div id={"pipelines-api-#{definition.id}"} class="min-w-0">
+                <div class="flex items-center gap-2 font-medium text-gray-900 dark:text-white">
+                  <span class="truncate">{definition.name}</span>
+                  <.alternera_badge
+                    :if={ApiDefinitionForm.schemas_only?(definition)}
+                    id={"pipelines-api-library-#{definition.id}"}
+                    color="sky"
+                    variant="small"
+                    title="A schema library: schemas other definitions refer to, no operations and no hosts"
                   >
-                    <span
-                      :if={ApiDefinitionForm.schemas_only?(definition)}
-                      id={"pipelines-api-schemas-only-#{definition.id}"}
-                      class="text-xs text-gray-500 dark:text-gray-300 italic"
-                    >
-                      schemas only
-                    </span>
-                    <span
-                      :if={not ApiDefinitionForm.schemas_only?(definition)}
-                      class={definition.reverse_site_id == nil && "font-mono text-xs"}
-                    >
-                      {ApiDefinitionForm.hosts_text(definition, @sites)}
-                    </span>
-                    <span
-                      :if={definition.base_path}
-                      class="block font-mono text-xs text-gray-500 dark:text-gray-300"
-                    >
-                      {definition.base_path}
-                    </span>
-                  </td>
-                  <td
-                    id={"pipelines-api-operations-#{definition.id}"}
-                    class="text-right tabular-nums"
-                  >
-                    {ApiDefinitionForm.operation_count(definition.document)}
-                  </td>
-                  <td
-                    id={"pipelines-api-schemas-#{definition.id}"}
-                    class="text-right tabular-nums"
-                  >
-                    {schema_count(@schema_counts, definition.namespace)}
-                  </td>
-                  <td id={"pipelines-api-revision-#{definition.id}"} class="text-right tabular-nums">
-                    {definition.revision}
-                  </td>
-                  <td>
-                    <.label_pills
-                      id={"pipelines-api-labels-#{definition.id}"}
-                      labels={sorted_labels(definition)}
-                    />
-                  </td>
-                  <td :if={@can_write or @history?} class="whitespace-nowrap text-right">
-                    <div class="flex justify-end gap-2">
-                      <%!-- The definition's versions
-                         (`Workbench.ApiDefinitionHistoryItem`), for everyone
-                         who may read it; restoring asks for write access
-                         there. --%>
-                      <button
-                        :if={@history?}
-                        type="button"
-                        id={"pipelines-api-history-#{definition.id}"}
-                        data-workbench-open={ApiDefinitionHistoryItem.key(@tenant_id, definition.id)}
-                        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                      >
-                        History
-                      </button>
-                      <button
-                        :if={@can_write and @workbench?}
-                        type="button"
-                        id={"pipelines-api-edit-#{definition.id}"}
-                        phx-click="edit"
-                        phx-value-id={definition.id}
-                        phx-target={@myself}
-                        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        :if={@can_write}
-                        type="button"
-                        id={"pipelines-api-delete-#{definition.id}"}
-                        phx-click="delete"
-                        phx-value-id={definition.id}
-                        phx-target={@myself}
-                        data-confirm={"Delete the API definition #{definition.name}? Its schemas stay in the registry, and its revisions stay readable for the releases that pinned them."}
-                        class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                    Library
+                  </.alternera_badge>
+                </div>
+                <div class="truncate text-xs text-gray-500 dark:text-gray-300">
+                  <span class="font-mono">{definition.namespace}</span>
+                  <span :if={definition.description not in [nil, ""]}>
+                    · {definition.description}
+                  </span>
+                </div>
+              </div>
+            </:col>
+            <:col :let={definition} label="Hosts">
+              <div
+                id={"pipelines-api-hosts-#{definition.id}"}
+                class="text-gray-700 dark:text-gray-200"
+              >
+                <.definition_hosts definition={definition} sites={@sites} />
+              </div>
+            </:col>
+            <:col :let={definition} label="Operations" field={:operations} sortable={true}>
+              <span id={"pipelines-api-operations-#{definition.id}"} class="tabular-nums">
+                {ApiDefinitionForm.operation_count(definition.document)}
+              </span>
+            </:col>
+            <:col :let={definition} label="Schemas" field={:schemas} sortable={true}>
+              <span id={"pipelines-api-schemas-#{definition.id}"} class="tabular-nums">
+                {schema_count(@schema_counts, definition.namespace)}
+              </span>
+            </:col>
+            <:col :let={definition} label="Revision" field={:revision} sortable={true}>
+              <span id={"pipelines-api-revision-#{definition.id}"} class="tabular-nums">
+                {definition.revision}
+              </span>
+            </:col>
+            <:col :let={definition} label="Labels">
+              <.label_pills
+                id={"pipelines-api-labels-#{definition.id}"}
+                labels={sorted_labels(definition)}
+              />
+            </:col>
+            <:col
+              :let={_definition}
+              label="Updated"
+              type="datetime"
+              field={:updated_at}
+              sortable={true}
+            >
+            </:col>
+
+            <:row_action :let={definition}>
+              <%!-- Edit without opening the row, as on a test's row. --%>
+              <button
+                :if={@can_write and @workbench?}
+                id={"pipelines-api-edit-#{definition.id}"}
+                type="button"
+                data-no-expand
+                data-palette-exclude
+                phx-click="edit"
+                phx-value-id={definition.id}
+                phx-target={@myself}
+                title="Edit"
+                aria-label={"Edit #{definition.name}"}
+                class="alternera-icon-btn p-1"
+              >
+                <.icon name="hero-pencil-square" class="h-4 w-4" />
+              </button>
+            </:row_action>
+
+            <:expanded :let={definition}>
+              <.definition_details
+                definition={definition}
+                sites={@sites}
+                can_write={@can_write}
+                workbench?={@workbench?}
+                history?={@history?}
+                tenant_id={@tenant_id}
+                timezone={@timezone}
+                myself={@myself}
+              />
+            </:expanded>
+          </.alternera_expandable_table>
         </div>
       <% end %>
 

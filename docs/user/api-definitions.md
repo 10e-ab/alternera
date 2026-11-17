@@ -20,8 +20,14 @@ handle it and where the two disagree. The tenant's definitions are on the
 The tab lists the tenant's definitions by name, each with its namespace
 and description, its hosts (a reverse site's name, or the hosts it lists;
 **schemas only** for a definition with no operations and no hosts), how
-many operations its document has, how many schemas it holds, its revision
-and its labels. Below the list, **Schemas not in a definition** lists any
+many operations its document has, how many schemas it holds, its
+revision, its labels and when it was last saved, in a table like the
+[**Tests**](app:/tests) one: a click on a column's header sorts by it
+(name, operations, schemas, revision, updated), the pencil at a row's end
+opens the definition in the Workbench, and a click on the row opens its
+details in place: **Edit**, **History** and **Delete**, its hosts, its
+operations, its labels, its id and when it was made and saved. Below the
+list, **Schemas not in a definition** lists any
 schema saved without a namespace before every schema needed one. Tenant
 admins add a definition in one of four ways:
 
@@ -234,10 +240,21 @@ base path; a path the document already writes with other parameter
 names, `/orders/{orderId}` for `/orders/{id}`, is the same path, and the
 operation goes under it with the document's names), written as
 **Generate** writes one, from that pipeline's name,
-description, path parameters and **Validate JSON** steps. The operations
+description, path parameters and **Validate JSON** steps. It also reads
+the requests recorded to the hosts in the last 7 days (within what you
+may see unmasked) and fills, from the ones that pipeline's methods and
+path match, what the pipeline does not state: the statuses answered
+(in place of the bare default response a pipeline without a response
+check gives, or beside the ones it lists), the content types of their
+bodies and of the request body, and the query names seen. What the
+pipeline states always wins. It writes no body schema from the traffic:
+a schema the pipeline's **Validate JSON** does not check would show as
+drift as soon as you save. The operations
 go into the document, which opens with a note of what was added; nothing
 is saved until you press **Save**, and the rest of the document stays as
-you wrote it. A pipeline that cannot be added says why instead: it has no
+you wrote it. The report reads the saved definition, so until you save, a
+pipeline or traffic group you added stays in its list marked **Added, not
+saved** instead of offering **Add** again; **Discard** offers it again. A pipeline that cannot be added says why instead: it has no
 path template, exact path or method condition, or the document already has all its
 operations.
 
@@ -255,21 +272,36 @@ it. Per operation seen, a table gives:
 - how many requests reached it, and **Drift** or **In step**;
 - **Statuses not listed**: statuses answered that its responses do not
   give (exactly, by range such as `4XX`, or under `default`), with how
-  often;
+  often and the times of the newest five, each opening that exchange,
+  then how many more there are;
 - **Request bodies** and **Response bodies**: how many JSON bodies were
   checked against the schema the operation gives, how many it refused,
-  and where the first refusal failed and what the schema asked. It never
+  and for each of the newest ten refused, its time (opening that
+  exchange) and where it failed and what the schema asked. It never
   shows a value. A body recorded only in part, unreadable or not JSON is
   counted as not checked, and a value masked in the recording is not
   held against the schema;
 - **Query names not declared**: query names seen that the operation does
   not list, for information; they do not count as drift.
 
-Below the table come the requests no operation matches, grouped by method
-and a path with its ids written as parameters (`GET /carts/{cartId}`,
-with how many), and the operations no recorded request reached. Headers
+Below the table come the requests no operation matches, with how many.
+Those a pipeline from **Pipelines the definition does not describe**
+answers are grouped under its path and named with it, and **Add with its
+pipeline** adds it as **Add to the definition** above does. The rest
+are grouped by method and a path with its ids written as parameters
+(`GET /carts/{cartId}`), marked **no pipeline**, and their **Add to the
+definition** adds an operation inferred from those requests alone, as
+**From traffic** writes one, into the document, unsaved. Then come the
+operations no recorded request reached. Headers
 are not compared. Bodies and query names are read within what you may
 see unmasked.
+
+A row with drift has **Ask the assistant**, where the
+[assistant](assistant.md) is available: it puts what the check found,
+with the ids of those exchanges, in the assistant's message box, so the
+assistant can read them and propose a fix. A message sent after you open
+one of the exchange links also tells the assistant which exchange you
+were looking at.
 
 A pipeline with a [**Serve API definition**](plugin-serve_api.md) step
 naming this definition is not listed among the pipelines the definition
@@ -279,13 +311,23 @@ does not describe: it serves the document.
 
 Tenant admins get **Fix drifts** above the list when facts can be fixed,
 with how many. It walks through the drifting operations one at a time
-and, for each fact that differs, offers to change the definition, to
-change the pipeline, or to leave it, with the suggested choice already
-picked. **Previous** and **Next** move between operations, and
+and, for each fact that differs, asks how to fix it: change the
+definition, change the pipeline, or leave it. Each answer says what it
+would do, and the suggested one, marked **suggested**, is already
+picked. A fact the wizard cannot fix says **Not fixed here** and why; a
+fix that does only part of the job lists the rest under **Not done by
+this fix**, there and again in the review, for you to do by hand after
+applying it (adding a response's content type writes it without a
+schema, for example). Where the [assistant](assistant.md) is available,
+both have **Ask the assistant**, which puts a question about that fact,
+naming the definition, the operation and the pipeline, in the assistant's
+message box for you to send; the assistant then makes its change with
+its own review and save, apart from **Apply**. **Previous** and **Next** move between operations, and
 **Review**, from any operation, shows what the chosen fixes would do
 before anything is saved:
-the lines of the document that change, the lines of each pipeline that
-change, and the pipelines' tests, run with the changes. **Apply** saves
+the lines of the document that change and of each pipeline that
+changes, numbered, with the unchanged lines around them, and the
+pipelines' tests, run with the changes. **Apply** saves
 the definition and the pipelines together; if a test fails, **Apply
 anyway** saves them all the same. **Cancel** leaves everything as it was.
 
@@ -352,8 +394,11 @@ pipeline's host filled in. The section reads the pipeline as saved, not a
 draft's unsaved changes, when the pipeline opens and after each save; its
 refresh button reads it again after a definition changes.
 
-The report is read when the tab opens and after a save; **Refresh** reads
-it again after you change the pipelines. With
+The report is read when the tab opens, after a save, when the definition
+is saved elsewhere, and shortly after any pipeline in the tenant is saved
+or deleted, by you, someone else or the assistant; **Refresh** reads it
+again at any time. While **Fix drifts** is open the report stays as it
+was when you opened it. With
 [release control](pipelines.md#releases) on, **Candidates** compares the
 saved definition with the saved pipelines, and **Live** the definition and
 the pipelines of the active release.
@@ -367,9 +412,28 @@ into YAML, keys in their order: a whole document, or a part of one,
 indented to where you paste it. **Save**, in the footer, saves the
 document and the settings together; a document that is not YAML, is not
 OpenAPI 3.1, or refers to a schema that does not exist is refused, with
-the reason under the editor. If someone else saved the
-definition since you opened it, the save is refused rather than written
-over theirs; **Discard** reads it again.
+the reason under the editor.
+
+What you change and have not saved is a shared draft: anyone else who
+opens the definition, and the [assistant](assistant.md), work in the
+same one, and their changes appear in your tab as they make them. The
+others in it are named under the heading. Your unsaved changes are
+still there when you open the definition again. The assistant joins the
+draft by itself when it has unsaved changes, so it reads what you see;
+it saves only when you ask. Two people typing in the document's text at
+the same moment overwrite each other's typing, as the text is sent as a
+whole.
+
+When someone saves the definition outside the draft while it has unsaved
+changes, the tab says so and offers **Take theirs** (drop the draft's
+changes) or **Keep mine** (save the draft over theirs, at once). Without unsaved
+changes, the tab shows the saved version at once.
+
+The editor completes the [`x-alternera-dependencies`](#libraries-a-definition-uses)
+block: type `x` at the start of a line for the key, then pick a
+namespace that has a release and one of its versions. The versions offered
+are a `^` range from the newest release of each major version, then each
+release on its own.
 
 **Re-import from a file…** picks a new version of the file, and
 **Re-import** reads it into the definition (the × beside the file's name
@@ -397,8 +461,8 @@ A definition's revision counts the saves that changed its document (a
 comment included), its hosts, its base path or its namespace, from 1. Each save also records the revision of
 every schema its document reached then.
 
-**History**, on a definition's row and in the footer of its Workbench
-tab, lists its saves, newest first, each with who made it and what it
+**History**, a tab of the definition's Workbench editor (or, from its
+row in the list, a Workbench tab of its own), lists its saves, newest first, each with who made it and what it
 changed. Tick two and press **Compare Selected** to see what differs,
 the document's text line by line.
 Tenant admins can **Restore** a save: its document becomes the

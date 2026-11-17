@@ -54,9 +54,14 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # and 242 on 2026-11-17: get_, check_ and apply_api_definition_drift_
     # fixes, the Fix drifts wizard's fixes, where the agent otherwise
     # rewrote the document and the pipelines by hand from the drift
-    # report; about 1,150 bytes.
+    # report; about 1,150 bytes. 244 at masked on 2026-11-17:
+    # infer_api_definition and check_api_definition_traffic, the APIs
+    # tab's From traffic and the Drift tab's Check traffic (recorded
+    # traffic: masked and up), where the agent otherwise searched the
+    # exchanges and wrote the document, or matched them to operations, by
+    # hand; about 1,000 bytes, with their descriptions cut to the minimum.
     config_only: %{tools: 159_000, count: 204},
-    masked: %{tools: 195_500, count: 242},
+    masked: %{tools: 196_500, count: 244},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

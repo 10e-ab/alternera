@@ -55,6 +55,7 @@ import { pipelineCompletions, pipelineHover } from "./lua_editor/pipeline_comple
 import { testCompletions, testHover } from "./lua_editor/test_completions";
 import { camelCompletions, camelHover } from "./lua_editor/camel_completions";
 import { templateCompletionSource } from "./lua_editor/template_completions";
+import { openapiCompletionSource } from "./lua_editor/openapi_completions";
 import { jsonSchemaExtensions } from "./lua_editor/json_schema";
 import { jsonSchemaYamlExtensions } from "./lua_editor/json_schema_yaml";
 import { pastedJson, pasteEdit } from "./lua_editor/paste_json";
@@ -892,10 +893,14 @@ function languageExtensions(
 
   // A plain YAML document (an API definition's OpenAPI document in the
   // Workbench): YAML's colouring; the server marks what does not read
-  // (setDiagnosticsList). With `fill` it takes its container's height.
+  // (setDiagnosticsList); its x-alternera-dependencies completed from
+  // `getFields()`, the tenant's released namespaces
+  // (lua_editor/openapi_completions.js). With `fill` it takes its
+  // container's height.
   if (language === "yaml") {
     return [
       StreamLanguage.define(yaml),
+      autocompletion({ override: [openapiCompletionSource(getFields, startCompletion)] }),
       fill
         ? fillTheme
         : EditorView.theme({ ".cm-scroller": { minHeight: "16rem", maxHeight: "28rem" } }),

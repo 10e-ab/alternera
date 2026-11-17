@@ -17,10 +17,14 @@ defmodule AlterneraProxy.Editing.Access do
 
   alias AlterneraProxy.Accounts.EffectiveRole
 
-  @type kind :: :pipeline | :test
+  @type kind :: :pipeline | :test | :api_definition
   @type t :: :granted | :denied | :unknown
 
-  @editors %{pipeline: [:tenant_admin], test: [:tenant_admin, :test_admin]}
+  @editors %{
+    pipeline: [:tenant_admin],
+    test: [:tenant_admin, :test_admin],
+    api_definition: [:tenant_admin]
+  }
 
   @doc "Whether `actor` may edit a document of `kind` in the tenant."
   @spec edit(kind(), term(), String.t()) :: t()

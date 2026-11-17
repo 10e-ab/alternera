@@ -48,6 +48,11 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :search_certificate_errors,
     # Runs a saved search over recorded traffic.
     :run_saved_search,
+    # An API definition inferred from, or checked against, the recorded
+    # requests to its hosts: their paths, query names, statuses and the
+    # types of their bodies, and the ids of the exchanges a check faults.
+    :infer_api_definition,
+    :check_api_definition_traffic,
     # The pipeline store's keys and values hold what pipelines kept of
     # requests and responses.
     :get_store_entry,

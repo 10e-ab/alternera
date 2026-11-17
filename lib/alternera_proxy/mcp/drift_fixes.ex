@@ -52,21 +52,35 @@ defmodule AlterneraProxy.Mcp.DriftFixes do
 
   @doc """
   The plan of `ids` checked, nothing saved: `{:ok, %{plan, definition,
-  pipelines}}`, `definition` nil or `%{before, after, diff}`, `pipelines`
-  the change set's check (nil with none).
+  pipelines, pipeline_texts}}`, `definition` nil or `%{before, after,
+  diff}`, `pipelines` the change set's check (nil with none), and
+  `pipeline_texts` each changed pipeline's whole text before and after
+  (`%{id => %{before, after}}`), for a diff with context (the wizard's
+  review; the MCP tool returns the change set's changed lines only).
   """
   @spec check(map(), [String.t()], map()) :: {:ok, map()} | {:error, String.t()}
   def check(definition, ids, context) do
     with {:ok, plan} <- plan(definition, ids),
-         {:ok, changes} <- changes(plan, context, %{}),
+         {:ok, changes} <- changes(plan, context, %{}, before: true),
          {:ok, checked} <- check_pipelines(changes, context) do
-      {:ok, %{plan: plan, definition: definition_diff(definition, plan), pipelines: checked}}
+      {:ok,
+       %{
+         plan: plan,
+         definition: definition_diff(definition, plan),
+         pipelines: checked,
+         pipeline_texts: pipeline_texts(changes)
+       }}
     else
       {:error, message} = error ->
         Logger.warning("#{@log} the fixes of #{definition.id} were not checked: #{message}")
         error
     end
   end
+
+  # Each changed pipeline's whole text before and after, for the wizard's
+  # diff with context (`changes/4` with `before: true`).
+  defp pipeline_texts(changes),
+    do: Map.new(changes, &{&1.pipeline, %{before: &1.before, after: &1.text}})
 
   defp check_pipelines([], _context), do: {:ok, nil}
   defp check_pipelines(changes, context), do: PipelineChangeSet.check(changes, context)
@@ -112,7 +126,12 @@ defmodule AlterneraProxy.Mcp.DriftFixes do
     case PipelineChangeSet.save(changes, context, change_opts) do
       {:ok, result} ->
         saved = Map.get(result, :also)
-        if saved, do: ApiDefinitions.saved(saved.tenant_id)
+
+        if saved do
+          ApiDefinitions.saved(saved.tenant_id)
+          ApiDefinitions.changed(saved.tenant_id, saved.id, :changed)
+        end
+
         {:ok, saved, Map.delete(result, :also)}
 
       {:error, message} ->
@@ -149,9 +168,12 @@ defmodule AlterneraProxy.Mcp.DriftFixes do
   end
 
   # Each changed pipeline as the change set takes it: its whole text.
-  defp changes(%{pipelines: []}, _context, _seen), do: {:ok, []}
+  # `before: true` renders each stored text too (`check/3`'s diff); the
+  # change set drops that key.
+  defp changes(plan, context, seen, opts \\ [])
+  defp changes(%{pipelines: []}, _context, _seen, _opts), do: {:ok, []}
 
-  defp changes(plan, context, seen) do
+  defp changes(plan, context, seen, opts) do
     case Ash.read(Pipeline, actor: Map.get(context, :actor), tenant: context.tenant) do
       {:ok, pipelines} ->
         names = Map.new(pipelines, &{to_string(&1.id), &1.name})
@@ -160,6 +182,7 @@ defmodule AlterneraProxy.Mcp.DriftFixes do
          Enum.map(plan.pipelines, fn %{pipeline: stored, changed: changed} ->
            %{
              pipeline: to_string(stored.id),
+             before: if(opts[:before], do: PipelineText.render(stored, names)),
              text: PipelineText.render(changed, names),
              expected_updated_at: Map.get(seen, stored.id, Map.get(seen, to_string(stored.id)))
            }
