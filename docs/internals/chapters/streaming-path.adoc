@@ -1414,7 +1414,12 @@ On the same tick `MemoryPressure` compares the VM's own memory
 (`:erlang.memory(:total)`) with the memory the instance may use: the
 cgroup's limit, read once at start from `/sys/fs/cgroup/memory.max` (v2)
 or `/sys/fs/cgroup/memory/memory.limit_in_bytes` (v1) when it is set and
-below the system's total, else the total from `:memsup`. As the VM's
+below the system's total, else the total from `:memsup`. The VM's own
+memory is the measure because it is what the budget can act on: a
+cgroup also counts page cache and anything else in the container, which
+this share does not see, so the budget is lowered later rather than
+sooner under that pressure, and never for memory the VM does not hold.
+A change of the container's limit is seen only after a restart. As the VM's
 share passes 70, 80 and 90 % it puts 50, 25 and 10 % of the held-bytes
 budget's limit in force (`budget_scale/1`, `HeldBytesBudget.scale_limit/2`),
 100 % below 70, so codecs and steps are refused room before the VM runs

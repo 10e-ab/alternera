@@ -33,7 +33,12 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
   | ≥ 90 %                   | 10 %                  |
 
   Like the window it changes only when the tier does, and it logs each
-  change. A lower share comes in at once; a share is given back only once
+  change. The VM's own memory is what the budget can act on, so it is the
+  measure: a cgroup also counts page cache and anything else in the
+  container, which the share does not see, so under that pressure the
+  budget is lowered later rather than sooner, never for memory the VM
+  does not hold. The cgroup's limit is read once, at start. A lower share
+  comes in at once; a share is given back only once
   the VM's share is 5 points below the tier's threshold, so a VM hovering
   at one does not flip the limit on every poll. `pool_internals: [memory_pressure_budget: false]` leaves the
   budget alone (the test config does, so a test's limit is its own).
