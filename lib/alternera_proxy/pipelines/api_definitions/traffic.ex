@@ -153,16 +153,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
         e.tenant_id == ^tenant_id and is_nil(e.parent_exchange_id) and
           e.requested_at >= ^since and fragment("upper(?)", e.method) in ^methods(),
       # Served by a Serve API definition step: the execution of the
-      # pipeline that answered names the step, as recorded then.
+      # pipeline that answered names the step, as recorded then. A
+      # containment test, so a summary of another shape matches nothing
+      # rather than failing the read.
       where:
         not fragment(
           """
           coalesce(? = 'pipeline', false) AND EXISTS (
-            SELECT 1 FROM pipeline_executions pe,
-              jsonb_array_elements(pe.summary->'steps') step
+            SELECT 1 FROM pipeline_executions pe
             WHERE pe.exchange_id = ?
-              AND step->>'id' = pe.summary->'answered_by'->>'step_id'
-              AND step->>'plugin' = 'serve_api')
+              AND pe.summary->'steps' @> jsonb_build_array(jsonb_build_object(
+                'id', pe.summary->'answered_by'->'step_id',
+                'plugin', 'serve_api')))
           """,
           e.answered_by,
           e.id
