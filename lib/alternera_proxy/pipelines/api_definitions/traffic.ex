@@ -257,7 +257,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
       {:cut, budget}
     else
       row
-      |> raw(side, storage, budget.max)
+      |> raw(side, storage, min(budget.max, budget.left))
       |> spend(field(row, side, :content_type), scope, budget)
     end
   end
@@ -273,8 +273,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
 
   defp spend(raw, type, scope, budget), do: {decode(raw, type, scope), budget}
 
-  # A stored file is measured before it is read: the recorded size is not
-  # always filled in for one.
+  # A stored file is measured before it is read, against the per-body
+  # limit or what is left of the budget, whichever is less: the recorded
+  # size is not always filled in for one, and a file past the budget is
+  # not worth reading.
   defp raw(row, side, :file, max_bytes) do
     path = field(row, side, :body_file_path)
 
