@@ -4537,9 +4537,12 @@ the store's `StoreConfig` row, the tenant's `store` settings group, then
 100 000 entries per tenant). The tenant's two caps bound every store's
 own values. StoreConfig rows are cached per tenant in
 `:pipeline_store_limits` for 30 s. Every change to a row drops the cache
-on that node at once and broadcasts `{:store_configs_changed, tenant_id}`
-on the PubSub topic `"pipeline_store_configs"`, on which each node's
-`Store.Ring` drops its own copy (`Limits.broadcast_invalidate/1`). A failed read keeps the last good copy for 5 s more, or, with no
+on that node at once, after the commit, and broadcasts
+`{:store_configs_changed, tenant_id, node}` on the PubSub topic
+`"pipeline_store_configs"`, on which every other node's `Store.Ring` drops
+its own copy (`Limits.broadcast_invalidate/1`). The changing node's Ring
+ignores its own message: arriving later, it would drop the rows read again
+since. A failed read keeps the last good copy for 5 s more, or, with no
 copy, treats every store of the tenant as secret for 5 s: the secret
 flag fails closed, and an outage does not send every write to the
 database.

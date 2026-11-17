@@ -153,7 +153,10 @@ defmodule AlterneraProxy.Pipelines.Store.Limits do
 
   @doc """
   Drops the cached rows of `tenant_id` here and asks every other node to
-  drop theirs (`Store.Ring` listens): what a change to a row calls.
+  drop theirs (`Store.Ring` listens): what a change to a row calls, after
+  it commits. The message names this node, whose `Store.Ring` ignores it:
+  its copy is dropped already, and a second drop arriving later would
+  throw away the rows read again since.
   """
   @spec broadcast_invalidate(binary()) :: :ok
   def broadcast_invalidate(tenant_id) do
@@ -163,7 +166,7 @@ defmodule AlterneraProxy.Pipelines.Store.Limits do
       AlterneraProxy.PubSub,
       self(),
       @invalidate_topic,
-      {:store_configs_changed, tenant_id}
+      {:store_configs_changed, tenant_id, node()}
     )
   end
 
