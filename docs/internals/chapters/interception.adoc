@@ -6607,7 +6607,7 @@ list of exact hosts and `*.suffix` patterns, at most 50, never both
 (`ApiDefinitions.Validate`, which also holds the document to `openapi`
 3.1.x with `info.title`, `info.version` and a `paths` object, at most
 2,097,152 bytes as JSON, every `registry:` reference naming a stored
-schema). A document with no operations (`ApiDefinitions.operations?/1`:
+schema and standing where a schema goes). A document with no operations (`ApiDefinitions.operations?/1`:
 no `paths`, or an empty one) needs neither: a definition that only holds
 schemas.
 
@@ -6738,6 +6738,32 @@ listed is taken from a dependency release that holds it (one revision
 among them, or refused), else refused; a `draft` entry, its own namespace,
 and a range with no release are refused. A release write calls
 `ApiDefinitions.saved/1`.
+
+The document's references are read at its schema positions
+(`ApiDefinitions.document_references/1`, `ApiDefinitions.DocumentRefs`),
+never with the schema walker `Closure.references/1` run over the whole
+document: that one skips `default`, `examples`, `const` and `enum` as JSON
+Schema data, and in an OpenAPI document `responses.default` is a Response
+object and a component may be named `examples`. `DocumentRefs` follows
+`paths`, `webhooks` and `components` (`schemas`, `responses`,
+`parameters`, `requestBodies`, `headers`, `pathItems`, `callbacks`) down
+to each Parameter, Header and Media Type `schema`, every response under
+`responses`, `default` among them, and callbacks, and hands each schema to
+`Closure.references/1`. Every other field of those objects, an `x-`
+extension or a key OpenAPI does not define, is read as a schema too; only
+data is left unread: a Parameter's, Header's or Media Type's `example` and
+`examples`, a Response's `links`, `components.examples` and
+`components.links`. The release's `schemas`, the save check
+(`ApiDefinitions.Validate`), the revisions a save records,
+`OpenApi.merge/3`, `SchemaRegistry.UsedBy` and the archive import's
+reference check all start from it; a schema body's own references, from
+there on, are `Closure.references/1`'s. A registry Reference object in
+place of a Path Item, Parameter, Header, Request Body, Response or
+Callback (`DocumentRefs.misplaced/1`) is refused on save: the step follows
+only `#/` pointers there. `OpenApi.merge/3` and `split/2` rewrite
+references by the same positions: inside a schema the JSON Schema data
+keywords, and in the document's objects `example` and `examples`, keep
+their `$ref` values as written.
 
 `Versions.pick/4` chooses the highest version a range matches among a
 definition's (`{:definition, id}`) or a namespace's releases; ranges are

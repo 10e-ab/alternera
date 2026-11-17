@@ -422,7 +422,12 @@ into YAML, keys in their order: a whole document, or a part of one,
 indented to where you paste it. **Save**, in the footer, saves the
 document and the settings together; a document that is not YAML, is not
 OpenAPI 3.1, or refers to a schema that does not exist is refused, with
-the reason under the editor.
+the reason under the editor. So is a `registry:` reference written in
+place of a whole response, parameter, header, request body, path or
+callback: the registry holds schemas, so the reference goes under that
+object's `schema`. A reference anywhere a schema goes counts, a
+response's `default` included; one inside an `example` or `examples` is
+an example's data and does not.
 
 **Find in document**, above the editor, marks every match of what you
 type (any case) and shows which of how many is current: Enter goes to

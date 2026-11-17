@@ -376,7 +376,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
         "openapi" => "3.1.0",
         "info" => %{"title" => "Shop", "version" => "1"},
         "paths" => %{
-          "/x" => %{"get" => %{"responses" => %{"200" => %{"$ref" => "registry:nope"}}}}
+          "/x" => %{
+            "get" => %{
+              "responses" => %{
+                "200" => %{
+                  "content" => %{
+                    "application/json" => %{"schema" => %{"$ref" => "registry:nope"}}
+                  }
+                }
+              }
+            }
+          }
         }
       }
 
@@ -427,7 +437,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
     test "puts the registry schemas a document reaches back under components" do
       document = %{
         "openapi" => "3.1.0",
-        "paths" => %{"/a" => %{"get" => %{"x" => %{"$ref" => "registry:orders/Order"}}}}
+        "paths" => %{
+          "/a" => %{
+            "get" => %{
+              "responses" => %{
+                "default" => %{
+                  "content" => %{
+                    "application/json" => %{"schema" => %{"$ref" => "registry:orders/Order"}}
+                  }
+                }
+              }
+            }
+          }
+        }
       }
 
       bodies = %{
@@ -439,12 +461,58 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ImportTest do
       {merged, missing} = OpenApi.merge(document, "orders", lookup)
 
       assert missing == []
-      assert merged["paths"]["/a"]["get"]["x"]["$ref"] == "#/components/schemas/Order"
+
+      assert get_in(merged, [
+               "paths",
+               "/a",
+               "get",
+               "responses",
+               "default",
+               "content",
+               "application/json",
+               "schema",
+               "$ref"
+             ]) == "#/components/schemas/Order"
 
       assert merged["components"]["schemas"]["Order"]["properties"]["c"]["$ref"] ==
                "#/components/schemas/common.Money"
 
       assert merged["components"]["schemas"]["common.Money"] == %{"type" => "number"}
+    end
+
+    test "leaves a reference in data as written" do
+      example = %{"$ref" => "registry:orders/Order"}
+
+      document = %{
+        "openapi" => "3.1.0",
+        "paths" => %{
+          "/a" => %{
+            "get" => %{
+              "responses" => %{
+                "default" => %{
+                  "content" => %{
+                    "application/json" => %{
+                      "schema" => %{
+                        "$ref" => "registry:orders/Order",
+                        "default" => example
+                      },
+                      "examples" => %{"e" => %{"value" => example}}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      lookup = &Map.fetch(%{"orders/Order" => %{"type" => "object"}}, &1)
+      {merged, []} = OpenApi.merge(document, "orders", lookup)
+
+      media = merged["paths"]["/a"]["get"]["responses"]["default"]["content"]["application/json"]
+      assert media["schema"]["$ref"] == "#/components/schemas/Order"
+      assert media["schema"]["default"] == example
+      assert media["examples"]["e"]["value"] == example
     end
   end
 end

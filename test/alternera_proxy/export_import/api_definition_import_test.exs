@@ -199,6 +199,37 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
     assert Enum.any?(preview.errors, &(&1 =~ "refers to the schema shop/Order"))
   end
 
+  test "a reference under a response named default is refused in the preview too", ctx do
+    error = %{"$ref" => "registry:shop/Error"}
+
+    document =
+      put_in(
+        document(),
+        ["paths", "/orders/{id}", "get", "responses", "default"],
+        %{"description" => "error", "content" => %{"application/json" => %{"schema" => error}}}
+      )
+
+    {:ok, _schema} =
+      Schema.create(%{tenant_id: ctx.source.id, name: "shop/Error", body: %{}},
+        authorize?: false,
+        tenant: ctx.source.id
+      )
+
+    definition!(ctx.source, %{document: document})
+
+    {:ok, zip} =
+      Archive.create_archive([], [], ctx.source,
+        include_settings: false,
+        schemas: [list(Schema, ctx.source)["shop/Order"]],
+        api_definitions: Map.values(list(ApiDefinition, ctx.source))
+      )
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id)
+    refute preview.valid
+    assert Enum.any?(preview.errors, &(&1 =~ "refers to the schema shop/Error"))
+    refute Enum.any?(preview.errors, &(&1 =~ "shop/Order"))
+  end
+
   test "a reverse site is written by name and found by name; a missing one is refused", ctx do
     {:ok, zip} =
       Archive.create_archive([], [], ctx.source, include_settings: false)
