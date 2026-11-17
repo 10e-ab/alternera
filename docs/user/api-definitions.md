@@ -369,10 +369,17 @@ its name: `registry:shop/Order@^1.4`.
 
 ### Releases and pipeline releases
 
-With [release control](pipelines.md#releases) on, a pipeline release is
-refused while one of its pipelines uses a definition or a stored schema
-as `draft` (or with no version): give each a version range first. The
-refusal lists the pipelines and steps.
+With [release control](pipelines.md#releases) on, a pipeline release
+pins every definition and stored schema as it is stored when the release
+is made. A step that uses one as `draft` (or with no version) reads that
+pinned copy, so saving the definition later changes live traffic only
+with the next release. **Not released** on the Releases tab lists those
+steps before you release.
+
+Turn on **Require released API definitions** on the Releases tab to
+refuse such a release instead: each step must then name a version range,
+so live traffic reads definition releases only. The refusal lists the
+pipelines and steps. A rollback is never refused.
 
 Live traffic then picks among the definition releases that existed when
 the active pipeline release went live. Releasing a new version of a

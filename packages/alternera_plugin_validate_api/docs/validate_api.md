@@ -37,7 +37,8 @@ picks the highest release that matches (see
 definition fills in `^` and its newest release. With `draft`, or no
 version, the step reads the definition as it is stored, and saving the
 definition makes the next request read it again. A pipeline release
-refuses a step left on `draft`.
+pins the stored definition such a step reads, or, with **Require released
+API definitions** on, refuses it.
 
 With release control on, live traffic picks among the releases that
 existed when the active pipeline release went live; preview traffic and

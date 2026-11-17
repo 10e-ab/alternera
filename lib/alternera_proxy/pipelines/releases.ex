@@ -1064,6 +1064,20 @@ defmodule AlterneraProxy.Pipelines.Releases do
   end
 
   @doc """
+  Sets whether a pipeline release refuses a step that reads an unreleased
+  API definition or registry schema (`ApiDefinitions.DraftLinks`). Off, a
+  release pins every definition and schema at its stored revision
+  (`Changes.ApplyRelease`), so live traffic still changes only with a
+  release. It takes effect from the next release.
+  """
+  @spec require_released_apis(Tenant.t(), boolean(), term()) ::
+          {:ok, Tenant.t()} | {:error, term()}
+  def require_released_apis(%Tenant{} = tenant, required, actor) when is_boolean(required) do
+    params = %{release_requires_released_apis: required}
+    update_tenant(tenant, :set_release_requires_released_apis, params, actor)
+  end
+
+  @doc """
   A new preview token, replacing the one before: `{:ok, token, tenant}`.
   The token is shown once; only its hash is stored. `opts`: `:hours` until
   it expires (default #{@default_token_hours}).

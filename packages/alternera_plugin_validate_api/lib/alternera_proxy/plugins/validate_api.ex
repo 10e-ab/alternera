@@ -512,7 +512,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         required: false,
         configurable: false,
         description:
-          "The release of the API definition the step checks against: a version range (^1.4, ~1.4.2, 1.x, or an exact 1.4.0) picks the highest release it matches; draft, or none, reads the definition as it is stored. A pipeline release refuses a draft link. Under release control, live traffic picks among the releases made before the active pipeline release went live."
+          "The release of the API definition the step checks against: a version range (^1.4, ~1.4.2, 1.x, or an exact 1.4.0) picks the highest release it matches; draft, or none, reads the definition as it is stored. A pipeline release pins the stored definition a draft link reads, or refuses it when the tenant requires released API definitions. Under release control, live traffic picks among the releases made before the active pipeline release went live."
       },
       check("path", "On a request: the operation's path parameters."),
       check("query", "On a request: the operation's query parameters."),

@@ -546,6 +546,12 @@
     @apply rounded-lg border border-gray-300 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800;
   }
 
+  /* A card of stacked rows (settings switches, a list of operations),
+   * each ruled off from the one above in the card's own border colour. */
+  .alternera-card-rows {
+    @apply divide-y divide-gray-300 dark:divide-gray-700;
+  }
+
   /* An upload drop zone (the Import page's). `data-file-drag` (hook
    * FileDragHint) while a file is dragged anywhere over the page: the zone
    * shows where it goes. `phx-drop-target-active`, which LiveView sets while

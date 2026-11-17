@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Pipelines.Triggers.Transfer
@@ -58,7 +59,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
      |> assign(:version, nil)
      |> assign(:version_errors, [])
      |> assign(:refusal, nil)
-     |> assign(:control_refusal, nil)}
+     |> assign(:control_refusal, nil)
+     |> assign(:draft_links, %{})
+     |> assign(:draft_links_of, nil)}
   end
 
   @impl true
@@ -87,32 +90,59 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
         <.help_link topic={:pipeline_releases} />
       </div>
 
-      <div :if={@tenant} class="alternera-card p-4 flex items-center justify-between gap-4">
-        <div>
-          <div
-            id="pipelines-releases-control-label"
-            class="text-sm font-medium text-gray-900 dark:text-gray-100"
-          >
-            Release control
+      <div :if={@tenant} class="alternera-card alternera-card-rows">
+        <div class="p-4 flex items-center justify-between gap-4">
+          <div>
+            <div
+              id="pipelines-releases-control-label"
+              class="text-sm font-medium text-gray-900 dark:text-gray-100"
+            >
+              Release control
+            </div>
+            <p class="text-xs text-gray-500 dark:text-gray-300">
+              {if @tenant.release_control,
+                do: "Saves wait for a release to be activated.",
+                else: "Saves go live at once."}
+            </p>
           </div>
-          <p class="text-xs text-gray-500 dark:text-gray-300">
-            {if @tenant.release_control,
-              do: "Saves wait for a release to be activated.",
-              else: "Saves go live at once."}
-          </p>
+          <.switch_button
+            id="pipelines-releases-control"
+            aria-labelledby="pipelines-releases-control-label"
+            checked={@tenant.release_control}
+            disabled={!@can_write}
+            phx-click="toggle_control"
+            phx-target={@myself}
+            data-confirm={
+              if @tenant.release_control and @unreleased != [],
+                do: "Everything saved goes live now, unreleased changes included. Turn it off?"
+            }
+          />
         </div>
-        <.switch_button
-          id="pipelines-releases-control"
-          aria-labelledby="pipelines-releases-control-label"
-          checked={@tenant.release_control}
-          disabled={!@can_write}
-          phx-click="toggle_control"
-          phx-target={@myself}
-          data-confirm={
-            if @tenant.release_control and @unreleased != [],
-              do: "Everything saved goes live now, unreleased changes included. Turn it off?"
-          }
-        />
+        <div class="p-4 flex items-center justify-between gap-4">
+          <div>
+            <div
+              id="pipelines-releases-require-apis-label"
+              class="text-sm font-medium text-gray-900 dark:text-gray-100"
+            >
+              Require released API definitions
+            </div>
+            <p class="text-xs text-gray-500 dark:text-gray-300">
+              {if @tenant.release_requires_released_apis,
+                do:
+                  "A release refuses a step that reads an API definition or schema with no version.",
+                else:
+                  "A step with no version reads the API definition or schema as stored when the release is made."}
+            </p>
+          </div>
+          <.switch_button
+            id="pipelines-releases-require-apis"
+            aria-labelledby="pipelines-releases-require-apis-label"
+            checked={@tenant.release_requires_released_apis}
+            disabled={!@can_write}
+            phx-click="toggle_requires_released_apis"
+            phx-target={@myself}
+          />
+        </div>
       </div>
 
       <.callout :if={@control_refusal} id="pipelines-releases-control-refusal" kind={:error}>
@@ -208,6 +238,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                   Add to this release
                 </button>
               </div>
+            </.callout>
+            <% draft_links = chosen_draft_links(@draft_links, @unreleased, @chosen) %>
+            <.callout
+              :if={draft_links != []}
+              id="pipelines-releases-draft-links"
+              kind={if(@tenant.release_requires_released_apis, do: :warning, else: :info)}
+            >
+              <:title>
+                {if @tenant.release_requires_released_apis,
+                  do: "A release of these is refused: steps read an unreleased API definition",
+                  else: "Steps that read a stored API definition"}
+              </:title>
+              <ul class="list-disc pl-5">
+                <li :for={link <- draft_links}>{link}</li>
+              </ul>
+              <p class="mt-1">
+                {if @tenant.release_requires_released_apis,
+                  do: "Give each a version range, or turn off Require released API definitions.",
+                  else:
+                    "A release pins the definition as stored when it is made; one added to a ready release reads what that release pinned. Give them a version range to read a release instead."}
+              </p>
             </.callout>
             <.callout :if={@refusal} id="pipelines-releases-refusal" kind={:error}>
               <:title>{@refusal.title}</:title>
@@ -676,6 +727,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
+  def handle_event("toggle_requires_released_apis", _params, socket) do
+    with_write(socket, "change whether releases require released API definitions", fn socket ->
+      %{tenant: tenant, current_user: user} = socket.assigns
+
+      case Releases.require_released_apis(tenant, !tenant.release_requires_released_apis, user) do
+        {:ok, _tenant} ->
+          socket |> assign(:control_refusal, nil) |> load()
+
+        {:error, error} ->
+          {_version, message} = refusal_messages(error)
+
+          assign(
+            socket,
+            :control_refusal,
+            refusal("Could not change whether releases require released API definitions", message)
+          )
+      end
+    end)
+  end
+
   def handle_event("choose", params, socket) do
     %{unreleased: unreleased, added: added} = socket.assigns
 
@@ -980,6 +1051,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     |> assign(:proxy_users_licensed, Licensing.feature_enabled?(:compiled_proxy_users))
     |> assign(:proxy_users, proxy_users(tenant_id, user))
     |> assign(:workbench?, Workbench.enabled?())
+    |> assign_draft_links(tenant, unreleased)
+  end
+
+  # What the unreleased pipelines read from a draft API definition or
+  # schema (`DraftLinks.by_pipeline/2`), told before a release is made. Read
+  # again only when the unreleased revisions change, since every pipeline
+  # revision is read for it and the tab reloads after most events.
+  defp assign_draft_links(socket, %Tenant{release_control: true, id: tenant_id}, unreleased) do
+    set = Map.new(unreleased, &{&1.id, &1.revision})
+
+    if socket.assigns.draft_links_of == set do
+      socket
+    else
+      socket
+      |> assign(:draft_links, DraftLinks.by_pipeline(tenant_id, set))
+      |> assign(:draft_links_of, set)
+    end
+  end
+
+  defp assign_draft_links(socket, _tenant, _unreleased),
+    do: socket |> assign(:draft_links, %{}) |> assign(:draft_links_of, nil)
+
+  # The ticked pipelines' draft links, in the order of the list.
+  defp chosen_draft_links(by_pipeline, unreleased, chosen) do
+    for pipeline <- unreleased,
+        MapSet.member?(chosen, pipeline.id),
+        link <- Map.get(by_pipeline, pipeline.id, []),
+        do: link
   end
 
   # A fresh form suggests the next minor; the errors of an earlier try go.
