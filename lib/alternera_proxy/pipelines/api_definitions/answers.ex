@@ -132,14 +132,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
     settings = Node.settings(node)
     label = Node.id(node) || path
 
-    case Node.step_kind(node) do
+    kind = Node.step_kind(node)
+
+    case kind do
       "respond" ->
         [
           %{
             pipeline: pipeline,
             step: label,
             kind: :respond,
-            plugin: "respond",
+            plugin: kind,
             status: respond_status(Map.get(settings, "status", 200)),
             content_type: content_type(settings),
             body: body(settings)
@@ -156,7 +158,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
               pipeline: pipeline,
               step: label,
               kind: :fail,
-              plugin: "fail",
+              plugin: kind,
               status: status,
               content_type: nil,
               body: nil
