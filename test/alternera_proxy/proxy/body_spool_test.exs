@@ -408,6 +408,15 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
         assert BodySpool.size(spool) == 5000
         assert {:ok, {:file, path, 2000}, 5000} = BodySpool.to_recorded_body(spool)
         assert File.read!(path) == :binary.copy("a", 2000)
+
+        # The start the spill wrote before it could claim is on disk, so it
+        # is counted, over the limit, and a claim after it is refused.
+        assert %{held_bytes: 2000, files: 1} = HeldDiskBudget.stats(budget)
+        HeldDiskBudget.set_limit(10_000, budget)
+        assert {:error, :budget_exhausted} = HeldDiskBudget.grow("other", 9_000, budget)
+
+        HeldDiskBudget.release(path, budget)
+        assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
         File.rm!(path)
       end)
     end

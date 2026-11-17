@@ -1378,7 +1378,9 @@ spool threshold and one chunk. A claim past the limit fails the
 spool (<<body-hold>>): a body the steps read is not held ("held-disk
 budget", a refusing pipeline's request answered 503 with `Retry-After:
 2`, a response 502, a bypassing pipeline's body untouched), and a spool
-kept for the recording alone stops writing and keeps its start.
+kept for the recording alone stops writing and keeps its start, the
+bytes its file holds and has not claimed (a spill's start) counted all
+the same (`HeldDiskBudget.count/3`), since they are on disk.
 `[:alternera_proxy, :held_disk_budget, :exhausted]` is emitted for every
 refusal and a warning is logged for at most one a second. The limit is
 the proxy setting `held_disk_budget_bytes`

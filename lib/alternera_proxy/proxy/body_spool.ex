@@ -45,7 +45,8 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   that does not fit fails a spool the steps read with `{:error,
   :disk_budget, recovered}`, the file removed as for a failed write; a
   spool that keeps a body for the recording alone (`:recording`) stops
-  writing there instead and keeps the start it has, as at its cap. The
+  writing there instead and keeps the start it has, as at its cap, its
+  file's unclaimed bytes counted anyway (`HeldDiskBudget.count/3`). The
   claim goes back when the spool is discarded or its body released
   (`release_body/2`), or once its file is gone.
   """
@@ -247,12 +248,25 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   end
 
   # A spool kept for the recording alone stops where it is, as at its cap,
-  # the bytes refused not written; one the steps read gives up.
+  # the bytes refused not written; one the steps read gives up. What its
+  # file holds and has not claimed (the start the spill wrote before it
+  # could claim) is counted all the same (`HeldDiskBudget.count/3`): it is
+  # on disk, kept for the recording.
   defp over_budget(%__MODULE__{recording?: true, tee: tee} = spool, _before, _bytes) do
     Logger.warning(
       "Body spool #{spool.record_id} stopped at #{tee.total_size} bytes: the disk " <>
         "budget for held bodies is full; the recording keeps the start"
     )
+
+    spool =
+      case tee.total_size - spool.claimed do
+        unclaimed when unclaimed > 0 and is_binary(tee.file_path) ->
+          HeldDiskBudget.count(tee.file_path, unclaimed, spool.disk_budget)
+          %{spool | claimed: tee.total_size}
+
+        _claimed ->
+          spool
+      end
 
     {:ok, %{spool | tee: BodyTee.stop_here(tee)}}
   end

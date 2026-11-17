@@ -83,6 +83,32 @@ defmodule AlterneraProxy.Proxy.HeldDiskBudget do
     ArgumentError -> :ok
   end
 
+  @doc """
+  Counts `bytes` already on disk in the file at `path`, past the limit if
+  need be: a recording spool refused at its spill keeps the start it wrote
+  before it could claim (`BodySpool`), and those bytes are on disk whether
+  they fit or not. A claim after it is refused until the sum is back under
+  the limit.
+  """
+  @spec count(String.t(), pos_integer(), atom()) :: :ok
+  def count(path, bytes, budget \\ __MODULE__)
+      when is_binary(path) and is_integer(bytes) and bytes > 0 do
+    case tables(budget) do
+      nil ->
+        :ok
+
+      %{limit: 0} ->
+        :ok
+
+      tables ->
+        :atomics.add(tables.held, 1, bytes)
+        :ets.update_counter(tables.ledger, path, {2, bytes}, {path, 0})
+        :ok
+    end
+  rescue
+    ArgumentError -> :ok
+  end
+
   @doc "Gives back the claim of the file at `path`, if it has one."
   @spec release(String.t() | nil, atom()) :: :ok
   def release(path, budget \\ __MODULE__)
