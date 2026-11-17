@@ -101,6 +101,37 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudgetTest do
     assert %{limit_bytes: 50, held_bytes: 60} = HeldBytesBudget.stats(budget)
   end
 
+  test "scale_limit/2 puts a share of the limit in force, and set_limit/2 keeps the share" do
+    budget = start_budget(1_000)
+
+    assert :ok = HeldBytesBudget.scale_limit(25, budget)
+
+    assert %{limit_bytes: 250, base_limit_bytes: 1_000, scale_percent: 25} =
+             HeldBytesBudget.stats(budget)
+
+    assert {:error, :budget_exhausted} = HeldBytesBudget.claim(300, budget)
+
+    assert HeldBytesBudget.set_limit(2_000, budget) == 1_000
+    assert %{limit_bytes: 500, base_limit_bytes: 2_000} = HeldBytesBudget.stats(budget)
+
+    assert :ok = HeldBytesBudget.scale_limit(100, budget)
+    assert %{limit_bytes: 2_000} = HeldBytesBudget.stats(budget)
+    assert {:ok, _claim} = HeldBytesBudget.claim(300, budget)
+  end
+
+  test "a scaled budget never turns off" do
+    small = start_budget(5)
+    assert :ok = HeldBytesBudget.scale_limit(10, small)
+    assert %{limit_bytes: 1} = HeldBytesBudget.stats(small)
+  end
+
+  test "a budget that is off stays off when scaled" do
+    off = start_budget(0)
+    assert :ok = HeldBytesBudget.scale_limit(10, off)
+    assert %{limit_bytes: 0} = HeldBytesBudget.stats(off)
+    assert {:error, :not_running} = HeldBytesBudget.scale_limit(10, :no_such_budget)
+  end
+
   test "a limit of 0 turns the budget off" do
     budget = start_budget(0)
     assert {:ok, claim} = HeldBytesBudget.claim(1_000_000_000, budget)

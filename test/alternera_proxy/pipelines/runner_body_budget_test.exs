@@ -1,15 +1,17 @@
 defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
   @moduledoc """
-  A file-backed body is read whole inside the step's task, so the task
-  claims those bytes from the instance's held-bytes budget before the
-  read: the codec's claim covered at most the spool threshold, the rest
-  went to disk, and under an unlimited hold that is the whole body. A
-  refused claim fails the step as `memory_limit` with nothing read; a
-  granted one is given back once the step returns.
+  A step that loads bodies over the inline threshold claims ten times
+  their bytes, at least 8 MiB, from the instance's held-bytes budget in
+  its task before it reads them, inline or spooled. A claim the budget
+  cannot take is tried for up to a second, then fails the step as
+  `memory_limit` (503 with a `Retry-After` on the request side, 502 on
+  the response side); one larger than the whole budget fails at once as
+  `body_too_large`. A granted claim is given back once the step returns.
   """
   # async: false — the budget's limit is the instance's.
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.Pipelines.BodyClaim
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Inputs
@@ -78,12 +80,14 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
     def describe(_settings), do: "budget response probe"
   end
 
-  @large :binary.copy("x", 70_000)
+  # Ten times it is past the claim's 8 MiB floor.
+  @large :binary.copy("x", 1_000_000)
+  @floor 8 * 1_048_576
 
   setup do
     dir = Path.join(System.tmp_dir!(), "runner_body_budget_#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
-    before = HeldBytesBudget.set_limit(1_000_000)
+    before = HeldBytesBudget.set_limit(200_000_000)
 
     on_exit(fn ->
       HeldBytesBudget.set_limit(before)
@@ -136,7 +140,8 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
     end
   end
 
-  test "the bytes a step reads are claimed while it runs and given back after", %{dir: dir} do
+  test "a step claims ten times the bytes it reads while it runs, and gives them back",
+       %{dir: dir} do
     base = held_bytes()
     body = file_body(dir, @large)
 
@@ -144,32 +149,118 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
 
     assert result.body == {:inline, @large <> "!"}
     assert_received {:ran, held}
-    assert held >= base + byte_size(@large)
+    assert held >= base + 10 * byte_size(@large)
     assert_held_back_to(base)
   end
 
-  test "a refused claim fails the step as memory_limit with nothing read", %{dir: dir} do
-    HeldBytesBudget.set_limit(10_000)
-    body = file_body(dir, @large)
-
-    result = Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, body)
-
-    assert result.status == :error
-    assert result.error.type == "memory_limit"
-    assert result.error.message =~ "held-bytes budget"
-    assert result.body == body
-    refute_received {:ran, _held}
-  end
-
-  # The codec claimed an inline body when it held it (`BodyRewrite.claim_hold/2`).
-  test "an inline body over the inline threshold claims nothing more" do
-    HeldBytesBudget.set_limit(10_000)
+  test "an inline body over the inline threshold claims as a spooled one does" do
+    base = held_bytes()
 
     result =
       Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, {:inline, @large})
 
     assert result.body == {:inline, @large <> "!"}
+    assert_received {:ran, held}
+    assert held >= base + 10 * byte_size(@large)
+  end
+
+  test "a small body claims the floor, and one within the inline threshold nothing", %{dir: dir} do
+    base = held_bytes()
+    small = :binary.copy("x", 70_000)
+
+    Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, file_body(dir, small))
+    assert_received {:ran, held}
+    assert held >= base + @floor
+    assert held < base + 10 * byte_size(@large)
+
+    HeldBytesBudget.set_limit(1)
+    tiny = {:inline, "tiny"}
+
+    assert Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, tiny).status ==
+             :cont
+
     assert_received {:ran, _held}
+  end
+
+  test "a claim the budget cannot take fails the request step at 503 after a wait", %{dir: dir} do
+    HeldBytesBudget.set_limit(held_bytes() + 15 * 1_048_576)
+    {:ok, taken} = HeldBytesBudget.claim(10 * 1_048_576)
+    on_exit(fn -> HeldBytesBudget.release(taken) end)
+    body = file_body(dir, @large)
+
+    started = System.monotonic_time(:millisecond)
+    result = Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, body)
+    waited = System.monotonic_time(:millisecond) - started
+
+    assert result.status == :error
+    assert result.error.type == "memory_limit"
+    assert result.error.status == 503
+    assert result.error.retry_after_ms == 2_000
+    assert result.error.message =~ "held-bytes budget could not take"
+    assert result.body == body
+    assert waited >= 900
+    refute_received {:ran, _held}
+  end
+
+  test "on the response side a claim the budget cannot take fails at 502, with no Retry-After",
+       %{dir: dir} do
+    HeldBytesBudget.set_limit(held_bytes() + 15 * 1_048_576)
+    {:ok, taken} = HeldBytesBudget.claim(10 * 1_048_576)
+    on_exit(fn -> HeldBytesBudget.release(taken) end)
+
+    result =
+      Runner.run_body(
+        [pipeline(%{on_send: [response_probe(false)]})],
+        :response_body,
+        file_body(dir, @large),
+        nil,
+        Runner.exchange(%{headers: %{}})
+      )
+
+    assert result.status == :error
+    assert result.error.type == "memory_limit"
+    assert result.error.status == 502
+    assert result.error.retry_after_ms == nil
+  end
+
+  test "a claim the budget takes while the step waits runs the step", %{dir: dir} do
+    HeldBytesBudget.set_limit(held_bytes() + 15 * 1_048_576)
+    test = self()
+
+    holder =
+      spawn(fn ->
+        {:ok, taken} = HeldBytesBudget.claim(10 * 1_048_576)
+        send(test, :taken)
+
+        receive do
+          :release -> HeldBytesBudget.release(taken)
+        end
+      end)
+
+    assert_receive :taken
+    Process.send_after(holder, :release, 200)
+
+    result =
+      Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, file_body(dir, @large))
+
+    assert result.status == :cont
+    assert_received {:ran, _held}
+  end
+
+  test "a claim larger than the whole budget fails at once as the body's size", %{dir: dir} do
+    HeldBytesBudget.set_limit(5 * 1_048_576)
+    body = file_body(dir, @large)
+
+    started = System.monotonic_time(:millisecond)
+    result = Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, body)
+
+    assert System.monotonic_time(:millisecond) - started < 500
+    assert result.status == :error
+    assert result.error.type == "body_too_large"
+    assert result.error.status == 413
+    assert result.error.message =~ "whole held-bytes budget"
+    assert result.body == body
+    refute_received {:ran, _held}
   end
 
   # A step is handed only the bodies its signature reads or writes, besides
@@ -211,42 +302,44 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
     test "a step that does not read the request body claims only its own", %{dir: dir} do
       base = held_bytes()
       request_body = file_body(dir, @large)
-      response_body = file_body(dir, :binary.copy("y", 80_000))
+      response_body = file_body(dir, :binary.copy("y", 1_200_000))
 
       result = response_run(response_probe(false), request_body, response_body)
 
       assert result.status == :cont
-      assert_received {:ran, held, 80_000, nil}
-      assert held >= base + 80_000
-      assert held < base + 80_000 + byte_size(@large)
+      assert_received {:ran, held, 1_200_000, nil}
+      assert held >= base + 12_000_000
+      assert held < base + 12_000_000 + 10 * byte_size(@large)
       assert_held_back_to(base)
     end
 
     test "a step that reads the request body is handed it and claims both", %{dir: dir} do
       base = held_bytes()
       request_body = file_body(dir, @large)
-      response_body = file_body(dir, :binary.copy("y", 80_000))
+      response_body = file_body(dir, :binary.copy("y", 1_200_000))
 
       result = response_run(response_probe(true), request_body, response_body)
 
       assert result.status == :cont
-      assert_received {:ran, held, 80_000, 70_000}
-      assert held >= base + 80_000 + byte_size(@large)
+      assert_received {:ran, held, 1_200_000, 1_000_000}
+      assert held >= base + 12_000_000 + 10 * byte_size(@large)
       assert_held_back_to(base)
     end
 
     test "a budget that fits only the response body still runs a step that skips the request's",
          %{dir: dir} do
-      HeldBytesBudget.set_limit(100_000)
+      # 12 MB for the response body alone, 22 MB with the request's.
+      HeldBytesBudget.set_limit(15_000_000)
       request_body = file_body(dir, @large)
-      response_body = file_body(dir, :binary.copy("y", 80_000))
+      response_body = file_body(dir, :binary.copy("y", 1_200_000))
 
       assert response_run(response_probe(false), request_body, response_body).status == :cont
-      assert_received {:ran, _held, 80_000, nil}
+      assert_received {:ran, _held, 1_200_000, nil}
 
       result = response_run(response_probe(true), request_body, response_body)
       assert result.status == :error
-      assert result.error.type == "memory_limit"
+      assert result.error.type == "body_too_large"
+      assert result.error.status == 502
     end
 
     test "Prepare lists the bodies a Script reads, the request's only when it reads req.body" do
@@ -269,5 +362,15 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
       assert :request_body in both
       assert :response_body in both
     end
+  end
+
+  test "a claim that fits the limit as set is the load, not the size, while memory pressure lowers it" do
+    HeldBytesBudget.set_limit(200_000_000)
+    :ok = HeldBytesBudget.scale_limit(10)
+    on_exit(fn -> HeldBytesBudget.scale_limit(100) end)
+
+    # 3 MB of bodies claim 30 MB: over the 20 MB in force, within the 200 MB set.
+    assert {:error, %{kind: :busy, limit: 200_000_000}} = BodyClaim.claim(3_000_000, 0)
+    assert {:error, %{kind: :size}} = BodyClaim.claim(30_000_000, 0)
   end
 end

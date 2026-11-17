@@ -77,6 +77,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   for after the deadline is refused.
   """
 
+  alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugins.Script.Cache
@@ -95,6 +96,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
           {:ok, term(), String.t() | nil}
           | {:skip, :no_result}
           | {:error, {:lua | :result | :crash, String.t()}}
+          | {:claim_refused, :busy | :size, String.t()}
           | :timeout
           | :memory_limit
 
@@ -134,9 +136,25 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   @spec run_with_calls(String.t(), String.t(), Lua.env(), keyword(), calls()) ::
           {result(), term()}
   def run_with_calls(source, hash, env, limits, calls) do
-    timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
-    # The memory limit is sized from what the call gets.
+    # The memory limit, and the claim on the application's memory
+    # (`Plugin.Host.claim_held_bytes/1`), are sized from what the call gets.
     body_bytes = input_bytes(env)
+
+    case Host.claim_held_bytes(body_bytes) do
+      {:ok, claim} ->
+        try do
+          run_claimed(source, hash, env, limits, calls, body_bytes)
+        after
+          Host.release_held_bytes(claim)
+        end
+
+      {:error, kind, message} ->
+        {{:claim_refused, kind, message}, calls && calls.state}
+    end
+  end
+
+  defp run_claimed(source, hash, env, limits, calls, body_bytes) do
+    timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
 
     max_heap =
       Keyword.get_lazy(limits, :max_heap_words, fn -> StepHeap.max_words(body_bytes) end)

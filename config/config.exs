@@ -477,7 +477,10 @@ config :alternera_proxy,
     drain_timeout_ms: 30_000,
     drain_poll_interval_ms: 100,
     # Memory pressure check interval
-    memory_pressure_poll_ms: 5_000
+    memory_pressure_poll_ms: 5_000,
+    # Whether memory pressure lowers the held-bytes budget's limit in force
+    # (`Proxy.MemoryPressure`)
+    memory_pressure_budget: true
   ],
   # TLS configuration
   tls: [

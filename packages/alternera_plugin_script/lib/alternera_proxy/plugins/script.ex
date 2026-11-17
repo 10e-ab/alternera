@@ -93,6 +93,7 @@ defmodule AlterneraProxy.Plugins.Script do
   require Logger
 
   alias AlterneraProxy.Plugin.Error
+  alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.MediaType
@@ -676,6 +677,21 @@ defmodule AlterneraProxy.Plugins.Script do
     end
   end
 
+  # A refused claim answered as the application answers its own
+  # (`Plugin.Host.claim_refusal/2`).
+  defp claim_refused(kind, message, phase) do
+    {type, extras} = Map.pop!(Host.claim_refusal(kind, phase), :type)
+    {:error, type, message, extras}
+  end
+
+  # The application had no room for what the call takes in
+  # (`Plugin.Host.claim_held_bytes/1`): its load now, 503 with a
+  # `Retry-After` for a request, or what the step loads could never fit.
+  defp settle_failure({:claim_refused, kind, message}, _limits, context) do
+    warn(context, "was not run: #{message}")
+    claim_refused(kind, message, Map.get(context, :phase))
+  end
+
   defp settle_failure(result, limits, context) do
     case result do
       {:skip, reason} ->
@@ -841,10 +857,10 @@ defmodule AlterneraProxy.Plugins.Script do
         [_call] -> :others
       end)
 
-    Enum.uniq(["script_error" | types])
+    Enum.uniq(["script_error", "memory_limit", "body_too_large" | types])
   end
 
-  def raises(_settings), do: ["script_error"]
+  def raises(_settings), do: ["script_error", "memory_limit", "body_too_large"]
 
   # The literal statuses its `outputs.status = N` lines set (comments left
   # out), and `:others`: a script that writes the response may leave the

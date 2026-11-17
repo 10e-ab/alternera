@@ -7718,12 +7718,30 @@ when a pipeline asking for the side's body takes it only as handles
 `body_handles?`, a Request step, there is at least one, and on the
 request side no response step reads the request body): such a pipeline
 never loads the body, so no number bounds it. A Request step whose
-`source` is a JSON path in the body does read it, but only up to
-`Defaults.in_memory_hold_max_bytes/0` (16 MiB), judged from the
-handle's size before the file is opened (`Location.readable/1`), and
-fails `invalid_source` above that. The raised hold is a
+`source` is a JSON path in the body does read it whole
+(`Location.read_file_path/4`, private): only within the number, which
+the runner puts in the step's view (`view.limits.body_bytes`,
+`Runner.with_body_limit/2`), judged from the handle's size before the
+file is opened; with room claimed first through the plugin host as a
+loading step claims it (`Plugin.Host.claim_held_bytes/1`,
+`Pipelines.BodyClaim`, waiting what is left of the wait the runner
+gave the step's task, `BodyClaim.put_wait/1`); and parsed in a
+process of its own under the step heap limit for the body's size
+(`Provisional.StepHeap.max_words/1`), from which only the value the
+path picks comes back. Over the number or stopped at its heap limit,
+the read fails and with it the step (`invalid_source`); with no room
+it is `{:error, {:claim_refused, kind, message}}`, which the Request
+step answers as the runner answers its own refusals
+(`Plugin.Host.claim_refusal/2`, `BodyClaim.answer/2`: `memory_limit`
+503 with a `Retry-After` or 502, `body_too_large` 413 or 502).
+The raised hold is a
 ceiling hold (`ceiling?: true`, `:refuse`) that carries the number as
-`number`; a hold already at the ceiling carries none.
+`number`; a hold already at the ceiling carries none. A spy evaluates
+at most the number, never the raised hold: on a body past it
+(`BodyRewrite.past_number?/2`) both codecs score the spy on no body and
+emit its truncated event, as for a body they did not hold
+(`H1PoolForwarder.spy_body/3`, `H2HolderCodec.spy_body/4`); within it a
+spooled body is read for the spy up to the spool threshold as before.
 `stream_or_hold/6` decides by the number, so a refusing pipeline's
 streaming steps still hold the body to measure it. `rewrite/7` hands the
 runner the refusal a body over the number is (`run_body/6`'s `number:`,
@@ -7735,7 +7753,10 @@ under `"bypass"` its body steps are skipped for the same reason, and a
 step that requires the body runs on an empty one, the body put back
 after it for the pipelines that follow (`Runner.call_over_number/4`).
 A request body over the number is not kept for the response, as an
-unheld one is not. A step whose signature names neither a read nor a
+unheld one is not. `BodyRewrite.run_opts/2` gives the runner these
+options (`cap:` and `number:`), for the codecs, a preview
+(`Pipelines.Preview`) and a pipeline test run (`Pipelines.TestRun`)
+alike, so the two show a cascade's steps as traffic runs them. A step whose signature names neither a read nor a
 write of its phase's body (one that follows the body step before it, a
 neutral one) gets it as the handle it is, unread, so it is not read,
 claimed or counted against a heap for it (`Runner.run_materialized/3`);
@@ -7989,12 +8010,22 @@ response body step whose view carries the request body the exchange
 kept, that body's size (`heap_limit_words/3`), so a file-backed body is
 sized without being read. The bodies are read inside the task
 (`run_materialized/3`), the step's own body and the bodies of its view,
-the step's own only once. Before it reads them the task claims their
-bytes, each file once, from the held-bytes budget below
-(`run_claimed/3`): the codec's claim covered at most the spool
-threshold, and under a hold at the ceiling the file may be a gigabyte. A
-refused claim fails the step as `memory_limit` with nothing read (the
-budget logs the refusal, once a second), and a granted one is given
+the step's own only once. Before it reads them the task claims from the
+held-bytes budget below what the step will hold (`run_claimed/4`):
+`@claim_factor` (10) times the bytes of every body it loads, each once,
+inline or spooled, and at least `@claim_floor_bytes` (8 MiB); bodies
+within the inline threshold claim nothing, and a step that takes
+handles claims nothing here. The claim is an estimate of what parsing
+and rebuilding the body takes, not a bound (the heap limit is the
+bound), and the codec's claim for the held body stays, so a body is
+counted twice. A claim the budget cannot take is tried again every
+`@claim_retry_ms` (25 ms) for up to `@claim_wait_ms` (1 s), at most half
+the step's time left, and then fails the step as `memory_limit`: 503
+with the budget's `Retry-After` (`Unheld.retry_after_ms/2`, 2 s) in a
+request phase, 502 in a response phase, since it is the instance's load.
+A claim larger than the budget's whole limit never fits and fails at
+once as `body_too_large` (413 or 502). Nothing is read either way (the
+budget logs the refusal, once a second), and a granted claim is given
 back when the step returns. A raise, throw or exit in the task is re-raised
 in the exchange's process, so it is reported as an inline step's is. A
 Script step gets no heap limit, since its call already runs in a limited

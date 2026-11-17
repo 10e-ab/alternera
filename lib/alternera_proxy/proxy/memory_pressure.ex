@@ -15,11 +15,34 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
   | ≥ 1 GB        | 512 KB      | ~1 MB                  |
   | ≥ 256 MB      | 128 KB      | ~256 KB                |
   | < 256 MB      | 65 535 (H2 default) | ~128 KB      |
+
+  ## The held-bytes budget
+
+  On the same tick it compares the VM's own memory (`:erlang.memory(:total)`)
+  with the memory the instance may use: the container's cgroup limit when
+  one can be read (`memory.max`, cgroup v2, or `memory.limit_in_bytes`,
+  v1), else the system's total. As the VM nears it the share of the
+  held-bytes budget's limit in force falls (`HeldBytesBudget.scale_limit/2`),
+  so steps and codecs are refused room before the VM runs out of it:
+
+  | VM's share of the memory | Budget limit in force |
+  |--------------------------|-----------------------|
+  | < 70 %                   | 100 %                 |
+  | ≥ 70 %                   | 50 %                  |
+  | ≥ 80 %                   | 25 %                  |
+  | ≥ 90 %                   | 10 %                  |
+
+  Like the window it changes only when the tier does, and it logs each
+  change. `pool_internals: [memory_pressure_budget: false]` leaves the
+  budget alone (the test config does, so a test's limit is its own).
   """
 
   use GenServer
   require Logger
 
+  import Bitwise
+
+  alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Settings.Defaults
 
   defp poll_interval_ms,
@@ -42,6 +65,12 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
     {1 * 1024 * 1024 * 1024, 524_288},
     {256 * 1024 * 1024, 131_072}
   ]
+
+  # The VM's share of the memory it may use (percent) → the share of the
+  # held-bytes budget's limit in force (percent), highest first.
+  @budget_tiers [{90, 10}, {80, 25}, {70, 50}]
+
+  @cgroup_limit_files ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]
 
   def start_link(_opts) do
     GenServer.start_link(__MODULE__, [], name: __MODULE__)
@@ -85,7 +114,13 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
 
   @impl true
   def init([]) do
-    {:ok, %{current_tier: nil, last_system_memory: nil, memsup_warned: false}, {:continue, :tick}}
+    {:ok,
+     %{
+       current_tier: nil,
+       last_system_memory: nil,
+       memsup_warned: false,
+       cgroup_limit: read_cgroup_limit()
+     }, {:continue, :tick}}
   end
 
   @impl true
@@ -104,6 +139,7 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
 
   defp poll_and_update(state) do
     {free, total} = read_free_bytes()
+    state = update_budget(state, total)
 
     case total do
       0 ->
@@ -163,6 +199,91 @@ defmodule AlterneraProxy.Proxy.MemoryPressure do
           state
         end
     end
+  end
+
+  defp update_budget(state, total) do
+    with true <- Defaults.pool_internal(:memory_pressure_budget, true),
+         ceiling when ceiling > 0 <- memory_ceiling(state.cgroup_limit, total) do
+      rescale_budget(:erlang.memory(:total), ceiling)
+    end
+
+    state
+  end
+
+  @doc """
+  Puts in force the share of the held-bytes budget's limit (`budget`) for
+  a VM that uses `used` of the `ceiling` bytes it may use, and logs a
+  change. It compares with the budget's own share in force, not one
+  remembered here, so a budget that restarted (back at 100 %) is lowered
+  again on the next tick. A budget not running (it starts after this
+  process, or is restarting) is left for the next tick. The poll calls it
+  with the VM's memory; public for tests.
+  """
+  @spec rescale_budget(non_neg_integer(), pos_integer(), atom()) ::
+          :ok | :unchanged | {:error, :not_running}
+  def rescale_budget(used, ceiling, budget \\ HeldBytesBudget) do
+    scale = budget_scale(div(used * 100, ceiling))
+
+    if scale == Map.get(HeldBytesBudget.stats(budget), :scale_percent) do
+      :unchanged
+    else
+      with :ok <- HeldBytesBudget.scale_limit(scale, budget) do
+        level = if scale == 100, do: :info, else: :warning
+
+        Logger.log(
+          level,
+          "[MemoryPressure] the VM uses #{format_bytes(used)} of #{format_bytes(ceiling)}: " <>
+            "#{scale}% of the held-bytes budget's limit is in force"
+        )
+      end
+    end
+  end
+
+  @doc """
+  The share of the held-bytes budget's limit in force (percent) when the
+  VM uses `used_percent` of the memory it may use.
+  """
+  @spec budget_scale(non_neg_integer()) :: 1..100
+  def budget_scale(used_percent) do
+    Enum.find_value(@budget_tiers, 100, fn {threshold, scale} ->
+      if used_percent >= threshold, do: scale
+    end)
+  end
+
+  @doc """
+  The memory the instance may use: the cgroup's limit when it is set and
+  below the system's `total`, else `total` (0 when neither is known).
+  """
+  @spec memory_ceiling(pos_integer() | nil, non_neg_integer()) :: non_neg_integer()
+  def memory_ceiling(cgroup, total) when is_integer(cgroup) and (total == 0 or cgroup < total),
+    do: cgroup
+
+  def memory_ceiling(_cgroup, total), do: total
+
+  # The cgroup's memory limit, read once: "max" (v2) or a v1 figure near
+  # the largest integer is no limit, and so is a file that is not there
+  # (no cgroup, another version).
+  defp read_cgroup_limit do
+    Enum.find_value(@cgroup_limit_files, fn path ->
+      case File.read(path) do
+        {:ok, text} ->
+          case Integer.parse(String.trim(text)) do
+            {limit, _rest} when limit > 0 and limit < 1 <<< 60 -> limit
+            _no_limit -> nil
+          end
+
+        {:error, :enoent} ->
+          nil
+
+        {:error, reason} ->
+          Logger.warning(
+            "[MemoryPressure] cannot read the cgroup memory limit at #{path}: " <>
+              "#{inspect(reason)}; the system's total memory is used"
+          )
+
+          nil
+      end
+    end)
   end
 
   defp pick_tier(free_bytes) do

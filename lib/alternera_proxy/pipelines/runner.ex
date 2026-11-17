@@ -146,6 +146,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Access
   alias AlterneraProxy.Pipelines.AsyncRun
   alias AlterneraProxy.Pipelines.AsyncRuns
+  alias AlterneraProxy.Pipelines.BodyClaim
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Constructs
@@ -187,7 +188,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugin.UnresolvedVariableError
   alias AlterneraProxy.Proxy.ExchangeMetadata
-  alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
@@ -5306,8 +5306,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # The body and the bodies in the step's view are `Plugin.Body` handles
   # until here: they are read where the step runs (`run_materialized/3`),
   # and a file-backed one always runs the step in a task, so the exchange's
-  # process never holds a spooled body; the task claims the bytes it will
-  # read from the held-bytes budget first (`run_claimed/3`). A step whose plugin says
+  # process never holds a spooled body; the task claims room for the
+  # bodies it loads from the held-bytes budget first (`run_claimed/3`,
+  # `Pipelines.BodyClaim`). A step whose plugin says
   # `body_handles: true` (the Request step) gets them as handles, unread: it
   # reads what it needs itself (`Plugin.Location.read/2`).
   # Whether a step ran in this process since `forget_step_ran/0`: the
@@ -5448,6 +5449,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end)
   end
 
+  # The most of a step's time a claim for its bodies waits for room
+  # (`run_claimed/3`).
+  @claim_wait_ms 1_000
+
   defp invoke_in_task(step, phase, args, context, heap) do
     wait = Map.get(context, :time_left_ms, @default_timeout_ms)
     pdict = SettingsCache.instance_pdict_entries()
@@ -5456,6 +5461,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
         Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
         if heap, do: limit_heap(heap)
+        BodyClaim.put_wait(min(@claim_wait_ms, div(wait, 2)))
         outcome = run_claimed(step, phase, args)
         # The step's reductions were spent here, and a Script's sandbox
         # reported its own to this process, not to the one measuring.
@@ -5496,52 +5502,81 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  # The bytes a file-backed body takes once read (`run_materialized/3`) are
-  # claimed from the instance's held-bytes budget first, here in the task
-  # that will hold them. The codec's claim covered what the hold keeps in
-  # memory, at most its spool threshold (`BodyRewrite.claim_hold/2`); the
-  # rest went to disk, and under an unlimited hold that is the whole body.
-  # A refused claim fails the step as `memory_limit` with nothing read; the
-  # budget logs the refusal itself, once a second, so this adds no line. A
-  # step that takes handles (`body_handles: true`) reads what it needs itself
-  # and claims nothing.
-  defp run_claimed(%{body_handles?: true} = step, phase, args), do: run_caught(step, phase, args)
+  # A step that loads bodies (`run_materialized/3`) claims what it will
+  # hold from the instance's held-bytes budget first, here in the task
+  # that will hold them (`Pipelines.BodyClaim`): ten times the bytes of
+  # every body it loads, inline or spooled, at least 8 MiB. A step that
+  # takes handles (`body_handles: true`) reads what it needs itself and
+  # claims through the plugin host when it reads a path
+  # (`Plugin.Host.claim_held_bytes/1`).
+  #
+  # A claim the budget cannot take is tried again for up to
+  # `@claim_wait_ms` of the step's time (at most half of it, set on the
+  # task by `invoke_in_task/5` with `BodyClaim.put_wait/1`, so a claim the
+  # plugin host makes for the step waits no longer either), then fails
+  # the step as `memory_limit`, the instance's load: 503 with a
+  # `Retry-After` on the request side, 502 on the response side. A claim
+  # larger than the whole budget never fits and fails at once as the
+  # body's size (`body_too_large`, 413 or 502). Either way nothing was
+  # read; the budget logs a refusal itself, once a second, so this adds no
+  # line.
 
-  defp run_claimed(step, phase, args) do
-    case file_bytes(loaded(step, phase, args)) do
-      0 ->
+  defp run_claimed(%{body_handles?: true} = step, phase, args),
+    do: run_caught(step, phase, args)
+
+  # A plugin with a heap of its own (the Script sandbox) claims for all it
+  # takes in itself (`Plugin.Host.claim_held_bytes/1`).
+  defp run_claimed(%{module: module} = step, phase, args)
+       when is_atom(module) and not is_nil(module) do
+    if StepAnalysis.own_heap?(module),
+      do: run_caught(step, phase, args),
+      else: run_loading_claimed(step, phase, args)
+  end
+
+  defp run_claimed(step, phase, args), do: run_loading_claimed(step, phase, args)
+
+  defp run_loading_claimed(step, phase, args) do
+    case BodyClaim.claim(loaded_bytes(loaded(step, phase, args)), BodyClaim.wait_left()) do
+      {:ok, nil} ->
         run_caught(step, phase, args)
 
-      bytes ->
-        case HeldBytesBudget.claim(bytes) do
-          {:ok, claim} ->
-            try do
-              run_caught(step, phase, args)
-            after
-              HeldBytesBudget.release(claim)
-            end
-
-          {:error, :budget_exhausted} ->
-            {:returned,
-             {:error, "memory_limit",
-              "the held-bytes budget could not take the #{bytes} bytes the step reads"}}
+      {:ok, claim} ->
+        try do
+          run_caught(step, phase, args)
+        after
+          BodyClaim.release(claim)
         end
+
+      {:error, refusal} ->
+        {:returned, {:claim_refused, refusal}}
     end
   end
 
-  # The size of every file-backed body the step reads, each file once: its
-  # own and the bodies of its view.
-  defp file_bytes(args) do
+  # The bytes of every body the step loads, each once: its own and the
+  # bodies of its view.
+  defp loaded_bytes(args) do
     args
     |> Enum.flat_map(fn
       body when is_tuple(body) -> [body]
       %{view: %{} = view} -> [view.request_body, view.response_body]
       _other -> []
     end)
-    |> Enum.filter(&Body.file?/1)
+    |> Enum.filter(&Body.is_body/1)
+    |> Enum.map(&Body.wrap/1)
     |> Enum.uniq()
     |> Enum.map(&Body.size/1)
     |> Enum.sum()
+  end
+
+  # A refused claim (`run_claimed/3`) as the step's error: a claim over
+  # the whole budget is the body's size, any other the instance's load.
+  defp claim_refused(step, frame, refusal) do
+    answer = BodyClaim.answer(refusal.kind, frame.phase)
+    message = BodyClaim.message(refusal, "the step")
+
+    step_error(step, frame, answer.type, message, answer.status,
+      retry_after_ms: answer[:retry_after_ms]
+    )
   end
 
   defp run_caught(step, phase, args) do
@@ -5824,6 +5859,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # error, or (`describe` says how the shape is shown) an invalid result.
   defp step_result(result, step, frame, describe) do
     case result do
+      {:claim_refused, refusal} ->
+        {:failed, claim_refused(step, frame, refusal), frame}
+
       {:respond, answer, %{} = extras} ->
         responded(step, frame, answer, extras)
 
@@ -6358,6 +6396,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     }
     |> Map.put(:error, frame.ex.error)
     |> put_scope(frame)
+    |> with_body_limit(frame)
     |> with_building(frame)
   end
 
@@ -6372,7 +6411,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
     }
     |> Map.put(:error, frame.ex.error)
     |> put_scope(frame)
+    |> with_body_limit(frame)
   end
+
+  # The exchange's body limit for the phase's own body (`run_body/6`'s
+  # `cap:`, the number), for a JSON path that reads a spooled body whole
+  # (`Plugin.Location.read/2`). The request body a response step reads was
+  # kept only within its own.
+  defp with_body_limit(view, %{cap: cap, phase: phase}) when is_integer(cap),
+    do: Map.put(view, :limits, %{body_bytes: %{phase => cap}})
+
+  defp with_body_limit(view, _frame), do: view
 
   # An Implementation of own steps sees the response it is
   # making as the response (`building`): its steps write it there.
@@ -6561,8 +6610,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   instance's ceiling for it (`Streaming.BodyRewrite.hold_cap/3`), and the
   exchange's number does not apply to it (`run_body/6`'s `number:`).
   A Request step whose `source` is a JSON path in the body still reads
-  it, bounded by `Defaults.in_memory_hold_max_bytes/0` (16 MiB) from the
-  handle's size (`Plugin.Location`), not by the number.
+  it whole, within the number the view carries (`with_body_limit/2`),
+  with a claim and under a heap limit (`Plugin.Location.read/2`).
   """
   @spec handles_only?(map(), :request_body | :response_body) :: boolean()
   def handles_only?(pipeline, phase) when phase in [:request_body, :response_body] do
@@ -8864,8 +8913,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # tenant's `body_inspect_max_bytes` with `Location.max_var_bytes/0` as
   # its floor (and the floor alone without a tenant). Only a step that
   # writes pays for the settings read.
-  defp with_limits(view, frame),
-    do: Map.put(view, :limits, %{var_bytes: var_bytes(tenant_of(frame))})
+  defp with_limits(view, frame) do
+    limits = Map.get(view, :limits) || %{}
+    Map.put(view, :limits, Map.put(limits, :var_bytes, var_bytes(tenant_of(frame))))
+  end
 
   defp var_bytes(nil), do: Location.max_var_bytes()
 

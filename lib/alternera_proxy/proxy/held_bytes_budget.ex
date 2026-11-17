@@ -16,6 +16,9 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   (`ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES`), by default a quarter of the
   system's memory when the instance starts (`default_limit_bytes/1`). 0
   turns the budget off: every claim succeeds and nothing is counted.
+  Under memory pressure `Proxy.MemoryPressure` lowers the limit in force to
+  a share of that one (`scale_limit/2`), and raises it back as the
+  pressure goes.
 
   Claims are counted from the claiming process, not by a call: the sum is
   an `:atomics` counter and each claim a row of an ETS ledger keyed by its
@@ -82,19 +85,47 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
 
   @doc """
   Replaces the limit of a running budget; the bytes already held stay
-  counted. The returned value is the limit before. Meant for tests (a sync
-  test that needs a small budget) and for an operator's remote shell; the
-  setting at start is `:held_memory_budget_bytes`. Unlike `claim/2`,
-  `release/1` and `stats/1`, it raises (`ArgumentError`) when the budget
-  is not running: there is no limit to replace. Each call rewrites a
-  `:persistent_term`, which costs a global GC; `claim/2` only reads it.
+  counted. The returned value is the limit before, as set, before any
+  memory pressure scaled it (`scale_limit/2`), which goes on scaling the
+  new one. Meant for tests (a sync test that needs a small budget) and for
+  an operator's remote shell; the setting at start is
+  `:held_memory_budget_bytes`. Unlike `claim/2`, `release/1` and `stats/1`,
+  it raises (`ArgumentError`) when the budget is not running: there is no
+  limit to replace. Each call rewrites a `:persistent_term`, which costs a
+  global GC; `claim/2` only reads it.
   """
   @spec set_limit(non_neg_integer(), atom()) :: non_neg_integer()
   def set_limit(bytes, budget \\ __MODULE__) when is_integer(bytes) and bytes >= 0 do
-    %{limit: before} = tables = :persistent_term.get({__MODULE__, budget})
-    :persistent_term.put({__MODULE__, budget}, %{tables | limit: bytes})
+    %{base: before, scale: scale} = tables = :persistent_term.get({__MODULE__, budget})
+    put_tables(budget, %{tables | base: bytes, limit: scaled(bytes, scale)})
     before
   end
+
+  @doc """
+  Puts in force `percent` of the limit as set (at start or by
+  `set_limit/2`): `Proxy.MemoryPressure` lowers it while the instance's
+  memory is short and gives it back at 100. A budget that is off stays off,
+  and a lowered one keeps at least one byte, so it never turns off.
+  `{:error, :not_running}` when the budget is not running.
+  """
+  @spec scale_limit(1..100, atom()) :: :ok | {:error, :not_running}
+  def scale_limit(percent, budget \\ __MODULE__) when percent in 1..100 do
+    case tables(budget) do
+      nil ->
+        {:error, :not_running}
+
+      %{scale: ^percent} ->
+        :ok
+
+      tables ->
+        put_tables(budget, %{tables | scale: percent, limit: scaled(tables.base, percent)})
+    end
+  end
+
+  defp scaled(0, _percent), do: 0
+  defp scaled(base, percent), do: max(div(base * percent, 100), 1)
+
+  defp put_tables(budget, tables), do: :persistent_term.put({__MODULE__, budget}, tables)
 
   @doc """
   The limit the instance starts with: `:held_memory_budget_bytes`, or 25 %
@@ -104,11 +135,17 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   @spec configured_limit_bytes() :: non_neg_integer()
   def configured_limit_bytes, do: configured_limit()
 
-  @doc "The limit, the bytes held and the number of open claims."
+  @doc """
+  The limit in force, the bytes held and the number of open claims, and
+  the limit as set with the share of it memory pressure leaves in force
+  (`scale_limit/2`).
+  """
   @spec stats(atom()) :: %{
-          limit_bytes: non_neg_integer(),
-          held_bytes: non_neg_integer(),
-          claims: non_neg_integer()
+          required(:limit_bytes) => non_neg_integer(),
+          required(:held_bytes) => non_neg_integer(),
+          required(:claims) => non_neg_integer(),
+          optional(:base_limit_bytes) => non_neg_integer(),
+          optional(:scale_percent) => 1..100
         }
   def stats(budget \\ __MODULE__) do
     case tables(budget) do
@@ -119,7 +156,9 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
         %{
           limit_bytes: tables.limit,
           held_bytes: :atomics.get(tables.held, 1),
-          claims: :ets.info(tables.ledger, :size)
+          claims: :ets.info(tables.ledger, :size),
+          base_limit_bytes: tables.base,
+          scale_percent: tables.scale
         }
     end
   rescue
@@ -219,7 +258,7 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
 
     :persistent_term.put(
       {__MODULE__, name},
-      %{counts: counts, ledger: ledger, held: held, limit: limit}
+      %{counts: counts, ledger: ledger, held: held, limit: limit, base: limit, scale: 100}
     )
 
     Logger.info("[HeldBytesBudget] limit #{limit} bytes#{if limit == 0, do: " (off)", else: ""}")

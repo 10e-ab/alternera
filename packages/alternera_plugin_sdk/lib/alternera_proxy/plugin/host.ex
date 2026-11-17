@@ -3,7 +3,8 @@ defmodule AlterneraProxy.Plugin.Host do
   What the plugin SDK asks of the application around it. Resolving a
   template needs two things only the running pipelines know: the tenant's
   variables and the methods the tenant's pipelines allow for a request.
-  Reading a body needs the application's in-memory limit. A call out of the
+  Reading a body needs the application's in-memory limit, and work on a
+  body loaded whole a claim on the application's memory. A call out of the
   proxy (`Plugin.Provisional.Outbound`) goes through the application's forward
   side, and a saved output's fingerprint (`Plugin.Provisional.SavedOutput`) is
   keyed with the application's secret. A rate (`Plugin.Provisional.Rate`)
@@ -32,6 +33,14 @@ defmodule AlterneraProxy.Plugin.Host do
               String.t()
   @callback allowed_methods(map()) :: String.t()
   @callback in_memory_hold_max_bytes() :: pos_integer()
+  @callback claim_held_bytes(non_neg_integer()) ::
+              {:ok, term()} | {:error, :busy | :size, String.t()}
+  @callback release_held_bytes(term()) :: :ok
+  @callback claim_refusal(:busy | :size, atom()) :: %{
+              required(:type) => String.t(),
+              required(:status) => pos_integer(),
+              optional(:retry_after_ms) => pos_integer()
+            }
   @callback allowed_method_list(map() | nil) :: [String.t()]
   @callback tenant_var_value(:plain | :secret, String.t(), map() | nil, keyword()) ::
               {:ok, String.t()} | {:error, String.t()}
@@ -127,6 +136,38 @@ defmodule AlterneraProxy.Plugin.Host do
   @doc "The most bytes of a body the application holds in memory at once."
   @spec in_memory_hold_max_bytes() :: pos_integer()
   def in_memory_hold_max_bytes, do: impl().in_memory_hold_max_bytes()
+
+  @doc """
+  Claims room in the application's memory, in the calling process, for
+  work on `input_bytes` of bodies and values loaded whole: a JSON path
+  read of a spooled body (`Plugin.Location.read/2`), a plugin that runs in
+  a heap of its own (the Script sandbox). The application sizes the claim
+  from the bytes and waits a moment for room. `{:error, :busy, message}`
+  when it has none now, `{:error, :size, message}` when the claim could
+  never fit; the claim goes back with `release_held_bytes/1`.
+  """
+  @spec claim_held_bytes(non_neg_integer()) ::
+          {:ok, term()} | {:error, :busy | :size, String.t()}
+  def claim_held_bytes(input_bytes), do: impl().claim_held_bytes(input_bytes)
+
+  @doc "Gives back a claim of `claim_held_bytes/1`."
+  @spec release_held_bytes(term()) :: :ok
+  def release_held_bytes(claim), do: impl().release_held_bytes(claim)
+
+  @doc """
+  The step error a refused claim of `kind` (`claim_held_bytes/1`) is in
+  `phase`, as the application answers its own refusals: its `type`
+  (`memory_limit` for the application's load, `body_too_large` for a
+  claim that could never fit), its `status` and, for a request the
+  application turned away for its load, when to try again
+  (`retry_after_ms`).
+  """
+  @spec claim_refusal(:busy | :size, atom()) :: %{
+          required(:type) => String.t(),
+          required(:status) => pos_integer(),
+          optional(:retry_after_ms) => pos_integer()
+        }
+  def claim_refusal(kind, phase), do: impl().claim_refusal(kind, phase)
 
   @doc """
   The most bytes of a body the tenant's pipelines inspect

@@ -156,13 +156,13 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       type: "memory_limit",
       source: "step",
       description:
-        "A body step's process passed its memory limit (16 words per body byte, at least 128 MiB) and was stopped."
+        "A body step's process passed its memory limit (16 words per body byte, at least 128 MiB) and was stopped, or the proxy's held-bytes budget could not take what the step would hold (ten times its bodies' bytes, at least 8 MiB) within a second; error.status is then 503 with a Retry-After for a request and 502 for a response."
     },
     %{
       type: "body_too_large",
       source: "step",
       description:
-        "A body step could not hold the body because it was over the tenant's body inspection cap or the pipeline's body_max_bytes, or the step left a body over that cap, and the pipeline's over_limit is refuse; error.status is 413 for a request body and 502 for a response body."
+        "A body step could not hold the body because it was over the tenant's body inspection cap or the pipeline's body_max_bytes, or the step left a body over that cap, and the pipeline's over_limit is refuse, or what the step would hold for its bodies is larger than the proxy's whole held-bytes budget; error.status is 413 for a request body and 502 for a response body."
     },
     %{
       type: "body_unavailable",

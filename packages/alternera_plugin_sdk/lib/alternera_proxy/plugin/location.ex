@@ -128,10 +128,13 @@ defmodule AlterneraProxy.Plugin.Location do
   write keeps the shape it finds.
   """
 
+  require Logger
+
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Input
   alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.ValueType
 
@@ -808,9 +811,16 @@ defmodule AlterneraProxy.Plugin.Location do
   Reads a location: `{:ok, value}`, `:missing` when there is nothing there
   (no such header, parameter, field or variable), or `{:error, reason}`
   when it cannot be read (a body the forwarder does not hold, a body path
-  into a body that is not JSON).
+  into a body that is not JSON). A JSON path into a spooled body, which
+  only a step that takes handles sees, is `{:error, {:claim_refused, kind,
+  message}}` when the application has no room to read it
+  (`Host.claim_held_bytes/1`; `Host.claim_refusal/2` is the step error it
+  makes).
   """
-  @spec read(t(), view()) :: {:ok, term()} | :missing | {:error, String.t()}
+  @spec read(t(), view()) ::
+          {:ok, term()}
+          | :missing
+          | {:error, String.t() | {:claim_refused, :busy | :size, String.t()}}
   def read(%{in: :response_status}, view) do
     case view.response do
       nil ->
@@ -903,14 +913,15 @@ defmodule AlterneraProxy.Plugin.Location do
 
   # A body held in a file is in a view only for a step that takes handles
   # (`body_handles: true`, the Request step): whole, it is handed back as it
-  # is, for the step to send from the file; by a path it is read into
-  # memory, at most `Host.in_memory_hold_max_bytes/0`.
+  # is, for the step to send from the file; by a path it is read whole
+  # (`read_file_path/4`).
   def read(%{in: kind, path: path} = location, view) when kind in @bodies do
     case Map.get(view, kind) do
       nil -> {:error, "the #{describe(%{location | path: nil})} is not held"}
       {:file, _path, _size} = body when path == nil -> {:ok, body}
+      {:file, _path, _size} = body -> read_file_path(body, path, kind, view)
       body when path == nil -> {:ok, as_binary(body)}
-      body -> with :ok <- readable(body), do: read_path(as_binary(body), path)
+      body -> read_path(as_binary(body), path)
     end
   end
 
@@ -1445,22 +1456,86 @@ defmodule AlterneraProxy.Plugin.Location do
   defp as_binary(body) when is_binary(body), do: body
   defp as_binary(body), do: Body.read(body)
 
-  # Whether a body may be read whole into memory for a path: a file is,
-  # up to `Host.in_memory_hold_max_bytes/0`, judged from its handle.
-  defp readable({:file, _path, size}) do
-    max = Host.in_memory_hold_max_bytes()
-
-    if size <= max,
-      do: :ok,
-      else:
-        {:error,
-         "the body is #{mib_up(size)} MiB; a JSON path reads at most #{div(max, 1_048_576)} MiB"}
+  # A spooled body read whole for a path: no larger than the exchange's
+  # body limit (`view.limits.body_bytes`, put there by the runner; a view
+  # without one has none), with room claimed in the application's memory
+  # first (`Host.claim_held_bytes/1`), and parsed in a process of its own
+  # under the step heap limit for its size (`Provisional.StepHeap`), so
+  # only the value the path picks comes back. A parse past the limit is
+  # stopped there and fails the read. Should the step's own process be
+  # stopped meanwhile, the reader still runs to its end, bounded by its
+  # heap limit, and its answer goes nowhere.
+  defp read_file_path({:file, _path, size} = body, path, kind, view) do
+    with :ok <- within_body_limit(size, kind, view),
+         {:ok, claim} <- claim_read(size) do
+      try do
+        read_bounded(body, path, size)
+      after
+        Host.release_held_bytes(claim)
+      end
+    end
   end
 
-  defp readable(_body), do: :ok
+  defp claim_read(size) do
+    case Host.claim_held_bytes(size) do
+      {:ok, claim} -> {:ok, claim}
+      {:error, kind, message} -> {:error, {:claim_refused, kind, message}}
+    end
+  end
 
-  # Rounded up, so a body just over the limit never reads as the limit.
-  defp mib_up(bytes), do: div(bytes + 1_048_575, 1_048_576)
+  defp within_body_limit(size, kind, %{limits: %{body_bytes: %{} = limits}}) do
+    case Map.get(limits, kind) do
+      limit when is_integer(limit) and size > limit ->
+        {:error,
+         "the body is #{size} bytes, over the exchange's body limit of " <>
+           "#{limit} bytes a JSON path reads within"}
+
+      _within ->
+        :ok
+    end
+  end
+
+  defp within_body_limit(_size, _kind, _view), do: :ok
+
+  defp read_bounded(body, path, size) do
+    parent = self()
+    ref = make_ref()
+    words = StepHeap.max_words(size)
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        Process.flag(:max_heap_size, %{
+          size: words,
+          kill: true,
+          error_logger: false,
+          include_shared_binaries: true
+        })
+
+        send(parent, {ref, read_path(Body.read(body), path)})
+      end)
+
+    receive do
+      {^ref, result} ->
+        Process.demonitor(monitor, [:flush])
+        result
+
+      {:DOWN, ^monitor, :process, ^pid, :killed} ->
+        mib = div(words * :erlang.system_info(:wordsize), 1_048_576)
+
+        Logger.warning(
+          "A JSON path read of a #{size}-byte body passed its memory limit of #{mib} MiB"
+        )
+
+        {:error, "the JSON path read was stopped at its memory limit of #{mib} MiB"}
+
+      {:DOWN, ^monitor, :process, ^pid, reason} ->
+        Logger.error(
+          "A JSON path read of a #{size}-byte body failed: #{inspect(reason, limit: 10)}"
+        )
+
+        {:error, "the body could not be read for the JSON path"}
+    end
+  end
 
   # An empty body takes a field as the first key of a new object.
   defp body_json(""), do: {:ok, %Jason.OrderedObject{values: []}}

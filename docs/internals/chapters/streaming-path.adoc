@@ -1360,6 +1360,9 @@ reference, the references kept in a `persistent_term`; this
 process monitors each claimant and gives a dead one's bytes back, and a
 release and the janitor both take the claim's ledger row, so a claim is
 given back once. `set_limit/2` replaces the limit of a running instance.
+The limit in force is a share of the one set (`scale_limit/2`, at least
+1 byte so a lowered budget never turns off), which `MemoryPressure`
+lowers under memory pressure (below); `set_limit/2` keeps the share.
 A restart recreates the tables empty, and until it is up a claim succeeds
 uncounted rather than raising in the codec. MCP `get_stream_budget` and
 the metrics tab show the limit, the bytes held and the open holds.
@@ -1406,6 +1409,25 @@ than 6 GB available down to the protocol default of 65,535 bytes under
 reading the dashboard shows lives in a second `persistent_term`, which is
 rewritten whenever free memory has moved by more than 1 MiB since the last
 write; on a busy node that is most ticks.
+
+On the same tick `MemoryPressure` compares the VM's own memory
+(`:erlang.memory(:total)`) with the memory the instance may use: the
+cgroup's limit, read once at start from `/sys/fs/cgroup/memory.max` (v2)
+or `/sys/fs/cgroup/memory/memory.limit_in_bytes` (v1) when it is set and
+below the system's total, else the total from `:memsup`. As the VM's
+share passes 70, 80 and 90 % it puts 50, 25 and 10 % of the held-bytes
+budget's limit in force (`budget_scale/1`, `HeldBytesBudget.scale_limit/2`),
+100 % below 70, so codecs and steps are refused room before the VM runs
+out of it rather than after (`rescale_budget/3`). It compares the tier's
+share with the budget's own share in force (`HeldBytesBudget.stats/1`'s
+`scale_percent`), not one it remembers, so a budget that restarted, back
+at 100 %, is lowered again on the next tick; it logs each change (a
+warning while lowered), and leaves a budget that is not running (it
+starts after this process) for the next tick. A step's claim that could
+never fit (`Pipelines.BodyClaim`'s `:size`) is judged against the limit
+as set, not the share in force, so a claim refused only while memory is
+short is the instance's load (`memory_limit`), never the body's size. `pool_internals: [memory_pressure_budget: false]` leaves the budget
+alone; the test config sets it, so a test's limit stays its own.
 
 The tier is read once per connection, at establishment, and fixed for
 that connection's life: HTTP/2 cannot retroactively shrink a window it has

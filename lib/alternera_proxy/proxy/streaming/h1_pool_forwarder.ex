@@ -10609,6 +10609,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   # What a spy evaluates of a body sent from a spool: its first `threshold`
   # bytes, the most of a body the exchange keeps in memory.
+  # A body past the exchange's number, held for an all-handle pipeline
+  # (`BodyRewrite.past_number?/2`), is one the spy takes as truncated.
+  defp spy_body(state, parsed, body) do
+    if BodyRewrite.past_number?(Map.get(parsed, :response_hold), body) do
+      if Map.get(parsed, :spy_info), do: emit_spy_body_truncated(state, parsed, body_bytes(body))
+      <<>>
+    else
+      spy_view(parsed, body)
+    end
+  end
+
   defp spy_view(_parsed, body) when is_binary(body), do: body
   defp spy_view(_parsed, {:inline, body}), do: body
 
@@ -10622,7 +10633,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         acc,
         eval_headers,
         status,
-        spy_view(parsed, elem(sent_body, 1))
+        spy_body(state, parsed, elem(sent_body, 1))
       )
 
     head_headers =

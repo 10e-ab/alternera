@@ -6333,7 +6333,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
          body_bin
        }) do
     {state, decoded} =
-      maybe_apply_spy_headers(state, sid, decoded, spy_view(entry, sent_bin || body_bin))
+      maybe_apply_spy_headers(
+        state,
+        sid,
+        decoded,
+        spy_body(state, sid, entry, sent_bin || body_bin)
+      )
 
     decoded = put_caller_limit_fields(state, sid, put_server_timing(state, sid, decoded))
 
@@ -6567,6 +6572,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
   # What a spy evaluates of a held body: a binary as it is, a spooled one's
   # first `threshold` bytes, the most the exchange keeps in memory.
+  # A body past the exchange's number, held for an all-handle pipeline
+  # (`BodyRewrite.past_number?/2`), is one the spy takes as truncated.
+  defp spy_body(state, sid, entry, body) do
+    hold = Map.get(entry, :response_hold)
+
+    if BodyRewrite.past_number?(hold, body) do
+      size = Body.size(Body.wrap(body))
+
+      if spy_needs_body_buffering?(state, sid),
+        do: emit_spy_body_truncated(state, sid, size, BodyRewrite.cap_bytes(hold.number))
+
+      <<>>
+    else
+      spy_view(entry, body)
+    end
+  end
+
   defp spy_view(_entry, body) when is_binary(body), do: body
   defp spy_view(_entry, {:inline, body}), do: body
 

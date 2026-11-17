@@ -830,13 +830,15 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
     cond do
       byte_size(body) <= cap ->
-        {body, _sampled} = sampled_body(:response_body, body, opts)
-        run_cap = if is_integer(cap), do: cap
+        {given, _sampled} = sampled_body(:response_body, body, opts)
+        run_opts = BodyRewrite.run_opts(hold, :response)
+        written = run_opts[:cap]
 
-        case Runner.run_body(cascade, :response_body, body, type, shared, cap: run_cap) do
-          # A bypassing pipeline's result over the cap: traffic sends the
-          # original body on.
-          %{body: new_body} = result when is_integer(cap) and byte_size(new_body) > cap ->
+        case Runner.run_body(cascade, :response_body, given, type, shared, run_opts) do
+          # A bypassing pipeline's changed result over the exchange's
+          # number: traffic sends the original body on.
+          %{body: new_body} = result
+          when is_integer(written) and new_body != given and byte_size(new_body) > written ->
             {result, _shared} = way_out_result(result)
             {%{result | body: nil}, shared}
 
@@ -2684,14 +2686,17 @@ defmodule AlterneraProxy.Pipelines.Preview do
   defp sampled_note(sampled), do: " (on a sample: #{BodySample.describe(sampled)})"
 
   # A step of a refusing pipeline that leaves a body over the cap fails as
-  # on traffic (`Runner.run_body/6`'s `cap:`); a bypassing pipeline's result
-  # over it is shown as not previewed, since traffic sends the original.
+  # on traffic (`Runner.run_body/6`'s `cap:`, the exchange's number, with
+  # the codecs' options, `BodyRewrite.run_opts/2`); a bypassing pipeline's
+  # changed result over it is shown as not previewed, since traffic sends
+  # the original.
   defp held_body(prepared, phase, body, content_type, hold, shared) do
-    cap = BodyRewrite.cap_bytes(hold)
-    run_cap = if is_integer(cap), do: cap
+    side = if phase == :request_body, do: :request, else: :response
+    run_opts = BodyRewrite.run_opts(hold, side)
+    cap = run_opts[:cap]
 
-    case Runner.run_body([prepared], phase, body, content_type, shared, cap: run_cap) do
-      %{body: new_body} when byte_size(new_body) > cap ->
+    case Runner.run_body([prepared], phase, body, content_type, shared, run_opts) do
+      %{body: new_body} when is_integer(cap) and new_body != body and byte_size(new_body) > cap ->
         {{:skipped, over_hold(hold, "rewritten body would be")}, shared}
 
       %{body: new_body, outcomes: [outcomes], content_type: new_type, exchange: new_shared} =

@@ -2,7 +2,8 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   @moduledoc """
   The proxy's side of `AlterneraProxy.Plugin.Host`: tenant variables from
   `Pipelines.TenantVars`, allowed methods from `Pipelines.AllowedMethods`, the
-  in-memory limit from `Settings.Defaults`, the reads of
+  in-memory limit from `Settings.Defaults`, a body read's claim from
+  `Pipelines.BodyClaim`, the reads of
   `Plugin.Provisional.Reads`, the caches of `Pipelines.PluginCache`, a step's
   call out through `Pipelines.OutboundCall`, a recorded body through
   `Proxy.RecordedBody`, and the saved-output fingerprint key and copy limit of
@@ -26,6 +27,7 @@ defmodule AlterneraProxy.Plugins.PluginHost do
 
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Pipelines.AllowedMethods
+  alias AlterneraProxy.Pipelines.BodyClaim
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.OutboundCall
@@ -59,6 +61,24 @@ defmodule AlterneraProxy.Plugins.PluginHost do
 
   @impl true
   defdelegate in_memory_hold_max_bytes, to: Defaults
+
+  # A JSON path read of a spooled body, and a Script call, claim as a step
+  # that loads its bodies does (`Pipelines.BodyClaim`), waiting for room
+  # what is left of the wait the runner gave the step's task
+  # (`BodyClaim.wait_left/0`).
+  @impl true
+  def claim_held_bytes(input_bytes) do
+    case BodyClaim.claim(input_bytes, BodyClaim.wait_left()) do
+      {:ok, claim} -> {:ok, claim}
+      {:error, refusal} -> {:error, refusal.kind, BodyClaim.message(refusal, "the step")}
+    end
+  end
+
+  @impl true
+  defdelegate release_held_bytes(claim), to: BodyClaim, as: :release
+
+  @impl true
+  defdelegate claim_refusal(kind, phase), to: BodyClaim, as: :answer
 
   @impl true
   defdelegate allowed_method_list(request), to: AllowedMethods, as: :for_request

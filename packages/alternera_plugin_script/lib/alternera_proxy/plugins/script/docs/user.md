@@ -724,7 +724,13 @@ gone in the next. A call has limits:
 A script stopped by its time fails with `timeout`; one stopped by the
 memory limit or by a runtime error (reported with its line, `line 3:
 …`) fails with `script_error`; a result its target cannot take fails
-with `invalid_result`, with the message above. The step's
+with `invalid_result`, with the message above. Before it starts, a
+script reserves ten times the size of what it takes in (bodies,
+variables, step outputs), at least 8 MiB, against the proxy's
+[memory bound](pipelines.md#body-size); when the proxy has no room for
+that within a second the script does not run and fails with
+`memory_limit` (503 with a `Retry-After` for a request, 502 for a
+response), and when it could never fit, with `body_too_large`. The step's
 [On failure](pipelines.md#when-a-step-fails) decides what follows; its
 target is left as it was. The [execution](pipelines.md#step-outcomes)
 records the type and the message, and the proxy's log names the tenant,

@@ -362,6 +362,35 @@ defmodule AlterneraProxy.Proxy.Streaming.HoldCapTest do
                )
     end
 
+    # The options the codecs, a preview and a pipeline test run all run
+    # the steps with.
+    test "a raised hold runs the steps with the number as the cap and its refusal" do
+      handles = handles_pipeline("calls", [request_step("r")])
+      refusing = body_pipeline("refuses", %{body_max_bytes: 2 * @tenant_cap})
+      hold = BodyRewrite.hold_cap([handles, refusing], :request, @tenant_cap)
+
+      assert [cap: cap, number: number] = BodyRewrite.run_opts(hold, :request)
+      assert cap == 2 * @tenant_cap
+      assert %{bytes: ^cap, type: "body_too_large", status: 413} = number
+
+      plain = BodyRewrite.hold_cap([body_pipeline("plain")], :request, @tenant_cap)
+      assert BodyRewrite.run_opts(plain, :response) == [cap: @tenant_cap]
+    end
+
+    # A spy evaluates at most the number, never the raised hold.
+    test "a body past the number a raised hold carries is past it for a spy" do
+      handles = handles_pipeline("calls", [request_step("r")])
+      hold = BodyRewrite.hold_cap([handles], :request, @tenant_cap)
+
+      refute BodyRewrite.past_number?(hold, :binary.copy("x", @tenant_cap))
+      assert BodyRewrite.past_number?(hold, {:inline, :binary.copy("x", @tenant_cap + 1)})
+      assert BodyRewrite.past_number?(hold, {:file, "/never-opened", @tenant_cap + 1})
+
+      plain = BodyRewrite.hold_cap([body_pipeline("plain")], :request, @tenant_cap)
+      refute BodyRewrite.past_number?(plain, {:file, "/never-opened", 10 * @tenant_cap})
+      refute BodyRewrite.past_number?(nil, "x")
+    end
+
     test "a body over the number refuses a loading pipeline's step, at 413", %{} do
       handles = handles_pipeline("calls", [])
       refusing = body_pipeline("refuses", %{body_max_bytes: 2 * @tenant_cap})

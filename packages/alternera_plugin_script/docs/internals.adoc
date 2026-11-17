@@ -449,6 +449,25 @@ writes; `xml.encode` checks its result against the cap like
 `:luerl_heap.raw_get_table_key/3`, lazily, so `find` stops at the first
 match and both return the tables themselves.
 
+Before a call starts, `Script.Sandbox.run_with_calls/5` claims room in
+the application's memory for what the call takes in
+(`Sandbox.input_bytes/1`: its bodies, variables, step outputs, `input`
+and `context`) through `Plugin.Host.claim_held_bytes/1`, in the request
+process, and gives it back when the call ends; the proxy sizes it as it
+sizes a loading step's (`Pipelines.BodyClaim`: ten times the bytes, at
+least 8 MiB, nothing within the inline threshold) and waits for room
+what is left of the wait the runner gave the step's task (at most a
+second and half the step's time). The runner claims nothing for a Script step itself
+(`StepAnalysis.own_heap?/1`). A refused claim runs nothing:
+`{:claim_refused, kind, message}` becomes the error
+`Plugin.Host.claim_refusal/2` gives for the phase, as the runner answers
+its own refusals: `memory_limit` with no room now (503 with the budget's
+`Retry-After` in a request phase, 502 in a response phase) or
+`body_too_large` for a claim larger than the whole budget as set (413 or
+502), both in `raises/1`. Record scripts (`start_records/4`) do not
+claim: their heap is the floor and a record's size is not known up
+front.
+
 `Script.Sandbox.run/4` runs each call in a process of its own, spawned
 with:
 

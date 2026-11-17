@@ -584,8 +584,8 @@ its time. Each failure has a **type**:
 | `no_upstream` | an [Upstream](#the-sections) step on a site that has no upstream any more |
 | `unsupported_encoding` | a [Request](plugin-request.md#as-the-response) step whose response is coded other than gzip or deflate, or does not decode |
 | `crashed` | a plugin that raised |
-| `memory_limit` | a body step that passed its [memory limit](#body-size) |
-| `body_too_large` | a body step whose body is over the tenant's cap or the pipeline's [body limit](#body-size), or that left one over it, when the pipeline refuses (status 413 for a request body, 502 for a response body) |
+| `memory_limit` | a body step that passed its [memory limit](#body-size), or for which the proxy had no memory to spare (status 503 for a request, 502 for a response) |
+| `body_too_large` | a body step whose body is over the tenant's cap or the pipeline's [body limit](#body-size), or that left one over it, when the pipeline refuses, or whose bodies could never fit the proxy's [memory bound](#body-size) (status 413 for a request body, 502 for a response body) |
 | `body_unavailable` | a body step whose body the proxy could not hold for another reason (body transformations off, a coding it cannot decode, an event stream, a 206, no room) when the pipeline refuses (status 503 for a request body the proxy had no room for, 502 otherwise); see [When the body cannot be held](#when-the-body-cannot-be-held) |
 | `malformed_body` | a [streamed](#streaming-the-body) Script whose JSON array or XML document broke off or stopped parsing after part of it went out |
 | `not_found`, `depth_exceeded` | a [Call pipeline](plugin-call.md) step (a pipeline that does not exist or is disabled, calls nested too deep), or a [Request](plugin-request.md) step |
@@ -2125,7 +2125,11 @@ decides (below), so its first body step fails or its body steps are
 skipped while the Request step still sends the body. A body a step
 changes is bounded by the limit too, never by the ceiling. A Request
 step whose **Source** picks part of the body with a JSON path does read
-the body, up to 16 MiB, and fails with `invalid_source` on a larger one.
+the body, and only within the limit worked out above: on a larger body
+the step fails with `invalid_source`; when the proxy has no memory to
+spare for the read it fails with `memory_limit` (503 with a
+`Retry-After` for a request, 502 for a response), and with
+`body_too_large` when the read could never fit.
 
 A body the steps hold stays in memory up to the tenant's
 [**Spool threshold (bytes)**](tenant-settings.md) (1 MiB unless changed;
@@ -2176,9 +2180,16 @@ works on a body larger than 64 KiB, or on one written to disk, runs in a
 process of its own, which reads the body there, with sixteen machine
 words per byte of the body (for a response step that reads the request
 body too, of both bodies), at least 128 MiB; past that it is stopped and
-fails with `memory_limit`. And the proxy bounds the bodies it holds in
+fails with `memory_limit`. Such a step first reserves ten times the
+size of the bodies it reads, at least 8 MiB, against the bound on memory
+below. When the proxy has no room for it, the step waits up to a second
+and then fails with `memory_limit`: 503 with a `Retry-After` of 2 seconds
+for a request, 502 for a response. A step that could never fit, its
+reservation larger than the whole bound, fails at once with
+`body_too_large`. And the proxy bounds the bodies it holds in
 memory for body steps across all tenants (a quarter of the machine's
-memory unless the operator sets another limit); a body written to disk
+memory unless the operator sets another limit, and less while the proxy
+runs short of memory); a body written to disk
 counts only up to the spool threshold. A body that would pass it is not
 held: a pipeline set to Refuse fails its body step with
 `body_unavailable`, one set to Bypass lets the body through untouched,

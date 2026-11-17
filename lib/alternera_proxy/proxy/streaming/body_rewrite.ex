@@ -224,6 +224,17 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp written_cap(%{number: number}), do: cap_bytes(number)
   defp written_cap(hold), do: cap_bytes(hold)
 
+  @doc """
+  The options `Runner.run_body/6` runs a body held under `hold` with, as
+  the codecs run it (`rewrite/7`): `cap:`, the exchange's number that
+  bounds what the steps leave, and for a hold raised past it the
+  `number:` refusal every pipeline but an all-handle one meets. A preview
+  and a pipeline test run use them, so they run the steps as traffic does.
+  """
+  @spec run_opts(hold(), :request | :response) :: keyword()
+  def run_opts(hold, side),
+    do: [cap: finite_cap(written_cap(hold))] ++ number_opts(hold, side)
+
   # The runner's `number:` for a hold raised past the exchange's number:
   # the refusal a body over it is, for every pipeline but an all-handle one.
   defp number_opts(%{number: number}, side) do
@@ -314,6 +325,19 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   def cap_bytes(%{ceiling?: true, cap: cap}), do: min(cap, Defaults.in_memory_hold_max_bytes())
   def cap_bytes(%{cap: cap}), do: cap
   def cap_bytes(cap) when is_integer(cap), do: cap
+
+  @doc """
+  Whether `body` (a binary or a `Plugin.Body` handle) is past the
+  exchange's number a raised hold carries (`hold_cap/3`'s `number`): a
+  spy evaluates at most that, never the raised hold, and takes its
+  truncated path above it, as it does for a body the codec did not hold.
+  False for a hold that carries no number.
+  """
+  @spec past_number?(hold() | nil, term()) :: boolean()
+  def past_number?(%{number: %{cap: _} = number}, body) when not is_nil(body),
+    do: Body.size(Body.wrap(body)) > cap_bytes(number)
+
+  def past_number?(_hold, _body), do: false
 
   @doc """
   Rewrites `entity`, encoded with `content_encoding` (a header value, or
@@ -487,7 +511,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
         held.decoded,
         content_type,
         exchange,
-        [cap: finite_cap(held.cap)] ++ number_opts(held.hold, side)
+        run_opts(held.hold, side)
       )
 
     # A request body leaves the proxy from here: the secret references
@@ -511,11 +535,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp rewritten(result, wire, held, side, content_type, exchange) do
     %{entity: entity, decoded: decoded, coding: coding, hold: hold, cap: cap} = held
     pipelines = held.pipelines
-    # Only a body the steps changed: one held past the number for an
-    # all-handle pipeline goes on as it came (`written_cap/1`).
-    over_cap? =
-      (result.body != decoded or wire != decoded) and
-        (Body.size(result.body) > cap or Body.size(wire) > cap)
+    over_cap? = changed_over_cap?(result.body, wire, decoded, cap)
 
     case {result.body, result.outcomes, result.content_type, result.exchange} do
       # A step answered or failed: the codec acts on the exchange's stop
@@ -552,6 +572,12 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
             not_encoded(pipelines, outcomes, reason, new_exchange, content_type)
         end
     end
+  end
+
+  # Only a body the steps changed is held to the cap: one held past the
+  # number for an all-handle pipeline goes on as it came (`written_cap/1`).
+  defp changed_over_cap?(body, wire, decoded, cap) do
+    (body != decoded or wire != decoded) and (Body.size(body) > cap or Body.size(wire) > cap)
   end
 
   # What the steps left is over the cap: undone when no refusing

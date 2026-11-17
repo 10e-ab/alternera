@@ -116,7 +116,10 @@ defmodule AlterneraProxy.Plugin.Inputs do
   def strict?, do: Application.get_env(:alternera_plugin_sdk, :strict_inputs, false) == true
 
   @doc "Reads `location` (`Location.read/2`)."
-  @spec read(t(), Location.t()) :: {:ok, term()} | :missing | {:error, String.t()}
+  @spec read(t(), Location.t()) ::
+          {:ok, term()}
+          | :missing
+          | {:error, String.t() | {:claim_refused, :busy | :size, String.t()}}
   def read(%__MODULE__{} = inputs, location) do
     declared!(inputs, :reads, location)
     Location.read(location, inputs.view)

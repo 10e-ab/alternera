@@ -111,9 +111,14 @@ its view's bodies as `Plugin.Body` handles, unread (xref:index.adoc#body-hold[Ho
 `outgoing_body/2` puts that handle in the call: `ForwardCall` writes it a
 chunk at a time with its size as `content-length`, so the body never
 enters the step's memory. A `source` with a JSON path reads the file
-whole, when the handle says it is at most
-`Defaults.in_memory_hold_max_bytes/0` (16 MiB), and is `invalid_source`
-above that without opening it. The file is the exchange's held body,
+whole, in a process of its own under a heap limit, when the handle says
+it is within the exchange's body limit and the application has room for
+it (`Plugin.Location.read/2`, `Plugin.Host.claim_held_bytes/1`). Over
+the limit it is `invalid_source` without opening the file; with no room
+`outgoing_body/2` answers the refusal as the application answers its
+own (`Plugin.Host.claim_refusal/2` for the step's phase, which `call/3`
+puts in the options: `memory_limit` 503 with a `Retry-After` or 502,
+`body_too_large` 413 or 502). The file is the exchange's held body,
 released by the codec that spooled it; the call never releases it, and
 each retry writes it again.
 

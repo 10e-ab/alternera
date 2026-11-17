@@ -722,8 +722,9 @@ defmodule AlterneraProxy.Pipelines.TestRun do
         unheld(applied, side, Unheld.transformations_off(), type, shared)
 
       byte_size(body) <= BodyRewrite.cap_bytes(hold) ->
-        cap = BodyRewrite.cap_bytes(hold)
-        result = Runner.run_body(applied, phase, body, type, shared, cap: cap)
+        result =
+          Runner.run_body(applied, phase, body, type, shared, BodyRewrite.run_opts(hold, side))
+
         {result, result.exchange}
 
       hold.over_limit == :refuse ->
