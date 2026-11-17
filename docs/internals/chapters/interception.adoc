@@ -6773,10 +6773,16 @@ every registry schema it reaches under `components.schemas`
 a registry name the lookup lacks fails the preparation. The step writes
 YAML itself, only when asked, through `Plugin.Host.write_yaml/1`
 (`YamlSource.write/1` in the proxy). `editor_list/1` gives the
-step editors the tenant's names, base paths, operation keys and released
-versions (`api_definitions`, `AlterneraProxy.Plugin.Editor`); since it reads every
-document, the pipeline editor reads it once a step whose plugin has an
-`api_definition: true` field (`names_definition?/1`) is in its sections (at mount, after an event, or after another editor's
+step editors the tenant's ids, names, namespaces, base paths, operation
+keys and released versions (`api_definitions`,
+`AlterneraProxy.Plugin.Editor`), and `PipelinesLive.Editor.api_definitions/1`
+adds to each entry the APIs tab's path (`href`) and, with the Workbench
+on, the definition's tab key (`open_key`), so a definition with no
+releases links to itself (`Plugin.Editor.DefinitionVersion`). Since it
+reads every document, the pipeline editor reads it once a step whose
+plugin names a definition or has a `json_schema:` setting
+(`lists_definitions?/1`, the Validate JSON editor's Schema versions) is
+in its sections (at mount, after an event, or after another editor's
 change), the flow step editor when the step it edits is one.
 
 The drift report (`ApiDefinitions.Drift.report/2`) compares a definition

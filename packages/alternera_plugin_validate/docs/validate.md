@@ -53,6 +53,13 @@ tenant has no schema of. A schema in draft 4 or 6 cannot refer to a
 stored one. With release control on, live traffic reads the version the
 active release holds, and preview traffic and pipeline tests the newest.
 
+A reference can name a release of its namespace instead:
+`registry:orders/Order@^1.4` (see
+[Versions of a schema](pipeline-schemas.md#versions-of-a-schema)).
+**Schema versions**, under the schema in the editor, lists each namespace
+the references name with the version they read, suggests its releases,
+and writes a version you type into every reference of that namespace.
+
 ## Schemas by status
 
 A response often has a different shape per status: an order on `200`, a

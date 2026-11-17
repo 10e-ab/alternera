@@ -205,6 +205,15 @@ release pins the stored schema such a reference reads, or, with
 **Require released API definitions** on, refuses it; see
 [Releases and pipeline releases](api-definitions.md#releases-and-pipeline-releases).
 
+A Validate JSON step's editor lists, under **Schema versions**, each
+namespace its references name with the version they read, and suggests
+that namespace's releases. A version typed there is written into every
+reference of the namespace, in each status's schema too; `draft`, or
+nothing, takes the version off. When the references name different
+versions the field is empty until you type one. A namespace whose
+definition has no releases says so, with a link to the definition, whose
+**Releases** tab makes one.
+
 ## Deleting a schema
 
 **Delete** on the definition's **Schemas** tab, or **Delete schema** in the Workbench tab, asks

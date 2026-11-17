@@ -15,6 +15,16 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
       no status, which save refuses until one is typed. Switching to By
       status puts the one schema under `default`; switching back keeps
       `default`'s schema, or the first row's.
+    * **Schema versions**, under the schema: one row per namespace the
+      schemas' `registry:<namespace>/<schema>` references name, with the
+      version they read (`registry:common/Health@^1.0`), suggested from
+      the releases of the API definition of that namespace
+      (`api_definitions`, `Plugin.Editor.DefinitionVersion`). A version
+      typed there is written into every reference of that namespace, in
+      every status's schema; `draft`, or nothing, drops it, so the
+      references read the stored schemas. References that name different
+      versions show none until one is typed. Only data keywords (`const`,
+      `enum`, `default`, `examples`) are left as written.
     * **On mismatch**, Fail or Continue (`on_invalid`): stored only as
       `"continue"`, the key left out for the default, Fail. While a
       Configuration step may set it (`Editor.ByMatch`), a first choice
@@ -29,8 +39,8 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,
   `settings` (with the step's side in `direction`), `errors`,
-  `read_only`, `json_paths`, `name_hints` and `notify` (it ignores the
-  others). The schema and On mismatch report as they change (`change`,
+  `read_only`, `json_paths`, `name_hints`, `api_definitions` and `notify`
+  (it ignores the others). The schema and On mismatch report as they change (`change`,
   `_target` naming the field), the To list through `targets`,
   `add_target` and `remove_target`. The settings go to the pipeline
   editor with `Plugin.Editor.notify_step_settings_changed/2`.
@@ -39,8 +49,10 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
   require Logger
 
   import AlterneraProxy.Plugin.Editor
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Plugin.Editor.ByMatch
+  alias AlterneraProxy.Plugin.Editor.DefinitionVersion
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Validate
@@ -53,6 +65,9 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
 
   @on_invalid [{"Fail the step", "fail"}, {"Continue", "continue"}]
 
+  # Keywords whose values are data, not schemas: a `$ref` there is a value.
+  @data_keywords ~w(const enum default examples)
+
   @impl true
   def update(assigns, socket) do
     {:ok,
@@ -64,6 +79,7 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
      |> assign_new(:status_errors, fn -> %{} end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
+     |> assign_new(:api_definitions, fn -> [] end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
@@ -86,6 +102,9 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
 
       {"status-" <> rest, value} when is_binary(value) ->
         status_change(socket, rest, value)
+
+      {"namespace-" <> rest, value} when is_binary(value) ->
+        namespace_change(socket, rest, value)
 
       {"on-invalid", "continue"} ->
         put_settings(socket, Map.put(settings(socket.assigns.settings), "on_invalid", "continue"))
@@ -249,6 +268,125 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
     end
   end
 
+  # `<row>-version` writes a version into every reference of that row's
+  # namespace.
+  defp namespace_change(socket, rest, value) do
+    settings = settings(socket.assigns.settings)
+
+    with [_, row] <- Regex.run(~r/^(\d+)-version$/, rest),
+         {namespace, _version} <- Enum.at(namespaces(settings), String.to_integer(row)) do
+      put_settings(socket, put_namespace_version(settings, namespace, String.trim(value)))
+    else
+      _other ->
+        Logger.warning("ValidateEditor ignored a change of namespace-#{rest}")
+        {:noreply, socket}
+    end
+  end
+
+  # The namespaces the schemas' `registry:` references name, sorted, each
+  # with the version they read: a string, nil for none, or `:mixed` when
+  # they name different ones.
+  defp namespaces(settings) do
+    settings
+    |> schema_list()
+    |> Enum.flat_map(&references/1)
+    |> Enum.group_by(fn {namespace, _version} -> namespace end, fn {_ns, v} -> v end)
+    |> Enum.map(fn {namespace, versions} ->
+      case Enum.uniq(versions) do
+        [version] -> {namespace, version}
+        _several -> {namespace, :mixed}
+      end
+    end)
+    |> Enum.sort()
+  end
+
+  defp schema_list(%{"schemas" => by_status}) when is_map(by_status),
+    do: Enum.filter(Map.values(by_status), &is_map/1)
+
+  defp schema_list(%{"schema" => %{} = schema}), do: [schema]
+  defp schema_list(_settings), do: []
+
+  defp references(%{"$ref" => "registry:" <> reference} = schema) do
+    rest = schema |> Map.delete("$ref") |> references()
+
+    case reference_parts(reference) do
+      {namespace, _name, version} when is_binary(namespace) -> [{namespace, version} | rest]
+      _no_namespace -> rest
+    end
+  end
+
+  defp references(schema) when is_map(schema) do
+    Enum.flat_map(schema, fn
+      {key, _value} when key in @data_keywords -> []
+      {_key, value} -> references(value)
+    end)
+  end
+
+  defp references(list) when is_list(list), do: Enum.flat_map(list, &references/1)
+  defp references(_other), do: []
+
+  # `common/Health@^1.0` as its namespace (`common`, nil without a `/`),
+  # its name and its version (nil without one).
+  defp reference_parts(reference) do
+    {name, version} =
+      case String.split(reference, "@", parts: 2) do
+        [name, version] -> {name, version}
+        [name] -> {name, nil}
+      end
+
+    namespace =
+      case String.split(name, "/") do
+        [_alone] -> nil
+        parts -> parts |> Enum.drop(-1) |> Enum.join("/")
+      end
+
+    {namespace, name, version}
+  end
+
+  defp put_namespace_version(settings, namespace, version) do
+    version = if DefinitionVersion.draft?(version), do: nil, else: version
+    rewrite = &rewrite(&1, namespace, version)
+
+    case settings do
+      %{"schemas" => by_status} when is_map(by_status) ->
+        Map.put(
+          settings,
+          "schemas",
+          Map.new(by_status, fn {key, schema} -> {key, rewrite.(schema)} end)
+        )
+
+      %{"schema" => %{} = schema} ->
+        Map.put(settings, "schema", rewrite.(schema))
+
+      _other ->
+        settings
+    end
+  end
+
+  defp rewrite(%{"$ref" => "registry:" <> reference} = schema, namespace, version) do
+    schema = schema |> Map.delete("$ref") |> rewrite(namespace, version)
+
+    case reference_parts(reference) do
+      {^namespace, name, _old} ->
+        Map.put(schema, "$ref", "registry:" <> name <> if(version, do: "@" <> version, else: ""))
+
+      _other ->
+        Map.put(schema, "$ref", "registry:" <> reference)
+    end
+  end
+
+  defp rewrite(schema, namespace, version) when is_map(schema) do
+    Map.new(schema, fn
+      {key, value} when key in @data_keywords -> {key, value}
+      {key, value} -> {key, rewrite(value, namespace, version)}
+    end)
+  end
+
+  defp rewrite(list, namespace, version) when is_list(list),
+    do: Enum.map(list, &rewrite(&1, namespace, version))
+
+  defp rewrite(other, _namespace, _version), do: other
+
   defp rename_status(socket, _settings, _by_status, key, key), do: {:noreply, socket}
 
   defp rename_status(socket, settings, by_status, key, new_key) do
@@ -350,6 +488,22 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
   defp text(text) when is_binary(text), do: text
   defp text(_other), do: ""
 
+  # A row per namespace: its version as shown (nil for none or mixed), the
+  # definition that holds it, and what the suggestions offer.
+  defp namespace_rows(settings, definitions) do
+    for {namespace, version} <- namespaces(settings) do
+      definition = Enum.find(definitions, &(Map.get(&1, :namespace) == namespace))
+
+      %{
+        namespace: namespace,
+        version: if(version == :mixed, do: nil, else: version),
+        mixed?: version == :mixed,
+        definition: definition,
+        suggestions: DefinitionVersion.suggestions(DefinitionVersion.versions(definition))
+      }
+    end
+  end
+
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
@@ -359,6 +513,7 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
         text: schema_text(settings),
         by_status?: Map.has_key?(settings, "schemas"),
         status_rows: status_rows(Map.get(settings, "schemas")),
+        namespaces: namespace_rows(settings, assigns.api_definitions || []),
         on_invalid: Map.get(settings, "on_invalid", on_invalid_default()),
         on_invalid_options: on_invalid_options(),
         rows: rows(settings),
@@ -506,6 +661,63 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
         >
           {@parse_error}
         </p>
+
+        <div :if={@namespaces != []} id={"#{@prefix}-schema-versions"}>
+          <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">
+            Schema versions
+          </span>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            The release of each namespace the registry: references read, written into each reference (@^1.0). Draft, or none, reads the stored schemas.
+          </p>
+          <div
+            :for={{row, index} <- Enum.with_index(@namespaces)}
+            id={"#{@prefix}-namespace-#{index}"}
+            class="mt-2"
+          >
+            <div class="flex items-center gap-2">
+              <label
+                for={"#{@prefix}-namespace-#{index}-version"}
+                class="w-32 truncate font-mono text-xs text-gray-700 dark:text-gray-200"
+                title={row.namespace}
+              >
+                {row.namespace}
+              </label>
+              <.suggest_input
+                id={"#{@prefix}-namespace-#{index}-version"}
+                name={"#{@prefix}-namespace-#{index}-version"}
+                value={row.version}
+                suggestions={row.suggestions}
+                placeholder={if(row.mixed?, do: "several", else: "draft")}
+                spellcheck="false"
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                disabled={@read_only}
+                class="alternera-input-sm w-48 font-mono"
+              />
+            </div>
+            <p
+              :if={row.mixed?}
+              id={"#{@prefix}-namespace-#{index}-mixed"}
+              class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+            >
+              The references name different versions; one typed here replaces them all.
+            </p>
+            <DefinitionVersion.hints
+              :if={not row.mixed?}
+              id={"#{@prefix}-namespace-#{index}"}
+              definition={row.definition}
+              version={row.version}
+            />
+            <p
+              :if={is_nil(row.definition) && @api_definitions != []}
+              id={"#{@prefix}-namespace-#{index}-missing"}
+              class="mt-1 text-xs text-red-600 dark:text-red-400"
+            >
+              No API definition has the namespace {row.namespace}.
+            </p>
+          </div>
+        </div>
 
         <div>
           <label

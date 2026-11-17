@@ -638,13 +638,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
         else: socket
 
     socket =
-      if is_nil(assigns.api_definitions) and StepSettings.names_definition?(assigns.node.plugin),
-        do:
-          assign(
-            socket,
-            :api_definitions,
-            StepSettings.editor_list(assigns.flow.tenant_id)
-          ),
+      if is_nil(assigns.api_definitions) and StepSettings.lists_definitions?(assigns.node.plugin),
+        do: assign(socket, :api_definitions, Editor.api_definitions(assigns.flow.tenant_id)),
         else: socket
 
     socket =

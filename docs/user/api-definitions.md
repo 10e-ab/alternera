@@ -533,7 +533,9 @@ A caret range on a version below 1.0.0 is narrower: `^0.4.2` stops before
 A [**Validate API definition**](plugin-validate_api.md) step names the
 range in **Version**, beside the definition. A
 [stored schema](pipeline-schemas.md#versions-of-a-schema) takes it after
-its name: `registry:shop/Order@^1.4`.
+its name: `registry:shop/Order@^1.4`, which a Validate JSON step's
+**Schema versions** writes for you. Under either field, a definition with
+no releases yet links to itself, so you can release it.
 
 ### Releases and pipeline releases
 

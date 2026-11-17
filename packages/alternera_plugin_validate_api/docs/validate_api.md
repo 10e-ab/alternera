@@ -38,7 +38,9 @@ definition fills in `^` and its newest release. With `draft`, or no
 version, the step reads the definition as it is stored, and saving the
 definition makes the next request read it again. A pipeline release
 pins the stored definition such a step reads, or, with **Require released
-API definitions** on, refuses it.
+API definitions** on, refuses it. A definition with no releases yet says
+so under **Version**, with a link to the definition, whose **Releases**
+tab makes one.
 
 With release control on, live traffic picks among the releases that
 existed when the active pipeline release went live; preview traffic and
