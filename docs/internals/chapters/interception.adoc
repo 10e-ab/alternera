@@ -6666,11 +6666,20 @@ made after it was prepared), and copies the rolled-back release's on a
 rollback.
 
 `Changes.ApplyRelease` (and `Changes.EditSelection` for pipelines added)
-refuses a set in which a pipeline at its revision links to a draft
-(`ApiDefinitions.DraftLinks.check/2`): a step whose definition field has
-no `<key>_version` or `draft`, or a registry reference without a version
-or with `@draft` in a step's schema field or a `json` parameter's schema.
-A rollback is not checked. A ready release made without a `version` gets
+calls `ApiDefinitions.DraftLinks.enforce/2`, which, when the tenant's
+`release_requires_released_apis` is true (read from the row under the
+release lock, not from `SettingsCache`), refuses a set in which a
+pipeline at its revision links to a draft (`DraftLinks.check/2`): a step
+whose definition field has no `<key>_version` or `draft`, or a registry
+reference without a version or with `@draft` in a step's schema field or
+a `json` parameter's schema. When it is false (the default) the set is
+taken, and a draft link reads the revision the release pins in
+`pinned_definitions` and `pinned_schemas`. Activating a ready release
+calls `enforce/2` on its selection again, so one prepared while the
+setting was off is refused once it is on. A rollback is not checked.
+`ReleasesTab` lists the ticked pipelines' draft links before a release
+from `DraftLinks.by_pipeline/2`, read again only when the unreleased
+revisions change. A ready release made without a `version` gets
 `Semver.next(versions, :minor)` of the tenant's; one made live at once
 (`:release`) has none unless given; an imported release whose version is
 taken gets the next minor, anyone else's is refused.

@@ -4604,9 +4604,14 @@ version, three numbers such as `1.4.0` (major, minor, patch): the next
 minor version is filled in, **Patch**, **Minor** and **Major** fill in the
 others, and a version is used once. The release made when release
 control is turned on, and a rollback, have none.
-A release is refused while one of its pipelines uses an
+A pipeline that uses an
 [API definition](api-definitions.md#releases-and-pipeline-releases) or a
-stored schema without a version range; the refusal lists them. When a chosen
+stored schema without a version range reads it as stored when the release
+is made; a box above the button lists those steps among the ticked
+pipelines. With **Require released API definitions** on (the switch under
+**Release control**) such a release is refused instead, and so are
+turning release control on and activating a ready release that holds
+one; the refusal lists them. When a chosen
 pipeline calls one you did not choose, **Calls outside this release**
 names it and **Add to this release** takes it in at its saved revision;
 left out, the call runs whatever is live when the release is activated.

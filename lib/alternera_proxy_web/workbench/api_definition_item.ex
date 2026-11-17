@@ -2543,7 +2543,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           <div
             :if={shown_rows(report, @state) != []}
             id={@dom_prefix <> "api-definition-operations"}
-            class="alternera-card divide-y divide-gray-200 dark:divide-gray-700"
+            class="alternera-card alternera-card-rows"
           >
             <div
               :for={{row, index} <- shown_rows(report, @state)}

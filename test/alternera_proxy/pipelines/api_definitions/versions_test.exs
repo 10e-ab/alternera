@@ -317,6 +317,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
     end
 
     test "refuses a pipeline that links to a draft, takes one with a version", ctx do
+      {:ok, _tenant} = Releases.require_released_apis(ctx.tenant, true, ctx.user)
       common = by_namespace!(ctx, "common")
       release!(ctx, common, "1.0.0")
       shop = shop!(ctx, %{"common" => "^1"})
@@ -344,6 +345,72 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
 
       assert {:ok, release} = Releases.create(ctx.tenant.id, ctx.user, [])
       assert release.version == "1.0.0"
+    end
+
+    test "takes a draft link unless the tenant requires released definitions", ctx do
+      shop!(ctx, nil)
+      {:ok, _draft} = pipeline!(ctx, %{"api_definition" => "Shop"})
+
+      assert {:ok, release} = Releases.create(ctx.tenant.id, ctx.user, [])
+      assert release.pinned_definitions != %{}
+      assert {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+      {:ok, _tenant} = Releases.require_released_apis(tenant, true, ctx.user)
+      assert {:error, error} = Releases.create(ctx.tenant.id, ctx.user, [])
+      assert Exception.message(error) =~ "api_definition Shop has no version"
+    end
+
+    test "a ready release made before the switch is refused on activation", ctx do
+      shop!(ctx, nil)
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      {:ok, _draft} = pipeline!(ctx, %{"api_definition" => "Shop"})
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, [])
+
+      {:ok, tenant} = Releases.require_released_apis(tenant, true, ctx.user)
+      assert {:error, error} = Releases.activate(tenant, ready.id, ctx.user)
+      assert Exception.message(error) =~ "api_definition Shop has no version"
+
+      {:ok, tenant} = Releases.require_released_apis(tenant, false, ctx.user)
+      assert {:ok, active} = Releases.activate(tenant, ready.id, ctx.user)
+      assert active.activated_at
+    end
+
+    test "adding a draft-linked pipeline to a ready release follows the setting", ctx do
+      shop!(ctx, nil)
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      {:ok, other} = pipeline!(ctx, %{"api_definition" => "Shop"})
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [other.id])
+
+      {:ok, draft} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: ctx.tenant.id,
+            name: "Draft linked",
+            host_pattern: @host,
+            priority: 90,
+            conditions: [],
+            before: [step(%{"api_definition" => "Shop"})],
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
+          },
+          opts(ctx)
+        )
+        |> Ash.create(tenant: ctx.tenant.id)
+
+      {:ok, tenant} = Releases.require_released_apis(tenant, true, ctx.user)
+
+      assert {:error, error} =
+               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user, add: [draft.id])
+
+      assert Exception.message(error) =~ "api_definition Shop has no version"
+
+      {:ok, _tenant} = Releases.require_released_apis(tenant, false, ctx.user)
+
+      assert {:ok, changed} =
+               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user, add: [draft.id])
+
+      assert Map.has_key?(changed.selection, draft.id)
     end
 
     test "gets the next minor version, or the one given once", ctx do

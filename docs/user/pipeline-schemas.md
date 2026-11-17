@@ -201,7 +201,8 @@ This reads `shop/Order` from the highest release of `shop` that `^1.4`
 matches, together with every schema it refers to as that release holds
 them, so later edits do not reach the step. Without a version, or with
 `@draft`, the reference reads the stored schema as above. A pipeline
-release refuses a step or a parameter whose reference has no version; see
+release pins the stored schema such a reference reads, or, with
+**Require released API definitions** on, refuses it; see
 [Releases and pipeline releases](api-definitions.md#releases-and-pipeline-releases).
 
 ## Deleting a schema

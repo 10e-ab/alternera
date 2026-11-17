@@ -341,7 +341,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
   end
 
   test "a draft link refusal is shown in full on create and on add", ctx do
-    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    {:ok, _tenant} = Releases.require_released_apis(tenant, true, ctx.user)
     {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [ctx.pipeline.id])
     draft = draft_linked_pipeline!(ctx)
     view = open(ctx.conn)
@@ -374,6 +375,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
   end
 
   test "turning control on with a draft link says which link refused it", ctx do
+    {:ok, _tenant} = Releases.require_released_apis(ctx.tenant, true, ctx.user)
     draft_linked_pipeline!(ctx)
     view = open(ctx.conn)
 
@@ -392,5 +394,48 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
            )
 
     refute has_element?(view, "#pipelines-releases-new-token")
+  end
+
+  test "draft links are listed before a release, and refused only when required", ctx do
+    draft = draft_linked_pipeline!(ctx)
+    view = open(ctx.conn)
+
+    view |> element("#pipelines-releases-control") |> render_click()
+    refute has_element?(view, "#pipelines-releases-control-refusal")
+
+    {:ok, _draft} =
+      draft
+      |> Ash.Changeset.for_update(:update, %{priority: 51},
+        tenant: ctx.tenant.id,
+        actor: ctx.user
+      )
+      |> Ash.update()
+
+    view = open(ctx.conn)
+
+    assert has_element?(
+             view,
+             "#pipelines-releases-draft-links",
+             "Draft linked: step check: api_definition Shop has no version"
+           )
+
+    assert has_element?(
+             view,
+             "#pipelines-releases-draft-links",
+             "pins the definition as stored when it is made"
+           )
+
+    assert has_element?(view, "#pipelines-releases-require-apis[aria-checked='false']")
+
+    view |> element("#pipelines-releases-require-apis") |> render_click()
+
+    assert has_element?(view, "#pipelines-releases-require-apis[aria-checked='true']")
+    assert has_element?(view, "#pipelines-releases-draft-links", "A release of these is refused")
+
+    view
+    |> element("#pipelines-releases-form")
+    |> render_change(%{"_target" => ["pipeline_ids"], "pipeline_ids" => []})
+
+    refute has_element?(view, "#pipelines-releases-draft-links")
   end
 end

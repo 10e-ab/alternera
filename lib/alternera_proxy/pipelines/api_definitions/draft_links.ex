@@ -1,9 +1,10 @@
 defmodule AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks do
   @moduledoc """
   The links of a pipeline to something unreleased, which a pipeline
-  release refuses (`Changes.ApplyRelease`): a released pipeline reads only
-  released contracts, so what it checks against changes only with a
-  release.
+  release refuses (`Changes.ApplyRelease`, `Changes.EditSelection`) when
+  the tenant requires released API definitions (`enforce/2`): a released
+  pipeline then reads only released contracts. Otherwise the release pins
+  what they read at its stored revision.
 
     * a step that names an API definition with no version, or `draft`
       (`ApiDefinitions.StepSettings.draft_links/1`);
@@ -22,6 +23,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks do
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
   alias AlterneraProxy.Pipelines.Semver
+  alias AlterneraProxy.Repo
+  alias Ecto.Adapters.SQL
 
   @shown 8
 
@@ -34,25 +37,76 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks do
   @spec check(String.t(), %{String.t() => pos_integer()}) ::
           :ok | {:error, {:draft_links, [String.t()]}}
   def check(tenant_id, set) do
-    messages =
-      set
-      |> Enum.sort()
-      |> Enum.flat_map(fn {id, revision} ->
-        case Revisions.fetch_whole(tenant_id, id, revision) do
-          {:ok, pipeline, _saved_at} ->
-            for message <- of(pipeline), do: "#{pipeline.name}: #{message}"
-
-          {:error, error} ->
-            Logger.warning(
-              "Pipeline #{id} revision #{revision} of tenant #{tenant_id} could not be read " <>
-                "for its draft links: #{inspect(error)}"
-            )
-
-            []
-        end
-      end)
-
+    messages = tenant_id |> by_pipeline(set) |> Enum.sort() |> Enum.flat_map(&elem(&1, 1))
     if messages == [], do: :ok, else: {:error, {:draft_links, messages}}
+  end
+
+  @doc """
+  The messages of `check/2` by pipeline id, for the pipelines of `set`
+  that have any; each message names its pipeline.
+  """
+  @spec by_pipeline(String.t(), %{String.t() => pos_integer()}) :: %{
+          String.t() => [String.t()]
+        }
+  def by_pipeline(tenant_id, set) do
+    set
+    |> Enum.flat_map(fn {id, revision} ->
+      case Revisions.fetch_whole(tenant_id, id, revision) do
+        {:ok, pipeline, _saved_at} ->
+          case of(pipeline) do
+            [] -> []
+            messages -> [{id, for(message <- messages, do: "#{pipeline.name}: #{message}")}]
+          end
+
+        {:error, error} ->
+          Logger.warning(
+            "Pipeline #{id} revision #{revision} of tenant #{tenant_id} could not be read " <>
+              "for its draft links: #{inspect(error)}"
+          )
+
+          []
+      end
+    end)
+    |> Map.new()
+  end
+
+  @doc """
+  `check/2` when the tenant requires released API definitions
+  (`release_requires_released_apis`), else `:ok`: a release then pins each
+  definition and schema at its stored revision. The setting is read from
+  the row, not the settings cache, so a release made just after the switch
+  sees it; `{:error, reason}` when it cannot be read.
+  """
+  @spec enforce(String.t(), %{String.t() => pos_integer()}) ::
+          :ok | {:error, {:draft_links, [String.t()]}} | {:error, term()}
+  def enforce(tenant_id, set) do
+    case required?(tenant_id) do
+      {:ok, true} -> check(tenant_id, set)
+      {:ok, false} -> :ok
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp required?(tenant_id) do
+    case SQL.query(
+           Repo,
+           "SELECT release_requires_released_apis FROM tenants WHERE id = $1",
+           [Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [[required]]}} ->
+        {:ok, required == true}
+
+      {:ok, %{rows: []}} ->
+        {:error, :tenant_not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read whether tenant #{tenant_id} requires released API definitions: " <>
+            inspect(error)
+        )
+
+        {:error, error}
+    end
   end
 
   @doc "The refusal `check/2`'s messages make, as one sentence and a list."

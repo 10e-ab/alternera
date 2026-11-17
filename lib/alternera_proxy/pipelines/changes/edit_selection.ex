@@ -11,8 +11,8 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
   release, and its tests frozen into `pinned_tests` beside the others; a
   release made before tests were frozen keeps nil, frozen on activation.
   Its triggers go into `pinned_triggers` the same way. A pipeline added
-  that links to a draft is refused, as a new release refuses it
-  (`ApiDefinitions.DraftLinks`).
+  that links to a draft is refused when the tenant requires released API
+  definitions, as a new release refuses it (`ApiDefinitions.DraftLinks.enforce/2`).
   """
 
   use Ash.Resource.Change
@@ -45,7 +45,7 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
          selection = selection |> Map.drop(remove) |> Map.merge(added),
          :ok <- not_empty(selection),
          :ok <- Revisions.pin(tenant_id, added),
-         :ok <- DraftLinks.check(tenant_id, added),
+         :ok <- DraftLinks.enforce(tenant_id, added),
          {:ok, tests} <- tests(tests, Map.keys(added), remove, tenant_id) do
       changeset
       |> Ash.Changeset.force_change_attribute(:selection, selection)

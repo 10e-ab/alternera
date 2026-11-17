@@ -16,8 +16,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       reads: the stored one for preview traffic, pipeline tests and live
       traffic without release control, the active release's pin
       (`ApiDefinitions.pinned/1`) for live traffic under release control.
-      A pipeline release refuses a draft link (`draft_links/1`), so that
-      pin serves only releases made before versions were.
+      A pipeline release refuses a draft link (`draft_links/1`) only
+      when the tenant requires released API definitions; otherwise that
+      pin is what a draft link reads under release control.
       Its registry schemas come from the same lookup the step's own schema
       fields use (`SchemaRegistry`). A definition saved drops the tenant's
       prepared pipelines (`ApiDefinitions.saved/1`), so the next request
@@ -290,8 +291,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
 
   @doc """
   The links of `lists`' steps to a definition's draft (no version, or
-  `draft`): `[{section, message}]`. A pipeline release refuses them
-  (`Changes.ApplyRelease`).
+  `draft`): `[{section, message}]`. A pipeline release refuses them when
+  the tenant requires released API definitions (`DraftLinks.enforce/2`).
   """
   @spec draft_links(map()) :: [{atom(), String.t()}]
   def draft_links(lists) do

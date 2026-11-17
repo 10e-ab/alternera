@@ -21,8 +21,10 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   revision nor moves `updated_at`, which an open editor reads as someone
   else's save.
 
-  A release reads released API definitions and schemas only: a pipeline it
-  holds that links to a draft (`ApiDefinitions.DraftLinks`) refuses it, a
+  A release pins every API definition and registry schema at its stored
+  revision. With the tenant's `release_requires_released_apis` on it reads
+  released ones only: a pipeline it holds that links to a draft
+  (`ApiDefinitions.DraftLinks`) refuses it, and its activation, a
   rollback aside. It records when it was made (`api_releases_as_of`, a
   rollback's the release's it goes back to; a ready release's is moved to
   when it is activated), and live traffic picks among the API definition
@@ -127,6 +129,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
 
     with :ok <- lock(tenant_id),
          :ok <- still_ready(id),
+         # Prepared while the tenant did not require released API
+         # definitions, it is checked again in case it does now.
+         :ok <- DraftLinks.enforce(tenant_id, selection),
          {:ok, items} <- over_live(selection, tenant_id),
          :ok <- Revisions.pin(tenant_id, items),
          {:ok, tests} <- tests_on_activation(tests, selection, tenant_id) do
@@ -146,11 +151,12 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     end
   end
 
-  # A rollback goes back to a set a release made before; everything else is
-  # checked (`DraftLinks`).
+  # A rollback goes back to a set a release made before and is never
+  # checked; otherwise `DraftLinks.enforce/2`, which checks only when the
+  # tenant requires released API definitions.
   defp no_draft_links(changeset, tenant_id, set) do
     case Ash.Changeset.get_argument(changeset, :from_release_id) do
-      nil -> DraftLinks.check(tenant_id, set)
+      nil -> DraftLinks.enforce(tenant_id, set)
       _release_id -> :ok
     end
   end
