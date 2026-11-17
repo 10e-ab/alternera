@@ -22,7 +22,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
   `Response` and the status (`GetOrdersResponse200`); two operations
   whose words agree (`/` and `/root`) are numbered (`GetRoot2Response200`). No schema holds
   `enum`, `const`, `examples`, `default`, `pattern` or `format`. A schema
-  inferred while some bodies were cut (recorded only in part) says so in
+  inferred while some bodies were cut (recorded only in part, or larger
+  than the tenant inspects, `Traffic`) says so in
   its `description`, with how many were left out; one with only cut
   bodies is `{}` with that description.
   """
@@ -267,7 +268,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
       schema,
       "description",
       "Inferred from traffic; #{cut} #{if cut == 1, do: "body was", else: "bodies were"} " <>
-        "recorded only in part and left out."
+        "recorded only in part or too large to read, and left out."
     )
   end
 

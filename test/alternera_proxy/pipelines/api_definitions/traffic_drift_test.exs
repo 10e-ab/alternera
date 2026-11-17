@@ -206,6 +206,72 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDriftTest do
     assert length(samples) == 2
   end
 
+  test "a body over the tenant's inspection limit is skipped as cut, not read", ctx do
+    exchange(
+      ctx,
+      "GET",
+      "https://#{@host}/v1/carts/7",
+      Map.merge(json(~s({"items": []})), %{response_body_size: 2_000_000})
+    )
+
+    exchange(ctx, "GET", "https://#{@host}/v1/carts/8", json(~s({"items": []})))
+
+    {:ok, samples} = Traffic.samples(ctx.tenant.id, [@host], ctx.user)
+    assert samples |> Enum.map(& &1.response) |> Enum.sort() == [:cut, {:json, %{"items" => []}}]
+  end
+
+  test "a request body over the limit is skipped too", ctx do
+    exchange(ctx, "POST", "https://#{@host}/v1/carts", %{
+      request_text_body: ~s({"id": 1}),
+      request_storage_type: :inline_text,
+      request_body_size: 2_000_000
+    })
+
+    {:ok, [sample]} = Traffic.samples(ctx.tenant.id, [@host], ctx.user)
+    assert sample.request == :cut
+  end
+
+  test "a stored file is measured, not trusted to its recorded size", ctx do
+    dir = Path.join(AlterneraProxy.BodyStorage.storage_root(), "traffic-test")
+    File.mkdir_p!(dir)
+    path = Path.join(dir, "#{System.unique_integer([:positive])}.json")
+    File.write!(path, ~s({"pad": "#{String.duplicate("x", 2_100_000)}"}))
+    on_exit(fn -> File.rm(path) end)
+
+    exchange(ctx, "GET", "https://#{@host}/v1/carts/7", %{
+      response_storage_type: :file,
+      response_body_file_path: path,
+      response_body_size: 0
+    })
+
+    {:ok, [sample]} = Traffic.samples(ctx.tenant.id, [@host], ctx.user)
+    assert sample.response == :cut
+  end
+
+  test "an inline body over the limit is skipped when its recorded size is 0", ctx do
+    big = ~s({"pad": "#{String.duplicate("x", 1_100_000)}"})
+
+    exchange(
+      ctx,
+      "GET",
+      "https://#{@host}/v1/carts/7",
+      Map.put(json(big), :response_body_size, 0)
+    )
+
+    {:ok, [sample]} = Traffic.samples(ctx.tenant.id, [@host], ctx.user)
+    assert sample.response == :cut
+  end
+
+  test "one check decodes at most its total of body bytes", ctx do
+    for id <- 7..9,
+        do: exchange(ctx, "GET", "https://#{@host}/v1/carts/#{id}", json(~s({"items": []})))
+
+    {:ok, samples} = Traffic.samples(ctx.tenant.id, [@host], ctx.user, total_body_bytes: 30)
+    responses = Enum.map(samples, & &1.response)
+    assert Enum.count(responses, &(&1 == :cut)) == 1
+    assert Enum.count(responses, &match?({:json, _}, &1)) == 2
+  end
+
   test "the samples infer a document", ctx do
     exchange(ctx, "GET", "https://#{@host}/v1/carts/7", json(~s({"items": []})))
     {:ok, samples} = Traffic.samples(ctx.tenant.id, [@host], ctx.user)

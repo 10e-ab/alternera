@@ -67,7 +67,8 @@ admins add a definition in one of four ways:
   and members, merged over every request, with a member every body had
   marked required. A schema never holds a value: no `enum`, `const`,
   example, default, `pattern` or `format`. A body the proxy recorded only
-  in part is left out, and the schema it belonged to says how many were.
+  in part, or one larger than the tenant's body inspection limit, is left
+  out (as are the older bodies once 64 MiB of them have been read), and the schema it belonged to says how many were.
   The definition is created empty and its Workbench tab opens with the
   inferred document as an unsaved change, on the **Document** tab with a
   note of what was inferred: read it and correct it, then **Save** writes
@@ -278,7 +279,9 @@ it. Per operation seen, a table gives:
   checked against the schema the operation gives, how many it refused,
   and for each of the newest ten refused, its time (opening that
   exchange) and where it failed and what the schema asked. It never
-  shows a value. A body recorded only in part, unreadable or not JSON is
+  shows a value. A body recorded only in part, larger than the body
+  inspection limit, past the first 64 MiB of bodies the check reads,
+  unreadable or not JSON is
   counted as not checked, and a value masked in the recording is not
   held against the schema;
 - **Query names not declared**: query names seen that the operation does

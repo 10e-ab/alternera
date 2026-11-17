@@ -22,8 +22,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift do
       the schema asked, never the value), and `refused`, the newest
       10 refused exchanges with each one's errors, for the tab to link
       them and the assistant to read them; `skipped` counts the bodies
-      that could not be checked (cut, unreadable or not JSON). An error at
-      a place whose recorded value was masked to a token is not counted:
+      that could not be checked (cut, larger than the tenant inspects,
+      unreadable or not JSON). An error at a place whose recorded value
+      was masked to a token is not counted:
       the token says nothing of the value's type;
     * `query_names`: query parameter names seen that the operation does
       not declare, as information, not drift.

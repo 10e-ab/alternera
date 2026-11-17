@@ -16,8 +16,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PathInference do
       that some path follows with a parameter is a collection itself
       (`/api/orders/12`), not a value, so it is neither counted nor
       replaced; and a place with no literal before it (the first, or one
-      after a parameter) stays as it is. Ten resources side by side
-      (`/orders`, `/users`, ...) therefore stay ten literals.
+      after a parameter), or right after a namespace segment (`api`,
+      `rest`, or a version such as `v1` or `v2.1`), stays as it is. Ten
+      resources side by side (`/orders`, `/users`, ..., or the same under
+      `/api/v1`) therefore stay ten literals, collections or not. The
+      price: values right after a namespace (`/api/acme/orders`, a tenant
+      slug with no digit) are never one, and each stays its own literal.
 
   A parameter is named after the literal segment before it, singular, in
   camel case, with `Id` after it (`/orders/123` gives `/orders/{orderId}`,
@@ -32,6 +36,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PathInference do
   @number ~r/\A\d+\z/
   @hex ~r/\A[0-9a-fA-F]{16,}\z/
   @token ~r/\A(?=.*\d)[A-Za-z0-9_-]{20,}\z/
+  # A segment that groups resources rather than naming a collection of
+  # values: what follows it is a resource name, never a slug.
+  @namespace ~r/\A(?:api|rest|v\d+(?:\.\d+)*)\z/i
 
   @doc "How many different literals at one place make it a parameter."
   @spec distinct_values() :: pos_integer()
@@ -72,7 +79,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PathInference do
       marked
       |> Enum.group_by(&Enum.take(&1, place))
       |> Enum.flat_map(fn {prefix, group} ->
-        values = if is_binary(List.last(prefix)), do: values(group, place), else: MapSet.new()
+        values = if values_place?(prefix), do: values(group, place), else: MapSet.new()
 
         if MapSet.size(values) >= @distinct_values,
           do: Enum.map(group, &{&1, put_param(&1, place, values)}),
@@ -86,6 +93,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PathInference do
     else
       next = widened |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> widen(place + 1)
       Map.new(widened, fn {original, now} -> {original, Map.fetch!(next, now)} end)
+    end
+  end
+
+  # Whether the place after `prefix` can hold values: a literal comes
+  # right before it, and that literal is not a namespace (`/api/v1/…`).
+  defp values_place?(prefix) do
+    case List.last(prefix) do
+      literal when is_binary(literal) -> not Regex.match?(@namespace, literal)
+      _none_or_param -> false
     end
   end
 
