@@ -2115,6 +2115,18 @@ Left empty, the tenant's cap applies. When several matched pipelines set
 a limit, the largest applies to the exchange, and 0 is larger than any
 number; a limit below the tenant's cap changes nothing.
 
+A pipeline whose body steps all only pass the body on as it is, such as
+a [Request](plugin-request.md) step that sends it, never reads the body
+into memory, so the proxy holds the body for it up to the ceiling
+whatever the limits say. The limit worked out above then applies to
+every other pipeline the exchange matches: a body over it is, for such
+a pipeline, a body the proxy cannot hold, and its **Over the limit**
+decides (below), so its first body step fails or its body steps are
+skipped while the Request step still sends the body. A body a step
+changes is bounded by the limit too, never by the ceiling. A Request
+step whose **Source** picks part of the body with a JSON path does read
+the body, up to 16 MiB, and fails with `invalid_source` on a larger one.
+
 A body the steps hold stays in memory up to the tenant's
 [**Spool threshold (bytes)**](tenant-settings.md) (1 MiB unless changed;
 a [Configuration](#the-configuration-plugin) step can set its own with
@@ -2139,7 +2151,9 @@ cap, and every other case in
 - **Refuse** (the default): the first body step fails
   (`body_too_large` or `body_unavailable`) and the body is not sent on.
   A body whose length is declared is refused before it is read; one
-  without a declared length, when it crosses the limit.
+  without a declared length, when it crosses the limit. When a pipeline
+  that only passes the body on holds it (above), the body is read first
+  and refused at the first body step.
 - **Bypass**: the body goes through untouched and the execution records
   why (`body over the limit`, `body over the cap`, `body transformations
   are off for this tenant`, …). Any limit may bypass; with 0, or a limit

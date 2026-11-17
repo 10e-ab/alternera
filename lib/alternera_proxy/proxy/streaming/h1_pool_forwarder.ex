@@ -2152,7 +2152,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         case BodyRewrite.resolve_secrets(
                entity,
                encoding,
-               BodyRewrite.cap_bytes(%{cap: hold.cap}),
+               secrets_cap(hold),
                state.tenant_id,
                Map.get(parsed, :secret_token)
              ) do
@@ -2186,6 +2186,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp resolve_forward_call_body(state, parsed, _pipelines), do: {:ok, state, parsed}
+
+  # The secrets scan reads the decoded body whole, with no claim: it is
+  # bounded by the exchange's number, never by a hold raised past it for an
+  # all-handle pipeline (`BodyRewrite.hold_cap/3`). A body over it fails
+  # the call closed when it carries references, as before the raise.
+  defp secrets_cap(%{number: number}), do: BodyRewrite.cap_bytes(%{cap: number.cap})
+  defp secrets_cap(hold), do: BodyRewrite.cap_bytes(%{cap: hold.cap})
 
   # The call body as it would go upstream: the one a step rewrote
   # (`put_rewritten_request_body/4`), else the one the call sent.

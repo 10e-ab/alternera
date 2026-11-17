@@ -49,6 +49,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
               term()
   @callback refuses_unheld?(map()) :: boolean()
   @callback holding_body_steps?([map()], phase()) :: boolean()
+  @callback handles_only?(map(), phase()) :: boolean()
   @callback runs_unheld?([map()], phase(), keyword()) :: boolean()
   @callback stream_start(term()) :: term()
   @callback stream_chunk(term(), iodata()) :: term()
@@ -227,6 +228,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
 
   def refuses_unheld?(pipeline), do: impl().refuses_unheld?(pipeline)
   def holding_body_steps?(pipelines, phase), do: impl().holding_body_steps?(pipelines, phase)
+  def handles_only?(pipeline, phase), do: impl().handles_only?(pipeline, phase)
   def runs_unheld?(pipelines, phase, opts), do: impl().runs_unheld?(pipelines, phase, opts)
   def stream_start(filters), do: impl().stream_start(filters)
   def stream_chunk(filters, chunk), do: impl().stream_chunk(filters, chunk)

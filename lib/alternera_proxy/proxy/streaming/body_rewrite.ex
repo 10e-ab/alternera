@@ -84,6 +84,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           required(:over_limit) => :refuse | :bypass,
           required(:source) => :tenant | {:pipeline, String.t() | nil},
           optional(:ceiling?) => boolean(),
+          optional(:number) => map(),
           optional(:spool) => keyword()
         }
 
@@ -147,10 +148,30 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   `:refuse`, whatever the pipelines say. A body over it is refused by the
   codec (`refused/5`), and what was spooled of it is dropped, never sent
   on; streaming steps still stream under it (`stream_or_hold/6`).
+
+  The hold so worked out is the exchange's number. It rises to the ceiling
+  (`ceiling?: true`, `:refuse`) when a pipeline asking for the body takes
+  it only as handles (`Runner.handles_only?/2`, a Request step): such a
+  pipeline never loads the body, so no number bounds what it can take. The
+  raised hold carries the number as `number`, and the steps of every other
+  pipeline take a body over it as one not held (`rewrite/7`, the runner's
+  `run_body/6` `number:`); a body a step changes is bounded by the number
+  too, never by the raised hold.
   """
   @spec hold_cap([map()] | term(), side(), pos_integer()) :: hold()
   def hold_cap(pipelines, side, tenant_cap) when is_list(pipelines) do
-    pipelines |> raised_hold(side, tenant_cap) |> within_ceiling(HeldDiskBudget.body_max_bytes())
+    ceiling = HeldDiskBudget.body_max_bytes()
+    number = pipelines |> raised_hold(side, tenant_cap) |> within_ceiling(ceiling)
+
+    if Map.get(number, :ceiling?) != true and handles_only?(pipelines, side),
+      do: %{
+        cap: ceiling,
+        over_limit: :refuse,
+        ceiling?: true,
+        source: number.source,
+        number: number
+      },
+      else: number
   end
 
   def hold_cap(_pipelines, _side, tenant_cap),
@@ -192,6 +213,34 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   end
 
   defp tenant_hold(tenant_cap), do: %{cap: tenant_cap, over_limit: :bypass, source: :tenant}
+
+  defp handles_only?(pipelines, side) do
+    phase = phase(side)
+    Enum.any?(pipelines, &(asks?(&1, side) and PipelineHook.handles_only?(&1, phase)))
+  end
+
+  # What bounds a body the steps leave: the exchange's number, never a hold
+  # raised past it (`hold_cap/3`).
+  defp written_cap(%{number: number}), do: cap_bytes(number)
+  defp written_cap(hold), do: cap_bytes(hold)
+
+  # The runner's `number:` for a hold raised past the exchange's number:
+  # the refusal a body over it is, for every pipeline but an all-handle one.
+  defp number_opts(%{number: number}, side) do
+    unheld = Unheld.over_hold(number, side)
+
+    [
+      number: %{
+        bytes: cap_bytes(number),
+        reason: unheld.reason,
+        type: Unheld.error_type(unheld),
+        message: unheld.message,
+        status: Unheld.status(unheld, side)
+      }
+    ]
+  end
+
+  defp number_opts(_hold, _side), do: []
 
   # A prepared pipeline carries atom keys (the interpreter's struct map,
   # the compiler's prepared map); a compiled payload may carry strings.
@@ -405,7 +454,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
         decoded: decoded,
         coding: coding,
         hold: hold,
-        cap: cap_bytes(hold),
+        cap: written_cap(hold),
         pipelines: pipelines
       }
 
@@ -432,8 +481,13 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
   defp run_decoded(pipelines, side, held, content_type, exchange) do
     result =
-      PipelineHook.run_body(pipelines, phase(side), held.decoded, content_type, exchange,
-        cap: finite_cap(held.cap)
+      PipelineHook.run_body(
+        pipelines,
+        phase(side),
+        held.decoded,
+        content_type,
+        exchange,
+        [cap: finite_cap(held.cap)] ++ number_opts(held.hold, side)
       )
 
     # A request body leaves the proxy from here: the secret references
@@ -457,7 +511,11 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp rewritten(result, wire, held, side, content_type, exchange) do
     %{entity: entity, decoded: decoded, coding: coding, hold: hold, cap: cap} = held
     pipelines = held.pipelines
-    over_cap? = Body.size(result.body) > cap or Body.size(wire) > cap
+    # Only a body the steps changed: one held past the number for an
+    # all-handle pipeline goes on as it came (`written_cap/1`).
+    over_cap? =
+      (result.body != decoded or wire != decoded) and
+        (Body.size(result.body) > cap or Body.size(wire) > cap)
 
     case {result.body, result.outcomes, result.content_type, result.exchange} do
       # A step answered or failed: the codec acts on the exchange's stop
@@ -1029,7 +1087,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   pipeline's `body_max_bytes` of 0) does not: the ceiling bounds what is
   held, not what streams through. Since the largest limit sets the hold, a
   cascade with one pipeline at 0 streams, whatever the other pipelines'
-  limits. `{:stream, plan}` or
+  limits. A hold raised past the number for an all-handle pipeline
+  decides by its `number`. `{:stream, plan}` or
   `{:hold, reason}`; the codec asks this only for a body it would
   otherwise hold.
   """
@@ -1042,7 +1101,15 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           keyword()
         ) :: {:stream, map()} | {:hold, String.t()}
   def stream_or_hold(pipelines, side, content_encoding, content_type, exchange, opts \\ []) do
-    case {Compression.normalize_encoding(content_encoding), Keyword.get(opts, :hold)} do
+    # A hold raised for an all-handle pipeline decides by the number it
+    # carries, as the hold would have been without it.
+    hold =
+      case Keyword.get(opts, :hold) do
+        %{number: number} -> number
+        hold -> hold
+      end
+
+    case {Compression.normalize_encoding(content_encoding), hold} do
       # The ceiling bounds what is held, not what streams through.
       {"identity", %{ceiling?: true}} ->
         PipelineHook.plan_body(pipelines, phase(side), exchange, content_type)

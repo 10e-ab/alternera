@@ -110,8 +110,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
         }
 
   @type prepared_sections :: %{
-          flow: prepared_flow(),
-          on_error: %{request: [prepared_node()], response: [prepared_node()]}
+          required(:flow) => prepared_flow(),
+          required(:on_error) => %{request: [prepared_node()], response: [prepared_node()]},
+          optional(:cache_version) => String.t(),
+          optional(:handle_steps) => %{request: boolean(), response: boolean()}
         }
 
   # ── prepare ──────────────────────────────────────────────────────────
@@ -189,11 +191,22 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
         request: prepare_section(on_error, :on_error, "request", identity),
         response: prepare_section(on_error, :on_error, "response", identity)
       },
-      cache_version: identity.cache_version
+      cache_version: identity.cache_version,
+      handle_steps: %{
+        request: handle_steps?(flow.request),
+        response: handle_steps?(flow.response)
+      }
     }
     |> with_step_reads(step_refs(lists))
     |> with_call_results()
   end
+
+  # Whether a flow side has a step that takes its body as a handle
+  # (`body_handles?`): without one the side's pipeline is never all-handle
+  # (`Runner.handles_only?/2`), which the codec then learns per exchange
+  # from this flag alone, with no walk of the steps.
+  defp handle_steps?(nodes),
+    do: nodes |> Node.steps_in() |> Enum.any?(&(Map.get(&1, :body_handles?) == true))
 
   # The version of a pipeline's steps its cache containers keep their own
   # entries under (spec 062 R4, Q2): a hash of the stored sections, so a

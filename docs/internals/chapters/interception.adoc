@@ -7712,9 +7712,41 @@ cap" for the tenant's, "body over the limit" (and "rewritten body over
 the limit") for a pipeline's, "body over the ceiling" for the instance's
 (`Unheld.over_hold/2`).
 
-The hold bounds what the steps leave too. `rewrite/7` hands the cap to
-`run_body/6` (`cap:`): in a refusing pipeline a step that leaves a body
-over it fails `body_too_large` as it runs, its policy, a try or On error
+The hold so worked out is the exchange's number. It rises to the ceiling
+when a pipeline asking for the side's body takes it only as handles
+(`Runner.handles_only?/2`: every flow step that holds the body has
+`body_handles?`, a Request step, there is at least one, and on the
+request side no response step reads the request body): such a pipeline
+never loads the body, so no number bounds it. A Request step whose
+`source` is a JSON path in the body does read it, but only up to
+`Defaults.in_memory_hold_max_bytes/0` (16 MiB), judged from the
+handle's size before the file is opened (`Location.readable/1`), and
+fails `invalid_source` above that. The raised hold is a
+ceiling hold (`ceiling?: true`, `:refuse`) that carries the number as
+`number`; a hold already at the ceiling carries none.
+`stream_or_hold/6` decides by the number, so a refusing pipeline's
+streaming steps still hold the body to measure it. `rewrite/7` hands the
+runner the refusal a body over the number is (`run_body/6`'s `number:`,
+from `Unheld.over_hold/2` of the number): in a pipeline that is not
+all-handle (an On error handler never is) a body over it is one the
+codec did not hold. Under `"refuse"` the first step that holds it fails
+with the size refusal (413 for a request body, 502 for a response body),
+under `"bypass"` its body steps are skipped for the same reason, and a
+step that requires the body runs on an empty one, the body put back
+after it for the pipelines that follow (`Runner.call_over_number/4`).
+A request body over the number is not kept for the response, as an
+unheld one is not. A step whose signature names neither a read nor a
+write of its phase's body (one that follows the body step before it, a
+neutral one) gets it as the handle it is, unread, so it is not read,
+claimed or counted against a heap for it (`Runner.run_materialized/3`);
+its plugin hands it back untouched.
+
+The hold bounds what the steps leave too, by the number, never by a hold
+raised past it. `rewrite/7` hands the number to `run_body/6` (`cap:`),
+and only a body a step changed is measured against it, so an all-handle
+pipeline passes a body held past the number on as it came. In a
+refusing pipeline a step that leaves a body over it fails
+`body_too_large` as it runs, its policy, a try or On error
 deciding what follows. The check comes after the step ran
 (`Runner.within_cap/3` reads its `{:applied, …}`): the walk goes on from
 the frame as it was before the step, so the body, the content type and

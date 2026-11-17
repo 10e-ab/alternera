@@ -18,6 +18,45 @@ defmodule AlterneraProxy.Proxy.Streaming.HoldCapTest do
 
   @tenant_cap 1_048_576
 
+  # Takes its own body as a handle and tells the test its size; with
+  # `type` set, writes the content type and nothing else.
+  defmodule HandleProbe do
+    use AlterneraProxy.Plugin,
+      sdk: 1,
+      id: "hold_cap_handle_probe",
+      name: "Handle probe",
+      description: "Takes the request body as a handle and tells the test.",
+      body_handles: true
+
+    alias AlterneraProxy.Plugin.Body
+    alias AlterneraProxy.Plugin.Inputs
+
+    @own_body %{in: :request_body, path: nil}
+    @content_type %{in: :request_headers, name: "content-type"}
+
+    def settings_schema, do: []
+    def init(settings), do: {:ok, settings}
+    def describe(_settings), do: "handle probe"
+    def editor, do: __MODULE__
+
+    def signature(settings, derived) do
+      writes = if settings[:type], do: [%{location: @content_type, at: []}], else: []
+
+      %{
+        derived
+        | reads: derived.reads ++ [%{location: @own_body, at: []}],
+          writes: derived.writes ++ writes
+      }
+    end
+
+    def call(inputs, %{test: pid} = settings, _context) do
+      {:ok, body} = Inputs.read(inputs, @own_body)
+      size = if is_binary(body), do: byte_size(body), else: Body.size(body)
+      send(pid, {:handle, size})
+      if type = settings[:type], do: {:ok, [{@content_type, type}]}, else: {:ok, []}
+    end
+  end
+
   @append [%{"action" => "append", "value" => "!"}]
 
   # A pipeline with a request-body Transform step, prepared as the engine
@@ -176,5 +215,182 @@ defmodule AlterneraProxy.Proxy.Streaming.HoldCapTest do
 
   test "non-list input is the tenant's cap" do
     assert %{cap: @tenant_cap, source: :tenant} = BodyRewrite.hold_cap(nil, :request, @tenant_cap)
+  end
+
+  describe "a pipeline whose body steps all take handles" do
+    # A Request step sending the request body: it takes it as a handle.
+    defp request_step(id) do
+      %{
+        "id" => id,
+        "plugin" => "request",
+        "settings" => %{
+          "method" => "POST",
+          "url" => "https://upstream.test/echo",
+          "source" => %{"in" => "request_body"},
+          "proxy_user_id" => "00000000-0000-0000-0000-0000000000aa"
+        }
+      }
+    end
+
+    defp handles_pipeline(name, steps, fields \\ %{}) do
+      %{id: Ecto.UUID.generate(), name: name}
+      |> Map.merge(Runner.prepare(%{on_receive: steps}))
+      |> Map.merge(fields)
+    end
+
+    test "raises the hold to the ceiling, carrying the exchange's number" do
+      ceiling = HeldDiskBudget.body_max_bytes()
+      handles = handles_pipeline("calls", [request_step("r")])
+
+      assert Runner.handles_only?(handles, :request_body)
+      # Prepare marks the side that has a handle step; one with none is
+      # never all-handle, with no walk of its steps.
+      assert handles.handle_steps == %{request: true, response: false}
+      assert body_pipeline("plain").handle_steps == %{request: false, response: false}
+
+      assert BodyRewrite.hold_cap([handles], :request, @tenant_cap) == %{
+               cap: ceiling,
+               over_limit: :refuse,
+               ceiling?: true,
+               source: :tenant,
+               number: %{cap: @tenant_cap, over_limit: :bypass, source: :tenant}
+             }
+    end
+
+    test "carries the largest limit of the cascade as the number" do
+      handles = handles_pipeline("calls", [request_step("r")])
+      large = body_pipeline("large", %{body_max_bytes: 4 * @tenant_cap, over_limit: "bypass"})
+
+      assert %{ceiling?: true, number: %{cap: cap, over_limit: :bypass}} =
+               BodyRewrite.hold_cap([handles, large], :request, @tenant_cap)
+
+      assert cap == 4 * @tenant_cap
+    end
+
+    test "is not raised for a pipeline that also loads the body" do
+      mixed =
+        handles_pipeline("mixed", [
+          request_step("r"),
+          %{"id" => "t", "plugin" => "transform", "settings" => %{"actions" => @append}}
+        ])
+
+      refute Runner.handles_only?(mixed, :request_body)
+
+      assert %{cap: @tenant_cap, source: :tenant} =
+               hold = BodyRewrite.hold_cap([mixed], :request, @tenant_cap)
+
+      refute Map.has_key?(hold, :number)
+    end
+
+    test "a hold already at the ceiling carries no number" do
+      handles = handles_pipeline("calls", [request_step("r")])
+      unlimited = body_pipeline("unlimited", %{body_max_bytes: 0})
+
+      hold = BodyRewrite.hold_cap([handles, unlimited], :request, @tenant_cap)
+      assert %{ceiling?: true} = hold
+      refute Map.has_key?(hold, :number)
+    end
+
+    test "decides streaming by the number it carries" do
+      handles = handles_pipeline("calls", [request_step("r")])
+      refusing = body_pipeline("refuses", %{body_max_bytes: 4 * @tenant_cap})
+      hold = BodyRewrite.hold_cap([handles, refusing], :request, @tenant_cap)
+
+      assert %{ceiling?: true, number: %{over_limit: :refuse}} = hold
+
+      assert {:hold, _reason} =
+               BodyRewrite.stream_or_hold([handles, refusing], :request, nil, nil, nil,
+                 hold: hold
+               )
+    end
+
+    # A prepared handle-taking step, as Prepare hands it over.
+    defp probe_pipeline(name, settings \\ %{}) do
+      step =
+        Runner.prepare_with(HandleProbe, settings, "on_receive/0", %{pipeline_name: name})
+
+      step = %{step | id: "probe", opts: Map.put(step.opts, :test, self())}
+      %{id: Ecto.UUID.generate(), name: name, tenant_id: nil, on_receive: [step]}
+    end
+
+    test "the raised hold takes a body past the number to the handle step and refuses the loader" do
+      handles = probe_pipeline("calls")
+      refusing = body_pipeline("refuses", %{body_max_bytes: 2 * @tenant_cap})
+
+      hold = BodyRewrite.hold_cap([handles, refusing], :request, @tenant_cap)
+      assert %{ceiling?: true, number: %{cap: number}} = hold
+      assert number == 2 * @tenant_cap
+
+      body = :binary.copy("x", number + 1)
+
+      assert {:unchanged, [[probed], [failed]], exchange} =
+               BodyRewrite.rewrite(
+                 body,
+                 nil,
+                 hold,
+                 [handles, refusing],
+                 :request,
+                 nil,
+                 Runner.exchange(%{headers: %{}})
+               )
+
+      size = byte_size(body)
+      assert_received {:handle, ^size}
+      assert probed.outcome == :applied
+      assert failed.outcome == :failed
+
+      assert %{status: :error, error: %{type: "body_too_large", status: 413}} =
+               Runner.stop(exchange)
+    end
+
+    test "a step that changes only the content type of a body past the number sends it on" do
+      handles = probe_pipeline("typed", %{type: "text/plain"})
+      hold = BodyRewrite.hold_cap([handles], :request, @tenant_cap)
+      assert %{ceiling?: true, number: %{cap: @tenant_cap}} = hold
+
+      body = :binary.copy("x", @tenant_cap + 1)
+
+      assert {:ok, ^body, ^body, [[%{outcome: :applied}]], "text/plain", _exchange} =
+               BodyRewrite.rewrite(
+                 body,
+                 nil,
+                 hold,
+                 [handles],
+                 :request,
+                 "application/octet-stream",
+                 Runner.exchange(%{headers: %{}})
+               )
+    end
+
+    test "a body over the number refuses a loading pipeline's step, at 413", %{} do
+      handles = handles_pipeline("calls", [])
+      refusing = body_pipeline("refuses", %{body_max_bytes: 2 * @tenant_cap})
+      # Raised as for an all-handle pipeline, without running a Request.
+      hold = %{
+        cap: HeldDiskBudget.body_max_bytes(),
+        over_limit: :refuse,
+        ceiling?: true,
+        source: :tenant,
+        number: BodyRewrite.hold_cap([refusing], :request, @tenant_cap)
+      }
+
+      body = :binary.copy("x", 2 * @tenant_cap + 1)
+
+      assert {:unchanged, [[], [failed]], exchange} =
+               BodyRewrite.rewrite(
+                 body,
+                 nil,
+                 hold,
+                 [handles, refusing],
+                 :request,
+                 nil,
+                 Runner.exchange(%{headers: %{}})
+               )
+
+      assert failed.outcome == :failed
+
+      assert %{status: :error, error: %{type: "body_too_large", status: 413}} =
+               Runner.stop(exchange)
+    end
   end
 end

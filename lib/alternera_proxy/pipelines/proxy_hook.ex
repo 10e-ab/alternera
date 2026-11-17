@@ -138,6 +138,8 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   defdelegate holding_body_steps?(pipelines, phase), to: Runner
   @impl true
+  defdelegate handles_only?(pipeline, phase), to: Runner
+  @impl true
   defdelegate runs_unheld?(pipelines, phase, opts), to: Runner
   @impl true
   defdelegate stream_start(filters), to: Runner
