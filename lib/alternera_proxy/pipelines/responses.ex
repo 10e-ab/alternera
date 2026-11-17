@@ -181,7 +181,7 @@ defmodule AlterneraProxy.Pipelines.Responses do
     case StepKinds.fetch(plugin(node)) do
       {:ok, module} ->
         if Code.ensure_loaded?(module) and function_exported?(module, :responses, 1),
-          do: module |> declared(settings) |> Enum.filter(&valid?/1),
+          do: module |> declared(settings) |> valid(module),
           else: undeclared(node)
 
       :error ->
@@ -195,6 +195,20 @@ defmodule AlterneraProxy.Pipelines.Responses do
     error ->
       Logger.error("#{inspect(module)}.responses/1 raised: #{Exception.message(error)}")
       [:others]
+  end
+
+  # What is not a status or `:others` is a plugin's bug: said, and left out.
+  defp valid(statuses, module) do
+    {valid, invalid} = Enum.split_with(List.wrap(statuses), &valid?/1)
+
+    if invalid != [],
+      do:
+        Logger.warning(
+          "#{inspect(module)}.responses/1 gave what is no status (100..599) or :others, " <>
+            "left out: #{inspect(invalid)}"
+        )
+
+    valid
   end
 
   defp valid?(:others), do: true

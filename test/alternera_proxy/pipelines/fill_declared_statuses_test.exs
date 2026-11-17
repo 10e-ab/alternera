@@ -16,6 +16,13 @@ defmodule AlterneraProxy.Pipelines.FillDeclaredStatusesTest do
     def raises(_settings), do: []
   end
 
+  defmodule Broken do
+    @moduledoc false
+    def __plugin__, do: %{id: "broken_test"}
+    def raises(%{"on_miss" => "fail"}), do: raise("boom")
+    def raises(_settings), do: []
+  end
+
   @step %{
     module: Missing,
     fill: %{settings: %{"key" => "k"}, keys: ["on_miss"], required: []},
@@ -31,5 +38,12 @@ defmodule AlterneraProxy.Pipelines.FillDeclaredStatusesTest do
     step = %{@step | declared_statuses: %{"other" => 429}}
     assert Fill.declared_statuses(step, %{}) == %{"other" => 429}
     assert Fill.declared_statuses(%{declared_statuses: %{"x" => 503}}, %{}) == %{"x" => 503}
+  end
+
+  @tag :capture_log
+  test "a raises/1 that fails on the filled settings declares none" do
+    step = %{@step | module: Broken}
+    directives = %{plugin_settings: %{"broken_test" => %{"on_miss" => "fail"}}}
+    assert Fill.declared_statuses(step, directives) == %{}
   end
 end
