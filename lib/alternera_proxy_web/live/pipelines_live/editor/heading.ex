@@ -46,6 +46,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
     doc: "this client's place in the editing session, nil outside one"
 
   attr :editing_clients, :list, required: true
+
+  attr :presence_in_frame?, :boolean,
+    default: false,
+    doc: "the Workbench's title row draws the people: here only in fullscreen"
+
   attr :editing_dirty, :boolean, required: true
 
   attr :editing_diverged, :map,
@@ -193,7 +198,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
       <div
         :if={@editing}
         id={@dom_prefix <> "editing-presence-row"}
-        class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
+        class={
+          [
+            "h-6 min-w-0 shrink items-center gap-2 overflow-hidden",
+            # The fullscreen-only rule is in the components layer, which a
+            # `flex` utility would win over: it sets the display itself.
+            if(@presence_in_frame?, do: "alternera-flow-fullscreen-only", else: "flex")
+          ]
+        }
       >
         <EditingPresence.header
           id_prefix={@dom_prefix <> "editing"}

@@ -56,9 +56,11 @@ import { testCompletions, testHover } from "./lua_editor/test_completions";
 import { camelCompletions, camelHover } from "./lua_editor/camel_completions";
 import { templateCompletionSource } from "./lua_editor/template_completions";
 import { openapiCompletionSource } from "./lua_editor/openapi_completions";
+import { completions as openapiCompletions, hoverAt as openapiHoverAt } from "./lua_editor/openapi_core";
 import { jsonSchemaExtensions } from "./lua_editor/json_schema";
 import { jsonSchemaYamlExtensions } from "./lua_editor/json_schema_yaml";
 import { pastedJson, pasteEdit } from "./lua_editor/paste_json";
+import { findExtension, find as findInView } from "./lua_editor/find";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -115,9 +117,10 @@ const base = EditorView.theme({
     border: "1px solid var(--lua-editor-border)",
     borderRadius: "0.25rem",
   },
-  // The completion list is as wide as the editor (tooltipExtension puts it
-  // at the editor's left edge); a row too long for it ends in an ellipsis
-  // and shows its whole text on hover (completionRowTitles).
+  // The completion list is as wide as the text, less room for its rows'
+  // descriptions on a wide editor (tooltipExtension); a row too long for it
+  // ends in an ellipsis and shows its whole text on hover
+  // (completionRowTitles).
   ".cm-tooltip.cm-tooltip-autocomplete": { width: "var(--alternera-completion-width, auto)" },
   ".cm-tooltip.cm-tooltip-autocomplete > ul": { maxWidth: "none", minWidth: "0" },
   ".cm-lua-hover": { maxWidth: "28rem", padding: "0.25rem 0.5rem", lineHeight: "1.1rem" },
@@ -893,14 +896,28 @@ function languageExtensions(
 
   // A plain YAML document (an API definition's OpenAPI document in the
   // Workbench): YAML's colouring; the server marks what does not read
-  // (setDiagnosticsList); its x-alternera-dependencies completed from
-  // `getFields()`, the tenant's released namespaces
-  // (lua_editor/openapi_completions.js). With `fill` it takes its
-  // container's height.
+  // (setDiagnosticsList); OpenAPI 3.1's objects completed and their fields
+  // explained on hover (lua_editor/openapi_core.js), the JSON Schema
+  // editor's inside a schema; its x-alternera-dependencies from the
+  // tenant's released namespaces (lua_editor/openapi_completions.js).
+  // `getFields()` is {dependencies, schemas} (the stored schema names, for
+  // registry: references), or the dependencies alone. With `fill` it takes
+  // its container's height.
   if (language === "yaml") {
+    const fieldsOf = () => getFields() || [];
+    const dependencies = () => (Array.isArray(fieldsOf()) ? fieldsOf() : fieldsOf().dependencies || []);
+    const schemaNames = () => (Array.isArray(fieldsOf()) ? [] : fieldsOf().schemas || []);
     return [
       StreamLanguage.define(yaml),
-      autocompletion({ override: [openapiCompletionSource(getFields, startCompletion)] }),
+      autocompletion({
+        override: [openapiCompletionSource(dependencies, startCompletion), openapiSource(schemaNames)],
+      }),
+      hoverTooltip((view, pos) => {
+        const doc = openapiHoverAt(view.state.doc.toString(), pos);
+        if (!doc) return null;
+        const line = view.state.doc.lineAt(doc.from);
+        return docTooltip(line.from, { ...doc, from: doc.from - line.from, to: doc.to - line.from, type: "keyword" });
+      }),
       fill
         ? fillTheme
         : EditorView.theme({ ".cm-scroller": { minHeight: "16rem", maxHeight: "28rem" } }),
@@ -937,7 +954,10 @@ function languageExtensions(
 // "json_schema", "json_schema_yaml", "yaml", "pipeline_yaml", "test_yaml"
 // or "camel_yaml". `pasteJson(text)`, when given, turns pasted JSON into
 // YAML: a promise of {yaml} or {error} (the server's answer; on anything
-// but {yaml} the text is pasted as it is).
+// but {yaml} the text is pasted as it is). With a find box beside the
+// editor (lua_editor/find.js), `onFound({total, index})` hears its matches
+// change, and `onFindKey(selected)` takes Ctrl/Cmd+F, with the selected
+// text (one line of it at most), to go to the box.
 function create({
   parent,
   doc,
@@ -956,6 +976,8 @@ function create({
   formatWorkerSrc,
   fill,
   pasteJson,
+  onFound,
+  onFindKey,
 }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
@@ -963,7 +985,7 @@ function create({
   // `fields` are the step input's JSON paths for Lua, the `${…}`
   // references for a JSON body template.
   let rawFields = fields || [];
-  let fieldTree = buildFieldTree(fields);
+  let fieldTree = buildFieldTree(Array.isArray(fields) ? fields : []);
   let pipelineSchema = schema || {};
   let lastLines = null;
   // The server's marks for a language that lints itself
@@ -1004,6 +1026,19 @@ function create({
           serverMarks,
         ),
         pasteJson ? pasteJsonHandler(pasteJson) : [],
+        onFound ? findExtension(onFound) : [],
+        onFindKey
+          ? keymap.of([
+              {
+                key: "Mod-f",
+                run: (v) => {
+                  const { from, to } = v.state.selection.main;
+                  onFindKey(v.state.sliceDoc(from, to).split("\n")[0]);
+                  return true;
+                },
+              },
+            ])
+          : [],
         keymap.of([
           ...closeBracketsKeymap,
           ...defaultKeymap,
@@ -1137,12 +1172,19 @@ function create({
       }
       return "done";
     },
+    // The find box's term and the match to make current (`find.js`):
+    // {total, index}. Only with `onFound`.
+    find(term, index) {
+      return onFound ? findInView(view, term, index) : { total: 0, index: 0 };
+    },
     setDark(flag) {
       view.dispatch({ effects: themeConf.reconfigure(themeExtension(flag)) });
     },
+    // A list of paths or names, or, for an OpenAPI document, an object
+    // ({dependencies, schemas}), which has no field tree.
     setFields(paths) {
       rawFields = paths || [];
-      fieldTree = buildFieldTree(paths);
+      fieldTree = buildFieldTree(Array.isArray(paths) ? paths : []);
     },
     // The Text layout's schema (pipeline_completions.js), for completion
     // and hover.
@@ -1267,22 +1309,52 @@ function pasteJsonHandler(convert) {
   });
 }
 
+// The OpenAPI document's completion (lua_editor/openapi_core.js) as a
+// CodeMirror source. A list opens by itself once a word is begun, after a
+// key's colon or a new list item's dash; elsewhere it waits for Ctrl+Space.
+function openapiSource(getNames) {
+  return (context) => {
+    const result = openapiCompletions(context.state.doc.toString(), context.pos, { names: getNames() });
+    if (!result) return null;
+    if (!context.explicit && result.from === context.pos) {
+      const line = context.state.doc.lineAt(context.pos);
+      const before = line.text.slice(0, context.pos - line.from);
+      if (!/(?::|^\s*-)\s$/.test(before)) return null;
+    }
+    return { from: result.from, to: result.to, options: result.options, validFor: /^["']?[\w$./:#{}-]*$/ };
+  };
+}
+
+// The room left beside the completion list for the highlighted row's
+// description (tooltipExtension; CodeMirror needs 400px there).
+const COMPLETION_INFO_ROOM = 410;
+// The narrowest list worth that room; a narrower editor's list takes the
+// whole text's width.
+const COMPLETION_MIN_WIDTH = 300;
+
 // The completion list and the hover docs are drawn outside the editor, in
 // <body>: an ancestor that clips (the Script step's source box, whose
 // bottom-edge resize needs overflow: hidden; a modal panel) would otherwise
 // cut them down to a strip. In fullscreen they go in the fullscreen element.
 //
-// The space they may take is the editor's width and the window's height. The
-// completion list is given the editor's width, so it lines up with the
-// editor's edges; only the focused editor shows one, so the width can live
-// on <html>.
+// The space they may take is the text's width (the editor less its line
+// numbers, which a list over them would cover) and the window's height. The
+// completion list starts at the text's left edge; where the editor is wide
+// enough it leaves COMPLETION_INFO_ROOM beside it for the description of the
+// highlighted row: CodeMirror puts it beside the list only with 400px
+// free there, and else draws it over the list's rows. Only the focused
+// editor shows one, so the width can live on <html>.
 function tooltipExtension() {
   return tooltips({
     parent: document.fullscreenElement || document.body,
     tooltipSpace(view) {
       const box = view.dom.getBoundingClientRect();
-      document.documentElement.style.setProperty("--alternera-completion-width", `${box.width}px`);
-      return { top: 0, bottom: window.innerHeight, left: box.left, right: box.right };
+      const gutters = view.dom.querySelector(".cm-gutters");
+      const left = gutters ? gutters.getBoundingClientRect().right : box.left;
+      const text = box.right - left;
+      const width = text - COMPLETION_INFO_ROOM >= COMPLETION_MIN_WIDTH ? text - COMPLETION_INFO_ROOM : text;
+      document.documentElement.style.setProperty("--alternera-completion-width", `${width}px`);
+      return { top: 0, bottom: window.innerHeight, left, right: box.right };
     },
   });
 }

@@ -49,6 +49,15 @@
 // server's marks for the text (YAML that does not read) come as the
 // push_event "lua_editor:diagnostics" {id, diagnostics}, [{line,
 // severity, message}], and replace the ones shown.
+//
+// A find box beside it (data-find="true", the EditorFind hook): the box
+// sends "code-editor:find" {term, index} to the textarea; the matches come
+// back as "code-editor:found" {total, index} on it, after the find and on
+// every edit while a term is set, and Ctrl/Cmd+F in the editor sends
+// "code-editor:find-key" {selected} for the box to take the focus. Once the
+// editor is up, "code-editor:ready": a box with a term finds it again in a
+// rebuilt editor. These three bubble, so the box hears them at the document
+// from whichever element has the id now.
 
 let loader = null;
 
@@ -76,8 +85,9 @@ function isDark() {
 
 function parseFields(el) {
   try {
+    // A list, or an object for an OpenAPI document ({dependencies, schemas}).
     const fields = JSON.parse(el.dataset.fields || "[]");
-    return Array.isArray(fields) ? fields : [];
+    return fields && typeof fields === "object" ? fields : [];
   } catch (err) {
     console.error("LuaEditor: data-fields is not JSON", err);
     return [];
@@ -125,6 +135,16 @@ export default {
       );
     };
     this.el.addEventListener("code-editor:format", this.onFormat);
+
+    this.onFind = (event) => {
+      const { term, index } = event.detail || {};
+      if (this.editor) this.editor.find(term, index);
+    };
+    this.el.addEventListener("code-editor:find", this.onFind);
+  },
+
+  emit(name, detail) {
+    this.el.dispatchEvent(new CustomEvent(name, { bubbles: true, detail }));
   },
 
   // Pasted JSON as YAML, from the server (data-paste-json names the
@@ -170,6 +190,9 @@ export default {
       // data-fill="true": the editor takes its container's height.
       fill: this.el.dataset.fill === "true",
       pasteJson: this.el.dataset.pasteJson ? (text) => this.convertJson(text) : null,
+      onFound: this.el.dataset.find === "true" ? (found) => this.emit("code-editor:found", found) : null,
+      onFindKey:
+        this.el.dataset.find === "true" ? (selected) => this.emit("code-editor:find-key", { selected }) : null,
       onChange: (doc) => {
         this.el.value = doc;
         this.dirty = true;
@@ -188,6 +211,7 @@ export default {
 
     this.js().ignoreAttributes(this.el, ["hidden"]);
     this.el.hidden = true;
+    if (this.el.dataset.find === "true") this.emit("code-editor:ready", {});
     this.syncError();
     if (this.diagnostics) this.editor.setDiagnosticsList(this.diagnostics);
 
@@ -224,6 +248,7 @@ export default {
     this.gone = true;
     this.el.removeEventListener("editing:remote-carets", this.onRemoteCarets);
     this.el.removeEventListener("code-editor:format", this.onFormat);
+    this.el.removeEventListener("code-editor:find", this.onFind);
     if (this.themeObserver) this.themeObserver.disconnect();
     if (this.editor) this.editor.destroy();
     this.editor = null;

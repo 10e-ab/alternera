@@ -68,8 +68,9 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
 
     assert has_element?(view, "#workbench-tab-0-select", "orders/Order")
-    assert has_element?(view, "#p0-pipelines-schema-form-name", "orders/Order")
-    refute has_element?(view, "#wb-schema-unsaved")
+    assert has_element?(view, "#p0-pipelines-schema-revision", "revision 1")
+    assert has_element?(view, "#p0-pipelines-schema-ref", "registry:orders/Order")
+    refute has_element?(view, "#wb-schema-discard:not([disabled])")
 
     change(view, %{
       "schema" => %{"description" => "An order"},
@@ -77,7 +78,7 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
       "new_label" => %{"key" => "env", "value" => "prod"}
     })
 
-    assert has_element?(view, "#wb-schema-unsaved")
+    assert has_element?(view, "#wb-schema-discard:not([disabled])")
     view |> element("#p0-pipelines-schema-add-label") |> render_click()
     assert has_element?(view, "#p0-pipelines-schema-label-0 label", "env:")
 
@@ -86,7 +87,7 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     assert {:ok, %Schema{} = saved} = by_name(ctx, "orders/Order")
     assert saved.description == "An order"
     assert saved.labels == %{"team" => "billing", "env" => "prod"}
-    refute has_element?(view, "#wb-schema-unsaved")
+    refute has_element?(view, "#wb-schema-discard:not([disabled])")
   end
 
   test "a History restore keeps unsaved edits and says so", %{schema: schema} = ctx do
@@ -97,7 +98,7 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     send(view.pid, {:version_restored, schema.id})
 
     assert has_element?(view, "#p0-pipelines-schema-form-error", "unsaved changes are kept")
-    assert has_element?(view, "#wb-schema-unsaved")
+    assert has_element?(view, "#wb-schema-discard:not([disabled])")
   end
 
   test "a save made elsewhere since the tab opened refuses its save; Discard loads it",
@@ -222,7 +223,7 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, :new))
 
     assert has_element?(view, "#workbench-tab-0-select", "New schema")
-    refute has_element?(view, "#p0-pipelines-schema-delete")
+    refute has_element?(view, "#wb-schema-delete")
 
     change(view, %{
       "schema" => %{"name" => "orders/Line", "source" => Jason.encode!(@order)},
@@ -288,7 +289,7 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
   test "Delete removes the schema and closes the tab", %{schema: schema} = ctx do
     view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
 
-    view |> element("#p0-pipelines-schema-delete-button") |> render_click()
+    view |> element("#wb-schema-delete") |> render_click()
 
     assert {:ok, nil} = by_name(ctx, "orders/Order")
     refute has_element?(view, "#workbench-tab-0-select")

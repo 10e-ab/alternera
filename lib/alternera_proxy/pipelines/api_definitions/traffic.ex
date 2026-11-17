@@ -7,7 +7,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
   It reads the top-level exchanges (`parent_exchange_id` nil) of the
   definition's tenant to any of its hosts (an exact host, or a `*.suffix`
   one, the host taken from the recorded URL) from the last
-  `window_days/0` days, the newest `limit/0` of them, both directions,
+  `window_days/0` days, or between `:since` and `:until` when the caller
+  names them (the Workbench's traffic check, through its time range), the
+  newest `limit/0` of them, both directions,
   with one of the methods an OpenAPI operation can have
   (`Operations.methods/0`): a `CONNECT` tunnel or a `PURGE` is no
   operation. An exchange a Serve API definition step answered (the step
@@ -79,7 +81,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
 
   @doc """
   The samples of the traffic to `hosts` of `tenant_id`, read as `actor`:
-  `{:ok, [sample]}` or `{:error, message}` (logged).
+  `{:ok, [sample]}` or `{:error, message}` (logged). `opts`: `:since` and
+  `:until` (`DateTime`s) for the window, else the last `window_days/0`
+  days up to `:now`; `:limit`.
   """
   @spec samples(String.t(), [String.t()], term(), keyword()) ::
           {:ok, [sample()]} | {:error, String.t()}
@@ -90,7 +94,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
   def samples(tenant_id, hosts, actor, opts) do
     now = Keyword.get(opts, :now, DateTime.utc_now())
     limit = Keyword.get(opts, :limit, @limit)
-    since = DateTime.add(now, -@window_days * 86_400, :second)
+    since = Keyword.get(opts, :since) || DateTime.add(now, -@window_days * 86_400, :second)
+    until = Keyword.get(opts, :until)
     scope = MaskingAccess.scope(actor, tenant_id)
     max_bytes = Settings.get_body_inspect_max_bytes(tenant_id)
     budget = %{max: max_bytes, left: Keyword.get(opts, :total_body_bytes, @total_body_bytes)}
@@ -103,6 +108,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
         fn ->
           tenant_id
           |> query(hosts, since, limit, max_bytes)
+          |> before(until)
           |> Repo.stream(max_rows: 200)
           |> Enum.map_reduce(budget, &sample(&1, scope, &2))
           |> elem(0)
@@ -124,6 +130,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
 
     {:error, "The recorded traffic could not be read"}
   end
+
+  # The window's end, when the caller names one; else up to now.
+  defp before(query, nil), do: query
+  defp before(query, until), do: where(query, [e], e.requested_at <= ^until)
 
   # A side's body column, or NULL when `body/4` skips it: cut, failed, or
   # recorded larger than `max_bytes`.

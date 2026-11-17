@@ -62,18 +62,18 @@ defmodule AlterneraProxyWeb.WorkbenchProxyUserItemTest do
 
     assert has_element?(view, "#workbench-tab-0-select", "Billing service")
     assert has_element?(view, "#p0-proxy-user-username", proxy_user.username)
-    refute has_element?(view, "#wb-proxy-user-unsaved")
+    refute has_element?(view, "#wb-proxy-user-discard:not([disabled])")
 
     view
     |> form("#p0-proxy-user-permissions-form", %{"user" => %{"test_control_headers" => "true"}})
     |> render_change()
 
-    assert has_element?(view, "#wb-proxy-user-unsaved")
+    assert has_element?(view, "#wb-proxy-user-discard:not([disabled])")
 
     view |> element("#wb-proxy-user-save") |> render_click()
 
     assert reload(proxy_user, tenant).test_control_headers
-    refute has_element?(view, "#wb-proxy-user-unsaved")
+    refute has_element?(view, "#wb-proxy-user-discard:not([disabled])")
   end
 
   test "the section list jumps to each section, Delete in red", %{
@@ -107,7 +107,7 @@ defmodule AlterneraProxyWeb.WorkbenchProxyUserItemTest do
 
     view |> element("#wb-proxy-user-discard") |> render_click()
 
-    refute has_element?(view, "#wb-proxy-user-unsaved")
+    refute has_element?(view, "#wb-proxy-user-discard:not([disabled])")
     assert has_element?(view, ~s(#p0-proxy-user-display-name[value="Billing service"]))
     assert reload(proxy_user, tenant).display_name == "Billing service"
   end

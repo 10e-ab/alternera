@@ -156,12 +156,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp revision_string(_none), do: nil
 
-  @doc "Whether anyone but the user is in the flow's draft, for `frame_presence/1`."
+  @doc """
+  Whether anyone but the user is in the flow's draft, for
+  `frame_presence/1`: the diagram's draft, or in the Parallel and Text
+  layouts the editor's (`Editor.SessionBridge.tell_presence/1`).
+  """
   @spec frame_presence?(map()) :: boolean()
   def frame_presence?(state) do
-    case frame_collab(state, nil) do
+    case frame_clients(state) do
       nil -> false
-      collab -> Enum.any?(collab.clients, &(&1.id != collab.me))
+      {clients, me} -> Enum.any?(clients, &(&1.id != me))
     end
   end
 
@@ -170,20 +174,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   @doc "Who is in the draft, for the Workbench's title row."
   def frame_presence(assigns) do
-    assigns = assign(assigns, :collab, frame_collab(assigns.state, assigns.id))
+    {clients, me} = frame_clients(assigns.state) || {[], nil}
+    assigns = assign(assigns, clients: clients, me: me)
 
     ~H"""
-    <EditingPresence.header
-      id_prefix={"#{@id}-editing"}
-      clients={@collab.clients}
-      me={@collab.me}
-      noun="pipeline"
-    />
+    <EditingPresence.header id_prefix={"#{@id}-editing"} clients={@clients} me={@me} noun="pipeline" />
     """
   end
 
-  defp frame_collab(state, id) do
-    if not FlowParallel.parallel?(state), do: FlowState.collab(state, nil, "#{id}-editing")
+  defp frame_clients(state) do
+    if FlowParallel.parallel?(state) do
+      case state.parallel do
+        %{presence: %{clients: clients, me: me}} -> {clients, me}
+        _none -> nil
+      end
+    else
+      # The diagram has no client of its own (it edits as the user's,
+      # `Session.client_of/3`, which may be another window's): everyone but
+      # this page's own editors.
+      case state.draft do
+        %{clients: clients} = draft ->
+          own = Map.get(draft, :own, [])
+          {Enum.reject(clients, &(&1.id in own)), nil}
+
+        _none ->
+          nil
+      end
+    end
   end
 
   attr :id, :string, required: true, doc: "the DOM id of the hook element, and every id's prefix"
@@ -1035,6 +1052,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             current_user={@current_user}
             host_tag={@host_tag}
             dom_prefix={@dom_prefix}
+            presence_in_frame?={@presence_in_frame?}
           />
         </div>
       </div>

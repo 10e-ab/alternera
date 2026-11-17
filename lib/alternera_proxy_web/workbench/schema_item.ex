@@ -272,6 +272,22 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
       can_save?={true}
       save_label={if(@state.schema, do: "Save", else: "Create schema")}
     >
+      <%!-- Delete in the footer, not a section of the form: the text keeps
+           the height. Refused while a step or another schema refers to
+           the schema; its revisions stay readable for the releases that
+           pinned them. --%>
+      <.alternera_button
+        :if={@state.schema}
+        id={@id_prefix <> "-delete"}
+        variant="danger-outline"
+        phx-click="delete"
+        phx-target={@target}
+        title="Delete the schema (refused while a step or another schema refers to it)"
+        data-confirm={"Delete the schema #{@state.schema.name}? Its revisions stay readable for the releases that pinned them."}
+        class="w-full sm:w-auto"
+      >
+        <.icon name="hero-trash" class="mr-1 h-4 w-4" /> Delete
+      </.alternera_button>
     </EditorActions.editor_actions>
     """
   end
@@ -578,7 +594,10 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
         phx-target={@myself}
         class="flex flex-1 flex-col gap-4"
       >
+        <%!-- A new schema's owner above the form; a saved one's leads its
+             line of facts (`SchemaForm.fields`'s `lead`). --%>
         <.owner_line
+          :if={is_nil(@state.schema)}
           id={@dom_prefix <> "pipelines-schema-owner"}
           tenant_id={@state.tenant_id}
           namespace={@state.owner_namespace}
@@ -596,30 +615,16 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
           target={@myself}
           namespace={@state.namespace}
           fill
-        />
-
-        <section
-          :if={@state.schema}
-          id={@dom_prefix <> "pipelines-schema-delete"}
-          class="shrink-0 pt-5 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-3"
         >
-          <div class="flex-1 min-w-[14rem]">
-            <h3 class="text-sm font-medium text-red-700 dark:text-red-300">Delete</h3>
-            <p class="text-xs text-gray-500 dark:text-gray-300 mt-0.5">
-              Refused while a step or another schema refers to it. Its revisions stay readable for the releases that pinned them.
-            </p>
-          </div>
-          <button
-            type="button"
-            id={@dom_prefix <> "pipelines-schema-delete-button"}
-            phx-click="delete"
-            phx-target={@myself}
-            data-confirm={"Delete the schema #{@state.schema.name}? Its revisions stay readable for the releases that pinned them."}
-            class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
-          >
-            Delete schema
-          </button>
-        </section>
+          <:lead>
+            <.owner_line
+              id={@dom_prefix <> "pipelines-schema-owner"}
+              tenant_id={@state.tenant_id}
+              namespace={@state.owner_namespace}
+              owner={@state.owner}
+            />
+          </:lead>
+        </SchemaForm.fields>
       </.form>
     </div>
     """

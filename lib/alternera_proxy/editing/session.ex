@@ -334,6 +334,16 @@ defmodule AlterneraProxy.Editing.Session do
     do: GenServer.call(session, {:client_of, actor}, timeout)
 
   @doc """
+  The ids of the clients process `pid` joined as (a page's own editors),
+  none when it joined none. What tells a page's own places from another
+  window of the same user, which `client_of/3` does not: the flow view
+  shows everyone in the draft but these (`FlowComponents.frame_presence/1`).
+  """
+  @spec clients_of_process(pid(), pid(), timeout()) :: [String.t()]
+  def clients_of_process(session, pid, timeout \\ @call_timeout),
+    do: GenServer.call(session, {:clients_of_process, pid}, timeout)
+
+  @doc """
   Whether the draft holds nothing a save over the document would lose
   from anyone but `actor`'s user: no unsaved changes, no client of another
   instance, and each of `client_ids` (the people a caller found in the
@@ -581,6 +591,11 @@ defmodule AlterneraProxy.Editing.Session do
       end
 
     {:reply, id, state}
+  end
+
+  def handle_call({:clients_of_process, pid}, _from, state) do
+    ids = for {id, %Client{pid: ^pid}} <- state.clients, do: id
+    {:reply, ids, state}
   end
 
   def handle_call({:only_user_clean?, actor, client_ids}, _from, state) do

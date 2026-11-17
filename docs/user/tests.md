@@ -878,9 +878,11 @@ list anywhere, and a new list item (a `-` and a space) under
 to read what it does. The response script is coloured as Lua and has
 the code editor's own completions. Where the [assistant](assistant.md)
 runs on an API backend for you and neither the tenant nor you switched
-it off, **Suggest** (or **Alt**+**\\**) asks it for the text at the
-cursor, as in a pipeline's [Text layout](pipelines.md): it shows dimmed
-until **Tab** takes it.
+it off, **Alt**+**\\** asks it for the text at the cursor, and the
+**Suggest** switch makes a pause in typing ask by itself, as in a
+pipeline's [Text layout](pipelines.md) (a comment above the cursor says
+what you want): it shows dimmed until **Tab** takes it. **Find in text** above the editor searches it, as
+there.
 
 A change goes into the draft as you type, as a change in the form does.
 Text that cannot be read (broken YAML, a field written twice, a field a

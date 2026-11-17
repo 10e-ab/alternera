@@ -3,9 +3,8 @@ defmodule AlterneraProxyWeb.Workbench.EditorActions do
   The save row of a Workbench editor's footer (an API definition, a
   schema, a trigger, a reverse site, a proxy user), drawn as the pipeline
   editor's: **Discard** and **Save** always there for a saved record and
-  disabled while nothing changed ("Unsaved changes" beside them while
-  something did), Discard in the destructive
-  outline and asking first. A record not created yet has no Discard (there
+  disabled while nothing changed, their state the only sign of unsaved
+  changes; Discard in the destructive outline and asking first. A record not created yet has no Discard (there
   is nothing to go back to) and its create button stays enabled, since it
   can be created with what the form starts with.
 
@@ -13,8 +12,8 @@ defmodule AlterneraProxyWeb.Workbench.EditorActions do
   (`UnsavedGuard` with `data-reload-only`: the Workbench outlives a
   navigation between pages, so its tabs' changes survive one).
 
-  Ids hang off `id_prefix`: `-unsaved` (while changed), `-discard`, `-save` and `-unsaved-guard`. The tab's own buttons (History)
-  go in the inner block, before Discard. The events are the tab's
+  Ids hang off `id_prefix`: `-discard`, `-save` and `-unsaved-guard`. The
+  tab's own buttons go in the inner block, before Discard. The events are the tab's
   `discard` and `save`.
   """
 
@@ -42,13 +41,6 @@ defmodule AlterneraProxyWeb.Workbench.EditorActions do
     >
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <span
-        :if={@dirty?}
-        id={@id_prefix <> "-unsaved"}
-        class="text-sm text-gray-600 dark:text-gray-300"
-      >
-        Unsaved changes
-      </span>
       {render_slot(@inner_block)}
       <.alternera_button
         :if={@can_save? and @saved?}

@@ -826,6 +826,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # busy one, and asks it nothing more (`unseen_draft?/2`).
   @draft_read_ms 1_000
 
+  # The clients this process joined the draft as (`Session.clients_of_process/3`);
+  # none when the session does not answer in time (logged).
+  defp own_clients(session) do
+    Session.clients_of_process(session, self(), @draft_read_ms)
+  catch
+    :exit, reason ->
+      Logger.warning(
+        "Pipeline flow: the page's own clients in a draft not read: #{inspect(reason)}"
+      )
+
+      []
+  end
+
   defp open_draft(pipeline, user) do
     key = Sessions.key(pipeline.tenant_id, :pipeline, to_string(pipeline.id))
 
@@ -840,6 +853,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         changes: length(snapshot.changes || []),
         change_items: snapshot.changes || [],
         clients: snapshot.clients || [],
+        # This page's own clients (an editor it draws): who is in the draft
+        # is everyone else, another window of the same user included.
+        own: own_clients(pid),
         errors: snapshot.errors || %{},
         # The match conditions with their editing ids (`"_eid"`), which
         # the stored form drops: what the flow's match editor names.
@@ -2994,10 +3010,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def follow_presence(%{draft: %{session: session} = draft} = state) do
     snapshot = Session.snapshot(session, @draft_read_ms)
 
-    %{
-      state
-      | draft: %{draft | clients: snapshot.clients || [], change_items: snapshot.changes || []}
-    }
+    draft =
+      draft
+      |> Map.merge(%{clients: snapshot.clients || [], change_items: snapshot.changes || []})
+      |> Map.put(:own, own_clients(session))
+
+    %{state | draft: draft}
   catch
     :exit, reason ->
       Logger.warning(

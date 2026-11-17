@@ -453,6 +453,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_new(:send_request, fn -> nil end)
       # The Workbench tab the editor is drawn in (`notify_host/2`); nil on a page.
       |> assign_new(:host_tag, fn -> nil end)
+      # The Workbench's title row draws who is in the draft (unsplit), so
+      # the heading keeps its own for fullscreen.
+      |> assign_new(:presence_in_frame?, fn -> false end)
       |> assign_new(:force_collapsed, fn -> "" end)
       # The flow's Text layout: the pipeline as YAML in place of the
       # fields and cards (`Editor.TextMode`).
@@ -1321,6 +1324,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
           show_history={@show_history}
           editing={@editing}
           editing_clients={@editing_clients}
+          presence_in_frame?={@presence_in_frame?}
           editing_dirty={@editing_dirty}
           editing_diverged={@editing_diverged}
           editing_discard_confirm={@editing_discard_confirm}

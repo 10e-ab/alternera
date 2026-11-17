@@ -6937,7 +6937,9 @@ a pipeline that serves the document is not an endpoint it leaves out.
 `ApiDefinitions.TrafficDrift.report/3` checks the recorded traffic
 against the document, on demand only (the Drift tab's Check traffic).
 `ApiDefinitions.Traffic.samples/4` reads the tenant's top-level exchanges
-(`parent_exchange_id` nil) of the last `window_days/0` (7) days to the
+(`parent_exchange_id` nil) of the last `window_days/0` (7) days, or
+between the `:since` and `:until` the caller passes (the Workbench's
+check, from its time range, `Workbench.TrafficWindow`), to the
 definition's hosts, the newest `limit/0` (2,000), both directions, with a
 method an OpenAPI operation can have (`Operations.methods/0`, compared
 upper-cased in SQL: a `CONNECT` tunnel or a `PURGE` is not read); the

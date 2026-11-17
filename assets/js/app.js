@@ -42,6 +42,7 @@ import CollapseLabel, { CollapseLabelContainer } from "./hooks/collapse_label";
 import ActionsDropdown from "./hooks/actions_dropdown";
 import MermaidDiagram from "./hooks/mermaid_diagram";
 import LuaEditor from "./hooks/lua_editor";
+import EditorFind from "./hooks/editor_find";
 import YamlText from "./hooks/yaml_text";
 import LayoutAddress from "./hooks/layout_address";
 import TouchedFields from "./hooks/touched_fields";
@@ -2228,6 +2229,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     FitPeriodLabel: FitPeriodLabel,
     MermaidDiagram: MermaidDiagram,
     LuaEditor: LuaEditor,
+    EditorFind: EditorFind,
     YamlText: YamlText,
     LayoutAddress: LayoutAddress,
     TouchedFields: TouchedFields,

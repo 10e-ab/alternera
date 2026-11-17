@@ -477,6 +477,15 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # created pipeline's from now on.
   def handle_info({:flow_created, state}, _tab, _ctx), do: {:ok, state, [{:rekey, key(state)}]}
 
+  # Who is in the drawn editor's draft (`Editor.SessionBridge.tell_presence/1`),
+  # for the title row while the Parallel or Text layout is shown; one that
+  # comes after the layout went back to the canvas is the old editor's.
+  def handle_info({:pipeline_editor_presence, clients, me}, %{state: state}, _ctx) do
+    if FlowParallel.parallel?(state),
+      do: {:ok, put_in(state.parallel[:presence], %{clients: clients, me: me}), []},
+      else: {:ok, state, []}
+  end
+
   # The Parallel layout's editor (`FlowParallel`), with this tab's key as
   # its host tag: its messages, as the editor tab takes them.
   def handle_info(message, %{state: state}, ctx) do

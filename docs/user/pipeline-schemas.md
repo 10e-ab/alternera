@@ -39,7 +39,7 @@ it leave. **Save** in the footer saves it, **Discard** puts back
 what is saved now, and **Close** with unsaved changes asks "Discard your
 unsaved changes?" first. If someone saved the schema after you opened it,
 **Save** refuses rather than write over their change: **Discard** loads
-their version, and you make yours again. **Delete schema** at the bottom deletes it and
+their version, and you make yours again. **Delete**, beside them, deletes it and
 closes the tab. Schemas are edited in the Workbench only. The form takes:
 
 - **Name**, set when the schema is made, after its definition's
@@ -75,7 +75,8 @@ The **JSON Schema** field is a code editor that knows JSON Schema:
   YAML too.
 
 **Refer to it as** shows the reference to paste into a step, with a copy
-button.
+button. On a saved schema it shares one line with its API definition and
+its revision; its name is the tab's title.
 
 A save reads the YAML and checks the schema as a step would read it: it
 must build as a JSON Schema, every schema it refers to must exist, and it
@@ -216,7 +217,7 @@ definition has no releases says so, with a link to the definition, whose
 
 ## Deleting a schema
 
-**Delete** on the definition's **Schemas** tab, or **Delete schema** in the Workbench tab, asks
+**Delete** on the definition's **Schemas** tab, or in the schema's Workbench tab, asks
 first. A schema that a step or a parameter of a stored
 pipeline, or another schema, refers to cannot be deleted: the refusal names what uses
 it, and the **Used by** column lists it all. Change those first. A

@@ -32,6 +32,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelEditor do
           do: %{id: "#{assigns.flow_id}-send-request", target: assigns[:target]}
         )
       )
+      # Who is in the draft goes in the Workbench's title row when unsplit.
+      |> Map.put(:presence_in_frame?, Map.get(assigns, :presence_in_frame?, false))
 
     {:ok, socket |> assign(:id, assigns.id) |> assign(:editor, editor)}
   end

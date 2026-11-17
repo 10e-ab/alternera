@@ -93,6 +93,24 @@ defmodule AlterneraProxyWeb.EditingCuesInLayoutsTest do
       assert has_element?(view, ".alternera-flow-fullscreen-only [data-editing-client]")
     end
 
+    test "the user in another window is in the title row too", ctx do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(ctx.conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+
+      # The same user's editor in another window (another process) holds
+      # the draft before the tab opens; the diagram edits as that client
+      # but is not it.
+      {:ok, session} = Sessions.open(ctx.key, idle_ms: 60_000)
+      {:ok, _id, _snapshot} = Session.join(session, ctx.ada)
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{ctx.pipeline.id}"})
+
+      assert eventually(fn ->
+               has_element?(view, "#workbench-modal-title-center [data-editing-client]")
+             end)
+    end
+
     test "shows who is in the draft and on which step, and what they changed until seen", ctx do
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
       assert render(view)
@@ -188,6 +206,26 @@ defmodule AlterneraProxyWeb.EditingCuesInLayoutsTest do
   end
 
   describe "the Text layout" do
+    test "a Workbench tab shows who is in the editor's draft in the frame's title row", ctx do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(ctx.conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{ctx.pipeline.id}"})
+      view |> element("[id$='-flow-layout-text']") |> render_click()
+
+      refute has_element?(view, "#workbench-modal-title-center")
+
+      agent_joins(ctx.key, ctx.ada)
+
+      assert eventually(fn ->
+               has_element?(view, "#workbench-modal-title-center [data-editing-client]")
+             end)
+
+      # The editor's heading keeps its own row for fullscreen only.
+      assert has_element?(view, "[id$='editing-presence-row'].alternera-flow-fullscreen-only")
+    end
+
     test "marks where an agent is, and clears a change seen", ctx do
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
       view |> element("#pipeline-flow-layout-text") |> render_click()

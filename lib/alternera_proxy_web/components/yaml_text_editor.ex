@@ -21,10 +21,16 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
   without waiting for the next `"<events>_change"` (a tenant's recipe
   form, `TenantShow.RecipesSection`).
   Its ids are `id` and, under it, `-source` (the textarea), `-editor` (the
-  editor's parent), `-suggest` and `-suggest-status` (Suggest, when `ai`).
+  editor's parent), `-suggest` and `-suggest-status` (the Suggest mode's
+  switch and what it is doing, when `ai`),
+  and `-find` (the find box, `Components.EditorFind`).
   """
 
   use AlterneraProxyWeb, :html
+
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
+
+  alias AlterneraProxyWeb.Components.EditorFind
 
   attr :id, :string, required: true, doc: "the hook element's DOM id"
   attr :events, :string, required: true, doc: "the prefix of the hook's events"
@@ -48,12 +54,13 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
       "the textarea's form name, for an editor that is a form's field: the hook keeps the " <>
         "textarea's value as the editor's text, so the form posts it on submit"
 
-  slot :note, doc: "the line above the editor, beside Suggest"
+  slot :note, doc: "the line above the editor, beside the find box and Suggest"
 
   def yaml_text_editor(assigns) do
     ~H"""
     <div class="flex flex-wrap items-center gap-2">
       <p class="flex-1 text-xs text-gray-500 dark:text-gray-400">{render_slot(@note)}</p>
+      <EditorFind.editor_find id={@id <> "-find"} target_id={@id} />
       <%!-- A suggestion at the cursor (`Assistant.Completion`); the
            YamlText hook sends it and shows the answer as ghost text. --%>
       <span
@@ -63,16 +70,29 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
         class="text-xs text-gray-500 dark:text-gray-400"
         aria-live="polite"
       ></span>
-      <button
+      <%!-- Suggest mode: on, a pause in typing asks the assistant for the
+           text at the cursor (the YamlText hook flips the switch and keeps
+           the choice in this browser); Alt+\ asks at once either way. --%>
+      <%!-- `data-busy` (set by the hook while a suggestion is on its way)
+           turns the sparkles into a spinner. --%>
+      <label
         :if={@ai and not @read_only}
-        type="button"
-        id={@id <> "-suggest"}
-        data-text-suggest
-        class="alternera-btn alternera-btn-outline alternera-btn-xs"
-        title="Ask the assistant for the text at the cursor (Alt+\); Tab takes it, Esc drops it"
+        id={@id <> "-suggest-label"}
+        class="group inline-flex cursor-pointer items-center gap-1.5 text-xs text-gray-700 dark:text-gray-200"
+        title="Suggest as you type: when you pause, the assistant proposes the text at the cursor, dimmed until Tab takes it (Esc drops it). A comment above the cursor says what you want. Alt+\ asks at once."
       >
-        <.icon name="hero-sparkles" class="w-3.5 h-3.5 mr-1" /> Suggest
-      </button>
+        <.switch_button
+          id={@id <> "-suggest"}
+          checked={false}
+          data-text-suggest
+          aria-label="Suggest as you type"
+        />
+        <.icon name="hero-sparkles" class="h-3.5 w-3.5 group-data-[busy=true]:hidden" />
+        <.icon
+          name="hero-arrow-path"
+          class="hidden h-3.5 w-3.5 animate-spin group-data-[busy=true]:inline-block"
+        /> Suggest
+      </label>
     </div>
     <div
       :if={@unreadable}

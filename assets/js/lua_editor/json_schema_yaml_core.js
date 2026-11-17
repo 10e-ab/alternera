@@ -145,7 +145,7 @@ export function skippedLines(lines) {
 // ------------------------------------------------------------ the place
 
 // The lines as their structure: skipped lines blanked.
-function shape(lines) {
+export function shape(lines) {
   const skip = skippedLines(lines);
   return { skip, shaped: lines.map((text, i) => (skip.has(i) ? "" : text)) };
 }
@@ -165,7 +165,7 @@ const roleOf = (path) => roleAt(segments(path));
 // The keys of the mapping a key at column `col` on line `index` is in,
 // with their lines: its siblings above (to the item's dash when it is a
 // list item's) and below.
-function mappingKeys(shaped, index, col, itemStart) {
+export function mappingKeys(shaped, index, col, itemStart) {
   const keys = {};
 
   if (!itemStart) {
@@ -190,7 +190,7 @@ function mappingKeys(shaped, index, col, itemStart) {
 }
 
 // The keys of the mapping under the key on `line`, with their lines.
-function childKeys(shaped, line) {
+export function childKeys(shaped, line) {
   const parent = parseLine(shaped[line]);
   const keys = {};
   let col = null;

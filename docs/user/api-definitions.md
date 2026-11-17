@@ -266,10 +266,13 @@ operations.
 ### Recorded traffic
 
 Under the list, **Check traffic** compares the requests the proxy
-recorded to the definition's hosts in the last 7 days (the newest 2,000)
-with the document on the side shown (the saved one, or under **Live** the
-released one). It reads them only when you press it, and **Check again**
-reads them anew. Each request, its path after the base path (one outside
+recorded to the definition's hosts in the time range beside it (the
+last 7 days at first; the same picker as the monitor's, with its ‹ › and
+**Custom** dates; the newest 2,000) with the document on the side shown
+(the saved one, or under **Live** the released one). It reads them only
+when you press it, and **Check again** reads them anew; a new time range
+reads them again for a check on show. **Add with its pipeline** and
+**Add** below read the same time range. Each request, its path after the base path (one outside
 it is counted and left out), is matched to an operation as a
 [**Validate API definition**](plugin-validate_api.md) step would match
 it. Per operation seen, a table gives:
@@ -420,6 +423,12 @@ indented to where you paste it. **Save**, in the footer, saves the
 document and the settings together; a document that is not YAML, is not
 OpenAPI 3.1, or refers to a schema that does not exist is refused, with
 the reason under the editor.
+
+**Find in document**, above the editor, marks every match of what you
+type (any case) and shows which of how many is current: Enter goes to
+the next, Shift+Enter to the previous, and Escape or the × clears it.
+Ctrl+F (⌘F on a Mac) in the editor goes to it, taking the selected
+text.
 
 What you change and have not saved is a shared draft: anyone else who
 opens the definition, and the [assistant](assistant.md), work in the

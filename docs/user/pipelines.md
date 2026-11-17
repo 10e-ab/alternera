@@ -4449,8 +4449,15 @@ step too, and on a For each step the inputs its iterations share.
   to fill in. Point at a key or plugin for help; inside a Script you get
   the Lua editor's completions. Where the [assistant](assistant.md) runs
   on an API backend for you and neither the tenant nor you switched it
-  off, **Suggest** (or **Alt**+**\\**) proposes text at the cursor,
-  dimmed until **Tab** takes it (**Esc** or another key drops it).
+  off, **Alt**+**\\** proposes text at the cursor, dimmed until **Tab**
+  takes it (**Esc** or another key drops it); with the **Suggest** switch
+  on, a pause in typing at a line's end asks by itself. Write a comment
+  (`# add a step that sets X-Request-Id`) and pause: the suggestion
+  carries it out.
+  **Find in text**, above the editor, marks every match of what you type
+  (any case): **Enter** and **Shift**+**Enter** step through them, and
+  **Ctrl**+**F** (**⌘F** on a Mac) in the editor goes to it with the
+  selected text.
   Changes go into the draft as you type and the preview reruns; steps
   added without an `id` get one. Text that cannot be read (broken YAML,
   an unknown field or plugin, a top-level key such as `before:` written

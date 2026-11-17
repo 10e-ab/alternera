@@ -337,7 +337,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
     |> assign(:editing_activity, Map.get(snapshot, :activity, []))
     |> assign_changes(Map.get(snapshot, :changes, []))
     |> assign_can_start()
+    |> tell_presence()
   end
+
+  @doc """
+  Tells the Workbench tab the editor is drawn in (`host_tag`) who is in
+  the draft, `{:pipeline_editor_presence, clients, me}`, for its title row
+  (`FlowComponents.frame_presence/1`); only when what the row draws
+  changed, so a client's typing or focus moving tells nothing. The flow
+  page draws them in the editor's heading and hears none.
+  """
+  def tell_presence(%{assigns: %{host_tag: tag}} = socket) when not is_nil(tag) do
+    clients = Enum.map(socket.assigns[:editing_clients] || [], &presence_fields/1)
+    told = {clients, editing_me(socket)}
+
+    case socket.assigns do
+      %{presence_told: ^told} ->
+        socket
+
+      _changed ->
+        Editor.notify_host(socket, {:pipeline_editor_presence, clients, elem(told, 1)})
+        assign(socket, :presence_told, told)
+    end
+  end
+
+  def tell_presence(socket), do: socket
+
+  # What `EditingPresence.header/1` reads of a client.
+  defp presence_fields(client),
+    do: Map.take(client, [:id, :name, :client_kind, :mode, :remote])
+
+  defp editing_me(%{assigns: %{editing: %{client_id: id}}}), do: id
+  defp editing_me(_socket), do: nil
 
   # A watcher may start editing once nobody else edits, here or on another
   # instance, unless it may not write pipelines at all.
@@ -789,6 +820,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
     socket
     |> assign(:editing_clients, clients)
     |> assign_can_start()
+    |> tell_presence()
     |> EditingFeedback.push("editing:clients", %{
       ids: Enum.map(clients, & &1.id),
       typing: for(client <- clients, client[:typing], do: client.id)

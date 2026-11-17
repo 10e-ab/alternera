@@ -940,20 +940,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
         <h4 class="font-medium text-gray-900 dark:text-white">
           Operations ({length(@operations)})
         </h4>
-        <ul
-          id={"pipelines-api-details-operations-#{@definition.id}"}
-          class="max-h-56 overflow-auto font-mono text-xs space-y-0.5"
-        >
-          <li :for={operation <- @operations} class="flex gap-2">
-            <span class="w-16 shrink-0 font-semibold text-gray-700 dark:text-gray-200">
-              {String.upcase(operation.method)}
-            </span>
-            <span class="text-gray-900 dark:text-white">{operation.path}</span>
-            <span :if={operation.summary} class="truncate font-sans text-gray-500 dark:text-gray-400">
-              {operation.summary}
-            </span>
-          </li>
-        </ul>
+        <%!-- Columns, so that every path and summary starts at the same
+             place: a path never wraps, and a summary is cut to one line
+             with the whole of it in its tooltip (`max-w-0` lets the cell
+             shrink below its text). --%>
+        <div class="max-h-56 overflow-auto rounded border border-gray-200 dark:border-gray-700">
+          <table
+            id={"pipelines-api-details-operations-#{@definition.id}"}
+            class="alternera-table alternera-table-compact text-xs"
+          >
+            <thead>
+              <tr>
+                <th class="w-16">Method</th>
+                <th>Path</th>
+                <th class="w-full">Summary</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={operation <- @operations}>
+                <td class="font-mono font-semibold whitespace-nowrap">
+                  {String.upcase(operation.method)}
+                </td>
+                <td class="font-mono whitespace-nowrap">{operation.path}</td>
+                <td
+                  class="max-w-0 truncate text-gray-500 dark:text-gray-400"
+                  title={operation.summary}
+                >
+                  {operation.summary}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div :if={sorted_labels(@definition) != []} class="space-y-1">

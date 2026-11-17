@@ -862,7 +862,11 @@ In the Text layout of a [pipeline](pipelines.md) or a
 [test](tests.md#the-text-layout) the assistant also suggests the text at
 the cursor (**Suggest**), in one request to your API backend (the one
 your conversations run on, else the first offered to you); the coding
-agent is not used for it. The request carries the text around the
+agent is not used for it. **Alt**+**\\** asks at once; with the
+**Suggest** switch on (this browser remembers it, and it starts off),
+each pause in typing at a line's end asks too, so it makes a request
+per pause. A comment (`# ...`) just above the cursor is read as what
+you want written there. The request carries the text around the
 cursor, up to 8,000 characters before it and 3,000 after it, scripts and
 any values written in them included, so a secret typed into the
 pipeline or test goes to that backend too (a value the tenant masks

@@ -312,10 +312,15 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
                   {render_slot(@title_center)}
                 </div>
                 <%!-- Under a tab bar the controls (a 40px close button) do
-                     not make the row taller than the title. --%>
+                     not make the row taller than the title: they hang
+                     into the body below, drawn over it (`relative z-10`;
+                     else the body, after them, covers the Assistant
+                     button's bottom). Not with a title centre: the row is
+                     then a size container, which cuts what hangs out of
+                     it. --%>
                 <div class={[
                   "ml-auto flex items-center gap-1",
-                  @tab_bar != [] && "-my-2",
+                  (@tab_bar != [] and @title_center == []) && "relative z-10 -my-2",
                   if(@title_center != [],
                     do: "alternera-modal-title-side justify-end",
                     else: "shrink-0"

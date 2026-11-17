@@ -291,7 +291,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
       diagnostics: [%{severity: "error"}]
     })
 
-    assert has_element?(view, "#wb-api-definition-unsaved")
+    assert has_element?(view, "#wb-api-definition-discard:not([disabled])")
     view |> element("#wb-api-definition-save") |> render_click()
     assert has_element?(view, "#p0-api-definition-document-form", "is not YAML")
     assert reload(ctx, ctx.definition).revision == 1
@@ -319,7 +319,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert saved.source == text
     assert saved.document["info"] == %{"title" => "Shop", "version" => "2"}
     assert saved.revision == 2
-    refute has_element?(view, "#wb-api-definition-unsaved")
+    refute has_element?(view, "#wb-api-definition-discard:not([disabled])")
     select_view(view, "drift")
     assert has_element?(view, "#p0-api-definition-drift-summary", "1 operations")
   end
@@ -352,9 +352,16 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
       |> LazyHTML.query("#p0-api-definition-document-text")
       |> LazyHTML.attribute("data-fields")
 
-    # The definition's own namespace (shop) is not a dependency.
-    assert [%{"namespace" => "common", "name" => "Common", "versions" => [release]}] =
-             Jason.decode!(fields)
+    # The definition's own namespace (shop) is not a dependency; the
+    # tenant's stored schemas come along for `registry:` references.
+    assert %{
+             "dependencies" => [
+               %{"namespace" => "common", "name" => "Common", "versions" => [release]}
+             ],
+             "schemas" => schemas
+           } = Jason.decode!(fields)
+
+    assert is_list(schemas)
 
     assert release["version"] == "1.2.0"
 
@@ -368,14 +375,14 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
       |> LazyHTML.query("#p0-api-definition-document-text")
       |> LazyHTML.attribute("data-fields")
 
-    assert [%{"versions" => versions}] = Jason.decode!(fields)
+    assert %{"dependencies" => [%{"versions" => versions}]} = Jason.decode!(fields)
     assert Enum.map(versions, & &1["version"]) |> Enum.sort() == ["1.2.0", "1.3.0"]
   end
 
   test "the footer's Save and Discard are disabled until something changes", ctx do
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
 
-    refute has_element?(view, "#wb-api-definition-unsaved")
+    refute has_element?(view, "#wb-api-definition-discard:not([disabled])")
     assert has_element?(view, "#wb-api-definition-save[disabled]")
     assert has_element?(view, "#wb-api-definition-discard[disabled][data-confirm]")
     refute has_element?(view, "#wb-api-definition-unsaved-guard")
@@ -386,7 +393,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     |> form("#p0-api-definition-settings-form", api_definition: %{description: "Changed"})
     |> render_change()
 
-    assert has_element?(view, "#wb-api-definition-unsaved", "Unsaved changes")
+    assert has_element?(view, "#wb-api-definition-discard:not([disabled])")
     refute has_element?(view, "#wb-api-definition-save[disabled]")
     refute has_element?(view, "#wb-api-definition-discard[disabled]")
     # A reload asks first; a navigation keeps the Workbench and its tab.
@@ -434,7 +441,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
         end)
 
       assert_receive {:bob, _client}, 2_000
-      assert has_element?(view, "#p0-api-definition-draft-others", "Bob")
+      assert has_element?(view, "#wb-api-definition-draft-others", "Bob")
 
       send(
         task.pid,
@@ -448,7 +455,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
       assert has_element?(view, ~s(#p0-api-definition-settings-form textarea), "Bob's") or
                has_element?(view, ~s(#p0-api-definition-settings-form [value="Bob's"]))
 
-      assert has_element?(view, "#wb-api-definition-unsaved")
+      assert has_element?(view, "#wb-api-definition-discard:not([disabled])")
 
       view
       |> form("#p0-api-definition-settings-form", api_definition: %{namespace: "shop2"})
@@ -522,7 +529,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     end)
 
     refute has_element?(view, "#p0-api-definition-error")
-    assert has_element?(view, "#wb-api-definition-unsaved")
+    assert has_element?(view, "#wb-api-definition-discard:not([disabled])")
 
     view |> element("#wb-api-definition-save") |> render_click()
     assert has_element?(view, "#p0-api-definition-error", "saved elsewhere")
@@ -531,7 +538,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     # Keep mine saves the draft over theirs at once.
     view |> element("#p0-api-definition-draft-keep-mine") |> render_click()
     assert reload(ctx, ctx.definition).description == "Mine"
-    refute has_element?(view, "#wb-api-definition-unsaved")
+    refute has_element?(view, "#wb-api-definition-discard:not([disabled])")
   end
 
   test "a save made elsewhere is read into a tab without unsaved edits", ctx do
@@ -554,7 +561,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
 
     assert has_element?(view, "#p0-api-definition-document-text", "x-alternera-note")
     refute has_element?(view, "#p0-api-definition-error")
-    refute has_element?(view, "#wb-api-definition-unsaved")
+    refute has_element?(view, "#wb-api-definition-discard:not([disabled])")
 
     # The tab's Save goes through: it read the stored row again.
     select_view(view, "settings")
@@ -692,6 +699,50 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert has_element?(view, "#p0-api-definition-check-traffic", "Check again")
   end
 
+  test "the check reads the time range picked, again when it changes", ctx do
+    for path <- ["/orders/1", "/orders/2"] do
+      AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+        url: "https://#{@host}#{path}",
+        status_code: 200
+      })
+    end
+
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    view |> element("#p0-api-definition-check-traffic") |> render_click()
+    render_async(view)
+    summary = "#p0-api-definition-traffic-summary"
+    assert has_element?(view, summary, "2 requests from the last 7 days")
+
+    # A check on show is read again for the new range.
+    view
+    |> element("#p0-api-definition-traffic-range")
+    |> render_change(%{"time_range" => "1440"})
+
+    render_async(view)
+    assert has_element?(view, summary, "2 requests from the last 24 hours")
+
+    # Custom waits for its dates, and Check traffic with them.
+    view
+    |> element("#p0-api-definition-traffic-range")
+    |> render_change(%{"time_range" => "custom"})
+
+    refute has_element?(view, summary)
+    assert has_element?(view, "#p0-api-definition-check-traffic[disabled]")
+
+    view
+    |> element("#p0-api-definition-traffic-date-from")
+    |> render_change(%{"date_from" => "2026-01-01T10:00", "date_to" => "2026-01-02T10:00"})
+
+    view |> element("#p0-api-definition-check-traffic") |> render_click()
+    render_async(view)
+
+    assert has_element?(
+             view,
+             summary,
+             "No request to the definition's hosts recorded from 1 Jan 10:00 to 2 Jan 10:00."
+           )
+  end
+
   test "a status's links stop at the newest five and say how many more there are", ctx do
     for n <- 1..7 do
       AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
@@ -750,7 +801,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
 
     assert has_element?(view, "#p0-api-definition-inferred", "1 body recorded only in part")
     assert has_element?(view, "#p0-api-definition-inferred", "under carts/ in the registry")
-    assert has_element?(view, "#wb-api-definition-unsaved")
+    assert has_element?(view, "#wb-api-definition-discard:not([disabled])")
     assert reload(ctx, empty).revision == 1
 
     view |> element("#wb-api-definition-save") |> render_click()

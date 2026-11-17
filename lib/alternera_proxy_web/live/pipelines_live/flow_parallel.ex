@@ -51,6 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   @reading_note "Read-only on this tab: change the pipeline on Configuration."
 
   @type t :: %{
+          optional(:presence) => %{clients: [map()], me: String.t() | nil},
           host: PipelineEditorHost.state(),
           session: %{editor_id: String.t(), pid: pid(), client_id: String.t()} | nil,
           reveal: {String.t(), reference()} | nil,
@@ -66,6 +67,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   out (`{:pipeline_editor_draft, draft, outer_ids}`), `called_drafts` the
   drafts of the flows open beside it that its preview runs in place of
   saved pipelines (`Workbench.PipelineFlowItem.sync_called_drafts/2`).
+  `presence`, once the editor has told it, is who is in its draft, for the
+  Workbench's title row (`FlowComponents.frame_presence/1`).
   """
   @spec new() :: t()
   def new,
@@ -239,23 +242,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
   @doc """
   Lets go of the editor's editing session: the layout went back to the
-  canvas, or the host stopped drawing it. The draft stays.
+  canvas, or the host stopped drawing it. The draft stays; who was in it
+  as the editor saw it (`presence`, the Workbench's title row) goes, so
+  the next editor's word is the first one shown.
   """
   @spec leave(map()) :: map()
-  def leave(%{parallel: %{session: nil}} = state), do: put_in(state.parallel.draft, nil)
+  def leave(%{parallel: %{session: nil} = parallel} = state),
+    do: %{state | parallel: parallel |> Map.put(:draft, nil) |> Map.delete(:presence)}
 
   def leave(%{parallel: parallel} = state) do
     ModalEditorNav.leave(parallel.session)
 
-    %{
-      state
-      | parallel: %{
-          parallel
-          | session: nil,
-            host: PipelineEditorHost.stay(parallel.host),
-            draft: nil
-        }
-    }
+    parallel =
+      %{
+        parallel
+        | session: nil,
+          host: PipelineEditorHost.stay(parallel.host),
+          draft: nil
+      }
+      |> Map.delete(:presence)
+
+    %{state | parallel: parallel}
   end
 
   @doc """

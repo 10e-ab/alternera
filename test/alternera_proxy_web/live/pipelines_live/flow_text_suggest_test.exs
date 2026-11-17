@@ -72,7 +72,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextSuggestTest do
 
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=text")
     assert has_element?(view, "#pipeline-text[data-ai='true']")
-    assert has_element?(view, "#pipeline-text-suggest")
+    assert has_element?(view, "#pipeline-text-suggest[role='switch'][aria-checked='false']")
 
     view
     |> element("#pipeline-text")

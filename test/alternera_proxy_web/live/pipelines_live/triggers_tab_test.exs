@@ -639,7 +639,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
       assert has_element?(reopened, "#p0-trigger-batch-size[value='8']")
       assert has_element?(reopened, "#p0-trigger-retry-base[value='2000']")
       assert has_element?(reopened, "#p0-trigger-retry-max[value='60000']")
-      refute has_element?(reopened, "#wb-trigger-unsaved")
+      refute has_element?(reopened, "#wb-trigger-discard:not([disabled])")
     end
 
     test "a source trigger's save keeps its source and settings", ctx do
@@ -960,7 +960,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
                ~s(value="#{ctx.pipeline.name}")
 
       assert has_element?(view, "#p0-trigger-input-queue")
-      refute has_element?(view, "#wb-trigger-unsaved")
+      refute has_element?(view, "#wb-trigger-discard:not([disabled])")
     end
   end
 end

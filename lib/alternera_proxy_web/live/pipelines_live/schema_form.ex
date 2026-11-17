@@ -35,6 +35,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.YamlText
+  alias AlterneraProxyWeb.Components.EditorFind
 
   @log "[PipelinesLive.SchemaForm]"
 
@@ -483,10 +484,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
       "the text's code editor takes the height its parent's flex column leaves " <>
         "(`data-fill` on the LuaEditor textarea; the Workbench's editor)"
 
+  slot :lead,
+    doc:
+      "what goes first on a saved schema's line of facts (its API definition); " <>
+        "a new schema's goes above the form"
+
   @doc """
   The form's inputs: the error callout, the name (on New only) and the
   reference, the description, the labels rows and the text's code editor.
-  The labels rows send `add_label` and `remove_label` to `target`.
+  A saved schema's facts take one line: `lead`, its revision and its
+  reference (its name is the tab's title). The labels rows send
+  `add_label` and `remove_label` to `target`.
   """
   def fields(assigns) do
     ~H"""
@@ -536,22 +544,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
           autocomplete="off"
         />
       <% true -> %>
-        <div>
-          <span class="block text-sm font-medium text-gray-700 dark:text-gray-200">
-            Name
-          </span>
-          <p id={@dom_prefix <> "pipelines-schema-form-name"} class="mt-2 font-mono text-sm">
-            {@editing.name}
-            <span class="ml-2 text-xs font-sans text-gray-500 dark:text-gray-300">
-              revision {@editing.revision}
-            </span>
-          </p>
-        </div>
+        <%!-- Saved: the name is the tab's title, the rest the line below. --%>
     <% end %>
 
-    <div class="flex items-center gap-2 text-sm">
-      <span class="text-gray-500 dark:text-gray-300">Refer to it as</span>
-      <code id={@dom_prefix <> "pipelines-schema-ref"} class="font-mono text-xs">
+    <%!-- A saved schema: one line, `lead` (its API definition), its
+         revision and its reference. --%>
+    <div
+      id={@dom_prefix <> "pipelines-schema-facts"}
+      class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-500 dark:text-gray-300"
+    >
+      <%= if @editing != :new do %>
+        {render_slot(@lead)}
+        <span aria-hidden="true">·</span>
+        <span id={@dom_prefix <> "pipelines-schema-revision"}>revision {@editing.revision}</span>
+        <span aria-hidden="true">·</span>
+      <% end %>
+      <span>Refer to it as</span>
+      <code
+        id={@dom_prefix <> "pipelines-schema-ref"}
+        class="font-mono text-xs text-gray-900 dark:text-gray-100"
+      >
         {ref_text(form_name(@editing, @form, @namespace))}
       </code>
       <.copy_button
@@ -659,13 +671,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
       id={@dom_prefix <> "pipelines-schema-body-block"}
       class={@fill && "flex flex-1 flex-col"}
     >
-      <label
-        id={@dom_prefix <> "pipelines-schema-body-label"}
-        for={@dom_prefix <> "pipelines-schema-body"}
-        class="block text-sm font-medium text-gray-700 dark:text-gray-200"
-      >
-        JSON Schema (YAML)
-      </label>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <label
+          id={@dom_prefix <> "pipelines-schema-body-label"}
+          for={@dom_prefix <> "pipelines-schema-body"}
+          class="block text-sm font-medium text-gray-700 dark:text-gray-200"
+        >
+          JSON Schema (YAML)
+        </label>
+        <EditorFind.editor_find
+          id={@dom_prefix <> "pipelines-schema-body-find"}
+          target_id={@dom_prefix <> "pipelines-schema-body"}
+          placeholder="Find in schema"
+        />
+      </div>
       <p class="text-xs text-gray-500 dark:text-gray-300">
         Kept as written, comments included. JSON pasted in is turned into YAML.
       </p>
@@ -680,7 +699,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
         "convert_json" and comes back as YAML. --%>
       <div
         id={@dom_prefix <> "pipelines-schema-body-cm"}
-        class={["mt-2", @fill && "min-h-64 flex-1 basis-0"]}
+        class={["mt-2", @fill && "min-h-96 flex-1 basis-0"]}
         phx-update="ignore"
       >
       </div>
@@ -692,6 +711,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
         phx-hook="LuaEditor"
         data-language="json_schema_yaml"
         data-paste-json="convert_json"
+        data-find="true"
         data-fields={Jason.encode!(ref_names(@names, @editing, @form, @namespace))}
         data-editor-parent={@dom_prefix <> "pipelines-schema-body-cm"}
         data-editor-src={~p"/assets/js/lua_editor.js"}

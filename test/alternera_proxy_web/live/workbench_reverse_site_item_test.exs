@@ -83,17 +83,17 @@ defmodule AlterneraProxyWeb.WorkbenchReverseSiteItemTest do
     view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
 
     assert has_element?(view, "#workbench-tab-0-select", "Public API")
-    refute has_element?(view, "#wb-reverse-site-unsaved")
+    refute has_element?(view, "#wb-reverse-site-discard:not([disabled])")
 
     change(view, %{"upstream_port" => "9090", "send_server_timing" => "true"})
-    assert has_element?(view, "#wb-reverse-site-unsaved")
+    assert has_element?(view, "#wb-reverse-site-discard:not([disabled])")
 
     view |> element("#wb-reverse-site-save") |> render_click()
 
     saved = reload(site, tenant)
     assert saved.upstream_port == 9090
     assert saved.send_server_timing
-    refute has_element?(view, "#wb-reverse-site-unsaved")
+    refute has_element?(view, "#wb-reverse-site-discard:not([disabled])")
   end
 
   test "unticking a box is a change that saves", %{conn: conn, tenant: tenant, site: site} do
@@ -133,7 +133,7 @@ defmodule AlterneraProxyWeb.WorkbenchReverseSiteItemTest do
     change(view, %{"name" => "Renamed"})
     view |> element("#wb-reverse-site-discard") |> render_click()
 
-    refute has_element?(view, "#wb-reverse-site-unsaved")
+    refute has_element?(view, "#wb-reverse-site-discard:not([disabled])")
     assert has_element?(view, ~s(#p0-reverse-site-name[value="Public API"]))
     assert reload(site, tenant).name == "Public API"
   end
@@ -227,7 +227,7 @@ defmodule AlterneraProxyWeb.WorkbenchReverseSiteItemTest do
     refute reload(site, tenant).enabled
     assert has_element?(view, "#p0-reverse-site-enabled-label", "Not served")
     # The rename is still unsaved; saving it does not serve the site again.
-    assert has_element?(view, "#wb-reverse-site-unsaved")
+    assert has_element?(view, "#wb-reverse-site-discard:not([disabled])")
 
     view |> element("#wb-reverse-site-save") |> render_click()
     saved = reload(site, tenant)

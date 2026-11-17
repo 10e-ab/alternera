@@ -191,6 +191,21 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.TrafficDriftTest do
              TrafficDrift.report(library, ctx.user)
   end
 
+  test ":since and :until read the window they name", ctx do
+    now = DateTime.utc_now()
+    ago = &DateTime.add(now, -&1 * 86_400, :second)
+    base = "https://#{@host}/v1"
+
+    exchange(ctx, "GET", base <> "/orders/1", %{requested_at: ago.(1)})
+    exchange(ctx, "GET", base <> "/orders/2", %{requested_at: ago.(3)})
+    exchange(ctx, "GET", base <> "/orders/3", %{requested_at: ago.(6)})
+
+    assert {:ok, %{read: 1}} =
+             TrafficDrift.report(ctx.definition, ctx.user, since: ago.(4), until: ago.(2))
+
+    assert {:ok, %{read: 2}} = TrafficDrift.report(ctx.definition, ctx.user, since: ago.(4))
+  end
+
   test "another tenant's traffic is not read", ctx do
     other = TestHelpers.create_tenant()
     create_http_exchange(other, %{url: "https://#{@host}/v1/orders/1"})

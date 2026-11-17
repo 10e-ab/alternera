@@ -495,7 +495,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         title="Drag to resize; double-click for half and half"
         data-workbench-divider
         class={[
-          "group relative shrink-0 bg-gray-200 hover:bg-blue-400 focus:bg-blue-500 focus:outline-none dark:bg-gray-700 dark:hover:bg-blue-500",
+          "group relative shrink-0 bg-gray-200 hover:bg-blue-400 focus-visible:bg-blue-500 focus:outline-none dark:bg-gray-700 dark:hover:bg-blue-500",
           if(@down?, do: "h-1.5 w-full cursor-row-resize", else: "h-full w-1.5 cursor-col-resize")
         ]}
       >

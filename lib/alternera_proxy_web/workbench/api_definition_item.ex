@@ -144,8 +144,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.Components.AskAssistant
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
   alias AlterneraProxyWeb.PipelinesLive.SchemaForm
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -156,6 +158,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxyWeb.Workbench.EditorActions
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
+  alias AlterneraProxyWeb.Workbench.TrafficWindow
 
   @log "[Workbench.ApiDefinitionItem]"
 
@@ -376,6 +379,41 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
 
+  # The others in the shared draft, on the frame's title row beside the
+  # heading (unsplit; split, the component draws them itself).
+  @impl Workbench.Item
+  def title_center(assigns) do
+    ~H"""
+    <.draft_others id="wb-api-definition-draft-others" state={@state} />
+    """
+  end
+
+  @impl Workbench.Item
+  def title_center?(state), do: ApiDefinitionDraft.others(state) != []
+
+  attr :id, :string, required: true
+  attr :state, :map, required: true
+
+  # Who else is in the shared draft (`ApiDefinitionDraft`): what they
+  # change shows in the tab as they make it.
+  defp draft_others(assigns) do
+    ~H"""
+    <span
+      :if={ApiDefinitionDraft.others(@state) != []}
+      id={@id}
+      class="flex flex-wrap items-center gap-1 text-sm font-normal text-gray-600 dark:text-gray-300"
+    >
+      <.icon name="hero-users" class="h-4 w-4" /> Also in this draft:
+      <.alternera_badge
+        :for={client <- ApiDefinitionDraft.others(@state)}
+        color={if(client[:client_kind] in [:agent, "agent"], do: "purple", else: "sky")}
+      >
+        {client[:name] || "someone"}{if client[:mode] in [:watch, "watch"], do: " (reading)"}
+      </.alternera_badge>
+    </span>
+    """
+  end
+
   # The tab's shared draft, while it is in one.
   @impl Workbench.Item
   def editing_key(%{state: %{draft: %{key: key}}}), do: key
@@ -471,6 +509,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       fixable: 0,
       # The traffic check: nil until Check traffic is pressed.
       traffic: nil,
+      # The time range it reads (`TrafficWindow`), the last 7 days at first.
+      traffic_window: Map.get(keep, :traffic_window, TrafficWindow.default()),
       # The Fix drifts wizard (`ApiDefinitionFixWizard`): nil while closed,
       # and closed again by a reload.
       fix: nil,
@@ -485,6 +525,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       error: nil,
       sites: ApiDefinitionForm.sites(tenant_id, user),
       dependency_choices: dependency_choices(tenant_id, definition.namespace),
+      # The tenant's stored schemas, for the editor's `registry:` references.
+      schema_names: SchemaForm.names(tenant_id, user),
       write_access: access,
       can_write?: PipelineWriteAccess.granted?(access),
       reimport: Map.get(keep, :reimport),
@@ -670,10 +712,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   # The traffic check, or why there is none (`TrafficDrift.report/3`
   # logged it).
-  defp traffic(definition, side, user, pipelines) do
-    case TrafficDrift.report(definition, user, side: side, pipelines: pipelines) do
+  defp traffic(definition, side, user, pipelines, window) do
+    opts = [side: side, pipelines: pipelines] ++ window.opts
+
+    case TrafficDrift.report(definition, user, opts) do
       {:ok, report} ->
-        {:ok, report}
+        {:ok, Map.put(report, :window_phrase, window.phrase)}
 
       {:error, message} ->
         Logger.warning(
@@ -724,6 +768,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
      |> assign(:state, tab.state)
      |> assign(:fix_running, fix_running?(socket, tab.state))
      |> assign(:current_user, current_user)
+     # Unsplit, the frame's title row draws `title_center/1`.
+     |> assign(:in_frame?, Map.get(assigns, :in_frame?, false))
      # The user's timezone (`WorkbenchLive`), for the times of exchanges.
      |> assign(:timezone, assigns[:timezone] || "UTC")
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
@@ -873,15 +919,20 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # Check traffic: the recorded requests to the hosts against the side's
   # document, read now and only now, in a task, so that the Workbench
   # stays live while thousands of bodies are read and checked.
-  def handle_event("check_traffic", _params, socket) do
-    %{state: %{definition: definition, side: side} = state, current_user: user} = socket.assigns
-    pipelines = traffic_pipelines(state)
+  def handle_event("check_traffic", _params, socket),
+    do: {:noreply, check_traffic(socket, socket.assigns.state)}
 
-    {:noreply,
-     socket
-     |> assign(:traffic_checking, true)
-     |> start_async(:traffic_check, fn -> {side, traffic(definition, side, user, pipelines)} end)}
-  end
+  # The check's time range (`TrafficWindow`): a check on show, or on its
+  # way, is read again for the new window, else the new window waits for
+  # Check traffic.
+  def handle_event("traffic_range", %{"time_range" => value}, socket),
+    do: traffic_window(socket, &TrafficWindow.change_range(&1, value))
+
+  def handle_event("traffic_step", %{"dir" => dir}, socket),
+    do: traffic_window(socket, &TrafficWindow.step(&1, dir, socket.assigns.timezone))
+
+  def handle_event("traffic_dates", %{"date_from" => from, "date_to" => to}, socket),
+    do: traffic_window(socket, &TrafficWindow.change_dates(&1, from, to))
 
   def handle_event("drift_filter", %{"filter" => filter}, socket)
       when filter in @drift_filter_values,
@@ -1089,12 +1140,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         pipeline ->
           definition = state.definition
           user = socket.assigns.current_user
+          window = traffic_read(state, socket.assigns.timezone)
 
           {:noreply,
            socket
            |> assign(:adding, pipeline.id)
            |> start_async(:add_from_traffic, fn ->
-             {:pipeline, pipeline, recorded(definition, user)}
+             {:pipeline, pipeline, recorded(definition, user, window)}
            end)}
       end
     end)
@@ -1107,12 +1159,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     with_write(socket, "add traffic to an API definition", fn socket ->
       definition = socket.assigns.state.definition
       user = socket.assigns.current_user
+      window = traffic_read(socket.assigns.state, socket.assigns.timezone)
 
       {:noreply,
        socket
        |> assign(:adding, "#{method} #{path}")
        |> start_async(:add_from_traffic, fn ->
-         {:group, method, path, recorded(definition, user)}
+         {:group, method, path, recorded(definition, user, window)}
        end)}
     end)
   end
@@ -1283,11 +1336,14 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   # The traffic check's result, for the side it was read on; one for a
   # side switched away from since is dropped.
-  def handle_async(:traffic_check, {:ok, {side, result}}, socket) do
+  # A check for another side or another time range than the tab's now is
+  # dropped: the range changed while it ran (`traffic_window/2` started
+  # one for the new range, whose answer is the last).
+  def handle_async(:traffic_check, {:ok, {side, window, result}}, socket) do
     socket = assign(socket, :traffic_checking, false)
     state = socket.assigns.state
 
-    if state.side == side,
+    if state.side == side and state.traffic_window == window,
       do: push_state(socket, %{state | traffic: result}),
       else: {:noreply, socket}
   end
@@ -1462,11 +1518,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp refresh_releases(state, user) do
     state =
-      Map.put(
-        state,
+      state
+      |> Map.put(
         :dependency_choices,
         dependency_choices(state.tenant_id, state.definition.namespace)
       )
+      |> Map.put(:schema_names, SchemaForm.names(state.tenant_id, user))
 
     case state.releases do
       %{} -> with_releases(state, user)
@@ -1516,7 +1573,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         :operations_open,
         :all_facts,
         :undocumented_open,
-        :release_form
+        :release_form,
+        :traffic_window
       ])
 
   defp with_write(socket, action, fun) do
@@ -2230,12 +2288,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     end
   end
 
-  # The recorded traffic to the definition's hosts, read as `user` within
-  # their masking access (`Traffic.samples/4`, which logs a failure).
-  defp recorded(definition, user) do
+  # The recorded traffic to the definition's hosts in the check's time
+  # range, read as `user` within their masking access
+  # (`Traffic.samples/4`, which logs a failure).
+  defp recorded(definition, user, window) do
     case ApiDefinitions.hosts(definition) do
       {:ok, [_ | _] = hosts} ->
-        Traffic.samples(definition.tenant_id, hosts, user)
+        Traffic.samples(definition.tenant_id, hosts, user, window.opts)
 
       {:ok, []} ->
         {:ok, []}
@@ -2248,6 +2307,56 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
         {:error, "the definition's hosts could not be read"}
     end
+  end
+
+  defp traffic_window(socket, change) do
+    state = socket.assigns.state
+    window = change.(state.traffic_window)
+
+    cond do
+      window == state.traffic_window ->
+        {:noreply, socket}
+
+      (state.traffic != nil or socket.assigns.traffic_checking) and
+          TrafficWindow.ready?(window) ->
+        state = %{state | traffic_window: window}
+        socket |> check_traffic(state) |> push_state(state)
+
+      true ->
+        push_state(socket, %{state | traffic_window: window, traffic: nil})
+    end
+  end
+
+  # Check traffic: the recorded requests to the hosts in the picked time
+  # range against the side's document, read now and only now, in a task,
+  # so that the Workbench stays live while thousands of bodies are read
+  # and checked.
+  defp check_traffic(socket, %{definition: definition, side: side} = state) do
+    user = socket.assigns.current_user
+    pipelines = traffic_pipelines(state)
+    window = traffic_read(state, socket.assigns.timezone)
+    picked = state.traffic_window
+
+    if TrafficWindow.ready?(picked) do
+      socket
+      |> assign(:traffic_checking, true)
+      |> start_async(:traffic_check, fn ->
+        {side, picked, traffic(definition, side, user, pipelines, window)}
+      end)
+    else
+      socket
+    end
+  end
+
+  # What a read of the traffic takes from the picked window: its bounds
+  # as `Traffic.samples/4` options, and its name for the summary.
+  defp traffic_read(state, timezone) do
+    {since, until} = TrafficWindow.bounds(state.traffic_window, timezone)
+
+    %{
+      opts: [since: since, until: until],
+      phrase: TrafficWindow.phrase(state.traffic_window, timezone)
+    }
   end
 
   # The undocumented pipelines the traffic check groups requests by
@@ -2371,21 +2480,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         >
           base path <span class="font-mono">{@state.definition.base_path}</span>
         </span>
-        <%!-- The others in the shared draft (`ApiDefinitionDraft`): what they
-             change shows here as they make it. --%>
-        <span
-          :if={ApiDefinitionDraft.others(@state) != []}
+        <%!-- Split in panes the frame has no title row: the others in the
+             draft are named here instead (`title_center/1`). --%>
+        <.draft_others
+          :if={not @in_frame?}
           id={@dom_prefix <> "api-definition-draft-others"}
-          class="flex items-center gap-1 text-gray-600 dark:text-gray-300"
-        >
-          <.icon name="hero-users" class="h-4 w-4" /> Also in this draft:
-          <.alternera_badge
-            :for={client <- ApiDefinitionDraft.others(@state)}
-            color={if(client[:client_kind] in [:agent, "agent"], do: "purple", else: "sky")}
-          >
-            {client[:name] || "someone"}{if client[:mode] in [:watch, "watch"], do: " (reading)"}
-          </.alternera_badge>
-        </span>
+          state={@state}
+        />
       </div>
 
       <.callout
@@ -2979,7 +3080,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             id={@dom_prefix <> "api-definition-refresh"}
             phx-click="refresh"
             phx-target={@myself}
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs h-[26px]"
           >
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
           </button>
@@ -3163,6 +3264,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           <.traffic_check
             :if={report.hosts != []}
             traffic={@state.traffic}
+            window={@state.traffic_window}
             definition_name={@state.definition.name}
             checking={@traffic_checking}
             adding={@adding}
@@ -3179,6 +3281,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   attr :traffic, :any, required: true
+  attr :window, :map, required: true, doc: "The time range read (`TrafficWindow`)"
   attr :definition_name, :string, required: true
   attr :checking, :boolean, required: true
   attr :adding, :any, required: true
@@ -3189,19 +3292,25 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   attr :dom_prefix, :string, required: true
   attr :myself, :any, required: true
 
-  # The traffic check: a button, then what the recorded requests say.
+  # The traffic check: its time range and a button, then what the
+  # recorded requests say.
   defp traffic_check(assigns) do
     ~H"""
     <section id={@dom_prefix <> "api-definition-traffic"} class="space-y-2 pt-2">
-      <div class="flex flex-wrap items-center gap-2">
+      <form
+        id={@dom_prefix <> "api-definition-traffic-window"}
+        class="flex flex-wrap items-center gap-2"
+        phx-submit="check_traffic"
+        phx-target={@myself}
+      >
         <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">Recorded traffic</h3>
         <button
           type="button"
           id={@dom_prefix <> "api-definition-check-traffic"}
           phx-click="check_traffic"
           phx-target={@myself}
-          disabled={@checking}
-          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+          disabled={@checking or not TrafficWindow.ready?(@window)}
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs h-[26px]"
         >
           <.icon name="hero-signal" class="w-3.5 h-3.5 mr-1" />
           {cond do
@@ -3210,9 +3319,45 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             true -> "Check traffic"
           end}
         </button>
-      </div>
+        <.range_select
+          id={@dom_prefix <> "api-definition-traffic-range"}
+          name="time_range"
+          label="Time range of the traffic"
+          range={@window.range}
+          anchor={@window.anchor}
+          date_from={@window.date_from}
+          date_to={@window.date_to}
+          timezone={@timezone}
+          default={TrafficWindow.default_range()}
+          compact
+          step_event="traffic_step"
+          step_target={@myself}
+          phx-change="traffic_range"
+          phx-target={@myself}
+        />
+        <%= if @window.range == :custom do %>
+          <FlowExecutionsPanel.date_field
+            id={@dom_prefix <> "api-definition-traffic-date-from"}
+            name="date_from"
+            label="From"
+            value={@window.date_from}
+            error={@window.errors[:date_from]}
+            event="traffic_dates"
+            target={@myself}
+          />
+          <FlowExecutionsPanel.date_field
+            id={@dom_prefix <> "api-definition-traffic-date-to"}
+            name="date_to"
+            label="To"
+            value={@window.date_to}
+            error={@window.errors[:date_to]}
+            event="traffic_dates"
+            target={@myself}
+          />
+        <% end %>
+      </form>
       <p :if={is_nil(@traffic)} class="text-xs text-gray-500 dark:text-gray-300">
-        Checks the requests recorded to the definition's hosts in the last {Traffic.window_days()} days (the newest {format_count(
+        Checks the requests recorded to the definition's hosts in the time range picked (the newest {format_count(
           Traffic.limit()
         )}) against the {if(@side == :live, do: "released", else: "saved")} document: statuses it does not list, bodies its schemas refuse, and requests no operation matches.
       </p>
@@ -3528,15 +3673,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   defp ids([]), do: ""
   defp ids(examples), do: "; exchanges " <> Enum.map_join(examples, ", ", & &1.id)
 
-  defp traffic_summary(%{read: 0, window_days: days}),
-    do: "No request to the definition's hosts was recorded in the last #{days} days."
+  defp traffic_summary(%{read: 0, window_phrase: window}),
+    do: "No request to the definition's hosts recorded #{window}."
 
   defp traffic_summary(traffic) do
     drifting = Enum.count(traffic.operations, & &1.drift?)
 
     [
-      "#{format_count(traffic.read)} #{plural(traffic.read, "request")} from the last " <>
-        "#{traffic.window_days} days" <>
+      "#{format_count(traffic.read)} #{plural(traffic.read, "request")} " <>
+        traffic.window_phrase <>
         if(traffic.read >= traffic.limit,
           do: " (the newest #{format_count(traffic.limit)})",
           else: ""
@@ -3904,13 +4049,20 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         phx-target={@myself}
         class="flex flex-1 flex-col"
       >
-        <label
-          id={@dom_prefix <> "api-definition-document-label"}
-          for={@dom_prefix <> "api-definition-document-text"}
-          class="block text-sm font-medium text-gray-700 dark:text-gray-200"
-        >
-          OpenAPI document (YAML)
-        </label>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <label
+            id={@dom_prefix <> "api-definition-document-label"}
+            for={@dom_prefix <> "api-definition-document-text"}
+            class="block text-sm font-medium text-gray-700 dark:text-gray-200"
+          >
+            OpenAPI document (YAML)
+          </label>
+          <EditorFind.editor_find
+            id={@dom_prefix <> "api-definition-document-find"}
+            target_id={@dom_prefix <> "api-definition-document-text"}
+            placeholder="Find in document"
+          />
+        </div>
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Kept as written, comments included; JSON pasted in is turned into YAML. Schemas are referred to as <code class="font-mono">{"$ref: registry:<name>"}</code>; Download writes them back as components.
         </p>
@@ -3930,8 +4082,14 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           spellcheck="false"
           phx-hook="LuaEditor"
           data-language="yaml"
-          data-fields={Jason.encode!(Map.get(@state, :dependency_choices, []))}
+          data-fields={
+            Jason.encode!(%{
+              dependencies: Map.get(@state, :dependency_choices, []),
+              schemas: Map.get(@state, :schema_names, [])
+            })
+          }
           data-paste-json="convert_json"
+          data-find="true"
           data-editor-parent={@dom_prefix <> "api-definition-document-cm"}
           data-editor-src={~p"/assets/js/lua_editor.js"}
           data-labelled-by={@dom_prefix <> "api-definition-document-label"}

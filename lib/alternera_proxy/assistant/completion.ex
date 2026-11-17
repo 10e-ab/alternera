@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Assistant.Completion do
   the start of the other, `@before_chars` and `@after_chars`), what the
   document is (a pipeline, with the plugins and their settings' keys from
   `Pipelines.Catalogue`; a test, with the condition types) and is told to
+  take a comment just before the cursor as the user's request, and to
   answer with the text to insert alone; `clean/1` takes off a code fence it
   wraps it in anyway. One pair of switches covers both layouts.
   """
@@ -54,6 +55,10 @@ defmodule AlterneraProxy.Assistant.Completion do
   req (headers, body, query, path, method), res in after, vars, and returns
   the value for its target.
 
+  A comment (`# ...`) on the lines just before the cursor is the user's
+  request: write what it asks for, in the document's YAML, below it, and
+  leave the comment as it is. Otherwise continue what the cursor is in.
+
   Reply with only the text to insert at <CURSOR>: no explanation, no code
   fence, nothing the document already has before or after the cursor. Keep
   the indentation of the lines around it. Insert at most about 15 lines.
@@ -76,6 +81,10 @@ defmodule AlterneraProxy.Assistant.Completion do
   answer_over_pipeline, assertions ({combinator: and|or, assertions: [...],
   groups: [...]}, what a spy checks), similarity_config, url_pattern_config,
   ignored_diff_patterns.
+
+  A comment (`# ...`) on the lines just before the cursor is the user's
+  request: write what it asks for, in the document's YAML, below it, and
+  leave the comment as it is. Otherwise continue what the cursor is in.
 
   Reply with only the text to insert at <CURSOR>: no explanation, no code
   fence, nothing the document already has before or after the cursor. Keep
