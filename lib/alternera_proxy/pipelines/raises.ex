@@ -197,12 +197,24 @@ defmodule AlterneraProxy.Pipelines.Raises do
             {type, status} -> {type, status}
             type -> {type, nil}
           end)
-          |> Enum.uniq_by(fn {type, _status} -> type end)
+          |> declared_first()
 
         :error ->
           [{:others, nil}]
       end
     end
+  end
+
+  # Each type once, where it first appears, with the status any of its
+  # entries declares: a plain entry does not hide a `{type, status}` one.
+  @doc false
+  def declared_first(entries) do
+    declared =
+      for {type, status} when is_integer(status) <- entries, into: %{}, do: {type, status}
+
+    entries
+    |> Enum.uniq_by(fn {type, _status} -> type end)
+    |> Enum.map(fn {type, status} -> {type, Map.get(declared, type, status)} end)
   end
 
   defp variables(module, settings) do

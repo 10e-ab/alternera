@@ -177,6 +177,11 @@ defmodule AlterneraProxy.Pipelines.ResponsesTest do
 
       assert [%{type: "rate_limited", status: "429"}] = types
     end
+
+    test "a plain entry does not hide the status another entry declares for the type" do
+      entries = [{"twice", nil}, {"other", nil}, {"twice", 409}]
+      assert Raises.declared_first(entries) == [{"twice", 409}, {"other", nil}]
+    end
   end
 
   describe "around/2 and proxy/2" do
