@@ -263,8 +263,8 @@ defmodule AlterneraProxy.Plugin.LocationTest do
 
     # A body held in a file reaches only a step that takes handles
     # (`body_handles?/1`): whole, it is handed back unread; by a path it is
-    # read, at most 16 MiB.
-    test "a body handle: whole as it is, by path read within 16 MiB" do
+    # read, within the exchange's body limit the view carries.
+    test "a body handle: whole as it is, by path read within the exchange's body limit" do
       dir = Path.join(System.tmp_dir!(), "location_#{System.unique_integer([:positive])}")
       File.mkdir_p!(dir)
       on_exit(fn -> File.rm_rf(dir) end)
@@ -286,25 +286,31 @@ defmodule AlterneraProxy.Plugin.LocationTest do
              ) == {:ok, 2}
 
       # The size comes from the handle: the file is never opened.
+      limit = 16 * 1024 * 1024
+
+      limited = fn body ->
+        Map.put(view(%{request_body: body}), :limits, %{body_bytes: %{request_body: limit}})
+      end
+
       huge = {:file, Path.join(dir, "gone"), 17 * 1024 * 1024}
 
       assert {:error, message} =
-               Location.read(
-                 parse!(%{"in" => "request_body", "path" => "a"}),
-                 view(%{request_body: huge})
-               )
+               Location.read(parse!(%{"in" => "request_body", "path" => "a"}), limited.(huge))
 
-      assert message =~ "17 MiB"
-      assert message =~ "16 MiB"
+      assert message =~ "#{17 * 1024 * 1024} bytes"
+      assert message =~ "body limit of #{limit} bytes"
 
       # Just over the limit reads as over it.
-      over = {:file, Path.join(dir, "gone"), 16 * 1024 * 1024 + 1}
+      over = {:file, Path.join(dir, "gone"), limit + 1}
 
-      assert {:error, "the body is 17 MiB" <> _} =
-               Location.read(
-                 parse!(%{"in" => "request_body", "path" => "a"}),
-                 view(%{request_body: over})
-               )
+      assert {:error, "the body is " <> rest} =
+               Location.read(parse!(%{"in" => "request_body", "path" => "a"}), limited.(over))
+
+      assert rest =~ "#{limit + 1} bytes, over"
+
+      # Within the limit the file is read.
+      assert Location.read(parse!(%{"in" => "request_body", "path" => "a.b"}), limited.(file)) ==
+               {:ok, 2}
     end
 
     test "variables" do
