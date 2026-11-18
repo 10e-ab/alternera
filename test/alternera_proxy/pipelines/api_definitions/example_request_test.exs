@@ -197,6 +197,23 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       end
     end
 
+    test "a path value as sent that decodes to a dot segment is a gap" do
+      for raw <- ["%2e%2e", "..%2F", "%2E", "a%2F..%2Fb"] do
+        body = %{"request" => %{"path" => %{"id" => %{"serializedValue" => raw}}}}
+        assert {:ok, request} = build("GET /orders/{id}", body)
+        assert request.url == "https://api.example.com/v1/orders/{id}?limit=10"
+
+        assert request.gaps == [
+                 "path parameter id decodes to a . or .. segment, which would move up the path"
+               ]
+      end
+
+      body = %{"request" => %{"path" => %{"id" => %{"serializedValue" => "a%2Fb"}}}}
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      assert request.url == "https://api.example.com/v1/orders/a%2Fb?limit=10"
+      assert request.gaps == []
+    end
+
     test "a query value as sent with # or a space is a gap" do
       for raw <- ["a#b", "a b"] do
         body = %{

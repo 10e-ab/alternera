@@ -17,15 +17,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       percent-encoded again (only a non-ASCII byte is); a header value, or any value written as
       sent, with a control character (a line break), a header name that is not an HTTP token,
       a path value of `.` or `..`, a path value written as sent with a
-      `/`, `?`, `#` or a space, a query value written as sent with a `#` or a
-      space, a cookie value written as sent with a `;`, and a second
+      `/`, `?`, `#` or a space or that decodes to a `.` or `..` segment, a
+      query value written as sent with a `#` or a space (an `&` or `=` stays:
+      an exploded value is several pairs as sent), a cookie value written as sent with a `;`, and a second
       spelling of a header name are gaps. The `Cookie` and `Content-Type`
       Try writes win over an example's.
     * **Body**: a `serializedValue` as it is; a `value` or `dataValue`
       JSON-encoded under a JSON media type and sent as it is when it is
       text under any other; anything else, and an `externalValue` (the
       proxy never fetches a URL a document names), is a gap. The media
-      type is the `Content-Type`.
+      type is the `Content-Type`, kept on a gap for the body filled in.
     * **Styles**: only OpenAPI's defaults (`simple` for a path or a
       header, `form` for a query or a cookie), on a value that is text, a
       number, a boolean or a list of those; any other is a gap.
@@ -324,10 +325,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
   # A path value written as sent is not encoded, so it must stay one
   # segment: a `/`, `?`, `#` or a space would end it.
+  # Decoded, it must not hold a dot segment either (`%2e%2e`, `..%2F`): a
+  # server that decodes before routing would read it as moving up the path.
   defp one_segment(text, {:raw, _text}) do
-    if String.contains?(text, ["/", "?", "#", " "]),
-      do: {:gap, "holds /, ?, # or a space, which would end its path segment"},
-      else: :ok
+    cond do
+      String.contains?(text, ["/", "?", "#", " "]) ->
+        {:gap, "holds /, ?, # or a space, which would end its path segment"}
+
+      text |> URI.decode() |> String.split("/") |> Enum.any?(&(&1 in [".", ".."])) ->
+        {:gap, "decodes to a . or .. segment, which would move up the path"}
+
+      true ->
+        :ok
+    end
   end
 
   defp one_segment(_text, _value), do: :ok
