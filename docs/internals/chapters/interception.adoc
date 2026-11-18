@@ -6027,7 +6027,11 @@ recorded the same way, by the same code, and a synthesized failure row
   taken as read when matching read it. An answer goes through the
   response sides of the applied pipelines outside the one that answered
   (`MockResponseSteps.apply/4`, which skips the body steps when a head
-  step stopped; the runner skips the answering pipeline and the inner
+  step stopped; it clears the answer's own stop from the exchange first
+  (`PipelineHook.clear_stop/1`): an answer made in the request body phase
+  leaves it there, and the head phase, which would clear it, does not run
+  when no step asks for the head, as for an After holding only a
+  Validate; the runner skips the answering pipeline and the inner
   ones by the exchange's `answered_at`), and a response step that answers
   or fails in turn replaces it; a failure closed goes through none. The answer is served like a mock and recorded with no
   upstream and no auto-mock capture. The holder codec does the same on

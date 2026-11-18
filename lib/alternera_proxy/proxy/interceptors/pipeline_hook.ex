@@ -123,6 +123,14 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   def stop(%{stop: stop}), do: stop
   def stop(_exchange), do: nil
 
+  @doc """
+  The exchange without its stop, for a phase that runs after the codec
+  acted on the last one's (the response steps on a pipeline's answer).
+  """
+  @spec clear_stop(term()) :: term()
+  def clear_stop(%{stop: _} = exchange), do: %{exchange | stop: nil}
+  def clear_stop(exchange), do: exchange
+
   @doc "The id a pipeline's outcomes go by: a resource's `id`, a compiled payload's `pipeline_id`."
   @spec key(map()) :: term()
   def key(pipeline), do: Map.get(pipeline, :id) || Map.get(pipeline, :pipeline_id)
