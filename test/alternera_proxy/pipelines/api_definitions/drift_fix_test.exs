@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFixTest do
   alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.YamlSource
+  alias AlterneraProxy.Plugins.ValidateApi
   alias AlterneraProxy.TestHelpers
 
   @host "shop.example.com"
@@ -374,8 +375,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFixTest do
     assert [%{changed: %{after: [%{"id" => "out", "plugin" => "validate_api"} = step]}}] =
              plan.pipelines
 
-    assert step["settings"]["status"] == false
-    assert step["settings"]["headers"] == false
+    assert step["settings"] == %{
+             "api_definition" => "Shop",
+             "status" => false,
+             "headers" => false
+           }
+
+    # A response step takes only a response's checks: no path or query.
+    assert {:ok, _} = ValidateApi.init(Map.put(step["settings"], "direction", "response"))
 
     {:ok, plan} = DriftFix.plan(definition, report, [option(responses, :definition).id])
     saved = save_source!(ctx, definition, plan.source)

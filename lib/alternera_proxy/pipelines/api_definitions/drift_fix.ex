@@ -736,9 +736,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftFix do
   defp api_check(old, direction, name, taken) do
     carried = if old, do: Map.take(Node.settings(old), ["on_invalid", "targets"]), else: %{}
 
+    # The body alone: each other check of the step's own side off. A
+    # setting of the other side is refused, even false (ValidateApi.init/1).
     checks =
-      %{"path" => false, "query" => false, "headers" => false}
-      |> then(&if(direction == :response, do: Map.put(&1, "status", false), else: &1))
+      if direction == :response,
+        do: %{"status" => false, "headers" => false},
+        else: %{"path" => false, "query" => false, "headers" => false}
 
     step = %{
       "id" => (old && Node.id(old)) || free_id("check-api-#{direction}", taken),
