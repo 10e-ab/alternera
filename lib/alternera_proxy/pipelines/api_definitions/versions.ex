@@ -215,52 +215,75 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
 
   @typedoc """
   One way a release made now (`contents/2`) differs from an earlier one:
-  the definition's revision (its document, hosts, base path or namespace),
-  its base path, a schema it holds (`nil` on the side that lacks it), or a
-  dependency's release.
+  its document (with the revisions of both sides), its namespace, its base
+  path, a schema it holds (its revision on each side, `nil` on the side
+  that lacks it), or a dependency's release.
   """
   @type change ::
-          {:revision, pos_integer(), pos_integer()}
+          {:document, pos_integer(), pos_integer()}
+          | {:namespace, String.t(), String.t()}
           | {:base_path, String.t() | nil, String.t() | nil}
           | {:schema, String.t(), pos_integer() | nil, pos_integer() | nil}
           | {:dependency, String.t(), String.t() | nil, String.t() | nil}
 
   @doc """
   How a release holding `attrs` (`contents/2`) would differ from `release`,
-  revision first, then base path, schemas and dependencies by name: `[]`
-  when it would hold the same.
+  document first, then namespace, base path, schemas and dependencies by
+  name: `[]` when it would hold the same.
 
-  The definition's own revision does not cover its schemas: a schema of its
-  namespace changes in the registry, and a dependency gets a new release,
-  without a save of the definition. Schemas are compared by revision, which
-  a schema takes only when its body changes.
+  Everything is compared by content, not by revision: a definition or a
+  schema saved with a change and then saved back as it was takes new
+  revisions, yet a release of it would hold what `release` holds. The
+  definition's revision also counts saves of fields a release does not
+  hold (its hosts). A schema is named with the revisions of both sides.
   """
   @spec changes_since(ApiDefinitionRelease.t(), map()) :: [change()]
   def changes_since(%ApiDefinitionRelease{} = release, attrs) do
-    revision =
-      if release.revision == attrs.revision,
+    document =
+      if release.document == attrs.document,
         do: [],
-        else: [{:revision, release.revision, attrs.revision}]
+        else: [{:document, release.revision, attrs.revision}]
+
+    namespace =
+      if release.namespace == attrs.namespace,
+        do: [],
+        else: [{:namespace, release.namespace, attrs.namespace}]
 
     base_path =
       if release.base_path == attrs.base_path,
         do: [],
         else: [{:base_path, release.base_path, attrs.base_path}]
 
-    revision ++
+    document ++
+      namespace ++
       base_path ++
-      for(
-        {name, from, to} <-
-          differing(schema_revisions(release.schemas), schema_revisions(attrs.schemas)),
-        do: {:schema, name, from, to}
-      ) ++
+      changed_schemas(release.schemas || %{}, attrs.schemas) ++
       for {namespace, from, to} <- differing(release.dependencies || %{}, attrs.dependencies),
           do: {:dependency, namespace, from, to}
   end
 
-  defp schema_revisions(schemas) do
-    Map.new(schemas || %{}, fn {name, entry} -> {name, entry["revision"]} end)
+  # A schema whose body differs, or that one side lacks, by name.
+  defp changed_schemas(old, new) do
+    old
+    |> Map.keys()
+    |> Enum.concat(Map.keys(new))
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.flat_map(fn name ->
+      from = Map.get(old, name)
+      to = Map.get(new, name)
+
+      if body(from) == body(to),
+        do: [],
+        else: [{:schema, name, revision(from), revision(to)}]
+    end)
   end
+
+  defp body(nil), do: nil
+  defp body(entry), do: Map.get(entry, "body")
+
+  defp revision(nil), do: nil
+  defp revision(entry), do: Map.get(entry, "revision")
 
   # `{key, old value, new value}` for each key whose value differs, by key.
   defp differing(old, new) do
@@ -278,7 +301,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
 
   @doc "A change (`changes_since/2`) in words: `schema shop/Rates changed (revision 2 → 3)`."
   @spec describe_change(change()) :: String.t()
-  def describe_change({:revision, from, to}), do: "revision #{from} → #{to}"
+  def describe_change({:document, from, to}), do: "document changed (revision #{from} → #{to})"
+  def describe_change({:namespace, from, to}), do: "namespace #{from} → #{to}"
   def describe_change({:base_path, from, to}), do: "base path #{path(from)} → #{path(to)}"
   def describe_change({:schema, name, nil, to}), do: "schema #{name} added (revision #{to})"
 
