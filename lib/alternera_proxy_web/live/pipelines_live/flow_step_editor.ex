@@ -48,6 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StepEditing
@@ -516,7 +517,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
   # The earlier steps of the node's own pipeline a source may read
   # (`EditorTree.steps_before/2`), and the names that pipeline holds
-  # (`Editor.with_path_hints/2`), as the pipeline editor offers them: the
+  # (`Editor.with_path_hints/2`, and the fields its json parameters'
+  # schemas declare, `Editor.with_input_fields/3`), as the pipeline editor
+  # offers them: the
   # flow's pipeline as drawn (its draft in edit mode), a wrapper's or a
   # callee's as stored. Worked out again only when that pipeline or the
   # step changes, not on every render: it walks the whole pipeline.
@@ -536,6 +539,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
           name_hints:
             NameHints.none()
             |> Editor.with_path_hints(pipeline, outer)
+            |> Editor.with_input_fields(pipeline, SchemaRegistry.lookup(flow.tenant_id, :newest))
             |> FlowEditing.with_error_hints(pipeline, Map.get(node, :step_id))
         )
   end

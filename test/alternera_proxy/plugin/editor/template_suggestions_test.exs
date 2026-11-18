@@ -51,6 +51,19 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestionsTest do
              ] ++ caller()
   end
 
+  test "a json input's schema fields follow the inputs, saying whose and what type" do
+    hints = Map.put(@hints, :input_fields, [{"order_id.total", "number"}, {"order_id.note", nil}])
+    entries = TemplateSuggestions.base(hints)
+
+    assert [total, note] = Enum.filter(entries, &String.starts_with?(&1.value, "input.order_id."))
+    assert total.label == "${input.order_id.total}"
+    assert total.description == "Field of input order_id, number, from its schema"
+    assert note.description == "Field of input order_id, from its schema"
+
+    assert Enum.find_index(entries, &(&1.value == "input.order_id")) + 1 ==
+             Enum.find_index(entries, &(&1 == total))
+  end
+
   test "without hints the facts and the caller" do
     assert values(TemplateSuggestions.base(nil)) ==
              ~w(method path client_ip request_id timestamp allowed_methods) ++ caller()

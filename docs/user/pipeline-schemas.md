@@ -149,8 +149,19 @@ parameters:
 A Call step, a script's `pipeline.call`, a trigger or an inner pipeline
 that passes a value which does not match fails with `input_error`, which
 names the parameter and why but never shows the value. A default must
-match the schema too, and the save refuses one that does not. A schema
-written in shows as **(inline schema)** in the editor, which keeps it
+match the schema too, and the save refuses one that does not. A Call
+step's or a trigger's input written as a plain value is checked the
+same way when you save the step or the trigger, and Save refuses one
+the schema does not take. A value with a `${…}` or `{{…}}` template is
+only known when the call runs, and is checked then.
+
+In the pipeline that declares the parameter, the template fields
+suggest the fields the schema declares as `${input.<name>.<field>}`
+(`${input.order.customer.email}`), up to four levels deep, after the
+parameter itself. A schema the parameter names is read as it is now,
+when the pipeline opens or changes.
+
+A schema written in shows as **(inline schema)** in the editor, which keeps it
 as it is; change it through the JSON:API, the MCP tools or an import.
 
 ## References between schemas

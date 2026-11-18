@@ -7,7 +7,9 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestions do
   `base/1` is what the pipeline knows (`name_hints`, as `LocationPicker`
   takes them): the request facts, the pipeline's path template parameters
   (`:path`, `${path.<name>}`), its own input parameters (`:input`,
-  `${input.<name>}`), the variables its steps write (`:vars`,
+  `${input.<name>}`) and the fields a json one's schema declares
+  (`:input_fields`, `{"<name>.<field>", type}`, `${input.<name>.<field>}`),
+  the variables its steps write (`:vars`,
   `${var.<name>}`) and its declared
   context names (`:context`, `${context.<name>}`), then the fields of
   the signed-in caller (`${caller.<field>}`, `Plugin.Variables`), offered
@@ -76,12 +78,25 @@ defmodule AlterneraProxy.Plugin.Editor.TemplateSuggestions do
 
     Enum.map(@facts, fn {value, description} -> entry(value, description) end) ++
       Enum.map(names.(:input), &entry("input.#{&1}", "Input of this pipeline")) ++
+      input_fields(name_hints) ++
       Enum.map(names.(:vars), &entry("var.#{&1}", "Variable a step sets")) ++
       Enum.map(names.(:path), &entry("path.#{&1}", "Parameter of the path template")) ++
       Enum.map(names.(:context), &entry("context.#{&1}", "Context value")) ++
       error(name_hints) ++
       Enum.map(@caller, fn {field, description} -> entry("caller.#{field}", description) end)
   end
+
+  # The fields a json input's schema declares (`:input_fields`, `{path,
+  # type}` with the input's name first in the path).
+  defp input_fields(%{input_fields: fields}) when is_list(fields) do
+    for {path, type} <- fields, is_binary(path) do
+      [input | _rest] = String.split(path, ".", parts: 2)
+      kind = if is_binary(type), do: ", #{type}", else: ""
+      entry("input.#{path}", "Field of input #{input}#{kind}, from its schema")
+    end
+  end
+
+  defp input_fields(_name_hints), do: []
 
   # The error's fields, for a step that runs while an error is handled.
   defp error(%{error: fields}) when is_list(fields) do

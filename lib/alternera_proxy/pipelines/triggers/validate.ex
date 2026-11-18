@@ -21,7 +21,9 @@ defmodule AlterneraProxy.Pipelines.Triggers.Validate do
     other than off;
   - a pipeline that is not the tenant's;
   - a proxy user that is not the tenant's, active and granted to pipelines;
-  - a required call input of the pipeline that `inputs` leaves out;
+  - a required call input of the pipeline that `inputs` leaves out, and a
+    constant input that does not convert to its parameter's type or that
+    its schema refuses;
   - for an enabled trigger, a sum of `max_parallel` over the tenant's
     enabled triggers past the tenant's `max_trigger_runs`.
 
@@ -38,6 +40,7 @@ defmodule AlterneraProxy.Pipelines.Triggers.Validate do
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.Trigger
   alias AlterneraProxy.Pipelines.Triggers.Consumer
   alias AlterneraProxy.Pipelines.Triggers.Source
@@ -247,7 +250,8 @@ defmodule AlterneraProxy.Pipelines.Triggers.Validate do
       case read_pipeline(tenant_id, value(changeset, :pipeline_id)) do
         {:ok, pipeline} ->
           with :ok <- message_input(mode, pipeline, inputs),
-               do: required_inputs(pipeline, with_message(mode, inputs))
+               :ok <- required_inputs(pipeline, with_message(mode, inputs)),
+               do: input_values(tenant_id, pipeline, inputs)
 
         :not_found ->
           {:error, field: :pipeline_id, message: "no such pipeline in the tenant"}
@@ -315,6 +319,28 @@ defmodule AlterneraProxy.Pipelines.Triggers.Validate do
          field: :inputs,
          message: "the pipeline's required inputs have no value: #{Enum.join(names, ", ")}"}
     end
+  end
+
+  # Each constant input (any value but a text holding a template) is held
+  # as a run holds it (`Declarations.constant_check/3`): stored as text,
+  # converted to the type of the parameter it fills and checked against
+  # that parameter's schema; a template is only known when it is rendered.
+  # The values are never named: an input may be a secret.
+  defp input_values(tenant_id, pipeline, inputs) do
+    lookup = SchemaRegistry.lookup(tenant_id, :newest)
+
+    pipeline.parameters
+    |> Declarations.input_parameters()
+    |> Enum.find_value(:ok, fn parameter ->
+      [name] = Declarations.names([parameter])
+
+      with {:ok, value} <- Map.fetch(inputs, name),
+           {:error, why} <- Declarations.constant_check(parameter, value, lookup) do
+        {:error, field: :inputs, message: "the input #{name} #{why}"}
+      else
+        _fits -> nil
+      end
+    end)
   end
 
   defp read_pipeline(tenant_id, pipeline_id) when is_binary(pipeline_id) do

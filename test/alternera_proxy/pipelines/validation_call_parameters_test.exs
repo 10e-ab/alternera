@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
 
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
 
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.Validation
 
   @continue %{"id" => "next", "type" => "continue"}
@@ -325,6 +326,76 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
       refute result.valid
       assert [error] = result.errors
       assert error.message =~ "label is a text parameter: write the value as text"
+    end
+  end
+
+  describe "a value against its parameter's schema" do
+    @order %{"type" => "object", "required" => ["id"]}
+
+    defp ordering(t, schema) do
+      insert_pipeline(%{
+        tenant_id: t,
+        name: "example · orders",
+        host_pattern: "callee.example.com",
+        parameters: [%{"name" => "order", "type" => "json", "schema" => schema}],
+        before: reads(["order"]),
+        implementation: [@continue],
+        after: []
+      })
+    end
+
+    defp ordering_caller(callee, value),
+      do: %{
+        name: "example · order caller",
+        host_pattern: "api.example.com",
+        before: [
+          %{
+            "id" => "send",
+            "plugin" => "call",
+            "settings" => %{
+              "pipeline_id" => callee.id,
+              "inputs" => [%{"name" => "order", "value" => value}],
+              "targets" => []
+            }
+          }
+        ],
+        implementation: [@continue]
+      }
+
+    test "refuses a constant the schema written in refuses, never showing it", %{tenant_id: t} do
+      callee = ordering(t, @order)
+
+      result = Validation.validate(ordering_caller(callee, ~s({"ref":"s3cr3t"})), tenant_id: t)
+
+      refute result.valid
+      assert [error] = result.errors
+      assert error.message =~ "order does not match its schema: $: missing id"
+      refute error.message =~ "s3cr3t"
+
+      for value <- [~s({"id":1}), "${input.order}", "{{ORDER}}"] do
+        result = Validation.validate(ordering_caller(callee, value), tenant_id: t)
+        assert result.valid, inspect({value, result.errors})
+      end
+    end
+
+    test "resolves a schema the callee names from the registry", %{tenant_id: t} do
+      user = AlterneraProxy.TestHelpers.create_user(%{current_tenant_id: t})
+
+      {:ok, _schema} =
+        Schema.create(
+          %{tenant_id: t, name: "orders/Order", body: @order},
+          actor: user,
+          tenant: t
+        )
+
+      callee = ordering(t, "orders/Order")
+
+      result = Validation.validate(ordering_caller(callee, "{}"), tenant_id: t)
+      refute result.valid
+      assert [error] = result.errors
+      assert error.message =~ "order does not match its schema: $: missing id"
+
+      assert Validation.validate(ordering_caller(callee, ~s({"id":1})), tenant_id: t).valid
     end
   end
 

@@ -604,17 +604,14 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
             else: known
         end)
 
+      schemas = call_schemas(targets, known, SchemaRegistry.lookup(tenant_id, :newest))
+
       Enum.reduce(targets, changeset, fn {name, step}, acc ->
-        # Trimmed, as `Constructs.Call.init/1` trims it before the step runs.
-        target =
-          case get_in(step, ["settings", "pipeline_id"]) do
-            id when is_binary(id) -> String.trim(id)
-            other -> other
-          end
+        target = call_target(step)
 
         case Map.fetch(known, target) do
           {:ok, callee} ->
-            check_call_parameters(acc, name, step, target, callee)
+            check_call_parameters(acc, name, step, target, callee, schemas)
 
           :error ->
             Ash.Changeset.add_error(acc,
@@ -626,17 +623,63 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     end
   end
 
-  defp check_call_parameters(changeset, section, step, target, %{parameters: parameters} = callee)
-       when parameters in [nil, []] do
-    check_call_values(changeset, section, step, "#{callee.name} (#{target})", [])
+  # Trimmed, as `Constructs.Call.init/1` trims it before the step runs.
+  defp call_target(step) do
+    case get_in(step, ["settings", "pipeline_id"]) do
+      id when is_binary(id) -> String.trim(id)
+      other -> other
+    end
   end
 
-  defp check_call_parameters(changeset, section, step, target, callee) do
+  # The schemas of the callee parameters a constant input fills, each
+  # resolved once for every Call that fills it
+  # (`Declarations.resolve_schema/2`), by the schema as it is stored
+  # (`Declarations.schema_of/1`); a registry name is read only here, and
+  # only when a constant reaches it.
+  defp call_schemas(targets, known, lookup) do
+    for {_section, step} <- targets,
+        {:ok, callee} <- [Map.fetch(known, call_target(step))],
+        parameter <- Declarations.input_parameters(callee.parameters || []),
+        schema = Declarations.schema_of(parameter),
+        schema != nil,
+        [name] = Declarations.names([parameter]),
+        constant_input?(step, name),
+        uniq: true do
+      {schema, parameter}
+    end
+    |> Map.new(fn {schema, parameter} ->
+      {schema, Declarations.resolve_schema(parameter, lookup)}
+    end)
+  end
+
+  defp constant_input?(step, name) do
+    Enum.any?(List.wrap(get_in(step, ["settings", "inputs"])), fn
+      %{"name" => input, "value" => value} when is_binary(input) ->
+        String.trim(input) == name and Declarations.constant?(value)
+
+      _other ->
+        false
+    end)
+  end
+
+  defp check_call_parameters(
+         changeset,
+         section,
+         step,
+         target,
+         %{parameters: parameters} = callee,
+         schemas
+       )
+       when parameters in [nil, []] do
+    check_call_values(changeset, section, step, "#{callee.name} (#{target})", [], schemas)
+  end
+
+  defp check_call_parameters(changeset, section, step, target, callee, schemas) do
     calls = Declarations.input_parameters(callee.parameters)
     declared = Declarations.names(calls)
     wrapper = Declarations.names(Declarations.inner_parameters(callee.parameters))
     callee_label = "#{callee.name} (#{target})"
-    changeset = check_call_values(changeset, section, step, callee_label, calls)
+    changeset = check_call_values(changeset, section, step, callee_label, calls, schemas)
 
     passes =
       for %{"name" => name} <- List.wrap(get_in(step, ["settings", "inputs"])),
@@ -685,24 +728,42 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   # far as the save can tell. A JSON boolean or number is taken only by a
   # parameter of that type (or json), and is stored as its text
   # (`text_call_values/1`). A text with no `${…}` or `{{…}}` is a constant:
-  # one a boolean, number or json parameter cannot convert would fail the
-  # call with input_error when it runs, so it is refused here. A template
-  # is only known when the call runs, and is converted then.
-  defp check_call_values(changeset, section, step, callee_label, parameters) do
-    types = Map.new(parameters, &{String.trim(&1["name"] || ""), &1["type"] || "text"})
+  # one a boolean, number or json parameter cannot convert, or one a json
+  # parameter's schema refuses, would fail the call with input_error when
+  # it runs, so it is refused here. A template is only known when the call
+  # runs, and is converted and checked then.
+  defp check_call_values(changeset, section, step, callee_label, parameters, schemas) do
+    by_name = Map.new(parameters, &{String.trim(&1["name"] || ""), &1})
 
     for %{"name" => name, "value" => value} <- List.wrap(get_in(step, ["settings", "inputs"])),
         is_binary(name),
         name = String.trim(name),
         # A name the callee does not declare is refused on its own.
-        types == %{} or Map.has_key?(types, name),
-        message = value_error(value, Map.get(types, name), name),
+        by_name == %{} or Map.has_key?(by_name, name),
+        parameter = Map.get(by_name, name),
+        message =
+          value_error(value, parameter && (parameter["type"] || "text"), name) ||
+            schema_error(parameter, value, name, schemas),
         reduce: changeset do
       acc ->
         Ash.Changeset.add_error(acc,
           field: String.to_existing_atom(section),
           message: "#{section} step #{step["id"]}: #{message} (#{callee_label})"
         )
+    end
+  end
+
+  # nil when a constant `value` fits the schema of `parameter` (nil when
+  # not declared), resolved in `schemas` (`call_schemas/3`), the message
+  # naming the parameter otherwise.
+  defp schema_error(nil, _value, _name, _schemas), do: nil
+
+  defp schema_error(parameter, value, name, schemas) do
+    resolved = Map.get(schemas, Declarations.schema_of(parameter), :none)
+
+    case Declarations.constant_schema_check(parameter, value, resolved) do
+      :ok -> nil
+      {:error, why} -> "#{name} #{why}"
     end
   end
 
@@ -718,9 +779,14 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
 
   defp value_error(value, type, name) when is_binary(value) and type in ~w(boolean number json) do
     cond do
-      String.contains?(value, ["${", "{{"]) -> nil
-      Declarations.convert(value, type) != :error -> nil
-      true -> "#{name} is #{type_label(type)}: #{inspect(value)} #{type_hint(type)}"
+      String.contains?(value, ["${", "{{"]) ->
+        nil
+
+      Declarations.convert(value, type) != :error ->
+        nil
+
+      true ->
+        "#{name} is #{type_label(type)}: #{inspect(value)} #{Declarations.type_mismatch(type)}"
     end
   end
 
@@ -729,10 +795,6 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   defp type_label(nil), do: "an input the called pipeline does not declare a type for"
   defp type_label("text"), do: "a text parameter"
   defp type_label(type), do: "a #{type} parameter"
-
-  defp type_hint("boolean"), do: "is not a boolean: write true or false, without quotes"
-  defp type_hint("number"), do: "is not a number: write a number such as 3 or 1.5, without quotes"
-  defp type_hint("json"), do: "is not JSON"
 
   # The values a Call or For each step passes, stored as text: a JSON
   # boolean or number becomes its text (`CallInputs.value_text/1`), which
