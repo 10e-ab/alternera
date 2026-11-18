@@ -712,6 +712,112 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
     end
   end
 
+  describe "a body written whole carries the service's Content-Type (F49)" do
+    defp body_to(to, direction \\ "answer"),
+      do:
+        settings()
+        |> Map.delete("target")
+        |> Map.merge(%{
+          "direction" => direction,
+          "targets" => [%{"output" => "body", "to" => to}]
+        })
+
+    defp recorded(headers),
+      do: %{
+        id: "rec-4",
+        method: "GET",
+        url: "https://api.example.com/x",
+        status_code: 200,
+        response_headers: headers,
+        response_storage_type: "inline_text",
+        response_text_body: ~s({"a":1})
+      }
+
+    test "the whole response body takes the response's Content-Type with it" do
+      {:ok, opts} = Request.init(body_to(%{"in" => "response_body"}))
+
+      assert {:ok,
+              [
+                {%{in: :response_body, path: nil}, ~s({"a":1})},
+                {%{in: :response_headers, name: "Content-Type"}, "application/vnd.x+json"}
+              ], _summary, _record} =
+               Request.replay_recorded(
+                 opts,
+                 recorded(%{"Content-Type" => "application/vnd.x+json"})
+               )
+    end
+
+    test "the whole request body takes it to the request's Content-Type" do
+      {:ok, opts} = Request.init(body_to(%{"in" => "request_body"}, "request"))
+
+      assert {:ok, [_body, {%{in: :request_headers, name: "Content-Type"}, "text/csv"}], _summary,
+              _record} = Request.replay_recorded(opts, recorded(%{"content-type" => "text/csv"}))
+    end
+
+    test "a service that sends no Content-Type carries none" do
+      {:ok, opts} = Request.init(body_to(%{"in" => "response_body"}))
+
+      assert {:ok, [{%{in: :response_body}, _body}], _summary, _record} =
+               Request.replay_recorded(opts, recorded(%{}))
+    end
+
+    test "a JSON path or a variable takes no type" do
+      for to <- [
+            %{"in" => "response_body", "path" => "$.price"},
+            %{"in" => "vars", "name" => "price"}
+          ] do
+        {:ok, opts} = Request.init(body_to(to))
+
+        assert {:ok, [{location, _value}], _summary, _record} =
+                 Request.replay_recorded(opts, recorded(%{"content-type" => "application/json"}))
+
+        refute Map.get(location, :in) in [:request_headers, :response_headers]
+      end
+    end
+
+    test "the signature declares the header beside the body, and only then" do
+      alias AlterneraProxy.Plugin.CallAdapter
+
+      writes = fn to ->
+        Request |> CallAdapter.signature(body_to(to), true, false) |> Map.fetch!(:writes)
+      end
+
+      assert %{location: %{in: :response_headers, name: "Content-Type"}, at: []} in writes.(%{
+               "in" => "response_body"
+             })
+
+      refute Enum.any?(
+               writes.(%{"in" => "vars", "name" => "price"}),
+               &(&1.location.in == :response_headers)
+             )
+    end
+
+    test "in the response body phase the answer's type is replaced by the service's" do
+      script([{200, ~s({"text":"hej"})}])
+
+      pipeline =
+        Map.merge(
+          %{id: "p", name: "t", tenant_id: "tenant-1"},
+          Runner.prepare(
+            %{after: [step("a", body_to(%{"in" => "response_body"}, "response"))]},
+            %{tenant_id: "tenant-1"}
+          )
+        )
+
+      result =
+        Runner.run_body(
+          [pipeline],
+          :response_body,
+          "plain",
+          "text/plain",
+          Runner.exchange(@request)
+        )
+
+      assert result.body == ~s({"text":"hej"})
+      assert result.content_type == "application/json"
+    end
+  end
+
   describe "a call that does not come back with a response" do
     test "stays on the failed step, with the exchange the forward side recorded it under" do
       script([

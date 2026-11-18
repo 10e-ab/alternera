@@ -449,13 +449,18 @@ defmodule AlterneraProxy.Plugins.Request do
           {[], nil}
 
         {target, false} ->
-          {[{target, written_value(target, response)}], nil}
+          {[{target, written_value(target, response)} | carried_type(target, response)], nil}
 
         {target, true} ->
           bytes = response_bytes(response)
 
           own =
-            if target, do: [{target, written_value(target, %{response | body: bytes})}], else: []
+            if target,
+              do: [
+                {target, written_value(target, %{response | body: bytes})}
+                | carried_type(target, response)
+              ],
+              else: []
 
           {own, decoded_or_text(bytes)}
       end
@@ -463,6 +468,27 @@ defmodule AlterneraProxy.Plugins.Request do
     outputs = %{"status" => response.status, "headers" => Location.headers(response)}
     {own, if(kept == nil, do: outputs, else: Map.put(outputs, "body", kept))}
   end
+
+  # A body written whole, as it came, takes the upstream's Content-Type
+  # with it to the message it goes into, replacing the one there: the type
+  # describes those bytes, and an answer that has a body and no type is
+  # refused by a response check (Alternera Store finding F49). A JSON path
+  # or a variable takes no type; an upstream that sent none leaves the
+  # message's own. A later step (Set) may still change it. In a body phase
+  # the SDK makes the write the body's content type
+  # (`CallAdapter.content_typed/2`).
+  defp carried_type(%{in: kind, path: nil}, response)
+       when kind in [:request_body, :response_body] do
+    case Map.fetch(Location.headers(response), "content-type") do
+      {:ok, type} -> [{content_type_location(kind), type}]
+      :error -> []
+    end
+  end
+
+  defp carried_type(_target, _response), do: []
+
+  defp content_type_location(:request_body), do: %{in: :request_headers, name: "Content-Type"}
+  defp content_type_location(:response_body), do: %{in: :response_headers, name: "Content-Type"}
 
   defp response_bytes(%{body: {:file, _path, _size} = body}) do
     bytes = Body.read(body)
@@ -660,7 +686,22 @@ defmodule AlterneraProxy.Plugins.Request do
         %{text: value, at: ["headers", index, "value"], secrecy: :secret, label: label}
       end
 
-    %{derived | templates: derived.templates ++ templates}
+    %{
+      derived
+      | templates: derived.templates ++ templates,
+        writes: derived.writes ++ carried(derived)
+    }
+  end
+
+  # The Content-Type a whole-body row carries (`carried_type/2`), declared
+  # beside the body it goes with, as Authorize declares its header.
+  defp carried(derived) do
+    for %{location: %{in: kind, path: nil}} <- derived.writes,
+        kind in [:request_body, :response_body],
+        location = content_type_location(kind),
+        not Enum.any?(derived.writes, &(&1.location == location)),
+        uniq: true,
+        do: %{location: location, at: []}
   end
 
   # In a request phase that runs provisionally the step waits for the
