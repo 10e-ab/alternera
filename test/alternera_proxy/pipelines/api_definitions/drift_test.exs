@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Parameters
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
@@ -973,7 +974,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
       pipeline = %{id: "p", name: "Get order", conditions: [], implementation: [camel]}
 
       assert {[%{in: "header", name: "X-Company", where: "step select"}], []} =
-               AlterneraProxy.Pipelines.ApiDefinitions.Parameters.of_chain([pipeline])
+               Parameters.of_chain([pipeline])
     end
 
     test "declared parameters, an API key and standard headers are not drift", ctx do

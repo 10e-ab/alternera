@@ -1406,11 +1406,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp finish_unanswered(request, applied, last) do
     cond do
       pivotless?(last) and not Enum.any?(applied, &request_body_side?/1) ->
-        case building_answer(exchange(request).building, last) do
-          {:ok, summary} -> {Map.put(request, :pipeline_result, summary), applied}
-          {:error, error} -> fail_cascade(request, applied, error)
-          :would_write -> {request, applied}
-        end
+        answer_now(request, applied, last)
 
       pivotless?(last) and not request_body_side?(last) ->
         {request, answer_after_request_body(applied)}
@@ -1423,6 +1419,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       true ->
         {request, applied}
+    end
+  end
+
+  # The innermost pipeline's own Implementation answers on the request
+  # head, no step reading the body.
+  defp answer_now(request, applied, last) do
+    case building_answer(exchange(request).building, last) do
+      {:ok, summary} -> {Map.put(request, :pipeline_result, summary), applied}
+      {:error, error} -> fail_cascade(request, applied, error)
+      :would_write -> {request, applied}
     end
   end
 
