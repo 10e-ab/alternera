@@ -173,25 +173,28 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
         do: "#{parameter["in"]} parameter #{name} has no value"
   end
 
+  # Every `{name}` filled in one pass, so a value written as sent that
+  # holds `{other}` is never filled in again; a gap leaves `{name}`.
   defp fill_path(path, values) do
-    Enum.reduce(values || [], {path, []}, fn
-      {_name, :none, _parameter}, acc ->
-        acc
+    {texts, gaps} =
+      Enum.reduce(values || [], {%{}, []}, fn
+        {_name, :none, _parameter}, acc ->
+          acc
 
-      {name, value, parameter}, {path, gaps} ->
-        case text(value, parameter, "path") do
-          # A path segment cannot be empty (OpenAPI: a path parameter is
-          # required); `''` is the skeleton's blank to fill in.
-          {:ok, ""} ->
-            {path, gaps ++ ["path parameter #{name} is empty"]}
+        {name, value, parameter}, {texts, gaps} ->
+          case text(value, parameter, "path") do
+            # A path segment cannot be empty (OpenAPI: a path parameter is
+            # required); `''` is the skeleton's blank to fill in.
+            {:ok, ""} -> {texts, gaps ++ ["path parameter #{name} is empty"]}
+            {:ok, text} -> {Map.put(texts, name, encode(text, value)), gaps}
+            {:gap, why} -> {texts, gaps ++ ["path parameter #{name} #{why}"]}
+          end
+      end)
 
-          {:ok, text} ->
-            {String.replace(path, "{#{name}}", encode(text, value)), gaps}
+    filled =
+      Regex.replace(~r/\{([^{}]+)\}/, path, fn whole, name -> Map.get(texts, name, whole) end)
 
-          {:gap, why} ->
-            {path, gaps ++ ["path parameter #{name} #{why}"]}
-        end
-    end)
+    {filled, gaps}
   end
 
   defp encode_pairs(values, in_) do

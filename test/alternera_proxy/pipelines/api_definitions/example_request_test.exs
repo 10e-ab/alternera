@@ -111,6 +111,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       assert request.url == "https://api.example.com/v1/orders/a%20b?limit=10&tag=x%2Fy"
     end
 
+    test "a value as sent that holds {name} is not filled in again" do
+      # `other` is no parameter of the operation, given as an extra value.
+      body = %{
+        "request" => %{
+          "path" => %{"id" => %{"serializedValue" => "{other}"}, "other" => "z"}
+        }
+      }
+
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      assert request.url == "https://api.example.com/v1/orders/{other}?limit=10"
+    end
+
     test "cookies join with '; ', and an & in a cookie as sent stays" do
       body = %{
         "request" => %{
