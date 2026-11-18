@@ -1,0 +1,352 @@
+defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
+  @moduledoc """
+  The request an example (`Pipelines.ApiExample`, a scenario) sends, for
+  **Try**: `build/3` reads the example with its operation in the
+  definition's document.
+
+    * **Method**: the operation's.
+    * **Parameters**: the example's values; one it does not give falls
+      back, when the parameter is required, to the parameter's `example`,
+      then its schema's `examples[0]`, then its schema's `default`. A
+      required one with none is a gap; an optional one is left out.
+    * **Path**: the base path joined with the operation's path
+      (`BasePath.join/2`), each value percent-encoded in; a gap, an empty
+      value included, stays as `{name}`.
+    * **Query, headers and cookies**: in the URL, as headers, and as one
+      `Cookie` header.
+    * **Body**: a `serializedValue` as it is; a `value` or `dataValue`
+      JSON-encoded under a JSON media type and sent as it is when it is
+      text under any other; anything else, and an `externalValue` (the
+      proxy never fetches a URL a document names), is a gap. The media
+      type is the `Content-Type`.
+    * **Styles**: only OpenAPI's defaults (`simple` for a path or a
+      header, `form` for a query or a cookie), on a value that is text, a
+      number, a boolean or a list of those; any other is a gap.
+
+  The host and scheme are the caller's (`host: nil` leaves `<host>`, which
+  the Replay refuses to send, `ReplayRequest.unfinished_url?/1`). Pure.
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
+
+  @host_placeholder "<host>"
+  @sections [{"path", "path"}, {"query", "query"}, {"headers", "header"}, {"cookies", "cookie"}]
+  @default_styles %{
+    "path" => "simple",
+    "header" => "simple",
+    "query" => "form",
+    "cookie" => "form"
+  }
+
+  @type t :: %{
+          method: String.t(),
+          url: String.t(),
+          headers: %{String.t() => String.t()},
+          body: String.t() | nil,
+          gaps: [String.t()]
+        }
+
+  @doc """
+  The request `example` (`%{operation:, body:}`) sends, in `document`:
+  `{:ok, request}` (`gaps` says what it could not fill in, each a phrase),
+  or `{:error, :no_operation}` when the document has no such operation.
+  `opts`: `:base_path`, `:host` (nil for `<host>`) and `:scheme` (default
+  `"https"`).
+  """
+  @spec build(map(), %{operation: String.t(), body: map()}, keyword()) ::
+          {:ok, t()} | {:error, :no_operation}
+  def build(document, %{operation: operation, body: body}, opts \\ []) do
+    case Examples.operation(document, operation) do
+      {:ok, %{parameters: parameters, request_body: request_body}} ->
+        [method, path] = String.split(operation, " ", parts: 2)
+        request = map_or_empty(body["request"])
+        values = parameter_values(parameters, request)
+
+        {path, path_gaps} = fill_path(path, values["path"])
+        {query, query_gaps} = encode_pairs(values["query"], "query")
+        {headers, header_gaps} = header_values(values["header"])
+        {cookie, cookie_gaps} = encode_pairs(values["cookie"], "cookie")
+        {body_text, content_type, body_gaps} = body(request["body"], request_body)
+
+        headers =
+          headers
+          |> put_if("Cookie", cookie != "" && String.replace(cookie, "&", "; "))
+          |> put_if("Content-Type", content_type)
+
+        url =
+          "#{Keyword.get(opts, :scheme, "https")}://#{Keyword.get(opts, :host) || @host_placeholder}" <>
+            BasePath.join(Keyword.get(opts, :base_path), path) <>
+            if(query == "", do: "", else: "?" <> query)
+
+        {:ok,
+         %{
+           method: String.upcase(method),
+           url: url,
+           headers: headers,
+           body: body_text,
+           gaps:
+             missing_gaps(parameters, values) ++
+               path_gaps ++ query_gaps ++ header_gaps ++ cookie_gaps ++ body_gaps
+         }}
+
+      :error ->
+        {:error, :no_operation}
+    end
+  end
+
+  # ---- Parameters ---------------------------------------------------------------
+
+  # `%{in => [{name, value | :none, parameter | nil}]}`: each declared
+  # parameter with the example's value or its fallback, then any value the
+  # example gives for one the operation does not declare (sent as given).
+  defp parameter_values(parameters, request) do
+    declared =
+      for parameter <- parameters,
+          is_map_key(@default_styles, parameter["in"]),
+          do: {parameter["in"], parameter["name"], declared_value(parameter, request), parameter}
+
+    extra =
+      for {section, in_} <- @sections,
+          {name, value} <- Enum.sort(map_or_empty(request[section])),
+          not Enum.any?(declared, fn {i, n, _v, _p} -> i == in_ and same_name?(in_, n, name) end),
+          do: {in_, name, example_value(value), nil}
+
+    (declared ++ extra)
+    |> Enum.reject(fn {_in, _name, value, _parameter} -> value == :skip end)
+    |> Enum.group_by(&elem(&1, 0), fn {_in, name, value, parameter} ->
+      {name, value, parameter}
+    end)
+  end
+
+  defp declared_value(%{"in" => in_, "name" => name} = parameter, request) do
+    section = section(in_)
+
+    found =
+      Enum.find(map_or_empty(request[section]), fn {given, _value} ->
+        same_name?(in_, name, given)
+      end)
+
+    cond do
+      found != nil -> example_value(elem(found, 1))
+      required?(parameter) -> fallback(parameter)
+      true -> :skip
+    end
+  end
+
+  defp section(in_), do: Enum.find_value(@sections, fn {s, i} -> if i == in_, do: s end)
+
+  defp same_name?("header", a, b), do: String.downcase(a) == String.downcase(b)
+  defp same_name?(_in, a, b), do: a == b
+
+  defp required?(%{"in" => "path"}), do: true
+  defp required?(%{"required" => true}), do: true
+  defp required?(_parameter), do: false
+
+  # A short value, or an Example Object's: `serializedValue` as text, else
+  # `dataValue` or `value`; `externalValue` is none.
+  defp example_value(%{"serializedValue" => text}) when is_binary(text), do: {:raw, text}
+  defp example_value(%{"dataValue" => value}), do: {:value, value}
+  defp example_value(%{"value" => value}), do: {:value, value}
+  defp example_value(%{"externalValue" => _url}), do: :none
+  defp example_value(%{} = _object), do: :none
+  defp example_value(value), do: {:value, value}
+
+  defp fallback(parameter) do
+    schema = map_or_empty(parameter["schema"])
+
+    cond do
+      Map.has_key?(parameter, "example") -> {:value, parameter["example"]}
+      match?([_ | _], schema["examples"]) -> {:value, hd(schema["examples"])}
+      Map.has_key?(schema, "default") -> {:value, schema["default"]}
+      true -> :none
+    end
+  end
+
+  defp missing_gaps(parameters, values) do
+    for parameter <- parameters,
+        {name, :none, ^parameter} <- Map.get(values, parameter["in"], []),
+        do: "#{parameter["in"]} parameter #{name} has no value"
+  end
+
+  defp fill_path(path, values) do
+    Enum.reduce(values || [], {path, []}, fn
+      {_name, :none, _parameter}, acc ->
+        acc
+
+      {name, value, parameter}, {path, gaps} ->
+        case text(value, parameter, "path") do
+          # A path segment cannot be empty (OpenAPI: a path parameter is
+          # required); `''` is the skeleton's blank to fill in.
+          {:ok, ""} ->
+            {path, gaps ++ ["path parameter #{name} is empty"]}
+
+          {:ok, text} ->
+            {String.replace(path, "{#{name}}", URI.encode(text, &URI.char_unreserved?/1)), gaps}
+
+          {:gap, why} ->
+            {path, gaps ++ ["path parameter #{name} #{why}"]}
+        end
+    end)
+  end
+
+  defp encode_pairs(values, in_) do
+    {pairs, gaps} =
+      Enum.reduce(values || [], {[], []}, fn
+        {_name, :none, _parameter}, acc ->
+          acc
+
+        {name, value, parameter}, {pairs, gaps} ->
+          case pairs(name, value, parameter, in_) do
+            {:ok, more} -> {pairs ++ more, gaps}
+            {:gap, why} -> {pairs, gaps ++ ["#{in_} parameter #{name} #{why}"]}
+          end
+      end)
+
+    encode = &URI.encode(&1, fn c -> URI.char_unreserved?(c) end)
+    text = Enum.map_join(pairs, "&", fn {name, text} -> "#{encode.(name)}=#{encode.(text)}" end)
+
+    {text, gaps}
+  end
+
+  # A form list explodes into one pair per item unless the parameter says
+  # `explode: false`, which joins it with commas.
+  defp pairs(name, {:value, list}, parameter, in_) when is_list(list) do
+    with :ok <- default_style(parameter, in_),
+         {:ok, items} <- scalars(list) do
+      if explode?(parameter),
+        do: {:ok, Enum.map(items, &{name, &1})},
+        else: {:ok, [{name, Enum.join(items, ",")}]}
+    end
+  end
+
+  defp pairs(name, value, parameter, in_) do
+    with {:ok, text} <- text(value, parameter, in_), do: {:ok, [{name, text}]}
+  end
+
+  defp explode?(%{"explode" => explode}) when is_boolean(explode), do: explode
+  defp explode?(_parameter), do: true
+
+  defp header_values(values) do
+    Enum.reduce(values || [], {%{}, []}, fn
+      {_name, :none, _parameter}, acc ->
+        acc
+
+      {name, value, parameter}, {headers, gaps} ->
+        case text(value, parameter, "header") do
+          {:ok, text} -> {Map.put(headers, name, text), gaps}
+          {:gap, why} -> {headers, gaps ++ ["header #{name} #{why}"]}
+        end
+    end)
+  end
+
+  # One value as text in its place: a scalar, or a list joined by commas
+  # (`simple`), under the default style only.
+  defp text({:raw, text}, _parameter, _in), do: {:ok, text}
+
+  defp text({:value, value}, parameter, in_) do
+    with :ok <- default_style(parameter, in_) do
+      case value do
+        list when is_list(list) ->
+          with {:ok, items} <- scalars(list), do: {:ok, Enum.join(items, ",")}
+
+        value ->
+          scalar(value)
+      end
+    end
+  end
+
+  defp default_style(nil, _in), do: :ok
+
+  defp default_style(parameter, in_) do
+    case parameter["style"] do
+      nil ->
+        :ok
+
+      style ->
+        if style == @default_styles[in_],
+          do: :ok,
+          else: {:gap, "has style #{style}, which Try does not write"}
+    end
+  end
+
+  defp scalars(list) do
+    Enum.reduce_while(list, {:ok, []}, fn item, {:ok, acc} ->
+      case scalar(item) do
+        {:ok, text} -> {:cont, {:ok, acc ++ [text]}}
+        gap -> {:halt, gap}
+      end
+    end)
+  end
+
+  defp scalar(value) when is_binary(value), do: {:ok, value}
+  defp scalar(value) when is_number(value) or is_boolean(value), do: {:ok, to_string(value)}
+  defp scalar(nil), do: {:ok, ""}
+  defp scalar(_value), do: {:gap, "is an object, which Try does not write"}
+
+  # ---- Body ---------------------------------------------------------------------
+
+  defp body(nil, _request_body), do: {nil, nil, []}
+
+  defp body(%{} = example, _request_body) do
+    media_type = example["mediaType"]
+
+    cond do
+      is_binary(example["serializedValue"]) ->
+        {example["serializedValue"], media_type, []}
+
+      Map.has_key?(example, "dataValue") or Map.has_key?(example, "value") ->
+        value = Map.get(example, "dataValue", example["value"])
+        encode_body(value, media_type)
+
+      Map.has_key?(example, "externalValue") ->
+        {nil, media_type,
+         ["the request body is an external value, which the proxy does not fetch"]}
+
+      true ->
+        {nil, media_type, ["the request body has no value"]}
+    end
+  end
+
+  defp body(_example, _request_body), do: {nil, nil, []}
+
+  defp encode_body(value, media_type) do
+    cond do
+      json?(media_type) ->
+        case Jason.encode(value, pretty: true) do
+          {:ok, text} ->
+            {text, media_type, []}
+
+          {:error, error} ->
+            Logger.warning(
+              "[ExampleRequest] a request body (#{media_type}) does not encode as JSON: " <>
+                inspect(error)
+            )
+
+            {nil, media_type, ["the request body does not write as JSON"]}
+        end
+
+      is_binary(value) ->
+        {value, media_type, []}
+
+      true ->
+        {nil, media_type,
+         ["the request body is structured and #{media_type || "its media type"} is not JSON"]}
+    end
+  end
+
+  defp json?(media_type) when is_binary(media_type) do
+    type = media_type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
+    type == "application/json" or String.ends_with?(type, "+json")
+  end
+
+  defp json?(_media_type), do: false
+
+  defp put_if(map, _key, value) when value in [nil, false], do: map
+  defp put_if(map, key, value), do: Map.put(map, key, value)
+
+  defp map_or_empty(%{} = map), do: map
+  defp map_or_empty(_other), do: %{}
+end

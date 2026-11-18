@@ -116,6 +116,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
      |> assign(:sort_direction, :asc)
      |> assign(:expanded_ids, MapSet.new())
      |> assign(:schema_counts, %{})
+     |> assign(:example_counts, %{})
      |> assign(:loose_schemas, [])
      |> assign(:sites, [])
      |> assign(:error, nil)
@@ -349,6 +350,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       socket
       |> assign(:definitions, [])
       |> assign(:schema_counts, %{})
+      |> assign(:example_counts, %{})
       |> assign(:loose_schemas, [])
       |> assign(:sites, [])
 
@@ -373,8 +375,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
 
     socket
     |> assign_schemas()
+    |> assign_example_counts()
     |> assign(:sites, ApiDefinitionForm.sites(tenant_id, user))
   end
+
+  # How many examples each definition has, by its id, counted in the
+  # database (`ApiDefinition.example_count`); `:unknown` when the count
+  # failed (logged).
+  defp assign_example_counts(%{assigns: %{definitions: []}} = socket),
+    do: assign(socket, :example_counts, %{})
+
+  defp assign_example_counts(socket) do
+    %{tenant_id: tenant_id, current_user: user, definitions: definitions} = socket.assigns
+
+    case Ash.load(definitions, :example_count, actor: user, tenant: tenant_id) do
+      {:ok, counted} ->
+        assign(socket, :example_counts, Map.new(counted, &{&1.id, &1.example_count}))
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} examples of tenant #{tenant_id} not counted for #{user_id(user)}: " <>
+            inspect(error)
+        )
+
+        assign(socket, :example_counts, :unknown)
+    end
+  end
+
+  defp example_count(:unknown, _id), do: "?"
+  defp example_count(counts, id), do: Map.get(counts, id, 0)
 
   # One read of the tenant's schemas (names and what the list shows, not
   # their bodies): how many each namespace holds, and the ones no
@@ -1249,6 +1278,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
             <:col :let={definition} label="Schemas" field={:schemas} sortable={true}>
               <span id={"pipelines-api-schemas-#{definition.id}"} class="tabular-nums">
                 {schema_count(@schema_counts, definition.namespace)}
+              </span>
+            </:col>
+            <:col :let={definition} label="Examples">
+              <span id={"pipelines-api-examples-#{definition.id}"} class="tabular-nums">
+                {example_count(@example_counts, definition.id)}
               </span>
             </:col>
             <:col :let={definition} label="Revision" field={:revision} sortable={true}>

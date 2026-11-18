@@ -5,15 +5,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayHost do
   (`Components.ReplayModal`): what the flow page and the pipelines list pass
   it, and the component drawn only while it is open.
 
-  An ask opens the dialog on one of three things (`opening/1`): `:exchange_id`,
+  An ask opens the dialog on one of four things (`opening/1`): `:exchange_id`,
   a stored exchange; `:copy`, the pipeline's copy of its connected exchange;
-  `:request`, a new request (`PipelinesLive.ReplayRequest`).
+  `:request`, a new request (`PipelinesLive.ReplayRequest`); `:example`, an
+  API example's **Try** (`ReplayRequest.read_example/4`), from a pipeline
+  or from the API view (no `:pipeline`). With the Workbench off the example
+  is read when asked, and one that cannot be read opens nothing (logged,
+  with a flash).
 
   `attrs/3` reads the viewer's masking; the dialog reads the role itself when
   it opens and on every send.
   """
 
   use AlterneraProxyWeb, :html
+
+  require Logger
 
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Settings
@@ -30,7 +36,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayHost do
             direction: :forward | :reverse
           },
           optional(:request) => ReplayRequest.t(),
-          pipeline: %{id: String.t(), name: String.t(), revision: pos_integer() | nil},
+          optional(:example) => %{example_id: String.t()},
+          optional(:pipeline) => %{
+            id: String.t(),
+            name: String.t(),
+            revision: pos_integer() | nil
+          },
           draft?: boolean()
         }
 
@@ -41,10 +52,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayHost do
   @spec ask(Phoenix.LiveView.Socket.t(), String.t(), ask(), String.t()) ::
           Phoenix.LiveView.Socket.t()
   def ask(socket, id, ask, tenant_id) do
-    if Workbench.enabled?() do
-      Workbench.open_or_queue(socket, ReplayItem.key_for(ask))
+    cond do
+      Workbench.enabled?() ->
+        Workbench.open_or_queue(socket, ReplayItem.key_for(ask))
+
+      Map.has_key?(ask, :example) ->
+        open_example(socket, id, ask, tenant_id)
+
+      true ->
+        open(socket, id, attrs(ask, socket.assigns.current_user, tenant_id))
+    end
+  end
+
+  defp open_example(socket, id, %{example: %{example_id: example_id}} = ask, tenant_id) do
+    user = socket.assigns.current_user
+    pipeline_id = get_in(ask, [:pipeline, :id])
+
+    with {:ok, pipeline} <- ReplayItem.read_pipeline(pipeline_id, user, tenant_id),
+         {:ok, request} <- ReplayRequest.read_example(example_id, pipeline, user, tenant_id) do
+      ask =
+        ask
+        |> Map.delete(:example)
+        |> Map.put(:request, request)
+        |> Map.put_new(:pipeline, nil)
+        |> Map.put_new(:draft?, false)
+
+      open(socket, id, attrs(ask, user, tenant_id))
     else
-      open(socket, id, attrs(ask, socket.assigns.current_user, tenant_id))
+      {:error, reason} ->
+        Logger.warning("[ReplayHost] Try of example #{example_id} not opened: #{reason}")
+        Phoenix.LiveView.put_flash(socket, :error, "The example could not be opened.")
     end
   end
 

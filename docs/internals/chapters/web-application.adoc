@@ -1636,16 +1636,22 @@ of them a new request). It reads `TestWriteAccess` again, refuses a private
 pipeline and an exchange no longer stored, except the connected one while the
 pipeline keeps its copy, and leaves the ask in the state for the host, which
 takes it (`take_replay/1`) as it takes a run. An ask names an `:exchange_id`, a
-`:copy` or a `:request`, which `ReplayHost.ask/4` opens: as a Replay tab with the Workbench on
-(`ReplayItem.key_for/1`), else in the dialog, whose `open_exchange`, `open_copy`
-or `open_request` come from `ReplayHost.opening/1`. `ReplayRequest.new/2` builds the
+`:copy`, a `:request` or an `:example`, which `ReplayHost.ask/4` opens: as a Replay tab with the Workbench on
+(`ReplayItem.key_for/1`; an example is `replay:example:<id>`, with
+`?pipeline=<id>` from a pipeline), else in the dialog, whose `open_exchange`, `open_copy`
+or `open_request` come from `ReplayHost.opening/1`; with the Workbench off an
+example is read when asked (`ReplayRequest.read_example/4`) and opened as a
+`:request`, and one that cannot be read opens nothing, logged, with a flash. `ReplayRequest.new/2` builds the
 last from the pipeline: the first method of its method condition else `GET`,
 https, a literal host else `<host>`, the path of `PathLabel.condition_path/1`
 else `/`, and `:reverse` for any `SiteUpstream.site/2` but `:forward`. With the
 Workbench off the flow page and the pipelines list draw `ReplayModal` only while
 `@replay` is set (`ReplayHost`). The list's send icon reads `ReplayPicker.read/3` on the click,
 one day of `pipeline_executions` held to 5 seconds, its Connected row reads the
-copy once the exchange is gone, and its pick must be one the popover holds. The status query
+copy once the exchange is gone, and its pick must be one the popover holds.
+Its Examples group is the first five examples of the operations the pipeline
+implements or wraps (`ApiExamples.Listing.for_status/3`), with how many more
+there are. The status query
 also reads the exchanges' `metadata`, for the `replay_of` a row shows. To redraw as the draft changes it observes the
 session (`Session.observe/2`, a cast, so a busy session never holds up
 a mount): an observer is sent
@@ -2716,7 +2722,11 @@ while Parallel or Text hide the canvas, nor at an earlier revision), and
 in the editor's Details column after the Connected Exchange box, so every
 layout shows one. It reads `ApiDefinitions.PipelineStatus.of/3` when it
 first gets the pipeline, again when the saved pipeline's id or
-`updated_at` changes, and on its refresh button: per definition whose
+`updated_at` changes, on its refresh button, and on
+`ApiSection.refresh/1`, which the flow page (subscribed to
+`ApiDefinitions.topic/1`) and the Workbench's flow tab send on
+`{:api_definitions_changed, tenant_id}`, so a definition or an example
+saved elsewhere shows: per definition whose
 hosts and base path the pipeline answers, a drift report on the saved
 side, read as `:implements` (the pipeline is the endpoint of those
 operations, each with its drift), `:wraps` (it is in their chain),
@@ -2742,7 +2752,12 @@ marks the payload it saved, so a page's own `Download` hook, which hears
 the same window event, does not save it twice. Every write broadcasts
 `{:api_definitions_changed, tenant_id}` on `ApiDefinitions.topic/1`
 (from the resource), and `PipelinesLive.Index` hands it to the APIs tab
-(`reload: true`) when that tab is shown.
+(`reload: true`) when that tab is shown; the tab counts each definition's
+examples in the database (`ApiDefinition.example_count`, a count
+aggregate over `examples`). An open definition tab reads its examples
+again on it only while the Examples or Drift sub-tab shows them, and
+an example's tab reads its definition again, and the example while it
+has no unsaved changes, so its checks follow a schema save.
 
 A definition's version history (`Workbench.ApiDefinitionHistoryItem`,
 `api-definition-history:<tenant id>:<definition id>`) is the schema

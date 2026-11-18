@@ -6935,6 +6935,37 @@ read out the same way. A release's examples from a file go through
 `ApiExamples.from_release/1`, which leaves out an entry without an
 operation, a key or a body `check_body/1` passes.
 
+`ApiDefinitions.ExampleRequest.build/3` turns an example into the request
+**Try** sends, pure: the operation's method; the base path joined with
+the operation's path (`BasePath.join/2`), each path value
+percent-encoded in; query pairs (a list exploded into repeated pairs
+unless the parameter says `explode: false`), headers matched by name
+case-insensitively, cookies as one `Cookie` header; and the body, a
+`serializedValue` as it is, a `value` or `dataValue` JSON-encoded under
+a JSON media type (`application/json` or `+json`) and sent as it is when
+it is text, its media type the `Content-Type`. A required parameter the
+example does not give falls back to the parameter's `example`, then its
+schema's `examples[0]`, then its `default`. What it cannot write is a
+gap, returned as a phrase: a required parameter with none, an empty path
+value (a new example's blank, which would send an empty segment), a style other
+than OpenAPI's default (`simple` for path and header, `form` for query
+and cookie), an object value, an `externalValue` (never fetched), a
+structured value under a non-JSON type. The host and scheme are the
+caller's; none leaves `<host>`. `ApiDefinitions.ExampleFit.check/2`
+checks an example's values against the definition compiled as a
+Validate API step reads it (`Compile.compile/2`, the newest registry
+schemas) with `Plugin.Provisional.JsonSchema`: each path, query and
+header parameter's schema, the request body's for its media type, each
+response's content and headers for its status (exact, then `NXX`, then
+`default`). A misfit is never a save refusal, and is worked out when
+read: `ApiExamples.Listing` gives the screens each row with
+`Examples.missing/2` (detached), the misfits and the gaps, detached
+first, and `for_status/3` the examples of the operations a pipeline
+implements or wraps (`ApiDefinitions.PipelineStatus.of/3`). Compiling
+the document is its costly part, so `list/3` takes `compile/1`'s result
+from a caller that lists the same revision again: the definition's tab
+keeps it per revision and drops it when a registry schema changes.
+
 A definition, or a schema library, is released under a semantic version
 (`Pipelines.Semver`, `MAJOR.MINOR.PATCH`) into `api_definition_releases`
 (`Pipelines.ApiDefinitionRelease`, never updated, unique per definition
@@ -8509,6 +8540,15 @@ one locked by masking until it is cleared. The mark names the exchange the copy
 is of. `open_request` has no exchange: no headers, no body, HTTP/1.1, no mark,
 and a send is refused while `ReplayRequest.unfinished_url?/1` holds. A refusal
 is logged and shown in the Response column.
+
+An `open_request` may carry headers, a body and an `example` (key,
+operation, summary, gaps), drawn as a note above the request: that is
+how an example's **Try** opens. `ReplayRequest.read_example/4` reads the
+example and its definition as the viewer and builds the request through
+`from_example/4`: from a pipeline its host, scheme and direction as
+`new/2` reads them; from the API view the definition's first host with
+no `*` or `{` (`ApiDefinitions.hosts/1`), else `<host>`. A definition that
+no longer has the operation refuses it.
 
 `Pipelines.Preview.run/3` is the editor's preview against that exchange
 or the pipeline's last match, and the `preview` action's and the MCP

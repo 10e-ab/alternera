@@ -1,0 +1,204 @@
+defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
+  @moduledoc """
+  The request an example sends for Try (`ApiDefinitions.ExampleRequest`)
+  and whether its values fit the operation's schemas
+  (`ApiDefinitions.ExampleFit`).
+  """
+
+  use ExUnit.Case, async: true
+
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Compile
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest
+
+  @document %{
+    "openapi" => "3.1.0",
+    "info" => %{"title" => "Orders", "version" => "1"},
+    "paths" => %{
+      "/orders/{id}" => %{
+        "parameters" => [
+          %{"name" => "id", "in" => "path", "required" => true, "schema" => %{"type" => "string"}}
+        ],
+        "get" => %{
+          "parameters" => [
+            %{
+              "name" => "limit",
+              "in" => "query",
+              "required" => true,
+              "schema" => %{"type" => "integer", "default" => 10}
+            },
+            %{"name" => "tag", "in" => "query", "schema" => %{"type" => "array"}},
+            %{"name" => "X-Trace", "in" => "header", "schema" => %{"type" => "string"}},
+            %{"name" => "session", "in" => "cookie", "schema" => %{"type" => "string"}}
+          ],
+          "responses" => %{
+            "200" => %{
+              "description" => "An order",
+              "content" => %{
+                "application/json" => %{
+                  "schema" => %{"type" => "object", "required" => ["id"]}
+                }
+              }
+            },
+            "4XX" => %{
+              "description" => "Refused",
+              "content" => %{"application/json" => %{"schema" => %{"type" => "object"}}}
+            }
+          }
+        },
+        "put" => %{
+          "parameters" => [
+            %{"name" => "mode", "in" => "query", "required" => true, "style" => "deepObject"}
+          ],
+          "requestBody" => %{
+            "content" => %{
+              "application/json" => %{"schema" => %{"type" => "object", "required" => ["sku"]}},
+              "text/plain" => %{"schema" => %{"type" => "string"}}
+            }
+          },
+          "responses" => %{"204" => %{"description" => "Saved"}}
+        }
+      }
+    }
+  }
+
+  defp build(operation, body, opts \\ [host: "api.example.com", base_path: "/v1"]),
+    do: ExampleRequest.build(@document, %{operation: operation, body: body}, opts)
+
+  describe "build/3" do
+    test "fills in the path, query, headers and cookies; a required parameter falls back" do
+      body = %{
+        "request" => %{
+          "path" => %{"id" => "o 1/2"},
+          "query" => %{"tag" => ["a", "b"]},
+          "headers" => %{"x-trace" => "t-1"},
+          "cookies" => %{"session" => "s1"}
+        }
+      }
+
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      assert request.method == "GET"
+      assert request.url == "https://api.example.com/v1/orders/o%201%2F2?limit=10&tag=a&tag=b"
+      assert request.headers == %{"X-Trace" => "t-1", "Cookie" => "session=s1"}
+      assert request.body == nil
+      assert request.gaps == []
+    end
+
+    test "a GET with nothing to send is its path, a missing host is <host>" do
+      assert {:ok, request} = build("GET /orders/{id}", %{}, host: nil)
+      assert request.url == "https://<host>/orders/{id}?limit=10"
+      assert request.gaps == ["path parameter id has no value"]
+    end
+
+    test "an empty path value (a skeleton's blank) or null is a gap, not an empty segment" do
+      for value <- ["", nil] do
+        body = %{"request" => %{"path" => %{"id" => value}}}
+        assert {:ok, request} = build("GET /orders/{id}", body)
+        assert request.url == "https://api.example.com/v1/orders/{id}?limit=10"
+        assert request.gaps == ["path parameter id is empty"]
+      end
+    end
+
+    test "a JSON body is encoded, its media type the Content-Type; text goes as it is" do
+      json = %{
+        "request" => %{"body" => %{"mediaType" => "application/json", "value" => %{"sku" => "a"}}}
+      }
+
+      assert {:ok, request} =
+               build(
+                 "PUT /orders/{id}",
+                 json
+                 |> put_in(["request", "path"], %{"id" => "1"})
+                 |> put_in(["request", "query"], %{"mode" => "x"})
+               )
+
+      assert Jason.decode!(request.body) == %{"sku" => "a"}
+      assert request.headers["Content-Type"] == "application/json"
+
+      assert ["query parameter mode has style deepObject, which Try does not write"] =
+               request.gaps
+
+      text = %{"request" => %{"body" => %{"mediaType" => "text/plain", "value" => "hi"}}}
+      assert {:ok, %{body: "hi"}} = build("PUT /orders/{id}", text)
+    end
+
+    test "an external value, or a structured value under a non-JSON type, is a gap" do
+      external = %{
+        "request" => %{
+          "body" => %{"mediaType" => "application/json", "externalValue" => "https://x"}
+        }
+      }
+
+      assert {:ok, %{body: nil, gaps: gaps}} = build("PUT /orders/{id}", external)
+      assert Enum.any?(gaps, &(&1 =~ "external value"))
+
+      structured = %{
+        "request" => %{"body" => %{"mediaType" => "text/plain", "value" => %{"a" => 1}}}
+      }
+
+      assert {:ok, %{body: nil, gaps: gaps}} = build("PUT /orders/{id}", structured)
+      assert Enum.any?(gaps, &(&1 =~ "not JSON"))
+    end
+
+    test "an operation the document lacks" do
+      assert {:error, :no_operation} = build("DELETE /orders/{id}", %{})
+    end
+  end
+
+  describe "ExampleFit.check/2" do
+    setup do
+      {:ok, compiled} =
+        Compile.compile(
+          %{name: "Orders", revision: 1, base_path: nil, document: @document},
+          fn _name -> :error end
+        )
+
+      {:ok, compiled: compiled}
+    end
+
+    test "a value that fits has no misfits", %{compiled: compiled} do
+      example = %{
+        operation: "GET /orders/{id}",
+        body: %{
+          "request" => %{"query" => %{"limit" => 5}},
+          "responses" => [
+            %{"status" => "200", "mediaType" => "application/json", "value" => %{"id" => "o-1"}}
+          ]
+        }
+      }
+
+      assert ExampleFit.check(compiled, example) == []
+    end
+
+    test "names each value that does not fit, a status range included", %{compiled: compiled} do
+      example = %{
+        operation: "GET /orders/{id}",
+        body: %{
+          "request" => %{"query" => %{"limit" => "five"}},
+          "responses" => [
+            %{"status" => "200", "mediaType" => "application/json", "value" => %{}},
+            %{"status" => "404", "mediaType" => "application/json", "value" => []}
+          ]
+        }
+      }
+
+      assert misfits = ExampleFit.check(compiled, example)
+
+      assert Enum.map(misfits, & &1.at) == [
+               "query parameter limit",
+               "response 200 (application/json)",
+               "response 404 (application/json)"
+             ]
+    end
+
+    test "a request body, and an operation the definition lacks", %{compiled: compiled} do
+      put = %{
+        operation: "PUT /orders/{id}",
+        body: %{"request" => %{"body" => %{"mediaType" => "application/json", "value" => %{}}}}
+      }
+
+      assert [%{at: "the request body (application/json)"}] = ExampleFit.check(compiled, put)
+      assert ExampleFit.check(compiled, %{put | operation: "DELETE /x"}) == []
+    end
+  end
+end

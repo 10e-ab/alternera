@@ -887,6 +887,12 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "api_definition_item.ex"
     ),
     workbench_section.(
+      :section_api_definition_examples,
+      "Workbench API definition tab (Examples)",
+      :api_definition_examples,
+      "api_definition_item.ex"
+    ),
+    workbench_section.(
       :section_api_definition_releases,
       "Workbench API definition tab (Releases)",
       :api_definition_releases,

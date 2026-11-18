@@ -79,6 +79,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
   alias AlterneraProxy.Pipelines.CalledDrafts
   alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxyWeb.PipelinesLive.ApiSection
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -484,6 +485,16 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     if FlowParallel.parallel?(state),
       do: {:ok, put_in(state.parallel[:presence], %{clients: clients, me: me}), []},
       else: {:ok, state, []}
+  end
+
+  # A definition or an example saved in the tenant (every tab hears it,
+  # `WorkbenchLive`): the canvas's API section reads its drift and
+  # examples again.
+  def handle_info({:api_definitions_changed, tenant_id}, %{key: key, state: state}, _ctx) do
+    if to_string(tenant_id) == to_string(state.tenant_id),
+      do: ApiSection.refresh(ApiSection.section_id(Workbench.item_dom_id(key) <> "-flow"))
+
+    {:ok, state, []}
   end
 
   # The Parallel layout's editor (`FlowParallel`), with this tab's key as

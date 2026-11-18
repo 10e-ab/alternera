@@ -19,6 +19,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
   """
 
   alias AlterneraProxy.Matching
+  alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest
+  alias AlterneraProxy.Pipelines.ApiExample
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Proxy.ReplayExecutor
@@ -26,7 +30,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
 
   @host_placeholder "<host>"
 
-  @type t :: %{method: String.t(), url: String.t(), direction: :forward | :reverse}
+  @type t :: %{
+          required(:method) => String.t(),
+          required(:url) => String.t(),
+          required(:direction) => :forward | :reverse,
+          optional(:headers) => %{String.t() => String.t()},
+          optional(:body) => String.t() | nil,
+          optional(:example) => map()
+        }
 
   @doc "The dialog's `open_request` for `pipeline` in `tenant_id`."
   @spec new(map(), String.t()) :: t()
@@ -38,6 +49,88 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
       url: url(pipeline, scheme(pipeline, direction)),
       direction: direction
     }
+  end
+
+  @doc """
+  The dialog's `open_request` for `example` (an `ApiExample`) of
+  `definition`, in `tenant_id`: the request it sends
+  (`ApiDefinitions.ExampleRequest`), with the headers and body, and
+  `example` (`%{key:, operation:, summary:, gaps:}`) for the note above it.
+  From `pipeline`, the host and scheme are the pipeline's, as **New
+  request**'s; from the API view (`nil`), the definition's first exact
+  host (none for only wildcards, which leaves `<host>`) and its door.
+  `{:ok, request}`, or `{:error, reason}` for an example whose operation
+  the document no longer has.
+  """
+  @spec from_example(map(), map(), map() | nil, String.t()) :: {:ok, t()} | {:error, String.t()}
+  def from_example(example, definition, pipeline, tenant_id) do
+    target = pipeline || %{host_pattern: definition_host(definition)}
+    direction = direction(target, tenant_id)
+    %URI{scheme: scheme, host: host} = URI.parse(url(target, scheme(target, direction)))
+    host = if host in [nil, "", @host_placeholder], do: nil, else: host
+
+    case ExampleRequest.build(
+           definition.document,
+           %{operation: example.operation, body: example.body},
+           base_path: definition.base_path,
+           host: host,
+           scheme: scheme
+         ) do
+      {:ok, request} ->
+        {:ok,
+         %{
+           method: request.method,
+           url: request.url,
+           direction: direction,
+           headers: request.headers,
+           body: request.body,
+           example: %{
+             key: example.key,
+             operation: example.operation,
+             summary: example.body["summary"],
+             gaps: request.gaps
+           }
+         }}
+
+      {:error, :no_operation} ->
+        {:error, "the definition no longer has #{example.operation}"}
+    end
+  end
+
+  @doc """
+  `from_example/4` for the example `example_id`, read with its definition
+  as `user` in `tenant_id`: `{:ok, request}` or `{:error, reason}` (not
+  readable, or detached from its operation), for the log.
+  """
+  @spec read_example(String.t(), map() | nil, term(), String.t()) ::
+          {:ok, t()} | {:error, String.t()}
+  def read_example(example_id, pipeline, user, tenant_id) do
+    opts = [actor: user, tenant: tenant_id]
+
+    with {:ok, example} <- read(ApiExample, example_id, opts, "example"),
+         {:ok, definition} <-
+           read(ApiDefinition, example.api_definition_id, opts, "API definition") do
+      from_example(example, definition, pipeline, tenant_id)
+    end
+  end
+
+  defp read(resource, id, opts, noun) do
+    case Ash.get(resource, id, opts) do
+      {:ok, record} ->
+        {:ok, record}
+
+      {:error, error} ->
+        {:error, "#{noun} #{id} not readable in tenant #{opts[:tenant]} (#{inspect(error)})"}
+    end
+  end
+
+  # An exact host of the definition, or nil (only wildcards, or none).
+  defp definition_host(definition) do
+    case ApiDefinitions.hosts(definition) do
+      {:ok, hosts} -> Enum.find(hosts, &(not String.contains?(&1, ["*", "{"])))
+      # Logged by `hosts/1`.
+      _error -> nil
+    end
   end
 
   @doc "The method a new request of `pipeline` starts on."

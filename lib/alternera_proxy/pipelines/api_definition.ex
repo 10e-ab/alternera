@@ -351,6 +351,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
       attribute_writable? true
       public? true
     end
+
+    # Its scenarios (`ApiExample`), counted for the APIs list.
+    has_many :examples, AlterneraProxy.Pipelines.ApiExample do
+      destination_attribute :api_definition_id
+    end
+  end
+
+  aggregates do
+    # How many examples it has, counted in the database (the APIs list).
+    count :example_count, :examples
   end
 
   identities do

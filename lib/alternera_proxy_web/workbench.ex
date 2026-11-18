@@ -66,6 +66,7 @@ defmodule AlterneraProxyWeb.Workbench do
 
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
+  alias AlterneraProxyWeb.Workbench.ExampleItem
   alias AlterneraProxyWeb.Workbench.ExchangeItem
   alias AlterneraProxyWeb.Workbench.PipelineExecutionsItem
   alias AlterneraProxyWeb.Workbench.PipelineFlowItem
@@ -313,6 +314,7 @@ defmodule AlterneraProxyWeb.Workbench do
           TriggerItem,
           SchemaItem,
           SchemaHistoryItem,
+          ExampleItem,
           ApiDefinitionItem,
           ApiDefinitionHistoryItem
         ],
