@@ -208,10 +208,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
                ]
       end
 
-      body = %{"request" => %{"path" => %{"id" => %{"serializedValue" => "a%2Fb"}}}}
-      assert {:ok, request} = build("GET /orders/{id}", body)
-      assert request.url == "https://api.example.com/v1/orders/a%2Fb?limit=10"
-      assert request.gaps == []
+      for raw <- ["a%2Fb", "50%", "%zz"] do
+        body = %{"request" => %{"path" => %{"id" => %{"serializedValue" => raw}}}}
+        assert {:ok, request} = build("GET /orders/{id}", body)
+        assert request.url == "https://api.example.com/v1/orders/#{raw}?limit=10"
+        assert request.gaps == []
+      end
     end
 
     test "a query value as sent with # or a space is a gap" do

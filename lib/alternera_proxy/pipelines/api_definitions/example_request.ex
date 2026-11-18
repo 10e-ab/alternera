@@ -332,7 +332,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       String.contains?(text, ["/", "?", "#", " "]) ->
         {:gap, "holds /, ?, # or a space, which would end its path segment"}
 
-      text |> URI.decode() |> String.split("/") |> Enum.any?(&(&1 in [".", ".."])) ->
+      text |> decoded() |> String.split("/") |> Enum.any?(&(&1 in [".", ".."])) ->
         {:gap, "decodes to a . or .. segment, which would move up the path"}
 
       true ->
@@ -341,6 +341,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   end
 
   defp one_segment(_text, _value), do: :ok
+
+  # A malformed escape (`50%`, `%zz`) decodes to nothing; the text as
+  # written then holds no dot segment the other checks have not seen.
+  defp decoded(text) do
+    URI.decode(text)
+  rescue
+    ArgumentError -> text
+  end
 
   # A query value written as sent is not encoded either: a `#` would end
   # the query and a space the URL.
