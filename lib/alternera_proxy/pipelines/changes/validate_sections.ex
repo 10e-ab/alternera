@@ -643,10 +643,10 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         schema = Declarations.schema_of(parameter),
         schema != nil,
         [name] = Declarations.names([parameter]),
-        constant_input?(step, name),
-        uniq: true do
+        constant_input?(step, name) do
       {schema, parameter}
     end
+    |> Enum.uniq_by(&elem(&1, 0))
     |> Map.new(fn {schema, parameter} ->
       {schema, Declarations.resolve_schema(parameter, lookup)}
     end)

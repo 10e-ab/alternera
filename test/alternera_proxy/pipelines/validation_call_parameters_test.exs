@@ -17,7 +17,11 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
   use AlterneraProxy.DataCase, async: true
 
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import ExUnit.CaptureLog
 
+  alias AlterneraProxy.LogLevelHelpers
+  alias AlterneraProxy.Pipelines.Changes.ValidateSections
+  alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.Validation
 
@@ -396,6 +400,56 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
       assert error.message =~ "order does not match its schema: $: missing id"
 
       assert Validation.validate(ordering_caller(callee, ~s({"id":1})), tenant_id: t).valid
+    end
+
+    test "resolves a schema two parameters share once, warning once when it does not resolve",
+         %{tenant_id: t} do
+      LogLevelHelpers.raise_module_level(Declarations, :warning)
+
+      # Saved with the caller (a change set), as a callee whose schema is
+      # gone since: a stored callee's own save refuses that.
+      callee_id = Ecto.UUID.generate()
+
+      pending = %{
+        callee_id => %{
+          name: "example · pair",
+          parameters:
+            for(
+              name <- ["first", "second"],
+              do: %{"name" => name, "type" => "json", "schema" => "orders/Gone"}
+            )
+        }
+      }
+
+      caller = %{
+        name: "example · pair caller",
+        host_pattern: "api.example.com",
+        before: [
+          %{
+            "id" => "send",
+            "plugin" => "call",
+            "settings" => %{
+              "pipeline_id" => callee_id,
+              "inputs" => [
+                %{"name" => "first", "value" => "{}"},
+                %{"name" => "second", "value" => "{}"}
+              ],
+              "targets" => []
+            }
+          }
+        ],
+        implementation: [@continue]
+      }
+
+      log =
+        capture_log(fn ->
+          Validation.validate(caller,
+            tenant_id: t,
+            context: %{ValidateSections.pending_key() => pending}
+          )
+        end)
+
+      assert length(String.split(log, "The parameter schema orders/Gone did not resolve")) == 2
     end
 
     # The Call step's own settings refuse it (`Plugin.Provisional.Inputs`),
