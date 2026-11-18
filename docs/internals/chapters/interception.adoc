@@ -6943,8 +6943,10 @@ unless the parameter says `explode: false`), headers matched by name
 case-insensitively, cookies as one `Cookie` header (a parameter's
 `serializedValue` goes in as sent, never percent-encoded again, and a
 header value or a value written as sent holding a control character, a header name that
-is not a token (`H1Grammar.token?/1`) and a `.` or `..` path value are
-gaps); and the body, a
+is not a token (`H1Grammar.token?/1`), a header name given twice in
+different cases, a `.` or `..` path value and a path value written as
+sent holding `/`, `?` or `#` are gaps; the `Cookie` and `Content-Type`
+it writes itself win over an example's); and the body, a
 `serializedValue` as it is, a `value` or `dataValue` JSON-encoded under
 a JSON media type (`application/json` or `+json`) and sent as it is when
 it is text, its media type the `Content-Type`. A required parameter the

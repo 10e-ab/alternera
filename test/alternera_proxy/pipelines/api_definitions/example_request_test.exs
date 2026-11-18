@@ -180,6 +180,33 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       assert "the request body's media type is not text" in request.gaps
     end
 
+    test "a path value as sent stays one segment" do
+      for raw <- ["../x", "a?b", "a#b"] do
+        body = %{"request" => %{"path" => %{"id" => %{"serializedValue" => raw}}}}
+        assert {:ok, request} = build("GET /orders/{id}", body)
+        assert request.url == "https://api.example.com/v1/orders/{id}?limit=10"
+
+        assert request.gaps == [
+                 "path parameter id holds /, ? or #, which would end its path segment"
+               ]
+      end
+    end
+
+    test "a header is sent once whatever its case; Try's own Content-Type wins" do
+      body = %{
+        "request" => %{
+          "path" => %{"id" => "1"},
+          "query" => %{"mode" => "x"},
+          "headers" => %{"content-type" => "text/html", "X-A" => "1", "x-a" => "2"},
+          "body" => %{"mediaType" => "text/plain", "value" => "hi"}
+        }
+      }
+
+      assert {:ok, request} = build("PUT /orders/{id}", body)
+      assert request.headers == %{"Content-Type" => "text/plain", "X-A" => "1"}
+      assert "header x-a is given twice (names do not differ by case)" in request.gaps
+    end
+
     test "cookies join with '; ', and an & in a cookie as sent stays" do
       body = %{
         "request" => %{

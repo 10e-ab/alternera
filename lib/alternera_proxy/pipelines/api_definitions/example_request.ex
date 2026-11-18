@@ -16,7 +16,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       `Cookie` header. A `serializedValue` goes in as it is, never
       percent-encoded again; a header value, or any value written as
       sent, with a control character (a line break), a header name that is not an HTTP token,
-      and a path value of `.` or `..` are gaps.
+      a path value of `.` or `..`, a path value written as sent with a
+      `/`, `?` or `#`, and a second spelling of a header name are gaps.
+      The `Cookie` and `Content-Type` Try writes win over an example's.
     * **Body**: a `serializedValue` as it is; a `value` or `dataValue`
       JSON-encoded under a JSON media type and sent as it is when it is
       text under any other; anything else, and an `externalValue` (the
@@ -196,8 +198,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
               {texts, gaps ++ ["path parameter #{name} is #{dots}"]}
 
             {:ok, text} ->
-              case header_safe("path", value, [text]) do
-                :ok -> {Map.put(texts, name, encode(text, value)), gaps}
+              with :ok <- header_safe("path", value, [text]),
+                   :ok <- one_segment(text, value) do
+                {Map.put(texts, name, encode(text, value)), gaps}
+              else
                 {:gap, why} -> {texts, gaps ++ ["path parameter #{name} #{why}"]}
               end
 
@@ -282,6 +286,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
       {name, value, parameter}, {headers, gaps} ->
         with :ok <- header_name(name),
+             :ok <- once(headers, name),
              {:ok, text} <- text(value, parameter, "header"),
              :ok <- header_safe("header", value, [text]) do
           {Map.put(headers, name, text), gaps}
@@ -293,6 +298,23 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
         end
     end)
   end
+
+  # Header names are case-insensitive: a second spelling of one is not sent.
+  defp once(headers, name) do
+    if Enum.any?(Map.keys(headers), &(String.downcase(&1) == String.downcase(name))),
+      do: {:gap, "is given twice (names do not differ by case)"},
+      else: :ok
+  end
+
+  # A path value written as sent is not encoded, so it must stay one
+  # segment: a `/`, `?` or `#` would end it.
+  defp one_segment(text, {:raw, _text}) do
+    if String.contains?(text, ["/", "?", "#"]),
+      do: {:gap, "holds /, ? or #, which would end its path segment"},
+      else: :ok
+  end
+
+  defp one_segment(_text, _value), do: :ok
 
   # A header's name, which an example may give for a header its operation
   # does not declare: an HTTP token (RFC 9110), or it would not be one
@@ -419,8 +441,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
   defp json?(_media_type), do: false
 
+  # The header Try writes itself (`Cookie`, `Content-Type`) wins over an
+  # example's of the same name in any case.
   defp put_if(map, _key, value) when value in [nil, false], do: map
-  defp put_if(map, key, value), do: Map.put(map, key, value)
+
+  defp put_if(map, key, value) do
+    map
+    |> Map.reject(fn {name, _value} -> String.downcase(name) == String.downcase(key) end)
+    |> Map.put(key, value)
+  end
 
   defp map_or_empty(%{} = map), do: map
   defp map_or_empty(_other), do: %{}
