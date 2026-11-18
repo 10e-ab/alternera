@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       value included, stays as `{name}`.
     * **Query, headers and cookies**: in the URL, as headers, and as one
       `Cookie` header. A `serializedValue` goes in as it is, never
-      percent-encoded again; a header value, or any value written as
+      percent-encoded again (only a non-ASCII byte is); a header value, or any value written as
       sent, with a control character (a line break), a header name that is not an HTTP token,
       a path value of `.` or `..`, a path value written as sent with a
       `/`, `?` or `#`, a query value written as sent with a `#` or a
@@ -245,8 +245,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   defp separator(_in), do: "&"
 
   # Percent-encoded into the URL, except a `serializedValue`: that is the
-  # text as sent, already encoded.
-  defp encode(text, {:raw, _text}), do: text
+  # text as sent, already encoded, its ASCII kept as written; a byte from
+  # 0x80 up, which neither a URL nor a cookie value carries, is encoded.
+  defp encode(text, {:raw, _text}), do: URI.encode(text, &(&1 < 0x80))
   defp encode(text, _value), do: URI.encode(text, &URI.char_unreserved?/1)
 
   # A header's value, and any value written as sent (which goes into the

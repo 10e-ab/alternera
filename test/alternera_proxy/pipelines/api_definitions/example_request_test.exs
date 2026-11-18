@@ -109,6 +109,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
 
       assert {:ok, request} = build("GET /orders/{id}", body)
       assert request.url == "https://api.example.com/v1/orders/a%20b?limit=10&tag=x%2Fy"
+
+      # Only a non-ASCII byte is encoded.
+      body = put_in(body, ["request", "path", "id"], %{"serializedValue" => "ö%41"})
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      assert request.url =~ "/orders/%C3%B6%41?"
     end
 
     test "a value as sent that holds {name} is not filled in again" do

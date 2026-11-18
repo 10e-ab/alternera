@@ -6941,7 +6941,8 @@ the operation's path (`BasePath.join/2`), each path value
 percent-encoded in; query pairs (a list exploded into repeated pairs
 unless the parameter says `explode: false`), headers matched by name
 case-insensitively, cookies as one `Cookie` header (a parameter's
-`serializedValue` goes in as sent, never percent-encoded again, and a
+`serializedValue` goes in as sent, never percent-encoded again but for
+a non-ASCII byte, and a
 header value or a value written as sent holding a control character, a header name that
 is not a token (`H1Grammar.token?/1`), a header name given twice in
 different cases, a `.` or `..` path value and a path value written as
