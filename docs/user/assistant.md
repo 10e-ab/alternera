@@ -496,8 +496,10 @@ error it got.
   box, and the next one starts when the answer ends, with the page you
   sent it from. The **×** beside a queued message takes it out. Up to 20
   can wait.
-- **Stop** ends the current answer. What the agent produced so far stays
-  in the conversation. A stopped or failed answer holds the queue: **Send
+- **Stop**, beside *Working…* under the answer, ends the current answer.
+  The line reads *Stopping…* until the agent has gone, which takes a few
+  seconds at most. What the agent produced so far stays in the
+  conversation. A stopped or failed answer holds the queue: **Send
   next** releases it, as does sending another message, which goes last.
   The queue is kept only while the conversation is running, so a held
   queue is lost if the sidebar stays closed for about ten minutes.
