@@ -319,6 +319,20 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     assert_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 5_000
   end
 
+  test "a stop for a turn that already ended does not stop the next one", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 30)
+
+    :ok = ConversationServer.send_message(server, "first", ctx.admin)
+    assert_receive {:assistant, _, {:turn_started, turn_id, _}}, 5_000
+
+    ConversationServer.stop_turn(server, "an-earlier-turn")
+    refute_receive {:assistant, _, {:turn_stopping, _}}, 300
+
+    ConversationServer.stop_turn(server, turn_id)
+    assert_receive {:assistant, _, {:turn_stopping, ^turn_id}}, 5_000
+    assert %{outcome: :stopped} = await_turn()
+  end
+
   test "a message sent to a held queue goes last", ctx do
     server = open(ctx, "simple_text", sleep_before_result: 30)
 

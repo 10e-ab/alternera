@@ -54,6 +54,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     next one)
   * `{:message, turn_id, row}` / `{:message_updated, turn_id, row}`
   * `{:permission_requested, card}` / `{:permission_resolved, req_id, outcome, row}`
+  * `{:turn_stopping, turn_id}` — Stop was asked for; the turn ends with its
+    `:turn_finished` once the agent has gone (a few seconds at most)
   * `{:turn_finished, turn_id, row}` — the `:result` or `:error` row
   * `{:queue_changed, %{items: [%{id, text}], held?: boolean}}`
   * `{:conversation_changed, conversation}`
@@ -133,7 +135,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   @doc """
   Attaches a sidebar process (monitored; it keeps the server from idling
   out) and returns what a sidebar needs to catch up mid-turn:
-  `%{turn_id, streamed_text, pending_permission, queue}`.
+  `%{turn_id, stopping?, streamed_text, pending_permission, queue}`.
   """
   @spec attach(pid(), pid()) :: {:ok, map()}
   def attach(server, sidebar), do: GenServer.call(server, {:attach, sidebar})
@@ -217,9 +219,14 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   def set_permission_mode(server, user, mode),
     do: GenServer.call(server, {:set_permission_mode, user.id, mode})
 
-  @doc "Stops the running turn, if any."
-  @spec stop_turn(pid()) :: :ok
-  def stop_turn(server), do: GenServer.cast(server, :stop_turn)
+  @doc """
+  Stops the running turn, if any; with a `turn_id`, only when that turn is
+  still the running one. The sidebar's Stop passes the turn it showed, so a
+  click that arrives after that turn ended does not stop the next one (a
+  queued message that started meanwhile).
+  """
+  @spec stop_turn(pid(), String.t() | nil) :: :ok
+  def stop_turn(server, turn_id \\ nil), do: GenServer.cast(server, {:stop_turn, turn_id})
 
   @doc "Moves the conversation to another tenant (refused during a turn)."
   @spec switch_tenant(pid(), String.t(), struct()) :: :ok | {:error, term()}
@@ -341,6 +348,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
     snapshot = %{
       turn_id: state.turn && state.turn.id,
+      stopping?: (state.turn && state.turn.stopping?) || false,
       streamed_text: (state.turn && IO.iodata_to_binary(state.turn.streamed)) || "",
       pending_permission: state.pending && state.pending.card,
       queue: queue_view(state)
@@ -699,12 +707,24 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   @impl true
   def handle_cast({:detach, pid}, state), do: {:noreply, drop_sidebar(state, pid)}
 
-  def handle_cast(:stop_turn, %{turn: %{pid: pid}} = state) do
+  def handle_cast({:stop_turn, turn_id}, %{turn: %{id: id, pid: pid, stopping?: false}} = state)
+      when turn_id in [nil, id] do
     Turn.stop(pid)
+    broadcast(state, {:turn_stopping, id})
     {:noreply, put_in(state.turn.stopping?, true)}
   end
 
-  def handle_cast(:stop_turn, state), do: {:noreply, state}
+  def handle_cast({:stop_turn, turn_id}, %{turn: %{id: id}} = state)
+      when turn_id not in [nil, id] do
+    Logger.info(
+      "Assistant conversation #{state.conversation.id}: stop for turn #{turn_id} ignored, " <>
+        "turn #{id} is running"
+    )
+
+    {:noreply, state}
+  end
+
+  def handle_cast({:stop_turn, _turn_id}, state), do: {:noreply, state}
 
   def handle_cast(:leave_drafts, state), do: {:noreply, leave_joined(state)}
 

@@ -41,9 +41,36 @@ export const writeDraft = (text) => {
 
 export default {
   mounted() {
+    // Measuring the box forces the browser to lay the page out, and a page
+    // behind the sidebar can be large (a monitor table, a pipeline flow):
+    // done on every keystroke, that made typing lag. So it runs at most once
+    // a frame, and the collapse-and-measure only when the box may need to
+    // shrink: the text did not grow (a deletion, or a paste over a selection
+    // of the same length), or it lost a line break. Typing that adds text
+    // only grows the box, which `scrollHeight > clientHeight` tells without
+    // collapsing it first.
+    const lineBreaks = (text) => text.split("\n").length - 1;
+    this.lastLength = 0;
+    this.lastBreaks = 0;
+    this.frame = null;
     this.fit = () => {
-      this.el.style.height = "auto";
-      this.el.style.height = `${this.el.scrollHeight + 2}px`;
+      const el = this.el;
+      const length = el.value.length;
+      const breaks = lineBreaks(el.value);
+      const mayShrink = length <= this.lastLength || breaks < this.lastBreaks;
+      this.lastLength = length;
+      this.lastBreaks = breaks;
+      if (mayShrink) el.style.height = "auto";
+      if (mayShrink || el.scrollHeight > el.clientHeight) {
+        el.style.height = `${el.scrollHeight + 2}px`;
+      }
+    };
+    this.scheduleFit = () => {
+      if (this.frame !== null) return;
+      this.frame = requestAnimationFrame(() => {
+        this.frame = null;
+        this.fit();
+      });
     };
 
     const draft = readDraft();
@@ -64,7 +91,7 @@ export default {
 
     this.onInput = () => {
       writeDraft(this.el.value);
-      this.fit();
+      this.scheduleFit();
     };
 
     this.el.addEventListener("keydown", this.onKeydown);
@@ -78,6 +105,7 @@ export default {
   },
 
   destroyed() {
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.el.removeEventListener("keydown", this.onKeydown);
     this.el.removeEventListener("input", this.onInput);
   },

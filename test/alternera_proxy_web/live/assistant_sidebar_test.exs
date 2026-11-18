@@ -511,17 +511,63 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       render_async(view, 5_000)
 
       send_message(view, "go")
+      assert_receive {:assistant, _, {:turn_started, turn_id, _}}, 5_000
       assert_receive {:assistant, _, {:message, _, %{kind: :assistant}}}, 5_000
-      eventually(view, "#assistant-stop")
+      eventually(view, "#assistant-working-#{turn_id} #assistant-stop")
       view |> element("#assistant-stop") |> render_click()
 
+      # The click names the turn it was drawn for, and the server stops that one.
+      assert_receive {:assistant, _, {:turn_stopping, ^turn_id}}, 5_000
       assert %{outcome: :stopped} = await_turn()
+      eventually(view, "#assistant-transcript [data-kind='result']")
+      refute has_element?(view, "#assistant-working")
 
       eventually(
         view,
         "#assistant-transcript [data-kind='result'][data-outcome='stopped']",
         "Stopped"
       )
+    end
+
+    test "a turn being stopped reads Stopping… with the button disabled", ctx do
+      {conversation, server} =
+        conversation_with_server(ctx, "simple_text", sleep_before_result: 30)
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      send_message(view, "go")
+      assert_receive {:assistant, _, {:turn_started, turn_id, _}}, 5_000
+      eventually(view, "#assistant-working-#{turn_id}")
+      refute has_element?(view, "#assistant-working-#{turn_id}[data-stopping]")
+
+      # What another sidebar's Stop broadcasts, without stopping the agent
+      # here, so the line can be read before the turn ends.
+      send(view.pid, {:assistant, conversation.id, {:turn_stopping, turn_id}})
+      eventually(view, "#assistant-working-#{turn_id}[data-stopping]")
+      assert has_element?(view, "#assistant-stop[disabled]")
+
+      ConversationServer.stop_turn(server)
+      assert %{outcome: :stopped} = await_turn()
+    end
+
+    test "Stop on a conversation whose server is gone opens it again", ctx do
+      {_conversation, server} =
+        conversation_with_server(ctx, "simple_text", sleep_before_result: 30)
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      send_message(view, "go")
+      assert_receive {:assistant, _, {:turn_started, _turn_id, _}}, 5_000
+      eventually(view, "#assistant-stop")
+
+      ref = Process.monitor(server)
+      Process.exit(server, :kill)
+      assert_receive {:DOWN, ^ref, :process, _, _}, 5_000
+
+      view |> element("#assistant-stop") |> render_click()
+      refute has_element?(view, "#assistant-working")
     end
 
     test "a permission card shows tool, target and change, and Allow answers it", ctx do

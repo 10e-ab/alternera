@@ -53,12 +53,20 @@ export default {
 
   destroyed() {
     clearInterval(this.timer);
+    if (this.scrollFrame) cancelAnimationFrame(this.scrollFrame);
     if (this.observer) this.observer.disconnect();
     if (this.scroller) this.scroller.removeEventListener("scroll", this.onScroll);
   },
 
+  // Once a frame at most: a patch fires the observer for every node it
+  // touches, and each scroll reads the layout. Read when the frame runs, so
+  // a scroll the user made in between still counts.
   scrollDown() {
-    if (!this.userScrolled) this.scroller.scrollTop = this.scroller.scrollHeight;
+    if (this.scrollFrame) return;
+    this.scrollFrame = requestAnimationFrame(() => {
+      this.scrollFrame = null;
+      if (!this.userScrolled) this.scroller.scrollTop = this.scroller.scrollHeight;
+    });
   },
 
   tick() {

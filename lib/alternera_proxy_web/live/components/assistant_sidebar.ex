@@ -76,6 +76,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:server, nil)
     |> assign(:messages, [])
     |> assign(:turn_id, nil)
+    |> assign(:stopping?, false)
     |> assign(:streamed_text, "")
     |> assign(:pending, nil)
     |> assign(:queue, %{items: [], held?: false})
@@ -207,6 +208,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       |> assign(:server, server)
       |> assign(:messages, messages)
       |> assign(:turn_id, snapshot.turn_id)
+      |> assign(:stopping?, snapshot.stopping?)
       |> assign(:streamed_text, snapshot.streamed_text)
       |> assign(:pending, snapshot.pending_permission)
       |> assign(:queue, snapshot.queue)
@@ -229,6 +231,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   defp apply_event(socket, {:turn_started, turn_id, row}) do
     socket
     |> assign(:turn_id, turn_id)
+    |> assign(:stopping?, false)
     |> assign(:streamed_text, "")
     |> assign(:notice, nil)
     |> upsert(row)
@@ -249,9 +252,14 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     upsert(socket, row)
   end
 
+  defp apply_event(socket, {:turn_stopping, turn_id}) do
+    if socket.assigns.turn_id == turn_id, do: assign(socket, :stopping?, true), else: socket
+  end
+
   defp apply_event(socket, {:turn_finished, _turn_id, row}) do
     socket
     |> assign(:turn_id, nil)
+    |> assign(:stopping?, false)
     |> assign(:pending, nil)
     |> upsert(row)
   end
@@ -506,9 +514,31 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   # --- Component events -----------------------------------------------------------
 
   @impl true
-  def handle_event("stop", _params, socket) do
-    if socket.assigns.server, do: ConversationServer.stop_turn(socket.assigns.server)
-    {:noreply, socket}
+  # The turn the button was drawn for: the server stops it only while it is
+  # still the running one. The browser already shows it stopping; the
+  # server's `:turn_stopping` makes that the assign. A server that is gone
+  # (a crash) never answers, so the sidebar opens the conversation again,
+  # which drops the stale turn and its Stopping… line.
+  def handle_event("stop", params, socket) do
+    turn_id = params["turn"] || socket.assigns.turn_id
+
+    case socket.assigns do
+      %{server: server} when is_pid(server) ->
+        if Process.alive?(server) do
+          ConversationServer.stop_turn(server, turn_id)
+          {:noreply, socket}
+        else
+          Logger.warning(
+            "[Assistant] Stop: the conversation server for #{socket.assigns.conversation.id} " <>
+              "is gone; opening the conversation again"
+          )
+
+          {:noreply, show(socket, socket.assigns.conversation)}
+        end
+
+      _ ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("remove_queued", %{"id" => id}, socket) do
@@ -952,9 +982,16 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
             works through the proxy's own tools at your role in the current tenant.
           </p>
 
-          <%= for row <- @messages, show_row?(row, @pending, @current_user.assistant_show_tools) do %>
-            <.transcript_row row={row} tenant_id={@conversation && @conversation.tenant_id} />
-          <% end %>
+          <%!-- A keyed :for, so an event (a tool call, a streamed answer's
+               row) renders and sends only the rows that changed, not the
+               whole transcript with every answer's markdown again. --%>
+          <.transcript_row
+            :for={row <- @messages}
+            :if={show_row?(row, @pending, @current_user.assistant_show_tools)}
+            :key={row.id}
+            row={row}
+            tenant_id={@conversation && @conversation.tenant_id}
+          />
 
           <div
             :if={@conversation}
@@ -969,13 +1006,42 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
 
           <.permission_card :if={@pending} card={@pending} myself={@myself} />
 
-          <p
-            :if={@turn_id}
-            id="assistant-working"
-            class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
-          >
-            <.icon name="hero-arrow-path" class="w-3.5 h-3.5 animate-spin" /> Working…
-          </p>
+          <div :if={@turn_id} id="assistant-working">
+            <%!-- One element per turn (its id carries the turn), so what the
+                 Stop click set in the browser goes with the turn it stopped.
+                 The click marks it stopping at once (data-stopping, the
+                 button disabled) without waiting for the server; the
+                 server's own `stopping?` (the `:turn_stopping` broadcast, or
+                 a snapshot taken mid-stop) says the same for every sidebar. --%>
+            <div
+              id={"assistant-working-#{@turn_id}"}
+              data-stopping={@stopping?}
+              class="group flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400"
+            >
+              <.icon name="hero-arrow-path" class="w-3.5 h-3.5 animate-spin" />
+              <span id="assistant-working-label">
+                <span class="group-data-[stopping]:hidden">Working…</span>
+                <span class="hidden group-data-[stopping]:inline">Stopping…</span>
+              </span>
+              <.alternera_button
+                type="button"
+                id="assistant-stop"
+                variant="danger-outline"
+                size="xs"
+                disabled={@stopping?}
+                phx-click={
+                  JS.push("stop", value: %{turn: @turn_id}, target: @myself)
+                  |> JS.set_attribute({"data-stopping", "true"},
+                    to: "#assistant-working-#{@turn_id}"
+                  )
+                  |> JS.set_attribute({"disabled", "disabled"})
+                }
+                title="Stop the assistant's answer"
+              >
+                <.icon name="hero-stop" class="w-3.5 h-3.5" /> Stop
+              </.alternera_button>
+            </div>
+          </div>
         </div>
 
         <div class="border-t border-gray-200 dark:border-gray-700 px-4 py-3 space-y-2 shrink-0">
@@ -1040,17 +1106,6 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               <p id="assistant-input-hint" class="mr-auto text-xs text-gray-500 dark:text-gray-400">
                 Enter to {if @turn_id, do: "queue", else: "send"}, Shift+Enter for a new line
               </p>
-              <.alternera_button
-                :if={@turn_id}
-                type="button"
-                id="assistant-stop"
-                variant="secondary"
-                size="sm"
-                phx-click="stop"
-                phx-target={@myself}
-              >
-                Stop
-              </.alternera_button>
               <.alternera_button type="submit" id="assistant-send" size="sm">
                 {if @turn_id, do: "Queue", else: "Send"}
               </.alternera_button>
