@@ -259,14 +259,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
   # A header's value, and any value written as sent (which goes into the
   # URL or the `Cookie` header unencoded), cannot carry a line break or
-  # another control character (a tab aside).
+  # another control character (a tab aside in a header).
   defp header_safe(in_, value, texts) when in_ == "header" or elem(value, 0) == :raw do
-    if Enum.any?(texts, &String.match?(&1, ~r/[\x00-\x08\x0A-\x1F\x7F]/)),
+    if Enum.any?(texts, &String.match?(&1, controls(in_))),
       do: {:gap, "holds a control character, which #{carrier(in_)} cannot carry"},
       else: :ok
   end
 
   defp header_safe(_in, _value, _texts), do: :ok
+
+  # A header value may hold a tab (RFC 9110 field-value); a URL may not.
+  defp controls(in_) when in_ in ["header", "cookie"], do: ~r/[\x00-\x08\x0A-\x1F\x7F]/
+  defp controls(_in), do: ~r/[\x00-\x1F\x7F]/
 
   defp carrier(in_) when in_ in ["header", "cookie"], do: "a header"
   defp carrier(_in), do: "a URL"

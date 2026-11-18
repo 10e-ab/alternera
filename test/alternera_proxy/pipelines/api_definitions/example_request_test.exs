@@ -151,7 +151,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       body = %{
         "request" => %{
           "path" => %{"id" => %{"serializedValue" => "a\r\nb"}},
-          "query" => %{"tag" => %{"serializedValue" => "x\ny"}}
+          "query" => %{"tag" => %{"serializedValue" => "x\ty"}}
         }
       }
 
