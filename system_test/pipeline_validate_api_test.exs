@@ -360,6 +360,10 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateApiTest do
       assert response.status == 200, show(ctx, response)
       assert response.body == "found"
 
+      # Only that the body run was left out. The record of the head run
+      # says `validated: true` and `valid: true` with nothing marking the
+      # body as unchecked (Alternera Store finding F50, open): not asserted
+      # here, so a fix to that record does not break this test.
       check = assert_ran(ctx, response, "check")
       assert check["outcome"] == "applied", "#{ctx.label}: #{inspect(check)}"
       assert check["request_body"] == nil, "#{ctx.label}: body run present: #{inspect(check)}"
