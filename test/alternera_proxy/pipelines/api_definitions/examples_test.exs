@@ -354,4 +354,53 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExamplesTest do
 
     assert {_stripped, [], []} = Examples.extract(looping)
   end
+
+  test "a $ref that crosses a list or a scalar is followed or names nothing, never raises" do
+    document = %{
+      "openapi" => "3.1.0",
+      "paths" => %{
+        "/a" => %{
+          "get" => %{
+            "parameters" => [
+              %{"name" => "q", "in" => "query", "examples" => %{"one" => %{"value" => 1}}}
+            ],
+            "responses" => %{"200" => %{"description" => "ok"}}
+          }
+        },
+        "/b" => %{
+          "get" => %{
+            "parameters" => [
+              %{"$ref" => "#/paths/~1a/get/parameters/0"},
+              %{"$ref" => "#/paths/~1a/get/responses/200/description/x"}
+            ],
+            "responses" => %{
+              "200" => %{
+                "description" => "ok",
+                "content" => %{
+                  "application/json" => %{
+                    "examples" => %{
+                      "one" => %{"$ref" => "#/components/examples/One"},
+                      "bad" => %{"$ref" => "#/components/examples/One/value/0"}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "components" => %{
+        "examples" => %{
+          "One" => %{"$ref" => "#/components/examples/Two"},
+          "Two" => %{"value" => %{"id" => 1}}
+        }
+      }
+    }
+
+    assert {_stripped, examples, notes} = Examples.extract(document)
+    b_one = Enum.find(examples, &(&1.operation == "GET /b" and &1.key == "one"))
+    assert b_one.body["request"]["query"] == %{"q" => 1}
+    assert [%{"value" => %{"id" => 1}}] = b_one.body["responses"]
+    assert Enum.any?(notes, &(&1 =~ "GET /b bad"))
+  end
 end

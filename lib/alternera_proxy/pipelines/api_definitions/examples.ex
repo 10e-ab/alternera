@@ -377,7 +377,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
 
   defp path_items(document) do
     Map.values(map_or_empty(document["paths"])) ++
-      Map.values(map_or_empty(get_in(document, ["components", "pathItems"]) || %{}))
+      Map.values(map_or_empty(at(document, ["components", "pathItems"])))
   end
 
   defp reach(found, components, seen) do
@@ -390,7 +390,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
 
       more =
         Enum.reduce(new, MapSet.new(), fn {section, name}, acc ->
-          component_refs(get_in(components, [section, name]), acc)
+          component_refs(at(components, [section, name]), acc)
         end)
 
       reach(more, components, seen)
@@ -547,11 +547,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
   # The path item under `path`, followed into `components.pathItems` when
   # it is a `$ref` there: `{:ok, where, item}`.
   defp path_item(document, path) do
-    case get_in(document, ["paths", path]) do
+    case at(document, ["paths", path]) do
       %{"$ref" => "#/components/pathItems/" <> name} ->
         name = unescape(name)
 
-        case get_in(document, ["components", "pathItems", name]) do
+        case at(document, ["components", "pathItems", name]) do
           %{} = item -> {:ok, {:component, name}, item}
           _missing -> :error
         end
@@ -692,7 +692,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
   defp put_response_headers(document, response, key, entry) do
     for {name, value} <- Enum.sort(map_or_empty(entry["headers"])), reduce: {response, []} do
       {response, what} ->
-        case follow(document, get_in(response, ["headers", name])) do
+        case follow(document, at(response, ["headers", name])) do
           %{} = header ->
             headers = Map.put(response["headers"], name, with_example(header, key, long(value)))
             {Map.put(response, "headers", headers), what}
@@ -858,9 +858,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
   defp named(%{"examples" => %{} = examples}), do: Enum.sort(examples)
   defp named(_object), do: []
 
-  defp follow_example(document, %{"$ref" => @examples_prefix <> name}) do
-    case get_in(document, ["components", "examples", unescape(name)]) do
-      %{"$ref" => _ref} -> nil
+  # An Example Object, or a `$ref` to one under `components.examples`,
+  # followed through a chain of them; nil for one that names nothing or
+  # leaves the document.
+  defp follow_example(document, %{"$ref" => @examples_prefix <> _name} = ref) do
+    case follow(document, ref) do
+      %{"$ref" => _elsewhere} -> nil
       %{} = example -> example
       _missing -> nil
     end
@@ -883,13 +886,34 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
   defp follow(document, %{"$ref" => "#/" <> pointer}, hops) do
     keys = pointer |> String.split("/") |> Enum.map(&unescape/1)
 
-    case get_in(document, keys) do
+    case at(document, keys) do
       %{} = target -> follow(document, target, hops + 1)
       _missing -> nil
     end
   end
 
   defp follow(_document, value, _hops), do: value
+
+  # `value` at `keys`, a JSON pointer's segments: a map by key, a list by
+  # an index written as digits; nil where the path names nothing (a scalar
+  # on the way, a key a list does not have), never a raise.
+  defp at(value, []), do: value
+
+  defp at(%{} = map, [key | rest]) do
+    case Map.fetch(map, key) do
+      {:ok, value} -> at(value, rest)
+      :error -> nil
+    end
+  end
+
+  defp at(list, [index | rest]) when is_list(list) and is_binary(index) do
+    case Integer.parse(index) do
+      {i, ""} when i >= 0 -> list |> Enum.at(i) |> at(rest)
+      _other -> nil
+    end
+  end
+
+  defp at(_value, _keys), do: nil
 
   defp unescape(segment),
     do: segment |> String.replace("~1", "/") |> String.replace("~0", "~")
