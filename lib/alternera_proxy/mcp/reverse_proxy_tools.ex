@@ -202,7 +202,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :pass_token_upstream, :boolean do
-        description "Whether a jwt that signed a caller in goes on to the upstream in Authorization, for an upstream that checks it (default false: removed). Changing it needs the client_auth licensed feature"
+        description "Whether a jwt that signed a caller in goes on upstream in Authorization, for one that checks it (default false: removed). Changing it needs the client_auth licensed feature"
       end
 
       argument :default_usage_plan_id, :uuid do
@@ -387,7 +387,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :pass_token_upstream, :boolean do
-        description "Whether a jwt that signed a caller in goes on to the upstream in Authorization, for an upstream that checks it (default false: removed). Changing it needs the client_auth licensed feature"
+        description "Whether a jwt that signed a caller in goes on upstream in Authorization, for one that checks it (default false: removed). Changing it needs the client_auth licensed feature"
       end
 
       argument :default_usage_plan_id, :uuid do
