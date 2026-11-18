@@ -403,4 +403,29 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExamplesTest do
     assert [%{"value" => %{"id" => 1}}] = b_one.body["responses"]
     assert Enum.any?(notes, &(&1 =~ "GET /b bad"))
   end
+
+  test "a $ref with percent-encoded segments is followed" do
+    document = %{
+      "openapi" => "3.1.0",
+      "paths" => %{
+        "/orders/{id}" => %{
+          "get" => %{
+            "parameters" => [
+              %{"name" => "id", "in" => "path", "examples" => %{"one" => %{"value" => "o-1"}}}
+            ],
+            "responses" => %{"200" => %{"description" => "ok"}}
+          }
+        },
+        "/copy" => %{
+          "get" => %{
+            "parameters" => [%{"$ref" => "#/paths/~1orders~1%7Bid%7D/get/parameters/0"}],
+            "responses" => %{"200" => %{"description" => "ok"}}
+          }
+        }
+      }
+    }
+
+    assert {_stripped, examples, []} = Examples.extract(document)
+    assert Enum.any?(examples, &(&1.operation == "GET /copy" and &1.key == "one"))
+  end
 end

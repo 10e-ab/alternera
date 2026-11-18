@@ -915,8 +915,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
 
   defp at(_value, _keys), do: nil
 
+  # A `$ref` is a URI fragment: percent-decoded first (`%7Bid%7D`), then
+  # the JSON pointer's `~1` and `~0` (RFC 6901, section 6).
   defp unescape(segment),
-    do: segment |> String.replace("~1", "/") |> String.replace("~0", "~")
+    do: segment |> URI.decode() |> String.replace("~1", "/") |> String.replace("~0", "~")
 
   defp extensions(map), do: Enum.filter(Map.keys(map), &String.starts_with?(to_string(&1), "x-"))
 
