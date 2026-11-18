@@ -81,7 +81,14 @@ defmodule AlterneraProxy.Proxy.InterceptorsTest do
   test "each hook function hands on to a callback of the same name and arity" do
     for {hook, plain} <- [
           {PipelineHook,
-           [register: 1, stop: 1, key: 1, exchange_outcome: 1, put_exchange_outcome: 2]},
+           [
+             register: 1,
+             stop: 1,
+             clear_stop: 1,
+             key: 1,
+             exchange_outcome: 1,
+             put_exchange_outcome: 2
+           ]},
           {TestHook,
            [register: 1, unavailable: 1, cap_bytes: 1, control_header_key?: 1, dispatch: 6]}
         ] do
@@ -97,6 +104,11 @@ defmodule AlterneraProxy.Proxy.InterceptorsTest do
       assert PipelineHook.stop(nil) == nil
       assert PipelineHook.stop(%{stop: nil}) == nil
       assert PipelineHook.stop(%{stop: %{status: :error}}) == %{status: :error}
+    end
+
+    test "clearing a stop keeps the rest of the exchange" do
+      assert PipelineHook.clear_stop(nil) == nil
+      assert PipelineHook.clear_stop(%{stop: %{status: :error}, key: 1}) == %{stop: nil, key: 1}
     end
 
     test "a nil fill is answered by the hook" do
