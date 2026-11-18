@@ -270,6 +270,13 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   # The path is decoded already (`readable/1`) but for its `%2F`s.
   defp decode(segment), do: String.replace(segment, "%2F", "/")
 
+  @doc """
+  The operation of `definition` whose key (`"GET /orders/{id}"`) is `key`,
+  or nil: what a step's body run finds again from what its head run found.
+  """
+  @spec operation(map(), String.t()) :: map() | nil
+  def operation(definition, key), do: Enum.find(definition.operations, &(&1.key == key))
+
   # ---- The request -------------------------------------------------------------------
 
   @doc """

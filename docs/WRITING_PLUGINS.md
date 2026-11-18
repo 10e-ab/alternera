@@ -105,6 +105,12 @@ use AlterneraProxy.Plugin, ..., any_phase: true, stoppable: true
 - `writes_url:` the step may write the request's URL.
 - `tenant_vars:` the step gets the tenant's variables even when no template of
   its settings references one, for text it resolves at run time.
+- `checks_head:` a step that reads its side's body runs on the head too, at
+  its place among the head steps, for what it can check without the body.
+  `context.phase` says which run it is; a `carry` its head run returns in
+  `extra` reaches its body run as `context.carried`. A configurable enum may
+  then list `skips_head` and `skips_body`: values a Configuration step sets
+  to leave one run out.
 
 `call/3` answers `{:ok, writes}` (or with a summary for the execution row),
 `{:ok, inputs}` (or with a summary) after writing into its inputs with

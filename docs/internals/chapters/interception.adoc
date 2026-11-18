@@ -1782,6 +1782,17 @@ same values, so a skipped step in a called pipeline holds no body
 either, and its Call walks the callee in the response head phase, where
 the skip is recorded.
 +
+A value its field lists in `skips_head` or `skips_body` skips one run of
+a step that runs in both phases (`checks_head: true`, Validate API
+definition; `Fill.skipping_part/2`, over `fill.part_skips`). Unlike a
+whole skip it reaches the plugin's `init/1` with the fill, so the run
+that is left knows what it checks. `visit_part/3` leaves the run's phase
+out: a skipped head run is recorded `skipped` in the head phase with
+`left_out: "head"` in its summary, and a skipped body run is not walked
+(in a catch, On error or a For each, which walk a step in one phase,
+either is recorded). `asks_for?/3` asks for the head phase alone for a
+skipped body run, so no body is held for it.
++
 A fill whose signature reads or writes differently from the prepared
 one fails the step `invalid_config`. So does settings that `init/1`
 refuses. The filled adapter differs from the prepared one only in the
@@ -1808,7 +1819,37 @@ before the Configuration step in walk order is not filled.
 
 A Respond or Fail step (`any_phase: true`) runs in the head phase of its
 section unless an earlier step of its side runs in the body phase; it
-then runs in the body phase, after that step. `Prepare` reads this flag
+then runs in the body phase, after that step.
+
+Every head step of a side runs before any of its body steps, whatever
+their order: the head phase walks the whole side (Before, then an
+Implementation of own steps) before the body has arrived. A step that
+reads the body is therefore reached after the head steps placed after
+it, unless it also checks the head: a plugin declared `checks_head:
+true` (Validate API definition) gets both phases of its side for a body
+step (`CallAdapter.requirements/3`, head first, `needs: [:request,
+:request_body]` or `[:response, :response_body]`), so the walk calls it
+at its place in the head phase, with `context.phase` the head, and again
+in the body phase. What its head run returns as `carry`
+(`CallAdapter`'s `extra_carry/4`, refused in a body phase and for any
+other plugin) is kept in the exchange's `carried` under `{scope, step
+id or path}` (`put_carry/3`), which rides the exchange from phase to
+phase (`with_state/2`) and which `fresh_scope/2` clears for a call that
+starts afresh, as a choice's branch; `with_carried/3` puts it in the
+body run's context as `carried`. A head run that fails is kept there as
+`:failed` (`fail_step/5`), and `visit_part/3` then leaves the body run
+out: a catch that took the failure, or the step's `on_error:
+continue`, has already dealt with it, so the step fails once. A
+catch, On error and a For each walk a step in one phase alone;
+`with_one_phase/2` says so with `one_phase?: true`, so such a step does
+there all it can, and nothing is carried. `ForEachSkips` warns on save
+when a For each of a head phase runs such a step, whose body part never
+runs there. Moving every
+step after a body step into the body phase instead would keep the order
+on screen, but a step that cannot stream (a Request) would then hold a
+body a streaming Transform before it lets through today, so the runner
+leaves the order to the steps that need it (`follows?`, any-phase) and
+to the head runs of `checks_head` steps. `Prepare` reads this flag
 and the step's other traits (`stoppable?`, `run_in_task?`,
 `body_required?`, `body_handles?`, `exchange?`) through
 `StepKinds.flag/4`, a construct's from its own callbacks and a plugin's
@@ -2489,7 +2530,8 @@ request side, or of an outer pipeline's, reads the request body: `plan_body/4` t
 makes the codec run the phase on a request without one. A Respond in
 the innermost pipeline's Before answers in `finish_cascade/2` the same
 way, unless an outer pipeline's request side reads the request body (a
-Validate API in Before checks the request in that phase): its answer
+Validate API in Before checks the request body in that phase, its head
+already checked in the cascade): its answer
 waits for the phase, which runs the outer pipelines' body steps and
 answers with it in the tail, or fails the exchange when one of them
 fails. A waiting pipeline is marked `answers_after_request_body?`
@@ -8210,7 +8252,12 @@ its outcome (with a choice's `branch` and `branch_name` and a try's
 `caught`) replaces the entry's own `outcome`, so the executions list
 shows what the step did. Its error, summary and time stay under the
 body phase's key alone. An entry the head phase skipped for a reason,
-and a body phase that skipped the step too, keep `skipped`.
+and a body phase that skipped the step too, keep `skipped`, except a
+head run a Configuration step left out (`left_out: "head"`), which the
+body run's outcome replaces. A later phase's `failed` replaces any
+entry's outcome: a step that runs in both phases (`checks_head: true`,
+or a Call) and failed in its body run failed, though its head run
+applied.
 
 [[map-and-script]]
 === The Map and Script plugins

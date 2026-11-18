@@ -261,7 +261,8 @@ defmodule AlterneraProxy.Plugin.Test do
 
   def head_result?({:cont, %{}, %{} = extras}),
     do:
-      Map.keys(extras) -- [:directives, :summary, :writes, :scratch, :values, :calls_state] == []
+      Map.keys(extras) --
+        [:directives, :summary, :writes, :scratch, :values, :calls_state, :carry] == []
 
   def head_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
 
@@ -419,7 +420,8 @@ defmodule AlterneraProxy.Plugin.Test do
   # resolved by the host before `init/1`.
   @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item] ++
                 [:role, :secrecy, :label_suffix, :item_label, :template_label] ++
-                [:label, :configurable, :configurable_on, :skips, :reveal, :feature] ++
+                [:label, :configurable, :configurable_on, :skips, :skips_head, :skips_body] ++
+                [:reveal, :feature] ++
                 [:json_schema, :api_definition]
 
   @doc """
@@ -513,6 +515,7 @@ defmodule AlterneraProxy.Plugin.Test do
         else: ["#{field[:key]}: configurable_on is :request or :response"]
       ),
       skips_problems(field),
+      part_skips_problems(field),
       if(
         Map.get(field, :label) == nil or
           (is_binary(field.label) and String.trim(field.label) != ""),
@@ -547,6 +550,47 @@ defmodule AlterneraProxy.Plugin.Test do
   end
 
   defp skips_problems(_field), do: []
+
+  @doc """
+  Problems with a plugin's head or body skip values (`skips_head`,
+  `skips_body`): only a plugin declared `checks_head: true` lists them.
+  """
+  @spec part_skip_problems(module()) :: [String.t()]
+  def part_skip_problems(module) do
+    if CallAdapter.flag(module, :checks_head?, nil, nil) do
+      []
+    else
+      for field <- module.settings_schema(),
+          key <- [:skips_head, :skips_body],
+          Map.has_key?(field, key),
+          do: "#{field[:key]}: #{key} is for a plugin declared checks_head: true"
+    end
+  end
+
+  # Head or body skip values are some of a configurable enum's own values,
+  # none of them a whole-step skip.
+  defp part_skips_problems(field) do
+    for key <- [:skips_head, :skips_body], Map.has_key?(field, key), reduce: [] do
+      acc ->
+        values = Map.fetch!(field, key)
+
+        acc ++
+          cond do
+            field[:type] != :enum or Map.get(field, :configurable) == false ->
+              ["#{field[:key]}: #{key} is for a configurable :enum"]
+
+            not (is_list(values) and values != [] and
+                     Enum.all?(values, &(&1 in List.wrap(field[:values])))) ->
+              ["#{field[:key]}: #{key} lists some of the enum's values"]
+
+            Enum.any?(values, &(&1 in List.wrap(Map.get(field, :skips)))) ->
+              ["#{field[:key]}: #{key} lists no value skips lists"]
+
+            true ->
+              []
+          end
+    end
+  end
 
   # A field that holds a JSON Schema is a map: one schema, or names to them.
   defp json_schema_problems(%{json_schema: kind} = field) do

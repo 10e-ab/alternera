@@ -8,7 +8,9 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   choice or cache container that waits for the body is decided in the
   loop's phase (`Runner`'s `visit_choice/2` and `visit_cache/2`; an inline
   loop's never waits, `Runner.Prepare`), so the steps in it follow the
-  same rule. A cache keyed on the body, in a loop of a head phase, never
+  same rule. A step that runs in both phases of its side (`checks_head`)
+  runs its head part alone in a loop of the head phase, which warns too.
+  A cache keyed on the body, in a loop of a head phase, never
   caches: there is no body, so every element bypasses it. That warns too.
 
   Both sides are read from `Runner.prepare/2`, the form the run walks: the
@@ -36,6 +38,7 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Store.CacheKey
+  alias AlterneraProxy.Plugin
 
   @quiet %{quiet_prepare: true}
   @phase_names %{
@@ -53,23 +56,27 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   """
   @spec warnings(map(), %{tenant_id: term(), id: term(), name: term()}) :: [String.t()]
   def warnings(lists, pipeline) do
-    case loops(lists) do
+    # With the tenant, a step that names an API definition reads it, as
+    # the run does, rather than being left out as refused.
+    opts = Map.put(@quiet, :tenant_id, pipeline.tenant_id)
+
+    case loops(lists, opts) do
       [] ->
         []
 
       loops ->
         callees = callees(loops, lists, pipeline)
-        Enum.flat_map(loops, &warning(&1, callees)) ++ unreached(loops, lists)
+        Enum.flat_map(loops, &warning(&1, callees, opts)) ++ unreached(loops, lists, opts)
     end
   end
 
-  defp unreached(loops, lists) do
+  defp unreached(loops, lists, opts) do
     case for(%{phase: :request_body} = loop <- loops, do: loop) do
       [] ->
         []
 
       body_loops ->
-        %{flow: flow} = Runner.prepare(lists, @quiet)
+        %{flow: flow} = Runner.prepare(lists, opts)
 
         case Enum.find(steps(flow.request), &answers_in_head?/1) do
           nil -> []
@@ -89,8 +96,8 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
       "phase before it, so the loop does not run"
   end
 
-  defp loops(lists) do
-    %{flow: flow} = Runner.prepare(lists, @quiet)
+  defp loops(lists, opts) do
+    %{flow: flow} = Runner.prepare(lists, opts)
 
     for side <- [:request, :response],
         %{plugin: "for_each", needs: [phase | _]} = step <- steps(Map.fetch!(flow, side)),
@@ -98,13 +105,14 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
         do: %{step: step, side: side, phase: phase}
   end
 
-  defp warning(%{step: step, side: side, phase: phase}, callees) do
+  defp warning(%{step: step, side: side, phase: phase}, callees, opts) do
     case callee(step, callees) do
       %{} = callee ->
         section = step.path |> String.split("/") |> hd()
-        call = callee_call(callee)
+        call = callee_call(callee, opts)
 
         skip_warning(section, step, callee, call, side, phase) ++
+          head_part_warning(section, step, callee, call, side, phase) ++
           cache_warning(section, step, callee, call, side, phase)
 
       _none ->
@@ -124,6 +132,44 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
         ]
     end
   end
+
+  # A step that runs in its side's head phase and again in the body phase
+  # (a plugin's `checks_head`, `needs` of both): a loop of the head phase
+  # runs its head part alone, and the body part never runs.
+  defp head_part_warning(section, step, callee, call, side, phase)
+       when phase in [:request, :response] do
+    case head_parts(call, side, phase) do
+      [] ->
+        []
+
+      parts ->
+        [
+          "#{section} step #{step.id}: a For each runs #{callee.name} in the " <>
+            "#{@phase_names[phase]} phase, which has no body, so its steps " <>
+            "#{Enum.join(parts, ", ")} run on the head alone and leave the body unchecked"
+        ]
+    end
+  end
+
+  defp head_part_warning(_section, _step, _callee, _call, _side, _phase), do: []
+
+  defp head_parts(call, side, phase) do
+    for step <- steps(Map.fetch!(call, side)),
+        runnable?(step),
+        match?([^phase, _body], step.needs),
+        checks_head?(step) do
+      step.id || step.plugin
+    end
+    |> Enum.uniq()
+  end
+
+  # A plugin's trait; a construct (Call, Choice) has none.
+  defp checks_head?(%{module: module}) when is_atom(module) and not is_nil(module),
+    do:
+      function_exported?(module, :__call__, 0) and
+        Plugin.CallAdapter.flag(module, :checks_head?, nil, nil)
+
+  defp checks_head?(_step), do: false
 
   # A cache keyed on the body, in a loop of a head phase: the iteration has
   # no body, so the key never resolves and every element bypasses it
@@ -151,8 +197,8 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
 
   defp callee(step, callees), do: Map.get(callees, step.opts.pipeline_id)
 
-  defp callee_call(callee) do
-    %{call: call} = Map.get(callee, :flow) || Runner.prepare(callee.lists, @quiet).flow
+  defp callee_call(callee, opts) do
+    %{call: call} = Map.get(callee, :flow) || Runner.prepare(callee.lists, opts).flow
     call
   end
 

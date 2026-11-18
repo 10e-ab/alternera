@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Plugin do
   `"direction"` (`"request"` or `"response"`): a stored step carries none,
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
-  A plugin states what its signature cannot derive with nine
+  A plugin states what its signature cannot derive with ten
   trait options, each `true` or `false` (the default): `any_phase:` (the
   step runs wherever the walk reaches it, a bodiless body phase included),
   `body_required:` (it runs, to fail, on a body that could not be held),
@@ -38,7 +38,14 @@ defmodule AlterneraProxy.Plugin do
   write the request's URL, `url` and its parts; without it such a write
   fails the step `invalid_result`) and `tenant_vars:` (it reads the
   tenant's variables by a name it only knows when it runs, a script's
-  `tenant.var/1`, so the runner loads them for every step of it). The step's phase,
+  `tenant.var/1`, so the runner loads them for every step of it) and
+  `checks_head:` (a step that reads its side's body runs in its side's
+  head phase too, at its place in the walk, for what it can check without
+  the body: `context.phase` says which phase it is in, and what the head
+  run returns as `carry` reaches the body run as `context.carried`; in a
+  catch, On error or a For each it runs in one phase alone, which
+  `context.one_phase?` says, and no other run follows).
+  The step's phase,
   `neutral?` and `follows?` come from its signature and have no option; a
   step whose signature touches nothing runs in its side's head phase.
   `sdk` is the major version of this contract the plugin was written
@@ -75,8 +82,10 @@ defmodule AlterneraProxy.Plugin do
       `outputs` (the step's outputs; a row whose place the step writes
       itself is not written again from them), `directives` (in the request
       head, the keys `Plugin.CallAdapter.directive_keys/0` lists), `calls`
-      (a `Provisional.Calls` handle) and `record` (what a step that reaches
-      outside did, for a played preview to save), each optional,
+      (a `Provisional.Calls` handle), `record` (what a step that reaches
+      outside did, for a played preview to save) and `carry` (with
+      `checks_head:`, in the head phase: what the same step's body run
+      gets as `context.carried`), each optional,
       `{:respond, answer, writes[, summary]}`, `{:hold, state[, summary]}` (with `leave/3`), `{:refuse,
       type, message, retry_in_ms}` (with `refuses:`), `{:skip, reason}`,
       `{:return, value[, summary]}` and a failure (`t:call_failure/0`), whose map
@@ -90,8 +99,8 @@ defmodule AlterneraProxy.Plugin do
       defaults to what plugins did before it existed (`directional:`,
       `refuses:`, `previews:`, `streams:` and the trait options
       `any_phase:`, `body_required:`, `runs_bodiless:`, `stoppable:`,
-      `run_in_task:`, `body_handles:`, `exchange:`, `writes_url:` and
-      `tenant_vars:` today, each `false` by default;
+      `run_in_task:`, `body_handles:`, `exchange:`, `writes_url:`,
+      `tenant_vars:` and `checks_head:` today, each `false` by default;
       `previews:` is `:skip` for a holding plugin and `:enter` for any
       other);
       what the signature derives (the phase, `neutral?`, `follows?`) gets
@@ -481,6 +490,11 @@ defmodule AlterneraProxy.Plugin do
   with one, and a step's stored settings may not hold one
   (`skip_errors/2`). With `configurable_on: :response` that turns a check
   in After off by match while the same plugin's steps in Before still run.
+  A plugin declared `checks_head: true` may also list `skips_head` and
+  `skips_body`: values that skip only the step's head run or only its body
+  run. The runner does not run that phase of the step (a skipped body run
+  holds no body for it), and the plugin's `init/1` gets the value, so its
+  other run knows what it leaves out.
 
   A `required` field that is configurable may be empty in the step:
   `init/1` must accept settings without it (the contract kit checks), and
@@ -579,7 +593,9 @@ defmodule AlterneraProxy.Plugin do
           optional(:view) => AlterneraProxy.Plugin.Location.view(),
           optional(:exchange_request) => map() | nil,
           optional(:plugin) => module() | nil,
-          optional(:body_held?) => boolean()
+          optional(:body_held?) => boolean(),
+          optional(:carried) => term(),
+          optional(:one_phase?) => boolean()
         }
 
   @typedoc "Handling instructions for the forwarder. The last step to set a key wins."
@@ -715,6 +731,9 @@ defmodule AlterneraProxy.Plugin do
       Configuration step, skip the step for the requests it matches: the
       step does not run, holds no body and records the outcome `skipped`.
       A step never stores one (`Plugin.CallAdapter.init/2` refuses it).
+    * `skips_head`, `skips_body` — values of such an enum that skip only
+      the head run or only the body run of a `checks_head: true` step.
+      A step never stores one either.
     * `reveal` — whether the step may read the secret the field references
       in-process (`Plugin.Secret.reveal/3`).
     * `feature` — a licence feature of the proxy's that gates this field
@@ -770,6 +789,8 @@ defmodule AlterneraProxy.Plugin do
           optional(:configurable) => false | :only,
           optional(:configurable_on) => :request | :response,
           optional(:skips) => [String.t()],
+          optional(:skips_head) => [String.t()],
+          optional(:skips_body) => [String.t()],
           optional(:reveal) => boolean(),
           optional(:feature) => atom(),
           optional(:json_schema) => :one | :by_key,
@@ -1038,7 +1059,8 @@ defmodule AlterneraProxy.Plugin do
     body_handles: :body_handles?,
     exchange: :exchange?,
     writes_url: :writes_url?,
-    tenant_vars: :tenant_vars?
+    tenant_vars: :tenant_vars?,
+    checks_head: :checks_head?
   ]
 
   @doc false
@@ -1222,12 +1244,35 @@ defmodule AlterneraProxy.Plugin do
   end
 
   @doc """
-  Messages for a skip value (`skips`) a step's stored `settings` hold:
-  only a Configuration step sets one.
+  The values of `module`'s fields that skip one run of a `checks_head: true`
+  step when a Configuration step sets them (`skips_head`, `skips_body`),
+  as `%{key => %{value => :head | :body}}`; `%{}` for none.
+  """
+  @spec part_skip_values(module()) :: %{String.t() => %{String.t() => :head | :body}}
+  def part_skip_values(module) do
+    for %{key: key} = field <- configurable_fields(module),
+        parts = part_skips(field),
+        parts != %{},
+        into: %{},
+        do: {key, parts}
+  end
+
+  defp part_skips(field) do
+    Map.merge(
+      Map.new(List.wrap(Map.get(field, :skips_head)), &{&1, :head}),
+      Map.new(List.wrap(Map.get(field, :skips_body)), &{&1, :body})
+    )
+  end
+
+  @doc """
+  Messages for a skip value (`skips`, `skips_head`, `skips_body`) a step's
+  stored `settings` hold: only a Configuration step sets one.
   """
   @spec skip_errors(module(), term()) :: [String.t()]
   def skip_errors(module, settings) when is_map(settings) do
-    for {key, skips} <- skip_values(module),
+    parts = for {key, values} <- part_skip_values(module), into: %{}, do: {key, Map.keys(values)}
+
+    for {key, skips} <- Map.merge(skip_values(module), parts, fn _key, a, b -> a ++ b end),
         (value = Map.get(settings, key)) in skips,
         do: "#{key} #{value} is set only by a Configuration step, not on the step"
   end

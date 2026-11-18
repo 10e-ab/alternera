@@ -189,12 +189,10 @@ defmodule AlterneraProxy.Pipelines.ConfiguredSkipTest do
 
     test "never reaches a step in Before" do
       # The request's path is one the definition does not have: 404, in
-      # the request body phase, where the step runs.
-      {request, applied} =
-        cascade(pipeline([configure("skip"), @check_request], []), request("/missing"))
-
-      assert Runner.needs_phase?(applied, :request_body)
-      result = Runner.run_body(applied, :request_body, "", nil, Runner.exchange(request))
+      # the request head phase, where the step's head run finds no
+      # operation.
+      result =
+        Runner.run_request(pipeline([configure("skip"), @check_request], []), request("/missing"))
 
       assert %{outcome: :failed, error: error} = outcome(result, "check-request")
       assert error =~ "/missing"
@@ -205,8 +203,9 @@ defmodule AlterneraProxy.Pipelines.ConfiguredSkipTest do
         cascade(pipeline([configure("skip"), configure("run", "staging")], [@check_response]))
 
       assert Runner.needs_phase?(applied, :response_body)
-      {_head, body} = respond_with(applied, request, 500, ~s({}))
-      assert %{outcome: :failed} = outcome(body, "check-response")
+      # A status the definition does not give fails on the response head.
+      {head, _body} = respond_with(applied, request, 500, ~s({}))
+      assert %{outcome: :failed} = outcome(head, "check-response")
     end
   end
 
@@ -269,8 +268,9 @@ defmodule AlterneraProxy.Pipelines.ConfiguredSkipTest do
       {request, applied} = cascade(pipeline([configure_requests("skip")], [@check_response]))
 
       assert Runner.needs_phase?(applied, :response_body)
-      {_head, body} = respond_with(applied, request, 500, ~s({}))
-      assert %{outcome: :failed} = outcome(body, "check-response")
+      # A status the definition does not give fails on the response head.
+      {head, _body} = respond_with(applied, request, 500, ~s({}))
+      assert %{outcome: :failed} = outcome(head, "check-response")
     end
   end
 

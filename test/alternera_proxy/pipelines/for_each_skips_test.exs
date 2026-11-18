@@ -7,9 +7,11 @@ defmodule AlterneraProxy.Pipelines.ForEachSkipsTest do
 
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
 
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Changes.ValidateSections
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Validation
+  alias AlterneraProxy.SystemActor
 
   @continue %{"id" => "next", "type" => "continue"}
 
@@ -108,6 +110,38 @@ defmodule AlterneraProxy.Pipelines.ForEachSkipsTest do
     assert [warning] = t |> save(loop(pipeline.id, @body)) |> skip_warnings()
     assert warning =~ "request body phase"
     assert warning =~ "steps head do not run"
+  end
+
+  test "a loop of the head phase warns that a two-phase step leaves the body unchecked",
+       %{tenant_id: t} do
+    check = %{
+      "id" => "check",
+      "plugin" => "validate_api",
+      "settings" => %{"api_definition" => "Shop"}
+    }
+
+    {:ok, _definition} =
+      ApiDefinition.create(
+        %{
+          tenant_id: t,
+          name: "Shop",
+          namespace: "shop",
+          hosts: ["shop.example.com"],
+          document: %{
+            "openapi" => "3.1.0",
+            "info" => %{"title" => "Shop", "version" => "1"},
+            "paths" => %{"/x" => %{"post" => %{"responses" => %{}}}}
+          }
+        },
+        actor: SystemActor.new(),
+        tenant: t
+      )
+
+    pipeline = callee(t, [check, returns()])
+
+    assert [warning] = t |> save(loop(pipeline.id, @var)) |> skip_warnings()
+    assert warning =~ "request head phase, which has no body"
+    assert warning =~ "steps check run on the head alone and leave the body unchecked"
   end
 
   describe "a Respond that answers before a loop over the body" do
