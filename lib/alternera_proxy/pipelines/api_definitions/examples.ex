@@ -516,6 +516,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
     end)
   end
 
+  @example_object_fields ~w(summary description value dataValue serializedValue externalValue)
+
+  @doc """
+  Whether `map` is an Example Object (it has one of its fields: `summary`,
+  `description`, `value`, `dataValue`, `serializedValue`,
+  `externalValue`), rather than an object value written short.
+  """
+  @spec example_object?(map()) :: boolean()
+  def example_object?(map) when is_map(map),
+    do: Enum.any?(@example_object_fields, &Map.has_key?(map, &1))
+
   @doc """
   The operation `operation` (`GET /orders/{id}`) of `document`: `{:ok,
   %{op:, parameters:, request_body:}}`, its parameters the path item's and

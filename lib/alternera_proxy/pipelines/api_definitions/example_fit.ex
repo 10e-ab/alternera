@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
 
   @type misfit :: %{at: String.t(), path: String.t(), message: String.t()}
@@ -120,9 +121,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
   end
 
   # The value an Example Object holds: `dataValue`, else `value`. A
-  # parameter's or header's may be written short, as the value itself.
+  # parameter's or header's may be written short, as the value itself: an
+  # object too, when it has none of an Example Object's fields.
   defp value(%{"dataValue" => value}, _form), do: {:ok, value}
   defp value(%{"value" => value}, _form), do: {:ok, value}
+
+  defp value(%{} = object, :short) do
+    if Examples.example_object?(object), do: :none, else: {:ok, object}
+  end
+
   defp value(%{} = _object, _form), do: :none
   defp value(value, :short), do: {:ok, value}
 

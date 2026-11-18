@@ -231,6 +231,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
              ]
     end
 
+    test "an object written short is an object, not a missing value" do
+      body = %{"request" => %{"path" => %{"id" => %{"a" => 1}}}}
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      assert request.gaps == ["path parameter id is an object, which Try does not write"]
+    end
+
     test "a header is sent once whatever its case; Try's own Content-Type wins" do
       body = %{
         "request" => %{
@@ -389,6 +395,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       }
 
       assert ExampleFit.check(compiled, example) == []
+    end
+
+    test "a query value written short as an object is checked as one", %{compiled: compiled} do
+      example = %{
+        operation: "GET /orders/{id}",
+        body: %{"request" => %{"query" => %{"limit" => %{"n" => 5}}}}
+      }
+
+      assert [%{at: "query parameter limit"}] = ExampleFit.check(compiled, example)
     end
 
     test "a request body, and an operation the definition lacks", %{compiled: compiled} do

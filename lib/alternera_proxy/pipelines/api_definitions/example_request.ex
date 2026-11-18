@@ -160,7 +160,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   defp example_value(%{"dataValue" => value}), do: {:value, value}
   defp example_value(%{"value" => value}), do: {:value, value}
   defp example_value(%{"externalValue" => _url}), do: :none
-  defp example_value(%{} = _object), do: :none
+
+  # A map with none of an Example Object's fields is an object written
+  # short (`ApiDefinitions.Examples.example_object?/1`).
+  defp example_value(%{} = object) do
+    if Examples.example_object?(object), do: :none, else: {:value, object}
+  end
+
   defp example_value(value), do: {:value, value}
 
   defp fallback(parameter) do
