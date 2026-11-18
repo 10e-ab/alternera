@@ -59,7 +59,10 @@ registry schema it refers to is written under `components.schemas` (a
 schema under the definition's namespace by its short name, any other by
 its whole name with `/` as `.`), and its references point there. A
 definition with a base path and no `servers` gets the base path as its
-one server, so a client reading it knows where the paths start. It is the
+one server, so a client reading it knows where the paths start. The
+definition's examples are written back under their keys, on the
+parameters, request body and responses each names (a release's own on a
+release). It is the
 same document **Download** on the definition's Document tab writes,
 without the comments of the text it was written from.
 

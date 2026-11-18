@@ -41,9 +41,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.Compile
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
@@ -143,7 +145,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
 
     with {:ok, definition} <- by_name(tenant_id, name) do
       if Semver.draft?(version) do
-        with {:ok, revision} <- revision(definition, source) do
+        with {:ok, revision} <- revision(definition, source),
+             {:ok, revision} <- with_examples(mode, revision, tenant_id, definition, source) do
           read(mode, Map.put(revision, :name, name), definition, lookup)
         end
       else
@@ -155,7 +158,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
               revision: release.revision,
               version: release.version,
               base_path: release.base_path,
-              document: release.document
+              document: release.document,
+              examples:
+                if(mode == :document, do: ApiExamples.from_release(release.examples), else: [])
             },
             definition,
             Versions.lookup(release)
@@ -164,6 +169,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       end
     end
   end
+
+  # A served document carries the definition's examples as the traffic
+  # reads them (`ApiExamples.for_traffic/3`); a compiled one has no use
+  # for them.
+  defp with_examples(:document, revision, tenant_id, definition, source) do
+    case ApiExamples.for_traffic(tenant_id, definition.id, source) do
+      {:ok, examples} -> {:ok, Map.put(revision, :examples, examples)}
+      :error -> {:error, "the examples of API definition #{definition.name} could not be read"}
+    end
+  end
+
+  defp with_examples(_mode, revision, _tenant_id, _definition, _source), do: {:ok, revision}
 
   # A `true` field gets the definition compiled, a `:document` one the
   # document that stands on its own.
@@ -176,7 +193,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   The definition `name` at `revision` with `document` and `base_path` as
   a document that stands on its own, for a step that serves it: every
   registry schema it reaches under `components.schemas`
-  (`OpenApi.merge/3`, a schema under `namespace` by its short name), and
+  (`OpenApi.merge/3`, a schema under `namespace` by its short name), the
+  `examples` the read carries (`[%{operation, key, body}]`, none when it
+  has none) written in as Example Objects (`Examples.expand/2`), and
   `servers` the base path when the document gives none: `{:ok,
   %{"name", "revision", "version", "base_path", "document"}}` (`version`
   the release's, nil for a draft), or `{:error, reason}`
@@ -191,6 +210,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       when is_map(document) do
     case OpenApi.merge(document, namespace, lookup) do
       {merged, []} ->
+        # A detached example is left out (`Examples.expand/2`).
+        {merged, _detached} = Examples.expand(merged, Map.get(read, :examples, []))
+
         merged =
           if base_path && not Map.has_key?(merged, "servers"),
             do: Map.put(merged, "servers", [%{"url" => base_path}]),

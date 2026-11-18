@@ -44,6 +44,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Revisions
@@ -106,12 +107,14 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
          {:ok, tests} <- pinned_tests(changeset, set, tenant_id),
          {:ok, triggers} <- pinned_triggers(changeset, set, tenant_id),
          {:ok, schemas} <- pinned_schemas(changeset, tenant_id),
+         {:ok, examples} <- pinned_examples(changeset, tenant_id),
          {:ok, definitions} <- pinned_definitions(changeset, tenant_id) do
       changeset
       |> Ash.Changeset.force_change_attribute(:number, number)
       |> Ash.Changeset.force_change_attribute(:version, version)
       |> Ash.Changeset.force_change_attribute(:api_releases_as_of, as_of)
       |> Ash.Changeset.force_change_attribute(:pinned_schemas, schemas)
+      |> Ash.Changeset.force_change_attribute(:pinned_examples, examples)
       |> Ash.Changeset.force_change_attribute(:pinned_definitions, definitions)
       |> Ash.Changeset.force_change_attribute(:selection, set)
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
@@ -220,7 +223,44 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   defp pinned_schemas(changeset, tenant_id) do
     case Ash.Changeset.get_argument(changeset, :from_release_id) do
       nil -> SchemaRegistry.current_revisions(tenant_id)
-      release_id -> earlier_schemas(release_id, tenant_id)
+      release_id -> earlier_pins(release_id, tenant_id, "pinned_schemas")
+    end
+  end
+
+  # Every API example at its revision now, or a rollback's release's: what
+  # a Serve API step publishes with the definition (`ApiExamples`).
+  defp pinned_examples(changeset, tenant_id) do
+    case Ash.Changeset.get_argument(changeset, :from_release_id) do
+      nil -> ApiExamples.current_revisions(tenant_id)
+      release_id -> earlier_pins(release_id, tenant_id, "pinned_examples")
+    end
+  end
+
+  # The pins of the release rolled back to: its `column`
+  # (`pinned_schemas`, `pinned_definitions`, `pinned_examples`).
+  defp earlier_pins(release_id, tenant_id, column) do
+    case SQL.query(
+           Repo,
+           "SELECT #{column} FROM pipeline_releases WHERE id = $1 AND tenant_id = $2",
+           [Ecto.UUID.dump!(release_id), Ecto.UUID.dump!(tenant_id)]
+         ) do
+      {:ok, %{rows: [[pins]]}} ->
+        {:ok, pins}
+
+      {:ok, %{rows: []}} ->
+        Logger.warning(
+          "Release #{release_id} to roll back to is not one of tenant #{tenant_id}'s"
+        )
+
+        {:error, :release_not_found}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read #{column} of release #{release_id} of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        {:error, error}
     end
   end
 
@@ -228,31 +268,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   defp pinned_definitions(changeset, tenant_id) do
     case Ash.Changeset.get_argument(changeset, :from_release_id) do
       nil -> ApiDefinitions.current_revisions(tenant_id)
-      release_id -> earlier_definitions(release_id, tenant_id)
-    end
-  end
-
-  defp earlier_definitions(release_id, tenant_id) do
-    case SQL.query(
-           Repo,
-           "SELECT pinned_definitions FROM pipeline_releases WHERE id = $1 AND tenant_id = $2",
-           [Ecto.UUID.dump!(release_id), Ecto.UUID.dump!(tenant_id)]
-         ) do
-      {:ok, %{rows: [[pins]]}} -> {:ok, pins}
-      {:ok, %{rows: []}} -> {:error, :release_not_found}
-      {:error, error} -> {:error, error}
-    end
-  end
-
-  defp earlier_schemas(release_id, tenant_id) do
-    case SQL.query(
-           Repo,
-           "SELECT pinned_schemas FROM pipeline_releases WHERE id = $1 AND tenant_id = $2",
-           [Ecto.UUID.dump!(release_id), Ecto.UUID.dump!(tenant_id)]
-         ) do
-      {:ok, %{rows: [[pins]]}} -> {:ok, pins}
-      {:ok, %{rows: []}} -> {:error, :release_not_found}
-      {:error, error} -> {:error, error}
+      release_id -> earlier_pins(release_id, tenant_id, "pinned_definitions")
     end
   end
 

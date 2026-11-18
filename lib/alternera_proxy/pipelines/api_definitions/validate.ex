@@ -17,6 +17,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
       `ApiDefinition.max_document_bytes/0` as JSON, whose `registry:`
       references all name schemas of the tenant. A 3.0 document is
       converted on import (`ApiDefinitions.OpenApi`), not here;
+    * no named examples at the positions `ApiDefinitions.Examples.extract/1`
+      reads (they are `ApiExample`s) in a new document, nor new or changed
+      ones in a changed document (one stored before examples were rows may
+      keep its own as they are);
     * on an update, a namespace that stays while registry schemas are
       under it: the definition owns them (`ApiDefinitions.schema_names/2`).
   """
@@ -28,6 +32,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.DocumentRefs
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.SchemaRegistry.Validate, as: SchemaValidate
@@ -42,6 +47,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
          :ok <- hosts(get.(:reverse_site_id), get.(:hosts) || [], get.(:document)),
          :ok <- base_path(get.(:base_path)),
          :ok <- document(get.(:document)),
+         :ok <- no_named_examples(changeset, get.(:document)),
          :ok <- references(get.(:tenant_id), get.(:document)) do
       namespace_kept(changeset)
     end
@@ -142,6 +148,42 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
   end
 
   defp document(_document), do: {:error, field: :document, message: "must be a JSON object"}
+
+  # A scenario lives in one place, its `ApiExample`: a document saved with
+  # named examples in it would hold a second copy that nothing reads. An
+  # import takes them out (`Examples.extract/1`). A document stored before
+  # examples were rows may still hold some: a save that leaves them as
+  # they were goes through, so the rest of it stays editable.
+  defp no_named_examples(changeset, document) do
+    cond do
+      not Examples.named_examples?(document) ->
+        :ok
+
+      changeset.action_type == :create ->
+        named_examples_error()
+
+      not Ash.Changeset.changing_attribute?(changeset, :document) ->
+        :ok
+
+      named(document) == named(changeset.data.document) ->
+        :ok
+
+      true ->
+        named_examples_error()
+    end
+  end
+
+  defp named(%{} = document), do: document |> Examples.extract() |> elem(1)
+  defp named(_document), do: []
+
+  defp named_examples_error,
+    do:
+      {:error,
+       field: :document,
+       message:
+         "holds named examples (examples: under an operation's parameters, request " <>
+           "body or responses). Examples are kept apart from the document: Re-import " <>
+           "the file to move them out of it"}
 
   defp size(document) do
     max = ApiDefinition.max_document_bytes()

@@ -85,6 +85,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitionRelease do
         :base_path,
         :document,
         :schemas,
+        :examples,
         :dependencies,
         :notes,
         :released_by_id,
@@ -177,6 +178,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitionRelease do
 
       description "Every registry schema the release reaches: name => %{revision, body}, " <>
                     "its own namespace's whole."
+    end
+
+    attribute :examples, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "The definition's examples (Pipelines.ApiExample) as released: a list of " <>
+                    "%{operation, key, revision, body}, by operation and key."
     end
 
     attribute :dependencies, :map do

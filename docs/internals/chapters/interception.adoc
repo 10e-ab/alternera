@@ -6802,6 +6802,69 @@ A write broadcasts `{:api_definitions_changed, tenant_id}` on
 the tenant's prepared pipelines (`ClearCacheAfterChange.announce/1`): a
 Validate API definition step holds its definition compiled.
 
+A definition's named examples are rows of their own,
+`Pipelines.ApiExample` in `pipeline_api_examples`: one per scenario,
+named by the definition (`api_definition_id`, deleted with it), the
+operation's `Operations` key (`GET /orders/{id}`) and the `key` the
+document's named examples share, unique together. The body
+(`ApiDefinitions.Examples`, at most 262,144 bytes as JSON) holds a
+summary, a description, the request (path, query, header and cookie
+parameters, a body with its media type) and a list of responses (status,
+media type, value, headers); `source` is its YAML as written
+(`YamlSource`), and `revision` counts saves as a schema's does. The import
+reads them out of the file (`Examples.extract/1`): every `examples` entry
+under one key across an operation's parameters, request body and
+responses, through `$ref`s to components, makes one scenario; a key on
+two body media types keeps the JSON one and adds a line to
+`example_notes`. Only operations under `paths` are read: a component a
+webhook or a callback reaches by `$ref` (through other components too)
+keeps its examples in the document. The stored text has its `examples:` blocks cut out by a
+line scanner that knows list items (`SourceText.drop_examples/2`),
+comments kept, and the map is stripped alike; a cut that does not read
+back as the stripped map is written from it. Each scenario is then
+created, or updated when its text differs, in the same transaction, its
+save check lent the new document (`definition_document` in the context);
+one the file no longer has is kept and returned in `examples.dropped`. A
+new document holding named examples is refused
+(`ApiDefinitions.Validate`), and so is a changed one whose named examples
+(as `extract/1` reads them) differ from the stored document's: a
+document stored before examples were rows keeps its own as they are and
+stays editable around them. An
+example's save (`ApiExamples.Validate`) checks the operation's form, the
+body's shape and, when the body changes, that the operation and every
+parameter, media type, status and header the body names are in the
+document (`Examples.missing/2`); a document changed under an example
+leaves it detached, kept and left out whole of what is written
+(`expand/2` writes none of an example it lacks a part of). The writers
+put them back (`Examples.expand/2`), copying a `$ref`'d parameter, body
+or response into the operation before they write an Example Object
+under its key: `whole_source/1` (Download) through
+`SourceText.put_examples/3`, which inserts only the new `examples:`
+blocks into the merged text and writes the text from the map when the
+two documents differ in anything else; the Serve API document through
+`StepSettings.document/3`. Which revisions they write follows the
+schemas: the stored rows (`ApiExamples.stored/2`) for Download,
+`:newest` traffic and live traffic without release control; under
+release control the revisions the active release pinned in
+`PipelineRelease.pinned_examples` (`ApiExamples.current_revisions/1`,
+written by `Changes.ApplyRelease` as for schemas, a rollback copying the
+earlier release's), read from `pipeline_api_examples_versions` by the pinned ids
+(indexed on `version_source_id`); a release that pinned none falls back
+to the stored rows. A definition
+release holds its examples' bodies in `ApiDefinitionRelease.examples`,
+and `Versions.changes_since/2` names an example whose body differs
+(`{:example, "GET /orders/{id} found", from, to}`). An export writes each
+definition's examples beside its document (`examples`, format version
+15; `ApiExamples.for_export/2`, the pinned revisions in a release file),
+and the importer creates or updates them after the definition, in the
+same transaction (one refused writes none of the definition), never
+deleting, and without the operation check (`keep_detached` in the
+context), so an example detached where it came from arrives detached; a
+document from an older file that still holds named examples has them
+read out the same way. A release's examples from a file go through
+`ApiExamples.from_release/1`, which leaves out an entry without an
+operation, a key or a body `check_body/1` passes.
+
 A definition, or a schema library, is released under a semantic version
 (`Pipelines.Semver`, `MAJOR.MINOR.PATCH`) into `api_definition_releases`
 (`Pipelines.ApiDefinitionRelease`, never updated, unique per definition
@@ -6928,7 +6991,9 @@ fails the preparation with the operation's key. A `:document` field
 takes `StepSettings.document/3` instead of `Compile`, at the same draft
 revision or release (with that release's lookup): the document with
 every registry schema it reaches under `components.schemas`
-(`OpenApi.merge/3`) and the base path as `servers` when it gives none;
+(`OpenApi.merge/3`), the base path as `servers` when it gives none,
+and the definition's examples written in (`Examples.expand/2`, the
+release's own for a release);
 a registry name the lookup lacks fails the preparation. The step writes
 YAML itself, only when asked, through `Plugin.Host.write_yaml/1`
 (`YamlSource.write/1` in the proxy). `editor_list/1` gives the

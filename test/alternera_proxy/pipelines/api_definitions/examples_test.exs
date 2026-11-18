@@ -1,0 +1,322 @@
+defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExamplesTest do
+  use ExUnit.Case, async: true
+
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
+  alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
+
+  @yaml """
+  openapi: 3.1.0
+  info: {title: Orders, version: "1"}
+  paths:
+    /orders:
+      get:
+        parameters:
+          - name: status
+            in: query
+            schema: {type: string}
+            examples:
+              open-orders: {value: open}
+          - name: customer
+            in: query
+            schema: {type: string}
+            examples:
+              open-orders: {value: c_17}
+        responses:
+          "200":
+            description: The orders
+            headers:
+              X-Total-Count:
+                schema: {type: integer}
+                examples:
+                  open-orders: {value: 1}
+            content:
+              application/json:
+                schema: {type: array}
+                examples:
+                  open-orders:
+                    summary: A customer's open orders
+                    description: Only orders not yet shipped.
+                    value: [{id: ord_1042, status: open}]
+      post:
+        requestBody:
+          $ref: '#/components/requestBodies/NewOrder'
+        responses:
+          "201":
+            description: Created
+            content:
+              application/json:
+                examples:
+                  premium:
+                    $ref: '#/components/examples/PremiumCreated'
+          "422":
+            description: Refused
+            content:
+              application/json:
+                examples:
+                  no-lines: {value: {error: no lines}}
+    /orders/{id}:
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      get:
+        responses:
+          "200":
+            description: One order
+            content:
+              application/json:
+                example: {id: ord_1}
+          "404":
+            description: Not found
+            content:
+              application/json:
+                examples:
+                  not-found:
+                    summary: No such order
+                    value: {error: not found}
+  components:
+    parameters:
+      OrderId:
+        name: id
+        in: path
+        required: true
+        schema: {type: string}
+        examples:
+          not-found: {value: ord_missing}
+    requestBodies:
+      NewOrder:
+        content:
+          application/json:
+            schema: {type: object}
+            examples:
+              premium:
+                summary: Premium customer orders
+                value: {customer: c_17, lines: [{sku: A1}]}
+              no-lines:
+                value: {customer: c_17, lines: []}
+          application/xml:
+            examples:
+              premium: {value: "<order/>"}
+    examples:
+      PremiumCreated:
+        value: {id: ord_2001, discount: 10}
+  """
+
+  defp document do
+    {:ok, document} = OpenApi.parse(@yaml)
+    document
+  end
+
+  test "groups each operation's named examples by key into scenarios" do
+    {_stripped, examples, notes} = Examples.extract(document())
+
+    assert Enum.map(examples, &{&1.operation, &1.key}) == [
+             {"GET /orders", "open-orders"},
+             {"GET /orders/{id}", "not-found"},
+             {"POST /orders", "no-lines"},
+             {"POST /orders", "premium"}
+           ]
+
+    open = Enum.find(examples, &(&1.key == "open-orders")).body
+
+    assert open["summary"] == "A customer's open orders"
+    assert open["description"] == "Only orders not yet shipped."
+    assert open["request"]["query"] == %{"status" => "open", "customer" => "c_17"}
+    refute Map.has_key?(open["request"], "body")
+
+    assert [
+             %{
+               "status" => "200",
+               "mediaType" => "application/json",
+               "value" => [%{"id" => "ord_1042", "status" => "open"}],
+               "headers" => %{"X-Total-Count" => 1}
+             } = response
+           ] = open["responses"]
+
+    refute Map.has_key?(response, "summary")
+
+    premium = Enum.find(examples, &(&1.key == "premium")).body
+    assert premium["summary"] == "Premium customer orders"
+    assert premium["request"]["body"]["mediaType"] == "application/json"
+    assert premium["request"]["body"]["value"]["customer"] == "c_17"
+
+    assert [%{"status" => "201", "value" => %{"id" => "ord_2001", "discount" => 10}}] =
+             premium["responses"]
+
+    # The path item's shared parameter and a response-only key.
+    not_found = Enum.find(examples, &(&1.key == "not-found")).body
+    assert not_found["request"]["path"] == %{"id" => "ord_missing"}
+    assert not_found["summary"] == "No such order"
+
+    assert [message] = notes
+    assert message =~ "application/xml is left out"
+  end
+
+  test "the stored document keeps no named example, but keeps the singular one" do
+    {stripped, _examples, _notes} = Examples.extract(document())
+
+    refute Examples.named_examples?(stripped)
+    assert Examples.named_examples?(document())
+    refute Map.has_key?(stripped["components"], "examples")
+
+    assert get_in(stripped, [
+             "paths",
+             "/orders/{id}",
+             "get",
+             "responses",
+             "200",
+             "content",
+             "application/json",
+             "example"
+           ]) == %{"id" => "ord_1"}
+
+    refute Map.has_key?(stripped["components"]["parameters"]["OrderId"], "examples")
+  end
+
+  test "expand writes the scenarios back where extract read them" do
+    {stripped, examples, _notes} = Examples.extract(document())
+    {expanded, []} = Examples.expand(stripped, examples)
+    {again, examples_again, _notes} = Examples.extract(expanded)
+
+    # The examples come back as they went out. The document does not quite:
+    # an operation keeps the copies of the components it carried them on.
+    assert examples_again == examples
+    refute Examples.named_examples?(again)
+
+    # A shared component carries no per-operation example: the operation
+    # gets its own copy.
+    post = expanded["paths"]["/orders"]["post"]
+    refute Map.has_key?(post["requestBody"], "$ref")
+
+    assert post["requestBody"]["content"]["application/json"]["examples"]["premium"] ==
+             %{
+               "summary" => "Premium customer orders",
+               "value" => %{"customer" => "c_17", "lines" => [%{"sku" => "A1"}]}
+             }
+
+    # The use case goes on each response too.
+    assert post["responses"]["201"]["content"]["application/json"]["examples"]["premium"][
+             "summary"
+           ] == "Premium customer orders"
+
+    [override] = expanded["paths"]["/orders/{id}"]["get"]["parameters"]
+    assert override["name"] == "id" and override["in"] == "path"
+    assert override["examples"] == %{"not-found" => %{"value" => "ord_missing"}}
+  end
+
+  test "missing names what the document no longer has" do
+    {stripped, _examples, _notes} = Examples.extract(document())
+
+    example = %{
+      operation: "GET /orders",
+      body: %{
+        "request" => %{"query" => %{"status" => "open", "page" => 2}},
+        "responses" => [%{"status" => "200", "mediaType" => "text/csv"}, %{"status" => "500"}]
+      }
+    }
+
+    assert Examples.missing(stripped, example) == [
+             "query parameter page",
+             "text/csv of response 200",
+             "response 500"
+           ]
+
+    assert Examples.missing(stripped, %{example | operation: "DELETE /orders"}) ==
+             ["operation DELETE /orders"]
+  end
+
+  describe "check_body/1" do
+    test "takes a scenario" do
+      assert :ok =
+               Examples.check_body(%{
+                 "summary" => "s",
+                 "request" => %{
+                   "query" => %{"q" => "x", "filter" => %{"value" => %{"a" => 1}}},
+                   "body" => %{
+                     "mediaType" => "application/json",
+                     "dataValue" => 1,
+                     "serializedValue" => "1"
+                   }
+                 },
+                 "responses" => [%{"status" => "2XX"}, %{"status" => 404, "value" => nil}],
+                 "x-note" => "kept"
+               })
+    end
+
+    test "refuses what is not one" do
+      assert {:error, errors} =
+               Examples.check_body(%{
+                 "title" => "t",
+                 "request" => %{
+                   "body" => %{"value" => 1, "externalValue" => "http://x"},
+                   "query" => %{"q" => %{"$ref" => "#/components/examples/Q"}}
+                 },
+                 "responses" => [%{"status" => "OK"}, %{}]
+               })
+
+      assert "the example has title, which an example does not take" in errors
+      assert "request.body needs a mediaType" in errors
+      assert "request.body has value and externalValue: give one" in errors
+      assert "query q is a $ref: write the value in" in errors
+      assert "responses[1].status must be a status such as 200, 4XX or default" in errors
+      assert "responses[2] needs a status" in errors
+    end
+  end
+
+  test "a component a webhook or a callback reaches keeps its examples" do
+    event = %{
+      "content" => %{
+        "application/json" => %{"examples" => %{"placed" => %{"value" => %{"id" => 1}}}}
+      }
+    }
+
+    document = %{
+      "openapi" => "3.1.0",
+      "paths" => %{
+        "/orders" => %{
+          "post" => %{
+            "requestBody" => %{"$ref" => "#/components/requestBodies/Event"},
+            "responses" => %{"201" => %{"description" => "made"}},
+            "callbacks" => %{
+              "done" => %{
+                "{$url}" => %{
+                  "post" => %{"requestBody" => %{"$ref" => "#/components/requestBodies/Done"}}
+                }
+              }
+            }
+          }
+        }
+      },
+      "webhooks" => %{
+        "placed" => %{
+          "post" => %{"requestBody" => %{"$ref" => "#/components/requestBodies/Event"}}
+        }
+      },
+      "components" => %{"requestBodies" => %{"Event" => event, "Done" => event}}
+    }
+
+    {stripped, [%{key: "placed"}], []} = Examples.extract(document)
+    assert stripped["components"] == document["components"]
+    refute Examples.named_examples?(stripped)
+  end
+
+  test "an example the document lacks a part of is left out whole" do
+    document = %{
+      "openapi" => "3.1.0",
+      "paths" => %{
+        "/orders/{id}" => %{
+          "get" => %{
+            "parameters" => [%{"name" => "id", "in" => "path", "required" => true}],
+            "responses" => %{"200" => %{"description" => "ok"}}
+          }
+        }
+      }
+    }
+
+    example = %{
+      operation: "GET /orders/{id}",
+      key: "missing",
+      body: %{"request" => %{"path" => %{"id" => "o-404"}}, "responses" => [%{"status" => "404"}]}
+    }
+
+    assert {^document, [{^example, ["response 404"]}]} = Examples.expand(document, [example])
+  end
+end

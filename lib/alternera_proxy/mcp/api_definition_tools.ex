@@ -223,6 +223,11 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
                schemas_updated: result.updated,
                schemas_unchanged: result.unchanged,
                schemas_no_longer_in_file: result.dropped,
+               examples_created: result.examples.created,
+               examples_updated: result.examples.updated,
+               examples_unchanged: result.examples.unchanged,
+               examples_no_longer_in_file: result.examples.dropped,
+               examples_left_out: result.example_notes,
                written_without_comments: result.rewritten
              }}
           else

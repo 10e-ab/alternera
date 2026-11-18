@@ -87,11 +87,17 @@ defmodule AlterneraProxy.ExportImport.Format do
       site by name, not its revision (`ExportImport.ApiDefinitionImport`).
       A version 13 document has none: the importer's document gets an
       empty `:api_definitions` list (`no_api_definitions/1`).
+    * 15 — an API definition carries its examples (`Pipelines.ApiExample`)
+      under `examples`, each one's operation, key, labels and YAML source,
+      and each of its releases the examples it holds. A version 14
+      document has none: nothing to convert. An older definition whose
+      document still holds named examples has them taken out of it on
+      import, as `ApiDefinitions.Import` does (`ApiDefinitionImport`).
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 14
+  @current_version 15
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -149,6 +155,10 @@ defmodule AlterneraProxy.ExportImport.Format do
   def migrate(data, 12), do: data |> no_schemas() |> migrate(13)
 
   def migrate(data, 13), do: data |> no_api_definitions() |> migrate(14)
+
+  # A version 14 definition has no `examples`: nothing to convert (see
+  # version 15 above).
+  def migrate(data, 14), do: migrate(data, 15)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

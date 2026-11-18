@@ -22,8 +22,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.DocumentRefs
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Releases
@@ -33,6 +35,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
   alias AlterneraProxy.Pipelines.SchemaRegistry.Validate.NotInUse
   alias AlterneraProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SystemActor
   alias Ecto.Adapters.SQL
@@ -188,18 +191,41 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   @doc """
   The definition's text written out whole: its YAML with the text of every
   registry schema it reaches, as it is now, under `components.schemas`
-  (`SourceText.merge/4`), and its base path as `servers` when the document
+  (`SourceText.merge/4`), its examples (`ApiExample`) as Example Objects
+  under their keys (`with_examples/2`), and its base path as `servers` when the document
   names none (`SourceText.put_servers/3`). `{:ok, {text, missing}}`,
   `missing` the names not found (left as `registry:` references); `:error`
   when the schemas could not be read (logged).
   """
   @spec whole_source(ApiDefinition.t()) :: {:ok, {String.t(), [String.t()]}} | :error
   def whole_source(definition) do
-    with {:ok, schemas} <- SchemaRegistry.newest_sources(definition.tenant_id) do
+    with {:ok, schemas} <- SchemaRegistry.newest_sources(definition.tenant_id),
+         {:ok, examples} <- ApiExamples.stored(definition.tenant_id, definition.id) do
       {text, missing} =
         SourceText.merge(definition.source, definition.document, definition.namespace, schemas)
 
-      {:ok, {SourceText.put_servers(text, definition.document, definition.base_path), missing}}
+      {:ok,
+       {text
+        |> with_examples(examples)
+        |> SourceText.put_servers(definition.document, definition.base_path), missing}}
+    end
+  end
+
+  # The examples written in as Example Objects (`Examples.expand/2`), the
+  # rest of the text as it was (`SourceText.put_examples/3`). A detached
+  # example is left out.
+  defp with_examples(text, []), do: text
+
+  defp with_examples(text, examples) do
+    case YamlSource.read(text) do
+      {:ok, document, text} ->
+        {expanded, _detached} = Examples.expand(document, examples)
+        {text, _rewritten?} = SourceText.put_examples(text, document, expanded)
+        text
+
+      {:error, message} ->
+        Logger.error("A definition's merged text did not read back: #{message}")
+        text
     end
   end
 

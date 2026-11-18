@@ -9,7 +9,14 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   archive's `schemas/` carries them) and either its hosts or its reverse
   site, by the site's name: a site's id means nothing in another tenant.
   Not its revision, nor the schema revisions it recorded, which are the
-  source tenant's. Its releases (`Pipelines.ApiDefinitionRelease`) go
+  source tenant's. Its examples (`Pipelines.ApiExample`) go with it under
+  `examples`: each one's operation, key, labels and source; an import
+  creates each, updates one whose source or labels differ, and keeps one
+  the tenant has that the file does not (as a re-import does), in one
+  transaction with the definition, and keeps an example detached where it
+  came from as it is. An older
+  file's document that still holds named examples has them taken out
+  (`ApiDefinitions.Examples.extract/1`) and imported as examples. Its releases (`Pipelines.ApiDefinitionRelease`) go
   with it under `releases`, each whole: document, schemas with their
   bodies, the dependencies it took.
 
@@ -37,9 +44,14 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   alias AlterneraProxy.Pipelines.ApiDefinitionRelease
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
+  alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
+  alias AlterneraProxy.Pipelines.ApiExample
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.Semver
+  alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SystemActor
 
@@ -53,8 +65,8 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   The export document of `definition`; `site_names` is `%{site id =>
   name}` of its tenant (`site_names/1`).
   """
-  @spec document(map(), %{String.t() => String.t()}, [map()]) :: map()
-  def document(definition, site_names, releases \\ []) do
+  @spec document(map(), %{String.t() => String.t()}, [map()], [map()]) :: map()
+  def document(definition, site_names, releases \\ [], examples \\ []) do
     base = %{
       "format_version" => Format.current_version(),
       "resource_type" => "api_definition",
@@ -67,6 +79,8 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
 
     base =
       if definition.base_path, do: Map.put(base, "base_path", definition.base_path), else: base
+
+    base = if examples == [], do: base, else: Map.put(base, "examples", examples)
 
     base =
       if releases == [],
@@ -88,6 +102,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
       "base_path" => release.base_path,
       "document" => release.document,
       "schemas" => release.schemas,
+      "examples" => release.examples || [],
       "dependencies" => release.dependencies,
       "notes" => release.notes
     }
@@ -152,9 +167,10 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   def preview(definitions, file_schemas, tenant_id, mode) do
     with {:ok, by_name} <- stored(tenant_id),
          {:ok, sites} <- sites_by_name(tenant_id),
+         {:ok, here} <- stored_examples(tenant_id),
          {:ok, schema_names} <- stored_schema_names(tenant_id) do
       known = MapSet.union(schema_names, MapSet.new(file_schemas))
-      {written, unchanged, skipped, errors} = plan(definitions, by_name, sites, mode)
+      {written, unchanged, skipped, errors} = plan(definitions, by_name, sites, here, mode)
 
       reference_errors =
         for {data, _attrs, _existing} <- written,
@@ -176,7 +192,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
               resource_type: "api_definition",
               name: data["name"],
               action: :update,
-              diff: diff(attrs, existing)
+              diff: diff(attrs, existing, Map.get(here, existing.id, %{}))
             }
         end)
         |> Refusals.attach(errors, "api_definition")
@@ -206,8 +222,9 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
 
   def apply(results, definitions, tenant_id, mode, actor) do
     with {:ok, by_name} <- stored(tenant_id),
-         {:ok, sites} <- sites_by_name(tenant_id) do
-      {written, unchanged, skipped, refusals} = plan(definitions, by_name, sites, mode)
+         {:ok, sites} <- sites_by_name(tenant_id),
+         {:ok, here} <- stored_examples(tenant_id) do
+      {written, unchanged, skipped, refusals} = plan(definitions, by_name, sites, here, mode)
       errors = Enum.map(refusals, &refusal_line/1)
 
       if errors != [],
@@ -231,7 +248,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
 
       {results, failed} =
         Enum.reduce(written, {results, []}, fn {data, _attrs, _existing} = entry, {acc, failed} ->
-          case write(entry, tenant_id, opts, acc) do
+          case write(entry, tenant_id, opts, here, acc) do
             {:ok, acc} -> {acc, failed}
             {:error, acc} -> {acc, [data["name"] | failed]}
           end
@@ -317,6 +334,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
           base_path: data["base_path"],
           document: data["document"],
           schemas: data["schemas"],
+          examples: release_examples(data),
           dependencies: data["dependencies"] || %{},
           notes: data["notes"],
           imported: true
@@ -361,7 +379,29 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   defp same_release?(release, data),
     do:
       release.document == data["document"] and
-        bodies(release.schemas) == bodies(data["schemas"])
+        bodies(release.schemas) == bodies(data["schemas"]) and
+        example_bodies(release.examples) == example_bodies(release_examples(data))
+
+  # A release's examples as the file holds them; one a step could not
+  # write (no operation, key or valid body) is left out, and logged.
+  defp release_examples(%{"examples" => examples} = data) when is_list(examples) do
+    kept = Enum.filter(examples, &(ApiExamples.from_release([&1]) != []))
+
+    if length(kept) != length(examples),
+      do:
+        Logger.warning(
+          "Import: release #{inspect(data["version"])} of an API definition holds " <>
+            "#{length(examples) - length(kept)} example(s) without an operation, a key or " <>
+            "a valid body; left out"
+        )
+
+    kept
+  end
+
+  defp release_examples(_data), do: []
+
+  defp example_bodies(examples),
+    do: Map.new(examples || [], &{{&1["operation"], &1["key"]}, &1["body"]})
 
   defp bodies(schemas) when is_map(schemas),
     do: Map.new(schemas, fn {name, entry} -> {name, entry["body"]} end)
@@ -417,18 +457,99 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
               "which is kept"
   end
 
-  defp write({data, attrs, nil}, tenant_id, opts, results) do
-    attrs
-    |> Map.put(:tenant_id, tenant_id)
-    |> ApiDefinition.create(opts)
+  defp write({data, attrs, nil}, tenant_id, opts, _here, results) do
+    {examples, attrs} = Map.pop(attrs, :examples, [])
+
+    fn ->
+      attrs
+      |> Map.put(:tenant_id, tenant_id)
+      |> ApiDefinition.create(opts)
+      |> with_examples(examples, %{}, tenant_id, opts)
+    end
+    |> atomically()
     |> count(:created, data, results)
   end
 
-  defp write({data, attrs, existing}, _tenant_id, opts, results) do
-    existing
-    |> ApiDefinition.update(Map.delete(attrs, :name), opts)
+  defp write({data, attrs, existing}, tenant_id, opts, here, results) do
+    {examples, attrs} = Map.pop(attrs, :examples, [])
+
+    fn ->
+      existing
+      |> ApiDefinition.update(Map.delete(attrs, :name), opts)
+      |> with_examples(examples, Map.get(here, existing.id, %{}), tenant_id, opts)
+    end
+    |> atomically()
     |> count(:updated, data, results)
   end
+
+  # The definition and its examples in one transaction: an example refused
+  # leaves the definition as it was.
+  defp atomically(write) do
+    Repo.transaction(fn ->
+      case write.() do
+        {:ok, definition} -> definition
+        {:error, error} -> Repo.rollback(error)
+      end
+    end)
+  end
+
+  # The file's examples of a definition written: each created, or updated
+  # when its source or labels differ. One the definition has that the file
+  # does not is kept: an import never deletes, as `ApiDefinitions.Import`.
+  defp with_examples({:ok, definition}, examples, here, tenant_id, opts) do
+    # An example comes as the other tenant had it, detached or not.
+    opts = Keyword.put(opts, :context, %{keep_detached: true})
+
+    Enum.reduce_while(examples, {:ok, definition}, fn example, ok ->
+      case write_example(
+             definition,
+             example,
+             Map.get(here, {example.operation, example.key}),
+             tenant_id,
+             opts
+           ) do
+        :ok -> {:cont, ok}
+        {:error, error} -> {:halt, {:error, error}}
+      end
+    end)
+  end
+
+  defp with_examples(error, _examples, _here, _tenant_id, _opts), do: error
+
+  defp write_example(definition, example, nil, tenant_id, opts) do
+    %{
+      tenant_id: tenant_id,
+      api_definition_id: definition.id,
+      operation: example.operation,
+      key: example.key,
+      labels: example.labels,
+      source: example.source
+    }
+    |> ApiExample.create(opts)
+    |> example_written(example)
+  end
+
+  defp write_example(_definition, example, row, _tenant_id, opts) do
+    if same_example?(row, example),
+      do: :ok,
+      else:
+        row
+        |> ApiExample.update(%{source: example.source, labels: example.labels}, opts)
+        |> example_written(example)
+  end
+
+  defp example_written({:ok, _row}, _example), do: :ok
+
+  defp example_written({:error, error}, example) do
+    Logger.warning(
+      "Failed to import example #{example.operation} #{example.key}: #{inspect(error)}"
+    )
+
+    {:error, error}
+  end
+
+  defp same_example?(row, example),
+    do: row.source == example.source and (row.labels || %{}) == example.labels
 
   defp count({:ok, _definition}, key, _data, results),
     do: {:ok, update_in(results, [:api_definitions, key], &(&1 + 1))}
@@ -461,7 +582,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   # `{written, unchanged, skipped, errors}`; written as `{data, attrs,
   # existing | nil}`, one per name (the file's first), and errors as
   # `{name, reason}` (`refusal_line/1`).
-  defp plan(definitions, by_name, sites, mode) do
+  defp plan(definitions, by_name, sites, here, mode) do
     definitions
     |> Enum.uniq_by(& &1["name"])
     |> Enum.reduce({[], [], [], []}, fn data, {written, unchanged, skipped, errors} ->
@@ -478,7 +599,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
               {written, unchanged, [data | skipped], errors}
 
             existing ->
-              if diff(attrs, existing) == %{},
+              if diff(attrs, existing, Map.get(here, existing.id, %{})) == %{},
                 do: {written, [data | unchanged], skipped, errors},
                 else: {[{data, attrs, existing} | written], unchanged, skipped, errors}
           end
@@ -520,12 +641,14 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   end
 
   defp valid_attrs(data, name, sites) do
-    with {:ok, place} <- place(data, sites) do
+    with {:ok, place} <- place(data, sites),
+         {:ok, data, examples} <- examples(data) do
       attrs =
         %{
           name: name,
           description: data["description"],
           namespace: data["namespace"],
+          examples: examples,
           document: data["document"],
           # A file without one stands for a definition without one.
           base_path: BasePath.normalize(data["base_path"])
@@ -538,6 +661,75 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
       {:ok, if(is_map(data["labels"]), do: Map.put(attrs, :labels, data["labels"]), else: attrs)}
     end
   end
+
+  # The file's examples, each read from its source, and those an older
+  # file's document still holds as named examples, taken out of it as
+  # `ApiDefinitions.Import` takes them (the document and its source
+  # without them); an example the file lists wins over one of the same
+  # operation and key from the document.
+  defp examples(data) do
+    {data, from_document} = document_examples(data)
+
+    data
+    |> Map.get("examples", [])
+    |> List.wrap()
+    |> Enum.reduce_while({:ok, []}, fn entry, {:ok, acc} ->
+      case file_example(entry) do
+        {:ok, example} -> {:cont, {:ok, acc ++ [example]}}
+        {:error, message} -> {:halt, {:error, message}}
+      end
+    end)
+    |> case do
+      {:ok, listed} ->
+        listed_keys = MapSet.new(listed, &{&1.operation, &1.key})
+        extra = Enum.reject(from_document, &MapSet.member?(listed_keys, {&1.operation, &1.key}))
+        {:ok, data, listed ++ extra}
+
+      error ->
+        error
+    end
+  end
+
+  defp document_examples(%{"document" => %{} = document} = data) do
+    if Examples.named_examples?(document) do
+      {stripped, examples, _notes} = Examples.extract(document)
+
+      source =
+        case data["source"] do
+          text when is_binary(text) -> text |> SourceText.drop_examples(stripped) |> elem(0)
+          other -> other
+        end
+
+      examples =
+        for example <- examples,
+            do: %{
+              operation: example.operation,
+              key: example.key,
+              labels: %{},
+              source: YamlSource.write(example.body)
+            }
+
+      {data |> Map.put("document", stripped) |> Map.put("source", source), examples}
+    else
+      {data, []}
+    end
+  end
+
+  defp document_examples(data), do: {data, []}
+
+  defp file_example(%{"operation" => operation, "key" => key, "source" => source} = entry)
+       when is_binary(operation) and is_binary(key) and is_binary(source) do
+    case entry["labels"] do
+      labels when is_map(labels) or is_nil(labels) ->
+        {:ok, %{operation: operation, key: key, labels: labels || %{}, source: source}}
+
+      _other ->
+        {:error, "example #{operation} #{key}: the labels must be an object of key to value"}
+    end
+  end
+
+  defp file_example(_entry),
+    do: {:error, "an example in the file needs an operation, a key and a source"}
 
   defp place(%{"reverse_site" => site}, sites) when is_binary(site) do
     case Map.get(sites, site, []) do
@@ -559,8 +751,22 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   defp place(_data, _sites),
     do: {:error, "it names neither hosts nor a reverse site"}
 
-  # What an update changes, field by field (`%{from:, to:}`).
-  defp diff(attrs, existing) do
+  # What an update changes, field by field (`%{from:, to:}`); `examples`
+  # names the file's examples that are new here or differ.
+  defp diff(attrs, existing, here) do
+    changed =
+      for example <- Map.get(attrs, :examples, []),
+          row = Map.get(here, {example.operation, example.key}),
+          row == nil or not same_example?(row, example),
+          do: "#{example.operation} #{example.key}"
+
+    attrs
+    |> Map.delete(:examples)
+    |> field_diff(existing)
+    |> then(&if(changed == [], do: &1, else: Map.put(&1, "examples", %{from: nil, to: changed})))
+  end
+
+  defp field_diff(attrs, existing) do
     [:description, :namespace, :source, :document, :hosts, :reverse_site_id, :base_path, :labels]
     |> Enum.filter(&Map.has_key?(attrs, &1))
     |> Enum.reduce(%{}, fn key, acc ->
@@ -584,6 +790,21 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
     |> Enum.map(fn {name, count} ->
       "The file holds #{count} API definitions named #{name}: the first is imported, the others are not"
     end)
+  end
+
+  # `{:ok, %{definition id => %{{operation, key} => example}}}`.
+  defp stored_examples(tenant_id) do
+    case Ash.read(ApiExample, authorize?: false, tenant: tenant_id) do
+      {:ok, rows} ->
+        {:ok,
+         rows
+         |> Enum.group_by(& &1.api_definition_id)
+         |> Map.new(fn {id, rows} -> {id, Map.new(rows, &{{&1.operation, &1.key}, &1})} end)}
+
+      {:error, error} ->
+        Logger.error("Failed to read the API examples of tenant #{tenant_id}: #{inspect(error)}")
+        {:error, "The API examples here could not be read."}
+    end
   end
 
   defp stored(tenant_id) do

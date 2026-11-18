@@ -16,7 +16,8 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.LockedSave do
   read is logged and fails the update; a row gone since it was read is left
   to the update to fail on.
 
-  Options, for another resource saved the same way (`Pipelines.ApiDefinition`):
+  Options, for another resource saved the same way (`Pipelines.ApiDefinition`,
+  `Pipelines.ApiExample`):
   `versioned:` the attributes whose change takes the next revision (default
   `[:body]`) and `noun:` what the messages call the row (default `"schema"`).
   """
@@ -50,7 +51,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.LockedSave do
 
       {:error, error} ->
         Logger.error(
-          "Failed to lock #{opts.noun} #{changeset.data.name} (#{changeset.data.id}) for its " <>
+          "Failed to lock #{opts.noun} #{label(changeset.data)} (#{changeset.data.id}) for its " <>
             "save: " <> inspect(error)
         )
 
@@ -76,7 +77,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.LockedSave do
   end
 
   defp stale_error(changeset, noun) do
-    name = changeset.data.name
+    name = label(changeset.data)
 
     Logger.warning(
       "#{String.capitalize(noun)} #{name} (#{changeset.data.id}) not saved: it was saved " <>
@@ -90,6 +91,11 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.LockedSave do
           "(Discard, or open it again) and make the change again"
     )
   end
+
+  # What the messages call the row: its name, or an example's operation and key.
+  defp label(%{name: name}) when is_binary(name), do: name
+  defp label(%{operation: operation, key: key}), do: "#{operation} #{key}"
+  defp label(%{id: id}), do: to_string(id)
 
   defp bump(changeset, revision, versioned) do
     if Enum.any?(versioned, &Ash.Changeset.changing_attribute?(changeset, &1)),

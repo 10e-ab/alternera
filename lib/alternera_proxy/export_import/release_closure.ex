@@ -39,6 +39,7 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
   alias AlterneraProxy.Pipelines.ApiDefinitionRelease
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Schema
@@ -356,11 +357,29 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
   # with it, as in an archive (`Archive.create_archive/4`).
   defp definition_docs(definitions, %{tenant_id: tenant_id} = release) do
     with {:ok, names} <- site_names(tenant_id),
-         {:ok, releases} <- releases(definitions, release) do
+         {:ok, releases} <- releases(definitions, release),
+         {:ok, examples} <- examples(release) do
       {:ok,
        definitions
        |> Enum.sort_by(& &1.name)
-       |> Enum.map(&ApiDefinitionImport.document(&1, names, Map.get(releases, &1.id, [])))}
+       |> Enum.map(
+         &ApiDefinitionImport.document(
+           &1,
+           names,
+           Map.get(releases, &1.id, []),
+           Map.get(examples, &1.id, [])
+         )
+       )}
+    end
+  end
+
+  # The examples as the release pinned them (`pinned_examples`), or as
+  # stored for a release made before examples were pinned.
+  defp examples(%{tenant_id: tenant_id} = release) do
+    case ApiExamples.for_export(tenant_id, Map.get(release, :pinned_examples)) do
+      {:ok, examples} -> {:ok, examples}
+      # Logged by `for_export/2`.
+      :error -> {:error, :api_examples_unreadable}
     end
   end
 

@@ -1,0 +1,248 @@
+defmodule AlterneraProxy.Pipelines.ApiExample do
+  @moduledoc """
+  One example of an API definition's operation: a scenario, a use case
+  with its request and the responses it expects
+  (`ApiDefinitions.Examples`, which has the format). It belongs to one
+  definition (`api_definition_id`) and names its operation by the
+  `Operations` key (`GET /orders`, the path as the document writes it)
+  and its `key`, the name OpenAPI's named examples share; the three are
+  unique together.
+
+  No document refers to an example: the stored document keeps none
+  (`ApiDefinitions.Import` reads them out), and writing the document out
+  (Download, Serve API) writes each example back as Example Objects under
+  its key (`ApiDefinitions.Examples.expand/2`). When the document changes
+  under an example (a path renamed, a parameter dropped) the example is
+  kept, detached, and left out of what is written; a save of its body is
+  refused until it fits the operation again (`ApiExamples.Validate`).
+
+  `source` is the example as the user wrote it, in YAML (`YamlSource`),
+  and `body` the map read from it at every save, as on a schema.
+  `revision` counts the saves that changed either, from 1; every save is
+  kept as a version, so a release that pinned a revision
+  (`PipelineRelease.pinned_examples`, `ApiDefinitionRelease.examples`)
+  reads it back after later edits (`ApiExamples`).
+
+  A save drops the tenant's prepared pipelines and tells the pages listing
+  definitions (`ApiDefinitions.saved/1`): a Serve API step serves the
+  examples too.
+  """
+
+  use Ash.Resource,
+    otp_app: :alternera_proxy,
+    domain: AlterneraProxy.Pipelines,
+    data_layer: AshPostgres.DataLayer,
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshPaperTrail.Resource]
+
+  alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiExamples
+  alias AlterneraProxy.Pipelines.SchemaRegistry.LockedSave
+  alias AlterneraProxy.Pipelines.YamlSource
+
+  @max_body_bytes 262_144
+  @max_source_bytes 2 * @max_body_bytes
+
+  @doc "The largest body, in bytes as JSON."
+  @spec max_body_bytes() :: pos_integer()
+  def max_body_bytes, do: @max_body_bytes
+
+  postgres do
+    table "pipeline_api_examples"
+    repo AlterneraProxy.Repo
+
+    references do
+      reference :tenant, on_delete: :delete
+      reference :api_definition, on_delete: :delete
+    end
+  end
+
+  paper_trail do
+    change_tracking_mode(:snapshot)
+    store_action_name?(true)
+    reference_source?(false)
+    attributes_as_attributes([:tenant_id])
+    public_timestamps?(true)
+    create_version_on_destroy?(true)
+
+    version_extensions(authorizers: [Ash.Policy.Authorizer])
+
+    belongs_to_actor(:user, AlterneraProxy.Accounts.User,
+      domain: AlterneraProxy.Accounts,
+      allow_nil?: true
+    )
+
+    ignore_attributes([:inserted_at, :updated_at])
+  end
+
+  code_interface do
+    domain AlterneraProxy.Pipelines
+    define :for_definition, action: :for_definition, args: [:api_definition_id]
+    define :create
+    define :update
+    define :destroy
+  end
+
+  actions do
+    defaults [:read]
+
+    read :for_definition do
+      argument :api_definition_id, :uuid, allow_nil?: false
+      filter expr(api_definition_id == ^arg(:api_definition_id))
+      prepare build(sort: [operation: :asc, key: :asc])
+    end
+
+    create :create do
+      primary? true
+      accept [:tenant_id, :api_definition_id, :operation, :key, :source, :body, :labels]
+      change {YamlSource.Change, value: :body, max_bytes: @max_source_bytes}
+      validate {ApiExamples.Validate, []}, before_action?: true
+      change after_transaction(&__MODULE__.saved/3)
+    end
+
+    update :update do
+      primary? true
+      require_atomic? false
+      accept [:source, :body, :labels]
+
+      argument :expected_updated_at, :utc_datetime_usec do
+        allow_nil? true
+
+        description "The example's updated_at as you last read it; the update is refused if " <>
+                      "the example was saved since."
+      end
+
+      change {YamlSource.Change, value: :body, max_bytes: @max_source_bytes}
+      validate {ApiExamples.Validate, []}, before_action?: true
+      change {LockedSave, versioned: [:body, :source], noun: "example"}
+      change after_transaction(&__MODULE__.saved/3)
+    end
+
+    destroy :destroy do
+      primary? true
+      require_atomic? false
+      change after_transaction(&__MODULE__.saved/3)
+    end
+  end
+
+  policies do
+    bypass actor_attribute_equals(:system, true) do
+      authorize_if always()
+    end
+
+    bypass {AlterneraProxy.Policies.SuperAdminCheck, []} do
+      authorize_if always()
+    end
+
+    policy action_type(:read) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+
+      authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
+    end
+
+    policy action_type(:create) do
+      forbid_if {AlterneraProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      authorize_if {AlterneraProxy.Checks.ActorTenantMembership, roles: [:tenant_admin]}
+    end
+
+    policy action_type([:update, :destroy]) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+
+      authorize_if expr(
+                     exists(
+                       tenant.memberships,
+                       user_id == ^actor(:id) and disabled == false and role == :tenant_admin
+                     )
+                   )
+    end
+  end
+
+  multitenancy do
+    strategy :attribute
+    attribute :tenant_id
+  end
+
+  attributes do
+    uuid_v7_primary_key :id
+
+    attribute :operation, :string do
+      allow_nil? false
+      public? true
+      constraints max_length: 2100
+
+      description "The operation it is an example of: the method in capitals, a space and the " <>
+                    "path as the document writes it (GET /orders/{id})."
+    end
+
+    attribute :key, :string do
+      allow_nil? false
+      public? true
+      constraints max_length: 200
+
+      description "The name the operation's named examples share for this scenario " <>
+                    "(premium-customer); unique per operation."
+    end
+
+    attribute :labels, :map do
+      allow_nil? false
+      default %{}
+      public? true
+      description "Key-value labels for organizing examples (text keys and values)"
+    end
+
+    attribute :source, :string do
+      allow_nil? false
+      public? true
+      constraints trim?: false, allow_empty?: false
+
+      description "The example as YAML, as written (comments and key order kept), at most " <>
+                    "#{@max_source_bytes} bytes; JSON given here is kept as YAML."
+    end
+
+    attribute :body, :map do
+      allow_nil? false
+      public? true
+
+      description "The example read from source: summary, description, request (path, query, " <>
+                    "headers, cookies, body) and responses, at most #{@max_body_bytes} bytes " <>
+                    "as JSON."
+    end
+
+    attribute :revision, :integer do
+      allow_nil? false
+      default 1
+      public? true
+      description "Counts the saves that changed the text, a comment included, from 1."
+    end
+
+    timestamps()
+  end
+
+  relationships do
+    belongs_to :tenant, AlterneraProxy.Accounts.Tenant do
+      allow_nil? false
+      attribute_writable? true
+      public? true
+    end
+
+    belongs_to :api_definition, AlterneraProxy.Pipelines.ApiDefinition do
+      allow_nil? false
+      attribute_writable? true
+      public? true
+    end
+  end
+
+  identities do
+    identity :unique_scenario, [:tenant_id, :api_definition_id, :operation, :key]
+  end
+
+  @doc false
+  def saved(_changeset, {:ok, record}, _context) do
+    ApiDefinitions.saved(record.tenant_id)
+    ApiDefinitions.changed(record.tenant_id, record.api_definition_id, :changed)
+    {:ok, record}
+  end
+
+  def saved(_changeset, result, _context), do: result
+end

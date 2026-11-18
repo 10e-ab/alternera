@@ -21,7 +21,10 @@ release's lookup), or with `draft` or none the revision at the identity's
 reaches, through the step's schema lookup, under `components.schemas`
 (the namespace's own by their short name) and rewrites the references to
 them; a definition with a base path and no `servers` gets
-`[%{"url" => base_path}]`. A name the lookup lacks fails the preparation.
+`[%{"url" => base_path}]`; `ApiDefinitions.Examples.expand/2` then
+writes in the definition's examples (`ApiExamples.for_traffic/3` for the
+traffic's source, the release's `examples` for a release). A name the
+lookup lacks fails the preparation.
 The settings then hold `%{"name", "revision", "version", "base_path",
 "document"}`, `version` nil on a draft.
 
