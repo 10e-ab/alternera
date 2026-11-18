@@ -397,6 +397,20 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
 
       assert Validation.validate(ordering_caller(callee, ~s({"id":1})), tenant_id: t).valid
     end
+
+    # The Call step's own settings refuse it (`Plugin.Provisional.Inputs`),
+    # before the schema is asked: one error, not a schema verdict.
+    test "refuses an object or a list, which a call stores only as text", %{tenant_id: t} do
+      callee = ordering(t, @order)
+
+      for value <- [%{"id" => 1}, [%{"id" => 1}]] do
+        result = Validation.validate(ordering_caller(callee, value), tenant_id: t)
+        refute result.valid, inspect(value)
+        assert [error] = result.errors
+        assert error.message =~ "the value of order must be text (a template)"
+        refute error.message =~ "schema"
+      end
+    end
   end
 
   describe "the callee's save (FR-005)" do
