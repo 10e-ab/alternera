@@ -107,6 +107,15 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     ])
   end
 
+  # assert_eventually retries only on a raised assertion, so the wait
+  # asserts rather than returning a boolean.
+  defp await_body_facts(ctx) do
+    assert_eventually(fn ->
+      assert facts = body_facts(ctx)
+      facts
+    end)
+  end
+
   defp body_facts(ctx) do
     sql =
       "SELECT metadata::text FROM http_exchanges WHERE tenant_id = $1 AND url LIKE '%/orders'"
@@ -124,8 +133,8 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     assert response.status == 502
 
     # What the skip below leaves out.
-    assert_eventually(fn -> is_binary(body_facts(ctx)) end)
-    assert body_facts(ctx) =~ "response_held"
+    facts = await_body_facts(ctx)
+    assert facts =~ "response_held"
   end
 
   test "a Configuration step's skip lets the answer through, its body not held", ctx do
@@ -136,8 +145,8 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     assert response.status == 200
     assert response.body == "upstream-ok"
 
-    assert_eventually(fn -> is_binary(body_facts(ctx)) end)
-    refute body_facts(ctx) =~ "response_held"
+    facts = await_body_facts(ctx)
+    refute facts =~ "response_held"
   end
 
   test "a Configuration step's run keeps the check", ctx do

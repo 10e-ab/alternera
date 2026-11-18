@@ -31,10 +31,11 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   and 502 on a response, the upstream's fault; a definition the host did
   not read, or a part of the message the step could not read, 502 on
   either side, as does a body the host did not hold or could not read
-  when nothing else failed. The client gets that
-  status when nothing answers the error (`raises/1` declares them), and an
-  On error answering with `${error.status}` gets it too. The message names the operation and where each check failed,
-  never a value from the exchange. Nothing is changed.
+  when nothing else failed. The client gets that status when nothing
+  answers the error (`raises/1` declares them), and an On error
+  answering with `${error.status}` gets it too. The message names the
+  operation and where each check failed, never a value from the
+  exchange. Nothing is changed.
 
   ## Outputs
 
