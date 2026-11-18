@@ -111,6 +111,29 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       assert request.url == "https://api.example.com/v1/orders/a%20b?limit=10&tag=x%2Fy"
     end
 
+    test "cookies join with '; ', and an & in a cookie as sent stays" do
+      body = %{
+        "request" => %{
+          "path" => %{"id" => "1"},
+          "cookies" => %{"session" => %{"serializedValue" => "a=1&b=2"}, "theme" => "dark"}
+        }
+      }
+
+      assert {:ok, request} =
+               ExampleRequest.build(
+                 put_in(
+                   @document,
+                   ["paths", "/orders/{id}", "get", "parameters"],
+                   @document["paths"]["/orders/{id}"]["get"]["parameters"] ++
+                     [%{"name" => "theme", "in" => "cookie"}]
+                 ),
+                 %{operation: "GET /orders/{id}", body: body},
+                 host: "api.example.com"
+               )
+
+      assert request.headers["Cookie"] == "session=a=1&b=2; theme=dark"
+    end
+
     test "a header or a cookie as sent with a line break is a gap, not a header" do
       body = %{
         "request" => %{

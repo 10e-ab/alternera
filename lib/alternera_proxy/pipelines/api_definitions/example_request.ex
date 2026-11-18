@@ -75,7 +75,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
         headers =
           headers
-          |> put_if("Cookie", cookie != "" && String.replace(cookie, "&", "; "))
+          |> put_if("Cookie", cookie != "" && cookie)
           |> put_if("Content-Type", content_type)
 
         url =
@@ -210,10 +210,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       end)
 
     text =
-      Enum.map_join(pairs, "&", fn {name, text} -> "#{encode(name, :name)}=#{text}" end)
+      Enum.map_join(pairs, separator(in_), fn {name, text} -> "#{encode(name, :name)}=#{text}" end)
 
     {text, gaps}
   end
+
+  # Query pairs join with `&`; cookies, one `Cookie` header, with `; `,
+  # so an `&` a cookie's `serializedValue` holds goes as written.
+  defp separator("cookie"), do: "; "
+  defp separator(_in), do: "&"
 
   # Percent-encoded into the URL, except a `serializedValue`: that is the
   # text as sent, already encoded.
