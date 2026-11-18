@@ -17,7 +17,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       percent-encoded again; a header value, or any value written as
       sent, with a control character (a line break), a header name that is not an HTTP token,
       a path value of `.` or `..`, a path value written as sent with a
-      `/`, `?` or `#`, and a second spelling of a header name are gaps.
+      `/`, `?` or `#`, a query value written as sent with a `#` or a
+      space, and a second spelling of a header name are gaps.
       The `Cookie` and `Content-Type` Try writes win over an example's.
     * **Body**: a `serializedValue` as it is; a `value` or `dataValue`
       JSON-encoded under a JSON media type and sent as it is when it is
@@ -224,7 +225,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
         {name, value, parameter}, {pairs, gaps} ->
           with {:ok, more} <- pairs(name, value, parameter, in_),
-               :ok <- header_safe(in_, value, Enum.map(more, &elem(&1, 1))) do
+               :ok <- header_safe(in_, value, Enum.map(more, &elem(&1, 1))),
+               :ok <- in_query(in_, value, Enum.map(more, &elem(&1, 1))) do
             {pairs ++ Enum.map(more, fn {name, text} -> {name, encode(text, value)} end), gaps}
           else
             {:gap, why} -> {pairs, gaps ++ ["#{in_} parameter #{name} #{why}"]}
@@ -315,6 +317,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   end
 
   defp one_segment(_text, _value), do: :ok
+
+  # A query value written as sent is not encoded either: a `#` would end
+  # the query and a space the URL.
+  defp in_query("query", {:raw, _text}, texts) do
+    if Enum.any?(texts, &String.contains?(&1, ["#", " "])),
+      do: {:gap, "holds # or a space, which would end the query"},
+      else: :ok
+  end
+
+  defp in_query(_in, _value, _texts), do: :ok
 
   # A header's name, which an example may give for a header its operation
   # does not declare: an HTTP token (RFC 9110), or it would not be one

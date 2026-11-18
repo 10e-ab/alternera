@@ -192,6 +192,24 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       end
     end
 
+    test "a query value as sent with # or a space is a gap" do
+      for raw <- ["a#b", "a b"] do
+        body = %{
+          "request" => %{
+            "path" => %{"id" => "1"},
+            "query" => %{"tag" => %{"serializedValue" => raw}}
+          }
+        }
+
+        assert {:ok, request} = build("GET /orders/{id}", body)
+        assert request.url == "https://api.example.com/v1/orders/1?limit=10"
+
+        assert request.gaps == [
+                 "query parameter tag holds # or a space, which would end the query"
+               ]
+      end
+    end
+
     test "a header is sent once whatever its case; Try's own Content-Type wins" do
       body = %{
         "request" => %{
