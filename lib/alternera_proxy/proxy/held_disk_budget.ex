@@ -256,7 +256,11 @@ defmodule AlterneraProxy.Proxy.HeldDiskBudget do
     {:reply, before, state}
   end
 
-  # Claims whose file is gone: removed by whoever released the body.
+  # Claims whose file is gone: removed by whoever released the body. The
+  # list is read before the files are checked, so a claim made in between
+  # could be released with it; none is, because a spool claims only once
+  # its file exists (`BodySpool`) and no two spools share a path. Were a
+  # path ever reused, the cost would be an undercount, as for a restart.
   @impl true
   def handle_info(:sweep, state) do
     with %{} = tables <- tables(state.name) do
