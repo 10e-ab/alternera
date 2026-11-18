@@ -452,6 +452,25 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
       assert length(String.split(log, "The parameter schema orders/Gone did not resolve")) == 2
     end
 
+    test "refuses a JSON number for a callee that declares no parameters", %{tenant_id: t} do
+      callee =
+        insert_pipeline(%{
+          tenant_id: t,
+          name: "example · bare",
+          host_pattern: "bare.example.com",
+          implementation: [@continue],
+          after: []
+        })
+
+      result = Validation.validate(ordering_caller(callee, 3), tenant_id: t)
+
+      refute result.valid
+      assert [error] = result.errors
+
+      assert error.message =~
+               "order is an input the called pipeline does not declare a type for"
+    end
+
     # The Call step's own settings refuse it (`Plugin.Provisional.Inputs`),
     # before the schema is asked: one error, not a schema verdict.
     test "refuses an object or a list, which a call stores only as text", %{tenant_id: t} do

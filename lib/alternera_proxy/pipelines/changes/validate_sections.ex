@@ -740,7 +740,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         name = String.trim(name),
         # A name the callee does not declare is refused on its own.
         by_name == %{} or Map.has_key?(by_name, name),
-        parameter = Map.get(by_name, name),
+        # Bound by a generator: a `parameter = …` here would also filter,
+        # dropping every input of a callee that declares none (nil).
+        parameter <- [Map.get(by_name, name)],
         message =
           value_error(value, parameter && (parameter["type"] || "text"), name) ||
             schema_error(parameter, value, name, schemas),
