@@ -373,6 +373,24 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
                recorded.rewritten
     end
 
+    # F46: the head phase records a body step as skipped; the body phase's
+    # outcome replaces that placeholder, so the execution says it ran.
+    test "a body step that ran is recorded with the body phase's outcome", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => " world"}),
+        @holds
+      ])
+
+      tenant = allow_transformations(tenant)
+
+      assert post(tenant, "/orders", "hello") == "upstream"
+
+      assert {%{"status" => "applied"}, summary, true} = await_body_outcome(tenant.id, :request)
+
+      assert [%{"outcome" => "applied", "request_body" => %{"outcome" => "applied"}} | _] =
+               summary["steps"]
+    end
+
     # F29: `Content-Length: 0` declares a body, an empty one, so the steps
     # run on it; a request with no framing header has none and they are
     # skipped.

@@ -8163,7 +8163,13 @@ where steps ran, each one's outcome also goes into its `summary.steps`
 entry under the body phase, through `Pipelines.StepOutcomes.record/3`, so
 a failed body step makes the row `success: false` with
 `step <plugin> (request_body): <error>` unless an earlier phase already
-failed.
+failed. The head phase records a step that runs in a body phase as
+`skipped` with nothing more, a placeholder; when the body phase ran it,
+its outcome (with a choice's `branch` and `branch_name` and a try's
+`caught`) replaces the entry's own `outcome`, so the executions list
+shows what the step did. Its error, summary and time stay under the
+body phase's key alone. An entry the head phase skipped for a reason,
+and a body phase that skipped the step too, keep `skipped`.
 
 [[map-and-script]]
 === The Map and Script plugins
