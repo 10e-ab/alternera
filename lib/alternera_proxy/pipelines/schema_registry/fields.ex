@@ -12,8 +12,9 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Fields do
   `_` and `-`), and whatever lies past 4 levels or 200 paths are left
   out without a word. Properties written beside a `$ref` count with those
   of what it stands for, and a versioned name (`name@1.2.0`) is read as
-  `lookup` reads it, so a pin suggests its release's fields. An array's items are not walked: a template reads
-  an array by index, which no schema names.
+  `lookup` reads it, so a pin suggests its release's fields. An array's
+  items are not walked: a template reads an array by index, which no
+  schema names.
   """
 
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
