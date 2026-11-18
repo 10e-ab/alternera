@@ -121,8 +121,8 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
     action :format_yaml, :map do
       description """
       Lay out a YAML text as the schema and API definition editors' Format
-      button does, comments kept; saves nothing. A refused text is saved as
-      it is.
+      button does, comments kept; saves nothing. On a refusal, save the
+      text unformatted.
       """
 
       argument :text, :string,
