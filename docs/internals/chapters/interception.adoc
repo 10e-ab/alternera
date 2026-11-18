@@ -6942,7 +6942,9 @@ percent-encoded in; query pairs (a list exploded into repeated pairs
 unless the parameter says `explode: false`), headers matched by name
 case-insensitively, cookies as one `Cookie` header (a parameter's
 `serializedValue` goes in as sent, never percent-encoded again, and a
-header or cookie value holding a control character is a gap); and the body, a
+header or cookie value holding a control character, a header name that
+is not a token (`H1Grammar.token?/1`) and a `.` or `..` path value are
+gaps); and the body, a
 `serializedValue` as it is, a `value` or `dataValue` JSON-encoded under
 a JSON media type (`application/json` or `+json`) and sent as it is when
 it is text, its media type the `Content-Type`. A required parameter the

@@ -123,6 +123,25 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       assert request.url == "https://api.example.com/v1/orders/{other}?limit=10"
     end
 
+    test "a header name that is not a token, and a dot segment, are gaps" do
+      body = %{
+        "request" => %{
+          "path" => %{"id" => ".."},
+          "headers" => %{"X: a\r\nHost: b" => "1", "X-Ok" => "2"}
+        }
+      }
+
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      assert request.url == "https://api.example.com/v1/orders/{id}?limit=10"
+      assert request.headers == %{"X-Ok" => "2"}
+
+      assert request.gaps == [
+               "path parameter id is ..",
+               "header \"X: a\\r\\nHost: b\" is not a header name " <>
+                 "(letters, digits and !#$%&'*+-.^_`|~)"
+             ]
+    end
+
     test "cookies join with '; ', and an & in a cookie as sent stays" do
       body = %{
         "request" => %{

@@ -15,7 +15,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
     * **Query, headers and cookies**: in the URL, as headers, and as one
       `Cookie` header. A `serializedValue` goes in as it is, never
       percent-encoded again; a header or cookie value with a control
-      character (a line break) is a gap.
+      character (a line break), a header name that is not an HTTP token,
+      and a path value of `.` or `..` are gaps.
     * **Body**: a `serializedValue` as it is; a `value` or `dataValue`
       JSON-encoded under a JSON media type and sent as it is when it is
       text under any other; anything else, and an `externalValue` (the
@@ -33,6 +34,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
+  alias AlterneraProxy.Proxy.Streaming.H1Grammar
 
   @host_placeholder "<host>"
   @sections [{"path", "path"}, {"query", "query"}, {"headers", "header"}, {"cookies", "cookie"}]
@@ -185,9 +187,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
           case text(value, parameter, "path") do
             # A path segment cannot be empty (OpenAPI: a path parameter is
             # required); `''` is the skeleton's blank to fill in.
-            {:ok, ""} -> {texts, gaps ++ ["path parameter #{name} is empty"]}
-            {:ok, text} -> {Map.put(texts, name, encode(text, value)), gaps}
-            {:gap, why} -> {texts, gaps ++ ["path parameter #{name} #{why}"]}
+            {:ok, ""} ->
+              {texts, gaps ++ ["path parameter #{name} is empty"]}
+
+            # Left as it is by the encoding, it would move up the path.
+            {:ok, dots} when dots in [".", ".."] ->
+              {texts, gaps ++ ["path parameter #{name} is #{dots}"]}
+
+            {:ok, text} ->
+              {Map.put(texts, name, encode(text, value)), gaps}
+
+            {:gap, why} ->
+              {texts, gaps ++ ["path parameter #{name} #{why}"]}
           end
       end)
 
@@ -263,13 +274,26 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
         acc
 
       {name, value, parameter}, {headers, gaps} ->
-        with {:ok, text} <- text(value, parameter, "header"),
+        with :ok <- header_name(name),
+             {:ok, text} <- text(value, parameter, "header"),
              :ok <- header_safe("header", value, [text]) do
           {Map.put(headers, name, text), gaps}
         else
-          {:gap, why} -> {headers, gaps ++ ["header #{name} #{why}"]}
+          # A name that is not one is quoted, its line breaks shown.
+          {:gap, why} ->
+            shown = if H1Grammar.token?(name), do: name, else: inspect(name)
+            {headers, gaps ++ ["header #{shown} #{why}"]}
         end
     end)
+  end
+
+  # A header's name, which an example may give for a header its operation
+  # does not declare: an HTTP token (RFC 9110), or it would not be one
+  # header.
+  defp header_name(name) do
+    if H1Grammar.token?(name),
+      do: :ok,
+      else: {:gap, "is not a header name (letters, digits and !#$%&'*+-.^_`|~)"}
   end
 
   # One value as text in its place: a scalar, or a list joined by commas
