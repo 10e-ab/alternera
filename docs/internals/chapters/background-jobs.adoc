@@ -530,8 +530,9 @@ the one asked for. A write that changes the source, its settings,
 A pipeline that declares inputs must declare a json `message`, which the
 trigger's `inputs` may not set: `Declarations.bind/3` refuses a value
 for a name a pipeline does not declare, so every run would fail.
-For any trigger, an input whose value has no `${…}` or `{{…}}` is held
-as a run holds it (`Declarations.constant_check/3`): it must be text, a
+For any trigger, inputs are matched to parameters by their names
+trimmed, as the run's Call step trims them, and an input whose value
+has no `${…}` or `{{…}}` is held as a run holds it (`Declarations.constant_check/3`): it must be text, a
 boolean or a number, which the run stores as text
 (`CallInputs.value_text/1`, so an object or a list is refused), the text
 must convert to its parameter's type (`Declarations.convert/2`), and the

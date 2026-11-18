@@ -214,6 +214,11 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
       assert {:ok, _} = trigger(ctx, pipeline, %{inputs: %{"order" => ~s({"id":1})}})
       assert {:ok, _} = trigger(ctx, pipeline, %{inputs: %{"count" => 3}})
       assert {:ok, _} = trigger(ctx, pipeline, %{inputs: %{"order" => "{{ORDER}}"}})
+
+      # A name with stray spaces fills the parameter at a run, so it is
+      # checked as that parameter.
+      assert error_text(trigger(ctx, pipeline, %{inputs: %{" order " => "{}"}})) =~
+               "the input order does not match its schema: $: missing id"
     end
 
     test "spread on a cron or interval trigger", ctx do

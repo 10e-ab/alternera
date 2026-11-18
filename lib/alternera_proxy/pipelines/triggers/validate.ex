@@ -245,7 +245,9 @@ defmodule AlterneraProxy.Pipelines.Triggers.Validate do
     if checking?(changeset, [:pipeline_id, :inputs, :mode]) do
       tenant_id = value(changeset, :tenant_id)
       mode = value(changeset, :mode)
-      inputs = value(changeset, :inputs) || %{}
+      # By name trimmed, as a run's Call step reads them
+      # (`Plugin.Provisional.Inputs`).
+      inputs = Map.new(value(changeset, :inputs) || %{}, fn {name, v} -> {trim(name), v} end)
 
       case read_pipeline(tenant_id, value(changeset, :pipeline_id)) do
         {:ok, pipeline} ->
@@ -342,6 +344,9 @@ defmodule AlterneraProxy.Pipelines.Triggers.Validate do
       end
     end)
   end
+
+  defp trim(name) when is_binary(name), do: String.trim(name)
+  defp trim(name), do: name
 
   defp read_pipeline(tenant_id, pipeline_id) when is_binary(pipeline_id) do
     Pipeline

@@ -366,6 +366,16 @@ defmodule AlterneraProxy.Pipelines.DeclarationsTest do
 
       assert {:error, "does not match its schema: $: missing id"} =
                Declarations.constant_check(order, "{}", lookup)
+
+      # A JSON number or boolean for a json parameter is checked as the
+      # text a run stores, which converts back to the same value.
+      for raw <- [3, 1.5, true] do
+        assert {:error, "does not match its schema: $: " <> _} =
+                 Declarations.constant_check(order, raw, lookup)
+
+        assert {:error, "does not match its schema: $: " <> _} =
+                 Declarations.constant_schema_check(order, raw, lookup)
+      end
     end
 
     test "an inner parameter is held to its schema" do
