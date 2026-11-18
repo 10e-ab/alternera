@@ -319,4 +319,39 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExamplesTest do
 
     assert {^document, [{^example, ["response 404"]}]} = Examples.expand(document, [example])
   end
+
+  test "a component that is itself a $ref is followed through the chain" do
+    document = %{
+      "openapi" => "3.1.0",
+      "paths" => %{
+        "/orders/{id}" => %{
+          "get" => %{
+            "parameters" => [%{"$ref" => "#/components/parameters/Id"}],
+            "responses" => %{"200" => %{"description" => "ok"}}
+          }
+        }
+      },
+      "components" => %{
+        "parameters" => %{
+          "Id" => %{"$ref" => "#/components/parameters/OrderId"},
+          "OrderId" => %{
+            "name" => "id",
+            "in" => "path",
+            "examples" => %{"found" => %{"value" => "o-1"}}
+          },
+          "Loop" => %{"$ref" => "#/components/parameters/Loop"}
+        }
+      }
+    }
+
+    assert {_stripped, [%{key: "found", body: body}], []} = Examples.extract(document)
+    assert body["request"]["path"] == %{"id" => "o-1"}
+
+    looping =
+      put_in(document, ["paths", "/orders/{id}", "get", "parameters"], [
+        %{"$ref" => "#/components/parameters/Loop"}
+      ])
+
+    assert {_stripped, [], []} = Examples.extract(looping)
+  end
 end

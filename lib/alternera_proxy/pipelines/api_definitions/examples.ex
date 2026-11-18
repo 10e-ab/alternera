@@ -90,13 +90,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
     {examples, notes} =
       document
       |> operations()
-      |> Enum.reduce({[], []}, fn {operation, item, op}, {examples, notes} ->
+      |> Enum.map(fn {operation, item, op} ->
         {parts, part_notes} = parts(document, item, op, operation)
         {body_notes, scenarios} = scenarios(operation, parts)
-        {examples ++ scenarios, notes ++ part_notes ++ body_notes}
+        {scenarios, part_notes ++ body_notes}
       end)
+      |> Enum.unzip()
 
-    {strip(document), Enum.sort_by(examples, &{&1.operation, &1.key}), notes}
+    {strip(document), examples |> List.flatten() |> Enum.sort_by(&{&1.operation, &1.key}),
+     List.flatten(notes)}
   end
 
   @doc "Whether `document` holds a named example at a position `extract/1` reads."
@@ -184,16 +186,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
   defp response_parts(_document, _responses, _operation), do: {[], []}
 
   defp resolve_all(parts, document, operation) do
-    Enum.reduce(parts, {[], []}, fn {key, example, at}, {parts, notes} ->
+    parts
+    |> Enum.reduce({[], []}, fn {key, example, at}, {parts, notes} ->
       case follow_example(document, example) do
         %{} = example ->
-          {parts ++ [{key, at, Map.take(example, @example_fields ++ extensions(example))}], notes}
+          {[{key, at, Map.take(example, @example_fields ++ extensions(example))} | parts], notes}
 
         _unresolved ->
           {parts,
-           notes ++ ["#{operation} #{key}: #{where(at)} refers to an example not in the file"]}
+           ["#{operation} #{key}: #{where(at)} refers to an example not in the file" | notes]}
       end
     end)
+    |> then(fn {parts, notes} -> {Enum.reverse(parts), Enum.reverse(notes)} end)
   end
 
   defp where({:param, section, name}), do: "#{section} parameter #{name}"
@@ -218,11 +222,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
     parts
     |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
     |> Enum.sort_by(&elem(&1, 0))
-    |> Enum.map_reduce([], fn {key, parts}, notes ->
+    |> Enum.map(fn {key, parts} ->
       {body, body_notes} = scenario(operation, key, parts)
-      {%{operation: operation, key: key, body: body}, notes ++ body_notes}
+      {%{operation: operation, key: key, body: body}, body_notes}
     end)
-    |> then(fn {examples, notes} -> {notes, examples} end)
+    |> Enum.unzip()
+    |> then(fn {examples, notes} -> {List.flatten(notes), examples} end)
   end
 
   defp scenario(operation, key, parts) do
@@ -865,16 +870,26 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
   defp follow_example(_document, %{} = example), do: example
   defp follow_example(_document, _other), do: nil
 
-  defp follow(document, %{"$ref" => "#/" <> pointer}) do
+  # A local `$ref` followed to what it names, through a chain of them (a
+  # component that is itself a `$ref`) up to `@max_ref_hops`; nil for one
+  # that names nothing, or a chain that goes round.
+  @max_ref_hops 16
+
+  defp follow(document, value, hops \\ 0)
+
+  defp follow(_document, %{"$ref" => "#/" <> _pointer}, hops) when hops >= @max_ref_hops,
+    do: nil
+
+  defp follow(document, %{"$ref" => "#/" <> pointer}, hops) do
     keys = pointer |> String.split("/") |> Enum.map(&unescape/1)
 
     case get_in(document, keys) do
-      %{} = target -> target
+      %{} = target -> follow(document, target, hops + 1)
       _missing -> nil
     end
   end
 
-  defp follow(_document, value), do: value
+  defp follow(_document, value, _hops), do: value
 
   defp unescape(segment),
     do: segment |> String.replace("~1", "/") |> String.replace("~0", "~")
