@@ -8,7 +8,7 @@ import * as C from "./pipeline_completions.js";
 const schema = {
   fields: [
     { key: "name", description: "The name." },
-    { key: "over_limit", description: "Body over the limit.", type: "enum", values: ["refuse", "bypass"] },
+    { key: "over_limit", description: "Body over the limit.", type: "enum", values: ["refuse", "bypass", "warn"] },
     { key: "before", description: "Runs on the request." },
     { key: "after", description: "Runs on the response." },
   ],

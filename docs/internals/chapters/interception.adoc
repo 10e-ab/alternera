@@ -7580,7 +7580,7 @@ recorded in part, stored compressed, unreadable, or over the preview's
 in-memory bound under a limit of 0) is never traffic's: it refuses
 nothing, and the phase runs without the body only for the steps that
 must (`runs_unheld?/3`), else is `{:skipped, reason}`. `ApiActions.preview/3` refuses an `over_limit`
-other than `refuse` or `bypass` and a `body_max_bytes` outside the
+other than `refuse`, `bypass` or `warn` and a `body_max_bytes` outside the
 attribute's range, since `hold_cap/3` reads anything but `"bypass"` as a
 refusal. The body of an answer the request side
 gave (a Respond, the fail-closed answer) that no response body step runs on
@@ -7684,7 +7684,8 @@ opens the upstream stream, on the holder or through the H2→H1 bridge.
 
 The cap above is the tenant's. A pipeline may raise it for the exchanges
 it matches: `Pipeline.body_max_bytes` (nullable, `min: 0` and no
-maximum) and `over_limit` (`"refuse"`, the default, or `"bypass"`).
+maximum) and `over_limit` (`"refuse"`, the default, `"bypass"` or
+`"warn"`).
 `BodyRewrite.hold_cap/3` gives each codec the hold for one side: the
 tenant's cap, unless a pipeline in `pipelines_for/2` for that side sets a
 larger limit, in which case the largest one. A limit at or below the
@@ -7717,7 +7718,12 @@ when a pipeline asking for the side's body takes it only as handles
 (`Runner.handles_only?/2`: every flow step that holds the body has
 `body_handles?`, a Request step, there is at least one, and on the
 request side no response step reads the request body): such a pipeline
-never loads the body, so no number bounds it. A Request step whose
+never loads the body, so no number bounds it. It rises the same way,
+the raised hold saying `warn?: true`, when a pipeline asking for the
+side's body says `over_limit: "warn"` (`warns?/2`): that pipeline's steps
+run on a body over the number, so the codec must hold it whole up to the
+ceiling, and `stream_or_hold/6` holds every body for such a hold, never
+streaming it, so each one is measured. A Request step whose
 `source` is a JSON path in the body does read it whole
 (`Location.read_file_path/4`, private): only within the number, which
 the runner puts in the step's view (`view.limits.body_bytes`,
@@ -7752,6 +7758,40 @@ with the size refusal (413 for a request body, 502 for a response body),
 under `"bypass"` its body steps are skipped for the same reason, and a
 step that requires the body runs on an empty one, the body put back
 after it for the pipelines that follow (`Runner.call_over_number/4`).
+Under `"warn"` the steps run on the body as on any other
+(`Runner.call_warned/4`), in a trigger's message run too: each step that
+holds it gets `over_limit` in its outcome's summary (the body's size
+and the number; a step that also leaves a body past the cap gets that
+line joined after it), and the body is counted once per pipeline and phase of
+the exchange (the frame's `over_noted`) towards the pipeline's notice
+(`Pipelines.OverLimitNotices.note/5`); a dry run (a preview, the step
+it plays (`play?`) included, a pipeline test run, a match test) marks
+its steps but counts nothing (`Runner.counts_over?/2`). That process keeps the counts in
+memory and, once a minute (`@flush_ms`), logs one warning per pipeline
+and raises or refreshes one tenant notification per pipeline
+(`Monitoring.SystemNotifications`, reference
+`pipeline_body_over_limit:<id>`), adding its count to the one the
+notification carries and keeping the largest body. A count not yet
+written is lost when the process stops, and one whose write failed is
+kept for the next minute. The number the message names is the one in
+force for the last body counted: the largest `body_max_bytes` of the
+pipelines asking for the body, or the tenant's cap, not necessarily
+this pipeline's own. The notification clears when acknowledged, or
+when the pipeline's live settings stop warning on the largest body it
+names: an `over_limit` other than `"warn"`, or a `body_max_bytes` of 0
+or at least that body (an empty one is judged by the tenant's
+`body_inspect_max_bytes`). Without release control that is an update
+that changes either field (`Pipelines.Changes.ResolveOverLimitNotice`,
+after the transaction, `OverLimitNotices.pipeline_saved/1`); under it a
+save changes only the draft, so `Releases.activate/3` checks each
+pipeline the release made live at its revision instead
+(`OverLimitNotices.release_activated/2`). A clear is broadcast on
+`pipelines:over_limit_notices`, and every node's process drops its
+unwritten count for the pipeline. `over_limit_notices:
+false` leaves the process unstarted (the test configuration); a note
+is a cast, so a step never waits on it. A body a `"warn"` pipeline
+cannot hold for another reason is refused as under `"refuse"`
+(`refuses_unheld?/1` is anything but `"bypass"`).
 A request body over the number is not kept for the response, as an
 unheld one is not. `BodyRewrite.run_opts/2` gives the runner these
 options (`cap:` and `number:`), for the codecs, a preview
@@ -7772,7 +7812,13 @@ deciding what follows. The check comes after the step ran
 (`Runner.within_cap/3` reads its `{:applied, …}`): the walk goes on from
 the frame as it was before the step, so the body, the content type and
 the variables and head writes the step made are dropped, but what it did
-outside the exchange (a call it made) has happened. A bypassing pipeline's steps that made the body
+outside the exchange (a call it made) has happened. In a pipeline that
+warns a step that leaves a larger body passes, with `over_limit` in its
+summary and the body counted, up to the ceiling, past which it fails
+`body_too_large`; in a trigger's message run it fails as in a refusing
+pipeline (`Runner.warns_on_write?/1`). The codec then sends such a body
+on when a warning pipeline's step made the last change
+(`BodyRewrite.warned_change?/3`). A bypassing pipeline's steps that made the body
 larger are undone, the original sent and the steps recorded as skipped
 ("rewritten body over the cap"). Two failures come only after every
 step ran, a request body over the cap once its secret references

@@ -192,8 +192,8 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
     over_limit = Map.get(arguments, :over_limit)
 
     cond do
-      over_limit not in [nil, "refuse", "bypass"] ->
-        {:error, invalid(:over_limit, "must be refuse or bypass")}
+      over_limit not in [nil, "refuse", "bypass", "warn"] ->
+        {:error, invalid(:over_limit, "must be refuse, bypass or warn")}
 
       not (is_nil(limit) or (is_integer(limit) and limit >= 0)) ->
         {:error,

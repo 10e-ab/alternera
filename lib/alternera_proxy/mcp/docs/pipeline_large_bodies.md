@@ -2,7 +2,8 @@
 A script step in mode full_body holds the whole body in memory: up to
 the tenant's body inspection cap (1 MiB unless set), or the pipeline's
 body_max_bytes when that is larger; past it, over_limit decides (refuse
-by default). For a body near that size, a JSON list whose elements each
+by default; warn holds every body whole, so a stream step does not
+stream under it). For a body near that size, a JSON list whose elements each
 change, use mode stream: the step gets the list one element at a time and
 never holds it whole. For any smaller body, use full_body: it is simpler,
 and it can change anything at once.

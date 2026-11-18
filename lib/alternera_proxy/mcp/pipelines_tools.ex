@@ -303,7 +303,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :over_limit, :string do
-        description "What the body steps do with a body the proxy cannot hold (over body_max_bytes or the tenant's cap, body transformations off, an undecodable coding, an event stream, a 206). refuse (default): the first body step fails, body_too_large for a size (413 request, 502 response), body_unavailable otherwise (502); a catch or On error can answer. bypass: the body steps are skipped and the body goes on untouched. A body past the instance's ceiling is refused whatever over_limit says"
+        description "What the body steps do with a body the proxy cannot hold (over body_max_bytes or the tenant's cap, body transformations off, an undecodable coding, an event stream, a 206). refuse (default): the first body step fails, body_too_large for a size (413 request, 502 response), body_unavailable otherwise (502); a catch or On error can answer. bypass: the body steps are skipped and the body goes on untouched. warn: every body is held whole (never streamed) and the body steps run on one over the limit as on any other, a larger body a step leaves goes on, each such step says so in its summary (over_limit) and the tenant gets a notification; a body the proxy cannot hold for another reason is refused as under refuse. A body past the instance's ceiling is refused whatever over_limit says"
       end
 
       argument :failure_log_level, :string do
@@ -553,7 +553,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :over_limit, :string do
-        description "Replacement policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse or bypass; omit to keep it"
+        description "Replacement policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse, bypass or warn; omit to keep it"
       end
 
       argument :failure_log_level, :string do
@@ -786,7 +786,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :over_limit, :string do
-        description "Policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse or bypass"
+        description "Policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse, bypass or warn"
       end
 
       argument :labels, :map do
@@ -884,7 +884,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :over_limit, :string do
-        description "Policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse or bypass"
+        description "Policy for a body the proxy cannot hold (over a limit, body transformations off, …), refuse, bypass or warn"
       end
 
       argument :parameters, {:array, :map} do

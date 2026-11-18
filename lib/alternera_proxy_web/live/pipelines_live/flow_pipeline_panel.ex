@@ -44,7 +44,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
   @over_limit [
     {"Refuse — fail the body step", "refuse"},
-    {"Bypass — send the body on unchanged", "bypass"}
+    {"Bypass — send the body on unchanged", "bypass"},
+    {"Warn — run the steps anyway and notify", "warn"}
   ]
 
   @log_levels [

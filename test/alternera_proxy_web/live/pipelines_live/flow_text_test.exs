@@ -489,7 +489,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     assert_push_event(view, "pipeline_text:schema", %{id: "pipeline-text", schema: schema})
 
     # The pipeline's own fields, described by its attributes or here.
-    assert %{key: "over_limit", values: ["refuse", "bypass"], description: over_limit} =
+    assert %{key: "over_limit", values: ["refuse", "bypass", "warn"], description: over_limit} =
              Enum.find(schema.fields, &(&1.key == "over_limit"))
 
     assert over_limit =~ "body"

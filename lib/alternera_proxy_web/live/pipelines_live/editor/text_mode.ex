@@ -72,7 +72,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     {"priority", "Pipelines with a higher priority are tried first.", nil}
   ]
   @values %{
-    "over_limit" => ~w(refuse bypass),
+    "over_limit" => ~w(refuse bypass warn),
     "failure_log_level" => ~w(off debug info warning error)
   }
   @node [

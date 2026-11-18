@@ -152,7 +152,11 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   The hold so worked out is the exchange's number. It rises to the ceiling
   (`ceiling?: true`, `:refuse`) when a pipeline asking for the body takes
   it only as handles (`Runner.handles_only?/2`, a Request step): such a
-  pipeline never loads the body, so no number bounds what it can take. The
+  pipeline never loads the body, so no number bounds what it can take.
+  It rises the same way, and says `warn?: true`, when a pipeline asking
+  for it says `over_limit: "warn"`: that pipeline's steps run on a body
+  over the number, with a notice (`Pipelines.OverLimitNotices`), so the
+  codec must hold it whole; it is never streamed (`stream_or_hold/6`). The
   raised hold carries the number as `number`, and the steps of every other
   pipeline take a body over it as one not held (`rewrite/7`, the runner's
   `run_body/6` `number:`); a body a step changes is bounded by the number
@@ -163,19 +167,32 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     ceiling = HeldDiskBudget.body_max_bytes()
     number = pipelines |> raised_hold(side, tenant_cap) |> within_ceiling(ceiling)
 
-    if Map.get(number, :ceiling?) != true and handles_only?(pipelines, side),
-      do: %{
-        cap: ceiling,
-        over_limit: :refuse,
-        ceiling?: true,
-        source: number.source,
-        number: number
-      },
-      else: number
+    cond do
+      Map.get(number, :ceiling?) == true ->
+        number
+
+      warns?(pipelines, side) ->
+        number |> raised(ceiling) |> Map.put(:warn?, true)
+
+      handles_only?(pipelines, side) ->
+        raised(number, ceiling)
+
+      true ->
+        number
+    end
   end
 
   def hold_cap(_pipelines, _side, tenant_cap),
     do: tenant_cap |> tenant_hold() |> within_ceiling(HeldDiskBudget.body_max_bytes())
+
+  defp raised(number, ceiling),
+    do: %{
+      cap: ceiling,
+      over_limit: :refuse,
+      ceiling?: true,
+      source: number.source,
+      number: number
+    }
 
   defp within_ceiling(%{cap: cap} = hold, ceiling) when cap == :infinity or cap >= ceiling,
     do: %{hold | cap: ceiling, over_limit: :refuse} |> Map.put(:ceiling?, true)
@@ -213,6 +230,11 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   end
 
   defp tenant_hold(tenant_cap), do: %{cap: tenant_cap, over_limit: :bypass, source: :tenant}
+
+  # A pipeline asking for the body that runs its steps on one over the
+  # number (`over_limit` "warn"): the hold rises to the ceiling for it.
+  defp warns?(pipelines, side),
+    do: Enum.any?(pipelines, &(asks?(&1, side) and PipelineHook.warns_over_limit?(&1)))
 
   defp handles_only?(pipelines, side) do
     phase = phase(side)
@@ -535,7 +557,14 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp rewritten(result, wire, held, side, content_type, exchange) do
     %{entity: entity, decoded: decoded, coding: coding, hold: hold, cap: cap} = held
     pipelines = held.pipelines
-    over_cap? = changed_over_cap?(result.body, wire, decoded, cap)
+
+    over_cap? =
+      changed_over_cap?(result.body, wire, decoded, cap) and
+        not warned_change?(
+          pipelines,
+          result.outcomes,
+          max(Body.size(result.body), Body.size(wire))
+        )
 
     case {result.body, result.outcomes, result.content_type, result.exchange} do
       # A step answered or failed: the codec acts on the exchange's stop
@@ -578,6 +607,20 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # number for an all-handle pipeline goes on as it came (`written_cap/1`).
   defp changed_over_cap?(body, wire, decoded, cap) do
     (body != decoded or wire != decoded) and (Body.size(body) > cap or Body.size(wire) > cap)
+  end
+
+  # The last change was made by a pipeline that warns (`over_limit`
+  # "warn"): what it left goes on past the cap, as long as it is within
+  # the instance's ceiling. Its step said so as it ran (`Runner`'s
+  # `within_cap/3`).
+  defp warned_change?(pipelines, outcomes, size) do
+    case last_changer(pipelines, outcomes) do
+      {pipeline, _outcome} ->
+        PipelineHook.warns_over_limit?(pipeline) and size <= HeldDiskBudget.body_max_bytes()
+
+      nil ->
+        false
+    end
   end
 
   # What the steps left is over the cap: undone when no refusing
@@ -632,13 +675,25 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # it in. `{pipeline, outcome}`, or nil when no refusing pipeline's step
   # changed it (a bypassing pipeline's change is undone, as before).
   defp refusing_changer(pipelines, outcomes) do
+    case last_changer(pipelines, outcomes) do
+      {pipeline, _outcome} = changer ->
+        if PipelineHook.refuses_unheld?(pipeline), do: changer
+
+      nil ->
+        nil
+    end
+  end
+
+  # The last step that changed the body, in the last pipeline one changed
+  # it in, with its pipeline.
+  defp last_changer(pipelines, outcomes) do
     pipelines
     |> Enum.zip(outcomes)
     |> Enum.reverse()
     |> Enum.find_value(fn {pipeline, steps} ->
       case steps |> Enum.reverse() |> Enum.find(&(&1.outcome == :applied)) do
         nil -> nil
-        outcome -> if PipelineHook.refuses_unheld?(pipeline), do: {pipeline, outcome}
+        outcome -> {pipeline, outcome}
       end
     end)
   end
@@ -1114,7 +1169,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   held, not what streams through. Since the largest limit sets the hold, a
   cascade with one pipeline at 0 streams, whatever the other pipelines'
   limits. A hold raised past the number for an all-handle pipeline
-  decides by its `number`. `{:stream, plan}` or
+  decides by its `number`; one raised for a pipeline that warns
+  (`warn?`) always holds. `{:stream, plan}` or
   `{:hold, reason}`; the codec asks this only for a body it would
   otherwise hold.
   """
@@ -1131,11 +1187,17 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     # carries, as the hold would have been without it.
     hold =
       case Keyword.get(opts, :hold) do
+        %{warn?: true} = hold -> hold
         %{number: number} -> number
         hold -> hold
       end
 
     case {Compression.normalize_encoding(content_encoding), hold} do
+      # A pipeline that warns measures every body against the number, so
+      # every body is held whole for it.
+      {_coding, %{warn?: true}} ->
+        {:hold, "a pipeline warns on bodies over its limit"}
+
       # The ceiling bounds what is held, not what streams through.
       {"identity", %{ceiling?: true}} ->
         PipelineHook.plan_body(pipelines, phase(side), exchange, content_type)

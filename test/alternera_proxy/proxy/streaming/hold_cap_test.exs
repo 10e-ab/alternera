@@ -213,6 +213,64 @@ defmodule AlterneraProxy.Proxy.Streaming.HoldCapTest do
     assert hold == %{cap: ceiling - 1, over_limit: :refuse, source: {:pipeline, "near"}}
   end
 
+  describe "a pipeline that warns" do
+    test "raises the hold to the ceiling, carrying the exchange's number" do
+      warns = body_pipeline("warns", %{over_limit: "warn"})
+      hold = BodyRewrite.hold_cap([warns], :request, @tenant_cap)
+
+      assert %{ceiling?: true, over_limit: :refuse, warn?: true} = hold
+      assert hold.cap == HeldDiskBudget.body_max_bytes()
+      assert %{cap: @tenant_cap, source: :tenant} = hold.number
+    end
+
+    test "always holds the body, even one whose steps could stream" do
+      warns = body_pipeline("warns", %{over_limit: "warn"})
+      hold = BodyRewrite.hold_cap([warns], :request, @tenant_cap)
+
+      assert {:hold, "a pipeline warns on bodies over its limit"} =
+               BodyRewrite.stream_or_hold([warns], :request, nil, nil, nil, hold: hold)
+
+      assert {:stream, _plan} =
+               BodyRewrite.stream_or_hold([body_pipeline("plain")], :request, nil, nil, nil,
+                 hold: BodyRewrite.hold_cap([body_pipeline("plain")], :request, @tenant_cap)
+               )
+    end
+
+    test "gives the runner the number and its refusal" do
+      warns = body_pipeline("warns", %{over_limit: "warn"})
+      hold = BodyRewrite.hold_cap([warns], :request, @tenant_cap)
+
+      assert [cap: @tenant_cap, number: %{bytes: @tenant_cap, status: 413}] =
+               BodyRewrite.run_opts(hold, :request)
+    end
+
+    test "sends on a body over the number its steps ran on and made larger" do
+      warns = body_pipeline("warns", %{tenant_id: nil, over_limit: "warn"})
+      hold = BodyRewrite.hold_cap([warns], :request, @tenant_cap)
+      body = :binary.copy("x", @tenant_cap + 1)
+
+      assert {:ok, sent, _decoded, [[applied]], _type, _exchange} =
+               BodyRewrite.rewrite(
+                 body,
+                 nil,
+                 hold,
+                 [warns],
+                 :request,
+                 nil,
+                 Runner.exchange(%{headers: %{}})
+               )
+
+      assert sent == body <> "!"
+      assert applied.outcome == :applied
+      assert applied.summary.over_limit =~ "over the #{@tenant_cap}-byte limit"
+    end
+
+    test "is not raised for a pipeline that warns on the other side only" do
+      warns = body_pipeline("warns", %{over_limit: "warn"})
+      refute Map.has_key?(BodyRewrite.hold_cap([warns], :response, @tenant_cap), :warn?)
+    end
+  end
+
   test "non-list input is the tenant's cap" do
     assert %{cap: @tenant_cap, source: :tenant} = BodyRewrite.hold_cap(nil, :request, @tenant_cap)
   end

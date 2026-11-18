@@ -322,7 +322,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
               id={@dom_prefix <> "pipeline_over_limit-hint"}
               align="right"
             >
-              What the body steps do with a body the proxy cannot hold: over this limit or the tenant's cap, body transformations off, a coding it cannot decode, an event stream or a 206.
+              What the body steps do with a body the proxy cannot hold: over this limit or the tenant's cap, body transformations off, a coding it cannot decode, an event stream or a 206. Warn holds every body whole (never streamed) and runs the steps on one over the limit, with a notice; a very large body can still fail on memory.
             </Panels.field_hint>
           </div>
           <select
@@ -336,7 +336,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
             {Phoenix.HTML.Form.options_for_select(
               [
                 {"Refuse — fail the body step", "refuse"},
-                {"Bypass — send the body on unchanged", "bypass"}
+                {"Bypass — send the body on unchanged", "bypass"},
+                {"Warn — run the steps anyway and notify", "warn"}
               ],
               @form[:over_limit].value || "refuse"
             )}

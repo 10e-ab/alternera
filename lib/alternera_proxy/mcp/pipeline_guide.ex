@@ -1494,7 +1494,11 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     with body_too_large for a size (413 for a request body, 502 for a
     response body) or body_unavailable otherwise (502), which a catch or
     On error can answer; "bypass" skips the body steps and sends the body
-    on untouched; a body past the instance's ceiling (a limit of 0, or one
+    on untouched; "warn" holds every body whole (never streamed), runs the
+    body steps on one over the limit as on any other, lets a larger body a
+    step leaves go on, marks each such step's summary "over_limit" and
+    raises a tenant notification, while a body it cannot hold for another
+    reason is refused as under "refuse"; a body past the instance's ceiling (a limit of 0, or one
     at or above it, holds up to it) is refused whatever over_limit says. A
     message without a
     body (a request without one, HEAD/204/304) is never refused. A body step whose working memory passes its limit fails with

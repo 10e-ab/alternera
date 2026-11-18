@@ -158,6 +158,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.OutboundCall
+  alias AlterneraProxy.Pipelines.OverLimitNotices
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runner.Fill
@@ -188,6 +189,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugin.UnresolvedVariableError
   alias AlterneraProxy.Proxy.ExchangeMetadata
+  alias AlterneraProxy.Proxy.HeldDiskBudget
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
@@ -6527,11 +6529,89 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp call_body(step, context, frame) do
+    frame = Map.put(frame, :over_counts?, counts_over?(context, frame.ex))
+
     case over_number(frame) do
-      nil -> step |> call_held_body(context, frame) |> within_cap(step, frame)
-      over -> call_over_number(step, context, frame, over)
+      nil ->
+        step |> call_held_body(context, frame) |> within_cap(step, frame)
+
+      over ->
+        if warns_over_limit?(frame.pipeline),
+          do: call_warned(step, context, frame, over),
+          else: call_over_number(step, context, frame, over)
     end
   end
+
+  # A pipeline whose `over_limit` is "warn" runs its body steps on a body
+  # over the exchange's number as on any other, in a trigger's message run
+  # too (it skips nothing). Each step that holds the body says so in its
+  # summary (`over_limit`), and the body counts once per pipeline and
+  # side towards the pipeline's notice (`OverLimitNotices`).
+  defp call_warned(step, context, frame, over) do
+    if holds_body?(step, frame.phase, frame_callees(frame), Map.get(frame.ex, :directives)) do
+      size = Body.size(Body.wrap(frame.body))
+      frame = note_over_limit(frame, size, over.bytes)
+      side = phase_side_word(frame.phase)
+
+      note =
+        "the #{side} body is #{size} bytes, over the #{over.bytes}-byte limit; " <>
+          "the step ran on it (over limit: warn)"
+
+      # The note goes on first, so that `within_cap/3` adds its own after
+      # it when the step also leaves a body over the limit.
+      step
+      |> call_held_body(context, frame)
+      |> put_over_note(note)
+      |> within_cap(step, frame)
+    else
+      step |> call_held_body(context, frame) |> within_cap(step, frame)
+    end
+  end
+
+  # Traffic counts towards the notice; a preview (its dry-run steps and the
+  # one step it plays, `play?`), a pipeline test run or a match test does
+  # not.
+  defp counts_over?(context, ex),
+    do:
+      Map.get(context, :dry_run?) != true and Map.get(context, :play?) != true and
+        Map.get(ex, :dry_run?) != true and Map.get(ex, :test_run?) != true
+
+  # Once per pipeline and phase of an exchange: the frame remembers it.
+  defp note_over_limit(frame, size, number) do
+    key = {pipeline_id(frame.pipeline), frame.phase}
+    noted = Map.get(frame, :over_noted, MapSet.new())
+
+    if MapSet.member?(noted, key) or Map.get(frame, :over_counts?) == false do
+      frame
+    else
+      OverLimitNotices.note(
+        pipeline_identity(frame.pipeline),
+        phase_side_word(frame.phase),
+        size,
+        number
+      )
+
+      Map.put(frame, :over_noted, MapSet.put(noted, key))
+    end
+  end
+
+  defp phase_side_word(:request_body), do: :request
+  defp phase_side_word(_phase), do: :response
+
+  # The step's line in the execution: its summary's `over_limit`, a
+  # second note joined to the first.
+  defp put_over_note({tag, frame, outcome}, note) when tag in [:applied, :skip],
+    do: {tag, frame, over_note(outcome, note)}
+
+  defp put_over_note({tag, value, frame, outcome}, note) when tag in [:respond, :return],
+    do: {tag, value, frame, over_note(outcome, note)}
+
+  defp put_over_note(result, _note), do: result
+
+  defp over_note(%{summary: %{} = summary} = outcome, note),
+    do: %{outcome | summary: Map.update(summary, :over_limit, note, &(&1 <> "; " <> note))}
+
+  defp over_note(outcome, note), do: Map.put(outcome, :summary, %{over_limit: note})
 
   # The body is over the exchange's number (`run_body/6`'s `number:`) in a
   # pipeline whose body steps do not all take handles: it is a body this
@@ -6644,25 +6724,43 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # body on (`Streaming.BodyRewrite`). The step has run by then: the walk
   # goes on from the frame before it, dropping what it wrote to the
   # exchange, but not what it did outside (a call it made).
-  defp within_cap({:applied, %{body: body}, _out} = result, step, %{cap: cap} = frame)
+  defp within_cap({:applied, %{body: body} = after_step, out} = result, step, %{cap: cap} = frame)
        when is_integer(cap) do
-    if body != frame.body and Body.size(body) > cap and refuses_in?(frame.pipeline, frame.ex) do
-      side = if frame.phase == :request_body, do: :request, else: :response
+    size = if body != frame.body, do: Body.size(body), else: 0
+    side = phase_side_word(frame.phase)
 
-      {:failed,
-       step_error(
-         step,
-         frame,
-         "body_too_large",
-         "the #{side} body this step left is #{Body.size(body)} bytes, over the #{cap}-byte cap",
-         if(side == :request, do: 413, else: 502)
-       ), frame}
-    else
-      result
+    cond do
+      size <= cap ->
+        result
+
+      warns_on_write?(frame) and size <= HeldDiskBudget.body_max_bytes() ->
+        note =
+          "the #{side} body this step left is #{size} bytes, over the #{cap}-byte limit; " <>
+            "it goes on (over limit: warn)"
+
+        {:applied, note_over_limit(after_step, size, cap), over_note(out, note)}
+
+      refuses_in?(frame.pipeline, frame.ex) ->
+        {:failed,
+         step_error(
+           step,
+           frame,
+           "body_too_large",
+           "the #{side} body this step left is #{size} bytes, over the #{cap}-byte cap",
+           if(side == :request, do: 413, else: 502)
+         ), frame}
+
+      true ->
+        result
     end
   end
 
   defp within_cap(result, _step, _frame), do: result
+
+  # A pipeline that warns lets a larger body a step leaves go on, but not
+  # in a trigger's message run, where a body past the limit is refused.
+  defp warns_on_write?(%{ex: %{no_bypass?: true}}), do: false
+  defp warns_on_write?(frame), do: warns_over_limit?(frame.pipeline)
 
   # Whether `pipeline` refuses a body it cannot take in an exchange `ex`:
   # by its own `over_limit`, or always in a run that never bypasses.
@@ -6830,6 +6928,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
       end
 
     value != "bypass"
+  end
+
+  @doc """
+  Whether a pipeline runs its body steps on a body over its limit and
+  says so (`over_limit` `"warn"`) rather than refusing or bypassing it.
+  """
+  @spec warns_over_limit?(map()) :: boolean()
+  def warns_over_limit?(pipeline) when is_map(pipeline) do
+    value =
+      case Map.fetch(pipeline, :over_limit) do
+        {:ok, value} -> value
+        :error -> Map.get(pipeline, "over_limit")
+      end
+
+    value == "warn"
   end
 
   @doc """

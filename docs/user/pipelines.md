@@ -2165,6 +2165,33 @@ cap, and every other case in
   past it is refused whatever **Over the limit** says (below). Since the
   largest limit applies, a pipeline at 0 lifts the limit of every other
   pipeline the exchange matches.
+- **Warn**: the body steps run on a body over the limit as on any other,
+  and a body a step leaves past the limit goes on. The proxy holds every
+  body whole for such a pipeline, up to the ceiling, so its steps never
+  stream the body. Each step that ran on such a body says so in its
+  execution (`over_limit`, with the body's size and the limit), the log
+  gets a warning at most once a minute, and the tenant gets one
+  notification per pipeline in the bell with how many bodies went over
+  and the largest. The notification stays until someone acknowledges it
+  or the pipeline stops warning on that body: **Over the limit** set to
+  **Refuse** or **Bypass**, or a **Body limit** of 0 or at least that
+  largest body (an empty one counts as the tenant's limit). With
+  releases on, that happens when a release with the change is
+  activated, not when you save. The limit the notification names is the
+  one in force for those bodies, which is the largest **Body limit** of
+  the pipelines reading the body, or the tenant's limit. A body the proxy cannot hold for another reason (a
+  budget, transformations off, a coding it cannot decode) is refused as
+  under **Refuse**, and a body past the ceiling is refused all the same.
+
+Which to pick: **Refuse** when a body the steps did not check must not
+reach the upstream or the client, such as a body a step validates or
+masks. **Bypass** when the steps only improve a body that is fine
+without them, such as a header added to JSON or a field renamed for
+convenience. **Warn** while you learn how large the bodies really are,
+or when a body over the limit must still be worked on: the steps keep
+running, but each such body is read whole, so a very large one can still
+fail on memory (below), and the notification tells you which limit to
+set.
 
 A body past the ceiling is always refused: 413 for a request body, 502
 for a response body, whatever **Over the limit** says. An

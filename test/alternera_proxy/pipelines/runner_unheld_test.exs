@@ -459,6 +459,24 @@ defmodule AlterneraProxy.Pipelines.RunnerUnheldTest do
       assert result.body == "abc0123456789"
     end
 
+    test "a warning pipeline's step that leaves a body over the cap goes on, marked" do
+      pipelines = [capped("warn", [grow("0123456789")])]
+      result = Runner.run_body(pipelines, :request_body, "abc", nil, nil, cap: 8)
+
+      assert result.status == :cont
+      assert result.body == "abc0123456789"
+      assert [[%{outcome: :applied, summary: %{over_limit: note}}]] = result.outcomes
+      assert note =~ "the request body this step left is 13 bytes, over the 8-byte limit"
+    end
+
+    test "in a message run a warning pipeline's step that leaves a body over the cap fails" do
+      pipelines = [capped("warn", [grow("0123456789")])]
+      exchange = Runner.exchange(%{method: "POST", path: "/", pipeline_no_bypass: true})
+      result = Runner.run_body(pipelines, :request_body, "abc", nil, exchange, cap: 8)
+
+      assert result.error.type == "body_too_large"
+    end
+
     test "a body within the cap goes on" do
       pipelines = [capped("refuse", [grow("!")])]
       result = Runner.run_body(pipelines, :request_body, "abc", nil, nil, cap: 8)

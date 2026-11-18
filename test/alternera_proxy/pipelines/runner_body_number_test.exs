@@ -4,7 +4,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyNumberTest do
   raised for a pipeline whose body steps all take handles) reaches every
   other pipeline as a body not held: under `"refuse"` the first step that
   holds it fails with the size refusal, under `"bypass"` its body steps are
-  skipped. An all-handle pipeline (`Runner.handles_only?/2`) takes it. A
+  skipped, and under `"warn"` they run on it, each marked in its summary. An all-handle pipeline (`Runner.handles_only?/2`) takes it. A
   step that names neither a read nor a write of its phase's body gets it
   unread, and a body a step leaves as it was passes the cap.
   """
@@ -216,6 +216,61 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyNumberTest do
       assert result.status == :error
       assert result.error.type == "body_unavailable"
       assert result.body == body
+    end
+  end
+
+  describe "a pipeline that warns" do
+    test "runs its loading step on a body over the number and marks the step", %{dir: dir} do
+      body = file_body(dir, :binary.copy("x", 1_000))
+      warns = pipeline("13", "warn", [step(Loader, 0)])
+
+      result = run([warns], body, number: @number, cap: 100)
+
+      assert result.status == :cont
+      assert result.body == body
+      assert_received {:loaded, _pid, 1_000}
+      assert [[%{outcome: :applied, summary: %{over_limit: note}}]] = result.outcomes
+      assert note =~ "the request body is 1000 bytes, over the 100-byte limit"
+      assert note =~ "over limit: warn"
+    end
+
+    test "marks only the steps that hold the body", %{dir: dir} do
+      body = file_body(dir, :binary.copy("x", 1_000))
+      warns = pipeline("14", "warn", [step(Loader, 0), follower(1)])
+
+      result = run([warns], body, number: @number, cap: 100)
+
+      assert [[%{summary: %{over_limit: _}}, followed]] = result.outcomes
+      refute Map.has_key?(followed.summary || %{}, :over_limit)
+    end
+
+    test "in a cascade, runs for the warning pipeline and refuses for the refusing one",
+         %{dir: dir} do
+      body = file_body(dir, :binary.copy("x", 1_000))
+      warns = pipeline("15", "warn", [step(Loader, 0)])
+      refuses = pipeline("16", "refuse", [step(Loader, 1)])
+
+      result = run([warns, refuses], body, number: @number, cap: 100)
+
+      assert_received {:loaded, _pid, 1_000}
+      refute_received {:loaded, _pid, _size}
+      assert result.status == :error
+      assert result.error.type == "body_too_large"
+    end
+
+    test "runs in a message run too, which never bypasses", %{dir: dir} do
+      body = file_body(dir, :binary.copy("x", 1_000))
+      warns = pipeline("17", "warn", [step(Loader, 0)])
+      exchange = Runner.exchange(%{method: "POST", path: "/", pipeline_no_bypass: true})
+
+      result =
+        Runner.run_body([warns], :request_body, body, nil, exchange,
+          number: @number,
+          cap: 100
+        )
+
+      assert result.status == :cont
+      assert_received {:loaded, _pid, 1_000}
     end
   end
 

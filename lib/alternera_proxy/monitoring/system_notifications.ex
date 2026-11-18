@@ -170,25 +170,30 @@ defmodule AlterneraProxy.Monitoring.SystemNotifications do
   The row is kept as history and drops out of the banner; the admin list
   still shows it. Applies whether or not it was acknowledged, so the slot is
   free for a recurrence to revive. Returns `:not_found` (quietly) when
-  nothing is currently raised.
+  nothing is currently raised. A notification already fetched
+  (`fetch_active/2`) may stand for its reference id, which saves reading
+  it again.
   """
-  @spec resolve(String.t(), keyword()) :: resolve_result()
-  def resolve(reference_id, opts \\ []) do
+  @spec resolve(String.t() | Notification.t(), keyword()) :: resolve_result()
+  def resolve(reference_or_notification, opts \\ [])
+
+  def resolve(%Notification{} = notification, opts) do
     scope = scope(opts)
 
+    case Ash.update(notification, %{}, ash_opts(scope, action: :resolve)) do
+      {:ok, _resolved} ->
+        broadcast(scope)
+        :resolved
+
+      {:error, _} = error ->
+        log_failure("resolve", notification.reference_id, error)
+    end
+  end
+
+  def resolve(reference_id, opts) do
     case fetch_active(reference_id, opts) do
-      nil ->
-        :not_found
-
-      notification ->
-        case Ash.update(notification, %{}, ash_opts(scope, action: :resolve)) do
-          {:ok, _resolved} ->
-            broadcast(scope)
-            :resolved
-
-          {:error, _} = error ->
-            log_failure("resolve", reference_id, error)
-        end
+      nil -> :not_found
+      notification -> resolve(notification, opts)
     end
   end
 

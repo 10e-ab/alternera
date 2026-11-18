@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.ExecutionBuffer
+  alias AlterneraProxy.Pipelines.OverLimitNotices
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.Runner
@@ -136,6 +137,8 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   defdelegate refuses_unheld?(pipeline), to: Runner
   @impl true
+  defdelegate warns_over_limit?(pipeline), to: Runner
+  @impl true
   defdelegate holding_body_steps?(pipelines, phase), to: Runner
   @impl true
   defdelegate handles_only?(pipeline, phase), to: Runner
@@ -257,7 +260,13 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
       Runtime,
       # Compilation supervisor for managing rule compilation
       CompilationSupervisor
-    ]
+    ] ++
+      if(OverLimitNotices.enabled?(),
+        # The tenant notification of a pipeline that warns on a body
+        # over its limit, written once a minute from in-memory counts.
+        do: [OverLimitNotices],
+        else: []
+      )
   end
 
   @impl true

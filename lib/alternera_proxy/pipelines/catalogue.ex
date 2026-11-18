@@ -462,7 +462,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
       deadline_ms: %{min: 1, max: Runner.max_timeout_ms(), default: Runner.default_deadline_ms()},
       # 0 is the instance's ceiling (`HeldDiskBudget.body_max_bytes/0`).
       body_max_bytes: %{min: 0, max: nil, default: nil},
-      over_limit: %{values: ["refuse", "bypass"], default: "refuse"},
+      over_limit: %{values: ["refuse", "bypass", "warn"], default: "refuse"},
       # The level a step failure goes to the log at (`Runner`'s `failure_level/2`).
       failure_log_level: %{values: ["off", "debug", "info", "warning", "error"], default: "debug"},
       max_call_depth: Runner.max_call_depth(),

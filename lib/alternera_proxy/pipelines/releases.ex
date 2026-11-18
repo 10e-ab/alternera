@@ -42,6 +42,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.CompilationSupervisor
   alias AlterneraProxy.Pipelines.CompiledModule
+  alias AlterneraProxy.Pipelines.OverLimitNotices
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Revisions
@@ -545,6 +546,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
          :ok <- triggers_ready(release),
          {:ok, activated} <- change_release(release, :activate, actor) do
       follow_compiled(tenant.id)
+      OverLimitNotices.release_activated(tenant.id, activated.items)
       clear_preview_target(tenant, release_id, actor)
       {:ok, activated}
     end

@@ -187,7 +187,7 @@ defmodule AlterneraProxy.Pipelines.CatalogueTest do
 
       assert limits.body_max_bytes == %{min: 0, max: nil, default: nil}
 
-      assert limits.over_limit == %{values: ["refuse", "bypass"], default: "refuse"}
+      assert limits.over_limit == %{values: ["refuse", "bypass", "warn"], default: "refuse"}
       assert limits.max_id_length == Step.max_id_length()
       assert limits.max_description_length == Step.max_description_length()
     end

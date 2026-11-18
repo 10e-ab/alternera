@@ -41,7 +41,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   @default_deadline_ms 10_000
-  @over_limit_values ["refuse", "bypass"]
+  @over_limit_values ["refuse", "bypass", "warn"]
   @failure_log_level_values ["off", "debug", "info", "warning", "error"]
 
   @doc """

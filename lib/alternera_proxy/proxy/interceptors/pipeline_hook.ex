@@ -48,6 +48,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @callback run_body([map()], phase(), term(), String.t() | nil, exchange() | nil, keyword()) ::
               term()
   @callback refuses_unheld?(map()) :: boolean()
+  @callback warns_over_limit?(map()) :: boolean()
   @callback holding_body_steps?([map()], phase()) :: boolean()
   @callback handles_only?(map(), phase()) :: boolean()
   @callback runs_unheld?([map()], phase(), keyword()) :: boolean()
@@ -227,6 +228,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
     do: impl().run_body(pipelines, phase, body, content_type, exchange, opts)
 
   def refuses_unheld?(pipeline), do: impl().refuses_unheld?(pipeline)
+  def warns_over_limit?(pipeline), do: impl().warns_over_limit?(pipeline)
   def holding_body_steps?(pipelines, phase), do: impl().holding_body_steps?(pipelines, phase)
   def handles_only?(pipeline, phase), do: impl().handles_only?(pipeline, phase)
   def runs_unheld?(pipelines, phase, opts), do: impl().runs_unheld?(pipelines, phase, opts)
