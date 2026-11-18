@@ -173,6 +173,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
 
       assert ("the request body's media type holds a control character, " <>
                 "which a header cannot carry") in request.gaps
+
+      body = put_in(body, ["request", "body", "mediaType"], 42)
+      assert {:ok, request} = build("PUT /orders/{id}", body)
+      refute Map.has_key?(request.headers, "Content-Type")
+      assert "the request body's media type is not text" in request.gaps
     end
 
     test "cookies join with '; ', and an & in a cookie as sent stays" do

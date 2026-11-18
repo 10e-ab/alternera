@@ -402,6 +402,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   # other header value.
   defp content_type(nil), do: {nil, []}
 
+  defp content_type(media_type) when not is_binary(media_type),
+    do: {nil, ["the request body's media type is not text"]}
+
   defp content_type(media_type) do
     case header_safe("header", {:value, media_type}, [media_type]) do
       :ok -> {media_type, []}
