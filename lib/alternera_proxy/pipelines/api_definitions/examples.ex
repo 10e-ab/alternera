@@ -16,7 +16,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
 
   ## Where named examples are read
 
-  On every operation under `paths` (a path item reached by `$ref` too):
+  On every operation under `paths` (a path item reached by `$ref` under
+  `components.pathItems` too; one referring to another path is read there):
   its parameters and its path item's (the operation's win by `name` and
   `in`, as OpenAPI says), its request body's media types, its responses'
   media types and their headers. A `$ref` to `#/components/parameters`,
@@ -109,8 +110,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
   defp operations(document) do
     paths = map_or_empty(document["paths"])
 
-    for {path, item} <- Enum.sort(paths),
-        %{} = item <- [follow(document, item)],
+    # A path item as `expand/2` writes back into it (`path_item/2`): inline,
+    # or by `$ref` under `components.pathItems`. One that refers to another
+    # path's item is that path's, read there.
+    for {path, _item} <- Enum.sort(paths),
+        {:ok, _where, item} <- [path_item(document, path)],
         method <- @methods,
         %{} = op <- [item[method]],
         do: {String.upcase(method) <> " " <> path, item, op}

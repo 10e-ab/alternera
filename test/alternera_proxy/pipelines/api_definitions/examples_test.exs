@@ -436,4 +436,25 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExamplesTest do
     assert {_stripped, examples, []} = Examples.extract(malformed)
     refute Enum.any?(examples, &(&1.operation == "GET /copy"))
   end
+
+  test "a path item referring to another path's is read there, and comes back" do
+    item = %{
+      "get" => %{
+        "parameters" => [
+          %{"name" => "q", "in" => "query", "examples" => %{"one" => %{"value" => 1}}}
+        ],
+        "responses" => %{"200" => %{"description" => "ok"}}
+      }
+    }
+
+    document = %{
+      "openapi" => "3.1.0",
+      "paths" => %{"/b" => item, "/a" => %{"$ref" => "#/paths/~1b"}}
+    }
+
+    assert {stripped, [%{operation: "GET /b", key: "one"} = example], []} =
+             Examples.extract(document)
+
+    assert {^document, []} = Examples.expand(stripped, [example])
+  end
 end
