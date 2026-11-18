@@ -114,6 +114,84 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
     assert PipelineTestsText.template(helper) =~ "call: {parameters: {item_number: example}}"
   end
 
+  test "a new pipeline's test answers its calls without naming the pipeline", ctx do
+    caller = TestHelpers.create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})
+
+    text = """
+    name: stock lookup
+    host_pattern: api.shop.example
+    implementation:
+      - id: stock
+        plugin: request
+        configuration:
+          method: GET
+          proxy_user_id: #{caller.id}
+          url: https://stock.example/items/1
+          targets: []
+      - id: answer
+        plugin: respond
+        configuration:
+          body_from: {id: stock, in: steps, output: body}
+          content_type: application/json
+          status: 200
+    """
+
+    # No pipeline_id: the pipeline has no id before its save, and the
+    # answer is its own step's. `owner`, as an exported test writes it,
+    # means the same.
+    tests = """
+    - name: answers the stock
+      request: {method: GET, url: http://api.shop.example/stock}
+      answers:
+        - {kind: call, step_id: stock, status_code: 200, response_headers: [{name: content-type, value: application/json}], response_body: '{"count":7}'}
+      expectations:
+        assertions:
+          - {type: status_code, operator: equals, value: 200}
+          - {type: response_body, operator: contains, value: '"count":7'}
+    """
+
+    assert {:ok, %{tests_passed: true}} =
+             run(ctx, :check_pipeline_text, %{
+               text: text,
+               tests: String.replace(tests, "kind: call,", "kind: call, pipeline_id: owner,")
+             })
+
+    assert {:ok, %{saved: true, pipeline_id: id, tests: [%{saved: true}]}} =
+             run(ctx, :save_pipeline_text, %{text: text, tests: tests})
+
+    # The saved answer names the saved pipeline, and the test passes on it.
+    assert [test] = tests_of(ctx, id)
+    assert [%{kind: :call, step_id: "stock", pipeline_id: ^id}] = test.stubs
+
+    assert {:ok, %{results: [%{outcome: :passed}]}} =
+             run(ctx, :run_pipeline_tests, %{scope: %{"pipeline_id" => id}})
+  end
+
+  test "only answers to one call are made one; every other answer stays" do
+    {:ok, tests} =
+      PipelineTestsText.read("""
+      - name: two of each
+        request: {method: GET, url: http://api.shop.example/stock}
+        answers:
+          - {kind: upstream, status_code: 200, response_body: 'first'}
+          - {kind: upstream, status_code: 200, response_body: 'second'}
+          - {kind: call, step_id: stock, status_code: 200, response_body: 'old'}
+          - {kind: call, step_id: stock, status_code: 200, response_body: 'new'}
+      """)
+
+    owner = %{id: Ecto.UUID.generate(), host_pattern: "api.shop.example", tenant_id: nil}
+    [{draft, nil}] = PipelineTestsText.drafts(tests, owner, [])
+
+    kinds =
+      Enum.map(
+        draft["stubs"],
+        &{to_string(&1["kind"]), &1["response_text_body"] || &1["response_body"]}
+      )
+
+    assert Enum.count(kinds, &match?({"upstream", _}, &1)) == 2
+    assert [{"call", "new"}] = Enum.filter(kinds, &match?({"call", _}, &1))
+  end
+
   test "a save whose test fails saves nothing and says what was observed", ctx do
     production = String.replace(@staging_test, "value: staging", "value: production")
 
