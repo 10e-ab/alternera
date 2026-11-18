@@ -159,6 +159,22 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
              ]
     end
 
+    test "a media type with a line break is no Content-Type, and a gap" do
+      body = %{
+        "request" => %{
+          "path" => %{"id" => "1"},
+          "query" => %{"mode" => "x"},
+          "body" => %{"mediaType" => "text/plain\r\nX-Injected: 1", "value" => "hi"}
+        }
+      }
+
+      assert {:ok, request} = build("PUT /orders/{id}", body)
+      refute Map.has_key?(request.headers, "Content-Type")
+
+      assert ("the request body's media type holds a control character, " <>
+                "which a header cannot carry") in request.gaps
+    end
+
     test "cookies join with '; ', and an & in a cookie as sent stays" do
       body = %{
         "request" => %{

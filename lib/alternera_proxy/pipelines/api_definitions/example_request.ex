@@ -74,6 +74,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
         {headers, header_gaps} = header_values(values["header"])
         {cookie, cookie_gaps} = encode_pairs(values["cookie"], "cookie")
         {body_text, content_type, body_gaps} = body(request["body"], request_body)
+        {content_type, type_gaps} = content_type(content_type)
 
         headers =
           headers
@@ -93,7 +94,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
            body: body_text,
            gaps:
              missing_gaps(parameters, values) ++
-               path_gaps ++ query_gaps ++ header_gaps ++ cookie_gaps ++ body_gaps
+               path_gaps ++ query_gaps ++ header_gaps ++ cookie_gaps ++ body_gaps ++ type_gaps
          }}
 
       :error ->
@@ -394,6 +395,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       true ->
         {nil, media_type,
          ["the request body is structured and #{media_type || "its media type"} is not JSON"]}
+    end
+  end
+
+  # The body's media type as its `Content-Type`, held to the rule of every
+  # other header value.
+  defp content_type(nil), do: {nil, []}
+
+  defp content_type(media_type) do
+    case header_safe("header", {:value, media_type}, [media_type]) do
+      :ok -> {media_type, []}
+      {:gap, why} -> {nil, ["the request body's media type #{why}"]}
     end
   end
 
