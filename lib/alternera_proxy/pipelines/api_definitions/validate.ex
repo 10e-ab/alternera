@@ -27,6 +27,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DocumentRefs
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.SchemaRegistry.Validate, as: SchemaValidate
@@ -183,9 +184,34 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Validate do
   defp paths(_paths), do: {:error, field: :document, message: "paths must be an object"}
 
   defp references(tenant_id, document) do
+    with :ok <- placed_references(document) do
+      stored_references(tenant_id, document)
+    end
+  end
+
+  # A registry reference stands for a schema; in place of a response, a
+  # parameter or another OpenAPI object nothing resolves it.
+  defp placed_references(document) do
+    case DocumentRefs.misplaced(document) do
+      [] ->
+        :ok
+
+      misplaced ->
+        listed = Enum.map_join(misplaced, ", ", fn {kind, name} -> "a #{kind} (#{name})" end)
+
+        {:error,
+         field: :document,
+         message:
+           "refers to the schema registry in place of " <>
+             listed <>
+             ": the registry holds schemas, so put the reference under the object's schema"}
+    end
+  end
+
+  defp stored_references(tenant_id, document) do
     missing =
       document
-      |> Closure.references()
+      |> ApiDefinitions.document_references()
       |> Enum.reject(&match?({:ok, _body}, SchemaRegistry.newest_body(tenant_id, &1)))
 
     case missing do

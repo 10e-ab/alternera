@@ -35,10 +35,10 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   alias AlterneraProxy.ExportImport.Refusals
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitionRelease
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Schema
-  alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SystemActor
@@ -158,7 +158,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
 
       reference_errors =
         for {data, _attrs, _existing} <- written,
-            name <- Closure.references(data["document"]),
+            name <- ApiDefinitions.document_references(data["document"]),
             not MapSet.member?(known, name),
             do:
               {data["name"],

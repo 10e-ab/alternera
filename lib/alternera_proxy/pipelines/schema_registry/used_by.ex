@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
   require Logger
 
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
@@ -79,7 +80,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
 
       definition_uses =
         for definition <- definitions,
-            name <- Closure.references(definition.document),
+            name <- ApiDefinitions.document_references(definition.document),
             do:
               {name,
                %{

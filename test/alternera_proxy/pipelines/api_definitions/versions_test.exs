@@ -187,6 +187,115 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
     end
   end
 
+  describe "a registry reference under a response named default" do
+    # `responses.default` is a Response object, not the JSON Schema data
+    # keyword; a media type's `examples` is data. The Seller document of
+    # the store simulation wrote its error schema inline there, and its
+    # release held none.
+    @error %{"type" => "object", "required" => ["message"]}
+
+    setup ctx do
+      schema!(ctx, "common/Error", @error)
+      common = by_namespace!(ctx, "common")
+      release!(ctx, common, "1.0.0")
+      :ok
+    end
+
+    defp seller_document(error_ref) do
+      json = fn schema -> %{"content" => %{"application/json" => %{"schema" => schema}}} end
+
+      %{
+        "openapi" => "3.1.0",
+        "info" => %{"title" => "Seller", "version" => "1"},
+        "x-alternera-dependencies" => %{"common" => "^1"},
+        "paths" => %{
+          "/listings" => %{
+            "get" => %{
+              "responses" => %{
+                "200" =>
+                  %{"description" => "ok"}
+                  |> Map.merge(json.(%{"type" => "array"}))
+                  |> put_in(
+                    ["content", "application/json", "examples"],
+                    %{"raw" => %{"value" => %{"$ref" => "registry:common/Example"}}}
+                  ),
+                "default" => Map.merge(%{"description" => "error"}, json.(%{"$ref" => error_ref}))
+              }
+            }
+          }
+        }
+      }
+    end
+
+    defp seller(ctx, error_ref) do
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Seller",
+          namespace: "seller",
+          hosts: [@host],
+          base_path: "/seller",
+          document: seller_document(error_ref)
+        },
+        opts(ctx)
+      )
+    end
+
+    test "is in the release's schemas, and the step resolves it", ctx do
+      {:ok, seller} = seller(ctx, "registry:common/Error")
+      release = release!(ctx, seller, "1.0.0")
+
+      assert release.schemas == %{"common/Error" => %{"revision" => 1, "body" => @error}}
+
+      prepared =
+        prepared(
+          [step(%{"api_definition" => "Seller", "api_definition_version" => "^1"})],
+          %{tenant_id: ctx.tenant.id, schemas: :newest}
+        )
+
+      assert prepared =~ ~s(version: "1.0.0")
+      refute prepared =~ "no schema named"
+      assert prepared =~ ~s("$id" => "registry:common/Error")
+    end
+
+    test "is refused on save when the registry does not hold it", ctx do
+      assert {:error, error} = seller(ctx, "registry:common/Gone")
+      assert Exception.message(error) =~ "refers to schemas that do not exist: common/Gone"
+    end
+
+    test "holds the schema's delete", ctx do
+      {:ok, _seller} = seller(ctx, "registry:common/Error")
+      {:ok, error} = Schema.get_by_name(ctx.tenant.id, "common/Error", opts(ctx))
+
+      assert {:error, refused} = Schema.destroy(error, opts(ctx))
+      assert Exception.message(refused) =~ "API definition Seller"
+    end
+
+    test "standing in for the response itself is refused on save", ctx do
+      document =
+        put_in(
+          seller_document("registry:common/Error"),
+          ["paths", "/listings", "get", "responses", "default"],
+          %{"$ref" => "registry:common/Error"}
+        )
+
+      assert {:error, error} =
+               ApiDefinition.create(
+                 %{
+                   tenant_id: ctx.tenant.id,
+                   name: "Seller",
+                   namespace: "seller",
+                   hosts: [@host],
+                   document: document
+                 },
+                 opts(ctx)
+               )
+
+      assert Exception.message(error) =~
+               "refers to the schema registry in place of a response (common/Error)"
+    end
+  end
+
   describe "a Validate API definition step with a version" do
     setup ctx do
       common = by_namespace!(ctx, "common")

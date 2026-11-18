@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
 
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DocumentRefs
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
@@ -127,6 +128,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   end
 
   @doc """
+  The registry names an OpenAPI `document` refers to, read at its schema
+  positions (`responses.default` included, media-type `examples` not):
+  `DocumentRefs.references/1`. A whole document goes through this, never
+  through `Closure.references/1`, which reads one schema and skips
+  `default` and `examples` as data.
+  """
+  @spec document_references(term()) :: [String.t()]
+  defdelegate document_references(document), to: DocumentRefs, as: :references
+
+  @doc """
   `%{name => revision}` of every registry schema `document` reaches: the
   ones it refers to and, through their bodies, the ones those refer to.
   A name the registry does not hold is left out (the save check refuses
@@ -137,7 +148,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   def reached_revisions(tenant_id, document) do
     with {:ok, revisions} <- SchemaRegistry.current_revisions(tenant_id) do
       lookup = SchemaRegistry.snapshot(tenant_id, :newest)
-      names = reach(Closure.references(document), lookup, MapSet.new())
+      names = reach(document_references(document), lookup, MapSet.new())
       {:ok, Map.take(revisions, MapSet.to_list(names))}
     end
   end

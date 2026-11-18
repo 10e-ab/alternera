@@ -24,8 +24,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
   schema, the subschema keywords of JSON Schema 2020-12.
   """
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DocumentRefs
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.YamlSource
+
+  # JSON Schema keywords whose value is data, and those keyed by a name
+  # whose every value is a schema (as `JsonSchema` reads them).
+  @data_keywords ~w(const enum default examples)
+  @named_keywords ~w(properties patternProperties $defs definitions dependentSchemas dependencies)
 
   @components_prefix "#/components/schemas/"
 
@@ -238,7 +245,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
 
     stored =
       Map.new(schemas, fn {name, body} ->
-        {rename.(name), rewrite_refs(body, &to_registry/1, rename)}
+        {rename.(name), rewrite_schema(body, &to_registry/1, rename)}
       end)
 
     rest =
@@ -254,7 +261,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
           document
       end
 
-    {rewrite_refs(rest, &to_registry/1, rename), stored}
+    {rewrite_document(rest, &to_registry/1, rename), stored}
   end
 
   defp to_registry(@components_prefix <> name) do
@@ -263,25 +270,50 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
 
   defp to_registry(_ref), do: :keep
 
-  # `$ref` values `parse` recognises, as `rename` turns them.
-  defp rewrite_refs(%{} = map, parse, rename) do
+  # `$ref` values `parse` recognises, as `rename` turns them, in a whole
+  # document: at the schema positions `DocumentRefs` reads references at,
+  # so what counts as a reference there is what is rewritten here.
+  defp rewrite_document(document, parse, rename) do
+    {document, nil} =
+      DocumentRefs.map_reduce_schemas(document, nil, fn
+        {:schema, schema}, nil -> {rewrite_schema(schema, parse, rename), nil}
+        {:misplaced, _kind, _name}, nil -> {nil, nil}
+      end)
+
+    document
+  end
+
+  # Inside a schema: the data keywords are left as written, as
+  # `Closure.references/1` reads them.
+  defp rewrite_schema(%{} = map, parse, rename) do
     Map.new(map, fn
       {"$ref", ref} when is_binary(ref) ->
-        case parse.(ref) do
-          {:name, name} -> {"$ref", Closure.ref(rename.(name))}
-          {:ref, new_ref} -> {"$ref", new_ref}
-          :keep -> {"$ref", ref}
-        end
+        {"$ref", rewrite_ref(ref, parse, rename)}
+
+      {key, value} when key in @data_keywords ->
+        {key, value}
+
+      {key, named} when key in @named_keywords and is_map(named) ->
+        {key,
+         Map.new(named, fn {name, value} -> {name, rewrite_schema(value, parse, rename)} end)}
 
       {key, value} ->
-        {key, rewrite_refs(value, parse, rename)}
+        {key, rewrite_schema(value, parse, rename)}
     end)
   end
 
-  defp rewrite_refs(list, parse, rename) when is_list(list),
-    do: Enum.map(list, &rewrite_refs(&1, parse, rename))
+  defp rewrite_schema(list, parse, rename) when is_list(list),
+    do: Enum.map(list, &rewrite_schema(&1, parse, rename))
 
-  defp rewrite_refs(other, _parse, _rename), do: other
+  defp rewrite_schema(other, _parse, _rename), do: other
+
+  defp rewrite_ref(ref, parse, rename) do
+    case parse.(ref) do
+      {:name, name} -> Closure.ref(rename.(name))
+      {:ref, new_ref} -> new_ref
+      :keep -> ref
+    end
+  end
 
   @doc """
   The stored `document` as a document that stands on its own: every
@@ -306,7 +338,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
   @spec merge_reached(map(), String.t(), Closure.lookup()) ::
           {map(), [String.t()], [String.t()]}
   def merge_reached(document, namespace, lookup) do
-    {bodies, missing} = gather(Closure.references(document), lookup, %{}, [])
+    {bodies, missing} = gather(ApiDefinitions.document_references(document), lookup, %{}, [])
     key = &component_key(&1, namespace)
 
     to_component = fn
@@ -319,10 +351,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
 
     components =
       Map.new(bodies, fn {name, body} ->
-        {key.(name), rewrite_refs(body, to_component, & &1)}
+        {key.(name), rewrite_schema(body, to_component, & &1)}
       end)
 
-    document = rewrite_refs(document, to_component, & &1)
+    document = rewrite_document(document, to_component, & &1)
 
     document =
       if components == %{} do

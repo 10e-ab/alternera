@@ -251,7 +251,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
   defp reach_all(tenant_id, definition, revisions, deps) do
     own = ApiDefinitions.schema_names(tenant_id, definition.namespace)
     stored = SchemaRegistry.snapshot(tenant_id, :newest)
-    start = Enum.uniq(own ++ Closure.references(definition.document))
+    start = Enum.uniq(own ++ ApiDefinitions.document_references(definition.document))
     reach(start, %{definition: definition, revisions: revisions, deps: deps, stored: stored}, %{})
   end
 
