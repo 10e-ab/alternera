@@ -70,18 +70,17 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.Store,
     AlterneraProxy.Plugins.Request,
     AlterneraProxy.Plugins.AnypointMq,
-    AlterneraProxy.Plugins.Sqs
+    AlterneraProxy.Plugins.Sqs,
+    AlterneraProxy.Plugins.Camel
   ]
 
-  # Map (declarative JSON-to-JSON mapping), Camel (routes on a Camel plugin
-  # host) and Command (operations of any other plugin host) need more work
-  # before they ship; they live in `packages/alternera_plugin_map`,
-  # `packages/alternera_plugin_camel` and `packages/alternera_plugin_command`
-  # and are installed only with `:experimental_plugins` set (the test suite
-  # sets it).
+  # Map (declarative JSON-to-JSON mapping) and Command (operations of any
+  # plugin host other than a Camel one) need more work before they ship;
+  # they live in `packages/alternera_plugin_map` and
+  # `packages/alternera_plugin_command` and are installed only with
+  # `:experimental_plugins` set (the test suite sets it).
   @experimental [
     AlterneraProxy.Plugins.Map,
-    AlterneraProxy.Plugins.Camel,
     AlterneraProxy.Plugins.Command
   ]
 

@@ -3,13 +3,14 @@
 
 A plugin host is an OS process the proxy supervises, in any language that
 speaks the protocol (`PluginHosts.Host`), whose operations pipeline steps
-call. Two experimental plugins call them, each with hosts of its own kind:
+call. Two plugins call them, each with hosts of its own kind:
 `Plugins.Camel` (<<camel-plugin>>) for Apache Camel routes and
 `Plugins.Command` (<<command-plugin>>) for any other program. Both are built
 on `packages/alternera_plugin_hosts`, a runtime package that holds no plugin
 and calls nothing of the proxy: the hosts, their pools and supervisor, the
 HTTP channel, and the step and its editor that both plugins run, each with
-its own wording.
+its own wording. Camel is shipped; Command is experimental, installed only
+while `:experimental_plugins` is on.
 
 A kind (`PluginHosts.Kind`) is the plugin module itself: it names the
 application whose env lists its hosts (`hosts_app/0`), builds a host's
@@ -621,9 +622,10 @@ request as sent and the response, `SavedOutput.copy_body/1`), and
 uses the call it made.
 
 The claims are installed at boot from the registry
-(`ReservedUpstreams.install/1`), and Camel and Command are in the registry
-only while `:experimental_plugins` is on. A flag turned on after the boot
-leaves the suffixes unclaimed and every HTTP call refused
+(`ReservedUpstreams.install/1`). Camel is always in the registry, so
+`.camel.internal` is always claimed; Command is in it only while
+`:experimental_plugins` is on. A flag turned on after the boot leaves
+Command's suffix unclaimed and every HTTP call to it refused
 `invalid_request`; `test/test_helper.exs`, which sets the flag after the
 application started, installs the claims again.
 

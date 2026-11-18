@@ -29,8 +29,8 @@ defmodule AlterneraProxy.Plugins.Camel do
   `written_routes` for `--written-routes`), and the suffix of their HTTP channel, `.camel.internal`
   (`Plugin.Provisional.Upstream`, `PluginHosts.Endpoint`).
 
-  Not shipped: installed only with `:experimental_plugins`
-  (`AlterneraProxy.Plugins`).
+  Shipped: every installation installs it (`Pipelines.PluginRegistry`); where no
+  host is configured, a Camel step has no host to pick.
   """
 
   use AlterneraProxy.Plugin,

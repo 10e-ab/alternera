@@ -242,8 +242,8 @@ config :phoenix_live_view,
 # Disable swoosh api client as it is only required for production adapters.
 config :swoosh, :api_client, false
 
-# The plugin host examples, for the experimental Camel and Command steps:
-# EXTERNAL_PLUGINS_EXAMPLE=1 installs the experimental plugins and starts,
+# The plugin host examples, for the Camel step and the experimental Command
+# step: EXTERNAL_PLUGINS_EXAMPLE=1 installs the experimental plugins and starts,
 # for the tenant whose slug EXTERNAL_PLUGINS_TENANT names (default `acme`:
 # every host belongs to one tenant), a pool of Camel hosts serving the
 # example routes
@@ -253,42 +253,81 @@ config :swoosh, :api_client, false
 # plain command over MessagePack frames. Build the
 # host first (`mvn package` in that directory); the SQL Server routes need
 # examples/sqlserver/run_local.sh.
+camel = Path.expand("../packages/alternera_plugin_camel/plugin_host", __DIR__)
+
+# The orders-sapi host: its routes, SQL and properties live in the
+# orders-sapi checkout's camel/ directory (ORDERS_SAPI_DIR, default
+# ~/projects/acme/orders-sapi), and its data sources reach the
+# acme-test-sql-server container on localhost:1433 with the tenant secret
+# ORDERS_DB_PASSWORD. Without that checkout there is no such host.
+orders_camel =
+  Path.join(
+    System.get_env("ORDERS_SAPI_DIR", Path.expand("~/projects/acme/orders-sapi")),
+    "camel"
+  )
+
+orders_hosts =
+  if File.exists?(Path.join(orders_camel, "orders.yaml")) do
+    [
+      %{
+        name: "orders",
+        pool: %{min: 1, max: 2},
+        root: camel,
+        routes: ["file:#{orders_camel}/orders.yaml"],
+        properties: "file:#{orders_camel}/orders.properties",
+        variables: ["secret.ORDERS_DB_PASSWORD"],
+        protocol: :http2,
+        reload: :watch,
+        # Steps hold the SQL in routes of their own, on the two company
+        # databases: #orders_254, #orders_223, or #orders_${header.company}
+        # in a toD, checked as the call runs.
+        written_routes: %{components: ["sql", "sql-stored"], beans: ["orders_*"]},
+        tenant: System.get_env("ORDERS_TENANT", "acme")
+      }
+    ]
+  else
+    []
+  end
+
+config :alternera_plugin_camel, hosts: orders_hosts
+
 if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
-  camel = Path.expand("../packages/alternera_plugin_camel/plugin_host", __DIR__)
   examples = Path.join(camel, "examples")
   tenant = System.get_env("EXTERNAL_PLUGINS_TENANT", "acme")
 
   config :alternera_proxy, :experimental_plugins, true
 
   config :alternera_plugin_camel,
-    hosts: [
-      %{
-        name: "camel-example",
-        pool: %{min: 1, max: 2},
-        root: camel,
-        routes: ["file:#{examples}/routes/*.yaml", "file:#{examples}/sqlserver/local.yaml"],
-        properties: "file:#{examples}/sqlserver/local.properties",
-        # Calls go over each member's loopback HTTP port and are recorded
-        # as exchanges of their own.
-        protocol: :http2,
-        # The editor's Reload, and a reload whenever a route file changes.
-        reload: :watch,
-        # Steps may hold routes of their own ("written here") that query
-        # the erp data source and call the customer routes, and may define
-        # pools of their own to the local SQL Server container.
-        written_routes: %{
-          components: ["sql", "sql-stored", "log"],
-          beans: ["erp"],
-          calls: ["customer.lookup", "customer.by_tier"],
-          bean_types: ["com.zaxxer.hikari.HikariDataSource"],
-          jdbc_urls: [
-            "jdbc:sqlserver://localhost:14330;database=*;encrypt=true;trustServerCertificate=true"
-          ],
-          max_pool_size: 2
-        },
-        tenant: tenant
-      }
-    ]
+    hosts:
+      orders_hosts ++
+        [
+          %{
+            name: "camel-example",
+            pool: %{min: 1, max: 2},
+            root: camel,
+            routes: ["file:#{examples}/routes/*.yaml", "file:#{examples}/sqlserver/local.yaml"],
+            properties: "file:#{examples}/sqlserver/local.properties",
+            # Calls go over each member's loopback HTTP port and are recorded
+            # as exchanges of their own.
+            protocol: :http2,
+            # The editor's Reload, and a reload whenever a route file changes.
+            reload: :watch,
+            # Steps may hold routes of their own ("written here") that query
+            # the erp data source and call the customer routes, and may define
+            # pools of their own to the local SQL Server container.
+            written_routes: %{
+              components: ["sql", "sql-stored", "log"],
+              beans: ["erp"],
+              calls: ["customer.lookup", "customer.by_tier"],
+              bean_types: ["com.zaxxer.hikari.HikariDataSource"],
+              jdbc_urls: [
+                "jdbc:sqlserver://localhost:14330;database=*;encrypt=true;trustServerCertificate=true"
+              ],
+              max_pool_size: 2
+            },
+            tenant: tenant
+          }
+        ]
 
   # Any program that speaks the protocol is a command host; this one is
   # the Camel host's JVM, started by hand.
