@@ -186,13 +186,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
     end
 
     test "a path value as sent stays one segment" do
-      for raw <- ["../x", "a?b", "a#b"] do
+      for raw <- ["../x", "a?b", "a#b", "a b"] do
         body = %{"request" => %{"path" => %{"id" => %{"serializedValue" => raw}}}}
         assert {:ok, request} = build("GET /orders/{id}", body)
         assert request.url == "https://api.example.com/v1/orders/{id}?limit=10"
 
         assert request.gaps == [
-                 "path parameter id holds /, ? or #, which would end its path segment"
+                 "path parameter id holds /, ?, # or a space, which would end its path segment"
                ]
       end
     end

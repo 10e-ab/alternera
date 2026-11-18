@@ -17,7 +17,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       percent-encoded again (only a non-ASCII byte is); a header value, or any value written as
       sent, with a control character (a line break), a header name that is not an HTTP token,
       a path value of `.` or `..`, a path value written as sent with a
-      `/`, `?` or `#`, a query value written as sent with a `#` or a
+      `/`, `?`, `#` or a space, a query value written as sent with a `#` or a
       space, and a second spelling of a header name are gaps.
       The `Cookie` and `Content-Type` Try writes win over an example's.
     * **Body**: a `serializedValue` as it is; a `value` or `dataValue`
@@ -310,10 +310,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   end
 
   # A path value written as sent is not encoded, so it must stay one
-  # segment: a `/`, `?` or `#` would end it.
+  # segment: a `/`, `?`, `#` or a space would end it.
   defp one_segment(text, {:raw, _text}) do
-    if String.contains?(text, ["/", "?", "#"]),
-      do: {:gap, "holds /, ? or #, which would end its path segment"},
+    if String.contains?(text, ["/", "?", "#", " "]),
+      do: {:gap, "holds /, ?, # or a space, which would end its path segment"},
       else: :ok
   end
 

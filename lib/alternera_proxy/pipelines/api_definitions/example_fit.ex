@@ -56,7 +56,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
   defp declared(parameters, "header", name),
     do:
       Enum.find(List.wrap(parameters), fn p ->
-        p["in"] == "header" and String.downcase(p["name"]) == String.downcase(name)
+        p["in"] == "header" and is_binary(p["name"]) and
+          String.downcase(p["name"]) == String.downcase(name)
       end)
 
   defp declared(parameters, in_, name),
@@ -109,7 +110,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
         %{"schema" => %{} = schema} <-
           [
             Enum.find(List.wrap(response["headers"]), fn header ->
-              String.downcase(header["name"]) == String.downcase(name)
+              is_binary(header["name"]) and
+                String.downcase(header["name"]) == String.downcase(name)
             end)
           ],
         {:ok, value} <- [value(value, :short)],
