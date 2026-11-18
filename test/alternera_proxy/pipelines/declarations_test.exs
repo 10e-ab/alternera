@@ -334,7 +334,7 @@ defmodule AlterneraProxy.Pipelines.DeclarationsTest do
           assert :ok = Declarations.constant_schema_check(missing, "{}", lookup)
         end)
 
-      assert log =~ "The schema of parameter order did not resolve"
+      assert log =~ "The parameter schema Missing did not resolve"
       assert :ok = Declarations.constant_schema_check(%{"name" => "x"}, "{}", lookup)
 
       # Resolved once and handed on, as a save does for many Calls.

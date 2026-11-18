@@ -355,16 +355,23 @@ defmodule AlterneraProxy.Pipelines.Declarations do
           {:ok, resolved} ->
             {:ok, resolved}
 
+          # Named by the schema, not the parameter: a save resolves a
+          # schema once for every parameter that shares it.
           {:error, reason} ->
-            [name] = names([parameter])
-
             Logger.warning(
-              "[Declarations] The schema of parameter #{name} did not resolve, " <>
-                "so a constant value for it is not checked at save: #{inspect(reason)}"
+              "[Declarations] The parameter schema #{schema_label(parameter)} did not " <>
+                "resolve, so a constant value for it is not checked at save: #{inspect(reason)}"
             )
 
             :error
         end
+    end
+  end
+
+  defp schema_label(parameter) do
+    case get(parameter, "schema") do
+      name when is_binary(name) -> name
+      _written -> "written in"
     end
   end
 

@@ -245,13 +245,15 @@ defmodule AlterneraProxy.Pipelines.Triggers.Validate do
     if checking?(changeset, [:pipeline_id, :inputs, :mode]) do
       tenant_id = value(changeset, :tenant_id)
       mode = value(changeset, :mode)
+      given = value(changeset, :inputs) || %{}
       # By name trimmed, as a run's Call step reads them
       # (`Plugin.Provisional.Inputs`).
-      inputs = Map.new(value(changeset, :inputs) || %{}, fn {name, v} -> {trim(name), v} end)
+      inputs = Map.new(given, fn {name, v} -> {trim(name), v} end)
 
       case read_pipeline(tenant_id, value(changeset, :pipeline_id)) do
         {:ok, pipeline} ->
-          with :ok <- message_input(mode, pipeline, inputs),
+          with :ok <- distinct_names(given, inputs),
+               :ok <- message_input(mode, pipeline, inputs),
                :ok <- required_inputs(pipeline, with_message(mode, inputs)),
                do: input_values(tenant_id, pipeline, inputs)
 
@@ -343,6 +345,21 @@ defmodule AlterneraProxy.Pipelines.Triggers.Validate do
         _fits -> nil
       end
     end)
+  end
+
+  # Two names that are one once trimmed would both fill one parameter.
+  defp distinct_names(given, inputs) when map_size(given) == map_size(inputs), do: :ok
+
+  defp distinct_names(given, _inputs) do
+    [name | _rest] =
+      given
+      |> Map.keys()
+      |> Enum.frequencies_by(&trim/1)
+      |> Enum.filter(fn {_name, count} -> count > 1 end)
+      |> Enum.map(&elem(&1, 0))
+      |> Enum.sort()
+
+    {:error, field: :inputs, message: "two inputs are both named #{name} once trimmed"}
   end
 
   defp trim(name) when is_binary(name), do: String.trim(name)
