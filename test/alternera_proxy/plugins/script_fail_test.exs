@@ -137,7 +137,7 @@ defmodule AlterneraProxy.Plugins.ScriptFailTest do
       end)
     end
 
-    test "a fault in the script keeps the fixed sentence and 502" do
+    test "a fault in the script keeps the fixed sentence and 500" do
       p = pipeline(~s|error("internal detail")|)
 
       capture_log(fn ->
@@ -146,7 +146,7 @@ defmodule AlterneraProxy.Plugins.ScriptFailTest do
 
         assert error.type == "script_error"
         refute error.on_purpose
-        assert answer.status == 502
+        assert answer.status == 500
         refute answer.body =~ "internal detail"
       end)
     end

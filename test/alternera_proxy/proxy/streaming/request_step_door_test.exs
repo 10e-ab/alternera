@@ -322,7 +322,7 @@ defmodule AlterneraProxy.Proxy.Streaming.RequestStepDoorTest do
       cap = Pipelines.Runner.max_call_depth()
 
       response = h1(ctx.tenant, post_orders("alternera-proxy-depth: #{cap}\r\n"))
-      assert response =~ "502"
+      assert response =~ "500 Internal Server Error"
       refute_received {:upstream_request, _}
     end
 

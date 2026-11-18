@@ -2056,7 +2056,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
               Logger.error(
                 "[H2HolderCodec] the pipeline decision of stream #{sid} (exchange " <>
                   "#{pending.arrival.record_id}) exited: #{inspect(reason, limit: 10)}; " <>
-                  "answering 502"
+                  "answering 500"
               )
 
               PipelineHook.decision_failed(
@@ -2082,7 +2082,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # The decision ran past its bound: the task is killed, the stream answered
-  # 502 and released, recording the request with the failure.
+  # 504 and released, recording the request with the failure.
   defp decision_timeout(state, sid, token) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{pending_decision: %{token: ^token} = pending}} ->
@@ -2091,12 +2091,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         Logger.error(
           "[H2HolderCodec] the pipeline decision of stream #{sid} (exchange " <>
             "#{pending.arrival.record_id}) ran past #{decision_bound_ms()}ms and was " <>
-            "stopped; answering 502"
+            "stopped; answering 504"
         )
 
         state = forget_pending_decision(state, pending)
         body = "the pipelines did not decide the request in time\r\n"
-        state = send_bridge_refused(state, sid, 502, body)
+        state = send_bridge_refused(state, sid, 504, body)
 
         state =
           if MapSet.member?(state.inbound_done_sids, sid),
@@ -4404,7 +4404,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
               tracked
 
             :none ->
-              Logger.error("#{label} exited: #{inspect(reason, limit: 10)}; answering 502")
+              Logger.error("#{label} exited: #{inspect(reason, limit: 10)}; answering 500")
 
               PipelineHook.decision_failed(
                 request,

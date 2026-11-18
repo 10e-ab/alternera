@@ -236,7 +236,7 @@ defmodule AlterneraProxy.Proxy.Streaming.AnyPhaseWithoutBodyTest do
 
       response = h1(tenant, get(port, "/x"))
 
-      assert response =~ "HTTP/1.1 502"
+      assert response =~ "HTTP/1.1 500"
       assert response =~ ~s({"error":{"code":")
       refute_received :upstream_called
     end

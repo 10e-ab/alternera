@@ -669,7 +669,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1MapScriptBodyTest do
       )
 
       {head, body} = get(tenant, ok_response(~s({"a":1})))
-      assert head =~ ~r/^HTTP\/1\.1 502/
+      assert head =~ ~r/^HTTP\/1\.1 500/
       assert ~s({"error":{"code":") <> _ = body
 
       [step] = await_execution_steps(tenant.id)

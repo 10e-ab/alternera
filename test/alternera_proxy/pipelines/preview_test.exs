@@ -189,14 +189,14 @@ defmodule AlterneraProxy.Pipelines.PreviewTest do
     assert result.response.before.status == 204
   end
 
-  test "a failure nothing answered previews the fail-closed 502, with no On send" do
+  test "a failure nothing answered previews the fail-closed 500, with no On send" do
     fail = %{"plugin" => "fail", "settings" => %{"type" => "blocked", "message" => "no"}}
     send_steps = transform([], [%{"type" => "headers", "set" => %{"X-Seen" => "1"}}])
 
     result = run(pipeline([send_steps], %{on_receive: [fail]}), exchange())
 
     assert result.request_stop.status == :error
-    assert result.response.before.status == 502
+    assert result.response.before.status == 500
     assert result.response.after == result.response.before
     assert result.response.outcomes == []
     assert %{answer?: true, changed?: false, outcomes: [], before: body} = result.bodies.response

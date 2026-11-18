@@ -17,7 +17,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
       the status of the error answer the client gets when nothing answers
       the error, or that an On error passes on with `${error.status}`
       (`Pipelines.ErrorAnswer.status/1`: a status outside 200..599, or 204,
-      205 or 304, answers 502). It is left out when it does not fail
+      205 or 304, answers 500, raised on purpose). It is left out when it does not fail
       (`on_error: continue`), when a catch keeps its error (the first
       catch that takes its type, with no When conditions and Then: Go on;
       a try around the step, or for a Fail in After the try around the
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
       reaches, the failing pipeline's and then outward, answers for sure
       (a top-level Respond) and none of its Respond steps has a computed
       status. Those catches' and On errors' own steps are read. A Fail
-      without a status answers 502 as any failing step does, and is not
+      without a status answers 500, and is not
       listed;
     * a step of another plugin: the statuses its plugin's `responses/1`
       gives (`AlterneraProxy.Plugin`: Serve API's 200, a script's
@@ -334,7 +334,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
   defp respond_status(_status), do: nil
 
   defp fail_status(status) when is_integer(status) and status in 100..599,
-    do: if(status in 200..599 and status not in [204, 205, 304], do: status, else: 502)
+    do: if(status in 200..599 and status not in [204, 205, 304], do: status, else: 500)
 
   defp fail_status(status) when is_binary(status) do
     case Integer.parse(String.trim(status)) do

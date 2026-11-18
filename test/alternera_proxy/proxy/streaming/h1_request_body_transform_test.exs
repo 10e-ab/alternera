@@ -1167,7 +1167,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
         )
 
       # The pipeline error answer, as a held body's failure gets it (R7).
-      assert head =~ "HTTP/1.1 502"
+      assert head =~ "HTTP/1.1 500"
       assert head =~ "Content-Type: application/json"
       assert head =~ "Content-Language: en"
       assert response =~ ~s({"error":{"code":"script_error","message":"A pipeline script failed.")

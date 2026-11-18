@@ -132,7 +132,7 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   """
   @spec log_bound(String.t(), pos_integer()) :: :ok
   def log_bound(label, bound),
-    do: Logger.error("#{label} ran past #{bound}ms and was stopped; answering 502")
+    do: Logger.error("#{label} ran past #{bound}ms and was stopped; answering 504")
 
   @doc """
   A phase on `exchange` (the response head's steps, a held body's, On
@@ -168,7 +168,7 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
             {:stopped, stopped}
 
           :none ->
-            Logger.error("#{label} exited: #{inspect(reason, limit: 10)}; answering 502")
+            Logger.error("#{label} exited: #{inspect(reason, limit: 10)}; answering 500")
 
             {:stopped,
              PipelineHook.phase_failed(

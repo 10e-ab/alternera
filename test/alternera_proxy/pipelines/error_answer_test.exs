@@ -123,7 +123,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
         )
 
       answer = ErrorAnswer.build(own, :pipeline, @id, @json)
-      assert answer.status == 502
+      assert answer.status == 500
 
       assert answer.body ==
                ~s({"error":{"code":"script_error","message":"attempt to index a nil value","innererror":{"request_id":"#{@id}","pipeline":"alternera-api · request context","step":{"id":"map-error","plugin":"script"},"innererror":{"code":"http_status","message":"the call answered 404","pipeline":"erp · get item","step":{"id":"item","plugin":"request"},"innererror":{"code":"ODP_RESOURCE_NOTFOUND","status":404}}}}})
@@ -167,11 +167,16 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
       assert ErrorAnswer.status(error) == 400
     end
 
-    test "a Fail step's status that cannot carry a body is 502" do
+    test "a Fail step's status that cannot carry a body is 500, raised on purpose" do
       for status <- [100, 101, 199, 204, 205, 304] do
         error = Error.new("x", "m", status: status, on_purpose: true, step: %{"plugin" => "fail"})
-        assert ErrorAnswer.status(error) == 502
+        assert ErrorAnswer.status(error) == 500
       end
+
+      assert ErrorAnswer.status(
+               Error.new("x", "m", on_purpose: true, step: %{"plugin" => "fail"})
+             ) ==
+               500
 
       assert ErrorAnswer.status(
                Error.new("x", "m", status: 200, on_purpose: true, step: %{"plugin" => "fail"})
@@ -184,7 +189,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
                Error.new("validation", "x", status: 400, step: %{"plugin" => "validate"})
              ) == 502
 
-      assert ErrorAnswer.status(Error.new("timeout", "x", status: 504)) == 502
+      assert ErrorAnswer.status(Error.new("connection", "x", status: 400)) == 502
     end
 
     test "an upstream 4xx passes through, anything else is 502" do
@@ -205,8 +210,29 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
       assert ErrorAnswer.status(Error.new("body_too_large", "x", status: 502)) == 502
     end
 
-    test "no status is 502" do
-      assert ErrorAnswer.status(Error.new("crashed", "x")) == 502
+    test "without a status of its own, the type's: 500 the pipeline's, 503, 504, 502 the upstream's" do
+      for {type, status} <- [
+            {"script_error", 500},
+            {"crashed", 500},
+            {"invalid_config", 500},
+            {"unresolved_variable", 500},
+            {"not_found", 500},
+            {"store_full", 500},
+            {"unavailable", 503},
+            {"store_unavailable", 503},
+            {"timeout", 504},
+            {"deadline", 504},
+            {"connection", 502},
+            {"tls", 502},
+            {"response_too_large", 502},
+            {"validation", 502},
+            {"operation_failed", 502}
+          ] do
+        assert {type, ErrorAnswer.status(Error.new(type, "x"))} == {type, status}
+      end
+
+      # A status the type does not keep gives way to the type's own.
+      assert ErrorAnswer.status(Error.new("timeout", "x", status: 400)) == 504
     end
   end
 
