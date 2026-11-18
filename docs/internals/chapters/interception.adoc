@@ -6652,8 +6652,10 @@ The editors suggest a json parameter's fields as templates
 schema's `properties`, through `allOf`, local `$ref`s and registry
 names read with the same lazy lookup (a versioned name as written, so a
 pin suggests its release's fields), with the properties written beside
-a `$ref` as well, at most 4 levels and 200 paths, names sorted per
-level, an array's items left out.
+a `$ref` as well, at most 4 levels, 200 paths and 1,000 schemas walked
+(a budget carried through the walk, since an `allOf` part or a
+reference adds no level), each registry name read once, names sorted
+per level, an array's items left out.
 `PipelinesLive.Editor.with_input_fields/3` puts them in the name hints
 as `:input_fields`, and `Plugin.Editor.TemplateSuggestions.base/1` lists
 each after the inputs. The flow's step editor works them out with the

@@ -96,6 +96,38 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.FieldsTest do
              ["a", "a.a", "a.a.a", "a.a.a.a"]
   end
 
+  test "a schema whose references fan out stops at its budget, each name read once" do
+    test = self()
+
+    # Each level's allOf names the next level ten times: 10^30 walks
+    # without a budget, none of them a level deeper.
+    lookup = fn "fan/L" <> n = name ->
+      send(test, {:read, name})
+      level = String.to_integer(n)
+
+      body =
+        if level == 30,
+          do: %{"properties" => %{"leaf" => %{"type" => "string"}}},
+          else: %{"allOf" => List.duplicate(%{"$ref" => "registry:fan/L#{level + 1}"}, 10)}
+
+      {:ok, body}
+    end
+
+    {micros, fields} =
+      :timer.tc(fn -> Fields.of(%{"$ref" => "registry:fan/L0"}, lookup) end)
+
+    assert fields == [{"leaf", "string"}]
+    assert micros < 2_000_000
+
+    reads = for _ <- 0..30, do: receive(do: ({:read, name} -> name), after: (0 -> nil))
+
+    assert reads
+           |> Enum.reject(&is_nil/1)
+           |> Enum.frequencies()
+           |> Map.values()
+           |> Enum.all?(&(&1 == 1))
+  end
+
   test "anything but a schema object has no fields" do
     assert Fields.of(nil, &none/1) == []
     assert Fields.of(true, &none/1) == []
