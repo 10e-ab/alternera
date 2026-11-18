@@ -88,7 +88,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
   defp response_misfits(_responses, _entry), do: []
 
   defp response(responses, status) do
-    range = String.first(status) <> "XX"
+    range = String.slice(status, 0, 1) <> "XX"
     responses[status] || responses[range] || responses["default"]
   end
 

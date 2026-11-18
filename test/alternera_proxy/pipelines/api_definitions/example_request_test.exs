@@ -142,6 +142,23 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
              ]
     end
 
+    test "a path or query value as sent with a line break is a gap, not part of the URL" do
+      body = %{
+        "request" => %{
+          "path" => %{"id" => %{"serializedValue" => "a\r\nb"}},
+          "query" => %{"tag" => %{"serializedValue" => "x\ny"}}
+        }
+      }
+
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      assert request.url == "https://api.example.com/v1/orders/{id}?limit=10"
+
+      assert request.gaps == [
+               "path parameter id holds a control character, which a URL cannot carry",
+               "query parameter tag holds a control character, which a URL cannot carry"
+             ]
+    end
+
     test "cookies join with '; ', and an & in a cookie as sent stays" do
       body = %{
         "request" => %{
@@ -274,6 +291,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
                "response 200 (application/json)",
                "response 404 (application/json)"
              ]
+    end
+
+    test "an empty status matches only a default response", %{compiled: compiled} do
+      example = %{
+        operation: "GET /orders/{id}",
+        body: %{
+          "responses" => [%{"status" => "", "mediaType" => "application/json", "value" => 1}]
+        }
+      }
+
+      assert ExampleFit.check(compiled, example) == []
     end
 
     test "a request body, and an operation the definition lacks", %{compiled: compiled} do

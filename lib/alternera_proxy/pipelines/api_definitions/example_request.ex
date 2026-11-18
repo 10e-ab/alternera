@@ -14,8 +14,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       value included, stays as `{name}`.
     * **Query, headers and cookies**: in the URL, as headers, and as one
       `Cookie` header. A `serializedValue` goes in as it is, never
-      percent-encoded again; a header or cookie value with a control
-      character (a line break), a header name that is not an HTTP token,
+      percent-encoded again; a header value, or any value written as
+      sent, with a control character (a line break), a header name that is not an HTTP token,
       and a path value of `.` or `..` are gaps.
     * **Body**: a `serializedValue` as it is; a `value` or `dataValue`
       JSON-encoded under a JSON media type and sent as it is when it is
@@ -195,7 +195,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
               {texts, gaps ++ ["path parameter #{name} is #{dots}"]}
 
             {:ok, text} ->
-              {Map.put(texts, name, encode(text, value)), gaps}
+              case header_safe("path", value, [text]) do
+                :ok -> {Map.put(texts, name, encode(text, value)), gaps}
+                {:gap, why} -> {texts, gaps ++ ["path parameter #{name} #{why}"]}
+              end
 
             {:gap, why} ->
               {texts, gaps ++ ["path parameter #{name} #{why}"]}
@@ -239,16 +242,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   defp encode(text, {:raw, _text}), do: text
   defp encode(text, _value), do: URI.encode(text, &URI.char_unreserved?/1)
 
-  # A header's value, or a cookie's as sent, cannot carry a line break or
-  # another control character (a tab aside): it would end the header.
-  defp header_safe(in_, value, texts)
-       when in_ == "header" or (in_ == "cookie" and elem(value, 0) == :raw) do
+  # A header's value, and any value written as sent (which goes into the
+  # URL or the `Cookie` header unencoded), cannot carry a line break or
+  # another control character (a tab aside).
+  defp header_safe(in_, value, texts) when in_ == "header" or elem(value, 0) == :raw do
     if Enum.any?(texts, &String.match?(&1, ~r/[\x00-\x08\x0A-\x1F\x7F]/)),
-      do: {:gap, "holds a control character, which a header cannot carry"},
+      do: {:gap, "holds a control character, which #{carrier(in_)} cannot carry"},
       else: :ok
   end
 
   defp header_safe(_in, _value, _texts), do: :ok
+
+  defp carrier(in_) when in_ in ["header", "cookie"], do: "a header"
+  defp carrier(_in), do: "a URL"
 
   # A form list explodes into one pair per item unless the parameter says
   # `explode: false`, which joins it with commas.
