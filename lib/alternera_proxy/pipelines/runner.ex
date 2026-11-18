@@ -1366,6 +1366,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
         fail_cascade(request, applied, error)
 
       %{status: :respond} = summary ->
+        # Only the outer pipelines count: the innermost one answered, so
+        # its own request-body steps never run (`run_phase` skips it).
         if Enum.any?(Enum.drop(applied, -1), &request_body_side?/1),
           do: {request, answer_after_request_body(applied)},
           else: {Map.put(request, :pipeline_result, summary), applied}
