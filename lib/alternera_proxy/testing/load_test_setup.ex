@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Testing.LoadTestSetup do
   alias AlterneraProxy.Accounts.ProxyIpAddress
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Accounts.UserTenantMembership
   alias AlterneraProxy.Conformance.Fixtures
   alias AlterneraProxy.EndpointConfig
@@ -707,27 +708,137 @@ defmodule AlterneraProxy.Testing.LoadTestSetup do
     end
   end
 
-  defp ensure_api_key(tenant) do
-    key_file = Path.join(File.cwd!(), ".load_test_api_key")
+  defp ensure_api_key(tenant),
+    do: ensure_api_key(tenant, Path.join(File.cwd!(), ".load_test_api_key"))
 
-    if File.exists?(key_file) do
-      case File.read(key_file) do
-        {:ok, content} ->
-          trimmed = String.trim(content)
+  @doc false
+  # The key in `key_file` when the run can use it, else a new one written
+  # there. Public for its tests, which must not touch the real key file.
+  def ensure_api_key(tenant, key_file) do
+    case File.read(key_file) do
+      {:ok, content} ->
+        content |> String.trim() |> reuse_or_replace(tenant, key_file)
 
-          if byte_size(trimmed) > 0 do
-            Logger.info("Load Test API key already exists in #{key_file}")
-            {:ok, trimmed}
-          else
-            create_api_key(tenant, key_file)
-          end
+      {:error, :enoent} ->
+        create_api_key(tenant, key_file)
 
-        _ ->
-          create_api_key(tenant, key_file)
-      end
-    else
-      create_api_key(tenant, key_file)
+      {:error, reason} ->
+        Logger.warning(
+          "Could not read the Load Test API key file #{key_file} (#{inspect(reason)}); " <>
+            "creating a new key"
+        )
+
+        create_api_key(tenant, key_file)
     end
+  end
+
+  defp reuse_or_replace("", tenant, key_file), do: create_api_key(tenant, key_file)
+
+  defp reuse_or_replace(plaintext, tenant, key_file) do
+    case api_key_usable(plaintext, tenant) do
+      :ok ->
+        Logger.info("Load Test API key already exists in #{key_file}")
+        {:ok, plaintext}
+
+      {:unusable, why} ->
+        # A key deleted, disabled or expired since it was written, or one the
+        # run cannot use, would answer every API call of the run with 401/403.
+        Logger.warning("Load Test API key in #{key_file} #{why}; creating a new one")
+        create_api_key(tenant, key_file)
+
+      {:error, error} ->
+        # Not an answer about the key (the database, say): a new key would
+        # leave the old one live behind it, so the setup stops instead.
+        {:error, error}
+    end
+  end
+
+  # Whether the run can use `plaintext`: it signs in as the API key strategy
+  # checks it (it exists, is neither disabled nor expired, its user is
+  # enabled), it is a tenant_admin key of `tenant`, and its user still holds
+  # an enabled tenant_admin membership there, which the test API caps a key's
+  # role at on every call (`OperationalApiAccess`). Nothing logged names the
+  # key: the query's errors carry its argument.
+  defp api_key_usable(plaintext, tenant) do
+    User
+    |> Ash.Query.for_read(:sign_in_with_api_key, %{api_key: plaintext},
+      context: %{private: %{ash_authentication?: true}}
+    )
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, [user | _]} ->
+        key_fits_tenant(user, tenant)
+
+      {:ok, []} ->
+        {:unusable, "no longer signs in"}
+
+      {:error, error} ->
+        if authentication_failure?(error) do
+          {:unusable, "no longer signs in"}
+        else
+          Logger.error(
+            "Could not check the Load Test API key: #{error_names(error)}; not replacing it"
+          )
+
+          {:error, error}
+        end
+    end
+  end
+
+  defp key_fits_tenant(user, tenant) do
+    case user.__metadata__[:api_key] do
+      %{tenant_id: tenant_id} when tenant_id != tenant.id ->
+        {:unusable, "belongs to another tenant"}
+
+      %{role: role} when role != :tenant_admin ->
+        {:unusable, "is not a tenant_admin key"}
+
+      _key ->
+        case tenant_admin_member?(user.id, tenant.id) do
+          {:ok, true} -> :ok
+          {:ok, false} -> {:unusable, "belongs to a user who is no longer a tenant_admin there"}
+          {:error, error} -> {:error, error}
+        end
+    end
+  end
+
+  defp tenant_admin_member?(user_id, tenant_id) do
+    UserTenantMembership
+    |> Ash.Query.for_read(:by_tenant, %{tenant_id: tenant_id})
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, memberships} ->
+        {:ok,
+         Enum.any?(
+           memberships,
+           &(&1.user_id == user_id and &1.role == :tenant_admin and not &1.disabled)
+         )}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read the Load Test tenant's memberships: #{error_names(error)}; " <>
+            "not replacing the API key"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # A key that does not sign in comes back as an authentication failure,
+  # possibly wrapped in an error class.
+  defp authentication_failure?(error) do
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.any?(&match?(%AshAuthentication.Errors.AuthenticationFailed{}, &1))
+  end
+
+  # The error's kinds, which never carry the key the query was given.
+  defp error_names(error) do
+    error
+    |> Ash.Error.to_error_class()
+    |> Map.get(:errors, [])
+    |> Enum.map_join(", ", &inspect(&1.__struct__))
   end
 
   defp create_api_key(tenant, key_file) do

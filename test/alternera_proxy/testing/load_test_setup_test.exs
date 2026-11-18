@@ -65,4 +65,118 @@ defmodule AlterneraProxy.Testing.LoadTestSetupTest do
       PipelineProbe.set_budget_limit(before)
     end
   end
+
+  describe "the API key file" do
+    @tag :tmp_dir
+    test "a key that no longer signs in is replaced", %{tmp_dir: tmp_dir} do
+      tenant = create_tenant(%{name: "Load Test"})
+      user = create_user()
+      create_membership(user, tenant, "tenant_admin")
+
+      stale = create_api_key(user, tenant, %{role: :tenant_admin})
+      stale_plaintext = stale.__metadata__[:plaintext_api_key]
+      Ash.destroy!(stale, authorize?: false, tenant: tenant.id)
+
+      key_file = Path.join(tmp_dir, ".load_test_api_key")
+      File.write!(key_file, stale_plaintext)
+
+      assert {:ok, fresh} = LoadTestSetup.ensure_api_key(tenant, key_file)
+      assert fresh != stale_plaintext
+      assert File.read!(key_file) == fresh
+      assert signs_in?(fresh)
+    end
+
+    @tag :tmp_dir
+    test "a key that signs in is kept", %{tmp_dir: tmp_dir} do
+      tenant = create_tenant(%{name: "Load Test"})
+      user = create_user()
+      create_membership(user, tenant, "tenant_admin")
+
+      plaintext =
+        create_api_key(user, tenant, %{role: :tenant_admin}).__metadata__[:plaintext_api_key]
+
+      key_file = Path.join(tmp_dir, ".load_test_api_key")
+      File.write!(key_file, plaintext <> "\n")
+
+      assert {:ok, ^plaintext} = LoadTestSetup.ensure_api_key(tenant, key_file)
+      assert File.read!(key_file) == plaintext <> "\n"
+    end
+
+    @tag :tmp_dir
+    test "a key of another tenant is replaced", %{tmp_dir: tmp_dir} do
+      tenant = create_tenant(%{name: "Load Test"})
+      other = create_tenant()
+      user = create_user()
+      create_membership(user, tenant, "tenant_admin")
+      create_membership(user, other, "tenant_admin")
+
+      assert_replaced(
+        tmp_dir,
+        tenant,
+        create_api_key(user, other, %{role: :tenant_admin}).__metadata__[:plaintext_api_key]
+      )
+    end
+
+    @tag :tmp_dir
+    test "a key below tenant_admin is replaced", %{tmp_dir: tmp_dir} do
+      tenant = create_tenant(%{name: "Load Test"})
+      user = create_user()
+      create_membership(user, tenant, "tenant_admin")
+
+      assert_replaced(
+        tmp_dir,
+        tenant,
+        create_api_key(user, tenant, %{role: :log_viewer}).__metadata__[:plaintext_api_key]
+      )
+    end
+
+    @tag :tmp_dir
+    test "a key whose user is no longer a tenant_admin of the tenant is replaced", %{
+      tmp_dir: tmp_dir
+    } do
+      tenant = create_tenant(%{name: "Load Test"})
+      admin = create_user()
+      create_membership(admin, tenant, "tenant_admin")
+      demoted = create_user()
+      create_membership(demoted, tenant, "log_viewer")
+
+      assert_replaced(
+        tmp_dir,
+        tenant,
+        create_api_key(demoted, tenant, %{role: :tenant_admin}).__metadata__[:plaintext_api_key]
+      )
+    end
+
+    @tag :tmp_dir
+    test "no key file: a new key is written", %{tmp_dir: tmp_dir} do
+      tenant = create_tenant(%{name: "Load Test"})
+      create_membership(create_user(), tenant, "tenant_admin")
+      key_file = Path.join(tmp_dir, ".load_test_api_key")
+
+      assert {:ok, fresh} = LoadTestSetup.ensure_api_key(tenant, key_file)
+      assert File.read!(key_file) == fresh
+      assert signs_in?(fresh)
+    end
+  end
+
+  defp assert_replaced(tmp_dir, tenant, unusable) do
+    key_file = Path.join(tmp_dir, ".load_test_api_key")
+    File.write!(key_file, unusable)
+
+    assert {:ok, fresh} = LoadTestSetup.ensure_api_key(tenant, key_file)
+    assert fresh != unusable
+    assert File.read!(key_file) == fresh
+    assert signs_in?(fresh)
+  end
+
+  defp signs_in?(plaintext) do
+    match?(
+      {:ok, [_ | _]},
+      AlterneraProxy.Accounts.User
+      |> Ash.Query.for_read(:sign_in_with_api_key, %{api_key: plaintext},
+        context: %{private: %{ash_authentication?: true}}
+      )
+      |> Ash.read(authorize?: false)
+    )
+  end
 end
