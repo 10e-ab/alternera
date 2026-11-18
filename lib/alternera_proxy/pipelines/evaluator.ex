@@ -764,44 +764,52 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
     # Sort pipelines by priority
     sorted_pipelines = Enum.sort_by(pipelines, & &1.priority)
 
-    # Apply pipelines one by one, outer to inner, while their flows continue
-    {result, match_time, transform_time} =
-      Enum.reduce_while(sorted_pipelines, {{request, []}, 0, 0}, fn pipeline, acc ->
-        {{acc_request, acc_pipelines}, acc_match, acc_transform} = acc
+    # Apply pipelines one by one, outer to inner, while their flows continue.
+    # Times are native units until the end. `searching` is the match time
+    # since the last match (or the start): the pipelines tried and passed
+    # over on the way, which a matched pipeline records as its `match_ns`
+    # with its own (the compiled cascade records the same span,
+    # `Pipelines.Compiler`).
+    {result, match_time, transform_time, _searching} =
+      Enum.reduce_while(sorted_pipelines, {{request, []}, 0, 0, 0}, fn pipeline, acc ->
+        {{acc_request, acc_pipelines}, acc_match, acc_transform, searching} = acc
 
-        # Measure match time
-        match_start = System.monotonic_time(:microsecond)
+        match_start = System.monotonic_time()
         matches = Pipelines.Matcher.matches?(pipeline, acc_request)
-        match_duration = System.monotonic_time(:microsecond) - match_start
+        match_duration = System.monotonic_time() - match_start
+        searching = searching + match_duration
 
         if matches do
           # Run the pipeline's request side (and measure it)
-          transform_start = System.monotonic_time(:microsecond)
+          transform_start = System.monotonic_time()
           {transformed, applied, continue?} = Runner.cascade_step(pipeline, acc_request)
-          transform_duration = System.monotonic_time(:microsecond) - transform_start
+          transform_duration = System.monotonic_time() - transform_start
+
+          applied =
+            Map.put(applied, :match_ns, System.convert_time_unit(searching, :native, :nanosecond))
 
           # Newest first; reversed once when the cascade ends.
           applied_pipelines = [applied | acc_pipelines]
           new_match_time = acc_match + match_duration
           new_transform_time = acc_transform + transform_duration
+          acc = {{transformed, applied_pipelines}, new_match_time, new_transform_time, 0}
 
           # A pipeline whose flow has Upstream or no pivot, or whose steps
           # answered or failed, ends the cascade; one whose flow reaches its
           # Continue hands the changed request on.
-          if continue? do
-            {:cont, {{transformed, applied_pipelines}, new_match_time, new_transform_time}}
-          else
-            {:halt, {{transformed, applied_pipelines}, new_match_time, new_transform_time}}
-          end
+          if continue?, do: {:cont, acc}, else: {:halt, acc}
         else
           # Pipeline doesn't match, continue to next
-          {:cont, {{acc_request, acc_pipelines}, acc_match + match_duration, acc_transform}}
+          {:cont,
+           {{acc_request, acc_pipelines}, acc_match + match_duration, acc_transform, searching}}
         end
       end)
 
     {transformed, applied} = result
     {transformed, applied} = Runner.finish_cascade(transformed, :lists.reverse(applied))
-    {transformed, applied, match_time, transform_time}
+
+    {transformed, applied, System.convert_time_unit(match_time, :native, :microsecond),
+     System.convert_time_unit(transform_time, :native, :microsecond)}
   end
 
   # A compiled pipeline payload in the shape interpreted evaluation produces,

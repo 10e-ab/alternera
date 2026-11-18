@@ -2559,7 +2559,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   """
   @spec dry_match(t()) :: map() | nil
   # As recorded: the execution says the request matched, not each
-  # condition, nor how long matching this pipeline took (`recorded?`).
+  # condition, and how long the cascade took to find this pipeline
+  # (`recorded?`, `recorded_match/1`).
   def dry_match(%{details_tab: :executions, preview: %{}} = state) do
     cond do
       recorded_view?(state) -> recorded_match(state)
@@ -2617,8 +2618,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def without_dry(preview), do: preview
 
   # The match As recorded: the execution says the request matched
-  # (`conditions_matched`), not how each condition held, nor the time this
-  # pipeline's match took (the exchange records every pipeline's summed).
+  # (`conditions_matched`), not how each condition held, and how long the
+  # cascade took to find this pipeline (`match_ns`, the pipelines passed
+  # over on the way included; none on a row recorded before it was kept).
   defp recorded_match(%{preview: %{executions: executions}, pipeline: pipeline})
        when is_list(executions) do
     case Enum.find(executions, &(to_string(&1.pipeline_id) == to_string(pipeline.id))) do
@@ -2628,7 +2630,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       execution ->
         %{
           matched?: Map.get(execution, :conditions_matched) != false,
-          us: nil,
+          us: recorded_match_us(execution),
+          us_label: "Time to find this pipeline: matching it and the pipelines tried before it",
           recorded?: true,
           host?: nil,
           conditions: []
@@ -2637,6 +2640,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   end
 
   defp recorded_match(_state), do: nil
+
+  defp recorded_match_us(execution) do
+    summary = Map.get(execution, :summary) || %{}
+
+    case Map.get(summary, "match_ns", Map.get(summary, :match_ns)) do
+      ns when is_integer(ns) -> ns / 1000
+      _none -> nil
+    end
+  end
 
   # What each step's box draws As recorded: the writes its recorded Changes
   # record names (`written`, every phase's), masked under the tenant as the

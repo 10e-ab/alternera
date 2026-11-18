@@ -164,6 +164,35 @@ defmodule AlterneraProxy.Pipelines.EngineSkipsPipelineFetchTest do
       assert applied.compiled_pipelines_version == 1
     end
 
+    test "a trigger's run records no match time: no request was matched",
+         %{tenant: tenant, pipeline: pipeline} do
+      {:ok, prepared} = Pipelines.CallTargets.fetch(tenant.id, pipeline.id)
+      harness = Pipelines.CallHarness.trigger_caller(prepared, %{}, tenant_id: tenant.id)
+
+      {:ok, _t, [applied]} =
+        Pipelines.Engine.apply_pipelines(request(tenant.id), tenant.id,
+          candidate_pipelines: [harness]
+        )
+
+      assert applied.execution_data.pipeline_id == pipeline.id
+      assert applied.execution_data.summary.match_ns == nil
+    end
+
+    test "both modes record how long the cascade took to find the pipeline",
+         %{tenant: tenant, pipeline: pipeline} do
+      {:ok, _t, [interpreted]} = Pipelines.Engine.apply_pipelines(request(tenant.id), tenant.id)
+      assert interpreted.execution_data.summary.evaluation_mode == :interpreted
+      assert is_integer(interpreted.execution_data.summary.match_ns)
+
+      activate_compiled_version(tenant.id, pipeline.id)
+
+      {:ok, _t2, [compiled]} = Pipelines.Engine.apply_pipelines(request(tenant.id), tenant.id)
+      summary = compiled.execution_data.summary
+
+      assert summary.evaluation_mode == :compiled
+      assert is_integer(summary.match_ns) and summary.match_ns >= 0
+    end
+
     test "a cascade reports the full engine time on every row, not a fraction", %{tenant: tenant} do
       insert_pipeline(%{
         tenant_id: tenant.id,

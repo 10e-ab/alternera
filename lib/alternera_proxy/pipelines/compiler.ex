@@ -511,53 +511,72 @@ defmodule AlterneraProxy.Pipelines.Compiler do
       if cascade? do
         ~S'''
         def evaluate_cascade(request) do
-          case do_cascade(request, 0, match_slots(request), []) do
+          started = System.monotonic_time()
+
+          case do_cascade(request, 0, match_slots(request), [], started) do
             {_request, []} -> nil
             {transformed_request, pipelines} -> {transformed_request, :lists.reverse(pipelines)}
           end
         end
 
-        # `acc` holds the matched pipelines newest first.
-        defp do_cascade(request, from_index, slots, acc) do
+        # `acc` holds the matched pipelines newest first. `started` is when
+        # this pass's search began, its slots' derivation included: each
+        # matched pipeline records the search as its `match_ns`.
+        defp do_cascade(request, from_index, slots, acc, started) do
           case find_match(from_index, slots, request) do
             nil ->
               {request, acc}
 
             {index, matched_pipeline} ->
+              match_ns = match_ns(started)
+
               {next_request, applied, continue?} =
                 AlterneraProxy.Pipelines.Runner.cascade_step(matched_pipeline, request)
 
-              acc = [applied | acc]
+              acc = [Map.put(applied, :match_ns, match_ns) | acc]
 
               if continue? do
+                started = System.monotonic_time()
+
                 # Steps can change the host/path/headers later pipelines match
                 # on, so the next pass re-derives every slot whose inputs changed.
                 do_cascade(
                   next_request,
                   index + 1,
                   rederive_slots(next_request, request, slots),
-                  acc
+                  acc,
+                  started
                 )
               else
                 {next_request, acc}
               end
           end
         end
+
+        defp match_ns(started),
+          do: System.convert_time_unit(System.monotonic_time() - started, :native, :nanosecond)
         '''
       else
         ~S'''
         # No pipeline's flow in this version continues, so the first match ends
         # the cascade and no re-dispatch is possible.
+        # The search, its slots' derivation included, is the match's
+        # `match_ns`.
         def evaluate_cascade(request) do
+          started = System.monotonic_time()
+
           case find_match(0, match_slots(request), request) do
             nil ->
               nil
 
             {_index, matched_pipeline} ->
+              match_ns =
+                System.convert_time_unit(System.monotonic_time() - started, :native, :nanosecond)
+
               {next_request, applied, _continue?} =
                 AlterneraProxy.Pipelines.Runner.cascade_step(matched_pipeline, request)
 
-              {next_request, [applied]}
+              {next_request, [Map.put(applied, :match_ns, match_ns)]}
           end
         end
         '''

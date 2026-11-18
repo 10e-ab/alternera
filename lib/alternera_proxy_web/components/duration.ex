@@ -24,6 +24,9 @@ defmodule AlterneraProxyWeb.Components.Duration do
   def format_us(us, blank \\ "-")
 
   def format_us(us, _blank) when is_number(us) and us < 0, do: "-" <> format_us(-us)
+  # A time measured below a microsecond (a nanosecond figure, scaled) is
+  # not none: "0 µs" would read as unmeasured.
+  def format_us(us, _blank) when is_number(us) and us > 0 and us < 0.5, do: "<1 µs"
   def format_us(us, _blank) when is_number(us) and us < 999.5, do: "#{round(us)} µs"
   def format_us(us, _blank) when is_number(us) and us < 9_950, do: "#{one(us / 1000)} ms"
   def format_us(us, _blank) when is_number(us) and us < 999_500, do: "#{round(us / 1000)} ms"

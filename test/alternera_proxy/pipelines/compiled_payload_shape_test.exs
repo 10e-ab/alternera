@@ -148,7 +148,9 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
 
     {_request, [matched]} = result.module_name.evaluate_cascade(request())
 
-    assert matched |> Map.keys() |> Enum.sort() == @shape_keys
+    # A module compiled now also says how long its search took.
+    assert is_integer(matched.match_ns)
+    assert matched |> Map.delete(:match_ns) |> Map.keys() |> Enum.sort() == @shape_keys
     assert matched.id == pipeline["id"]
     assert matched.name == "shape"
     assert matched.directives == %{timeout_ms: 1_500}
@@ -159,7 +161,8 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
     assert tracked.pipeline_evaluation_mode == :compiled
     assert tracked.headers["X-Shape"] == "1"
     assert tracked.directives == %{timeout_ms: 1_500}
-    # The same but for the time each step took, which every run measures anew.
+    # The same but for the time each step and the search took, which every
+    # run measures anew.
     assert applied |> Map.drop([:execution_data]) |> untimed() == untimed(matched)
     assert Enum.all?(applied.step_outcomes, &is_integer(&1.time_us))
   end
@@ -347,8 +350,9 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
 
   defp untimed(pipeline),
     do:
-      Map.update!(
-        pipeline,
+      pipeline
+      |> Map.delete(:match_ns)
+      |> Map.update!(
         :step_outcomes,
         &Enum.map(&1, fn out -> Map.drop(out, [:time_us, :reductions]) end)
       )

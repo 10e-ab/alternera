@@ -496,10 +496,13 @@ defmodule AlterneraProxy.Pipelines.ContinueCascadeTest do
                  :evaluation_time_us,
                  :format,
                  :handled_by,
+                 :match_ns,
                  :pipeline_order,
                  :steps
                ]
 
+        # The row's own: how long the cascade took to find this pipeline.
+        assert is_integer(execution.summary.match_ns) and execution.summary.match_ns >= 0
         assert execution.summary.format == 2
         assert execution.summary.answered_by == nil
         # The interpreted cache's entry is the record: its revision.

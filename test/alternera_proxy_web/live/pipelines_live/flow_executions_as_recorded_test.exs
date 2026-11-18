@@ -210,9 +210,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     assert state.executions.home == nil
     assert state.preview.dry == nil
 
+    # A row with no `match_ns` (recorded before it was kept) has no time.
     assert FlowState.dry_match(state) == %{
              matched?: true,
              us: nil,
+             us_label:
+               "Time to find this pipeline: matching it and the pipelines tried before it",
              recorded?: true,
              host?: nil,
              conditions: []
@@ -660,6 +663,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
 
     assert %{time_us: 219} = outcomes["before/0"]
     assert %{time_us: 22} = outcomes["after/0"]
+  end
+
+  test "the Match box shows how long the cascade took to find the pipeline",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    record(tenant, pipeline, exchange(tenant), %{
+      summary: %{"steps" => @kept_steps, "match_ns" => 12_000}
+    })
+
+    view = executions(conn, pipeline)
+
+    assert view |> element("[data-flow-node='match']") |> render() =~ "12 µs"
+
+    render_hook(view, "select_node", %{"path" => "match"})
+    assert view |> element("[id$='-match-time']") |> render() =~ "Time to find this pipeline"
   end
 
   test "entering the tab again keeps the drawing of the same revision",
