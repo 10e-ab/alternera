@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
   }
 
   alias AlterneraProxy.Proxy.SiteCache.RefreshChange
+  alias AlterneraProxy.Settings.Defaults
 
   postgres do
     table "reverse_sites"
@@ -121,6 +122,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       :send_server_timing,
       :server_certificate_id,
       :max_concurrent_connections,
+      :upstream_pool_size,
       :client_certificate,
       :client_ca_pem,
       :hostnames,
@@ -152,6 +154,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :send_server_timing,
         :server_certificate_id,
         :max_concurrent_connections,
+        :upstream_pool_size,
         :client_certificate,
         :client_ca_pem,
         :sign_in,
@@ -207,6 +210,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :send_server_timing,
         :server_certificate_id,
         :max_concurrent_connections,
+        :upstream_pool_size,
         :client_certificate,
         :client_ca_pem,
         :sign_in,
@@ -496,6 +500,16 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       constraints min: 1
 
       description "Most client connections this site holds open at once; empty means no cap of its own (the tenant's connection quota still applies). Further connections are refused with 503, or GOAWAY on HTTP/2."
+    end
+
+    # `Defaults.reverse_site_upstream_pool_size/0` when nil; the max is
+    # `Defaults.reverse_site_upstream_pool_size_max/0`.
+    attribute :upstream_pool_size, :integer do
+      allow_nil? true
+      public? true
+      constraints min: 1, max: Defaults.reverse_site_upstream_pool_size_max()
+
+      description "HTTP/1.1 connections the proxy keeps to this site's upstream, in a pool of the site's own; empty means #{Defaults.reverse_site_upstream_pool_size()}. Requests beyond it wait for a free connection, up to the tenant's pool timeout. A connection is opened when a request needs one and stays open until the upstream closes it, it is found idle past the tenant's idle timeout at its next use, or the site sends nothing for about a minute. A request a pipeline sends elsewhere uses the tenant's forward pool instead."
     end
 
     attribute :client_certificate, :atom do

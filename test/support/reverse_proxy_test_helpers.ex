@@ -406,6 +406,18 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
     end
   end
 
+  @doc """
+  The dial classes (the pool key's fifth element) of the tenant's HTTP/1.1
+  pools that belong to a reverse site: `{:site, site_id, size}`.
+  """
+  def reverse_site_pool_classes(tenant_id) do
+    AlterneraProxy.Proxy.Streaming.H1PoolRegistry
+    |> Registry.select([
+      {{{:"$1", :_, :_, :_, :"$2", :_, :_}, :_, :_}, [{:==, :"$1", tenant_id}], [:"$2"]}
+    ])
+    |> Enum.filter(&match?({:site, _, _}, &1))
+  end
+
   @doc "Updates a reverse site via its `:update` action (tenant-scoped)."
   def update_reverse_site!(site, attrs) do
     site

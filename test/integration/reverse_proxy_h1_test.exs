@@ -25,6 +25,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
 
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Settings.Defaults
 
   @moduletag :integration
   @moduletag :reverse_proxy
@@ -49,6 +50,42 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
       host: host,
       site: site
     }
+  end
+
+  describe "the site's upstream pool" do
+    test "a request goes through a pool of the site's own, at the default size", ctx do
+      assert {:ok, %{status: 200}} = h1_request(ctx.http_port, "GET", "/", [{"Host", ctx.host}])
+
+      assert reverse_site_pool_classes(ctx.tenant.id) == [
+               {:site, ctx.site.id, Defaults.reverse_site_upstream_pool_size()}
+             ]
+    end
+
+    # The shared spy answers `Connection: close`, which would end the client's
+    # connection with the first response: this site fronts one that keeps it.
+    test "a saved size reaches the next request of a connection opened before it", ctx do
+      upstream = start_upstream!(keep_alive: true)
+      host = unique_hostname("site-pool")
+      site = create_reverse_site!(ctx.tenant, hostname: host, upstream_port: upstream.port)
+      update_reverse_site!(site, %{upstream_pool_size: 3})
+      refresh_site_cache()
+
+      {:ok, client} = open_http_client(ctx.http_port)
+      keep_alive = [{"Host", host}, {"Connection", "keep-alive"}]
+
+      :ok = send_raw(client, build_h1_request("GET", "/one", keep_alive))
+      assert {:ok, %{status: 200}} = recv_http_response(client)
+      assert {:site, site.id, 3} in reverse_site_pool_classes(ctx.tenant.id)
+
+      update_reverse_site!(site, %{upstream_pool_size: 7})
+      refresh_site_cache()
+
+      :ok = send_raw(client, build_h1_request("GET", "/two", keep_alive))
+      assert {:ok, %{status: 200}} = recv_http_response(client)
+      assert {:site, site.id, 7} in reverse_site_pool_classes(ctx.tenant.id)
+
+      close_client(client)
+    end
   end
 
   describe "Host-header routing" do

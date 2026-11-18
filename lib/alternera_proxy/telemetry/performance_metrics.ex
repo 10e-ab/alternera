@@ -4194,7 +4194,15 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
 
         pool_size = pool_config.streaming_h1_pool_size
         pool_size_indicator = if settings[:streaming_h1_pool_size], do: "", else: " (default)"
-        IO.puts("      pool_size: #{pool_size}#{pool_size_indicator}")
+        IO.puts("      pool_size: #{pool_size}#{pool_size_indicator} (forward door)")
+
+        # A reverse site's own upstream has a pool of the site's, sized by
+        # its `upstream_pool_size`; the run's site may be gone by now.
+        IO.puts(
+          "      reverse site pool_size: " <>
+            "#{SettingsDefaults.reverse_site_upstream_pool_size()} " <>
+            "(default, per site, unless the site sets upstream_pool_size)"
+        )
 
         idle_timeout = pool_config.http1_idle_timeout_ms
         idle_indicator = if settings[:http1_idle_timeout_ms], do: "", else: " (default)"

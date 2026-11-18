@@ -91,6 +91,23 @@ defmodule AlterneraProxy.Settings.Defaults do
   def streaming_h1_pool_size, do: 16
 
   @doc """
+  HTTP/1.1 connections a reverse site keeps to its own upstream when the site
+  sets no `upstream_pool_size`: 64. The site's pool is its own
+  (`Proxy.Streaming.H1ConnectionPool`), and one origin carries all of the
+  site's traffic, so it is larger than a forward host's 16. Connections are
+  dialed when a request needs one, so a pool holds 64 only once the load
+  has needed them; an idle one then stays open until the upstream closes
+  it, a checkout finds it idle past the tenant's `http1_idle_timeout_ms`,
+  or `H1PoolSweeper` closes the pool after a minute without a request.
+  """
+  @spec reverse_site_upstream_pool_size() :: pos_integer()
+  def reverse_site_upstream_pool_size, do: 64
+
+  @doc "The largest `upstream_pool_size` a reverse site may set."
+  @spec reverse_site_upstream_pool_size_max() :: pos_integer()
+  def reverse_site_upstream_pool_size_max, do: 1_024
+
+  @doc """
   Default `spool_threshold_bytes`: 1 MiB. Above it, a body a pipeline holds
   for its body steps is written to the body storage directory while they
   run (`Proxy.BodySpool`); at or below it the body stays in memory.

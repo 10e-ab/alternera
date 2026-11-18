@@ -8185,11 +8185,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # (FR-010). Poisoned identity ⇒ fail closed like any dial failure.
     case acquire_pool(state, parsed, pool_key_scheme) do
       {:ok, pool} ->
-        # Pool-checkout latency for the Live Monitor Metrics tab. The
-        # legacy `[:alternera_proxy, :pool, :checkout]` event is emitted
-        # nowhere else anymore, so without this the "HTTP/1.1 Pool
-        # Checkout" tile is dark. `acquire/5` is the checkout span.
-        emit_pool_checkout(state, parsed, System.monotonic_time(:microsecond) - started_us)
+        # The pool checkout latency (the Metrics tab's "HTTP/1.1 Pool
+        # Checkout" tile, the load-test report's "H1 pool checkout") is
+        # emitted by `H1ConnectionPool.transaction/4` from the
+        # `checkout_meta` `transact/4` passes: the wait for a worker, not
+        # `acquire/5`'s registry lookup, which took microseconds while
+        # requests queued for hundreds of milliseconds behind a full pool.
         run_transaction(state, pool, parsed, started_us, pool_key_scheme)
 
       {:error, reason} ->
@@ -8438,7 +8439,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # The pool can be torn down between `acquire/5` and the checkout
       # (`stop_tenant/1` on a settings save); the pool re-acquires once
       # through this and runs the exchange exactly once.
-      reacquire: fn -> acquire_pool(state, parsed, pool_key_scheme) end
+      reacquire: fn -> acquire_pool(state, parsed, pool_key_scheme) end,
+      checkout_meta: base_meta(state, parsed)
     )
   end
 
@@ -8488,9 +8490,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # `checkout_full` is counted by `H1ConnectionPool.transaction/4` itself,
+  # from the `checkout_meta` `transact/4` passes.
   defp answer_pool_full(state, parsed, started_us) do
-    emit_checkout_full(state, parsed)
-
     # Name WHICH capacity gate fired — pool-full, stream-budget, and
     # connect-gate 503s were previously indistinguishable on the wire
     # and in the monitor.
@@ -12481,19 +12483,30 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp pool_acquire_opts(state, parsed) do
-    base =
-      case AlterneraProxy.SettingsCache.get_setting(state.tenant_id, :streaming_h1_pool_size, nil) do
-        size when is_integer(size) and size > 0 -> [size: size]
-        _ -> []
-      end
-
     # Feature 026: mark reverse-proxy connections so the H1 pool key isolates
     # them and H1Connection.connect_upstream applies the guard's reverse check
     # to the site's fixed upstream. Malformed reverse upstreams never reach
     # here (handle_connection/2 fails closed).
-    case dial_trust(state, parsed) do
-      false -> base
-      trust -> [{:reverse_trusted?, trust} | base]
+    case {dial_trust(state, parsed), Map.get(state, :reverse)} do
+      {false, _reverse} ->
+        tenant_pool_size_opts(state)
+
+      # The site's own upstream: the site's pool at the site's current size
+      # (read per request, so a saved size reaches open connections too). The
+      # tenant's `streaming_h1_pool_size` is the forward door's and does not
+      # apply.
+      {true, %{site_id: site_id}} when is_binary(site_id) ->
+        [{:reverse_trusted?, true} | SiteCache.upstream_pool_opts(site_id)]
+
+      {trust, _reverse} ->
+        [{:reverse_trusted?, trust} | tenant_pool_size_opts(state)]
+    end
+  end
+
+  defp tenant_pool_size_opts(state) do
+    case AlterneraProxy.SettingsCache.get_setting(state.tenant_id, :streaming_h1_pool_size, nil) do
+      size when is_integer(size) and size > 0 -> [size: size]
+      _ -> []
     end
   end
 
@@ -12627,25 +12640,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       base_meta(state, parsed)
       |> Map.put(:status, status)
       |> Map.put(:result, classify_result(result))
-    )
-  end
-
-  # `[:alternera_proxy, :pool, :checkout]` with `%{duration}` + `tenant_id`
-  # is what `PerformanceMetrics` aggregates into `checkout_http1` →
-  # the dashboard's Pool Checkout tile.
-  defp emit_pool_checkout(state, parsed, duration_us) do
-    :telemetry.execute(
-      [:alternera_proxy, :pool, :checkout],
-      %{duration: duration_us},
-      base_meta(state, parsed)
-    )
-  end
-
-  defp emit_checkout_full(state, parsed) do
-    :telemetry.execute(
-      [:alternera_proxy, :streaming, :h1_pool, :checkout_full],
-      %{system_time: System.system_time()},
-      base_meta(state, parsed)
     )
   end
 

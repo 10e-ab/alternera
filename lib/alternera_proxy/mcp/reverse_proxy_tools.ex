@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
 
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Proxy.ReverseSite
+  alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.ServerCertificate
   require Logger
 
@@ -159,8 +160,13 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :max_concurrent_connections, :integer do
-        description "Most client connections this site holds open at once, counted per node (minimum 1). Null or omitted on create means no cap of its own; the tenant's connection quota still applies on top. Further connections are refused with 503, or GOAWAY on HTTP/2."
+        description "Most client connections this site holds open at once, per node (min 1). Null or omitted: no cap of its own; the tenant's quota still applies. Over it: 503, or GOAWAY on HTTP/2."
         constraints min: 1
+      end
+
+      argument :upstream_pool_size, :integer do
+        description "Upstream HTTP/1.1 connections (1-#{Defaults.reverse_site_upstream_pool_size_max()}); null: #{Defaults.reverse_site_upstream_pool_size()}"
+        constraints min: 1, max: Defaults.reverse_site_upstream_pool_size_max()
       end
 
       argument :sign_in, :atom do
@@ -191,7 +197,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :pass_token_upstream, :boolean do
-        description "Whether a token that signed a caller in (jwt) goes on to the upstream in Authorization, for an upstream that checks it itself. Default false: the proxy removes it. Changing it needs the client_auth licensed feature"
+        description "Whether a jwt that signed a caller in goes on to the upstream in Authorization, for an upstream that checks it (default false: removed). Changing it needs the client_auth licensed feature"
       end
 
       argument :default_usage_plan_id, :uuid do
@@ -226,6 +232,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :send_server_timing,
               :server_certificate_id,
               :max_concurrent_connections,
+              :upstream_pool_size,
               :client_certificate,
               :client_ca_pem,
               :sign_in,
@@ -332,8 +339,13 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :max_concurrent_connections, :integer do
-        description "Most client connections this site holds open at once, counted per node (minimum 1). Send null to clear the cap (no cap of its own; the tenant's connection quota still applies); leave it out to keep the current value. Further connections are refused with 503, or GOAWAY on HTTP/2."
+        description "Most client connections this site holds open at once, per node (min 1). Null clears it (the tenant's quota still applies); omitted keeps it. Over it: 503, or GOAWAY on HTTP/2."
         constraints min: 1
+      end
+
+      argument :upstream_pool_size, :integer do
+        description "Upstream HTTP/1.1 connections (1-#{Defaults.reverse_site_upstream_pool_size_max()}); null: #{Defaults.reverse_site_upstream_pool_size()}"
+        constraints min: 1, max: Defaults.reverse_site_upstream_pool_size_max()
       end
 
       argument :sign_in, :atom do
@@ -364,7 +376,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :pass_token_upstream, :boolean do
-        description "Whether a token that signed a caller in (jwt) goes on to the upstream in Authorization, for an upstream that checks it itself. Default false: the proxy removes it. Changing it needs the client_auth licensed feature"
+        description "Whether a jwt that signed a caller in goes on to the upstream in Authorization, for an upstream that checks it (default false: removed). Changing it needs the client_auth licensed feature"
       end
 
       argument :default_usage_plan_id, :uuid do
@@ -399,6 +411,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :send_server_timing,
               :server_certificate_id,
               :max_concurrent_connections,
+              :upstream_pool_size,
               :client_certificate,
               :client_ca_pem,
               :sign_in,
@@ -414,7 +427,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
             |> keep_explicit_cap_nil(input.arguments)
             |> keep_explicit_key_header_nil(input.arguments)
             |> keep_explicit_nil(
-              [:default_usage_plan_id, :anonymous_usage_plan_id],
+              [:default_usage_plan_id, :anonymous_usage_plan_id, :upstream_pool_size],
               input.arguments
             )
             |> clear_upstream_on_explicit_nil(input.arguments)
@@ -857,6 +870,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       send_server_timing: site.send_server_timing,
       server_certificate_id: site.server_certificate_id,
       max_concurrent_connections: site.max_concurrent_connections,
+      upstream_pool_size: site.upstream_pool_size,
       client_certificate: site.client_certificate,
       client_ca_pem: site.client_ca_pem,
       sign_in: site.sign_in,

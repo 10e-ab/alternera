@@ -69,10 +69,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
   @spec max_pools_per_tenant() :: pos_integer()
   def max_pools_per_tenant, do: @max_pools_per_tenant
 
+  @type dial_class ::
+          boolean() | :reserved | {:site, site_id :: binary(), size :: pos_integer()}
+
   @type key ::
           {tenant_id :: binary() | nil, host :: binary(), port :: pos_integer(),
-           scheme :: :http | :https, reverse_trusted? :: boolean() | :reserved,
-           client_identity_fp :: binary() | nil, generation :: non_neg_integer()}
+           scheme :: :http | :https, dial_class(), client_identity_fp :: binary() | nil,
+           generation :: non_neg_integer()}
 
   @type fun_result ::
           {:ok, term(), H1Connection.t()}
@@ -89,11 +92,26 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
           {:ok, pid()} | {:error, term()}
   def acquire(tenant_id, host, port, scheme, opts \\ [])
       when scheme in [:http, :https] and is_integer(port) do
-    # `reverse_trusted?` is part of the key so reverse-proxy connections (which
+    # The dial class is part of the key so reverse-proxy connections (which
     # dial their site's fixed upstream under the guard's reverse check, where
     # an allowlisted host is still looked up) get their OWN pools — a forward
     # request never reuses a connection that was dialed under another check.
     reverse_trusted? = Keyword.get(opts, :reverse_trusted?, false)
+
+    # A reverse site's own upstream gets a pool of its own, sized by the site
+    # (`ReverseSite.upstream_pool_size`): one origin carries all of a site's
+    # traffic, so it needs a larger pool than a forward host does, and two
+    # sites on the same origin do not take each other's connections. The size
+    # is in the key, so saving a new one moves the site to a new pool and
+    # leaves the old one to the sweeper, as a new client identity does.
+    dial_class =
+      case {reverse_trusted?, Keyword.get(opts, :reverse_site_id)} do
+        {true, site_id} when is_binary(site_id) ->
+          {:site, site_id, Keyword.get(opts, :size, default_size())}
+
+        _ ->
+          reverse_trusted?
+      end
 
     # `client_identity_fp` (feature 028, FR-010): the SHA-256 fingerprint of
     # the upstream client certificate this request selected, or nil. In the
@@ -104,7 +122,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
     client_identity_fp = Keyword.get(opts, :client_identity_fp)
 
     key =
-      {tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp,
+      {tenant_id, host, port, scheme, dial_class, client_identity_fp,
        PoolManager.generation(tenant_id)}
 
     # The registry drops a dead pool's entry asynchronously (its monitor
@@ -248,19 +266,31 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
       options — a settings save is what usually stops a pool, and it may have
       changed the pool size or identity) and the transaction runs on the pool
       it returns, exactly once. Without it `{:error, :noproc}` is returned.
+    * `:checkout_meta` — telemetry metadata (`tenant_id` at least). When
+      given, the transaction's checkout emits
+      `[:alternera_proxy, :pool, :checkout]` with `%{duration: µs}`: the time
+      the caller waited in the pool's queue for a worker, which is what a pool
+      too small for its load shows as. One sample per transaction: the
+      checkout a `{:retry, _}` makes after it is not sampled, or every stale
+      keep-alive connection would add a near-zero wait. A checkout that times
+      out emits `[:alternera_proxy, :streaming, :h1_pool, :checkout_full]`
+      instead, the retry's included, so every caller of the pool counts the
+      requests a full pool turned away.
   """
   @spec transaction(pid(), (H1Connection.t() -> fun_result()), pos_integer(), keyword()) ::
           {:ok, term()} | {:error, :pool_full | :noproc | term()}
   def transaction(pool_pid, fun, checkout_timeout_ms \\ @default_checkout_timeout_ms, opts \\ [])
       when is_function(fun, 1) do
-    case do_transaction(pool_pid, fun, checkout_timeout_ms, _retries_left = 1) do
+    meta = Keyword.get(opts, :checkout_meta)
+
+    case do_transaction(pool_pid, fun, checkout_timeout_ms, _retries_left = 1, meta) do
       {:error, :noproc} = error ->
         case Keyword.get(opts, :reacquire) do
           nil ->
             error
 
           reacquire when is_function(reacquire, 0) ->
-            reacquire_and_run(reacquire, fun, checkout_timeout_ms)
+            reacquire_and_run(reacquire, fun, checkout_timeout_ms, meta)
         end
 
       other ->
@@ -268,7 +298,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
     end
   end
 
-  defp reacquire_and_run(reacquire, fun, checkout_timeout_ms) do
+  defp reacquire_and_run(reacquire, fun, checkout_timeout_ms, meta) do
     case reacquire.() do
       {:ok, fresh_pool} ->
         Logger.warning(
@@ -276,23 +306,27 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
             "and running the exchange once"
         )
 
-        do_transaction(fresh_pool, fun, checkout_timeout_ms, _retries_left = 1)
+        do_transaction(fresh_pool, fun, checkout_timeout_ms, _retries_left = 1, meta)
 
       {:error, _} = error ->
         error
     end
   end
 
-  defp do_transaction(pool_pid, fun, checkout_timeout_ms, retries_left) do
+  defp do_transaction(pool_pid, fun, checkout_timeout_ms, retries_left, meta) do
     H1PoolSweeper.mark_activity(pool_pid)
     H1PoolSweeper.mark_busy(pool_pid)
+    queued_at = System.monotonic_time(:microsecond)
 
     try do
       result =
         NimblePool.checkout!(
           pool_pid,
           :checkout,
-          fn _from, %H1Connection{} = conn -> run_checked_out(fun, conn, pool_pid) end,
+          fn _from, %H1Connection{} = conn ->
+            emit_checkout_wait(meta, System.monotonic_time(:microsecond) - queued_at)
+            run_checked_out(fun, conn, pool_pid)
+          end,
           checkout_timeout_ms
         )
 
@@ -306,7 +340,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
           # call's mark_busy/idle balances on its own; the OUTER after
           # block still decrements once, balancing this scope's
           # mark_busy from above.
-          case do_transaction(pool_pid, fun, checkout_timeout_ms, retries_left - 1) do
+          case do_transaction(
+                 pool_pid,
+                 fun,
+                 checkout_timeout_ms,
+                 retries_left - 1,
+                 retry_meta(meta)
+               ) do
             # `fun` already ran once (the request may have reached the
             # upstream), so a pool lost on the retry checkout must NOT
             # surface as `:noproc` — that shape promises nothing was sent.
@@ -328,6 +368,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
       # pool is gone. Collapse the latter to `:noproc` so callers have ONE
       # shape that means "nothing was sent — re-acquire and retry".
       :exit, {:timeout, {NimblePool, :checkout, _}} ->
+        emit_checkout_full(meta)
         {:error, :pool_full}
 
       :exit, {pool_gone, {NimblePool, :checkout, _}} ->
@@ -344,6 +385,28 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
     after
       H1PoolSweeper.mark_idle(pool_pid)
     end
+  end
+
+  # The checkout after a `{:retry, _}`: its timeout still counts, its wait
+  # is not a sample of its own.
+  defp retry_meta(nil), do: nil
+  defp retry_meta(meta), do: Map.put(meta, :retry?, true)
+
+  defp emit_checkout_wait(nil, _duration_us), do: :ok
+  defp emit_checkout_wait(%{retry?: true}, _duration_us), do: :ok
+
+  defp emit_checkout_wait(meta, duration_us) do
+    :telemetry.execute([:alternera_proxy, :pool, :checkout], %{duration: duration_us}, meta)
+  end
+
+  defp emit_checkout_full(nil), do: :ok
+
+  defp emit_checkout_full(meta) do
+    :telemetry.execute(
+      [:alternera_proxy, :streaming, :h1_pool, :checkout_full],
+      %{system_time: System.system_time()},
+      Map.delete(meta, :retry?)
+    )
   end
 
   # The NimblePool checkout callback: runs `fun` on the checked-out conn and

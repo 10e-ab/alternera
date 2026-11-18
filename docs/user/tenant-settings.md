@@ -646,8 +646,10 @@ The [**Connection pools**](app:/tenants/{tenant}?tenants_tab=performance)
 card on the **Performance** page overrides the installation's upstream
 defaults for this tenant; an empty box uses the global default, which
 each field names beside its label. For HTTP/1.1 the proxy reads
-**Streaming pool size** (1–32 connections per upstream host), **Pool
-timeout** and **Idle timeout**; for HTTP/2 **Connections per host**
+**Streaming pool size** (1–32 connections per upstream host, default
+16; a reverse site's own upstream has a pool of the site's instead, see
+[connections to the upstream](reverse-proxy.md#connections-to-the-upstream)),
+**Pool timeout** and **Idle timeout**; for HTTP/2 **Connections per host**
 (1–50, default 20 — at the limit new streams share the least-loaded
 connection), **Busy threshold** (0.1–1.0, default 0.8 — the share of a
 connection's advertised stream limit at which the proxy opens another

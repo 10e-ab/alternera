@@ -53,6 +53,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
   require Logger
 
   alias AlterneraProxy.Proxy.AuthRenewal
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.{BodyRateFloor, H1Connection, H1ConnectionPool}
   alias AlterneraProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
@@ -193,7 +194,19 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
       )
     end
 
-    case H1ConnectionPool.transaction(pool_pid, fun, checkout_timeout, reacquire: reacquire) do
+    # The wait for a worker, as `H1PoolForwarder` reports it: the bridge's
+    # checkouts count toward the same "H1 pool checkout" figure.
+    checkout_meta = %{
+      tenant_id: tenant_id,
+      host: Keyword.get(opts, :host),
+      port: Keyword.get(opts, :port),
+      scheme: scheme
+    }
+
+    case H1ConnectionPool.transaction(pool_pid, fun, checkout_timeout,
+           reacquire: reacquire,
+           checkout_meta: checkout_meta
+         ) do
       {:error, :pool_full} = err ->
         # Checkout timed out — the H1 pool is fully saturated. Use the GENTLE
         # lever (`report_outbound_pressure` → −20%), NOT the aggressive halving:
@@ -251,10 +264,14 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     # Mirror H1PoolForwarder.pool_acquire_opts/1 so the H2->H1 bridge pool honors
     # the tenant's streaming_h1_pool_size instead of always spawning at the
     # H1ConnectionPool default size (16).
+    # A reverse site's own upstream takes the site's pool at its current size
+    # instead (`H2HolderCodec.reverse_site_pool_opts/3` names the site), as
+    # `H1PoolForwarder` does; read here, per acquire, so a saved size reaches
+    # a connection that was open before it.
     size_opts =
-      case AlterneraProxy.SettingsCache.get_settings(Keyword.get(opts, :tenant_id)) do
-        %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> [size: size]
-        _ -> []
+      case Keyword.get(opts, :reverse_site_id) do
+        site_id when is_binary(site_id) -> SiteCache.upstream_pool_opts(site_id)
+        _ -> tenant_pool_size_opts(opts)
       end
 
     base =
@@ -278,6 +295,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H2ToH1Translator do
     case Keyword.get(opts, :client_identity_fp) do
       nil -> base
       fp -> [{:client_identity_fp, fp} | base]
+    end
+  end
+
+  defp tenant_pool_size_opts(opts) do
+    case AlterneraProxy.SettingsCache.get_settings(Keyword.get(opts, :tenant_id)) do
+      %{streaming_h1_pool_size: size} when is_integer(size) and size > 0 -> [size: size]
+      _ -> []
     end
   end
 

@@ -310,6 +310,9 @@ finds no `reverse` key behaves as a forward proxy, unchanged.
 `fixed_upstream` is nil for an answer-only site, one with no upstream
 (<<answer-only-sites>>); `Ingress` then leaves `:upstream_scheme` out of
 the context, so the forwarder derives it from the listener's transport.
+The site's own upstream is dialed from an HTTP/1.1 pool keyed on the
+site, whose size the codecs read per request from `SiteCache`, not from
+this context (see the pool in <<streaming-path>>).
 
 The fixed upstream is re-validated at dial time in all three codec paths
 (`H1PoolForwarder`, `H2HolderCodec`, `Streaming.WebSocketUpgrade`). A

@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
 
   import AlterneraProxyWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
 
+  alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxyWeb.Live.Shared.Pagination
   alias AlterneraProxyWeb.TenantShow.{CallerUsage, ReverseSiteForm, UsagePlansTab}
   alias AlterneraProxyWeb.Workbench
@@ -358,6 +359,14 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
   def scheme_options, do: @scheme_options
   def host_header_policy_options, do: @host_header_policy_options
   def client_certificate_options, do: @client_certificate_options
+
+  @doc "The help under a site form's Upstream connections box (this tab and the Workbench)."
+  def upstream_pool_size_help do
+    "HTTP/1.1 connections the proxy keeps to the upstream, in a pool of this site's own. " <>
+      "Requests beyond it wait for a free connection. Empty means " <>
+      "#{Defaults.reverse_site_upstream_pool_size()}. After a burst, this many can stay open " <>
+      "until the upstream closes them, so keep it within what the upstream accepts."
+  end
 
   # The badge beside a site's hostnames when it asks clients for a
   # certificate; a site with client certificates off shows none.

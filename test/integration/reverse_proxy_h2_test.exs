@@ -180,6 +180,28 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
         timeout: 10_000
       )
     end
+
+    test "the bridge dials through the site's own pool, at the site's size", ctx do
+      RP.update_reverse_site!(ctx.site_a, %{upstream_pool_size: 5})
+      RP.refresh_site_cache()
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-site-pool"}
+        ])
+
+      {status, _body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert status == "200"
+      :ssl.close(sock)
+
+      assert {:site, ctx.site_a.id, 5} in RP.reverse_site_pool_classes(ctx.tenant.id)
+    end
   end
 
   describe "test-control headers from a reverse client" do

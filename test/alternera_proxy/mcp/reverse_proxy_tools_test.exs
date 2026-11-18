@@ -122,6 +122,61 @@ defmodule AlterneraProxy.Mcp.ReverseProxyToolsTest do
     end
   end
 
+  describe "upstream_pool_size" do
+    test "create sets it, update changes it, a null goes back to the default", %{tenant: tenant} do
+      assert {:ok, created} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 site_args(%{upstream_pool_size: 128}),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert created.upstream_pool_size == 128
+
+      assert {:ok, %{upstream_pool_size: 128}} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, name: "renamed"},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert {:ok, %{upstream_pool_size: 256}} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, upstream_pool_size: 256},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert {:ok, %{upstream_pool_size: nil}} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, upstream_pool_size: nil},
+                 tenant,
+                 :tenant_admin
+               )
+    end
+
+    test "a value outside 1 to 1024 is refused", %{tenant: tenant} do
+      for size <- [0, 1_025] do
+        assert {:error, _} =
+                 run(
+                   ReverseProxyTools,
+                   :create_reverse_site,
+                   site_args(%{upstream_pool_size: size}),
+                   tenant,
+                   :tenant_admin
+                 )
+      end
+    end
+  end
+
   describe "sign_in and api_key_header" do
     defp sign_in_site_args(extra) do
       Map.merge(

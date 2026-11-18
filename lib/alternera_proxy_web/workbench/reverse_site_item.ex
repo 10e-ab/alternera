@@ -760,6 +760,21 @@ defmodule AlterneraProxyWeb.Workbench.ReverseSiteItem do
         phx-debounce="300"
         help="Most client connections this site holds open at once. Empty means no cap of its own; the tenant's connection quota still applies."
       />
+
+      <.alternera_input
+        :if={not @answer_only?}
+        id={@prefix <> "upstream-pool-size"}
+        label="Upstream connections"
+        type="number"
+        name="site_form[upstream_pool_size]"
+        value={@state.form["upstream_pool_size"]}
+        min="1"
+        max={AlterneraProxy.Settings.Defaults.reverse_site_upstream_pool_size_max()}
+        step="1"
+        placeholder={to_string(AlterneraProxy.Settings.Defaults.reverse_site_upstream_pool_size())}
+        phx-debounce="300"
+        help={ReverseSitesTab.upstream_pool_size_help()}
+      />
     </.section>
     """
   end

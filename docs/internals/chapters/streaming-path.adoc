@@ -242,21 +242,62 @@ client can change in its request gets past it.
 
 [source,elixir]
 ----
-{tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp, generation}
+{tenant_id, host, port, scheme, dial_class, client_identity_fp, generation}
 ----
 
 spawned lazily on first use and registered in `H1PoolRegistry`. Two
 callers racing to create the same pool are resolved by the registry: the
 loser gets `{:already_started, pid}` and uses the winner. The
-`reverse_trusted?` and `client_identity_fp` elements exist so that a
+`dial_class` and `client_identity_fp` elements exist so that a
 reverse site that trusts its upstream and a tenant identity presented to
 the upstream (<<tls>>) never share a connection with traffic that must not
-carry them. `reverse_trusted?` is `true`, `false` or `:reserved`, the last
-for a plugin's own call to a name it claims, dialed where the plugin says
-(xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]). The last element is the tenant's pool generation, read from
-`PoolManager` on every acquisition; how it changes is described under
-<<applying-pool-settings>>. A pool's worker count is the tenant's
-`streaming_h1_pool_size` (default 16), read when the pool is spawned.
+carry them. `dial_class` is the acquire's `reverse_trusted?` (`false`, or
+`:reserved` for a plugin's own call to a name it claims, dialed where the
+plugin says;
+xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]),
+except for a reverse site's own upstream, where it is
+`{:site, site_id, size}`. The last element is the tenant's pool
+generation, read from `PoolManager` on every acquisition; how it changes
+is described under <<applying-pool-settings>>.
+
+A forward pool's worker count is the tenant's `streaming_h1_pool_size`
+(default 16, `Settings.Defaults.streaming_h1_pool_size/0`), read when the
+pool is spawned. A reverse site's own upstream has a pool of the site's,
+whose worker count is the site's `upstream_pool_size` (1 to 1024; default
+64, `Settings.Defaults.reverse_site_upstream_pool_size/0`). One origin
+carries all of a site's HTTP/1.1 traffic, so 16 capped it: a load run with
+a 31 ms upstream topped out at 16 / 0.031 s, about 520 requests a second,
+whatever the client count. The site and the size are both in the key, so
+two sites on one origin do not take each other's connections, and saving a
+new size moves the site's next request to a new pool while the old one
+drains and is swept, as a new client identity does. `H1PoolForwarder`
+passes `reverse_site_id` and `size` only for a dial to the site's
+configured upstream; a target a pipeline moves the request to is dialed
+under the guard into the tenant's forward pool. `H2HolderCodec` passes
+the same to `H2ToH1Translator`, so a site's HTTP/2 clients bridged to an
+HTTP/1.1 upstream share the site's pool with its HTTP/1.1 clients. Neither
+passes the size in the connection's `reverse` context: both call
+`SiteCache.upstream_pool_opts/1` per request, which reads the size from a
+table `SiteCache` rewrites on every reload (`:reverse_proxy_site_pool_sizes`),
+so a saved size reaches connections opened before it. Workers start
+unconnected (`lazy: true`) and are dialed on checkout, so a larger size
+opens more connections only once the load needs them. The pool runs with
+`max_idle_time: :infinity`, though: an idle connection stays open until the
+upstream closes it, a checkout finds it idle past the tenant's
+`http1_idle_timeout_ms` and replaces it, or `H1PoolSweeper` terminates the
+pool after 60 s without a checkout.
+
+`transaction/4` emits `[:alternera_proxy, :pool, :checkout]` with the time
+the caller waited in the pool's queue for a worker, from the
+`checkout_meta` its caller passes (`H1PoolForwarder` and
+`H2ToH1Translator` both do), once per transaction: the checkout after a
+`{:retry, _}` is not sampled. This is the Metrics tab's HTTP/1.1 Pool
+Checkout figure and the load-test report's "H1 pool checkout". It used to
+be emitted around `acquire/5`, the registry lookup, which read
+microseconds while requests waited hundreds of milliseconds for a worker
+of a full pool. A checkout that times out emits
+`[:alternera_proxy, :streaming, :h1_pool, :checkout_full]` instead, from
+the same place, so the bridge's timeouts count as the forwarder's do.
 
 `transaction/3` checks out an `H1Connection` *struct*, not a process, and
 runs the caller's function in the caller's own process. Every operation on

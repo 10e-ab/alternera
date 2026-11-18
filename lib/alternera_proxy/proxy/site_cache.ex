@@ -60,11 +60,13 @@ defmodule AlterneraProxy.Proxy.SiteCache do
   alias AlterneraProxy.Proxy.ReverseSite
   alias AlterneraProxy.Proxy.ReverseSiteHostname
   alias AlterneraProxy.Proxy.SiteCache.Matcher
+  alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.ServerCertificate
   alias AlterneraProxy.SSL.X509
 
   @vhosts_table :reverse_proxy_vhosts
   @cert_keys_table :reverse_proxy_cert_keys
+  @pool_sizes_table :reverse_proxy_site_pool_sizes
   @default_refresh_ms 30_000
   @refresh_call_timeout 15_000
 
@@ -79,6 +81,7 @@ defmodule AlterneraProxy.Proxy.SiteCache do
           send_request_start: boolean(),
           send_server_timing: boolean(),
           max_concurrent_connections: pos_integer() | nil,
+          upstream_pool_size: pos_integer() | nil,
           sign_in: :open | :optional | :required,
           api_key_header: String.t() | nil,
           cert_id: String.t() | nil,
@@ -98,7 +101,7 @@ defmodule AlterneraProxy.Proxy.SiteCache do
   """
   @spec init_tables() :: :ok
   def init_tables do
-    Enum.each([@vhosts_table, @cert_keys_table], fn table ->
+    Enum.each([@vhosts_table, @cert_keys_table, @pool_sizes_table], fn table ->
       if :ets.whereis(table) == :undefined do
         :ets.new(table, [:set, :public, :named_table, {:read_concurrency, true}])
       end
@@ -149,6 +152,35 @@ defmodule AlterneraProxy.Proxy.SiteCache do
       _ -> :no_match
     end
   end
+
+  @doc """
+  The size of the HTTP/1.1 pool a site's own upstream is dialed from: the
+  site's `upstream_pool_size`, or
+  `Settings.Defaults.reverse_site_upstream_pool_size/0` when it sets none
+  or is not in the table. Read per request (`H1PoolForwarder`,
+  `H2HolderCodec`), so a saved size reaches connections that were open
+  before it, as soon as the table reloads.
+  """
+  @spec upstream_pool_size(String.t()) :: pos_integer()
+  def upstream_pool_size(site_id) when is_binary(site_id) do
+    with true <- table_exists?(@pool_sizes_table),
+         [{^site_id, size}] <- :ets.lookup(@pool_sizes_table, site_id) do
+      size
+    else
+      _ -> Defaults.reverse_site_upstream_pool_size()
+    end
+  end
+
+  @doc """
+  The `H1ConnectionPool.acquire/5` options that put a dial to a site's own
+  upstream in the site's pool, at its current size. The one place both
+  doors (`H1PoolForwarder`, and `H2ToH1Translator` for bridged HTTP/2)
+  derive them, so a site's clients share one pool whichever protocol they
+  speak.
+  """
+  @spec upstream_pool_opts(String.t()) :: keyword()
+  def upstream_pool_opts(site_id) when is_binary(site_id),
+    do: [reverse_site_id: site_id, size: upstream_pool_size(site_id)]
 
   @doc """
   The exact hostnames the tenant `tenant_id` is served under, each with its
@@ -301,6 +333,8 @@ defmodule AlterneraProxy.Proxy.SiteCache do
         :ets.delete(@vhosts_table, key)
       end
 
+      store_pool_sizes(rows)
+
       close_unserved_connections(rows)
       :ok
     else
@@ -311,6 +345,32 @@ defmodule AlterneraProxy.Proxy.SiteCache do
       {:error, :vhosts_table_missing}
     end
   end
+
+  # One row per served site, its pool size resolved. Written the same way as
+  # the vhost rows, new before stale, so a lookup never finds the table empty.
+  defp store_pool_sizes(rows) do
+    if table_exists?(@pool_sizes_table) do
+      sizes =
+        rows
+        |> Enum.map(fn {_key, entry} -> {entry.site_id, resolved_pool_size(entry)} end)
+        |> Enum.uniq()
+
+      :ets.insert(@pool_sizes_table, sizes)
+      current = MapSet.new(sizes, &elem(&1, 0))
+
+      for {site_id, _size} <- :ets.tab2list(@pool_sizes_table),
+          not MapSet.member?(current, site_id) do
+        :ets.delete(@pool_sizes_table, site_id)
+      end
+    end
+
+    :ok
+  end
+
+  defp resolved_pool_size(%{upstream_pool_size: size}) when is_integer(size) and size > 0,
+    do: size
+
+  defp resolved_pool_size(_entry), do: Defaults.reverse_site_upstream_pool_size()
 
   # A connection is pinned to its site when the ingress admits it, and a
   # WebSocket or an idle keep-alive connection asks nothing of this table
@@ -425,6 +485,10 @@ defmodule AlterneraProxy.Proxy.SiteCache do
       # The site's own connection cap, nil for none. `Ingress` reads it when
       # it admits a connection, so an edit applies to the next connection.
       max_concurrent_connections: site.max_concurrent_connections,
+      # The size of the site's own upstream pool, nil for the default;
+      # resolved into the pool-size table (`upstream_pool_size/1`), which
+      # the codecs read per request.
+      upstream_pool_size: site.upstream_pool_size,
       # Read per request by `Proxy.ReverseSignIn`, through the codec's
       # `reverse` context; `sign_in_methods` also by the TLS listener, which
       # asks for a client certificate when it names `:client_certificate`.

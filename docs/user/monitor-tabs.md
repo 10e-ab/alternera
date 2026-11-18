@@ -446,7 +446,9 @@ The cards, top to bottom:
   total bytes, searches by host, pages 10 hosts at a time and keeps the
   search, the sort and the page in the URL.
 - **Speed** — **Total Request Time** with avg, p50, p95, p99 and max;
-  **HTTP/1.1 Pool Checkout** with p50 and p95; **HTTP/2 Connection
+  **HTTP/1.1 Pool Checkout** with p50 and p95 (how long a request waited
+  for a free upstream connection; it climbs when a pool is too small for
+  its load); **HTTP/2 Connection
   Acquire**, **Client TLS Handshake**, **Upstream TLS Handshake** and
   **Reverse Proxy Handshake** with p95 (the last two only when they had
   samples); a **Samples** row, the **Worst minute P95**, and the

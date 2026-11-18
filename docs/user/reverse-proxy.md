@@ -109,6 +109,7 @@ with the same fields, under the labels the table uses.
 | **Send X-Request-Start** | Tell the upstream when the request arrived at the proxy (off by default) |
 | **Add Server-Timing**   | Add the proxy's timings to the upstream's responses (off by default) |
 | **Max connections**     | Most client connections the site holds open at once, 1 or more; empty (the default) means no cap of the site's own |
+| **Upstream connections** | HTTP/1.1 connections the proxy keeps to the upstream for this site, 1 to 1024; empty (the default) means 64; see [connections to the upstream](#connections-to-the-upstream) |
 | **Client Certificate**  | **Off** (the default), **Optional** or **Required**: whether the TLS listener asks the site's clients for a certificate; see [client certificates](#client-certificates) |
 | **Client CA bundle (PEM)** | The CA certificates a client certificate must chain to; needed unless **Client Certificate** is **Off** |
 | **Enabled**             | The site's own switch, on by default                                 |
@@ -587,6 +588,35 @@ below 1 is refused when you save, and the form says so. Emptying the box
 on an edit removes the cap. Over the API and the MCP tools
 (`create_reverse_site`, `update_reverse_site`) the field is
 `max_concurrent_connections`; send null to clear it.
+
+#### Connections to the upstream
+
+Each site has a pool of HTTP/1.1 connections to its upstream, its own
+and no other site's, even when two sites share an upstream. A
+connection carries one request at a time, so **Upstream connections**
+is how many requests the site sends its upstream at once. A request
+beyond that waits for a connection to come free, up to the tenant's
+[pool timeout](tenant-settings.md#connection-pool); one still waiting then is answered
+`503`. Empty means 64. Raise it when the upstream can take more and
+requests to it queue (the **HTTP/1.1 Pool Checkout** time on the
+[**Metrics**](app:/monitor?monitor_tab=metrics) tab climbs); lower it
+to keep a fragile upstream from being sent more than it can handle.
+Connections are opened when requests need them, so a large value costs
+nothing until traffic needs it. After a burst, though, the connections
+it opened stay open while they are idle: until the upstream closes them,
+until a request finds one idle longer than the tenant's
+**Idle timeout** and replaces it, or until the site has had no request
+for about a minute. Keep the value within what the upstream accepts
+from one client.
+
+A saved change applies to the next request, on connections that were
+already open too; requests in flight finish on the connections they have. HTTP/2 clients count against the same
+pool when the upstream speaks only HTTP/1.1. An upstream that speaks
+HTTP/2 is reached over shared HTTP/2 connections instead, which the
+setting does not limit. A request a pipeline sends to another host uses
+the tenant's own pool for that host, sized by the tenant's
+**Streaming pool size**. Over the API and the MCP tools the field is
+`upstream_pool_size`; send null to go back to the default.
 
 ### How a request is served and refused
 

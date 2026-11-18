@@ -430,6 +430,19 @@
           help="Most client connections this site holds open at once. Empty means no cap of its own; the tenant's connection quota still applies."
         />
 
+        <.alternera_input
+          id="reverse-site-upstream-pool-size"
+          label="Upstream connections"
+          type="number"
+          name="site_form[upstream_pool_size]"
+          value={@site_form["upstream_pool_size"]}
+          min="1"
+          max={Defaults.reverse_site_upstream_pool_size_max()}
+          step="1"
+          placeholder={to_string(Defaults.reverse_site_upstream_pool_size())}
+          help={upstream_pool_size_help()}
+        />
+
         <%!-- Sign-in is licensed client auth: the controls show only
              with the licence, since the policy refuses a change without it. A
              stored policy is obeyed regardless, so an edit shows it read-only. --%>

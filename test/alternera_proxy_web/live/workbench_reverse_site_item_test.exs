@@ -96,6 +96,23 @@ defmodule AlterneraProxyWeb.WorkbenchReverseSiteItemTest do
     refute has_element?(view, "#wb-reverse-site-discard:not([disabled])")
   end
 
+  test "sets the site's upstream connections, and an empty box goes back to the default", %{
+    conn: conn,
+    tenant: tenant,
+    site: site
+  } do
+    view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
+    assert has_element?(view, "input[name='site_form[upstream_pool_size]'][placeholder='64']")
+
+    change(view, %{"upstream_pool_size" => "200"})
+    view |> element("#wb-reverse-site-save") |> render_click()
+    assert reload(site, tenant).upstream_pool_size == 200
+
+    change(view, %{"upstream_pool_size" => ""})
+    view |> element("#wb-reverse-site-save") |> render_click()
+    assert reload(site, tenant).upstream_pool_size == nil
+  end
+
   test "unticking a box is a change that saves", %{conn: conn, tenant: tenant, site: site} do
     assert site.forward_headers
     view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))

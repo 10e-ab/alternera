@@ -138,6 +138,228 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPoolTest do
     end
   end
 
+  describe "a reverse site's pool" do
+    test "each site gets its own pool for the same origin, apart from the forward one" do
+      {port, _, _} = accept_only_upstream()
+      site = [reverse_trusted?: true, size: 2]
+
+      {:ok, forward} = H1ConnectionPool.acquire("tenant-a", "127.0.0.1", port, :http, size: 2)
+
+      {:ok, site_a} =
+        H1ConnectionPool.acquire(
+          "tenant-a",
+          "127.0.0.1",
+          port,
+          :http,
+          [reverse_site_id: "site-a"] ++ site
+        )
+
+      {:ok, site_b} =
+        H1ConnectionPool.acquire(
+          "tenant-a",
+          "127.0.0.1",
+          port,
+          :http,
+          [reverse_site_id: "site-b"] ++ site
+        )
+
+      {:ok, site_a_again} =
+        H1ConnectionPool.acquire(
+          "tenant-a",
+          "127.0.0.1",
+          port,
+          :http,
+          [reverse_site_id: "site-a"] ++ site
+        )
+
+      assert length(Enum.uniq([forward, site_a, site_b])) == 3
+      assert site_a_again == site_a
+    end
+
+    test "a new size moves the site to a new pool" do
+      {port, _, _} = accept_only_upstream()
+      opts = [reverse_trusted?: true, reverse_site_id: "site-a"]
+
+      {:ok, small} =
+        H1ConnectionPool.acquire("tenant-a", "127.0.0.1", port, :http, [size: 2] ++ opts)
+
+      {:ok, large} =
+        H1ConnectionPool.acquire("tenant-a", "127.0.0.1", port, :http, [size: 3] ++ opts)
+
+      assert small != large
+    end
+
+    test "a site id on an untrusted dial is ignored: it is a forward request's pool" do
+      {port, _, _} = accept_only_upstream()
+
+      {:ok, forward} = H1ConnectionPool.acquire("tenant-a", "127.0.0.1", port, :http, size: 2)
+
+      {:ok, moved} =
+        H1ConnectionPool.acquire("tenant-a", "127.0.0.1", port, :http,
+          size: 2,
+          reverse_site_id: "site-a"
+        )
+
+      assert moved == forward
+    end
+
+    test "the site's pool holds as many connections as its size" do
+      {port, _, _} = accept_only_upstream()
+
+      {:ok, pool} =
+        H1ConnectionPool.acquire("tenant-a", "127.0.0.1", port, :http,
+          size: 2,
+          reverse_trusted?: true,
+          reverse_site_id: "site-a"
+        )
+
+      holders = for _ <- 1..2, do: hold_worker(pool)
+
+      assert {:error, :pool_full} =
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 100)
+
+      Enum.each(holders, &release_worker/1)
+    end
+  end
+
+  describe "checkout telemetry" do
+    setup do
+      handler = "pool-checkout-#{System.unique_integer([:positive])}"
+      parent = self()
+
+      :telemetry.attach_many(
+        handler,
+        [
+          [:alternera_proxy, :pool, :checkout],
+          [:alternera_proxy, :streaming, :h1_pool, :checkout_full]
+        ],
+        fn
+          [_, _, :checkout], measurements, meta, _ ->
+            send(parent, {:checkout, measurements, meta})
+
+          [_, _, _, :checkout_full], _measurements, meta, _ ->
+            send(parent, {:checkout_full, meta})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+    end
+
+    test "reports the time a checkout waited in the pool's queue" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+      meta = %{tenant_id: "tenant-a"}
+
+      holder = hold_worker(pool, checkout_meta: meta)
+      assert_receive {:checkout, %{duration: _}, ^meta}
+
+      waiter =
+        Task.async(fn ->
+          H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ran, conn} end, 5_000,
+            checkout_meta: meta
+          )
+        end)
+
+      Process.sleep(200)
+      release_worker(holder)
+
+      assert {:ok, :ran} = Task.await(waiter, 5_000)
+      assert_receive {:checkout, %{duration: waited}, ^meta}
+      assert waited >= 200_000
+    end
+
+    test "a checkout that times out counts as checkout_full, not as a wait" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+      meta = %{tenant_id: "tenant-a"}
+
+      holder = hold_worker(pool)
+
+      assert {:error, :pool_full} =
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 100,
+                 checkout_meta: meta
+               )
+
+      assert_receive {:checkout_full, ^meta}
+      refute_receive {:checkout, _, _}, 50
+      release_worker(holder)
+    end
+
+    test "a {:retry, _} transaction is one wait sample" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+      meta = %{tenant_id: "tenant-a"}
+      runs = :counters.new(1, [])
+
+      assert {:ok, :second} =
+               H1ConnectionPool.transaction(
+                 pool,
+                 fn conn ->
+                   :counters.add(runs, 1, 1)
+
+                   if :counters.get(runs, 1) == 1,
+                     do: {:retry, :stale},
+                     else: {:ok, :second, conn}
+                 end,
+                 5_000,
+                 checkout_meta: meta
+               )
+
+      assert_receive {:checkout, _, ^meta}
+      refute_receive {:checkout, _, _}, 50
+    end
+
+    test "emits nothing without checkout_meta" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+
+      assert {:ok, :ran} = H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ran, conn} end)
+      refute_receive {:checkout, _, _}, 50
+
+      holder = hold_worker(pool)
+
+      assert {:error, :pool_full} =
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 100)
+
+      refute_receive {:checkout_full, _}, 50
+      release_worker(holder)
+    end
+  end
+
+  # A task holding one of `pool`'s workers until `release_worker/1`.
+  defp hold_worker(pool, opts \\ []) do
+    parent = self()
+
+    task =
+      Task.async(fn ->
+        H1ConnectionPool.transaction(
+          pool,
+          fn conn ->
+            send(parent, {:held, self()})
+
+            receive do
+              :release -> :ok
+            after
+              5_000 -> :ok
+            end
+
+            {:ok, :ok, conn}
+          end,
+          5_000,
+          opts
+        )
+      end)
+
+    assert_receive {:held, _}, 1_000
+    task
+  end
+
+  defp release_worker(task) do
+    send(task.pid, :release)
+    Task.await(task, 5_000)
+  end
+
   describe "transaction/3" do
     test "checks out an H1Connection struct, runs the fun, returns {:ok, result}" do
       {port, _, _} = accept_only_upstream()

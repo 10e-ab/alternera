@@ -10378,6 +10378,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
              {host, port, scheme},
              [tenant_id: state.tenant_id, request_end_stream?: end_stream?] ++
                reverse_trusted_opts(state, host, port) ++
+               reverse_site_pool_opts(state, host, port) ++
                [
                  # Honour the tenant's upstream connect timeout (was silently falling
                  # back to the pool's 10s default).
@@ -11126,6 +11127,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp reverse_trusted_opts(state, host, port) do
     if reverse_trusted?(state, host, port), do: [reverse_trusted?: true], else: []
   end
+
+  # The bridge's H1 pool for the site's own upstream is the site's (the same
+  # pool `H1PoolForwarder` uses for the site's HTTP/1.1 clients). Only the
+  # site is named here: the translator resolves the pool's options, size
+  # included, per acquire (`SiteCache.upstream_pool_opts/1`). Only for the
+  # translator: the H2 holder multiplexes and has a size of its own.
+  defp reverse_site_pool_opts(%{reverse: %{site_id: site_id}} = state, host, port)
+       when is_binary(site_id) do
+    if reverse_trusted?(state, host, port), do: [reverse_site_id: site_id], else: []
+  end
+
+  defp reverse_site_pool_opts(_state, _host, _port), do: []
 
   # Feature 028: resolve the tenant's upstream client identity for this
   # dial and fold its fingerprint into the holder-acquire opts (part of
