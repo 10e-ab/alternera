@@ -169,7 +169,7 @@ final class WrittenBeans {
     private Resolved resolve(WrittenGuard.BeanSpec spec, Map<String, String> values) throws WrittenGuard.Refused {
         String where = "the bean " + spec.name();
         Integer line = spec.line();
-        if (rules.beans().contains(spec.name())) {
+        if (rules.bean(spec.name())) {
             throw new WrittenGuard.Refused(where + " has the name of a bean of this host's; name it otherwise", line, null);
         }
         if (rules.beanTypes().isEmpty()) {

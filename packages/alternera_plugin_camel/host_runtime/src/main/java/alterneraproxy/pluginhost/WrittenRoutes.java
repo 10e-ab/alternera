@@ -230,7 +230,7 @@ final class WrittenRoutes {
             route.setId(id);
             route.setGroup(GROUP);
             route.getInput().setUri("direct:" + id);
-            prefix(hash, route.getOutputs(), names, beanNames);
+            prefix(hash, route.getOutputs(), names, beanNames, context, rules);
             if (!values.isEmpty()) {
                 DefaultRouteTemplateContext parameters = new DefaultRouteTemplateContext(context);
                 values.forEach(parameters::setParameter);
@@ -485,30 +485,41 @@ final class WrittenRoutes {
         node.setCustomId(true);
     }
 
-    // Step ids under the hash, and a direct: call of the document's own
-    // route to its hashed input.
+    // Step ids under the hash, a direct: call of the document's own route
+    // to its hashed input, and before each toD with ${…} in its URI the
+    // check of what they give (DynamicUriCheck), inserted into `nodes`.
     private static void prefix(String hash, List<ProcessorDefinition<?>> nodes, List<String> names,
-            Map<String, String> beanNames) {
+            Map<String, String> beanNames, CamelContext context, WrittenGuard.Rules rules) {
         if (nodes == null) return;
-        for (ProcessorDefinition<?> node : nodes) {
+        for (int i = 0; i < nodes.size(); i++) {
+            ProcessorDefinition<?> node = nodes.get(i);
             rename(hash, node);
             if (node instanceof ToDefinition to) {
                 String target = RouteInputs.direct(to.getUri());
                 if (target != null && names.contains(target)) to.setUri("direct:" + hash + "." + target);
                 else to.setUri(beans(to.getUri(), beanNames));
             }
-            if (node instanceof org.apache.camel.model.ToDynamicDefinition to) to.setUri(beans(to.getUri(), beanNames));
+            if (node instanceof org.apache.camel.model.ToDynamicDefinition to) {
+                to.setUri(beans(to.getUri(), beanNames));
+                if (DynamicUriCheck.needed(to.getUri())) {
+                    var check = new org.apache.camel.model.ProcessDefinition(
+                            new DynamicUriCheck(context, to.getUri(), rules));
+                    check.setParent(node.getParent());
+                    nodes.add(i, check);
+                    i++;
+                }
+            }
             if (node instanceof org.apache.camel.model.ChoiceDefinition choice) {
                 for (var when : choice.getWhenClauses()) {
                     rename(hash, when);
-                    prefix(hash, when.getOutputs(), names, beanNames);
+                    prefix(hash, when.getOutputs(), names, beanNames, context, rules);
                 }
                 if (choice.getOtherwise() != null) {
                     rename(hash, choice.getOtherwise());
-                    prefix(hash, choice.getOtherwise().getOutputs(), names, beanNames);
+                    prefix(hash, choice.getOtherwise().getOutputs(), names, beanNames, context, rules);
                 }
             } else {
-                prefix(hash, node.getOutputs(), names, beanNames);
+                prefix(hash, node.getOutputs(), names, beanNames, context, rules);
             }
         }
     }

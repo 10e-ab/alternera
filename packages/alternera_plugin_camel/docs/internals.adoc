@@ -1,7 +1,7 @@
 [[camel-plugin]]
 === Camel
 
-`Plugins.Camel` (`camel`, experimental, no feature) calls a Camel route on
+`Plugins.Camel` (`camel`, shipped, no feature) calls a Camel route on
 a Camel plugin host: a JVM, or a GraalVM native image, of a Maven project
 that depends on the host runtime and lists its own components (the
 package's `plugin_host` is one), loaded with the installation's routes. It is a kind of plugin host (<<plugin-hosts>>): its
@@ -140,7 +140,9 @@ A step may hold its routes instead of naming one of the host's
 fails `unavailable` before anything is sent. `HostSpec` passes the entry's
 `written_routes` map to the host as `--written-routes <json>`, the rules
 of `WrittenGuard.Rules`: `components`, `languages`, `beans` and `calls`,
-lists of names, and `max_definitions` (default 200) and `max_bytes`
+lists of names (an entry of `beans` may be a pattern, `*` for any run of
+letters, digits and `_`, which stands for every bean of the host's whose
+name it matches; <<camel-picked-beans>>), and `max_definitions` (default 200) and `max_bytes`
 (default 65536); and for the beans a document defines, `bean_types`
 (class names, absent: none), `jdbc_urls` (patterns where `*` is any run
 of characters other than `;` and whitespace, so a pattern spells out each
@@ -159,7 +161,8 @@ when or otherwise and keeps its own), a `to: direct:<name>` of one of the
 document's routes rewritten to that route's input, a `#name` or
 `#bean:name` option of one of the document's beans rewritten to the name
 it is bound under, a `direct:` call of a
-listed host route left as written. The routes are in the group
+listed host route left as written, and before each `toD` whose URI holds a
+`${…}` a step of the host's own, `DynamicUriCheck` (<<camel-picked-beans>>). The routes are in the group
 `alternera.written`, which the catalogue leaves out, so written routes are
 no operations of the host, and the trace and `at` show their names with
 the hash taken out (`WrittenRoutes.shown`). The answer is the document's
@@ -278,8 +281,13 @@ and column:
   start at the same name; a `to` or `toD` whose scheme is not literal or
   not `direct` or listed in `components`; a `direct:` target neither of
   the document nor in `calls`, or in a `toD`; a `#bean` option whose bean
-  is neither in `beans` nor the document's, and any `#…:` reference
-  (`#class:`, `#type:`).
+  is neither in `beans` (by name or a pattern) nor the document's, and any `#…:` reference
+  (`#class:`, `#type:`); a bean picked as the call runs,
+  `#prefix${header.name}` (`WrittenGuard.DYNAMIC_BEAN`: a header, exchange
+  property or variable by name after a literal prefix), in a `to`, or
+  whose `prefix*` is not an entry of `beans`; a `${…}` in a `toD`'s
+  `sql:` or `sql-stored:` query, which the `toD` would paste into the SQL
+  as text (its values go as `:#name` parameters).
 * *Component defaults* (`WrittenGuard.componentDefaults`, against the
   running context): an endpoint that leaves out an autowired option of its
   component (`getAutowiredNames` of the component's configurer, camel-sql's
@@ -320,6 +328,36 @@ start, an option an endpoint does not have, is an error of the check
 too. Routes are added to and removed from the context under a lock of
 their own; the monitor of `WrittenRoutes` guards the definitions alone
 and a check never takes it, so a call's `acquire` does not wait for one.
+
+[[camel-picked-beans]]
+===== A bean picked as the call runs
+
+A `toD` may name its data source, or any bean option, by a header,
+exchange property or variable: `dataSource=#orders_${header.company}`. The
+guard takes it only in a `toD` and only when `beans` lists the pattern
+`orders_*`, the literal prefix with `*` after it; a `to` with one is
+refused, since a `to` never fills it in. What the header holds is known
+only as the call runs, so `WrittenRoutes` puts a step of the host's own
+before every `toD` of a written route whose URI holds a `${…}`
+(`DynamicUriCheck`, a `ProcessDefinition`), which evaluates each `${…}`
+with the simple language, as the `toD` will. A bean's part must give
+letters, digits and `_`, and the prefix and that value must name a bean
+of the registry that `Rules.bean` allows. Any other part must give a
+value without `?`, `&` and `#`: a value with one would add an option to
+the URI the `toD` builds, a `dataSource=#other` among them, or start the
+options inside a `sql:` query. A refusal fails the call with an
+`IllegalArgumentException` that names the part, never the value. A part
+that reads the body twice reads the same body; `random()` may give the
+`toD` another number than the check, which is a number all the same.
+
+A bean pattern counts wherever the rules' beans do (`Rules.bean`): a
+static `#orders_254` it matches is allowed, the component defaults check
+holds every bean of the registry it matches (`Rules.listed`), the
+vocabulary lists those beans by name, a `beans:` entry of a document may
+not take such a name, and `describe` reads their databases. A check
+prepares a picked data source's queries on the first bean, by name, of
+its pattern that is a data source: the beans one pattern stands for are
+taken to hold the same tables.
 
 [[camel-written-vocabulary]]
 What the editor completes comes from the host's own Camel, so it

@@ -236,9 +236,9 @@ final class WrittenDatabases {
     }
 
     private DataSource dataSource(String bean) throws Failed {
-        if (bean == null || !rules.beans().contains(bean)) {
+        if (bean == null || !rules.bean(bean)) {
             throw new Failed("unknown_bean", "#" + bean + " is not a bean a written route may use (allowed: "
-                    + String.join(", ", rules.beans().stream().sorted().toList()) + ")", false);
+                    + rules.shown() + ")", false);
         }
         Object value = context.getRegistry().lookupByName(bean);
         if (!(value instanceof DataSource source)) {
@@ -359,6 +359,9 @@ final class WrittenDatabases {
     // ---- prepare ---------------------------------------------------------
 
     private static final Pattern DATA_SOURCE = Pattern.compile("[?&]dataSource=\\s*#(?:bean:)?([A-Za-z][A-Za-z0-9_]*)(?=&|$)");
+    // A toD's data source picked as the call runs (#prefix${header.name}).
+    private static final Pattern PICKED_DATA_SOURCE = Pattern.compile(
+            "[?&]dataSource=\\s*#(?:bean:)?" + WrittenGuard.DYNAMIC_BEAN.pattern() + "(?=&|$)");
     private static final Pattern BODY_SQL = Pattern.compile("[?&]useMessageBodyForSql=true(?=&|$)", Pattern.CASE_INSENSITIVE);
     private static final Pattern PARAMETER = Pattern.compile(":#in:[\\w.]+|:#\\$\\{[^}]*}|:#[\\w.]+|#");
     private static final Pattern STORED = Pattern.compile("\\s*([\\w.\\[\\]\"]+)\\s*\\(.*", Pattern.DOTALL);
@@ -481,8 +484,8 @@ final class WrittenDatabases {
         if (!stored && !uri.startsWith("sql:")) return null;
         int question = uri.indexOf('?');
         String options = question < 0 ? "" : uri.substring(question);
-        Matcher source = DATA_SOURCE.matcher(options);
-        if (!source.find() || !rules.beans().contains(source.group(1))) return null;
+        String bean = bean(options);
+        if (bean == null) return null;
         if (BODY_SQL.matcher(options).find()) return null;
         String path = uri.substring(stored ? "sql-stored:".length() : "sql:".length(),
                 question < 0 ? uri.length() : question);
@@ -490,9 +493,24 @@ final class WrittenDatabases {
         if (filled == null || filled.isBlank()) return null;
         if (stored) {
             Matcher name = STORED.matcher(filled);
-            return name.matches() ? new Statement(source.group(1), null, name.group(1), endpoint) : null;
+            return name.matches() ? new Statement(bean, null, name.group(1), endpoint) : null;
         }
-        return new Statement(source.group(1), PARAMETER.matcher(filled).replaceAll("?"), null, endpoint);
+        return new Statement(bean, PARAMETER.matcher(filled).replaceAll("?"), null, endpoint);
+    }
+
+    // The listed data source an endpoint's options name. One picked as the
+    // call runs is checked on the first bean, by name, its pattern matches:
+    // the beans one pattern stands for are taken to hold the same tables.
+    private String bean(String options) {
+        Matcher source = DATA_SOURCE.matcher(options);
+        if (source.find()) return rules.bean(source.group(1)) ? source.group(1) : null;
+        Matcher picked = PICKED_DATA_SOURCE.matcher(options);
+        if (!picked.find()) return null;
+        String prefix = picked.group(1);
+        if (!rules.beans().contains(prefix + "*")) return null;
+        return rules.listed(context).keySet().stream()
+                .filter(name -> name.startsWith(prefix) && context.getRegistry().lookupByName(name) instanceof DataSource)
+                .findFirst().orElse(null);
     }
 
     // {{NAME}}s filled from the values; null when one has none.

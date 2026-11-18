@@ -112,7 +112,12 @@ final class WrittenGuard {
 
     /**
      * The installation's rules for one host: its {@code written_routes}
-     * entry. {@code beans} are the disk beans a written route may name;
+     * entry. {@code beans} are the disk beans a written route may name,
+     * each a name or a pattern in which {@code *} is any run of letters,
+     * digits and {@code _} ({@code orders_*}); a pattern {@code prefix*}
+     * also lets a {@code toD} pick one of them by a header, property or
+     * variable, {@code #prefix${header.name}}, checked as the call runs
+     * ({@link DynamicUriCheck});
      * {@code beanTypes}, {@code jdbcUrls}, {@code maxPoolSize} and {@code
      * beanIdleSeconds} govern the beans a document defines ({@link
      * WrittenBeans}).
@@ -132,10 +137,19 @@ final class WrittenGuard {
             for (String key : map.keySet()) {
                 if (!KEYS.contains(key)) throw new IllegalArgumentException("written routes: unknown key " + key);
             }
+            Set<String> beans = names(map, "beans", Set.of());
+            // A name is taken as it is, as before patterns; only a pattern
+            // has a shape of its own.
+            for (String bean : beans) {
+                if (bean.contains("*") && !BEAN_ENTRY.matcher(bean).matches()) {
+                    throw new IllegalArgumentException("written routes: the bean pattern " + bean + " is letters, "
+                            + "digits and _, starting with a letter, with * for any run of those");
+                }
+            }
             return new Rules(
                     names(map, "components", Set.of()),
                     names(map, "languages", DEFAULT_LANGUAGES),
-                    names(map, "beans", Set.of()),
+                    beans,
                     names(map, "calls", Set.of()),
                     number(map, "max_definitions", 200),
                     number(map, "max_bytes", 64 * 1024),
@@ -143,6 +157,57 @@ final class WrittenGuard {
                     names(map, "jdbc_urls", Set.of()).stream().sorted().map(Rules::glob).toList(),
                     number(map, "max_pool_size", 5),
                     number(map, "bean_idle_seconds", 600));
+        }
+
+        private static final Pattern BEAN_ENTRY = Pattern.compile("[A-Za-z][A-Za-z0-9_*]*");
+
+        /**
+         * Whether a written route may name the host's bean {@code name}: one
+         * {@code beans} lists, whatever its characters, or one a listed
+         * pattern matches (a pattern's {@code *} matches letters, digits and
+         * {@code _} only).
+         */
+        boolean bean(String name) {
+            if (name == null) return false;
+            if (beans.contains(name)) return true;
+            for (String entry : beans) {
+                if (entry.contains("*") && beanGlob(entry).matcher(name).matches()) return true;
+            }
+            return false;
+        }
+
+        /**
+         * The beans of {@code context} a written route may name, by name: the
+         * listed names it holds and every name of it a pattern matches.
+         */
+        java.util.SortedMap<String, Object> listed(CamelContext context) {
+            java.util.SortedMap<String, Object> out = new java.util.TreeMap<>();
+            boolean patterns = false;
+            for (String entry : beans) {
+                if (entry.contains("*")) {
+                    patterns = true;
+                } else {
+                    Object value = context.getRegistry().lookupByName(entry);
+                    if (value != null) out.put(entry, value);
+                }
+            }
+            if (patterns) {
+                for (Map.Entry<String, Object> bound : context.getRegistry().findByTypeWithName(Object.class).entrySet()) {
+                    if (bean(bound.getKey())) out.put(bound.getKey(), bound.getValue());
+                }
+            }
+            return out;
+        }
+
+        /** The listed names and patterns, for a message. */
+        String shown() {
+            return String.join(", ", beans.stream().sorted().toList());
+        }
+
+        // A bean pattern: * is any run of letters, digits and _, the rest literal.
+        static Pattern beanGlob(String entry) {
+            return Pattern.compile(java.util.Arrays.stream(entry.split("\\*", -1))
+                    .map(Pattern::quote).collect(java.util.stream.Collectors.joining("[A-Za-z0-9_]*")));
         }
 
         /** These rules with the document's own beans among the ones its URIs may name. */
@@ -217,6 +282,9 @@ final class WrittenGuard {
     private static final Pattern PLACEHOLDER_KEY = Pattern.compile("(?:secret\\.)?[A-Z0-9_]+");
     private static final Pattern SCHEME = Pattern.compile("([a-z][a-z0-9+.-]*):.*", Pattern.DOTALL);
     private static final Pattern BEAN_OPTION = Pattern.compile("=\\s*#([^&]*)");
+    // A toD's bean picked by a header, property or variable: #prefix${header.name}.
+    static final Pattern DYNAMIC_BEAN = Pattern.compile(
+            "([A-Za-z][A-Za-z0-9_]*)\\$\\{\\s*((?:header|exchangeProperty|variable)\\.[A-Za-z][A-Za-z0-9_]*)\\s*\\}");
 
     private static final String INDEX = "(?:\\[[^\\[\\]${}()]*\\])";
     private static final String KEY = "(?:\\.[A-Za-z_][A-Za-z0-9_-]*|" + INDEX + ")";
@@ -617,16 +685,38 @@ final class WrittenGuard {
                         + "nor a host route a written route may call");
             }
         }
+        if (dynamic && (component.equals("sql") || component.equals("sql-stored"))) {
+            int question = uri.indexOf('?');
+            String query = uri.substring(component.length() + 1, question < 0 ? uri.length() : question);
+            if (query.contains("${")) {
+                throw new Refused(where + ": a toD fills each ${…} into its query as text; read a value "
+                        + "as a parameter, :#name (a field of the body or a header), or use a to");
+            }
+        }
         Matcher bean = BEAN_OPTION.matcher(uri);
         while (bean.find()) {
             // As written, untrimmed: the name must be what WrittenRoutes
             // rewrites and Camel looks up, character for character.
             String ref = bean.group(1);
             String name = ref.startsWith("bean:") ? ref.substring("bean:".length()) : ref;
+            Matcher picked = DYNAMIC_BEAN.matcher(name);
+            if (picked.matches()) {
+                // Which bean the call names is known only as it runs:
+                // DynamicUriCheck refuses one the rules do not list.
+                String pattern = picked.group(1) + "*";
+                if (!dynamic) {
+                    throw new Refused(where + ": #" + ref + " picks its bean as the call runs, which takes a toD");
+                }
+                if (!rules.beans().contains(pattern)) {
+                    throw new Refused(where + ": #" + ref + " picks a bean by ${" + picked.group(2) + "}, which takes "
+                            + pattern + " among the host's beans (they are: " + rules.shown() + ")");
+                }
+                continue;
+            }
             if (name.contains(":") || name.contains("(") || name.chars().anyMatch(Character::isWhitespace)
-                    || !rules.beans().contains(name)) {
+                    || !rules.bean(name)) {
                 throw new Refused(where + ": #" + ref + " is not a bean a written route may use (allowed: "
-                        + String.join(", ", rules.beans().stream().sorted().toList()) + ")");
+                        + rules.shown() + ")");
             }
         }
         simple(where, uri);
@@ -652,10 +742,7 @@ final class WrittenGuard {
     static void componentFindings(CamelContext context, List<RouteDefinition> routes, Rules rules,
             List<Refused> found) {
         Set<Object> listed = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (String bean : rules.beans()) {
-            Object value = context.getRegistry().lookupByName(bean);
-            if (value != null) listed.add(value);
-        }
+        listed.addAll(rules.listed(context).values());
         for (Endpoint endpoint : endpoints(routes)) {
             Matcher scheme = SCHEME.matcher(endpoint.uri());
             if (!scheme.matches() || scheme.group(1).equals("direct")) continue;
@@ -676,8 +763,7 @@ final class WrittenGuard {
                 if (value != null && !listed.contains(value)) {
                     found.add(new Refused(endpoint.where() + ": the " + name + " component's " + option
                             + " is a bean of this host's that a written route may not use; name one in the uri, "
-                            + option + "=#<bean> (allowed: "
-                            + String.join(", ", rules.beans().stream().sorted().toList()) + ")",
+                            + option + "=#<bean> (allowed: " + rules.shown() + ")",
                             endpoint.line(), null));
                 }
             }
