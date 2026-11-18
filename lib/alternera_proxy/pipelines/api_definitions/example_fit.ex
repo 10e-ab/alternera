@@ -90,8 +90,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
   defp response_misfits(_responses, _entry), do: []
 
   defp response(responses, status) do
+    # OpenAPI writes a range `4XX`; a document may write it `4xx`.
     range = String.slice(status, 0, 1) <> "XX"
-    responses[status] || responses[range] || responses["default"]
+
+    responses[status] || responses[range] || responses[String.downcase(range)] ||
+      responses["default"]
   end
 
   defp content_misfits(response, status, %{"mediaType" => media_type} = entry)
@@ -142,7 +145,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
         Enum.map(errors, &%{at: at, path: &1.path, message: &1.message})
 
       {:invalid_schema, reason} ->
-        Logger.warning("A schema of an API definition does not build (#{at}): #{reason}")
+        # The fit is worked out on every read and shows this as a misfit, so
+        # a warning here would repeat on every list render.
+        Logger.debug("A schema of an API definition does not build (#{at}): #{reason}")
         [%{at: at, path: "$", message: "the schema does not build: #{reason}"}]
     end
   end

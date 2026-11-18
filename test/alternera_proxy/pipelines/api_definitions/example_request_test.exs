@@ -405,6 +405,28 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
              ]
     end
 
+    test "a range written 4xx matches as 4XX" do
+      document =
+        update_in(@document, ["paths", "/orders/{id}", "get", "responses"], fn responses ->
+          responses |> Map.delete("4XX") |> Map.put("4xx", responses["4XX"])
+        end)
+
+      {:ok, compiled} =
+        Compile.compile(
+          %{name: "Orders", revision: 1, base_path: nil, document: document},
+          fn _name -> :error end
+        )
+
+      example = %{
+        operation: "GET /orders/{id}",
+        body: %{
+          "responses" => [%{"status" => "404", "mediaType" => "application/json", "value" => []}]
+        }
+      }
+
+      assert [%{at: "response 404 (application/json)"}] = ExampleFit.check(compiled, example)
+    end
+
     test "an empty status matches only a default response", %{compiled: compiled} do
       example = %{
         operation: "GET /orders/{id}",
