@@ -1026,7 +1026,9 @@ cannot be written. A Script's target is always a whole body, never a
 path in it: a script that changes one field decodes and encodes the body
 itself. A Transform's body path is written into a JSON body (an empty one
 starts as an object), with missing objects along the path created, as
-**JSON set** does.
+**JSON set** does. A Request step's body written to a whole body brings
+the call's `Content-Type` with it, replacing the message's own (see
+[Request](plugin-request.md#where-the-response-goes)).
 
 The step's side bounds what it may name. A step in Before reads and
 writes the request and the variables: there is no response yet. A step

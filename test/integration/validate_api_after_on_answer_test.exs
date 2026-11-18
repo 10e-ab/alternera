@@ -5,6 +5,10 @@ defmodule AlterneraProxy.Integration.ValidateApiAfterOnAnswerTest do
   answer's body does not fit the definition, so the step fails it with
   502, as it does an upstream's answer.
 
+  An answer a Request step makes, its body written whole to the response
+  body, carries the service's Content-Type, so the check takes it
+  (Alternera Store F49: it went out with none, and the check refused it).
+
   With a request body check in Before, the answer is made in the request
   body phase, and its stop stayed on the exchange the response steps ran
   on. After holds no head step, so the response head phase, which clears
@@ -72,6 +76,23 @@ defmodule AlterneraProxy.Integration.ValidateApiAfterOnAnswerTest do
     }
   }
 
+  # The service a Request step calls: a price that fits, as JSON.
+  defmodule PriceCall do
+    @moduledoc false
+    @behaviour AlterneraProxy.Proxy.ForwardCall
+
+    @impl true
+    def request(_call, _opts) do
+      {:ok,
+       %{
+         status: 200,
+         headers: [{"content-type", "application/json"}],
+         body: ~s({"price":"12.50"}),
+         exchange_id: "price-call"
+       }}
+    end
+  end
+
   setup do
     listeners = RP.start_reverse_listeners!()
     tenant = RP.create_reverse_tenant!()
@@ -132,6 +153,48 @@ defmodule AlterneraProxy.Integration.ValidateApiAfterOnAnswerTest do
         }
       ],
       after: after_steps
+    })
+
+    Pipelines.Engine.clear_cache(ctx.tenant.id)
+  end
+
+  # The Implementation is a Request step whose body is the answer's, the
+  # request body sent on when there is one (the Store's carrier call).
+  defp request_pipeline(ctx, before) do
+    previous = Application.get_env(:alternera_proxy, :forward_call)
+    Application.put_env(:alternera_proxy, :forward_call, PriceCall)
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:alternera_proxy, :forward_call, previous),
+        else: Application.delete_env(:alternera_proxy, :forward_call)
+    end)
+
+    user = TestHelpers.create_proxy_user(ctx.tenant, %{pipelines_may_act_as: true})
+    source = if before == [], do: %{}, else: %{"source" => %{"in" => "request_body"}}
+
+    insert_pipeline(%{
+      tenant_id: ctx.tenant.id,
+      name: "Price",
+      host_pattern: ctx.host,
+      enabled: true,
+      priority: 100,
+      conditions: [],
+      before: before,
+      implementation: [
+        %{
+          "id" => "price",
+          "plugin" => "request",
+          "settings" =>
+            Map.merge(source, %{
+              "method" => "POST",
+              "url" => "https://prices.example/price",
+              "proxy_user_id" => user.id,
+              "targets" => [%{"output" => "body", "to" => %{"in" => "response_body"}}]
+            })
+        }
+      ],
+      after: [check_response()]
     })
 
     Pipelines.Engine.clear_cache(ctx.tenant.id)
@@ -243,6 +306,31 @@ defmodule AlterneraProxy.Integration.ValidateApiAfterOnAnswerTest do
       {status, _headers, body} = h2_get(ctx.tls_port, ctx.host, "/price")
       assert status == "200"
       assert body == ~s({"price":"12.50"})
+    end
+  end
+
+  describe "an answer a Request step makes (F49)" do
+    test "HTTP/1.1: carries the service's Content-Type, and the check takes it", ctx do
+      request_pipeline(ctx, [])
+      response = h1_get(ctx)
+      assert response.status == 200
+      assert response.body == ~s({"price":"12.50"})
+      assert RP.header_value(response.headers, "content-type") =~ "application/json"
+    end
+
+    test "HTTP/1.1, after a request body check: the same", ctx do
+      request_pipeline(ctx, [check_request()])
+      response = h1_post(ctx)
+      assert response.status == 200
+      assert RP.header_value(response.headers, "content-type") =~ "application/json"
+    end
+
+    test "HTTP/2: the same", ctx do
+      request_pipeline(ctx, [])
+      {status, headers, body} = h2_get(ctx.tls_port, ctx.host, "/price")
+      assert status == "200"
+      assert body == ~s({"price":"12.50"})
+      assert header_value(headers, "content-type") =~ "application/json"
     end
   end
 

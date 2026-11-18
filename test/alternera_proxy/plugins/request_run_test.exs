@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.SavedStepOutputs
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.Request
   alias AlterneraProxy.Plugins.Transform
 
@@ -709,6 +710,142 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
                 {%{in: :vars, name: "status"}, 304},
                 {%{in: :vars, name: "type"}, "application/json"}
               ], %{status: 304}, _record} = Request.replay_recorded(opts, exchange)
+    end
+  end
+
+  describe "a body written whole carries the service's Content-Type (F49)" do
+    defp body_to(to, direction \\ "answer"),
+      do:
+        settings()
+        |> Map.delete("target")
+        |> Map.merge(%{
+          "direction" => direction,
+          "targets" => [%{"output" => "body", "to" => to}]
+        })
+
+    defp recorded(headers),
+      do: %{
+        id: "rec-4",
+        method: "GET",
+        url: "https://api.example.com/x",
+        status_code: 200,
+        response_headers: headers,
+        response_storage_type: "inline_text",
+        response_text_body: ~s({"a":1})
+      }
+
+    test "the whole response body takes the response's Content-Type with it" do
+      {:ok, opts} = Request.init(body_to(%{"in" => "response_body"}))
+
+      assert {:ok,
+              [
+                {%{in: :response_body, path: nil}, ~s({"a":1})},
+                {%{in: :response_headers, name: "Content-Type"}, "application/vnd.x+json"}
+              ], _summary, _record} =
+               Request.replay_recorded(
+                 opts,
+                 recorded(%{"Content-Type" => "application/vnd.x+json"})
+               )
+    end
+
+    test "the whole request body takes it to the request's Content-Type" do
+      {:ok, opts} = Request.init(body_to(%{"in" => "request_body"}, "request"))
+
+      assert {:ok, [_body, {%{in: :request_headers, name: "Content-Type"}, "text/csv"}], _summary,
+              _record} = Request.replay_recorded(opts, recorded(%{"content-type" => "text/csv"}))
+    end
+
+    test "a row that writes the Content-Type itself wins, and nothing is carried" do
+      settings =
+        body_to(%{"in" => "response_body"})
+        |> Map.update!("targets", fn rows ->
+          rows ++
+            [
+              %{
+                "output" => "headers",
+                "key" => "x-real-type",
+                "to" => %{"in" => "response_headers", "name" => "content-type"}
+              }
+            ]
+        end)
+
+      {:ok, opts} = Request.init(settings)
+
+      headers = %{"Content-Type" => "application/octet-stream", "X-Real-Type" => "text/csv"}
+
+      assert {:ok,
+              [
+                {%{in: :response_body}, _body},
+                {%{in: :response_headers, name: "content-type"}, "text/csv"}
+              ], _summary, _record} = Request.replay_recorded(opts, recorded(headers))
+
+      writes =
+        Request
+        |> CallAdapter.signature(settings, true, false)
+        |> Map.fetch!(:writes)
+
+      refute Enum.any?(writes, &(&1.location == %{in: :response_headers, name: "Content-Type"}))
+    end
+
+    test "a service that sends no Content-Type carries none" do
+      {:ok, opts} = Request.init(body_to(%{"in" => "response_body"}))
+
+      assert {:ok, [{%{in: :response_body}, _body}], _summary, _record} =
+               Request.replay_recorded(opts, recorded(%{}))
+    end
+
+    test "a JSON path or a variable takes no type" do
+      for to <- [
+            %{"in" => "response_body", "path" => "$.price"},
+            %{"in" => "vars", "name" => "price"}
+          ] do
+        {:ok, opts} = Request.init(body_to(to))
+
+        assert {:ok, [{location, _value}], _summary, _record} =
+                 Request.replay_recorded(opts, recorded(%{"content-type" => "application/json"}))
+
+        refute Map.get(location, :in) in [:request_headers, :response_headers]
+      end
+    end
+
+    test "the signature declares the header beside the body, and only then" do
+      writes = fn to ->
+        Request |> CallAdapter.signature(body_to(to), true, false) |> Map.fetch!(:writes)
+      end
+
+      assert %{location: %{in: :response_headers, name: "Content-Type"}, at: []} in writes.(%{
+               "in" => "response_body"
+             })
+
+      refute Enum.any?(
+               writes.(%{"in" => "vars", "name" => "price"}),
+               &(&1.location.in == :response_headers)
+             )
+    end
+
+    test "in the response body phase the answer's type is replaced by the service's" do
+      script([{200, ~s({"text":"hej"})}])
+
+      pipeline =
+        Map.merge(
+          %{id: "p", name: "t", tenant_id: "tenant-1"},
+          Runner.prepare(
+            %{after: [step("a", body_to(%{"in" => "response_body"}, "response"))]},
+            %{tenant_id: "tenant-1"}
+          )
+        )
+
+      result =
+        Runner.run_body(
+          [pipeline],
+          :response_body,
+          "plain",
+          "text/plain",
+          Runner.exchange(@request)
+        )
+
+      assert result.body == ~s({"text":"hej"})
+      assert result.content_type == "application/json"
     end
   end
 

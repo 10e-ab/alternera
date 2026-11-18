@@ -84,9 +84,18 @@ offers what a Request step returns:
 
 | Output        | What it is | Where it may go |
 |---------------|------------|-----------------|
-| Response body | the body as it came to a whole body, as JSON (when it is JSON) to a JSON path or a variable | anywhere a Transform To may write, a path inside a variable too; one row at most |
+| Response body | the body as it came to a whole body, with the call's `Content-Type`; as JSON (when it is JSON) to a JSON path or a variable | anywhere a Transform To may write, a path inside a variable too; one row at most |
 | Status        | the status of the final response, after redirects and retries | a variable or a path inside one, or the response status |
 | Headers       | with a **key**, one header by name (any case); without one, all of them as an object of lower-case names | one header: a whole variable or a header of the step's side; all of them: a whole variable |
+
+A whole-body row takes the call's `Content-Type` with it: the request
+or the response it writes gets the service's type, in place of the one
+it had, since the type describes the bytes it now carries. A service
+that sends no `Content-Type` leaves the message's own, and so does a
+Headers row of the same step that writes that `Content-Type` itself:
+the row's value is the one written. A JSON path or a variable takes no
+type. To give the body another type, set it with a
+[Set](plugin-set.md) step after this one.
 
 A header sent twice reads as its values joined with `, `, and a header
 the response lacks writes nothing, so the variable stays unset. No two
@@ -308,15 +317,13 @@ targets:
   - output: status
     to:
       in: response_status
-  - output: headers
-    key: content-type
-    to:
-      in: response_headers
-      name: Content-Type
 ```
 
-Copy only the headers you mean to: `Server`, `Alt-Svc` and the like
-belong to the service, not to your API.
+The body row brings the service's `Content-Type` along, so a
+[Validate API definition](plugin-validate_api.md) check in After
+takes the answer as the service typed it. Copy any other header with a
+Headers row, and only the ones you mean to: `Server`, `Alt-Svc` and the
+like belong to the service, not to your API.
 
 A status outside **Success statuses** is still an `http_status` error,
 so the pipeline's [On error](pipelines.md#on-error) and those of the
