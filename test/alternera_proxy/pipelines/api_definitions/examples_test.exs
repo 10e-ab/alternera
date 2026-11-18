@@ -427,5 +427,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExamplesTest do
 
     assert {_stripped, examples, []} = Examples.extract(document)
     assert Enum.any?(examples, &(&1.operation == "GET /copy" and &1.key == "one"))
+
+    malformed =
+      put_in(document, ["paths", "/copy", "get", "parameters"], [
+        %{"$ref" => "#/paths/~1orders~1%zz/get/parameters/0"}
+      ])
+
+    assert {_stripped, examples, []} = Examples.extract(malformed)
+    refute Enum.any?(examples, &(&1.operation == "GET /copy"))
   end
 end
