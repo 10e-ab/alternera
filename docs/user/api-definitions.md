@@ -49,6 +49,13 @@ admins add a definition in one of four ways:
   from the file as it was (an anchor shared between two schemas, a
   schema written on one line in braces, a 3.0 schema it converted),
   which it wrote out fresh, without its comments.
+  The file's named examples (`examples` under a parameter, a request
+  body, a response or a header) are kept apart from the document, one
+  example for each key an operation's examples share: the key `found` on
+  the `id` parameter and on the 200 response is one scenario, a request
+  and the answer it gets. The import counts the examples it created,
+  updated and left unchanged, and names an example it could not keep
+  whole (one key on two request body media types keeps the JSON one).
 - **Generate** writes a document from the pipelines under the hosts you
   pick: an operation for every enabled pipeline, not private, with a method condition
   and a path template or an exact path (the **equals** operator), with its path parameters and the request and
@@ -430,7 +437,13 @@ place of a whole response, parameter, header, request body, path or
 callback: the registry holds schemas, so the reference goes under that
 object's `schema`. A reference anywhere a schema goes counts, a
 response's `default` included; one inside an `example` or `examples` is
-an example's data and does not.
+an example's data and does not. A document holding named examples
+(`examples:` under a parameter, body, response or header, or
+`components.examples`) is refused: examples are kept apart from the
+document, so re-import the file to move them out of it. A definition
+saved before examples were kept apart may still hold some: it saves as
+long as they stay as they are. A single `example` stays in the document,
+and so do the examples of a part only a webhook or a callback uses.
 
 **Find in document**, above the editor, marks every match of what you
 type (any case) and shows which of how many is current: Enter goes to
@@ -464,11 +477,17 @@ release on its own.
 picks another): the document is replaced, and the schemas in the file are created or updated
 under the namespace. A schema under the namespace that the new file no
 longer has is kept and listed as **No longer in the file**: delete it on
-the definition's **Schemas** tab once nothing uses it.
+the definition's **Schemas** tab once nothing uses it. The examples in
+the file are created or updated the same way, and one the new file no
+longer has is kept and listed under **Examples no longer in the file**.
+An example whose operation, parameter, status or media type the new
+document no longer has is kept too, but left out of what is written.
 
 **Download** writes the saved document out as a YAML file that stands on
 its own: each schema's text goes back under `components.schemas`, with
-its comments, and the references to it point there again. Its `servers`
+its comments, and the references to it point there again. Each example
+goes back under its key, on the parameters, request body and responses
+it names, the rest of the file as it was. Its `servers`
 say the base path: the document's own are kept when they give the same
 one, and otherwise replaced by the base path (or dropped, with none), so
 the file imports with the base path the definition has now.
@@ -520,7 +539,9 @@ version is suggested; **Patch**, **Minor** and **Major** fill in the
 others), add notes, and press **Release**. A version is released once:
 releasing `1.4.0` again is refused.
 
-A release keeps the document and every schema it reaches, with its body.
+A release keeps the document and every schema it reaches, with its body,
+and the definition's examples; an example changed since counts as a
+difference too.
 Later edits of the definition or of its schemas do not change it.
 
 ### Libraries a definition uses

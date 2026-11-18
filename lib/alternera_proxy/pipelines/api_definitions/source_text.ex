@@ -80,6 +80,338 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
     }
   end
 
+  # The key paths, list items left out, under which an `examples:` key is
+  # a map of named examples that `Examples.extract/1` reads out (`*` any
+  # one key). `components.pathItems` items take the path item patterns.
+  @item_examples [
+    ~w(parameters examples),
+    ~w(* parameters examples),
+    ~w(* requestBody content * examples),
+    ~w(* responses * content * examples),
+    ~w(* responses * headers * examples)
+  ]
+  @example_paths Enum.map(@item_examples, &["paths", "*" | &1]) ++
+                   Enum.map(@item_examples, &["components", "pathItems", "*" | &1]) ++
+                   [
+                     ~w(components parameters * examples),
+                     ~w(components headers * examples),
+                     ~w(components requestBodies * content * examples),
+                     ~w(components responses * content * examples),
+                     ~w(components responses * headers * examples)
+                   ]
+
+  @doc """
+  The document's text `text` without the named examples
+  `Examples.extract/1` takes out of it, `expected` the map it gives:
+  `{text, rewritten?}`. Each `examples:` block at one of those positions
+  goes, its lines and the lines under it, and so does `components.examples`
+  when `expected` keeps none of it (and `components:` when nothing is left
+  under it); every other line stays, comments included. A text that does
+  not read back as `expected` (an `examples:` in flow style inside a line,
+  or one that starts a list item) is written from the map instead,
+  `rewritten?` true.
+  """
+  @spec drop_examples(String.t(), map()) :: {String.t(), boolean()}
+  def drop_examples(text, expected) do
+    lines = String.split(text, "\n")
+    drop_components_examples? = get_in(expected, ["components", "examples"]) == nil
+
+    ranges =
+      lines
+      |> nodes()
+      |> Enum.filter(fn node ->
+        keys = Enum.filter(node.path, &is_binary/1)
+
+        node.kind == :key and not node.dash? and List.last(keys) == "examples" and
+          (example_path?(keys) or (drop_components_examples? and keys == ~w(components examples)))
+      end)
+      |> Enum.map(&{&1.index, node_end(lines, &1)})
+
+    kept =
+      lines
+      |> Enum.with_index()
+      |> Enum.reject(fn {_line, i} ->
+        Enum.any?(ranges, fn {first, last} -> i >= first and i <= last end)
+      end)
+      |> Enum.map(&elem(&1, 0))
+      |> drop_empty_top_key("components")
+      |> Enum.join("\n")
+
+    checked(kept, expected)
+  end
+
+  @doc """
+  `text`, which reads as `document`, with the named examples `expanded`
+  has beyond it (`Examples.expand/2` of `document`) written in: an
+  `examples:` block under each object that gained one, indented as that
+  object's other keys, every other line as it was. When `expanded` differs
+  from `document` in anything else (a shared parameter or body copied into
+  an operation to carry its example), or the result does not read back as
+  `expanded`, the text is written from `expanded` instead. `{text,
+  rewritten?}`.
+  """
+  @spec put_examples(String.t(), map(), map()) :: {String.t(), boolean()}
+  def put_examples(text, document, expanded) do
+    if document == expanded do
+      {text, false}
+    else
+      with {:ok, inserts} <- inserts(document, expanded, []),
+           lines = String.split(text, "\n"),
+           {:ok, lines} <- insert_all(lines, nodes(lines), inserts) do
+        checked(Enum.join(lines, "\n"), expanded)
+      else
+        :incompatible -> {YamlSource.write(expanded), true}
+      end
+    end
+  end
+
+  # The objects that gained an `examples` key and nothing else, by path
+  # (`{:item, n}` for a list element), or `:incompatible`.
+  defp inserts(same, same, _path), do: {:ok, []}
+
+  defp inserts(%{} = before, %{"examples" => examples} = after_, path)
+       when not is_map_key(before, "examples") do
+    if Map.delete(after_, "examples") == before,
+      do: {:ok, [{Enum.reverse(path), examples}]},
+      else: inserts_in(before, after_, path)
+  end
+
+  defp inserts(%{} = before, %{} = after_, path), do: inserts_in(before, after_, path)
+
+  defp inserts(before, after_, path)
+       when is_list(before) and is_list(after_) and length(before) == length(after_) do
+    before
+    |> Enum.zip(after_)
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, []}, fn {{b, a}, i}, {:ok, acc} ->
+      case inserts(b, a, [{:item, i} | path]) do
+        {:ok, more} -> {:cont, {:ok, acc ++ more}}
+        :incompatible -> {:halt, :incompatible}
+      end
+    end)
+  end
+
+  defp inserts(_before, _after, _path), do: :incompatible
+
+  defp inserts_in(before, after_, path) do
+    if Enum.sort(Map.keys(before)) == Enum.sort(Map.keys(after_)) do
+      Enum.reduce_while(before, {:ok, []}, fn {key, value}, {:ok, acc} ->
+        case inserts(value, Map.fetch!(after_, key), [to_string(key) | path]) do
+          {:ok, more} -> {:cont, {:ok, acc ++ more}}
+          :incompatible -> {:halt, :incompatible}
+        end
+      end)
+    else
+      :incompatible
+    end
+  end
+
+  # Each block written after the last line of its object, bottom first so
+  # the indexes above stay put.
+  defp insert_all(lines, nodes, inserts) do
+    by_path = Map.new(nodes, &{&1.path, &1})
+
+    inserts
+    |> Enum.reduce_while({:ok, []}, fn {path, examples}, {:ok, acc} ->
+      case Map.fetch(by_path, path) do
+        {:ok, %{inline?: false} = node} ->
+          case child_column(lines, node) do
+            nil -> {:halt, :incompatible}
+            col -> {:cont, {:ok, [{node_end(lines, node), col, examples} | acc]}}
+          end
+
+        _flow_or_missing ->
+          {:halt, :incompatible}
+      end
+    end)
+    |> case do
+      {:ok, at} ->
+        lines =
+          at
+          |> Enum.sort_by(&elem(&1, 0), :desc)
+          |> Enum.reduce(lines, fn {last, col, examples}, lines ->
+            insert_after(lines, last, yaml_lines(%{"examples" => examples}, col))
+          end)
+
+        {:ok, lines}
+
+      :incompatible ->
+        :incompatible
+    end
+  end
+
+  # The column the object's keys are at: a list item's first key (on its
+  # dash line or under it), a mapping key's first child line.
+  defp child_column(_lines, %{kind: :item, key_col: col}) when is_integer(col), do: col
+
+  defp child_column(lines, node) do
+    lines
+    |> Enum.drop(node.index + 1)
+    |> Enum.take(node_end(lines, node) - node.index)
+    |> Enum.reject(&blank_or_comment?/1)
+    |> case do
+      [first | _rest] -> YamlText.indent(first)
+      [] -> nil
+    end
+  end
+
+  defp example_path?(path) do
+    Enum.any?(@example_paths, fn pattern ->
+      length(pattern) == length(path) and
+        Enum.all?(Enum.zip(pattern, path), fn {want, got} -> want == "*" or want == got end)
+    end)
+  end
+
+  # Every block mapping key and list item of `lines`, with its path from
+  # the top (`{:item, n}` for the n-th element of a sequence): `%{index,
+  # path, kind (:key | :item), col (the key's, or the dash's), dash? (a key
+  # on a dash line), inline? (a key with its value on its line), key_col
+  # (a list item's key on its dash line)}`. The lines of a block scalar are
+  # skipped.
+  defp nodes(lines) do
+    {nodes, _stack, _scalar} =
+      lines
+      |> Enum.with_index()
+      |> Enum.reduce({[], [], nil}, fn {line, index}, {acc, stack, scalar} ->
+        trimmed = String.trim(line)
+        indent = YamlText.indent(line)
+
+        cond do
+          scalar != nil and (trimmed == "" or indent > scalar) ->
+            {acc, stack, scalar}
+
+          trimmed == "" or String.starts_with?(trimmed, "#") ->
+            {acc, stack, nil}
+
+          true ->
+            line_nodes(line, index, acc, stack)
+        end
+      end)
+
+    Enum.reverse(nodes)
+  end
+
+  # A list item's dash: the item node, the stack with the item on it, and
+  # what follows the dash on the line.
+  defp list_item(line, index, acc, stack, whole, spaces) do
+    dash_col = String.length(spaces)
+    stack = Enum.drop_while(stack, fn {c, _seg} -> c > dash_col end)
+
+    {stack, n} =
+      case stack do
+        [{^dash_col, {:item, n}} | rest] -> {rest, n + 1}
+        _other -> {stack, 0}
+      end
+
+    stack = [{dash_col, {:item, n}} | stack]
+    rest = binary_part(line, byte_size(whole), byte_size(line) - byte_size(whole))
+    key_col = if key_text(rest), do: String.length(whole), else: nil
+
+    item = %{
+      index: index,
+      path: path(stack),
+      kind: :item,
+      col: dash_col,
+      dash?: false,
+      inline?: false,
+      key_col: key_col
+    }
+
+    {stack, [item | acc], rest, String.length(whole), true}
+  end
+
+  @dash ~r/\A(\s*)-(\s+|\z)/
+  @key ~r/\A(?:"([^"]*)"|'([^']*)'|([^\s#"'\[{][^:]*?))\s*:(?:\s+(.*?))?\s*\z/
+
+  defp line_nodes(line, index, acc, stack) do
+    {stack, acc, rest, col, dash?} =
+      case Regex.run(@dash, line) do
+        [whole, spaces, _gap] ->
+          list_item(line, index, acc, stack, whole, spaces)
+
+        nil ->
+          {stack, acc, String.trim_leading(line), YamlText.indent(line), false}
+      end
+
+    case key_text(rest) do
+      {key, value} ->
+        stack = Enum.drop_while(stack, fn {c, _seg} -> c >= col end)
+        stack = [{col, key} | stack]
+        inline? = value not in [nil, ""] and not String.starts_with?(value, "#")
+        scalar = if YamlText.block_scalar?(line), do: col, else: nil
+
+        node = %{
+          index: index,
+          path: path(stack),
+          kind: :key,
+          col: col,
+          dash?: dash?,
+          inline?: inline? and scalar == nil,
+          key_col: nil
+        }
+
+        {[node | acc], stack, scalar}
+
+      nil ->
+        {acc, stack, nil}
+    end
+  end
+
+  defp key_text(text) do
+    case Regex.run(@key, text) do
+      [_all | groups] ->
+        [double, single, plain | value] = groups ++ List.duplicate("", 4 - length(groups))
+        key = Enum.find([double, single, plain], &(&1 != "")) || ""
+        {key, List.first(value)}
+
+      nil ->
+        nil
+    end
+  end
+
+  defp path(stack), do: stack |> Enum.reverse() |> Enum.map(&elem(&1, 1))
+
+  # The last line of a node's block: the lines under it indented deeper
+  # than its column, trailing blank and comment lines left to what follows.
+  defp node_end(lines, node) do
+    lines
+    |> Enum.drop(node.index + 1)
+    |> Enum.with_index(node.index + 1)
+    |> Enum.take_while(fn {line, _i} ->
+      blank_or_comment?(line) or YamlText.indent(line) > node.col
+    end)
+    |> Enum.reverse()
+    |> Enum.drop_while(fn {line, _i} -> blank_or_comment?(line) end)
+    |> case do
+      [{_line, last} | _rest] -> last
+      [] -> node.index
+    end
+  end
+
+  # A top-level `key:` with nothing under it left goes.
+  defp drop_empty_top_key(lines, key) do
+    case Enum.find_index(lines, &Regex.match?(~r/\A#{key}\s*:\s*(#.*)?\z/, &1)) do
+      nil ->
+        lines
+
+      index ->
+        under =
+          lines
+          |> Enum.drop(index + 1)
+          |> Enum.take_while(
+            &(String.trim(&1) == "" or String.starts_with?(&1, " ") or
+                String.starts_with?(String.trim(&1), "#"))
+          )
+
+        if Enum.all?(
+             under,
+             &(String.trim(&1) == "" or String.starts_with?(String.trim(&1), "#"))
+           ),
+           do: List.delete_at(lines, index),
+           else: lines
+    end
+  end
+
   @doc """
   The stored document's text with the texts of the schemas it reaches
   under `components.schemas`, as `OpenApi.merge/3` gives the map:

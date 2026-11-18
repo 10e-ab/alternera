@@ -39,6 +39,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitionRelease
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
@@ -191,15 +192,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
   @doc """
   What a release of `definition` holds as the tenant's registry and
   releases stand now (see the moduledoc): `{:ok, attrs}` with `name`,
-  `namespace`, `revision`, `base_path`, `document`, `schemas` and
-  `dependencies`, or `{:error, message}`. Also the preview of a release.
+  `namespace`, `revision`, `base_path`, `document`, `schemas`, `examples`
+  (the definition's `ApiExample`s as stored, `%{"operation", "key",
+  "revision", "body"}` by operation and key) and `dependencies`, or
+  `{:error, message}`. Also the preview of a release.
   """
   @spec contents(String.t(), ApiDefinition.t()) :: {:ok, map()} | {:error, String.t()}
   def contents(tenant_id, definition) do
     with {:ok, ranges} <- dependencies(definition.document),
          {:ok, deps} <- dependency_releases(tenant_id, definition.namespace, ranges),
          {:ok, revisions} <- current_revisions(tenant_id),
-         {:ok, schemas} <- reach_all(tenant_id, definition, revisions, deps) do
+         {:ok, schemas} <- reach_all(tenant_id, definition, revisions, deps),
+         {:ok, examples} <- examples(tenant_id, definition) do
       {:ok,
        %{
          name: definition.name,
@@ -208,6 +212,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
          base_path: definition.base_path,
          document: definition.document,
          schemas: schemas,
+         examples: examples,
          dependencies: Map.new(deps, fn {namespace, release} -> {namespace, release.version} end)
        }}
     end
@@ -224,6 +229,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
           | {:namespace, String.t(), String.t()}
           | {:base_path, String.t() | nil, String.t() | nil}
           | {:schema, String.t(), pos_integer() | nil, pos_integer() | nil}
+          | {:example, String.t(), pos_integer() | nil, pos_integer() | nil}
           | {:dependency, String.t(), String.t() | nil, String.t() | nil}
 
   @doc """
@@ -258,6 +264,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
       namespace ++
       base_path ++
       changed_schemas(release.schemas || %{}, attrs.schemas) ++
+      changed_examples(release.examples || [], Map.get(attrs, :examples, [])) ++
       for {namespace, from, to} <- differing(release.dependencies || %{}, attrs.dependencies),
           do: {:dependency, namespace, from, to}
   end
@@ -276,6 +283,27 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
       if body(from) == body(to),
         do: [],
         else: [{:schema, name, revision(from), revision(to)}]
+    end)
+  end
+
+  # An example whose body differs, or that one side lacks, by operation and key.
+  defp changed_examples(old, new) do
+    by_scenario = fn list -> Map.new(list, &{"#{&1["operation"]} #{&1["key"]}", &1}) end
+    old = by_scenario.(old)
+    new = by_scenario.(new)
+
+    old
+    |> Map.keys()
+    |> Enum.concat(Map.keys(new))
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.flat_map(fn label ->
+      from = Map.get(old, label)
+      to = Map.get(new, label)
+
+      if body(from) == body(to),
+        do: [],
+        else: [{:example, label, revision(from), revision(to)}]
     end)
   end
 
@@ -312,6 +340,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
   def describe_change({:schema, name, from, to}),
     do: "schema #{name} changed (revision #{from} → #{to})"
 
+  def describe_change({:example, label, nil, to}), do: "example #{label} added (revision #{to})"
+
+  def describe_change({:example, label, from, nil}),
+    do: "example #{label} removed (was revision #{from})"
+
+  def describe_change({:example, label, from, to}),
+    do: "example #{label} changed (revision #{from} → #{to})"
+
   def describe_change({:dependency, namespace, nil, to}), do: "takes #{namespace} #{to}"
 
   def describe_change({:dependency, namespace, from, nil}),
@@ -322,6 +358,26 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
 
   defp path(nil), do: "none"
   defp path(path), do: path
+
+  defp examples(tenant_id, definition) do
+    case ApiExamples.rows(tenant_id, definition.id) do
+      {:ok, rows} ->
+        {:ok,
+         for(
+           row <- rows,
+           do: %{
+             "operation" => row.operation,
+             "key" => row.key,
+             "revision" => row.revision,
+             "body" => row.body
+           }
+         )}
+
+      # Logged by `rows/2`.
+      {:error, _error} ->
+        {:error, "the definition's examples could not be read"}
+    end
+  end
 
   defp current_revisions(tenant_id) do
     case SchemaRegistry.current_revisions(tenant_id) do

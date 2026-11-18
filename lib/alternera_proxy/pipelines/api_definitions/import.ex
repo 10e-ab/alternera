@@ -10,8 +10,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
   schema and the document are saved as their part of the file, comments
   and key order kept; a part whose text could not be cut as it was (an
   anchor shared between schemas, flow style, a 3.0 schema converted) is
-  written from its map, and named in the result's `rewritten`. In one
-  transaction, as the importing user:
+  written from its map, and named in the result's `rewritten`.
+
+  The document's named examples are read out of it too
+  (`Examples.extract/1`): each `examples` entry under one key across an
+  operation's parameters, request body and responses makes one scenario,
+  an `ApiExample` row, and the stored text has its `examples:` blocks cut
+  out, comments kept (`SourceText.drop_examples/2`; written from the map,
+  and named in `rewritten`, when the cut could not be made). What the file
+  holds that a scenario cannot (a key on two body media types) is named in
+  `example_notes`. In one transaction, as the importing user:
 
     * each schema of the file is created, or updated when its text differs
       from the stored one (a new revision); one whose text is the same is
@@ -21,10 +29,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
     * the definition is created, or its document replaced (a new revision
       when it changed). A new one given no base path takes the path the
       file's `servers` agree on (`BasePath.from_servers/1`); a re-import
-      keeps the definition's.
+      keeps the definition's;
+    * each scenario is created, or updated when its text differs, after the
+      definition, its save check given the new document
+      (`definition_document`).
 
-  Anything refused rolls all of it back. A schema under the namespace that
-  the file no longer has is kept, and named in the result's `dropped`, for
+  Anything refused rolls all of it back. A schema under the namespace, or
+  an example of the definition, that the file no longer has is kept, and
+  named in the result's `dropped` (`examples.dropped`), for
   the user to delete by hand once nothing uses it (a decision: a re-import
   never deletes).
 
@@ -37,8 +49,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
 
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
+  alias AlterneraProxy.Pipelines.ApiExample
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Repo
@@ -56,7 +70,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
           updated: [String.t()],
           unchanged: [String.t()],
           dropped: [String.t()],
-          rewritten: [String.t()]
+          rewritten: [String.t()],
+          examples: %{
+            created: [String.t()],
+            updated: [String.t()],
+            unchanged: [String.t()],
+            dropped: [String.t()]
+          },
+          example_notes: [String.t()]
         }
 
   @doc "The largest file read, in bytes."
@@ -79,8 +100,26 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
          {document, schemas} = parsed |> OpenApi.to_31() |> OpenApi.split(namespace),
          :ok <- schema_names(schemas) do
       texts = SourceText.split(text, namespace, {document, schemas})
+      {stripped, examples, example_notes} = Examples.extract(document)
+      texts = drop_examples(texts, stripped)
       target = base_path_from_servers(target, parsed)
-      transaction(tenant_id, actor, target, texts, schemas, version)
+
+      with {:ok, result} <-
+             transaction(tenant_id, actor, target, texts, schemas, version, examples) do
+        {:ok, Map.put(result, :example_notes, example_notes)}
+      end
+    end
+  end
+
+  # The document's text without the named examples the import takes out
+  # of it into `ApiExample`s.
+  defp drop_examples(texts, stripped) do
+    case SourceText.drop_examples(texts.document, stripped) do
+      {text, false} ->
+        %{texts | document: text}
+
+      {text, true} ->
+        %{texts | document: text, rewritten: Enum.uniq(["document" | texts.rewritten])}
     end
   end
 
@@ -156,15 +195,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
     end
   end
 
-  defp transaction(tenant_id, actor, target, texts, schemas, version) do
+  defp transaction(tenant_id, actor, target, texts, schemas, version, examples) do
     opts = [actor: actor, tenant: tenant_id]
 
     Repo.transaction(fn ->
       with {:ok, stored} <- stored_schemas(tenant_id, namespace(target), opts),
            {:ok, written} <- write_schemas(tenant_id, schemas, texts.schemas, stored, opts),
-           {:ok, definition} <- write_definition(tenant_id, target, texts.document, opts) do
+           {:ok, definition} <- write_definition(tenant_id, target, texts.document, opts),
+           {:ok, examples} <- write_examples(tenant_id, definition, examples, opts) do
         Map.merge(written, %{
           definition: definition,
+          examples: examples,
           version: version,
           rewritten: texts.rewritten,
           dropped: stored |> Map.keys() |> Enum.reject(&Map.has_key?(schemas, &1)) |> Enum.sort()
@@ -276,6 +317,97 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
 
   defp definition_written({:error, error}),
     do: {:error, ["The definition: #{error_text(error)}"]}
+
+  # Each example of the file created, updated when its body differs, or
+  # left; one the definition has that the file no longer does is kept and
+  # named (an import never deletes), as for schemas.
+  defp write_examples(tenant_id, definition, examples, opts) do
+    with {:ok, stored} <- stored_examples(tenant_id, definition, opts) do
+      opts = Keyword.put(opts, :context, %{definition_document: definition.document})
+      acc = %{created: [], updated: [], unchanged: []}
+
+      examples
+      |> Enum.reduce_while({:ok, acc}, fn example, {:ok, acc} ->
+        label = label(example)
+
+        case write_example(
+               tenant_id,
+               definition,
+               example,
+               Map.get(stored, {example.operation, example.key}),
+               opts
+             ) do
+          {:ok, kind} -> {:cont, {:ok, Map.update!(acc, kind, &[label | &1])}}
+          {:error, message} -> {:halt, {:error, [message]}}
+        end
+      end)
+      |> case do
+        {:ok, acc} ->
+          in_file = MapSet.new(examples, &{&1.operation, &1.key})
+
+          dropped =
+            for {pair, row} <- stored, not MapSet.member?(in_file, pair), do: label(row)
+
+          {:ok,
+           acc
+           |> Map.new(fn {kind, labels} -> {kind, Enum.reverse(labels)} end)
+           |> Map.put(:dropped, Enum.sort(dropped))}
+
+        error ->
+          error
+      end
+    end
+  end
+
+  defp stored_examples(tenant_id, definition, opts) do
+    ApiExample
+    |> Ash.Query.filter(tenant_id == ^tenant_id and api_definition_id == ^definition.id)
+    |> Ash.read(opts)
+    |> case do
+      {:ok, rows} ->
+        {:ok, Map.new(rows, &{{&1.operation, &1.key}, &1})}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the examples of API definition #{definition.id}: #{inspect(error)}"
+        )
+
+        {:error, ["The definition's examples could not be read"]}
+    end
+  end
+
+  defp write_example(tenant_id, definition, example, nil, opts) do
+    %{
+      tenant_id: tenant_id,
+      api_definition_id: definition.id,
+      operation: example.operation,
+      key: example.key,
+      body: example.body
+    }
+    |> ApiExample.create(opts)
+    |> example_written(example, :created)
+  end
+
+  defp write_example(_tenant_id, _definition, %{body: body}, %ApiExample{body: body}, _opts),
+    do: {:ok, :unchanged}
+
+  defp write_example(_tenant_id, _definition, example, row, opts) do
+    row
+    |> ApiExample.update(%{body: example.body}, opts)
+    |> example_written(example, :updated)
+  end
+
+  defp example_written({:ok, _row}, _example, kind), do: {:ok, kind}
+
+  defp example_written({:error, error}, example, _kind),
+    do: {:error, "Example #{label(example)}: #{error_text(error)}"}
+
+  defp label(%{operation: operation, key: key}), do: "#{operation} #{key}"
+
+  defp refused_text(%Ash.Changeset{resource: ApiExample} = changeset),
+    do:
+      "Example #{Ash.Changeset.get_attribute(changeset, :operation)} " <>
+        "#{Ash.Changeset.get_attribute(changeset, :key)}: #{error_text(changeset)}"
 
   defp refused_text(%Ash.Changeset{resource: Schema} = changeset),
     do: "Schema #{Ash.Changeset.get_attribute(changeset, :name)}: #{error_text(changeset)}"

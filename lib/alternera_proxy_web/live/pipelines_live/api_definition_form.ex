@@ -320,9 +320,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
   written without their comments), else a success.
   """
   def import_result_kind(result) do
-    if Map.get(result, :dropped, []) == [] and Map.get(result, :rewritten, []) == [],
-      do: :success,
-      else: :warning
+    examples = Map.get(result, :examples, %{})
+
+    if Map.get(result, :dropped, []) == [] and Map.get(result, :rewritten, []) == [] and
+         Map.get(examples, :dropped, []) == [] and Map.get(result, :example_notes, []) == [],
+       do: :success,
+       else: :warning
   end
 
   @doc """
@@ -353,6 +356,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
       <p :if={Map.get(@result, :rewritten, []) != []} id={@id <> "-rewritten"} class="text-xs">
         Written without their comments: <span class="font-mono">{Enum.join(@result.rewritten, ", ")}</span>. They could not be cut from the file as written (an anchor shared with another part, flow style, or a 3.0 schema converted to 3.1), so they were written out fresh.
       </p>
+      <p :if={examples_count(@result) > 0} id={@id <> "-examples"}>
+        Examples: {length(@result.examples.created)} created, {length(@result.examples.updated)} updated, {length(
+          @result.examples.unchanged
+        )} unchanged.
+      </p>
+      <div :if={Map.get(@result, :example_notes, []) != []} id={@id <> "-example-notes"}>
+        <p class="font-medium">Examples left out</p>
+        <ul class="mt-1 list-disc pl-5 text-xs">
+          <li :for={note <- @result.example_notes}>{note}</li>
+        </ul>
+      </div>
+      <div
+        :if={get_in(@result, [:examples, :dropped]) not in [nil, []]}
+        id={@id <> "-examples-dropped"}
+      >
+        <p class="font-medium">Examples no longer in the file</p>
+        <p class="text-xs">
+          The definition has these examples and the file does not. They are kept.
+        </p>
+        <ul class="mt-1 list-disc pl-5 text-xs font-mono">
+          <li :for={label <- @result.examples.dropped}>{label}</li>
+        </ul>
+      </div>
       <div :if={@result.dropped != []} id={@id <> "-dropped"}>
         <p class="font-medium">No longer in the file</p>
         <p class="text-xs">
@@ -365,6 +391,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
     </div>
     """
   end
+
+  defp examples_count(%{examples: %{} = examples}),
+    do:
+      Enum.sum(
+        for kind <- [:created, :updated, :unchanged, :dropped],
+            do: length(Map.get(examples, kind, []))
+      )
+
+  defp examples_count(_result), do: 0
 
   ## The form's inputs
 

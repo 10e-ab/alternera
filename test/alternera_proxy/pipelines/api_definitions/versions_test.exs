@@ -317,8 +317,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
                   %{"description" => "ok"}
                   |> Map.merge(json.(%{"type" => "array"}))
                   |> put_in(
-                    ["content", "application/json", "examples"],
-                    %{"raw" => %{"value" => %{"$ref" => "registry:common/Example"}}}
+                    ["content", "application/json", "example"],
+                    %{"$ref" => "registry:common/Example"}
                   ),
                 "default" => Map.merge(%{"description" => "error"}, json.(%{"$ref" => error_ref}))
               }

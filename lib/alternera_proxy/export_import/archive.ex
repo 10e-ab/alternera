@@ -11,6 +11,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.ExportImport.ApiDefinitionImport
   alias AlterneraProxy.ExportImport.{Exporter, Format}
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Testing.TestMasking
   alias AlterneraProxy.YamlValues
 
@@ -225,7 +226,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
   # A definition's reverse site is written by its name; without the names
   # (logged) it keeps the id, which an import then reports as unknown. Its
-  # releases go with it; without them (logged) it goes alone.
+  # releases and examples go with it; without them (logged) it goes alone.
   defp export_api_definitions([], _tenant_id), do: []
 
   defp export_api_definitions(definitions, tenant_id) do
@@ -241,9 +242,21 @@ defmodule AlterneraProxy.ExportImport.Archive do
         :error -> %{}
       end
 
+    # Logged by `for_export/2`; without them each definition goes alone.
+    examples =
+      case ApiExamples.for_export(tenant_id, nil) do
+        {:ok, examples} -> examples
+        :error -> %{}
+      end
+
     Enum.map(
       definitions,
-      &ApiDefinitionImport.document(&1, names, Map.get(releases, &1.id, []))
+      &ApiDefinitionImport.document(
+        &1,
+        names,
+        Map.get(releases, &1.id, []),
+        Map.get(examples, &1.id, [])
+      )
     )
   end
 
