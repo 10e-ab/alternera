@@ -12,7 +12,10 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   and the bodies arrive later, in the forwarder's or codec's process, so
   their outcomes are folded in here: an entry with the same path gains a
   key named after the phase (`response`, `request_body`, `response_body`)
-  with the outcome, the plugin's summary and the error; a node the
+  with the outcome, the plugin's summary and the error, and when the
+  entry is the head phase's placeholder for a step that runs in a body
+  phase (`:skipped`, nothing more), the entry's own `outcome` becomes the
+  phase's (the executions list reads it); a node the
   request phase never visited (a response-side step, an On error step) is
   appended as an entry of its own. A failed step marks the execution
   `success: false` with its error unless an earlier failure already did.
@@ -373,10 +376,43 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     path = Map.get(outcome, :path)
 
     case path && Enum.find_index(steps, &(Map.get(&1, :path) == path)) do
-      nil -> steps ++ [summary(outcome)]
-      index -> List.update_at(steps, index, &Map.put(&1, phase, entry(outcome)))
+      nil ->
+        steps ++ [summary(outcome)]
+
+      index ->
+        List.update_at(steps, index, &(&1 |> Map.put(phase, entry(outcome)) |> ran(outcome)))
     end
   end
+
+  # The head phase records a step that runs in a body phase as `:skipped`
+  # with nothing more (`Runner`'s walk: every step of the side gets an
+  # outcome there), a placeholder. When the body phase ran it, its outcome
+  # replaces the placeholder's, so the entry says what the step did, as a
+  # Choice the head phase passes says what the body phase decided. A
+  # Choice's branch and a Try's catch come with it. The error, the
+  # summary, the time and the rest stay on the phase's sub-entry alone:
+  # `costs/1` and `timeouts/1` read both, and would count them twice.
+  @lifted_keys [:branch, :branch_name, :caught]
+
+  defp ran(entry, %{outcome: outcome} = later) when outcome != :skipped do
+    if placeholder?(entry) do
+      Enum.reduce(@lifted_keys, %{entry | outcome: outcome}, fn key, entry ->
+        case Map.get(later, key) do
+          nil -> entry
+          value -> Map.put(entry, key, value)
+        end
+      end)
+    else
+      entry
+    end
+  end
+
+  defp ran(entry, _later), do: entry
+
+  defp placeholder?(%{outcome: :skipped} = entry),
+    do: Map.get(entry, :summary, %{}) == %{} and is_nil(Map.get(entry, :error))
+
+  defp placeholder?(_entry), do: false
 
   defp entry(outcome),
     do: Map.drop(summary(outcome), [:id, :path, :section, :side, :plugin, :type])

@@ -49,6 +49,69 @@ defmodule AlterneraProxy.Pipelines.StepOutcomesTest do
     assert recorded.execution_data.success
   end
 
+  # F46: the head phase records a step that runs in a body phase as
+  # `:skipped` and nothing more.
+  defp placeholder(index, plugin),
+    do: %{request_step(index, plugin) | outcome: :skipped}
+
+  test "a body phase's outcome replaces the head phase's placeholder" do
+    [recorded] =
+      StepOutcomes.record(
+        [pipeline("p", [placeholder(0, "validate_api"), placeholder(1, "transform")])],
+        :request_body,
+        %{
+          "p" => [
+            outcome("on_receive/0", "validate_api", :applied),
+            outcome("on_receive/1", "transform", :failed, "boom")
+          ]
+        }
+      )
+
+    assert [
+             %{outcome: :applied, request_body: %{outcome: :applied}},
+             %{outcome: :failed, request_body: %{outcome: :failed, error: "boom"}} = failed
+           ] = recorded.execution_data.summary.steps
+
+    # The error stays on the phase's sub-entry alone.
+    refute Map.has_key?(failed, :error)
+  end
+
+  test "a choice's branch comes with its body phase's outcome" do
+    later =
+      outcome("on_receive/0", nil, :branched)
+      |> Map.merge(%{branch: 1, branch_name: "bad file"})
+
+    [recorded] =
+      StepOutcomes.record(
+        [pipeline("p", [placeholder(0, nil)])],
+        :request_body,
+        %{"p" => [later]}
+      )
+
+    assert [%{outcome: :branched, branch: 1, branch_name: "bad file"}] =
+             recorded.execution_data.summary.steps
+  end
+
+  test "a head phase's own skip, or a body phase's skip, keeps the entry's outcome" do
+    reasoned = %{placeholder(0, "transform") | summary: %{reason: "disabled by configuration"}}
+
+    [recorded] =
+      StepOutcomes.record(
+        [pipeline("p", [reasoned, placeholder(1, "transform"), request_step(2, "transform")])],
+        :request_body,
+        %{
+          "p" => [
+            outcome("on_receive/0", "transform", :applied),
+            outcome("on_receive/1", "transform", :skipped),
+            outcome("on_receive/2", "transform", :failed, "boom")
+          ]
+        }
+      )
+
+    assert [%{outcome: :skipped}, %{outcome: :skipped}, %{outcome: :applied}] =
+             recorded.execution_data.summary.steps
+  end
+
   test "a node the request phase did not visit gets an entry of its own" do
     [recorded] =
       StepOutcomes.record(
