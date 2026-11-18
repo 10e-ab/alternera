@@ -215,6 +215,22 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       end
     end
 
+    test "a cookie value as sent with ; is a gap" do
+      body = %{
+        "request" => %{
+          "path" => %{"id" => "1"},
+          "cookies" => %{"session" => %{"serializedValue" => "s1; admin=1"}}
+        }
+      }
+
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      refute Map.has_key?(request.headers, "Cookie")
+
+      assert request.gaps == [
+               "cookie parameter session holds ;, which would start another cookie"
+             ]
+    end
+
     test "a header is sent once whatever its case; Try's own Content-Type wins" do
       body = %{
         "request" => %{

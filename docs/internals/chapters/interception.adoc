@@ -6947,7 +6947,7 @@ header value or a value written as sent holding a control character, a header na
 is not a token (`H1Grammar.token?/1`), a header name given twice in
 different cases, a `.` or `..` path value and a path value written as
 sent holding `/`, `?`, `#` or a space, and a query value written as sent holding
-`#` or a space, are gaps; the `Cookie` and `Content-Type`
+`#` or a space, and a cookie value written as sent holding `;`, are gaps; the `Cookie` and `Content-Type`
 it writes itself win over an example's); and the body, a
 `serializedValue` as it is, a `value` or `dataValue` JSON-encoded under
 a JSON media type (`application/json` or `+json`) and sent as it is when

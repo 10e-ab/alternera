@@ -18,8 +18,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       sent, with a control character (a line break), a header name that is not an HTTP token,
       a path value of `.` or `..`, a path value written as sent with a
       `/`, `?`, `#` or a space, a query value written as sent with a `#` or a
-      space, and a second spelling of a header name are gaps.
-      The `Cookie` and `Content-Type` Try writes win over an example's.
+      space, a cookie value written as sent with a `;`, and a second
+      spelling of a header name are gaps. The `Cookie` and `Content-Type`
+      Try writes win over an example's.
     * **Body**: a `serializedValue` as it is; a `value` or `dataValue`
       JSON-encoded under a JSON media type and sent as it is when it is
       text under any other; anything else, and an `externalValue` (the
@@ -226,7 +227,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
         {name, value, parameter}, {pairs, gaps} ->
           with {:ok, more} <- pairs(name, value, parameter, in_),
                :ok <- header_safe(in_, value, Enum.map(more, &elem(&1, 1))),
-               :ok <- in_query(in_, value, Enum.map(more, &elem(&1, 1))) do
+               :ok <- as_sent(in_, value, Enum.map(more, &elem(&1, 1))) do
             {pairs ++ Enum.map(more, fn {name, text} -> {name, encode(text, value)} end), gaps}
           else
             {:gap, why} -> {pairs, gaps ++ ["#{in_} parameter #{name} #{why}"]}
@@ -321,13 +322,20 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
   # A query value written as sent is not encoded either: a `#` would end
   # the query and a space the URL.
-  defp in_query("query", {:raw, _text}, texts) do
+  defp as_sent("query", {:raw, _text}, texts) do
     if Enum.any?(texts, &String.contains?(&1, ["#", " "])),
       do: {:gap, "holds # or a space, which would end the query"},
       else: :ok
   end
 
-  defp in_query(_in, _value, _texts), do: :ok
+  # A cookie's value written as sent: a `;` would start another cookie.
+  defp as_sent("cookie", {:raw, _text}, texts) do
+    if Enum.any?(texts, &String.contains?(&1, ";")),
+      do: {:gap, "holds ;, which would start another cookie"},
+      else: :ok
+  end
+
+  defp as_sent(_in, _value, _texts), do: :ok
 
   # A header's name, which an example may give for a header its operation
   # does not declare: an HTTP token (RFC 9110), or it would not be one
