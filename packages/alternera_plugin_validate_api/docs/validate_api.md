@@ -123,9 +123,12 @@ The step fails with type `validation`. Its message names the operation
 and, for each part that failed, where and why (`query page: type must be
 integer`), never a value from the message. The error's status is 400 for
 a request (404 and 405 as above) and 502 for a response, the upstream's
-fault: an [On error](pipelines.md#on-error) that answers with
-`status: ${error.status}` sends it, and without one the exchange fails
-closed with 502, like any failed step.
+fault. Without an [On error](pipelines.md#on-error) the client gets that
+status; an On error that answers with `status: ${error.status}` sends it
+too. A definition the proxy could not read, or a part of the message the
+step could not read, fails with 502 on either side: that is the proxy's
+fault, not the client's. So does a body the proxy did not hold, when
+nothing else in the request failed.
 
 **On mismatch** (`on_invalid`) **Continue** reports a mismatch instead of
 failing: the step writes **Valid** and **Errors** where its **To** rows

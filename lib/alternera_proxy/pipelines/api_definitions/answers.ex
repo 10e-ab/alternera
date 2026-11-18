@@ -176,8 +176,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
 
   # Another plugin's step: what its `responses/1` answers, and the errors
   # its `raises/1` declares with a status that reach the client.
-  defp plugin_answers(plugin, node, label, pipeline, place) do
-    settings = Node.settings(node)
+  defp plugin_answers(plugin, node, label, pipeline, {_chain, _index, section, _tries} = place) do
+    settings = Flow.with_section_direction(Node.settings(node), section)
 
     case StepKinds.fetch(plugin) do
       {:ok, module} ->

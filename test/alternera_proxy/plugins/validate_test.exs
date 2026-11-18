@@ -119,10 +119,10 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
                check("not json")
     end
 
-    test "a body the proxy did not hold fails with the reason" do
+    test "a body the proxy did not hold fails with the reason, 502: not the client's fault" do
       context = %{unheld: "body transformations are off for this tenant"}
 
-      assert {:error, "validation", message, %{status: 400}} =
+      assert {:error, "validation", message, %{status: 502}} =
                check("", %{"direction" => "request"}, context)
 
       assert message ==
@@ -143,7 +143,7 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          assert {:error, "validation", message, %{status: 400}} = check(nil)
+          assert {:error, "validation", message, %{status: 502}} = check(nil)
           assert message == "the request body could not be read: the request body is not held"
         end)
 

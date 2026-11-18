@@ -2,9 +2,10 @@ defmodule AlterneraProxy.Proxy.Streaming.ValidateUnheldBodyTest do
   @moduledoc """
   A Validate step requires its body (D3): when the proxy does not hold it
   (here, body transformations are off for the tenant) the
-  step fails with `validation` instead of being skipped. Uncaught, it fails
-  closed (502) as any failed step does; On error can answer with the
-  error's status (400 for a request body, 502 for a response body). On
+  step fails with `validation` instead of being skipped, with status 502
+  on either side: a body the proxy did not hold is its own fault, not the
+  client's, so a request does not get the 400 of a body that does not
+  match. On
   the request side the upstream is never contacted; on the response side
   the answer replaces the upstream's response. Both doors: the HTTP/1.1
   forwarder and the HTTP/2 holder codec.
@@ -187,7 +188,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ValidateUnheldBodyTest do
       refute_received :upstream_called
     end
 
-    test "On error answers with the error's status: 400 and the reason" do
+    test "On error answers with the error's status: 502, the proxy's, and the reason" do
       tenant = AlterneraProxy.TestHelpers.create_tenant(%{body_transformations_enabled: false})
       pipeline = pipeline!(tenant, :on_receive)
 
@@ -209,7 +210,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ValidateUnheldBodyTest do
       response = drain(client)
       Task.shutdown(task, :brutal_kill)
 
-      assert response =~ "HTTP/1.1 400"
+      assert response =~ "HTTP/1.1 502"
       assert response =~ "body transformations are off for this tenant"
       refute_received :upstream_called
     end
@@ -399,7 +400,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ValidateUnheldBodyTest do
       refute_received :upstream_called
     end
 
-    test "On error answers a request Validate step with 400 and the reason" do
+    test "On error answers a request Validate step with 502 and the reason" do
       tenant = over_cap_tenant()
       tenant |> pipeline!(:on_receive) |> answer_with_error!()
       port = start_upstream()
@@ -408,7 +409,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ValidateUnheldBodyTest do
       conn = send_request(conn, 1, h2_post(port, "/translate", @big_body), @big_body)
       {_conn, status, body, _headers} = read_response(conn, 1)
 
-      assert status == "400"
+      assert status == "502"
       assert body =~ "body over the cap"
       refute_received :upstream_called
     end

@@ -91,9 +91,9 @@ When the body does not match, or is not JSON, the step fails with type
 `validation`, and its message says where and why
 (`$.texts[1]: type must be string`) without quoting the body. The
 error's status is 400 for a request body and 502 for a response body
-(the upstream's): an [On error](pipelines.md#on-error) that answers with
-`status: ${error.status}` sends it, and without one the exchange fails
-closed with 502, like any failed step.
+(the upstream's). Without an [On error](pipelines.md#on-error) the
+client gets that status; an On error that answers with
+`status: ${error.status}` sends it too.
 
 ## When the body is not held
 
@@ -116,6 +116,9 @@ allow none; where an operation's body is optional, a
 [Validate API definition](plugin-validate_api.md) step reads that from
 the definition. A response that has no
 body by the protocol (to a `HEAD`, a `204`, a `304`) is not checked.
+A body the proxy did not hold fails with status 502 on a request too:
+that is the proxy's limit, not something wrong with the client's
+request. A request without a body keeps 400.
 **Allow body transformations** is on for a new tenant; keep it on for a
 tenant whose pipelines validate bodies.
 

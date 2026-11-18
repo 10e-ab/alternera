@@ -28,10 +28,14 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   A mismatch fails with status 400 on a request (404 when no path of the
   definition matches, 405 when the path has no operation for the method)
-  and 502 on a response, the upstream's fault, which an On error answering
-  with `${error.status}` uses; uncaught, the step fails closed (502) as any
-  step does. The message names the operation and where each check failed,
-  never a value from the exchange. Nothing is changed.
+  and 502 on a response, the upstream's fault; a definition the host did
+  not read, or a part of the message the step could not read, 502 on
+  either side, as does a body the host did not hold or could not read
+  when nothing else failed. The client gets that status when nothing
+  answers the error (`raises/1` declares them), and an On error
+  answering with `${error.status}` gets it too. The message names the
+  operation and where each check failed, never a value from the
+  exchange. Nothing is changed.
 
   ## Outputs
 
@@ -292,7 +296,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   defp outcome(_inputs, %{definition: {:name, name}}, _context, side) do
     Logger.error("Validate API definition ran with API definition #{name} not read by the host")
     message = "API definition #{name} was not read; the #{side} could not be checked"
-    {:invalid, failure_status(side), message, [%{"path" => "", "message" => message}], nil}
+    # The proxy's fault, not the client's: fails closed, as on a response.
+    {:invalid, 502, message, [%{"path" => "", "message" => message}], nil}
   end
 
   defp outcome(inputs, opts, context, side) do
@@ -302,7 +307,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
          {:ok, path} <- read(inputs, %{in: :url, name: "path"}, "path"),
          {:found, {:ok, operation, path_params}} <-
            {:found, Check.find(definition, method, path, find_opts(side))} do
-      {errors, unchecked} = errors(inputs, opts, context, side, operation, method, path_params)
+      {errors, unchecked, unread} =
+        errors(inputs, opts, context, side, operation, method, path_params)
 
       case errors do
         [] ->
@@ -315,7 +321,10 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
                 "(#{operation.key}): " <> summary(errors)
             )
 
-          {:invalid, failure_status(side), message, errors, operation.key}
+          # A body the host could not hold or read is its fault, not the
+          # client's: 502 when that is all that failed.
+          status = if errors == unread, do: 502, else: failure_status(side)
+          {:invalid, status, message, errors, operation.key}
       end
     else
       {:found, {:error, _status, reason}} when side == :response ->
@@ -329,7 +338,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
       {:error, reason} ->
         message = "the #{side} could not be checked: #{reason}"
-        {:invalid, failure_status(side), message, [%{"path" => "", "message" => message}], nil}
+        {:invalid, 502, message, [%{"path" => "", "message" => message}], nil}
     end
   end
 
@@ -353,7 +362,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
           body: body
         })
 
-    {errors, nil}
+    {errors, nil, body_errors}
   end
 
   defp errors(inputs, opts, context, :response, operation, method, _path_params) do
@@ -369,10 +378,10 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         }
 
         {body_errors ++ Check.response_errors(operation, checks, response),
-         Check.unchecked_body(operation, checks, response)}
+         Check.unchecked_body(operation, checks, response), body_errors}
 
       {:error, reason} ->
-        {[%{"path" => "", "message" => reason}], nil}
+        {[%{"path" => "", "message" => reason}], nil, []}
     end
   end
 
@@ -624,6 +633,15 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   defp version_text(_settings), do: " (draft)"
 
+  # The statuses a request mismatch answers with (`failure_status/1`, and
+  # the 404 and 405 an operation lookup gives), declared so the error
+  # answer keeps them; on a response it is 502, any failure's default, so
+  # nothing to declare (and an API's drift lists no answer for it).
+  @request_statuses [400, 404, 405]
+
   @impl true
+  def raises(%{"direction" => direction}) when direction in ["request", "answer"],
+    do: Enum.map(@request_statuses, &{"validation", &1})
+
   def raises(_settings), do: ["validation"]
 end

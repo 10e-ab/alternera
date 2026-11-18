@@ -1055,7 +1055,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @doc """
   Whether any step of the applied pipelines' normal walk asks for this
   phase (`StepKinds.requirements/3`). A call step asks for every phase of its
-  section's side (its callee is looked up when it runs).
+  section's side (its callee is looked up when it runs). An innermost
+  pipeline whose answer waits for an outer pipeline's request body steps
+  (`finish_cascade/2`) asks for the request body phase, where it answers.
   """
   @spec needs_phase?([pipeline()], :response | :request_body | :response_body) :: boolean()
   def needs_phase?(pipelines, phase) do
@@ -1063,7 +1065,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       needs = needs_context(pipeline)
 
       Enum.any?(section_steps(pipeline, phase), &asks_for?(&1, phase, needs)) or
-        (phase == :response and response_cache?(pipeline))
+        (phase == :response and response_cache?(pipeline)) or
+        (phase == :request_body and Map.get(pipeline, :answers_after_request_body?) == true)
     end)
   end
 
@@ -1334,9 +1337,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
       outcomes go to its pipeline;
     * its flow has no pivot: the response its steps made becomes the
       answer (`building_answer/2`), or the flow fails `no_response`, which
-      On error handles; unless a step of its request side reads the
+      On error handles; unless a step of a request side reads the
       request body, when the request body phase decides
       (`run_body/6`);
+    * its request side answered (a Respond in Before): that is the answer,
+      unless a step of an outer pipeline's request side reads the request
+      body (a Validate API in Before), when the request body phase runs
+      those first and answers with it after (`request_body_tail/2`);
     * its pivot is Upstream and the request carries `no_upstream?` (the
       site has no upstream any more): the step fails `no_upstream`, logged.
 
@@ -1359,7 +1366,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
         fail_cascade(request, applied, error)
 
       %{status: :respond} = summary ->
-        {Map.put(request, :pipeline_result, summary), applied}
+        if Enum.any?(Enum.drop(applied, -1), &request_body_side?/1),
+          do: {request, answer_after_request_body(applied)},
+          else: {Map.put(request, :pipeline_result, summary), applied}
 
       _cont ->
         finish_unanswered(request, applied, last)
@@ -1392,16 +1401,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   # The innermost pipeline's request side went on: its own Implementation
-  # answers now unless a step of it reads the body; an Upstream on a site
-  # that lost its upstream fails.
+  # answers now unless a step of it, or of an outer pipeline, reads the
+  # body; an Upstream on a site that lost its upstream fails.
   defp finish_unanswered(request, applied, last) do
     cond do
-      pivotless?(last) and not request_body_side?(last) ->
+      pivotless?(last) and not Enum.any?(applied, &request_body_side?/1) ->
         case building_answer(exchange(request).building, last) do
           {:ok, summary} -> {Map.put(request, :pipeline_result, summary), applied}
           {:error, error} -> fail_cascade(request, applied, error)
           :would_write -> {request, applied}
         end
+
+      pivotless?(last) and not request_body_side?(last) ->
+        {request, answer_after_request_body(applied)}
 
       match?(%{kind: :upstream}, pivot(last)) and Map.get(request, :no_upstream?) == true ->
         fail_cascade(request, applied, no_upstream_error(last))
@@ -1413,6 +1425,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {request, applied}
     end
   end
+
+  # The innermost pipeline answers once the request body phase has run an
+  # outer pipeline's body steps (`request_body_tail/2`): it asks for that
+  # phase (`needs_phase?/2`), so a door runs the phase over it too.
+  defp answer_after_request_body(applied),
+    do: List.update_at(applied, -1, &Map.put(&1, :answers_after_request_body?, true))
 
   defp fail_cascade(request, applied, error) do
     candidates = Enum.reverse(applied)
@@ -2141,6 +2159,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {_pipeline, _index}, {acc, true} ->
           {%{acc | per: [[] | acc.per]}, true}
 
+        # It answered on the head; `request_body_tail/2` answers with it.
+        {%{result: %{status: :respond}}, _index}, {acc, false} ->
+          {%{acc | per: [[] | acc.per]}, true}
+
         {pipeline, index}, {acc, false} ->
           frame =
             pipeline
@@ -2243,12 +2265,26 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   # The end of the request side when its innermost pipeline has no pivot
-  # and a step of it read the body: the response its steps made answers,
-  # or the flow fails `no_response` (`finish_cascade/2` decides it on the
-  # head otherwise).
+  # and a step of a request side read the body: the response its steps
+  # made answers, or the flow fails `no_response` (`finish_cascade/2`
+  # decides it on the head otherwise). One whose request side answered on
+  # the head, held for an outer pipeline's body steps, answers now.
   defp request_body_tail(%{status: :cont} = acc, pipelines) do
     last = List.last(pipelines)
 
+    case last do
+      %{result: %{status: :respond, answer: answer} = summary} ->
+        %{acc | status: :respond, value: answer, failing: length(pipelines) - 1}
+        |> Map.put(:summary, summary)
+
+      _other ->
+        built_answer(acc, last, pipelines)
+    end
+  end
+
+  defp request_body_tail(acc, _pipelines), do: acc
+
+  defp built_answer(acc, last, pipelines) do
     if last && pivotless?(last) do
       index = length(pipelines) - 1
 
@@ -2267,8 +2303,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
       acc
     end
   end
-
-  defp request_body_tail(acc, _pipelines), do: acc
 
   # ── the response sides ─────────────────────────────────────────────────
 
@@ -6778,7 +6812,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       else: error
   end
 
-  # Whether the failure's status is the one its type is declared with:
+  # Whether the failure's status is one its type is declared with:
   # by the step's plugin on the settings it ran with (`raises/1`,
   # `refuses:`, `Fill.declared_statuses/2`), or by a Throttle or Circuit
   # breaker container whose refusal a Request step carries
@@ -6788,7 +6822,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp declared_status?(step, frame, type, status) do
     directives = Map.get(frame.ex, :directives, %{})
 
-    Map.get(Fill.declared_statuses(step, directives), type) == status or
+    status in Map.get(Fill.declared_statuses(step, directives), type, []) or
       Guards.refusal_status(type) == status
   end
 

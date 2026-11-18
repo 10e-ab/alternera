@@ -40,10 +40,14 @@ the message the step fails with (`JsonSchema` paths and schema words, at
 most 2,000 bytes) and the list the `errors` output holds
 (`error_entries/1`: `%{"path", "message"}`, at most 50, each message at
 most 500 bytes, plus one counting the rest); a body that is not JSON or
-not held (`context.unheld`) is invalid with one entry naming why. A match,
+not held (`context.unheld`) is invalid with one entry naming why, and
+one not held or not read fails with 502 on either side (`{:unread, …}`):
+the host's fault, not the client's. A match,
 and a mismatch under `:continue`, answer `{:ok, [], summary, %{outputs:
 values}}`; a mismatch under `:fail` fails with `validation`, `%{status:,
-outputs:}`, 400 on the request and 502 on the response. The step never
+outputs:}`, 400 on the request and 502 on the response. `raises/1`
+declares the request's 400 (direction `request` or `answer`) so the
+error answer keeps it; 502 is any failure's default. The step never
 writes its own To rows: the SDK writes them from the outputs, and from a
 failure's `outputs` keeps what the rows pick, the `outputs` of the
 runner's error (xref:plugins.adoc#plugin-sdk-call-outputs[Outputs and the

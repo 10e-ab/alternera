@@ -96,6 +96,23 @@ defmodule AlterneraProxy.Pipelines.Flow do
   @spec sections(map()) :: %{String.t() => [map()]}
   def sections(map) when is_map(map), do: Map.new(@keys, &{Atom.to_string(&1), get(map, &1)})
 
+  @doc """
+  The settings of a step in `section` (`"before"`, `"implementation"` or
+  `"after"`, or a path that starts with one) with the direction the
+  runner prepares it with (`Runner.Prepare.side_direction/2`) when they
+  name none: stored steps do not, so a view that asks a directional
+  plugin about them (`raises/1`) passes it as the runner would.
+  """
+  @spec with_section_direction(map(), String.t() | atom()) :: map()
+  def with_section_direction(settings, section) when is_map(settings) do
+    case section |> to_string() |> String.split("/", parts: 2) |> hd() do
+      "before" -> Map.put_new(settings, "direction", "request")
+      "implementation" -> Map.put_new(settings, "direction", "answer")
+      "after" -> Map.put_new(settings, "direction", "response")
+      _other -> settings
+    end
+  end
+
   @doc "Whether a map holds any of the section keys (atom or string)."
   @spec sectioned?(term()) :: boolean()
   def sectioned?(map) when is_map(map),

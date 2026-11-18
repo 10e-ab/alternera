@@ -512,9 +512,12 @@ defmodule AlterneraProxy.Plugin do
   the declared one (`call/3`'s `{:error, type, message, %{status: s}}`),
   and the editor shows it. A type without one answers 502, whatever
   status the failure carries for On error to read. A plugin with
-  `refuses:` gets its refusals declared this way from `use`. A status
-  raised on purpose (a Fail step, a script's `fail(...)`, `on_purpose`)
-  is the author's own and needs no declaration.
+  `refuses:` gets its refusals declared this way from `use`. A type
+  listed with several statuses (Validate API's `{"validation", 400}`,
+  `{"validation", 404}` and `{"validation", 405}` on a request) keeps any
+  of them. A status raised on purpose (a Fail step, a script's
+  `fail(...)`, `on_purpose`) is the author's own and needs no
+  declaration.
 
   ## The answers a step makes
 
@@ -649,7 +652,8 @@ defmodule AlterneraProxy.Plugin do
   @typedoc """
   What `raises/1` answers: error types (slugs, `Plugin.Error.valid_type?/1`),
   each alone or with the status the client gets for it (`{type, status}`,
-  200..599 but 204, 205 and 304), and `:others` when the step may fail
+  200..599 but 204, 205 and 304, one entry per status when the type has
+  several), and `:others` when the step may fail
   with types its settings do not name.
   """
   @type raises :: [String.t() | {String.t(), 200..599} | :others]

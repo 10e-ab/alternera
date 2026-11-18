@@ -7,7 +7,9 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
   untouched, without holding the response body for the step
   (`Runner.skip_configured/1`). `request_check: skip` does the same for a
   step in Before, which otherwise fails a path the definition does not
-  have.
+  have, answering the 404 or 405 its error carries (declared in its
+  `raises/1`), never the 502 of an undeclared one, and runs before an
+  inner pipeline's own answer.
   """
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
@@ -105,6 +107,15 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     ])
   end
 
+  # assert_eventually retries only on a raised assertion, so the wait
+  # asserts rather than returning a boolean.
+  defp await_body_facts(ctx) do
+    assert_eventually(fn ->
+      assert facts = body_facts(ctx)
+      facts
+    end)
+  end
+
   defp body_facts(ctx) do
     sql =
       "SELECT metadata::text FROM http_exchanges WHERE tenant_id = $1 AND url LIKE '%/orders'"
@@ -122,8 +133,8 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     assert response.status == 502
 
     # What the skip below leaves out.
-    assert_eventually(fn -> is_binary(body_facts(ctx)) end)
-    assert body_facts(ctx) =~ "response_held"
+    facts = await_body_facts(ctx)
+    assert facts =~ "response_held"
   end
 
   test "a Configuration step's skip lets the answer through, its body not held", ctx do
@@ -134,8 +145,8 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     assert response.status == 200
     assert response.body == "upstream-ok"
 
-    assert_eventually(fn -> is_binary(body_facts(ctx)) end)
-    refute body_facts(ctx) =~ "response_held"
+    facts = await_body_facts(ctx)
+    refute facts =~ "response_held"
   end
 
   test "a Configuration step's run keeps the check", ctx do
@@ -162,8 +173,8 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     orders_requests(ctx)
 
     assert {:ok, response} = h1_request(ctx.http_port, "GET", "/missing", [{"Host", ctx.host}])
-    # Failed by the check (the door's answer for a validation error).
-    refute response.status == 200
+    # Failed by the check, with the status its error carries.
+    assert response.status == 404
     assert response.body =~ ~s("code":"validation")
 
     production(ctx, "skip", "request_check")
@@ -171,5 +182,42 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     assert {:ok, response} = h1_request(ctx.http_port, "GET", "/missing", [{"Host", ctx.host}])
     assert response.status == 200
     assert response.body == "upstream-ok"
+  end
+
+  test "an uncaught request mismatch answers the status the check declares", ctx do
+    orders_requests(ctx)
+
+    # A path the definition has, with a method it does not.
+    assert {:ok, response} = h1_request(ctx.http_port, "DELETE", "/orders", [{"Host", ctx.host}])
+    assert response.status == 405
+    assert response.body =~ ~s("code":"validation")
+  end
+
+  test "an inner pipeline's own answer waits for an outer request check", ctx do
+    add(ctx, "Checks", 10, [
+      %{
+        "id" => "check-request",
+        "plugin" => "validate_api",
+        "settings" => %{"api_definition" => "Orders"}
+      },
+      %{"id" => "next", "type" => "continue"}
+    ])
+
+    add(ctx, "Answers", 100, [
+      %{
+        "id" => "answer",
+        "plugin" => "respond",
+        "settings" => %{"status" => 200, "body" => "answered", "content_type" => "text/plain"}
+      }
+    ])
+
+    # A GET with no body: the check runs in the request body phase all
+    # the same, before the inner answer goes out.
+    assert {:ok, response} = h1_request(ctx.http_port, "GET", "/missing", [{"Host", ctx.host}])
+    assert response.status == 404
+
+    assert {:ok, response} = h1_request(ctx.http_port, "GET", "/orders", [{"Host", ctx.host}])
+    assert response.status == 200
+    assert response.body == "answered"
   end
 end

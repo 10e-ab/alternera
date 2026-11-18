@@ -163,9 +163,12 @@ plugin's guide as topic `migrate:<plugin id>/<slug>`
   settings do not show (Respond's status when it is a template). An
   error is no answer: `raises/1` names those, a type with the status
   the client gets for it when the plugin declares one (`{type,
-  status}`, the Response cache's `{"cache_miss", 504}`). The error
-  answer keeps a failure's status only when it is the one declared for
-  its type (`CallAdapter.declared_statuses/2`, prepared on the step);
+  status}`, the Response cache's `{"cache_miss", 504}`), one entry per
+  status when the type has several (a Validate API request check's
+  `validation` with 400, 404 and 405). The error answer keeps a
+  failure's status only when it is one declared for its type
+  (`CallAdapter.declared_statuses/2`, each type with its statuses,
+  prepared on the step);
   any other plugin failure answers 502. `Pipelines.Responses`
   reads it for the editor's list of what a pipeline may answer
   (xref:index.adoc#pipeline-responses[What a pipeline may answer]); a
