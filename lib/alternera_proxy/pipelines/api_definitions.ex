@@ -674,38 +674,71 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   """
   @spec revision_names(String.t(), [{String.t(), pos_integer()}]) ::
           {:ok, %{{String.t(), pos_integer()} => String.t()}} | :error
-  def revision_names(_tenant_id, []), do: {:ok, %{}}
+  def revision_names(tenant_id, pairs),
+    do: revision_column(tenant_id, pairs, "v.changes ->> 'name'", &is_binary/1)
 
-  def revision_names(tenant_id, pairs) do
-    ids = pairs |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.map(&Ecto.UUID.dump!/1)
-    wanted = MapSet.new(pairs)
+  @doc """
+  The definitions as they were at the revisions asked for, read from their
+  versions (kept after a definition is deleted) in one query: `{:ok,
+  %{{id, revision} => snapshot}}` with string keys, a pair not found left
+  out, or `:error` (logged).
+  """
+  @spec revision_snapshots(String.t(), [{String.t(), pos_integer()}]) ::
+          {:ok, %{{String.t(), pos_integer()} => map()}} | :error
+  def revision_snapshots(tenant_id, pairs),
+    do: revision_column(tenant_id, pairs, "v.changes", &is_map/1)
+
+  @doc """
+  The name and namespace each definition had at the revision asked for,
+  as `revision_snapshots/2` reads them but without the documents: `{:ok,
+  %{{id, revision} => %{"name" => name, "namespace" => namespace}}}` or
+  `:error` (logged).
+  """
+  @spec revision_heads(String.t(), [{String.t(), pos_integer()}]) ::
+          {:ok, %{{String.t(), pos_integer()} => map()}} | :error
+  def revision_heads(tenant_id, pairs) do
+    revision_column(
+      tenant_id,
+      pairs,
+      "jsonb_build_object('name', v.changes -> 'name', 'namespace', v.changes -> 'namespace')",
+      &is_map/1
+    )
+  end
+
+  # One query whose join keeps only the version rows of the pairs asked
+  # for: the other revisions' documents are never read.
+  defp revision_column(_tenant_id, [], _column, _keep?), do: {:ok, %{}}
+
+  defp revision_column(tenant_id, pairs, column, keep?) do
+    pairs = Enum.uniq(pairs)
+    ids = Enum.map(pairs, fn {id, _revision} -> Ecto.UUID.dump!(id) end)
+    revisions = Enum.map(pairs, fn {_id, revision} -> revision end)
 
     case SQL.query(
            Repo,
            """
-           SELECT DISTINCT ON (version_source_id, (changes ->> 'revision')::bigint)
-                  version_source_id, (changes ->> 'revision')::bigint, changes ->> 'name'
-           FROM api_definitions_versions
-           WHERE tenant_id = $1 AND version_source_id = ANY($2)
-             AND version_action_type <> 'destroy'
-           ORDER BY version_source_id, (changes ->> 'revision')::bigint, version_inserted_at DESC
+           SELECT DISTINCT ON (v.version_source_id, p.revision)
+                  v.version_source_id, p.revision, #{column}
+           FROM unnest($2::uuid[], $3::bigint[]) AS p(id, revision)
+           JOIN api_definitions_versions v
+             ON v.version_source_id = p.id AND (v.changes ->> 'revision')::bigint = p.revision
+           WHERE v.tenant_id = $1 AND v.version_action_type <> 'destroy'
+           ORDER BY v.version_source_id, p.revision, v.version_inserted_at DESC
            """,
-           [Ecto.UUID.dump!(tenant_id), ids]
+           [Ecto.UUID.dump!(tenant_id), ids, revisions]
          ) do
       {:ok, %{rows: rows}} ->
-        names =
-          for [id, revision, name] <- rows,
-              pair = {Ecto.UUID.load!(id), revision},
-              MapSet.member?(wanted, pair),
-              is_binary(name),
+        values =
+          for [id, revision, value] <- rows,
+              keep?.(value),
               into: %{},
-              do: {pair, name}
+              do: {{Ecto.UUID.load!(id), revision}, value}
 
-        {:ok, names}
+        {:ok, values}
 
       {:error, error} ->
         Logger.error(
-          "Failed to read the API definition names of tenant #{tenant_id}: #{inspect(error)}"
+          "Failed to read API definition revisions of tenant #{tenant_id}: #{inspect(error)}"
         )
 
         :error

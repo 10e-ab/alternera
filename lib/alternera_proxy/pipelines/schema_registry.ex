@@ -361,6 +361,52 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
   def revision_source(tenant_id, name, revision),
     do: revision_field(tenant_id, name, revision, "source")
 
+  @doc """
+  The schemas as they were at the revisions asked for (`%{name =>
+  revision}`), read from their versions (kept after a schema is deleted) in
+  one query: `{:ok, %{name => snapshot}}` with string keys, a name not
+  found at its revision left out, or `:error` (logged).
+
+  Pins name a schema, not a row: a schema deleted and made again under the
+  same name counts its revisions from the start. `as_of`, when the pins
+  were taken, keeps the row that held the name then, not a later one with
+  the same name and revision.
+  """
+  @spec revision_snapshots(String.t(), %{String.t() => pos_integer()}, DateTime.t() | nil) ::
+          {:ok, %{String.t() => map()}} | :error
+  def revision_snapshots(tenant_id, pins, as_of \\ nil)
+
+  def revision_snapshots(_tenant_id, pins, _as_of) when map_size(pins) == 0, do: {:ok, %{}}
+
+  def revision_snapshots(tenant_id, pins, as_of) do
+    {names, revisions} = Enum.unzip(pins)
+
+    case SQL.query(
+           Repo,
+           """
+           SELECT DISTINCT ON (p.name) p.name, v.changes
+           FROM unnest($2::text[], $3::bigint[]) AS p(name, revision)
+           JOIN pipeline_schemas_versions v
+             ON v.changes ->> 'name' = p.name AND (v.changes ->> 'revision')::bigint = p.revision
+           WHERE v.tenant_id = $1 AND v.version_action_type <> 'destroy'
+             AND ($4::timestamp IS NULL OR v.version_inserted_at <= $4::timestamp)
+           ORDER BY p.name, v.version_inserted_at DESC
+           """,
+           [Ecto.UUID.dump!(tenant_id), names, revisions, naive(as_of)]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok, for([name, %{} = changes] <- rows, into: %{}, do: {name, changes})}
+
+      {:error, error} ->
+        Logger.error("Failed to read schema revisions of tenant #{tenant_id}: #{inspect(error)}")
+        :error
+    end
+  end
+
+  defp naive(nil), do: nil
+  defp naive(%DateTime{} = at), do: DateTime.to_naive(at)
+  defp naive(%NaiveDateTime{} = at), do: at
+
   defp revision_field(tenant_id, name, revision, field) do
     case SQL.query(
            Repo,

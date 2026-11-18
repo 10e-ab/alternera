@@ -99,8 +99,8 @@ this": untick what you want to leave out or keep as it is.
   definition has not got is added, marked imported; one it has is kept,
   and a warning says when the file's differs from it (a release never
   changes). The preview says how many releases are new for each
-  definition. Import the definitions before a pipeline release that uses
-  them, so that its live traffic sees them.
+  definition. A [release file](#moving-a-release-to-another-environment)
+  brings the definitions and schemas its pipelines refer to.
 - **Settings** are listed by group, with each setting whose value
   differs from the target's, old and new. Untick a group to leave it out
   whole, or one setting to keep the target's value. A group that would
@@ -119,15 +119,24 @@ in one environment is what goes live in the next.
    [**Releases**](app:/pipelines?pipelines_tab=releases), create a
    release from the pipelines you want and press **Export**. The file
    holds them at the revisions the release pinned, with their tests as
-   they were when the release was made. A pipeline they call stays out
-   of the file unless it is in the release; the release form warns you
-   and offers **Add to this release**.
+   they were when the release was made. It also holds the
+   [schemas](plugin-validate.md#stored-schemas) and
+   [API definitions](api-definitions.md) they refer to, as the release
+   pinned them: each schema a step or a parameter names, and the ones
+   those name; each definition a step names, with its releases and the
+   schemas its document names; and, for a reference with a version
+   (`orders/Order@^1.4`), the definition that holds its namespace. Other
+   schemas and definitions of the source stay out. A pipeline they call
+   stays out of the file unless it is in the release; the release form
+   warns you and offers **Add to this release**.
 2. On the target, turn on release control. Without it the import of a
    release file is refused, because the pipelines would go live as they
    are written.
 3. Upload the file under **Import**. There is no mode to pick: a
    pipeline the target has by id or name is updated, and a new one is
-   created. The preview warns about a Call whose pipeline is neither in
+   created, and so are the schemas and API definitions, by name. Live
+   traffic on the target keeps reading the ones its active release
+   pinned until this release is activated. The preview warns about a Call whose pipeline is neither in
    the file nor on the target, a Request, Anypoint MQ or Amazon SQS step
    whose proxy user the target does not have, and an access block that names a proxy user the
    target does not have. Those steps fail when they run, and the block

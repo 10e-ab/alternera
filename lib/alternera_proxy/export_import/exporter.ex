@@ -12,6 +12,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.ExportImport.Format
   alias AlterneraProxy.ExportImport.Hooks
+  alias AlterneraProxy.ExportImport.ReleaseClosure
   alias AlterneraProxy.OrderedMap
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallTargets
@@ -219,14 +220,17 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   @doc """
   A release as one document: its name and note, and each pipeline at the
   revision the release pinned with the tests it froze, not as they are saved
-  now (a release made before it froze tests has the ones saved). The importer lands it
-  as a ready release (`Pipelines.Releases`). `{:ok, map}`, or `{:error, reason}`
-  (logged) when a pinned revision cannot be read: a file short of a pipeline
-  would release something else than was tested.
+  now (a release made before it froze tests has the ones saved), and the
+  registry schemas and API definitions they refer to as the release pinned
+  them (`ReleaseClosure`). The importer lands it as a ready release
+  (`Pipelines.Releases`). `{:ok, map}`, or `{:error, reason}` (logged) when
+  a pinned revision cannot be read: a file short of a pipeline or of what
+  it refers to would release something else than was tested.
   """
   @spec export_release(map(), DataMasker.scope()) :: {:ok, map()} | {:error, term()}
   def export_release(%{tenant_id: tenant_id, selection: selection} = release, scope) do
-    with {:ok, pipelines} <- pinned_pipelines(tenant_id, selection) do
+    with {:ok, pipelines} <- pinned_pipelines(tenant_id, selection),
+         {:ok, contracts} <- ReleaseClosure.of(release, pipelines) do
       names = Map.merge(called_names(pipelines, tenant_id), pipeline_names(pipelines))
       users = if pipelines == [], do: %{}, else: proxy_user_names(tenant_id)
 
@@ -253,8 +257,17 @@ defmodule AlterneraProxy.ExportImport.Exporter do
          "exported_at" => DateTime.to_iso8601(DateTime.utc_now()),
          "pipelines" => exported
        }
+       |> put_contracts(contracts)
        |> with_requires(with_triggers(pipelines, exported), tenant_id)}
     end
+  end
+
+  # The schemas and API definitions the pipelines refer to
+  # (`ReleaseClosure`), each list left out when empty.
+  defp put_contracts(doc, %{schemas: schemas, api_definitions: definitions}) do
+    for {key, [_ | _] = list} <- [{"schemas", schemas}, {"api_definitions", definitions}],
+        into: doc,
+        do: {key, list}
   end
 
   @doc """
@@ -733,7 +746,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
           ~w(format_version resource_type name note number version exported_at requires) ++
             @pipeline_key_rank.head
         ),
-      tail: (@pipeline_key_rank.tail -- ~w(requires)) ++ ~w(pipelines)
+      tail: (@pipeline_key_rank.tail -- ~w(requires)) ++ ~w(pipelines schemas api_definitions)
   }
 
   @doc """
@@ -1096,6 +1109,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   # stays nil so "unset, use the default" survives the round-trip.
   defp atom_to_string(nil), do: nil
   defp atom_to_string(atom) when is_atom(atom), do: Atom.to_string(atom)
+  # A value read from a version snapshot is already text.
+  defp atom_to_string(text) when is_binary(text), do: text
 
   defp atoms_to_strings(nil), do: nil
   defp atoms_to_strings(atoms) when is_list(atoms), do: Enum.map(atoms, &atom_to_string/1)

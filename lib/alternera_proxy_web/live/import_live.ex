@@ -725,7 +725,7 @@ defmodule AlterneraProxyWeb.ImportLive do
               <:title>
                 {release_heading(@preview.release)}
               </:title>
-              Importing writes its pipelines as they are in the file and adds a ready release. Nothing goes live until you activate it.
+              Importing writes its pipelines, and the schemas and API definitions they refer to, as they are in the file and adds a ready release. Nothing goes live until you activate it.
               <label
                 id="import-keep-access"
                 class="mt-3 flex items-start gap-2 cursor-pointer"

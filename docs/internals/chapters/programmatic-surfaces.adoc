@@ -1015,7 +1015,9 @@ session must stick to one node.
   import fails the pipelines that refer to it. `include_schemas` (API,
   MCP `import_apply`, the page's Schemas tick, which follows the
   pipelines' tenant admin role) leaves them out. A release export
-  (`Exporter.export_release/2`) carries no schemas. Version 14 adds the
+  (`Exporter.export_release/2`) carries the schemas and API definitions
+  its pipelines refer to (`ExportImport.ReleaseClosure`, in the
+  interception chapter's release section). Version 14 adds the
   tenant's API definitions (`Pipelines.ApiDefinition`), passed as
   `api_definitions:` the same way and written to
   `api_definitions/<name>.yaml` by

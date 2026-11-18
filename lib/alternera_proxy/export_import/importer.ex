@@ -1892,17 +1892,23 @@ defmodule AlterneraProxy.ExportImport.Importer do
     }
   end
 
+  # A release carries the schemas and API definitions its pipelines refer
+  # to (`ReleaseClosure`), read as an archive's are.
   defp normalize_single(%{"resource_type" => "pipeline_release"} = data) do
+    {schemas, schema_errors} = documents(data["schemas"], "schema")
+    {definitions, definition_errors} = documents(data["api_definitions"], "API definition")
+
     %{
       format_version: data["format_version"] || 1,
       settings: nil,
       pipelines: List.wrap(data["pipelines"]),
       tests: [],
       recipes: [],
-      schemas: [],
+      schemas: Enum.map(schemas, &read_source(&1, "body")),
+      api_definitions: Enum.map(definitions, &read_source(&1, "document")),
       release: Map.take(data, ["name", "note", "number", "version", "exported_at"]),
       requires: data["requires"],
-      errors: []
+      errors: schema_errors ++ definition_errors
     }
   end
 
