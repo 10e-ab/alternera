@@ -13,7 +13,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       (`BasePath.join/2`), each value percent-encoded in; a gap, an empty
       value included, stays as `{name}`.
     * **Query, headers and cookies**: in the URL, as headers, and as one
-      `Cookie` header.
+      `Cookie` header. A `serializedValue` goes in as it is, never
+      percent-encoded again; a header or cookie value with a control
+      character (a line break) is a gap.
     * **Body**: a `serializedValue` as it is; a `value` or `dataValue`
       JSON-encoded under a JSON media type and sent as it is when it is
       text under any other; anything else, and an `externalValue` (the
@@ -184,7 +186,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
             {path, gaps ++ ["path parameter #{name} is empty"]}
 
           {:ok, text} ->
-            {String.replace(path, "{#{name}}", URI.encode(text, &URI.char_unreserved?/1)), gaps}
+            {String.replace(path, "{#{name}}", encode(text, value)), gaps}
 
           {:gap, why} ->
             {path, gaps ++ ["path parameter #{name} #{why}"]}
@@ -199,17 +201,35 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
           acc
 
         {name, value, parameter}, {pairs, gaps} ->
-          case pairs(name, value, parameter, in_) do
-            {:ok, more} -> {pairs ++ more, gaps}
+          with {:ok, more} <- pairs(name, value, parameter, in_),
+               :ok <- header_safe(in_, value, Enum.map(more, &elem(&1, 1))) do
+            {pairs ++ Enum.map(more, fn {name, text} -> {name, encode(text, value)} end), gaps}
+          else
             {:gap, why} -> {pairs, gaps ++ ["#{in_} parameter #{name} #{why}"]}
           end
       end)
 
-    encode = &URI.encode(&1, fn c -> URI.char_unreserved?(c) end)
-    text = Enum.map_join(pairs, "&", fn {name, text} -> "#{encode.(name)}=#{encode.(text)}" end)
+    text =
+      Enum.map_join(pairs, "&", fn {name, text} -> "#{encode(name, :name)}=#{text}" end)
 
     {text, gaps}
   end
+
+  # Percent-encoded into the URL, except a `serializedValue`: that is the
+  # text as sent, already encoded.
+  defp encode(text, {:raw, _text}), do: text
+  defp encode(text, _value), do: URI.encode(text, &URI.char_unreserved?/1)
+
+  # A header's value, or a cookie's as sent, cannot carry a line break or
+  # another control character (a tab aside): it would end the header.
+  defp header_safe(in_, value, texts)
+       when in_ == "header" or (in_ == "cookie" and elem(value, 0) == :raw) do
+    if Enum.any?(texts, &String.match?(&1, ~r/[\x00-\x08\x0A-\x1F\x7F]/)),
+      do: {:gap, "holds a control character, which a header cannot carry"},
+      else: :ok
+  end
+
+  defp header_safe(_in, _value, _texts), do: :ok
 
   # A form list explodes into one pair per item unless the parameter says
   # `explode: false`, which joins it with commas.
@@ -235,8 +255,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
         acc
 
       {name, value, parameter}, {headers, gaps} ->
-        case text(value, parameter, "header") do
-          {:ok, text} -> {Map.put(headers, name, text), gaps}
+        with {:ok, text} <- text(value, parameter, "header"),
+             :ok <- header_safe("header", value, [text]) do
+          {Map.put(headers, name, text), gaps}
+        else
           {:gap, why} -> {headers, gaps ++ ["header #{name} #{why}"]}
         end
     end)

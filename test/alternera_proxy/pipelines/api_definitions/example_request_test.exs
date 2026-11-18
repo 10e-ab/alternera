@@ -99,6 +99,37 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       end
     end
 
+    test "a serializedValue goes in as sent, not encoded again" do
+      body = %{
+        "request" => %{
+          "path" => %{"id" => %{"serializedValue" => "a%20b"}},
+          "query" => %{"tag" => %{"serializedValue" => "x%2Fy"}}
+        }
+      }
+
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      assert request.url == "https://api.example.com/v1/orders/a%20b?limit=10&tag=x%2Fy"
+    end
+
+    test "a header or a cookie as sent with a line break is a gap, not a header" do
+      body = %{
+        "request" => %{
+          "path" => %{"id" => "1"},
+          "headers" => %{"X-Trace" => "a\r\nX-Injected: 1"},
+          "cookies" => %{"session" => %{"serializedValue" => "s\n1"}}
+        }
+      }
+
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      refute Map.has_key?(request.headers, "X-Trace")
+      refute Map.has_key?(request.headers, "Cookie")
+
+      assert request.gaps == [
+               "header X-Trace holds a control character, which a header cannot carry",
+               "cookie parameter session holds a control character, which a header cannot carry"
+             ]
+    end
+
     test "a JSON body is encoded, its media type the Content-Type; text goes as it is" do
       json = %{
         "request" => %{"body" => %{"mediaType" => "application/json", "value" => %{"sku" => "a"}}}
