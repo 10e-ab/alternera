@@ -437,7 +437,9 @@ final class HttpChannel {
      * An answered call's trace ({@link RouteOutcome}) as one JSON object in
      * {@code Alternera-Trace}, {@code {"trace": [...], "trace_omitted": n}},
      * ASCII as the answer's headers are. Past {@link #MAX_ANSWER_HEADERS}
-     * bytes the oldest steps go first, counted in {@code trace_omitted}; a
+     * bytes long labels are cut one at a time, the shortest first ({@link
+     * RouteOutcome.Trace#cutShortestLong}), as the trace's own budget cuts
+     * them, then the oldest steps go, counted in {@code trace_omitted}; a
      * failed call carries its trace in the error body instead.
      */
     private static void trace(HttpServerResponse response, RouteOutcome.Trace trace) {
@@ -456,7 +458,8 @@ final class HttpChannel {
                 response.putHeader("Alternera-Trace", json);
                 return;
             }
-            kept = kept.last(kept.steps().size() / 2);
+            RouteOutcome.Trace cut = kept.cutShortestLong();
+            kept = cut != null ? cut : kept.last(kept.steps().size() / 2);
         }
     }
 

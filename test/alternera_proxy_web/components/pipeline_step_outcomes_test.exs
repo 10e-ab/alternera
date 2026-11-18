@@ -818,6 +818,34 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
                "java.lang.NumberFormatException"
     end
 
+    test "a long trace label shows its start and unfolds whole, the time before it" do
+      sql = "to[sql:SELECT " <> String.duplicate("v.Column, ", 40) <> "FROM t]"
+
+      doc =
+        render_steps([
+          %{
+            plugin: "camel",
+            outcome: :applied,
+            summary: %{
+              "trace" => [
+                %{"route" => "main", "step" => "toD15", "label" => sql, "ms" => 24},
+                %{"route" => "main", "step" => "log1", "label" => "log[short]", "ms" => 0}
+              ]
+            }
+          }
+        ])
+
+      id = "#steps-1-summary [data-summary='trace'] ol"
+      [list] = doc |> LazyHTML.query(id) |> Enum.to_list()
+      [ol_id] = LazyHTML.attribute(list, "id")
+
+      assert text(doc, "##{ol_id}-0") =~ "24 ms"
+      assert text(doc, "##{ol_id}-0-label summary") =~ String.slice(sql, 0, 120) <> "…"
+      assert text(doc, "##{ol_id}-0-label-full") == sql
+      assert doc |> LazyHTML.query("##{ol_id}-1-label") |> Enum.to_list() == []
+      assert text(doc, "##{ol_id}-1") =~ "log[short]"
+    end
+
     test "a map summary value is JSON, a long one folded into the viewer" do
       doc =
         render_steps([

@@ -177,6 +177,7 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   require Logger
   require Phoenix.LiveView
 
+  alias AlterneraProxy.Plugin.Editor.CappedText
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
@@ -2372,7 +2373,28 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
   attr(:trace, :list, required: true)
   attr(:omitted, :integer, required: true)
 
+  # A label longer than this (a SQL query, say) shows its start and unfolds
+  # (`Plugin.Editor.CappedText`, as in the execution view).
+  @trace_label_cap 120
+
   defp try_trace(assigns) do
+    lines =
+      assigns.trace
+      |> Enum.with_index()
+      |> Enum.map(fn {step, index} ->
+        label = trace_label(step)
+        long? = CappedText.long?(label, @trace_label_cap)
+
+        %{
+          index: index,
+          label: label,
+          long?: long?,
+          line: trace_line(step, if(long?, do: "", else: label))
+        }
+      end)
+
+    assigns = assign(assigns, lines: lines, label_cap: @trace_label_cap)
+
     ~H"""
     <div :if={@trace != []} id={"#{@prefix}-try-result-trace"}>
       <span class="font-medium text-gray-700 dark:text-gray-300">Trace</span>
@@ -2380,20 +2402,35 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
         {@omitted} earlier step(s) left out
       </p>
       <ol class="font-mono">
-        <li :for={step <- @trace} class="break-all">{trace_line(step)}</li>
+        <li
+          :for={line <- @lines}
+          id={"#{@prefix}-try-result-trace-#{line.index}"}
+          class="break-all"
+        >
+          {line.line}
+          <CappedText.capped_text
+            :if={line.long?}
+            id={"#{@prefix}-try-result-trace-#{line.index}-label"}
+            text={line.label}
+            cap={@label_cap}
+          />
+        </li>
       </ol>
     </div>
     """
   end
 
-  defp trace_line(%{} = step) do
+  defp trace_label(%{"label" => label}) when not is_nil(label), do: to_string(label)
+  defp trace_label(_step), do: ""
+
+  defp trace_line(%{} = step, label) do
     where = Enum.join(Enum.reject([step["route"], step["step"]], &is_nil/1), " › ")
-    label = if step["label"], do: " " <> to_string(step["label"]), else: ""
+    label = if label != "", do: " " <> label, else: ""
     ms = if is_integer(step["ms"]), do: " · #{step["ms"]} ms", else: ""
     where <> label <> ms
   end
 
-  defp trace_line(other), do: inspect(other)
+  defp trace_line(other, _label), do: inspect(other)
 
   defp shown_body(body) when is_binary(body), do: body
   defp shown_body(nil), do: "(no body)"

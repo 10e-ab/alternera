@@ -181,6 +181,33 @@ defmodule AlterneraProxy.Plugins.CamelWrittenTest do
     assert routes == ["main", "shape", "greet"]
   end
 
+  test "a long step label comes whole in the trace, not cut at 120 characters" do
+    text = String.duplicate("word ", 100)
+    result = run(settings(route(~s(- log: "#{text}"\n- setBody:\n    constant: done))))
+
+    assert result.status == :cont
+    labels = Enum.map(summary(result).trace, & &1["label"])
+    assert Enum.any?(labels, &(&1 == "log[#{text}]"))
+  end
+
+  test "past 8000 characters of labels, the shortest long ones are cut to 120 first" do
+    query = String.duplicate("x", 3_000)
+    logs = Enum.map_join(1..10, "\n", fn n -> ~s(- log: "#{n}#{String.duplicate("y", 600)}") end)
+
+    result =
+      run(settings(route(~s(- log: "#{query}"\n) <> logs <> "\n- setBody:\n    constant: done")))
+
+    assert result.status == :cont
+    labels = Enum.map(summary(result).trace, & &1["label"])
+
+    # The longest stays whole; three of the 600s are cut, the rest kept.
+    assert "log[#{query}]" in labels
+    ys = Enum.filter(labels, &(&1 =~ "yyy"))
+    assert length(ys) == 10
+    assert Enum.count(ys, &(String.length(&1) == 120 and String.ends_with?(&1, "…"))) == 3
+    assert Enum.count(ys, &(String.length(&1) > 600)) == 7
+  end
+
   # Every step (`WrittenGuard.STEPS`), every default language, a result type
   # and every convert type (`CONVERT_TYPES`) a written route may hold: what a
   # native image must take (record_native_metadata.sh records it from this

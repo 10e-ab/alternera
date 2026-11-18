@@ -18,7 +18,14 @@ import org.apache.camel.MessageHistory;
  * label} (cut to {@value #MAX_LABEL} characters) and the {@code ms} it
  * took, the steps of a {@code direct:} route it called among them. A call
  * that passes more than {@value #MAX_TRACE} steps keeps the last ones, and
- * {@code omitted} says how many went.
+ * {@code omitted} says how many went. Labels are kept whole to that cut so
+ * that a long one, such as a SQL query, can be read in full. Every
+ * execution stores its trace, so while the labels come to more than
+ * {@value #MAX_LABEL_TOTAL} characters the shortest label still longer than
+ * {@value #SHORT_LABEL} is cut to that ({@link Trace#cutShortestLong}): the
+ * longest, the one a person opens the trace to read, stays whole longest,
+ * and no trace holds more label text than {@value #MAX_TRACE} labels of
+ * {@value #SHORT_LABEL} did before labels were kept whole.
  *
  * <p>A route fails on purpose, as a Fail step does, by setting the exchange
  * property {@code AlterneraErrorType} (a slug, such as {@code not_found}),
@@ -33,7 +40,9 @@ import org.apache.camel.MessageHistory;
  */
 final class RouteOutcome {
     static final int MAX_TRACE = 100;
-    static final int MAX_LABEL = 120;
+    static final int MAX_LABEL = 4_000;
+    static final int MAX_LABEL_TOTAL = 8_000;
+    static final int SHORT_LABEL = 120;
 
     static final String ERROR_TYPE = "AlterneraErrorType";
     static final String ERROR_MESSAGE = "AlterneraErrorMessage";
@@ -52,6 +61,36 @@ final class RouteOutcome {
             if (steps.isEmpty()) return;
             map.put("trace", steps);
             if (omitted > 0) map.put("trace_omitted", omitted);
+        }
+
+        /**
+         * The same steps with the shortest label longer than {@value
+         * #SHORT_LABEL} characters cut to that, or null when none is longer.
+         */
+        Trace cutShortestLong() {
+            int at = -1;
+            int shortest = Integer.MAX_VALUE;
+            for (int i = 0; i < steps.size(); i++) {
+                if (steps.get(i).get("label") instanceof String label
+                        && label.length() > SHORT_LABEL && label.length() < shortest) {
+                    at = i;
+                    shortest = label.length();
+                }
+            }
+            if (at < 0) return null;
+            List<Map<String, Object>> cut = new ArrayList<>(steps);
+            Map<String, Object> step = new LinkedHashMap<>(steps.get(at));
+            step.put("label", cut((String) step.get("label"), SHORT_LABEL));
+            cut.set(at, step);
+            return new Trace(cut, omitted);
+        }
+
+        int labelChars() {
+            int chars = 0;
+            for (Map<String, Object> step : steps) {
+                if (step.get("label") instanceof String label) chars += label.length();
+            }
+            return chars;
         }
 
         /** The last {@code keep} steps. */
@@ -90,12 +129,18 @@ final class RouteOutcome {
             if (step.getNode() != null) {
                 map.put("step", WrittenRoutes.shown(step.getNode().getId()));
                 // Scrubbed before it is cut, so no part of a secret is left.
-                map.put("label", cut(scrubber.scrub(WrittenRoutes.shown(step.getNode().getLabel()))));
+                map.put("label", cut(scrubber.scrub(WrittenRoutes.shown(step.getNode().getLabel())), MAX_LABEL));
             }
             map.put("ms", step.getElapsed());
             steps.add(map);
         }
-        return new Trace(steps, 0).last(MAX_TRACE);
+        Trace trace = new Trace(steps, 0).last(MAX_TRACE);
+        while (trace.labelChars() > MAX_LABEL_TOTAL) {
+            Trace cut = trace.cutShortestLong();
+            if (cut == null) break;
+            trace = cut;
+        }
+        return trace;
     }
 
     /** How the call failed, or null when it answered: its message scrubbed. */
@@ -122,7 +167,11 @@ final class RouteOutcome {
         if (!trace.isEmpty()) {
             Map<String, Object> last = trace.steps().get(trace.steps().size() - 1);
             String at = "route " + last.get("route");
-            if (last.get("step") != null) at += ", step " + last.get("step") + " (" + last.get("label") + ")";
+            if (last.get("step") != null) {
+                // The error's one line: the label as short as a shortened trace's.
+                Object label = last.get("label") instanceof String text ? cut(text, SHORT_LABEL) : last.get("label");
+                at += ", step " + last.get("step") + " (" + label + ")";
+            }
             return at;
         }
         String route = exchange.getProperty(ExchangePropertyKey.FAILURE_ROUTE_ID, String.class);
@@ -140,8 +189,15 @@ final class RouteOutcome {
         }
     }
 
-    private static String cut(String label) {
-        if (label == null || label.length() <= MAX_LABEL) return label;
-        return label.substring(0, MAX_LABEL - 1) + "…";
+    /**
+     * {@code label} in at most {@code max} UTF-16 units, its end an
+     * ellipsis; a cut never splits a surrogate pair, whose lone half the
+     * proxy's JSON decoder would refuse along with the whole trace.
+     */
+    static String cut(String label, int max) {
+        if (label == null || label.length() <= max) return label;
+        int end = max - 1;
+        if (Character.isHighSurrogate(label.charAt(end - 1))) end--;
+        return label.substring(0, end) + "…";
     }
 }

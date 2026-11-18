@@ -905,6 +905,55 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
       assert has_element?(view, "##{@card}-try-result-body", "Hello Ada")
     end
 
+    test "Try folds a long trace label under Show more, the time on the step's line", %{
+      conn: conn,
+      tenant: tenant,
+      routes: routes
+    } do
+      text = String.duplicate("word ", 60)
+
+      File.write!(Path.join(routes, "long.yaml"), """
+      - route:
+          id: long
+          from:
+            uri: direct:long
+            steps:
+              - log:
+                  id: say
+                  message: "#{text}"
+              - setBody:
+                  constant: done
+      """)
+
+      pipeline = create_pipeline(tenant, [external_step(%{"host" => "erp", "route" => "greet"})])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
+      view |> element("##{@card}-reload") |> render_click()
+      render_async(view, 30_000)
+
+      view
+      |> element("##{@card}-operation")
+      |> render_change(%{"_target" => ["#{@card}-operation"], "#{@card}-operation" => "long"})
+
+      view |> element("##{@card}-try-toggle") |> render_click()
+      view |> element("##{@card}-try-run") |> render_click()
+      render_async(view, 30_000)
+
+      assert has_element?(view, "##{@card}-try-result[data-outcome='ok']")
+
+      [line] =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("##{@card}-try-result-trace li")
+        |> Enum.filter(&(LazyHTML.text(&1) =~ "long › say"))
+
+      [id] = LazyHTML.attribute(line, "id")
+      assert has_element?(view, "##{id}", ~r/long › say · \d+ ms/)
+      assert has_element?(view, "##{id}-label[data-capped] ##{id}-label-more", "Show more")
+      assert has_element?(view, "##{id}-label-full", "log[#{String.trim_trailing(text)}")
+    end
+
     test "Try shows where a route failed", %{conn: conn, tenant: tenant} do
       pipeline =
         create_pipeline(tenant, [

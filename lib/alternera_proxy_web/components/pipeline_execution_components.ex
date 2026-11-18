@@ -40,6 +40,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.Triggers.Verdict
+  alias AlterneraProxy.Plugin.Editor.CappedText
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
@@ -3306,6 +3307,9 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
 
   # How much of a long inline value is shown before "Show more".
   @inline_cap 300
+  # A trace label's characters shown before "Show more": what a host trace
+  # cut its labels to before it kept them whole.
+  @trace_label_cap 120
 
   # One step's variables, context or outputs (`folded_var/1` entries) under
   # its label: a short value inline as `name = text`, a long one by its
@@ -3429,67 +3433,26 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     """
   end
 
-  # A text shown inline after its label, wrapping anywhere. A long one
-  # shows its first `@inline_cap` characters with "Show more"; the whole
-  # text unfolds under it, with "Show less". A native `<details>`, so no
-  # server round trip and no icon (nothing here trips the stream
-  # carve-out); `open` is the browser's, so a re-render does not fold it
-  # again.
+  # A text shown inline after its label, folded with "Show more" past
+  # `cap` characters (`@inline_cap` unless given): `Plugin.Editor.CappedText`,
+  # which a plugin host editor's Try trace shares.
   attr :id, :string, required: true
   attr :label, :string, default: ""
   attr :text, :string, required: true
   attr :attrs, :map, default: %{}
   attr :class, :any, default: nil
+  attr :cap, :integer, default: @inline_cap
 
   defp capped_value(assigns) do
-    long? = String.length(assigns.text) > @inline_cap
-
-    assigns =
-      assign(assigns,
-        long?: long?,
-        head: if(long?, do: String.slice(assigns.text, 0, @inline_cap))
-      )
-
     ~H"""
-    <span
-      :if={not @long?}
+    <CappedText.capped_text
       id={@id}
-      class={["font-mono break-all", @class]}
-      {@attrs}
-    >{@label}{@text}</span>
-    <details
-      :if={@long?}
-      id={@id}
-      data-capped
-      phx-mounted={JS.ignore_attributes(["open"])}
-      class="group mt-1 min-w-0"
-      {@attrs}
-    >
-      <summary class={["cursor-pointer list-none font-mono break-all", @class]}>
-        {@label}<span class="group-open:hidden">{@head}…</span>
-        <span
-          id={"#{@id}-more"}
-          data-show-more
-          class="ml-1 font-sans font-medium text-blue-600 hover:underline dark:text-blue-400 group-open:hidden"
-        >
-          Show more
-        </span>
-        <span
-          id={"#{@id}-less"}
-          data-show-less
-          class="hidden font-sans font-medium text-blue-600 hover:underline dark:text-blue-400 group-open:inline"
-        >
-          Show less
-        </span>
-      </summary>
-      <%!-- whitespace-pre-wrap shows any whitespace around the value, so the
-           formatter must not move it onto a line of its own. --%>
-      <div
-        id={"#{@id}-full"}
-        class="mt-1 font-mono text-xs text-gray-600 dark:text-gray-300 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded p-2 max-h-96 overflow-auto whitespace-pre-wrap break-all"
-        phx-no-format
-      >{@text}</div>
-    </details>
+      label={@label}
+      text={@text}
+      cap={@cap}
+      attrs={@attrs}
+      class={@class}
+    />
     """
   end
 
@@ -3883,23 +3846,47 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   # A plugin host step's trace (`PluginHosts.Step`): the steps of the
   # operation the call passed through, one line each, its route, its step
   # id, its label and its time; on a failed step the last is where it
-  # failed.
+  # failed. A label longer than `@trace_label_cap` (a SQL query, say) shows
+  # its start and unfolds whole under the line, the time moved before it.
   defp render_step_summary(id, "trace", steps) when is_list(steps) and steps != [] do
     if Enum.all?(steps, &is_map/1) do
-      assigns = %{id: id, steps: Enum.with_index(steps)}
+      lines =
+        steps
+        |> Enum.with_index()
+        |> Enum.map(fn {step, index} ->
+          label = trace_text(step, "label")
+
+          %{
+            index: index,
+            route: trace_text(step, "route"),
+            step: trace_text(step, "step"),
+            label: label,
+            long?: CappedText.long?(label, @trace_label_cap),
+            ms: trace_value(step, "ms")
+          }
+        end)
+
+      assigns = %{id: id, lines: lines, cap: @trace_label_cap}
 
       ~H"""
       <span class="text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase">trace</span>
       <ol id={@id} class="ml-4 text-xs font-mono text-gray-700 dark:text-gray-300 space-y-0.5">
-        <li :for={{step, index} <- @steps} id={"#{@id}-#{index}"} class="break-all">
-          <span class="text-gray-500 dark:text-gray-400">{trace_text(step, "route")} ›</span>
-          {trace_text(step, "step")}
-          <span :if={trace_text(step, "label") != ""} class="text-gray-500 dark:text-gray-400">
-            {trace_text(step, "label")}
+        <li :for={line <- @lines} id={"#{@id}-#{line.index}"} class="break-all">
+          <span class="text-gray-500 dark:text-gray-400">{line.route} ›</span>
+          {line.step}
+          <span :if={line.label != "" and not line.long?} class="text-gray-500 dark:text-gray-400">
+            {line.label}
           </span>
-          <span :if={is_integer(trace_value(step, "ms"))} class="text-gray-500 dark:text-gray-400">
-            · {trace_value(step, "ms")} ms
+          <span :if={is_integer(line.ms)} class="text-gray-500 dark:text-gray-400">
+            · {line.ms} ms
           </span>
+          <.capped_value
+            :if={line.long?}
+            id={"#{@id}-#{line.index}-label"}
+            text={line.label}
+            cap={@cap}
+            class="text-gray-500 dark:text-gray-400"
+          />
         </li>
       </ol>
       """

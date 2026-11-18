@@ -586,8 +586,9 @@ that left them out for their size says so in
 `Alternera-Answer-Headers-Omitted`, and the output is empty, logged. A
 replay reads the same header from the recorded exchange. A trace comes
 in `Alternera-Trace`, `{"trace": [...], "trace_omitted": n}` as JSON
-(`HttpCall.trace/3`), the oldest steps left out past 8000 bytes; a replay
-reads it too. A 400 or 413 is `invalid_input`, a 401 `unavailable`, a 504
+(`HttpCall.trace/3`); past 8000 bytes the labels longer than 120
+characters are cut to 120 one at a time, the shortest first, then the
+oldest steps are left out; a replay reads it too. A 400 or 413 is `invalid_input`, a 401 `unavailable`, a 504
 `timeout`, and any other status the operation's failure, read from the
 `{"error": {...}}` body as a frame reply's error object.
 

@@ -77,7 +77,9 @@ declare theirs.
 
 Every exchange keeps Camel's message history (`withMessageHistory`), and
 each call's reply carries it as the step's trace (`RouteOutcome`, at most
-100 steps, the last ones, each label cut to 120 characters): its route,
+100 steps, the last ones, each label cut to 4000 characters; while the
+labels come to more than 8000 together, the shortest one still longer than
+120 is cut to 120, so the longest stays whole longest): its route,
 its step id (the step's own `id` in the YAML, else Camel's, such as
 `to3`), its label and its time (<<plugin-hosts-failures>>). A route that
 ends with an exception fails with the exception's simple class name as

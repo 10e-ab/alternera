@@ -129,7 +129,8 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
         routes: [@routes],
         protocol: ctx.protocol,
         log_path: Path.join(ctx.tmp_dir, "host.log"),
-        tenant: tenant.slug
+        tenant: tenant.slug,
+        written_routes: %{components: ["log"], calls: [], max_definitions: 2}
       }
 
       Application.put_env(:alternera_plugin_camel, :hosts, [entry])
@@ -271,6 +272,47 @@ defmodule AlterneraProxy.PluginHosts.ProtocolsTest do
         assert {error.type, error.message, error.status, error.on_purpose} ==
                  {"not_found", "no one called Cy", 404, true}
       end
+    end
+
+    # The answer's trace rides in the 8000-byte Alternera-Trace header: a
+    # long label comes whole while it fits, and long labels are cut to 120,
+    # the shortest first, before any step is left out.
+    @tag protocol: :http1
+    test "http1: long trace labels in the header, cut before steps are dropped", ctx do
+      logged = fn labels ->
+        steps = Enum.map_join(labels, "", &~s(\n        - log: "#{&1}"))
+
+        greet(ctx.tenant, %{
+          "route" => "main",
+          "inputs" => [],
+          "definition" => """
+          - route:
+              from:
+                uri: direct:main
+                steps:#{steps}
+                  - setBody:
+                      constant: done
+          """
+        })
+      end
+
+      text = String.duplicate("word ", 100)
+      result = logged.([text])
+      assert result.status == :cont, inspect(result.error)
+      assert Enum.any?(step_summary(result).trace, &(&1["label"] == "log[#{text}]"))
+
+      # Under the 8000-character label budget, but over the header's 8000
+      # bytes: each "é" goes as a six-byte \u escape. The shorter label is
+      # cut, at a cut that would have split the emoji's surrogate pair.
+      accented = String.duplicate("é", 114) <> "😀" <> String.duplicate("é", 1_000)
+      query = String.duplicate("q", 2_000)
+      result = logged.([accented, query])
+      assert result.status == :cont, inspect(result.error)
+      labels = Enum.map(step_summary(result).trace, & &1["label"])
+      refute Map.has_key?(step_summary(result), :trace_omitted)
+
+      assert "log[#{query}]" in labels
+      assert ("log[" <> String.duplicate("é", 114) <> "…") in labels
     end
 
     @tag protocol: :http2
