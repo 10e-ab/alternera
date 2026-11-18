@@ -30,14 +30,16 @@ list has only `target`, read as one row. On a response the step writes
 the body row itself, the body as `written_value/2` reads it for the
 row's location (a spooled file released when no row takes the body),
 followed, when that location is a whole body (`path: nil`) and the
-response has a `content-type`, by a write of that value to the same
-side's `Content-Type` header (`carried_type/2`; Alternera Store F49: a
+response has a `content-type` and no row of the step writes that side's
+`Content-Type` (any case), by a write of that value to the header
+(`carried_type/2`; a row's own write wins, which `CallAdapter` would
+otherwise drop behind the step's; Alternera Store F49: a
 response check refused an answer that had the service's body and no
 type). The write replaces the message's own type; in the body phase
 `CallAdapter` makes it the body's content type, as for any body step's
 `Content-Type` write. `signature/2` declares that header beside every
 whole-body write the derivation found (`at: []`, as Authorize declares
-its header), so strict inputs accept it. The step then returns its outputs in the `outputs` extra: the final status,
+its header), except where a row writes it, so strict inputs accept it. The step then returns its outputs in the `outputs` extra: the final status,
 `Location.headers/1` of the final response (names lower-cased, repeats
 joined with `", "`) and, only when a later step reads it
 (`context.outputs_read` names `body`), the body, decoded JSON or text. The

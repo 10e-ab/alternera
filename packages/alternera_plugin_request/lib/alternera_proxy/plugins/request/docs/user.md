@@ -91,8 +91,10 @@ offers what a Request step returns:
 A whole-body row takes the call's `Content-Type` with it: the request
 or the response it writes gets the service's type, in place of the one
 it had, since the type describes the bytes it now carries. A service
-that sends no `Content-Type` leaves the message's own. A JSON path or a
-variable takes no type. To give the body another type, set it with a
+that sends no `Content-Type` leaves the message's own, and so does a
+Headers row of the same step that writes that `Content-Type` itself:
+the row's value is the one written. A JSON path or a variable takes no
+type. To give the body another type, set it with a
 [Set](plugin-set.md) step after this one.
 
 A header sent twice reads as its values joined with `, `, and a header

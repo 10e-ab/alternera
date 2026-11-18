@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.SavedStepOutputs
+  alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.Request
   alias AlterneraProxy.Plugins.Transform
 
@@ -754,6 +755,38 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
               _record} = Request.replay_recorded(opts, recorded(%{"content-type" => "text/csv"}))
     end
 
+    test "a row that writes the Content-Type itself wins, and nothing is carried" do
+      settings =
+        body_to(%{"in" => "response_body"})
+        |> Map.update!("targets", fn rows ->
+          rows ++
+            [
+              %{
+                "output" => "headers",
+                "key" => "x-real-type",
+                "to" => %{"in" => "response_headers", "name" => "content-type"}
+              }
+            ]
+        end)
+
+      {:ok, opts} = Request.init(settings)
+
+      headers = %{"Content-Type" => "application/octet-stream", "X-Real-Type" => "text/csv"}
+
+      assert {:ok,
+              [
+                {%{in: :response_body}, _body},
+                {%{in: :response_headers, name: "content-type"}, "text/csv"}
+              ], _summary, _record} = Request.replay_recorded(opts, recorded(headers))
+
+      writes =
+        Request
+        |> CallAdapter.signature(settings, true, false)
+        |> Map.fetch!(:writes)
+
+      refute Enum.any?(writes, &(&1.location == %{in: :response_headers, name: "Content-Type"}))
+    end
+
     test "a service that sends no Content-Type carries none" do
       {:ok, opts} = Request.init(body_to(%{"in" => "response_body"}))
 
@@ -776,8 +809,6 @@ defmodule AlterneraProxy.Plugins.RequestRunTest do
     end
 
     test "the signature declares the header beside the body, and only then" do
-      alias AlterneraProxy.Plugin.CallAdapter
-
       writes = fn to ->
         Request |> CallAdapter.signature(body_to(to), true, false) |> Map.fetch!(:writes)
       end
