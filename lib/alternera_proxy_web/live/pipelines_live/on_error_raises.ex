@@ -247,7 +247,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
 
   attr :single_line, :boolean,
     default: false,
-    doc: "each type on one line (type, status, badge), its steps wrapping after the badge"
+    doc:
+      "type, status and badge kept on one line; its steps follow and wrap whole onto the next lines"
 
   attr :class, :any, default: nil
 
@@ -290,7 +291,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
             data-handled={to_string(entry.handled?)}
             class={
               if(@single_line,
-                do: "flex items-baseline gap-x-1.5",
+                do: "flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5",
                 else: "flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
               )
             }
@@ -327,13 +328,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
                 handled
               </.alternera_badge>
             </span>
-            <span class={[
-              "inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5",
-              @single_line && "min-w-0"
-            ]}>
-              <span class="text-gray-500 dark:text-gray-400">from</span>
+            <span class={
+              if(@single_line,
+                do: "contents",
+                else: "inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+              )
+            }>
+              <%!-- "from" stays on the line of the first step it names --%>
+              <span class="inline-flex items-center gap-x-1.5 whitespace-nowrap">
+                <span class="text-gray-500 dark:text-gray-400">from</span>
+                <.source
+                  :for={source <- Enum.take(entry.from, 1)}
+                  id={"#{@id}-type-#{EditorTree.dom(entry.type)}-from-#{EditorTree.dom(source.path)}"}
+                  source={source}
+                  attrs={@source_attrs && @source_attrs.(source)}
+                />
+              </span>
               <.source
-                :for={source <- entry.from}
+                :for={source <- Enum.drop(entry.from, 1)}
                 id={"#{@id}-type-#{EditorTree.dom(entry.type)}-from-#{EditorTree.dom(source.path)}"}
                 source={source}
                 attrs={@source_attrs && @source_attrs.(source)}
@@ -368,7 +380,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
 
   defp source(%{attrs: nil} = assigns) do
     ~H"""
-    <code id={@id} class="font-mono">{label(@source)}</code>
+    <code id={@id} class="font-mono whitespace-nowrap">{label(@source)}</code>
     """
   end
 
@@ -377,7 +389,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
     <button
       type="button"
       id={@id}
-      class="font-mono text-blue-600 hover:underline dark:text-blue-400"
+      class="font-mono whitespace-nowrap text-blue-600 hover:underline dark:text-blue-400"
       title={"Go to #{label(@source)}"}
       {@attrs}
     >
