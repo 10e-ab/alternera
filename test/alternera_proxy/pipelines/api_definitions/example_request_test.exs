@@ -185,6 +185,23 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
       assert "the request body's media type is not text" in request.gaps
     end
 
+    test "a declared parameter with no name is left out" do
+      document =
+        update_in(@document, ["paths", "/orders/{id}", "get", "parameters"], fn parameters ->
+          parameters ++
+            [%{"in" => "header", "required" => true, "schema" => %{"type" => "string"}}]
+        end)
+
+      body = %{"request" => %{"path" => %{"id" => "o-1"}, "headers" => %{"X-Trace" => "t"}}}
+      example = %{operation: "GET /orders/{id}", body: body}
+
+      assert {:ok, request} =
+               ExampleRequest.build(document, example, host: "api.example.com", base_path: "/v1")
+
+      assert request.headers["X-Trace"] == "t"
+      assert request.gaps == []
+    end
+
     test "a path value as sent stays one segment" do
       for raw <- ["../x", "a?b", "a#b", "a b"] do
         body = %{"request" => %{"path" => %{"id" => %{"serializedValue" => raw}}}}

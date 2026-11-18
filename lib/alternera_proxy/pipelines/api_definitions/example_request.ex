@@ -116,6 +116,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
     declared =
       for parameter <- parameters,
           is_map_key(@default_styles, parameter["in"]),
+          # One with no name is nothing to fill in, as in `ExampleFit`.
+          is_binary(parameter["name"]),
           do: {parameter["in"], parameter["name"], declared_value(parameter, request), parameter}
 
     extra =
@@ -148,7 +150,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
   defp section(in_), do: Enum.find_value(@sections, fn {s, i} -> if i == in_, do: s end)
 
-  defp same_name?("header", a, b), do: String.downcase(a) == String.downcase(b)
+  defp same_name?("header", a, b) when is_binary(a) and is_binary(b),
+    do: String.downcase(a) == String.downcase(b)
+
   defp same_name?(_in, a, b), do: a == b
 
   defp required?(%{"in" => "path"}), do: true
