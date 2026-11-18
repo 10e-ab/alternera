@@ -128,15 +128,19 @@ defmodule AlterneraProxy.Observatory do
   # runs at scenarios 1-5: about 25-55 s per small-payload child and about
   # 95 s per large one, before the pipeline's own cost.
   #
-  #   pipeline-smoke         5 profile/mode pairs x 2 doors x 2 protocols = 20 runs, ~20 min
-  #   pipeline-full-forward 17 pairs x 3 protocols = 51 runs, ~45 min
-  #   pipeline-full-reverse 17 pairs x 3 protocols = 51 runs, ~45 min
-  #   pipeline-large         5 pairs x 2 doors x 2 protocols = 20 large runs, ~35 min
+  # Every preset runs interpreted. A trigger that names its own `modes`
+  # (`["interpreted", "compiled"]`, or `["compiled"]`) wins, as any key it
+  # sets does, and the run doubles for every profile but `none`.
+  #
+  #   pipeline-smoke         3 profiles x 2 doors x 2 protocols = 12 runs, ~12 min
+  #   pipeline-full-forward  9 profiles x 3 protocols = 27 runs, ~25 min
+  #   pipeline-full-reverse  9 profiles x 3 protocols = 27 runs, ~25 min
+  #   pipeline-large         5 profiles x 2 doors x 2 protocols = 20 large runs, ~35 min
   @presets %{
     "pipeline-smoke" => %{
       "pipeline_profiles" => ~w(none headers transform:full),
       "doors" => ~w(forward reverse),
-      "modes" => ~w(interpreted compiled),
+      "modes" => ~w(interpreted),
       "protocols" => ~w(http http2),
       "payloads" => ~w(small),
       "methods" => ~w(get post)
@@ -146,7 +150,7 @@ defmodule AlterneraProxy.Observatory do
         ~w(none headers transform:stream transform:full script:stream script:full branching
            request_step secrets),
       "doors" => ~w(forward),
-      "modes" => ~w(interpreted compiled),
+      "modes" => ~w(interpreted),
       "protocols" => ~w(http https http2),
       "payloads" => ~w(small),
       "methods" => ~w(get post)
@@ -156,7 +160,7 @@ defmodule AlterneraProxy.Observatory do
         ~w(none headers transform:stream transform:full script:stream script:full branching
            request_step secrets),
       "doors" => ~w(reverse),
-      "modes" => ~w(interpreted compiled),
+      "modes" => ~w(interpreted),
       "protocols" => ~w(http https http2),
       "payloads" => ~w(small),
       "methods" => ~w(get post)
@@ -164,7 +168,7 @@ defmodule AlterneraProxy.Observatory do
     "pipeline-large" => %{
       "pipeline_profiles" => ~w(none transform:stream transform:full script:stream script:full),
       "doors" => ~w(forward reverse),
-      "modes" => ~w(compiled),
+      "modes" => ~w(interpreted),
       "protocols" => ~w(http http2),
       "payloads" => ~w(large),
       "methods" => ~w(get post)

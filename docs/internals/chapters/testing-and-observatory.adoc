@@ -517,7 +517,9 @@ is how the worker finds its metrics. A `preset`
 `pipeline-full-reverse`, `pipeline-large`) stands for a set of those keys
 plus protocols, payloads and methods, and `Observatory.expand_preset/1`
 fills them in under any the trigger set itself; an unknown preset fails
-the run visibly. A preset names no scenarios: its runs take the
+the run visibly. Every preset runs interpreted; a trigger that names its
+own `modes` adds compiled, or runs compiled alone. A preset names no
+scenarios: its runs take the
 configured ones, as every other load run does, so a pipeline run and a
 plain one compare scenario for scenario. The presets are sized to finish inside the stuck-run
 cutoff below. A load schedule stores a preset, or its own doors, profiles

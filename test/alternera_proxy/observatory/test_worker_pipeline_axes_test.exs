@@ -98,6 +98,15 @@ defmodule AlterneraProxy.Observatory.TestWorkerPipelineAxesTest do
       assert expanded["pipeline_profiles"] == ["none", "headers", "transform:full"]
     end
 
+    test "every preset runs interpreted unless the trigger names its modes" do
+      for {name, preset} <- Observatory.presets() do
+        assert preset["modes"] == ["interpreted"], name
+      end
+
+      both = %{"preset" => "pipeline-smoke", "modes" => ["interpreted", "compiled"]}
+      assert Observatory.expand_preset(both)["modes"] == ["interpreted", "compiled"]
+    end
+
     test "no preset names scenarios: its runs take the configured ones, like any load run" do
       for {name, preset} <- Observatory.presets() do
         refute Map.has_key?(preset, "scenarios"), name

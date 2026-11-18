@@ -199,7 +199,7 @@ defmodule AlterneraProxyWeb.ObservatoryConfigTabTest do
       |> render_click()
 
       assert has_element?(view, "#load-preset-summary", "transform:stream")
-      assert has_element?(view, "#load-preset-summary", "compiled")
+      assert has_element?(view, "#load-preset-summary", "interpreted")
       # The protocol picker is optional with a preset: the run button stays live.
       refute has_element?(view, "#trigger-load-button[disabled]")
 
