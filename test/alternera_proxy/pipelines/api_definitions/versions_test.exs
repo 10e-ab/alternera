@@ -240,18 +240,51 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
              ]
     end
 
-    test "names the definition's own revision and base path", ctx do
+    test "names the definition's document and base path", ctx do
       common = by_namespace!(ctx, "common")
       release!(ctx, common, "1.0.0")
       shop = shop!(ctx, %{"common" => "^1"})
       release = release!(ctx, shop, "1.0.0")
 
-      {:ok, _saved} = ApiDefinition.update(shop, %{base_path: "/v2"}, opts(ctx))
+      {:ok, shop} = ApiDefinition.update(shop, %{base_path: "/v2"}, opts(ctx))
+      assert changes(ctx, shop, release) == [{:base_path, "/v1", "/v2"}]
+
+      document = put_in(shop.document, ["info", "title"], "Shop v2")
+      {:ok, shop} = ApiDefinition.update(shop, %{document: document}, opts(ctx))
 
       assert changes(ctx, shop, release) == [
-               {:revision, release.revision, release.revision + 1},
+               {:document, release.revision, shop.revision},
                {:base_path, "/v1", "/v2"}
              ]
+
+      assert Versions.describe_change({:document, 1, 3}) == "document changed (revision 1 → 3)"
+    end
+
+    test "is nothing after a change is saved back as it was", ctx do
+      common = by_namespace!(ctx, "common")
+      release!(ctx, common, "1.0.0")
+      shop = shop!(ctx, %{"common" => "^1"})
+      release = release!(ctx, shop, "1.0.0")
+
+      # A schema of the namespace changed and then saved back: revision 3
+      # holds the body revision 1 did.
+      {:ok, order} = Schema.get_by_name(ctx.tenant.id, "shop/Order", opts(ctx))
+
+      {:ok, order} =
+        Schema.update(order, %{body: %{@order | "required" => ["sku", "qty"]}}, opts(ctx))
+
+      assert changes(ctx, shop, release) == [{:schema, "shop/Order", 1, 2}]
+      {:ok, order} = Schema.update(order, %{body: @order}, opts(ctx))
+      assert order.revision == 3
+
+      # And the document, likewise.
+      original = shop.document
+      changed = put_in(original, ["info", "title"], "Shop v2")
+      {:ok, shop} = ApiDefinition.update(shop, %{document: changed}, opts(ctx))
+      {:ok, shop} = ApiDefinition.update(shop, %{document: original}, opts(ctx))
+      assert shop.revision > release.revision
+
+      assert changes(ctx, shop, release) == []
     end
   end
 

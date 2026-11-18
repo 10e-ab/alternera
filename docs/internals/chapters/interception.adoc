@@ -6788,10 +6788,15 @@ differ: a schema of its namespace is saved in the registry, and a
 dependency gets a new release, without a save of the definition. So
 whether one is due is answered by content: `Versions.contents/2`, what a
 release made now would hold (the Releases sub-tab's preview), is compared
-with the highest release by `Versions.changes_since/2`, which names the
-revision and base path if they differ, every schema added, removed or at
-another revision (a schema takes a revision only when its body changes,
-`LockedSave`), and every dependency that would take another version. The
+with the highest release by `Versions.changes_since/2`. It compares
+content, never revisions: the document, namespace and base path as stored
+against the release's, every schema's body against the body the release
+holds (named added, removed or changed, with the revisions of both sides
+for the reader), and every dependency that would take another version. A
+schema saved with a change and saved back takes a third revision
+(`LockedSave` gives one to every save that changes the body), and a
+definition's revision also counts saves of its hosts, which a release does
+not hold; neither is a reason to release again. The
 Releases sub-tab's status line and the MCP `list_api_definition_releases`
 (`changed_since_newest`, `changes`) both read it; a release now that
 would be refused leaves the answer open (`nil`) there.
