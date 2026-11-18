@@ -80,6 +80,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.ConfiguredByList do
     """
   end
 
+  @doc """
+  The step editor's `configured` prop (`Plugin.Editor`) from the same
+  entries: by key the step's side takes, each Configuration step's value,
+  where it is in words and whether it is certain to run before the step
+  (`Plugin.Editor.ByMatch.source/0`).
+  """
+  @spec configured([{String.t(), [map()]}], map() | nil, String.t() | nil) :: %{
+          String.t() => [map()]
+        }
+  def configured(entries, settings, plugin) do
+    takes? = takes(module(plugin), settings || %{})
+
+    for {key, list} <- entries, list != [], takes?.(key), into: %{} do
+      {key,
+       Enum.map(
+         list,
+         &%{value: Map.get(&1, :value), from: from(&1), certain?: &1[:certain?] == true}
+       )}
+    end
+  end
+
+  # Where a Configuration step is, as the list's row says it, on one line.
+  defp from(entry) do
+    place =
+      if entry.pipeline_id,
+        do: [
+          entry.pipeline,
+          entry.host_pattern || "any host",
+          entry.conditions != [] && "when " <> FlowGraph.conditions_text(entry.conditions, 60)
+        ],
+        else: ["This pipeline"]
+
+    (place ++ [entry.step && "step " <> entry.step])
+    |> Enum.filter(&is_binary/1)
+    |> Enum.join(" · ")
+  end
+
   defp rows(entries, settings, plugin) do
     module = module(plugin)
     takes? = takes(module, settings)

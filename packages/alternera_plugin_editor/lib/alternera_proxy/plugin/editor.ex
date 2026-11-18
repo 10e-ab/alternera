@@ -137,6 +137,12 @@ defmodule AlterneraProxy.Plugin.Editor do
       for a plugin that shares nothing by name. The Throttle and Circuit
       breaker editors suggest them, so a step joins a gate by its exact
       name.
+    * `configured`: by setting key, the Configuration steps that may set
+      this step's settings before it runs ("Settings by match"), each
+      `%{value, from, certain?}` (`t:AlterneraProxy.Plugin.Editor.ByMatch.source/0`):
+      the value it sets, where it is in words, and whether it runs on every
+      request the step runs on; `%{}` when none does. `ByMatch` names the
+      effective value from it in a From Configuration choice and its hover.
     * `pair`: for a step that opens the rest of the exchange in Before, or
       its Close in After, the pair it belongs to: a map with at least `role`
       (`:opener` or `:close`), `id` (the opener's id), `kind` (the opener's
@@ -201,7 +207,7 @@ defmodule AlterneraProxy.Plugin.Editor do
             json_paths name_hints played_header_names step_input? input_as_recorded?
             starter pipelines pipeline_id calls_back exchange_id granted_proxy_users
             editing_in steps_before step_id cache_ids store_names api_definitions
-            shared_names pair notify)a
+            shared_names configured pair notify)a
 
   @doc "The assigns every step editor gets, in the order the pipeline editor passes them."
   @spec props() :: [atom()]

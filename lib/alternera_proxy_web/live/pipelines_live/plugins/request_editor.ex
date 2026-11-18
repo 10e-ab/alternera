@@ -78,6 +78,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugins.Request
+  alias AlterneraProxy.Settings
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -149,6 +150,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
      |> assign_new(:steps_before, fn -> [] end)
      |> assign_new(:played_header_names, fn -> [] end)
      |> assign_new(:granted_proxy_users, fn -> [] end)
+     |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:statuses_text, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
@@ -488,15 +490,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
     end
   end
 
-  defp trace_contexts do
-    case ByMatch.choice_label(Request, "trace_context", "as the tenant's setting") do
+  defp trace_contexts(by_match, default) do
+    case ByMatch.choice_label(by_match, "trace_context", default, nil,
+           labels: trace_labels(default)
+         ) do
       nil -> @trace_contexts
       label -> [{label, ""} | @trace_contexts]
     end
   end
 
-  defp methods do
-    case ByMatch.choice_label(Request, "method", "GET") do
+  defp trace_title(by_match, default),
+    do: ByMatch.title(by_match, "trace_context", default: default, labels: trace_labels(default))
+
+  # A Configuration step's "tenant" reads as the default does, with the
+  # tenant's setting it follows.
+  defp trace_labels(default),
+    do: %{"tenant" => default, "send" => "always", "off" => "never"}
+
+  # The default of Send traceparent, with the tenant's setting it follows.
+  defp trace_default(tenant_id) do
+    if Settings.get_pipeline_calls_send_traceparent(tenant_id),
+      do: "on, as the tenant's setting",
+      else: "off, as the tenant's setting"
+  end
+
+  defp methods(by_match) do
+    case ByMatch.choice_label(by_match, "method", "GET") do
       nil -> @methods
       label -> [{label, ""} | @methods]
     end
@@ -515,6 +534,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(
+        assigns,
+        :by_match,
+        ByMatch.context(Request, assigns[:configured], assigns[:settings])
+      )
+
     settings = settings(assigns.settings)
     retry = retry(settings)
     url = Map.get(settings, "url")
@@ -533,7 +560,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         statuses: statuses_text(assigns.statuses_text, settings),
         retry: retry,
         trace_context: trace_context(settings),
-        trace_contexts: trace_contexts(),
+        trace_default: trace_default(assigns[:tenant_id]),
+        select_class: @select_class,
         backoffs: @backoffs,
         retry_on: @retry_on,
         outputs: Request.outputs(),
@@ -542,8 +570,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         header_names: HeaderSuggestions.names_json(:request),
         template_entries: template_entries,
         template_suggestions: TemplateSuggestions.json([], template_entries),
-        input_class: @input_class,
-        select_class: @select_class
+        input_class: @input_class
+      )
+
+    assigns =
+      assign(assigns,
+        trace_contexts: trace_contexts(assigns.by_match, assigns.trace_default),
+        trace_title: trace_title(assigns.by_match, assigns.trace_default)
       )
 
     ~H"""
@@ -565,9 +598,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               phx-change="change"
               phx-target={@myself}
               class={@select_class}
+              title={ByMatch.title(@by_match, "method", default: "GET")}
             >
               {Phoenix.HTML.Form.options_for_select(
-                methods(),
+                methods(@by_match),
                 Map.get(
                   @values,
                   "method",
@@ -584,12 +618,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               value={text(@values["url"])}
               mode="template"
               suggestions={@template_suggestions}
-              placeholder={
-                ByMatch.placeholder(Request, "url",
-                  example: "https://api.example.com/v2",
-                  fallback: "https://api.example.com/v2/items/${var.id}"
-                )
-              }
+              {ByMatch.field(@by_match, "url", example: "https://api.example.com/v2", fallback: "https://api.example.com/v2/items/${var.id}")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -760,7 +789,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               value={@statuses}
               mode="list"
               suggestions={StatusSuggestions.with_classes()}
-              placeholder={ByMatch.placeholder(Request, "success_statuses", default: "2xx")}
+              {ByMatch.field(@by_match, "success_statuses", default: "2xx")}
               spellcheck="false"
               phx-change="change"
               phx-debounce="300"
@@ -771,7 +800,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
             <.switch_choice
               id={"#{@prefix}-follow-redirects"}
               label="Follow redirects"
-              by_match={ByMatch.choice_label(Request, "follow_redirects", "off")}
+              by_match={ByMatch.choice_label(@by_match, "follow_redirects", "off")}
+              by_match_title={ByMatch.title(@by_match, "follow_redirects", default: "off")}
               value={switch_value(@values, "follow_redirects")}
               select_class={@select_class}
               target={@myself}
@@ -786,7 +816,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
           <.switch_choice
             id={"#{@prefix}-authorize"}
             label="Authorize with the auth profile for this URL"
-            by_match={ByMatch.choice_label(Request, "authorize", "off")}
+            by_match={ByMatch.choice_label(@by_match, "authorize", "off")}
+            by_match_title={ByMatch.title(@by_match, "authorize", default: "off")}
             value={switch_value(@values, "authorize")}
             select_class={@select_class}
             target={@myself}
@@ -804,6 +835,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
             phx-change="change"
             phx-target={@myself}
             class={[@select_class, "w-full"]}
+            title={@trace_title}
           >
             {Phoenix.HTML.Form.options_for_select(@trace_contexts, @trace_context)}
           </select>
@@ -895,6 +927,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   attr :id, :string, required: true
   attr :label, :string, required: true
   attr :by_match, :string, default: nil, doc: "the From Configuration choice; nil for a checkbox"
+  attr :by_match_title, :string, default: nil, doc: "its hover (`ByMatch.title/3`)"
   attr :value, :string, required: true, doc: "\"true\", \"false\" or \"\" (left out)"
   attr :select_class, :any, required: true
   attr :target, :any, required: true
@@ -911,7 +944,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
     ~H"""
     <label for={@id} class="inline-flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-200">
       {@label}
-      <select id={@id} name={@id} phx-change="change" phx-target={@target} class={@select_class}>
+      <select
+        id={@id}
+        name={@id}
+        phx-change="change"
+        phx-target={@target}
+        class={@select_class}
+        title={@by_match_title}
+      >
         {Phoenix.HTML.Form.options_for_select(
           [{@by_match, ""}, {"On", "true"}, {"Off", "false"}],
           @value

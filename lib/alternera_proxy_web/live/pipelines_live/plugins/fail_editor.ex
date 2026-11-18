@@ -45,6 +45,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
      socket
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:editing_in, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
@@ -122,6 +123,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(assigns, :by_match, ByMatch.context(Fail, assigns[:configured], assigns[:settings]))
+
     assigns =
       assign(assigns,
         values: settings(assigns.settings),
@@ -164,7 +169,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
               value={text(@values["status"])}
               min="100"
               max="599"
-              placeholder={ByMatch.placeholder(Fail, "status", fallback: "(none)")}
+              {ByMatch.field(@by_match, "status", fallback: "(none)")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -180,12 +185,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
             value={text(@values["message"])}
             mode="template"
             suggestions={@template_suggestions}
-            placeholder={
-              ByMatch.placeholder(Fail, "message",
-                default: "failed on purpose",
-                fallback: message_placeholder()
-              )
-            }
+            {ByMatch.field(@by_match, "message", default: "failed on purpose", fallback: message_placeholder())}
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
@@ -200,11 +200,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
             value={text(@values["error_target"])}
             mode="template"
             suggestions={@template_suggestions}
-            placeholder={
-              ByMatch.placeholder(Fail, "error_target",
-                fallback: "(none) what the error is about: q, ${var.field}"
-              )
-            }
+            {ByMatch.field(@by_match, "error_target", fallback: "(none) what the error is about: q, ${var.field}")}
             spellcheck="false"
             phx-change="change"
             phx-debounce="300"

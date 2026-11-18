@@ -50,6 +50,8 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
              host_pattern: "api.example.com",
              conditions: [],
              step: "c1",
+             value: 503,
+             certain?: false,
              order: {100, "api"},
              private: false,
              called_by: MapSet.new()
@@ -66,9 +68,9 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
       ])
 
     here = [
-      {"fail", "status", "mine"},
-      {"fail", "message", "mine"},
-      {"request", "method", "mine"}
+      {"fail", "status", "mine", %{value: 404, certain?: true}},
+      {"fail", "message", "mine", %{value: "gone", certain?: false}},
+      {"request", "method", "mine", %{value: "POST", certain?: true}}
     ]
 
     assert [{"message", [own_message]}, {"status", [own, other]}] =
@@ -80,12 +82,15 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
              host_pattern: nil,
              conditions: [],
              step: "mine",
+             value: "gone",
+             certain?: false,
              order: nil,
              private: false,
              called_by: MapSet.new()
            }
 
     assert own.pipeline_id == nil
+    assert %{value: 404, certain?: true} = own
     assert other.pipeline == "api"
     assert ConfiguredBy.for_plugin(elsewhere, "throttle", here) == []
     assert ConfiguredBy.for_plugin(elsewhere, nil, here) == []
@@ -103,15 +108,52 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
 
     walk = ConfiguredBy.walk(lists)
 
-    assert ConfiguredBy.before(walk, "deny") == [{"fail", "status", "first"}]
-
-    assert ConfiguredBy.before(walk, "after-fail") == [
-             {"fail", "status", "first"},
-             {"fail", "message", "later"}
+    assert ConfiguredBy.before(walk, "deny") == [
+             {"fail", "status", "first", %{value: 503, certain?: true}}
            ]
 
-    # A step not in the walk (no id yet) may be filled by any of them.
-    assert length(ConfiguredBy.before(walk, nil)) == 2
+    assert ConfiguredBy.before(walk, "after-fail") == [
+             {"fail", "status", "first", %{value: 503, certain?: true}},
+             {"fail", "message", "later", %{value: "too late", certain?: true}}
+           ]
+
+    # A step not in the walk (no id yet) may be filled by any of them, and
+    # may run before any of them: none is certain.
+    assert [%{certain?: false}, %{certain?: false}] =
+             walk |> ConfiguredBy.before(nil) |> Enum.map(&elem(&1, 3))
+  end
+
+  test "before/2 is certain only of a step at the top of a section" do
+    lists = %{
+      "before" => [
+        %{
+          "id" => "branch",
+          "type" => "choice",
+          "branches" => [
+            %{"when" => [], "steps" => [config("nested", %{"fail" => %{"status" => 502}})]}
+          ]
+        },
+        config("top", %{"fail" => %{"message" => "top"}}),
+        %{"id" => "deny", "plugin" => "fail", "settings" => %{}}
+      ],
+      "on_error" => [
+        config("on-error", %{"fail" => %{"type" => "x"}}),
+        %{"id" => "recover", "plugin" => "fail", "settings" => %{}}
+      ]
+    }
+
+    walk = ConfiguredBy.walk(lists)
+
+    certain =
+      for {_plugin, key, _step, %{certain?: certain?}} <- ConfiguredBy.before(walk, "deny"),
+          into: %{},
+          do: {key, certain?}
+
+    assert certain["message"] == true
+    refute certain["status"]
+
+    # A step in On error may run after a failure before any of them.
+    refute walk |> ConfiguredBy.before("recover") |> Enum.any?(&elem(&1, 3).certain?)
   end
 
   test "by_plugin/1 keeps a pipeline's conditions for the editor to word" do
@@ -197,7 +239,7 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
              elsewhere
              |> ConfiguredBy.for_plugin(
                "fail",
-               [{"fail", "message", "own"}],
+               [{"fail", "message", "own", %{value: "own", certain?: true}}],
                ConfiguredBy.cut(true, edited)
              )
              |> List.keyfind("message", 0)

@@ -97,6 +97,45 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfiguredByTest do
     # A Configuration step after the step never fills it.
     refute has_element?(view, "[data-configured-by]", "late-config")
     refute has_element?(view, "[data-configured-key='message']", "This step sets its own value")
+
+    # The step sets its own status, which wins: no hover on that field; the
+    # empty message keeps its own.
+    assert has_element?(view, "input[id$='-status']:not([title])")
+    assert has_element?(view, "[id$='-message'][title*='teapot: This pipeline']")
+  end
+
+  test "a field left to a Configuration step names its effective value, with where on hover", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    create_pipeline(
+      tenant,
+      "API defaults",
+      "api.example.com",
+      [config("api-config", %{"fail" => %{"status" => 503}})]
+    )
+
+    pipeline =
+      create_pipeline(tenant, "Edited", "edited.example.com", [
+        config("own-config", %{"fail" => %{"message" => "teapot"}}),
+        %{"id" => "fails", "plugin" => "fail", "settings" => %{}}
+      ])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
+    # Another pipeline's step depends on the request: the value, else unset.
+    assert has_element?(
+             view,
+             "[id$='-status'][placeholder='From Configuration (503, else not set)']" <>
+               "[title*='503: API defaults · api.example.com · step api-config']"
+           )
+
+    # This pipeline's own step at the top of Before always runs first.
+    assert has_element?(
+             view,
+             "[id$='-message'][placeholder='From Configuration (teapot)']" <>
+               "[title*='teapot: This pipeline · step own-config']"
+           )
   end
 
   test "a step in Before lists no Configuration step of a pipeline after it in the cascade", %{

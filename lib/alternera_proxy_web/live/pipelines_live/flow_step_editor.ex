@@ -388,7 +388,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
       assign(assigns,
         editor: editor(assigns.node),
         errors: errors,
-        unplaced_errors: Enum.reject(errors, &LocationPicker.role_of_error/1)
+        unplaced_errors: Enum.reject(errors, &LocationPicker.role_of_error/1),
+        configured_entries:
+          if(Map.has_key?(assigns, :node) and is_map(assigns.node),
+            do: configured_by(assigns.configured_by, assigns.flow, assigns.node),
+            else: []
+          )
       )
 
     ~H"""
@@ -470,6 +475,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 store_names={@store_names || []}
                 api_definitions={@api_definitions || []}
                 shared_names={shared_names(@shared_names, @flow, @node)}
+                configured={
+                  ConfiguredByList.configured(
+                    @configured_entries,
+                    @latest || Draft.editor_settings(@node.plugin, @node.settings, @node.side),
+                    @node.plugin
+                  )
+                }
                 pair={pair(@node, @flow.flow)}
                 notify={@myself}
               />
@@ -478,7 +490,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
               id={"#{@id}-configured-by"}
               settings={@latest || Draft.editor_settings(@node.plugin, @node.settings, @node.side)}
               plugin={@node.plugin}
-              entries={configured_by(@configured_by, @flow, @node)}
+              entries={@configured_entries}
             />
           </form>
       <% end %>

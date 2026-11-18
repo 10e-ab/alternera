@@ -78,6 +78,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
      socket
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
@@ -339,14 +340,16 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
        else: options
   end
 
-  defp placeholder(key, opts), do: ByMatch.placeholder(Sqs, key, opts)
-
   defp number_placeholder(key), do: key |> then(&Sqs.defaults()[&1]) |> text()
 
   defp range(key), do: Sqs.range(key)
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(assigns, :by_match, ByMatch.context(Sqs, assigns[:configured], assigns[:settings]))
+
     settings = settings(assigns.settings)
     operation = operation(settings)
 
@@ -437,7 +440,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
             field="region"
             label="Region"
             value={@values["region"]}
-            placeholder={placeholder("region", example: "from the queue URL")}
+            {ByMatch.field(@by_match, "region", example: "from the queue URL")}
             suggestions={nil}
             read_only={@read_only}
             target={@myself}
@@ -447,7 +450,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
             field="access-key-id"
             label="Access key id"
             value={@values["access_key_id"]}
-            placeholder={placeholder("access_key_id", example: "{{AWS_ACCESS_KEY_ID}}")}
+            {ByMatch.field(@by_match, "access_key_id", example: "{{AWS_ACCESS_KEY_ID}}")}
             suggestions={nil}
             read_only={@read_only}
             target={@myself}
@@ -464,9 +467,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
               id={"#{@prefix}-sqs-secret-access-key"}
               name={"#{@prefix}-sqs-secret-access-key"}
               value={text(@values["secret_access_key"])}
-              placeholder={
-                placeholder("secret_access_key", example: "{{secret.AWS_SECRET_ACCESS_KEY}}")
-              }
+              {ByMatch.field(@by_match, "secret_access_key", example: "{{secret.AWS_SECRET_ACCESS_KEY}}")}
               spellcheck="false"
               autocomplete="off"
               phx-change="change"
@@ -766,6 +767,11 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
   attr :label, :string, required: true
   attr :value, :any, required: true
   attr :placeholder, :string, default: nil
+
+  attr :title, :string,
+    default: nil,
+    doc: "the hover of a From Configuration field (`ByMatch.title/3`)"
+
   attr :suggestions, :any, required: true
   attr :read_only, :boolean, required: true
   attr :target, :any, required: true
@@ -787,6 +793,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Editor do
         mode="template"
         suggestions={@suggestions}
         placeholder={@placeholder}
+        title={@title}
         spellcheck="false"
         phx-change="change"
         phx-debounce="300"
