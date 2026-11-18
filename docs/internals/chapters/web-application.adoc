@@ -2670,6 +2670,8 @@ namespace's releases from `Versions.index/1`, kept in the state as
 yet listed, then a `^` range from each major's newest release and each
 release on its own) and
 pasted JSON turned into YAML (`data-paste-json`, `"convert_json"`),
+formatted by the Format button as the schema editor's is
+(`data-format-yaml`, `"format_yaml"`),
 filling the tab's height as the schema editor does (`data-schema-fill`
 while the Document sub-tab is shown). Create pipeline on a not-implemented operation sends
 `{:workbench_open, FlowComponents.new_workbench_key(%{"from_operation" => seed}),
@@ -3336,6 +3338,38 @@ line `data-format-failed` names instead. The hook keeps those lines'
 `hidden` out of patches with `ignoreAttributes`, since the edit's own
 debounced change re-renders the component, and the next edit hides
 them.
+
+The YAML texts of a stored schema (`PipelinesLive.SchemaForm`, in the
+`json_schema_yaml` language) and of an API definition's document (`yaml`)
+have a Format button too (`SchemaForm.format_button/1`), sending the same
+event. Their textarea's `data-format-yaml` names the event `format()`
+pushes the text to, `"format_yaml"` on `Workbench.SchemaItem` and
+`Workbench.ApiDefinitionItem`, which answer with
+`SchemaForm.format_yaml/2`: `%{text: formatted}` or `%{error: reason}`.
+The formatting is the server's, `AlterneraProxy.YamlFormat`, because no
+YAML formatter in the browser keeps comments and these texts are kept as
+written. It goes line by line: a stack of the indentations met so far,
+each with the one it becomes, decides whether a line is a child of the
+block the line above opened (`key:` with nothing after it, or only an
+anchor or a tag, or a lone `-`), a sibling at a level already open, or
+the continuation of a plain, quoted or flow scalar above, which moves by
+what its first line moved. A block scalar's lines move with their key
+and keep their inner indentation (tabs included), their trailing spaces
+and, for `|+`, all their trailing blank lines; with an indentation
+indicator they move by exactly what the key moved. What follows `--- `
+on a document marker is read as the root value. A comment line takes
+the indentation of the line after it, unless it was written in a deeper
+level that line closes: then it keeps that level's. Every document of
+the result is read back (`YamlValues.problem/1`, then
+`YamlElixir.read_all_from_string/1`) and compared with the text's own
+reading (a merge key's line number, which `yamerl` puts in the key, left
+out): a mismatch is refused as `:changed` and logged, a text that does
+not read is `:invalid`, one past 4 MiB (an API definition's source
+limit) is `:too_large` without being read, and the editor shows the line
+`data-format-error`, `data-format-changed`, `data-format-too-large` or
+`data-format-failed` names. The MCP tool `format_yaml`
+(`Mcp.SchemaTools`) is the same function, saving nothing; `save_schema`
+and `save_api_definition` ask the agent to run it first.
 
 A schema's body field (`PipelinesLive.SchemaForm`) is the same
 editor in its `json_schema` language: JSON's colouring and three

@@ -1021,6 +1021,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     {:reply, SchemaForm.convert_json(text, "ApiDefinitionItem"), socket}
   end
 
+  # The document's Format button (`data-format-yaml`): the text formatted,
+  # which the editor puts in as an edit.
+  def handle_event("format_yaml", %{"text" => text}, socket) do
+    {:reply, SchemaForm.format_yaml(text, "ApiDefinitionItem"), socket}
+  end
+
   def handle_event("set_hosts_mode", %{"mode" => mode}, socket) when mode in ["site", "hosts"] do
     state = socket.assigns.state
     push_state(socket, %{state | params: Map.put(state.params, "hosts_mode", mode)})
@@ -4077,11 +4083,19 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           >
             OpenAPI document (YAML)
           </label>
-          <EditorFind.editor_find
-            id={@dom_prefix <> "api-definition-document-find"}
-            target_id={@dom_prefix <> "api-definition-document-text"}
-            placeholder="Find in document"
-          />
+          <div class="flex items-center gap-1">
+            <SchemaForm.format_button
+              :if={@state.can_write?}
+              id={@dom_prefix <> "api-definition-document-format"}
+              textarea={@dom_prefix <> "api-definition-document-text"}
+              title="Format the document's YAML, comments kept"
+            />
+            <EditorFind.editor_find
+              id={@dom_prefix <> "api-definition-document-find"}
+              target_id={@dom_prefix <> "api-definition-document-text"}
+              placeholder="Find in document"
+            />
+          </div>
         </div>
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Kept as written, comments included; JSON pasted in is turned into YAML. Schemas are referred to as <code class="font-mono">{"$ref: registry:<name>"}</code>; Download writes them back as components.
@@ -4109,6 +4123,11 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             })
           }
           data-paste-json="convert_json"
+          data-format-yaml="format_yaml"
+          data-format-error={@dom_prefix <> "api-definition-document-format-error"}
+          data-format-changed={@dom_prefix <> "api-definition-document-format-changed"}
+          data-format-too-large={@dom_prefix <> "api-definition-document-format-too-large"}
+          data-format-failed={@dom_prefix <> "api-definition-document-format-failed"}
           data-find="true"
           data-editor-parent={@dom_prefix <> "api-definition-document-cm"}
           data-editor-src={~p"/assets/js/lua_editor.js"}
@@ -4120,6 +4139,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             document_messages(@state.field_errors) != [] && "alternera-input-error"
           ]}
         >{Phoenix.HTML.Form.normalize_value("textarea", @state.document)}</textarea>
+        <SchemaForm.format_notes prefix={@dom_prefix <> "api-definition-document"} />
         <.error :for={message <- document_messages(@state.field_errors)}>{message}</.error>
       </.form>
     </div>

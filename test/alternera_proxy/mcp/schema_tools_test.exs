@@ -109,4 +109,20 @@ defmodule AlterneraProxy.Mcp.SchemaToolsTest do
 
     assert inspect(diff) =~ "body"
   end
+
+  test "format_yaml formats a text, comments kept, and saves nothing", ctx do
+    text = "# an order\ntype:   object\nproperties:\n    id:\n        type: string\n"
+
+    assert {:ok, %{changed: true, text: formatted}} = run(:format_yaml, %{text: text}, ctx)
+    assert formatted == "# an order\ntype: object\nproperties:\n  id:\n    type: string\n"
+
+    assert {:ok, %{changed: false, text: ^formatted}} =
+             run(:format_yaml, %{text: formatted}, ctx)
+
+    assert {:error, error} = run(:format_yaml, %{text: "a: [1,\n"}, ctx)
+    assert inspect(error) =~ "does not read"
+
+    viewer = TestHelpers.member_with_key(ctx.tenant, :log_viewer)
+    assert {:ok, %{text: ^formatted}} = run(:format_yaml, %{text: text}, %{ctx | actor: viewer})
+  end
 end

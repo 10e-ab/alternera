@@ -73,6 +73,14 @@ The **JSON Schema** field is a code editor that knows JSON Schema:
   had them: a whole schema, or a part of one, indented to where you paste
   it. A JSON schema saved through the MCP tools or an import is kept as
   YAML too.
+- **Format** lays the YAML out the one way: two spaces of indentation,
+  a list indented under its key, one space after a colon or a dash, no
+  trailing spaces and one blank line at most. Comments, values, quotes
+  and the order of the keys stay as written. YAML that does not read is
+  left as it is, and so is a layout that formatting would change the
+  meaning of; a line under the editor says which. Undo takes a format
+  back. The assistant is asked to format a schema it writes the same way
+  before it saves.
 
 **Refer to it as** shows the reference to paste into a step, with a copy
 button. On a saved schema it shares one line with its API definition and

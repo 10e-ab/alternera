@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
+  alias AlterneraProxy.YamlFormat
 
   actions do
     action :list_schemas, :map do
@@ -84,7 +85,8 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
       text makes a new revision; with release control on, live traffic
       reads it only after a release. The API definition with the schema's
       namespace owns it; a new schema in a namespace without one creates a
-      definition that only holds schemas (no hosts, no operations).
+      definition that only holds schemas (no hosts, no operations). Pass a
+      source you wrote through format_yaml first.
       """
 
       argument :name, :string do
@@ -113,6 +115,30 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
             {:error, error} -> {:error, "Failed to read schema: #{ErrorMessage.detailed(error)}"}
           end
         end)
+      end
+    end
+
+    action :format_yaml, :map do
+      description """
+      Lay out a YAML text as the schema and API definition editors' Format
+      button does, comments kept; saves nothing. On a refusal, save the
+      text unformatted.
+      """
+
+      argument :text, :string,
+        allow_nil?: false,
+        constraints: [trim?: false, allow_empty?: true],
+        description: "The YAML text"
+
+      run fn input, _context ->
+        case YamlFormat.format(input.arguments.text) do
+          {:ok, formatted} ->
+            {:ok, %{text: formatted, changed: formatted != input.arguments.text}}
+
+          {:error, reason} ->
+            Logger.warning("format_yaml: text not formatted: #{reason}")
+            {:error, YamlFormat.message(reason)}
+        end
       end
     end
 
@@ -148,6 +174,12 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
   policies do
     bypass actor_attribute_equals(:system, true) do
       authorize_if always()
+    end
+
+    # Formats the text it is given and reads nothing of the tenant's.
+    policy action(:format_yaml) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
     policy action([:list_schemas, :get_schema]) do

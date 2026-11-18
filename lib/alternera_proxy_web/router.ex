@@ -410,6 +410,7 @@ defmodule AlterneraProxyWeb.Router do
         :list_schemas,
         :get_schema,
         :save_schema,
+        :format_yaml,
         :delete_schema,
         :list_api_definitions,
         :get_api_definition,

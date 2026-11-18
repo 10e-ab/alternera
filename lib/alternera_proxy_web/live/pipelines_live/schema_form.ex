@@ -34,6 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.YamlSource
+  alias AlterneraProxy.YamlFormat
   alias AlterneraProxy.YamlText
   alias AlterneraProxyWeb.Components.EditorFind
 
@@ -182,6 +183,82 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
         Logger.warning("#{@log} #{source}: pasted JSON not converted to YAML: #{message}")
         %{error: message}
     end
+  end
+
+  @doc """
+  A YAML text formatted for the code editor's Format button
+  (`data-format-yaml`, `AlterneraProxy.YamlFormat`): `%{text: formatted}`,
+  or `%{error: "invalid" | "changed" | "too_large" | "failed"}`, on which
+  the editor leaves the text as it is and says why. `source` names the caller in the
+  log.
+  """
+  @spec format_yaml(String.t(), String.t()) :: %{text: String.t()} | %{error: String.t()}
+  def format_yaml(text, source) when is_binary(text) do
+    case YamlFormat.format(text) do
+      {:ok, formatted} ->
+        %{text: formatted}
+
+      {:error, reason} ->
+        Logger.warning("#{@log} #{source}: YAML not formatted: #{reason}")
+        %{error: Atom.to_string(reason)}
+    end
+  end
+
+  @doc """
+  The Format button over a YAML text's editor (`textarea`, the textarea's
+  id): it sends "code-editor:format" to the editor, which asks the server
+  (`data-format-yaml`).
+  """
+  attr :id, :string, required: true
+  attr :textarea, :string, required: true
+  attr :title, :string, required: true
+
+  def format_button(assigns) do
+    ~H"""
+    <.alternera_button
+      id={@id}
+      variant="outline"
+      size="xs"
+      phx-click={JS.dispatch("code-editor:format", to: "#" <> @textarea)}
+      title={@title}
+    >
+      <.icon name="hero-sparkles" class="w-3 h-3 mr-1" /> Format
+    </.alternera_button>
+    """
+  end
+
+  @doc """
+  The lines under a YAML text's editor that say why Format left it as it
+  is, hidden until the editor shows one (`data-format-error`,
+  `data-format-changed`, `data-format-too-large`, `data-format-failed`:
+  `<prefix>-format-error`, `-format-changed`, `-format-too-large`,
+  `-format-failed`).
+  """
+  attr :prefix, :string, required: true
+
+  def format_notes(assigns) do
+    ~H"""
+    <p id={@prefix <> "-format-error"} hidden class="mt-1 text-xs text-amber-700 dark:text-amber-300">
+      {YamlFormat.message(:invalid)}
+    </p>
+    <p
+      id={@prefix <> "-format-changed"}
+      hidden
+      class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+    >
+      {YamlFormat.message(:changed)}
+    </p>
+    <p
+      id={@prefix <> "-format-too-large"}
+      hidden
+      class="mt-1 text-xs text-amber-700 dark:text-amber-300"
+    >
+      {YamlFormat.message(:too_large)}
+    </p>
+    <p id={@prefix <> "-format-failed"} hidden class="mt-1 text-xs text-amber-700 dark:text-amber-300">
+      {YamlFormat.message(:failed)}
+    </p>
+    """
   end
 
   @doc """
@@ -679,11 +756,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
         >
           JSON Schema (YAML)
         </label>
-        <EditorFind.editor_find
-          id={@dom_prefix <> "pipelines-schema-body-find"}
-          target_id={@dom_prefix <> "pipelines-schema-body"}
-          placeholder="Find in schema"
-        />
+        <div class="flex items-center gap-1">
+          <.format_button
+            id={@dom_prefix <> "pipelines-schema-body-format"}
+            textarea={@dom_prefix <> "pipelines-schema-body"}
+            title="Format the schema's YAML, comments kept"
+          />
+          <EditorFind.editor_find
+            id={@dom_prefix <> "pipelines-schema-body-find"}
+            target_id={@dom_prefix <> "pipelines-schema-body"}
+            placeholder="Find in schema"
+          />
+        </div>
       </div>
       <p class="text-xs text-gray-500 dark:text-gray-300">
         Kept as written, comments included. JSON pasted in is turned into YAML.
@@ -711,6 +795,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
         phx-hook="LuaEditor"
         data-language="json_schema_yaml"
         data-paste-json="convert_json"
+        data-format-yaml="format_yaml"
+        data-format-error={@dom_prefix <> "pipelines-schema-body-format-error"}
+        data-format-changed={@dom_prefix <> "pipelines-schema-body-format-changed"}
+        data-format-too-large={@dom_prefix <> "pipelines-schema-body-format-too-large"}
+        data-format-failed={@dom_prefix <> "pipelines-schema-body-format-failed"}
         data-find="true"
         data-fields={Jason.encode!(ref_names(@names, @editing, @form, @namespace))}
         data-editor-parent={@dom_prefix <> "pipelines-schema-body-cm"}
@@ -723,6 +812,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
           @form[:source].errors != [] && "alternera-input-error"
         ]}
       >{Phoenix.HTML.Form.normalize_value("textarea", @form[:source].value)}</textarea>
+      <.format_notes prefix={@dom_prefix <> "pipelines-schema-body"} />
       <.error :for={message <- field_messages(@form[:source])}>{message}</.error>
     </div>
     """
