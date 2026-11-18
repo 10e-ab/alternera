@@ -145,8 +145,18 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     assert has_element?(view, "#p0-pipelines-schema-body-cm")
     # It fills the tab's height.
     assert has_element?(view, "[data-schema-fill] #p0-pipelines-schema-body[data-fill=true]")
-    # YAML has no formatter that keeps comments: no Format button.
-    refute has_element?(view, "#p0-pipelines-schema-body-format")
+    # Format sends the text to the server, whose answer the editor shows.
+    assert has_element?(view, "#p0-pipelines-schema-body-format", "Format")
+
+    assert has_element?(
+             view,
+             "#p0-pipelines-schema-body[data-format-yaml=format_yaml]" <>
+               "[data-format-error=p0-pipelines-schema-body-format-error]" <>
+               "[data-format-changed=p0-pipelines-schema-body-format-changed]" <>
+               "[data-format-failed=p0-pipelines-schema-body-format-failed]"
+           )
+
+    assert has_element?(view, "#p0-pipelines-schema-body-format-error[hidden]")
     # The saved schema's text, as YAML.
     assert has_element?(view, "#p0-pipelines-schema-body", "type: object")
   end
@@ -217,6 +227,18 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
 
     render_hook(item, "convert_json", %{"text" => "{nope"})
     assert_reply(view, %{error: _message})
+  end
+
+  test "Format answers the text formatted, comments kept, or why not", ctx do
+    key = SchemaItem.key(ctx.tenant.id, ctx.schema.id)
+    view = mount_workbench(ctx.conn, key)
+    item = with_target(view, "#" <> Workbench.item_dom_id(key))
+
+    render_hook(item, "format_yaml", %{"text" => "# An order\ntype:   object\nrequired:\n- id\n"})
+    assert_reply(view, %{text: "# An order\ntype: object\nrequired:\n  - id\n"})
+
+    render_hook(item, "format_yaml", %{"text" => "type: [object\n"})
+    assert_reply(view, %{error: "invalid"})
   end
 
   test "creates a schema and takes its key", ctx do

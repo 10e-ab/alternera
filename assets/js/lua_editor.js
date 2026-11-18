@@ -976,6 +976,7 @@ function create({
   formatWorkerSrc,
   fill,
   pasteJson,
+  formatYaml,
   onFound,
   onFindKey,
 }) {
@@ -1142,12 +1143,16 @@ function create({
     },
     // The source formatted in place, as an edit of the user's (it reaches
     // the textarea and the server, and undo takes it back): a JSON body
-    // template pretty-printed here, Lua by StyLua in a worker (the result
-    // is then a promise). The outcome: "done" (a blank source included,
-    // which has nothing to format), "invalid" (it does not parse: a
-    // template once its placeholders are set aside), "failed" (the
-    // formatter could not run) or "skipped" (read only, or, for Lua, the
-    // text changed while the worker ran); nothing changes unless "done".
+    // template pretty-printed here, Lua by StyLua in a worker, YAML by the
+    // server (`formatYaml`, AlterneraProxy.YamlFormat, which keeps its
+    // comments); the result of those two is a promise. The outcome: "done"
+    // (a blank source included, which has nothing to format), "invalid"
+    // (it does not parse: a template once its placeholders are set aside),
+    // "changed" (YAML laid out so that formatting would change its data),
+    // "too_large" (YAML past the server's limit),
+    // "failed" (the formatter could not run) or "skipped" (read only, YAML
+    // with no `formatYaml`, or the text changed while the worker or the
+    // server worked); nothing changes unless "done".
     format() {
       if (view.state.readOnly) return "skipped";
       const current = view.state.doc.toString();
@@ -1163,8 +1168,18 @@ function create({
           return "done";
         });
       }
-      // YAML has no formatter that keeps its comments.
-      if (language === "yaml" || language === "json_schema_yaml") return "skipped";
+      if (language === "yaml" || language === "json_schema_yaml") {
+        if (!formatYaml) return "skipped";
+        return formatYaml(current).then(({ text, error }) => {
+          if (error !== undefined) return error;
+          if (typeof text !== "string") return "failed";
+          if (view.state.readOnly || view.state.doc.toString() !== current) return "skipped";
+          if (text !== current) {
+            view.dispatch({ changes: { from: 0, to: current.length, insert: text } });
+          }
+          return "done";
+        });
+      }
       const formatted = formatJsonTemplate(current);
       if (formatted === null) return "invalid";
       if (formatted !== current) {

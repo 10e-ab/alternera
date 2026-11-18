@@ -370,6 +370,12 @@ defmodule AlterneraProxyWeb.Workbench.SchemaItem do
     {:reply, SchemaForm.convert_json(text, "SchemaItem"), socket}
   end
 
+  # The text's Format button (`data-format-yaml`): the text formatted,
+  # which the editor puts in as an edit.
+  def handle_event("format_yaml", %{"text" => text}, socket) do
+    {:reply, SchemaForm.format_yaml(text, "SchemaItem"), socket}
+  end
+
   # Enter in a field submits the form, with what it holds.
   def handle_event("save", %{"schema" => params} = form_params, socket) do
     save(socket, take_form(socket.assigns.state, params, form_params))

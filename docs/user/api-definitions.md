@@ -419,7 +419,10 @@ The **Document** tab holds the stored document in YAML, in a code
 editor, as you wrote it: comments and the order of the keys stay. Its
 schemas are referred to as `$ref: registry:<name>`. Pasting JSON turns it
 into YAML, keys in their order: a whole document, or a part of one,
-indented to where you paste it. **Save**, in the footer, saves the
+indented to where you paste it. **Format** lays the document out the
+way the [schema editor's](pipeline-schemas.md) Format does, comments
+kept; the assistant is asked to format a document it writes the same way
+before it saves. **Save**, in the footer, saves the
 document and the settings together; a document that is not YAML, is not
 OpenAPI 3.1, or refers to a schema that does not exist is refused, with
 the reason under the editor. So is a `registry:` reference written in

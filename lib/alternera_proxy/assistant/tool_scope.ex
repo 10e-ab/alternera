@@ -281,6 +281,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :list_schemas,
     :get_schema,
     :list_schema_versions,
+    # Formats the text it is given; reads and writes nothing.
+    :format_yaml,
     :list_api_definitions,
     :get_api_definition,
     :get_api_definition_drift,

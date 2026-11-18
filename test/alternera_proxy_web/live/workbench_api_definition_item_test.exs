@@ -278,7 +278,14 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
                "[data-language=yaml][data-paste-json=convert_json][data-fill=true]"
            )
 
-    refute has_element?(view, "#p0-api-definition-document-format")
+    assert has_element?(view, "#p0-api-definition-document-format", "Format")
+
+    assert has_element?(
+             view,
+             "#p0-api-definition-document-text[data-format-yaml=format_yaml]" <>
+               "[data-format-changed=p0-api-definition-document-format-changed]"
+           )
+
     assert has_element?(view, "#p0-api-definition-document-label", "OpenAPI document (YAML)")
     assert has_element?(view, "#p0-api-definition-document-text", "openapi: 3.1.0")
 
@@ -489,6 +496,19 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     assert {first, _} = :binary.match(yaml, "404")
     assert {second, _} = :binary.match(yaml, "200")
     assert first < second
+  end
+
+  test "Format answers the document formatted, comments kept", ctx do
+    key = ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id)
+    view = mount_workbench(ctx.conn, key)
+    select_view(view, "document")
+    item = with_target(view, "#" <> Workbench.item_dom_id(key))
+
+    render_hook(item, "format_yaml", %{
+      "text" => "openapi:   3.1.0\ninfo:\n    # the name\n    title: Shop\n"
+    })
+
+    assert_reply(view, %{text: "openapi: 3.1.0\ninfo:\n  # the name\n  title: Shop\n"})
   end
 
   test "Download writes the document out as YAML", ctx do

@@ -112,7 +112,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       document is OpenAPI 3.1 as YAML text, kept as written (JSON is kept as
       YAML); import_api_definition converts a 3.0 file and moves its
       components.schemas into the registry. Its schemas are registry
-      references ($ref: registry:<name>) to stored schemas.
+      references ($ref: registry:<name>) to stored schemas. Pass a document
+      you wrote through format_yaml first.
       A change to the document, hosts, site, base path or namespace makes a new
       revision; with release control on, the live drift report reads it only
       after a release.

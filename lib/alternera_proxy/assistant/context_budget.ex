@@ -67,9 +67,13 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # 206 and 246 on 2026-11-17: set_pipeline_release_control, the
     # Releases tab's two switches, so a tenant a script or an agent builds
     # can end under release control with released definitions required;
-    # about 500 bytes.
-    config_only: %{tools: 160_000, count: 206},
-    masked: %{tools: 197_600, count: 246},
+    # about 500 bytes. 207 and 247 on 2026-11-18: format_yaml, the
+    # schema and API definition editors' Format button, so a schema or a
+    # document the agent writes is saved laid out as a person's Format
+    # would leave it; about 250 bytes, with its descriptions cut to the
+    # minimum.
+    config_only: %{tools: 160_250, count: 207},
+    masked: %{tools: 197_850, count: 247},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

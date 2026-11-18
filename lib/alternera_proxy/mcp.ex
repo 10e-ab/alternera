@@ -1247,6 +1247,10 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    tool :format_yaml, AlterneraProxy.Mcp.SchemaTools, :format_yaml do
+      description "Format a schema's or an OpenAPI document's YAML, comments kept; saves nothing."
+    end
+
     tool :delete_schema, AlterneraProxy.Mcp.SchemaTools, :delete_schema do
       description "Delete a stored JSON Schema nothing refers to."
     end

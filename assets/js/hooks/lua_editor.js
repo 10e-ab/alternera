@@ -48,7 +48,11 @@
 // {yaml} is pasted in its place ({error} pastes the text as it is). The
 // server's marks for the text (YAML that does not read) come as the
 // push_event "lua_editor:diagnostics" {id, diagnostics}, [{line,
-// severity, message}], and replace the ones shown.
+// severity, message}], and replace the ones shown. data-format-yaml names
+// the event a Format button's text goes to, as {text}; its reply is {text}
+// formatted, or {error} ("invalid", "changed", "too_large" or "failed"),
+// each shown by the note data-format-error, data-format-changed,
+// data-format-too-large or data-format-failed names.
 //
 // A find box beside it (data-find="true", the EditorFind hook): the box
 // sends "code-editor:find" {term, index} to the textarea; the matches come
@@ -158,10 +162,23 @@ export default {
     });
   },
 
-  // One note at most: "invalid" or "failed" shows its own, anything else
-  // hides both.
+  // The YAML formatted by the server (data-format-yaml names the event):
+  // the reply, or {error: "failed"} when the push failed.
+  formatYaml(text) {
+    return this.pushEventTo(this.el, this.el.dataset.formatYaml, { text }).then((results) => {
+      const result = Array.isArray(results) ? results[0] : null;
+      if (result && result.status === "fulfilled") return result.value.reply || { error: "failed" };
+      console.error("LuaEditor: format_yaml failed", result && result.reason);
+      return { error: "failed" };
+    });
+  },
+
+  // One note at most: "invalid", "changed", "too_large" or "failed" shows
+  // its own, anything else hides them.
   showFormatNote(outcome) {
     this.toggleNote(this.el.dataset.formatError, outcome === "invalid");
+    this.toggleNote(this.el.dataset.formatChanged, outcome === "changed");
+    this.toggleNote(this.el.dataset.formatTooLarge, outcome === "too_large");
     this.toggleNote(this.el.dataset.formatFailed, outcome === "failed");
   },
 
@@ -190,6 +207,7 @@ export default {
       // data-fill="true": the editor takes its container's height.
       fill: this.el.dataset.fill === "true",
       pasteJson: this.el.dataset.pasteJson ? (text) => this.convertJson(text) : null,
+      formatYaml: this.el.dataset.formatYaml ? (text) => this.formatYaml(text) : null,
       onFound: this.el.dataset.find === "true" ? (found) => this.emit("code-editor:found", found) : null,
       onFindKey:
         this.el.dataset.find === "true" ? (selected) => this.emit("code-editor:find-key", { selected }) : null,
