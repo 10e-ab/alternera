@@ -579,13 +579,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert flow(view).selected.path == "before/0"
     end
 
-    test "a row picked with a step selected shows the Execution tab",
+    test "a row picked with a step selected stays on the step's tab",
          %{conn: conn, tenant: tenant, pipeline: pipeline, execution: execution} do
       other = record(tenant, pipeline, exchange(tenant, "/other"))
       view = conn |> executions(pipeline) |> pick(execution) |> select() |> pick(other)
 
-      assert has_element?(view, "#pipeline-flow-execution-connect")
+      assert flow(view).executions.picked == other.exchange_id
+      assert flow(view).executions.panel == :selection
       assert has_element?(view, "#pipeline-flow-execution-tabs")
+      refute has_element?(view, "#pipeline-flow-execution-connect")
+      assert flow(view).selected.path == "before/0"
+    end
+
+    test "a row picked on the Execution tab stays on it",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, execution: execution} do
+      other = record(tenant, pipeline, exchange(tenant, "/other"))
+
+      view =
+        conn |> executions(pipeline) |> pick(execution) |> select() |> show_execution_tab()
+
+      view = pick(view, other)
+
+      assert flow(view).executions.panel == :execution
+      assert has_element?(view, "#pipeline-flow-execution-connect")
       assert flow(view).selected.path == "before/0"
     end
 

@@ -401,7 +401,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   Previews the exchange `id`, a row of the list or the connected one; any
   other id is ignored (it came from the browser). Previews from the
   pipeline's copy (kind `:source`) when it is the connected exchange. The
-  Execution tab shows, so Connect is in view; a selection stays on its tab.
+  details column stays on the tab it showed, so stepping through the list
+  with the Response (or a step) selected shows each execution's; with
+  nothing selected there is only the Execution panel.
   """
   @spec pick(FlowState.t(), String.t(), term()) :: FlowState.t()
   def pick(%{executions: %{}} = state, id, user) do
@@ -415,7 +417,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       |> FlowState.open_exchange(id)
       |> then(
         &update_in(&1.executions, fn shown ->
-          Map.merge(shown, %{picked: id, panel: :execution})
+          Map.merge(shown, %{picked: id, panel: kept_panel(state)})
         end)
       )
       |> FlowState.set_preview_source(source, user)
@@ -426,6 +428,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   end
 
   def pick(state, id, _user), do: ignored("pick", id, state)
+
+  # The tab a pick leaves showing: the one shown, while something is
+  # selected to have a tab of its own.
+  defp kept_panel(%{selected: %{}, executions: %{panel: panel}}), do: panel
+  defp kept_panel(_state), do: :execution
 
   @doc """
   Which of the details column's two tabs shows while something is selected

@@ -630,6 +630,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
              FlowState.canvas_changes(flow(view))
   end
 
+  test "a step's box times every phase it ran in, a body phase's included",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    # As a Script on a request with a body records it: the head entry
+    # skipped with no time of its own, the work and its time in the body's.
+    body_cache = %{
+      "id" => "rc",
+      "plugin" => "response_cache",
+      "path" => "before/0",
+      "outcome" => "skipped",
+      "summary" => %{},
+      "request_body" => %{"outcome" => "applied", "time_us" => 219}
+    }
+
+    two_phase_close = %{
+      "id" => "rc-close",
+      "plugin" => "close",
+      "path" => "after/0",
+      "outcome" => "applied",
+      "time_us" => 17,
+      "response_body" => %{"outcome" => "applied", "time_us" => 5}
+    }
+
+    record(tenant, pipeline, exchange(tenant), %{
+      summary: %{"steps" => [body_cache, two_phase_close]}
+    })
+
+    {outcomes, _scopes} = FlowState.outcomes(flow(executions(conn, pipeline)))
+
+    assert %{time_us: 219} = outcomes["before/0"]
+    assert %{time_us: 22} = outcomes["after/0"]
+  end
+
   test "entering the tab again keeps the drawing of the same revision",
        %{conn: conn, tenant: tenant, pipeline: pipeline} do
     record(tenant, pipeline, exchange(tenant))

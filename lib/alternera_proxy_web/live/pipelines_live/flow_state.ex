@@ -2748,12 +2748,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   end
 
   # The time beside the outcome is the step's, every phase it ran in
-  # summed (a dry run lists the step once per phase); nil when no entry
-  # recorded one, as a container's does not.
+  # summed: a recorded entry keeps the later phases' outcomes inside it
+  # (`response`, the bodies', as `phase_outcome/1` reads them, and
+  # `StepOutcomes.costs/1` sums them), a dry run lists the step once per
+  # phase instead. nil when no entry recorded one, as a container's does
+  # not.
   defp step_time_us(step) do
-    case step_field(step, :time_us) do
-      us when is_integer(us) -> us
-      _none -> nil
+    [
+      step,
+      step_field(step, :request),
+      step_field(step, :response),
+      body_outcome(step, :request),
+      body_outcome(step, :response)
+    ]
+    |> Enum.flat_map(fn
+      %{} = entry ->
+        case step_field(entry, :time_us) do
+          us when is_integer(us) -> [us]
+          _none -> []
+        end
+
+      _none ->
+        []
+    end)
+    |> case do
+      [] -> nil
+      times -> Enum.sum(times)
     end
   end
 
