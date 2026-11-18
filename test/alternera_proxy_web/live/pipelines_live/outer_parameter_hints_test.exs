@@ -64,4 +64,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.OuterParameterHintsTest do
     assert Editor.with_path_hints(%{}, endpoint).outer == []
     assert LocationPicker.hints(Editor.with_path_hints(%{}, endpoint), %{})["outer"] == nil
   end
+
+  test "with_input_fields/3: the fields of each json parameter's schema, a name read from the registry" do
+    lookup = fn
+      "orders/Order" -> {:ok, %{"properties" => %{"id" => %{"type" => "integer"}}}}
+      _name -> :error
+    end
+
+    pipeline = %{
+      parameters: [
+        %{"name" => "order", "type" => "json", "schema" => "orders/Order"},
+        %{
+          "name" => "health",
+          "type" => "json",
+          "kind" => "inner",
+          "schema" => %{"properties" => %{"ok" => %{"type" => "boolean"}}}
+        },
+        %{"name" => "lang"}
+      ]
+    }
+
+    assert Editor.with_input_fields(%{}, pipeline, lookup).input_fields ==
+             [{"order.id", "integer"}, {"health.ok", "boolean"}]
+
+    assert Editor.with_input_fields(nil, nil, lookup) == %{input_fields: []}
+  end
 end

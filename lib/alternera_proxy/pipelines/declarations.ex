@@ -46,6 +46,8 @@ defmodule AlterneraProxy.Pipelines.Declarations do
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.Plugin.ValueType
 
+  require Logger
+
   @max 32
   @types ~w(text number boolean json)
   @kinds ~w(input inner)
@@ -255,6 +257,128 @@ defmodule AlterneraProxy.Pipelines.Declarations do
         {:error, "its schema #{name} was not read from the registry"}
     end
   end
+
+  @doc """
+  Whether a value a caller passes is known when it is saved: any value
+  but a text holding a `${…}` or `{{…}}` template, which is rendered
+  only when the call runs.
+  """
+  @spec constant?(term()) :: boolean()
+  def constant?(value) when is_binary(value), do: not String.contains?(value, ["${", "{{"])
+  def constant?(_value), do: true
+
+  @doc """
+  A constant `value` a schedule stores for `parameter`, checked at save as
+  a run holds it: turned into its text as the call stores it
+  (`CallInputs.value_text/1`, which refuses an object or a list), the text
+  converted to the parameter's type, and the result held to its schema
+  (`constant_schema_check/3`). `:ok` for a value that is not constant
+  (`constant?/1`), `{:error, why}` otherwise, `why` read after the
+  parameter's name and never naming the value: an input may be a secret.
+  """
+  @spec constant_check(map(), term(), Closure.lookup()) :: :ok | {:error, String.t()}
+  def constant_check(parameter, value, lookup) do
+    type = type(parameter)
+
+    with true <- constant?(value),
+         {:text, {:ok, text}} <- {:text, CallInputs.value_text(value)},
+         {:convert, {:ok, converted}} <- {:convert, convert(text, type)} do
+      fits_schema(converted, resolve_schema(parameter, lookup))
+    else
+      false ->
+        :ok
+
+      {:text, :error} ->
+        {:error, "must be text, true, false or a number: write an object or a list as JSON text"}
+
+      {:convert, :error} ->
+        {:error, type_mismatch(type)}
+    end
+  end
+
+  @doc """
+  Why a text does not convert to `type`, read after the value's name: what
+  `constant_check/3` and a Call step's save say.
+  """
+  @spec type_mismatch(String.t()) :: String.t()
+  def type_mismatch("boolean"), do: "is not a boolean: write true or false, without quotes"
+
+  def type_mismatch("number"),
+    do: "is not a number: write a number such as 3 or 1.5, without quotes"
+
+  def type_mismatch("json"), do: "is not JSON"
+  def type_mismatch(type), do: "is not a #{type}"
+
+  @doc """
+  A constant `value` a caller stores for `parameter` (a Call step's input)
+  held to the parameter's schema at save, as binding holds it when the
+  call runs (`schema_check/2`). `resolved` is the parameter's schema
+  resolved (`resolve_schema/2`), or a lookup (`Closure.lookup()`) to
+  resolve it with. `:ok` for a value that is not constant, that does not
+  convert to the parameter's type (refused on its own), or a schema that
+  does not resolve (logged; the callee's own save refuses that, and the
+  call fails binding it); `{:error, message}` naming why, never the value.
+  """
+  @spec constant_schema_check(map(), term(), Closure.lookup() | resolved()) ::
+          :ok | {:error, String.t()}
+  def constant_schema_check(parameter, value, lookup) when is_function(lookup, 1) do
+    if constant?(value),
+      do: constant_schema_check(parameter, value, resolve_schema(parameter, lookup)),
+      else: :ok
+  end
+
+  def constant_schema_check(parameter, value, resolved) do
+    with true <- constant?(value),
+         {:ok, converted} <- convert(value, type(parameter)) do
+      fits_schema(converted, resolved)
+    else
+      _unknown -> :ok
+    end
+  end
+
+  @typedoc "A parameter's schema resolved: none declared, resolved, or not resolved."
+  @type resolved :: :none | {:ok, map()} | :error
+
+  @doc """
+  The schema of `parameter` (`schema_of/1`) with its registry names
+  resolved by `lookup` (`Closure.resolve/2`): `:none` when it declares
+  none, `:error` when it does not resolve, which is logged.
+  """
+  @spec resolve_schema(map(), Closure.lookup()) :: resolved()
+  def resolve_schema(parameter, lookup) do
+    case schema_of(parameter) do
+      nil ->
+        :none
+
+      schema ->
+        case Closure.resolve(schema, lookup) do
+          {:ok, resolved} ->
+            {:ok, resolved}
+
+          # Named by the schema, not the parameter: a save resolves a
+          # schema once for every parameter that shares it.
+          {:error, reason} ->
+            Logger.warning(
+              "[Declarations] The parameter schema #{schema_label(parameter)} did not " <>
+                "resolve, so a constant value for it is not checked at save: #{inspect(reason)}"
+            )
+
+            :error
+        end
+    end
+  end
+
+  defp schema_label(parameter) do
+    case get(parameter, "schema") do
+      name when is_binary(name) -> name
+      _written -> "written in"
+    end
+  end
+
+  defp fits_schema(converted, {:ok, schema}),
+    do: schema_check(%{"schema" => schema}, converted)
+
+  defp fits_schema(_converted, _none_or_error), do: :ok
 
   @doc """
   The schema a parameter's `schema` stands for before it is resolved: a

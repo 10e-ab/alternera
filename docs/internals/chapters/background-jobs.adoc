@@ -530,6 +530,15 @@ the one asked for. A write that changes the source, its settings,
 A pipeline that declares inputs must declare a json `message`, which the
 trigger's `inputs` may not set: `Declarations.bind/3` refuses a value
 for a name a pipeline does not declare, so every run would fail.
+For any trigger, inputs are matched to parameters by their names
+trimmed, as the run's Call step trims them (two names that are one
+once trimmed are refused), and an input whose value
+has no `${…}` or `{{…}}` is held as a run holds it (`Declarations.constant_check/3`): it must be text, a
+boolean or a number, which the run stores as text
+(`CallInputs.value_text/1`, so an object or a list is refused), the text
+must convert to its parameter's type (`Declarations.convert/2`), and the
+result must fit that parameter's schema; otherwise the save is refused
+naming the input, never its value: a run would fail binding it.
 
 The runner (`Triggers.Runner`, with the work in `Triggers.Consumer`)
 holds one poll at a time, a task that opens the source when it is not

@@ -63,6 +63,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     default: %{},
     doc: "the names the tenant's other pipelines share state under (`SharedNames.by_plugin/1`)"
 
+  attr :input_fields, :list,
+    default: [],
+    doc: "the fields the pipeline's json parameters' schemas declare (`Editor.input_fields/2`)"
+
   def panel(assigns) do
     # An around's settings read beside its own keys.
     stored =
@@ -114,7 +118,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
             proxy_users={@proxy_users}
             steps_before={@steps_before}
             gen={@flow.edit_gen}
-            key_suggestions={key_suggestions(@flow, @node, @steps_before)}
+            key_suggestions={key_suggestions(@flow, @node, @steps_before, @input_fields)}
             store_names={@store_names}
           />
         <% guard when guard in [:throttle, :circuit_breaker] -> %>
@@ -628,15 +632,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     """
   end
 
-  # The cache Key's `${…}` references: the pipeline's names, the handled
-  # error's fields inside a catch or On error, and the steps before, as the
-  # pipeline editor gives them (`FlowEditing.with_error_hints/3`).
-  defp key_suggestions(flow, node, steps_before) do
+  # The cache Key's `${…}` references: the pipeline's names, the fields
+  # its json parameters' schemas declare (read by `FlowContainerEditor`,
+  # not per render), the handled error's fields inside a catch or On
+  # error, and the steps before, as the pipeline editor gives them
+  # (`FlowEditing.with_error_hints/3`).
+  defp key_suggestions(flow, node, steps_before, input_fields) do
     pipeline = drawn(flow)
 
     hints =
       NameHints.none()
       |> Editor.with_path_hints(pipeline)
+      |> Map.put(:input_fields, input_fields)
       |> FlowEditing.with_error_hints(pipeline, node.step_id)
 
     TemplateSuggestions.for_cache_key(%{name_hints: hints, steps_before: steps_before})
@@ -650,7 +657,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     |> PluginEditor.shared_name_suggestions()
   end
 
-  defp drawn(flow), do: Map.get(flow, :drawn_from) || flow.pipeline
+  @doc "The pipeline as the flow draws it: its draft, or the saved one."
+  @spec drawn(map()) :: map()
+  def drawn(flow), do: Map.get(flow, :drawn_from) || flow.pipeline
 
   # A part's condition list: the picker (its owner names the container's
   # path and the part) and the condition editor's rows, in a form, as

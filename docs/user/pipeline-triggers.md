@@ -94,7 +94,11 @@ triggers are licensed, or where the pipeline has some.
   user's mocks and spies are the ones its calls meet.
 - **Inputs**: a value for each of the pipeline's call inputs. A value may
   hold tenant variables (`{{NAME}}`) and secrets (`{{secret.NAME}}`),
-  filled in at each run.
+  filled in at each run. Save refuses a plain value that is an object or
+  a list (write it as JSON text), that does not convert to its
+  parameter's type (`three` for a number), or that a json
+  parameter's [schema](pipeline-schemas.md#a-schema-for-a-json-parameter)
+  refuses; a value with a template is checked when it is filled in.
 - **Mode** (a schedule):
   - **Cron**: at the times of a cron expression, five fields (minute,
     hour, day, month, weekday) or six with seconds first, in the time

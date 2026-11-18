@@ -2697,8 +2697,9 @@ A Call step's `inputs` (`Pipelines.CallInputs`, parsed by `Call.init/1`,
 each a `value` template or a `from` location the caller's side may read;
 a JSON boolean or number `value` is taken as its text, `value_text/1`,
 and the save stores it so, `ValidateSections.text_call_values/1`, after
-`check_call_values/5` refused one the callee's parameter type does not
-take and a constant text that type cannot convert)
+`check_call_values/6` refused one the callee's parameter type does not
+take, a constant text that type cannot convert, and a constant its
+schema refuses, `Declarations.constant_schema_check/3`)
 are resolved before the walk, against the caller's view, before the
 callee's frame drops the caller's path values, so `${path.id}` and
 `{"in": "path"}` read the caller's (`callee_inputs/3`; an unreadable
@@ -6630,6 +6631,38 @@ that does not match, or a schema that could not be read, is an
 the reason, never the value, since an input may be a body or a secret.
 `SchemaRegistry.UsedBy` counts a parameter's reference as a use, so it
 holds a delete as a step's does.
+
+A save holds a caller's constant to the callee's schema before any run:
+`Declarations.constant_schema_check/3` takes a value with no `${…}` or
+`{{…}}` (`Declarations.constant?/1`), converts it to the parameter's
+type, and runs `schema_check/2` on the result against the schema
+resolved with `SchemaRegistry.lookup(tenant, :newest)`
+(`Declarations.resolve_schema/2`, `Closure.resolve/2`). A Call step's
+inputs go through it in `ValidateSections.check_call_values/6`, which
+resolves each callee parameter schema a constant reaches once for the
+whole save (`call_schemas/3`), however many Calls fill it. A trigger's
+go through `Declarations.constant_check/3`, which first turns the value
+into the text a run stores (`CallInputs.value_text/1`) and refuses one
+that is not text, a boolean or a number. A value that does not convert
+is left to the type check; a schema that does not resolve is logged and
+left to the callee's own save; the run still binds the value as above.
+
+The editors suggest a json parameter's fields as templates
+(`${input.<name>.<field>}`): `SchemaRegistry.Fields.of/2` walks the
+schema's `properties`, through `allOf`, local `$ref`s and registry
+names read with the same lazy lookup (a versioned name as written, so a
+pin suggests its release's fields), with the properties written beside
+a `$ref` as well, at most 4 levels, 200 paths and 1,000 schemas walked
+(a budget carried through the walk, since an `allOf` part or a
+reference adds no level), each registry name read once, names sorted
+per level, an array's items left out.
+`PipelinesLive.Editor.with_input_fields/3` puts them in the name hints
+as `:input_fields`, and `Plugin.Editor.TemplateSuggestions.base/1` lists
+each after the inputs. The flow's step editor works them out with the
+steps before (when the step or its pipeline changes), the Parallel
+editor when its pipeline's parameters change and when it reads the
+other pipelines, and a cache container's Key in `FlowContainerEditor`
+when the drawn pipeline's parameters change.
 
 [[api-definitions]]
 ==== API definitions

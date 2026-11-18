@@ -62,6 +62,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Responses
+  alias AlterneraProxy.Pipelines.SchemaRegistry
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
+  alias AlterneraProxy.Pipelines.SchemaRegistry.Fields
   alias AlterneraProxy.Pipelines.SharedNames
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StepEditing
@@ -211,6 +214,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     |> Map.put(:context, Enum.map(context, &{&1, nil}))
     |> Map.put(:vars, pipeline |> Map.take(@step_lists) |> Draft.var_hints())
     |> Map.put(:outer, Enum.map(outer, &{&1, nil}))
+  end
+
+  @doc """
+  `name_hints` with the fields the schemas of `pipeline`'s json parameters
+  declare (`:input_fields`, `{"<name>.<field>", type}`,
+  `SchemaRegistry.Fields`), which a template reads as
+  `${input.<name>.<field>}`; a registry name is read with `lookup`
+  (`SchemaRegistry.lookup/2`, which reads only the names asked for). A
+  caller works it out when the pipeline changes, not per render, where it
+  can.
+  """
+  @spec with_input_fields(map() | nil, map() | nil, Closure.lookup()) :: map()
+  def with_input_fields(name_hints, pipeline, lookup),
+    do: Map.put(name_hints || %{}, :input_fields, input_fields(pipeline, lookup))
+
+  @doc "The `:input_fields` of `with_input_fields/3` alone."
+  @spec input_fields(map() | nil, Closure.lookup()) :: [{String.t(), String.t() | nil}]
+  def input_fields(pipeline, lookup) do
+    for row <- pipeline |> Kernel.||(%{}) |> Map.get(:parameters) |> Draft.parameter_rows(),
+        row["type"] == "json",
+        name = String.trim(row["name"]),
+        CallInputs.name?(name),
+        schema = Declarations.schema_of(row),
+        {path, type} <- Fields.of(schema, lookup),
+        uniq: true,
+        do: {"#{name}.#{path}", type}
   end
 
   @doc """
@@ -463,6 +492,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_new(:diff_marks, fn -> %{steps: %{}, sections: []} end)
       |> assign(:read_only_access, Map.get(assigns, :read_only, false))
       |> assign(:pipeline, pipeline)
+      |> assign_input_fields(false)
       |> assign(:sections, EditorTree.from_pipeline(pipeline, &Draft.stored_skipped/3))
       |> assign(:site, read_site(socket_tenant_id, pipeline))
       |> assign(:step_errors, %{})
@@ -538,6 +568,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_call_targets()
       |> assign_new(:nesting_pipelines, fn -> [] end)
       |> assign_new(:outer_names, fn -> [] end)
+      |> assign_new(:input_fields, fn -> [] end)
       |> PreviewRuntime.assign_last_match()
       |> PreviewRuntime.assign_opened_exchange()
       |> PreviewRuntime.assign_preview_target()
@@ -904,6 +935,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     end
   end
 
+  # The fields the schemas of `@pipeline`'s json parameters declare
+  # (`input_fields/2`), read whenever the pipeline's parameters change, as
+  # the input names beside them follow `@pipeline` (`with_path_hints/3`),
+  # and when `reread?` (a schema may have changed), never per render.
+  defp assign_input_fields(socket, reread?) do
+    parameters = Map.get(socket.assigns[:pipeline] || %{}, :parameters)
+
+    case socket.assigns[:input_fields_of] do
+      {^parameters, _fields} when not reread? ->
+        socket
+
+      _stale ->
+        fields =
+          input_fields(
+            socket.assigns[:pipeline],
+            SchemaRegistry.lookup(socket.assigns[:tenant_id], :newest)
+          )
+
+        socket
+        |> assign(:input_fields_of, {parameters, fields})
+        |> assign(:input_fields, fields)
+    end
+  end
+
   defp assign_other_pipelines(socket) do
     pipelines = read_tenant_pipelines(socket.assigns)
     nesting = Enum.map(pipelines, &nesting_entry/1)
@@ -916,6 +971,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       :outer_names,
       outer_names(socket.assigns[:given_pipeline] || socket.assigns[:pipeline], nesting)
     )
+    # The fields its json parameters' schemas declare, read again here as
+    # a schema may have changed (`assign_input_fields/2`).
+    |> assign_input_fields(true)
     # The names the other pipelines' Throttle and Circuit breaker steps
     # and containers share gates under, which the step editors suggest.
     |> assign(:shared_names, SharedNames.by_plugin(pipelines))
@@ -1512,7 +1570,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       tenant_id={@tenant_id}
                       read_only={@read_only}
                       json_paths={@json_paths}
-                      name_hints={with_path_hints(@name_hints, @pipeline, @outer_names)}
+                      name_hints={
+                        @name_hints
+                        |> with_path_hints(@pipeline, @outer_names)
+                        |> Map.put(:input_fields, @input_fields)
+                      }
                       step_input?={not is_nil(@preview_exchange_id)}
                       exchange_id={@preview_exchange_id}
                       proxy_user_options={@proxy_user_options}

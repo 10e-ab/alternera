@@ -186,6 +186,45 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
       assert error_text(trigger(ctx, pipeline)) =~ "required inputs have no value: who"
     end
 
+    test "a constant input that is not text, of the wrong type, or one its schema refuses, never showing it",
+         ctx do
+      pipeline =
+        callee(ctx, [return_step("x")], %{
+          parameters: [
+            %{"name" => "count", "type" => "number"},
+            %{
+              "name" => "order",
+              "type" => "json",
+              "schema" => %{"type" => "object", "required" => ["id"]}
+            }
+          ]
+        })
+
+      assert error_text(trigger(ctx, pipeline, %{inputs: %{"count" => "three"}})) =~
+               "the input count is not a number"
+
+      message = error_text(trigger(ctx, pipeline, %{inputs: %{"order" => ~s({"ref":"s3cr3t"})}}))
+      assert message =~ "the input order does not match its schema: $: missing id"
+      refute message =~ "s3cr3t"
+
+      # A run stores each input as text, which an object is not.
+      assert error_text(trigger(ctx, pipeline, %{inputs: %{"order" => %{"id" => 1}}})) =~
+               "the input order must be text, true, false or a number"
+
+      assert {:ok, _} = trigger(ctx, pipeline, %{inputs: %{"order" => ~s({"id":1})}})
+      assert {:ok, _} = trigger(ctx, pipeline, %{inputs: %{"count" => 3}})
+      assert {:ok, _} = trigger(ctx, pipeline, %{inputs: %{"order" => "{{ORDER}}"}})
+
+      # A name with stray spaces fills the parameter at a run, so it is
+      # checked as that parameter.
+      assert error_text(trigger(ctx, pipeline, %{inputs: %{" order " => "{}"}})) =~
+               "the input order does not match its schema: $: missing id"
+
+      assert error_text(
+               trigger(ctx, pipeline, %{inputs: %{"order" => ~s({"id":1}), "order " => "{}"}})
+             ) =~ "two inputs are both named order once trimmed"
+    end
+
     test "spread on a cron or interval trigger", ctx do
       result = trigger(ctx, callee(ctx, [return_step("x")]), %{placement: :spread})
       assert error_text(result) =~ "only a continuous or source trigger can spread"

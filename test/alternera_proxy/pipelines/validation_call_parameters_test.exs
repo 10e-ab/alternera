@@ -17,7 +17,12 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
   use AlterneraProxy.DataCase, async: true
 
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import ExUnit.CaptureLog
 
+  alias AlterneraProxy.LogLevelHelpers
+  alias AlterneraProxy.Pipelines.Changes.ValidateSections
+  alias AlterneraProxy.Pipelines.Declarations
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.Validation
 
   @continue %{"id" => "next", "type" => "continue"}
@@ -325,6 +330,159 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
       refute result.valid
       assert [error] = result.errors
       assert error.message =~ "label is a text parameter: write the value as text"
+    end
+  end
+
+  describe "a value against its parameter's schema" do
+    @order %{"type" => "object", "required" => ["id"]}
+
+    defp ordering(t, schema) do
+      insert_pipeline(%{
+        tenant_id: t,
+        name: "example · orders",
+        host_pattern: "callee.example.com",
+        parameters: [%{"name" => "order", "type" => "json", "schema" => schema}],
+        before: reads(["order"]),
+        implementation: [@continue],
+        after: []
+      })
+    end
+
+    defp ordering_caller(callee, value),
+      do: %{
+        name: "example · order caller",
+        host_pattern: "api.example.com",
+        before: [
+          %{
+            "id" => "send",
+            "plugin" => "call",
+            "settings" => %{
+              "pipeline_id" => callee.id,
+              "inputs" => [%{"name" => "order", "value" => value}],
+              "targets" => []
+            }
+          }
+        ],
+        implementation: [@continue]
+      }
+
+    test "refuses a constant the schema written in refuses, never showing it", %{tenant_id: t} do
+      callee = ordering(t, @order)
+
+      result = Validation.validate(ordering_caller(callee, ~s({"ref":"s3cr3t"})), tenant_id: t)
+
+      refute result.valid
+      assert [error] = result.errors
+      assert error.message =~ "order does not match its schema: $: missing id"
+      refute error.message =~ "s3cr3t"
+
+      for value <- [~s({"id":1}), "${input.order}", "{{ORDER}}"] do
+        result = Validation.validate(ordering_caller(callee, value), tenant_id: t)
+        assert result.valid, inspect({value, result.errors})
+      end
+    end
+
+    test "resolves a schema the callee names from the registry", %{tenant_id: t} do
+      user = AlterneraProxy.TestHelpers.create_user(%{current_tenant_id: t})
+
+      {:ok, _schema} =
+        Schema.create(
+          %{tenant_id: t, name: "orders/Order", body: @order},
+          actor: user,
+          tenant: t
+        )
+
+      callee = ordering(t, "orders/Order")
+
+      result = Validation.validate(ordering_caller(callee, "{}"), tenant_id: t)
+      refute result.valid
+      assert [error] = result.errors
+      assert error.message =~ "order does not match its schema: $: missing id"
+
+      assert Validation.validate(ordering_caller(callee, ~s({"id":1})), tenant_id: t).valid
+    end
+
+    test "resolves a schema two parameters share once, warning once when it does not resolve",
+         %{tenant_id: t} do
+      LogLevelHelpers.raise_module_level(Declarations, :warning)
+
+      # Saved with the caller (a change set), as a callee whose schema is
+      # gone since: a stored callee's own save refuses that.
+      callee_id = Ecto.UUID.generate()
+
+      pending = %{
+        callee_id => %{
+          name: "example · pair",
+          parameters:
+            for(
+              name <- ["first", "second"],
+              do: %{"name" => name, "type" => "json", "schema" => "orders/Gone"}
+            )
+        }
+      }
+
+      caller = %{
+        name: "example · pair caller",
+        host_pattern: "api.example.com",
+        before: [
+          %{
+            "id" => "send",
+            "plugin" => "call",
+            "settings" => %{
+              "pipeline_id" => callee_id,
+              "inputs" => [
+                %{"name" => "first", "value" => "{}"},
+                %{"name" => "second", "value" => "{}"}
+              ],
+              "targets" => []
+            }
+          }
+        ],
+        implementation: [@continue]
+      }
+
+      log =
+        capture_log(fn ->
+          Validation.validate(caller,
+            tenant_id: t,
+            context: %{ValidateSections.pending_key() => pending}
+          )
+        end)
+
+      assert length(String.split(log, "The parameter schema orders/Gone did not resolve")) == 2
+    end
+
+    test "refuses a JSON number for a callee that declares no parameters", %{tenant_id: t} do
+      callee =
+        insert_pipeline(%{
+          tenant_id: t,
+          name: "example · bare",
+          host_pattern: "bare.example.com",
+          implementation: [@continue],
+          after: []
+        })
+
+      result = Validation.validate(ordering_caller(callee, 3), tenant_id: t)
+
+      refute result.valid
+      assert [error] = result.errors
+
+      assert error.message =~
+               "order is an input the called pipeline does not declare a type for"
+    end
+
+    # The Call step's own settings refuse it (`Plugin.Provisional.Inputs`),
+    # before the schema is asked: one error, not a schema verdict.
+    test "refuses an object or a list, which a call stores only as text", %{tenant_id: t} do
+      callee = ordering(t, @order)
+
+      for value <- [%{"id" => 1}, [%{"id" => 1}]] do
+        result = Validation.validate(ordering_caller(callee, value), tenant_id: t)
+        refute result.valid, inspect(value)
+        assert [error] = result.errors
+        assert error.message =~ "the value of order must be text (a template)"
+        refute error.message =~ "schema"
+      end
     end
   end
 

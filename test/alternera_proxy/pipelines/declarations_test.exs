@@ -6,6 +6,9 @@ defmodule AlterneraProxy.Pipelines.DeclarationsTest do
   """
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
+  alias AlterneraProxy.LogLevelHelpers
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Plugin.Location
@@ -300,6 +303,79 @@ defmodule AlterneraProxy.Pipelines.DeclarationsTest do
 
       assert {:error, message} = Declarations.bind(failed, %{"order" => "{}"}, "orders")
       assert message =~ "its schema could not be read: no schema named Order"
+    end
+
+    test "constant_schema_check/3 holds a constant to its resolved schema" do
+      lookup = fn
+        "Order" -> {:ok, @order}
+        _name -> :error
+      end
+
+      named = %{"name" => "order", "type" => "json", "schema" => "Order"}
+      written = %{"name" => "order", "type" => "json", "schema" => @order}
+
+      for parameter <- [named, written] do
+        assert :ok = Declarations.constant_schema_check(parameter, ~s({"id":1}), lookup)
+
+        assert {:error, "does not match its schema: $: missing id"} =
+                 Declarations.constant_schema_check(parameter, "{}", lookup)
+
+        # A template is known only when the call runs; a value that does
+        # not convert is refused by the type check.
+        assert :ok = Declarations.constant_schema_check(parameter, "${input.x}", lookup)
+        assert :ok = Declarations.constant_schema_check(parameter, "not json", lookup)
+      end
+
+      missing = %{"name" => "order", "type" => "json", "schema" => "Missing"}
+      LogLevelHelpers.raise_module_level(Declarations, :warning)
+
+      log =
+        capture_log(fn ->
+          assert :ok = Declarations.constant_schema_check(missing, "{}", lookup)
+        end)
+
+      assert log =~ "The parameter schema Missing did not resolve"
+      assert :ok = Declarations.constant_schema_check(%{"name" => "x"}, "{}", lookup)
+
+      # Resolved once and handed on, as a save does for many Calls.
+      resolved = Declarations.resolve_schema(named, lookup)
+      assert {:ok, _schema} = resolved
+
+      assert {:error, "does not match its schema: $: missing id"} =
+               Declarations.constant_schema_check(named, "{}", resolved)
+    end
+
+    test "constant_check/3 holds a schedule's value as a run stores it: text first" do
+      lookup = fn
+        "Order" -> {:ok, @order}
+        _name -> :error
+      end
+
+      order = %{"name" => "order", "type" => "json", "schema" => "Order"}
+      count = %{"name" => "count", "type" => "number"}
+
+      assert :ok = Declarations.constant_check(order, ~s({"id":1}), lookup)
+      assert :ok = Declarations.constant_check(count, 3, lookup)
+      assert :ok = Declarations.constant_check(count, "${input.n}", lookup)
+
+      assert {:error, "must be text, true, false or a number" <> _rest} =
+               Declarations.constant_check(order, %{"id" => 1}, lookup)
+
+      assert {:error, "is not a number: " <> _rest} =
+               Declarations.constant_check(count, "three", lookup)
+
+      assert {:error, "does not match its schema: $: missing id"} =
+               Declarations.constant_check(order, "{}", lookup)
+
+      # A JSON number or boolean for a json parameter is checked as the
+      # text a run stores, which converts back to the same value.
+      for raw <- [3, 1.5, true] do
+        assert {:error, "does not match its schema: $: " <> _} =
+                 Declarations.constant_check(order, raw, lookup)
+
+        assert {:error, "does not match its schema: $: " <> _} =
+                 Declarations.constant_schema_check(order, raw, lookup)
+      end
     end
 
     test "an inner parameter is held to its schema" do
