@@ -65,12 +65,20 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
           {map() | nil, headers(), binary() | term()}
   def apply(%ExchangeMetadata{pipelines: [_ | _] = applied} = meta, headers, body, opts)
       when Body.is_body(body) do
+    # A stop the exchange arrives with is the request side's (a pipeline's
+    # answer, made in the request body phase), which the codec is acting
+    # on: only a stop the response steps leave ends the phase below. The
+    # head phase clears it when it runs, but it does not run when no step
+    # asks for the head (an After holding only a Validate), and the body
+    # steps were then skipped.
+    arriving = meta |> exchange_of() |> PipelineHook.clear_stop()
+
     # The status goes with the head: a step reads it, a Close reports it.
     {new_headers, outcomes, exchange} =
       ResponsePipelineTransforms.apply_recorded(
         headers,
         applied,
-        exchange_of(meta),
+        arriving,
         Keyword.get(opts, :status)
       )
 
