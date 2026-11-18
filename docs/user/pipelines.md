@@ -2317,11 +2317,18 @@ A plugin step that leaves such a setting empty runs with the value of
 the last Configuration step that ran before it in the exchange: the
 later step in a pipeline, and an inner pipeline's over an outer one's.
 A step's own value always wins. In a step's own editor such a setting
-says so when empty: a field reads **From Configuration**, with the
-plugin's default after it (**From Configuration, else 60**), and a
-choice starts at **From Configuration (GET)**, which leaves the setting
-to the Configuration step; picking the default itself (**GET**, **Off**)
-stores it, so the step keeps it whatever a Configuration step sets. A
+says so when empty, with the value the step runs with in brackets: a
+field reads **From Configuration (60)**, and a choice starts at **From
+Configuration (GET)**, which leaves the setting to the Configuration
+step; picking the default itself (**GET**, **Off**) stores it, so the
+step keeps it whatever a Configuration step sets. When Configuration
+steps set the setting, the brackets name their values, then the
+plugin's default unless one of them always runs before the step (**From
+Configuration (5000 or 30000, else 60000)**): one of this pipeline's at
+the top of a section, outside any container, for a step that is not in
+**On error**. Which applies depends on the request, so hovering an empty
+field lists each value with the pipeline, host, conditions and step it
+comes from. A
 required setting left empty, such as a Request's URL, says that a
 Configuration step must set it: without one the step fails with
 `not_configured`. Saving the pipeline warns about such a step when no

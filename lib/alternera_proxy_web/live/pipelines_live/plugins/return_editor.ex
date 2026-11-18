@@ -40,6 +40,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
      socket
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:editing_in, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
@@ -140,6 +141,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(
+        assigns,
+        :by_match,
+        ByMatch.context(Return, assigns[:configured], assigns[:settings])
+      )
+
     settings = settings(assigns.settings)
 
     assigns =
@@ -185,7 +194,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
             value={@value}
             mode="template"
             suggestions={@template_suggestions}
-            placeholder={ByMatch.placeholder(Return, "value", fallback: value_placeholder())}
+            {ByMatch.field(@by_match, "value", fallback: value_placeholder())}
             spellcheck="false"
             phx-change="change"
             phx-debounce="300"

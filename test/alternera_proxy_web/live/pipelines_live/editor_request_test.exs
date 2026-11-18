@@ -362,7 +362,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       assert has_element?(
                view,
                "##{@card}-trace-context option[value=''][selected]",
-               "From Configuration (as the tenant's setting)"
+               "From Configuration (off, as the tenant's setting)"
              )
 
       assert has_element?(view, "##{@card}-trace-context option[value='tenant']")

@@ -55,6 +55,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
      socket
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:editing_in, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
@@ -159,8 +160,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
 
   defp anonymous_by_match?, do: ByMatch.configurable?(AssertCaller, "anonymous")
 
-  defp anonymous_options do
-    case ByMatch.choice_label(AssertCaller, "anonymous", "fail") do
+  defp anonymous_options(by_match) do
+    case ByMatch.choice_label(by_match, "anonymous", "fail") do
       nil -> @anonymous_options
       label -> [{"", label} | @anonymous_options]
     end
@@ -168,12 +169,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(
+        assigns,
+        :by_match,
+        ByMatch.context(AssertCaller, assigns[:configured], assigns[:settings])
+      )
+
     assigns =
       assign(assigns,
         values: settings(assigns.settings),
         input_class: @input_class,
         header_names: header_names(),
-        anonymous_options: anonymous_options()
+        anonymous_options: anonymous_options(assigns.by_match)
       )
 
     ~H"""
@@ -192,7 +201,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
             id={"#{@prefix}-audience"}
             name={"#{@prefix}-audience"}
             value={text(@values["audience"])}
-            placeholder={ByMatch.placeholder(AssertCaller, "audience", example: "orders-service")}
+            {ByMatch.field(@by_match, "audience", example: "orders-service")}
             required={not ByMatch.configurable?(AssertCaller, "audience")}
             maxlength="500"
             autocomplete="off"
@@ -222,7 +231,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
               value={text(@values["lifetime_seconds"])}
               min="5"
               max="3600"
-              placeholder={ByMatch.placeholder(AssertCaller, "lifetime_seconds", default: "60")}
+              {ByMatch.field(@by_match, "lifetime_seconds", default: "60")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -264,6 +273,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor do
               phx-click="set_anonymous"
               phx-value-anonymous={value}
               phx-target={@myself}
+              title={
+                value == "" &&
+                  ByMatch.title(@by_match, "anonymous", default: "fail")
+              }
               class="alternera-segment px-3"
             >
               {label}

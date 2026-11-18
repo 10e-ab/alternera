@@ -126,7 +126,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAssertCallerTest do
 
     assert has_element?(
              view,
-             "input##{@card}-lifetime[placeholder='From Configuration, else 60'][min='5'][max='3600']"
+             "input##{@card}-lifetime[placeholder='From Configuration (60)'][min='5'][max='3600']"
            )
 
     assert has_element?(view, "##{@card}-anonymous[role='radiogroup'].alternera-segmented")

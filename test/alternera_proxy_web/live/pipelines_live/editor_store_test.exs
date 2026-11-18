@@ -223,7 +223,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
              "From Configuration (off)"
            )
 
-    assert has_element?(view, "##{@card}-by[placeholder='From Configuration, else 1']")
+    assert has_element?(view, "##{@card}-by[placeholder='From Configuration (1)']")
 
     set(view, "create-if-missing", "false")
     save(view, ctx.pipeline)

@@ -73,6 +73,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
      socket
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
@@ -308,14 +309,20 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
        else: options
   end
 
-  defp placeholder(key, opts), do: ByMatch.placeholder(AnypointMq, key, opts)
-
   defp number_placeholder(key), do: key |> then(&AnypointMq.defaults()[&1]) |> text()
 
   defp range(key), do: AnypointMq.range(key)
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(
+        assigns,
+        :by_match,
+        ByMatch.context(AnypointMq, assigns[:configured], assigns[:settings])
+      )
+
     settings = settings(assigns.settings)
     operation = operation(settings)
 
@@ -392,11 +399,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
             field="broker-url"
             label="Broker URL"
             value={@values["broker_url"]}
-            placeholder={
-              placeholder("broker_url",
-                example: "https://mq-us-east-1.anypoint.mulesoft.com/api/v1"
-              )
-            }
+            {ByMatch.field(@by_match, "broker_url", example: "https://mq-us-east-1.anypoint.mulesoft.com/api/v1")}
             suggestions={nil}
             read_only={@read_only}
             target={@myself}
@@ -407,7 +410,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
             field="organization-id"
             label="Organization id"
             value={@values["organization_id"]}
-            placeholder={placeholder("organization_id", example: "{{MQ_ORGANIZATION}}")}
+            {ByMatch.field(@by_match, "organization_id", example: "{{MQ_ORGANIZATION}}")}
             suggestions={nil}
             read_only={@read_only}
             target={@myself}
@@ -417,7 +420,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
             field="environment-id"
             label="Environment id"
             value={@values["environment_id"]}
-            placeholder={placeholder("environment_id", example: "{{MQ_ENVIRONMENT}}")}
+            {ByMatch.field(@by_match, "environment_id", example: "{{MQ_ENVIRONMENT}}")}
             suggestions={nil}
             read_only={@read_only}
             target={@myself}
@@ -715,6 +718,11 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
   attr :label, :string, required: true
   attr :value, :any, required: true
   attr :placeholder, :string, default: nil
+
+  attr :title, :string,
+    default: nil,
+    doc: "the hover of a From Configuration field (`ByMatch.title/3`)"
+
   attr :suggestions, :any, required: true
   attr :read_only, :boolean, required: true
   attr :target, :any, required: true
@@ -736,6 +744,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Editor do
         mode="template"
         suggestions={@suggestions}
         placeholder={@placeholder}
+        title={@title}
         spellcheck="false"
         phx-change="change"
         phx-debounce="300"

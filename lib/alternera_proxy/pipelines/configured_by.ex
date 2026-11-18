@@ -30,13 +30,22 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Plugin
 
-  @typedoc "A Configuration step that sets a key, as a step editor lists it."
+  @typedoc """
+  A Configuration step that sets a key, as a step editor lists it: `value`
+  the value it sets, `certain?` whether it sets it for every request the
+  step being edited runs on (a step of the same pipeline at the top of
+  Before, Implementation or After, outside any container, before a step
+  that is not in On error; false for every other pipeline's, which
+  depends on the request).
+  """
   @type entry :: %{
           pipeline_id: String.t() | nil,
           pipeline: String.t() | nil,
           host_pattern: String.t() | nil,
           conditions: [map()],
           step: String.t() | nil,
+          value: term(),
+          certain?: boolean(),
           order: order() | nil,
           private: boolean(),
           called_by: MapSet.t(String.t())
@@ -54,9 +63,20 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
 
   @typedoc """
   Every enabled step of a pipeline in walk order, its id with the
-  `{plugin_id, key}` pairs it sets (none but for a Configuration step).
+  `{plugin_id, key, value}` it sets (none but for a Configuration step),
+  the section it is in (`Flow.keys/0`) and whether it runs on every
+  request the pipeline runs on (`top?`: at the top of Before,
+  Implementation or After, outside any container).
   """
-  @type walk :: [{String.t() | nil, [{String.t(), String.t()}]}]
+  @type walk :: [
+          {String.t() | nil, [{String.t(), String.t(), term()}], atom(), boolean()}
+        ]
+
+  @typedoc """
+  A Configuration step of the pipeline being edited that sets a key before
+  a step (`before/2`): `{plugin_id, key, step_id, %{value, certain?}}`.
+  """
+  @type here :: {String.t(), String.t(), String.t() | nil, %{value: term(), certain?: boolean()}}
 
   @doc """
   The `{plugin_id, key, step_id}` each enabled Configuration step of
@@ -65,7 +85,9 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   """
   @spec in_lists(map()) :: [{String.t(), String.t(), String.t() | nil}]
   def in_lists(lists) when is_map(lists) do
-    for {step, sets} <- walk(lists), {plugin, key} <- sets, do: {plugin, key, step}
+    for {step, sets, _section, _top?} <- walk(lists),
+        {plugin, key, _value} <- sets,
+        do: {plugin, key, step}
   end
 
   @doc """
@@ -76,27 +98,44 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   @spec walk(map()) :: walk()
   def walk(lists) when is_map(lists) do
     for key <- Flow.keys(),
-        {node, _path} <- Node.flatten(Flow.get(lists, key), key, skip_disabled: true),
+        {node, path} <- Node.flatten(Flow.get(lists, key), key, skip_disabled: true),
         is_map(node),
         Node.type(node) == :step,
         not Node.disabled?(node) do
-      {Node.id(node), sets(node)}
+      {Node.id(node), sets(node), key, top?(key, path)}
     end
   end
 
-  @doc """
-  The `{plugin_id, key, step_id}` the Configuration steps of `walk` before
-  the step `step_id` set: a later one never fills it (`Runner.Fill`). All
-  of them when `step_id` is not in `walk` (a step not yet given an id).
-  """
-  @spec before(walk(), String.t() | nil) :: [{String.t(), String.t(), String.t() | nil}]
-  def before(walk, step_id) do
-    earlier =
-      if step_id != nil and Enum.any?(walk, &(elem(&1, 0) == step_id)),
-        do: Enum.take_while(walk, &(elem(&1, 0) != step_id)),
-        else: walk
+  # A step at the top of Before, Implementation or After runs on every
+  # request the pipeline runs on, unless an earlier step answers or fails;
+  # one in a container or in On error may not.
+  defp top?(section, path) when section in [:before, :implementation, :after],
+    do: length(String.split(path, "/")) == 2
 
-    for {step, sets} <- earlier, {plugin, key} <- sets, do: {plugin, key, step}
+  defp top?(_section, _path), do: false
+
+  @doc """
+  The Configuration steps of `walk` before the step `step_id` and what
+  they set (`t:here/0`): a later one never fills it (`Runner.Fill`). All
+  of them when `step_id` is not in `walk` (a step not yet given an id),
+  none then certain: it may run before any of them. Nor is any certain
+  for a step in On error, which runs after a failure that may come before
+  them.
+  """
+  @spec before(walk(), String.t() | nil) :: [here()]
+  def before(walk, step_id) do
+    {earlier, sure?} =
+      case step_id && Enum.find(walk, &(elem(&1, 0) == step_id)) do
+        {_id, _sets, section, _top?} ->
+          {Enum.take_while(walk, &(elem(&1, 0) != step_id)), section != :on_error}
+
+        _unknown ->
+          {walk, false}
+      end
+
+    for {step, sets, _section, top?} <- earlier, {plugin, key, value} <- sets do
+      {plugin, key, step, %{value: value, certain?: sure? and top?}}
+    end
   end
 
   defp sets(node) do
@@ -106,7 +145,7 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
           {setting, value} <- values,
           to_string(setting) != "step_defaults",
           not Plugin.empty_setting?(value),
-          do: {to_string(plugin), to_string(setting)}
+          do: {to_string(plugin), to_string(setting), value}
     else
       _other -> []
     end
@@ -128,8 +167,9 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
     pipelines
     |> Enum.filter(&(Map.get(&1, :enabled) != false))
     |> Enum.flat_map(fn pipeline ->
-      for {plugin, key, step} <- in_lists(Flow.sections(pipeline)) do
-        {plugin, key, entry(pipeline, step, called_by)}
+      for {step, sets, _section, _top?} <- walk(Flow.sections(pipeline)),
+          {plugin, key, value} <- sets do
+        {plugin, key, entry(pipeline, step, value, called_by)}
       end
     end)
     |> Enum.reduce(%{}, fn {plugin, key, entry}, acc ->
@@ -160,15 +200,15 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   @spec for_plugin(
           map(),
           String.t() | nil,
-          [{String.t(), String.t(), String.t() | nil}],
+          [here()],
           cut()
         ) :: [{String.t(), [entry()]}]
   def for_plugin(elsewhere, plugin, here \\ [], cut \\ nil)
 
   def for_plugin(elsewhere, plugin, here, cut) when is_binary(plugin) do
     own =
-      for {^plugin, key, step} <- here, reduce: %{} do
-        acc -> Map.update(acc, key, [own_entry(step)], &(&1 ++ [own_entry(step)]))
+      for {^plugin, key, step, set} <- here, reduce: %{} do
+        acc -> Map.update(acc, key, [own_entry(step, set)], &(&1 ++ [own_entry(step, set)]))
       end
 
     elsewhere
@@ -248,26 +288,30 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
     end)
   end
 
-  defp entry(pipeline, step, called_by) do
+  defp entry(pipeline, step, value, called_by) do
     %{
       pipeline_id: pipeline |> Map.get(:id) |> then(&(&1 && to_string(&1))),
       pipeline: Map.get(pipeline, :name),
       host_pattern: Map.get(pipeline, :host_pattern),
       conditions: pipeline |> Map.get(:conditions) |> List.wrap() |> Enum.filter(&is_map/1),
       step: step,
+      value: value,
+      certain?: false,
       order: Nesting.order(pipeline),
       private: Map.get(pipeline, :private) == true,
       called_by: Map.get(called_by, pipeline |> Map.get(:id) |> to_string(), MapSet.new())
     }
   end
 
-  defp own_entry(step),
+  defp own_entry(step, %{value: value, certain?: certain?}),
     do: %{
       pipeline_id: nil,
       pipeline: nil,
       host_pattern: nil,
       conditions: [],
       step: step,
+      value: value,
+      certain?: certain?,
       order: nil,
       private: false,
       called_by: MapSet.new()

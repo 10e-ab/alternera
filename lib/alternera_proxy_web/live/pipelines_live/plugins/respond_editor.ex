@@ -56,6 +56,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
      socket
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:editing_in, fn -> nil end)
      |> assign_new(:name_hints, fn -> %{} end)
@@ -260,6 +261,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(
+        assigns,
+        :by_match,
+        ByMatch.context(Respond, assigns[:configured], assigns[:settings])
+      )
+
     settings = settings(assigns.settings)
     side = side(assigns.settings)
 
@@ -302,7 +311,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               value={text(@values["status"])}
               mode="template"
               suggestions={@template_suggestions}
-              placeholder={ByMatch.placeholder(Respond, "status", default: "200")}
+              {ByMatch.field(@by_match, "status", default: "200")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -317,12 +326,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               value={text(@values["content_type"])}
               mode="template"
               suggestions={@content_types}
-              placeholder={
-                ByMatch.placeholder(Respond, "content_type",
-                  example: "application/json",
-                  fallback: "application/json"
-                )
-              }
+              {ByMatch.field(@by_match, "content_type", example: "application/json", fallback: "application/json")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -482,7 +486,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
             data-labelled-by={"#{@prefix}-body-label"}
             data-read-only={to_string(@read_only)}
             data-format-error={"#{@prefix}-body-format-error"}
-            placeholder={ByMatch.placeholder(Respond, "body", fallback: body_placeholder())}
+            {ByMatch.field(@by_match, "body", fallback: body_placeholder())}
             class={[@input_class, "font-mono text-xs"]}
           >{Phoenix.HTML.Form.normalize_value("textarea", text(@values["body"]))}</textarea>
           <p

@@ -79,6 +79,7 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
      socket
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:parse_error, fn -> nil end)
      |> assign_new(:status_errors, fn -> %{} end)
@@ -478,8 +479,12 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
   defp on_invalid_default,
     do: if(ByMatch.configurable?(Validate, "on_invalid"), do: "", else: "fail")
 
-  defp on_invalid_options do
-    case ByMatch.choice_label(Validate, "on_invalid", "fail the step") do
+  @on_invalid_labels %{"fail" => "fail the step", "continue" => "continue"}
+
+  defp on_invalid_options(by_match) do
+    case ByMatch.choice_label(by_match, "on_invalid", "fail the step", nil,
+           labels: @on_invalid_labels
+         ) do
       nil -> @on_invalid
       label -> [{label, ""} | @on_invalid]
     end
@@ -521,6 +526,14 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(
+        assigns,
+        :by_match,
+        ByMatch.context(Validate, assigns[:configured], assigns[:settings])
+      )
+
     settings = settings(assigns.settings)
 
     assigns =
@@ -530,7 +543,12 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
         status_rows: status_rows(Map.get(settings, "schemas")),
         namespaces: namespace_rows(settings, assigns.api_definitions || []),
         on_invalid: Map.get(settings, "on_invalid", on_invalid_default()),
-        on_invalid_options: on_invalid_options(),
+        on_invalid_options: on_invalid_options(assigns.by_match),
+        on_invalid_title:
+          ByMatch.title(assigns.by_match, "on_invalid",
+            default: "fail the step",
+            labels: @on_invalid_labels
+          ),
         rows: rows(settings),
         side: side(settings),
         outputs: Validate.outputs(),
@@ -747,6 +765,7 @@ defmodule AlterneraProxy.Plugins.Validate.Editor do
             phx-change="change"
             phx-target={@myself}
             class={@select_class}
+            title={@on_invalid_title}
           >
             {Phoenix.HTML.Form.options_for_select(@on_invalid_options, @on_invalid)}
           </select>

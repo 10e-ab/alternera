@@ -97,11 +97,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRateLimitTest do
     end
 
     assert has_element?(view, "##{@card}-requests[placeholder='From Configuration, e.g. 10']")
-    assert has_element?(view, "##{@card}-burst[placeholder='From Configuration, else Requests']")
+    assert has_element?(view, "##{@card}-burst[placeholder='From Configuration (Requests)']")
 
     assert has_element?(
              view,
-             "##{@card}-key[placeholder='From Configuration, else ${caller.key}']"
+             "##{@card}-key[placeholder='From Configuration (${caller.key})']"
            )
   end
 

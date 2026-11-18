@@ -44,6 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
      socket
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
+     |> assign_new(:configured, fn -> %{} end)
      |> assign_new(:read_only, fn -> false end)
      |> assign_new(:editing_in, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
@@ -118,6 +119,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(
+        assigns,
+        :by_match,
+        ByMatch.context(RateLimit, assigns[:configured], assigns[:settings])
+      )
+
     assigns =
       assign(assigns,
         values: settings(assigns.settings),
@@ -144,7 +153,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
               value={text(@values["requests"])}
               min="1"
               max="1000000"
-              placeholder={ByMatch.placeholder(RateLimit, "requests", example: "10")}
+              {ByMatch.field(@by_match, "requests", example: "10")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -166,7 +175,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
               value={text(@values["per_seconds"])}
               min="1"
               max="3600"
-              placeholder={ByMatch.placeholder(RateLimit, "per_seconds", example: "1")}
+              {ByMatch.field(@by_match, "per_seconds", example: "1")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -188,7 +197,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
               value={text(@values["burst"])}
               min="1"
               max="1000000"
-              placeholder={ByMatch.placeholder(RateLimit, "burst", default: "Requests")}
+              {ByMatch.field(@by_match, "burst", default: "Requests")}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}
@@ -204,7 +213,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor do
             value={text(@values["key"])}
             mode="template"
             suggestions={@template_suggestions}
-            placeholder={ByMatch.placeholder(RateLimit, "key", default: "${caller.key}")}
+            {ByMatch.field(@by_match, "key", default: "${caller.key}")}
             maxlength="256"
             spellcheck="false"
             phx-change="change"

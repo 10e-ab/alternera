@@ -89,6 +89,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
       socket
       |> assign(assigns)
       |> assign_new(:errors, fn -> [] end)
+      |> assign_new(:configured, fn -> %{} end)
       |> assign_new(:read_only, fn -> false end)
       |> assign_new(:editing_in, fn -> nil end)
       |> assign_new(:json_paths, fn -> %{} end)
@@ -602,6 +603,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
 
   @impl true
   def render(assigns) do
+    # The From Configuration fields' context (`ByMatch.context/3`).
+    assigns =
+      assign(
+        assigns,
+        :by_match,
+        ByMatch.context(StorePlugin, assigns[:configured], assigns[:settings])
+      )
+
     settings = settings(assigns.settings)
     operation = operation(settings)
     mode = mode(settings)
@@ -698,7 +707,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             name={"#{@prefix}-key"}
             label="Key"
             value={@key}
-            placeholder={ByMatch.placeholder(StorePlugin, "key", example: "${path}")}
+            {ByMatch.field(@by_match, "key", example: "${path}")}
             autocomplete="off"
             spellcheck="false"
             phx-change="change"
@@ -718,7 +727,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
               name={"#{@prefix}-prefix"}
               label="Key prefix"
               value={@list_prefix}
-              placeholder={ByMatch.placeholder(StorePlugin, "prefix", default: "every key")}
+              {ByMatch.field(@by_match, "prefix", default: "every key")}
               autocomplete="off"
               spellcheck="false"
               phx-change="change"
@@ -735,7 +744,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             label="Limit"
             value={@limit}
             min="1"
-            placeholder={ByMatch.placeholder(StorePlugin, "limit", default: "100")}
+            {ByMatch.field(@by_match, "limit", default: "100")}
             phx-change="change"
             phx-debounce="300"
             phx-target={@myself}
@@ -882,15 +891,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
               label="Value"
               value={@value}
               rows="3"
-              placeholder={
-                ByMatch.placeholder(StorePlugin, "value",
-                  fallback:
+              {ByMatch.field(@by_match, "value", fallback:
                     if(@value_as_now == "json",
                       do: ~s({"seen": true}),
                       else: "a template: ${input.name}, ${steps.id.body}, ${var.name}"
-                    )
-                )
-              }
+                    ))}
               spellcheck="false"
               phx-change="change"
               phx-debounce="400"
@@ -929,7 +934,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             name={"#{@prefix}-by"}
             label="By"
             value={@by}
-            placeholder={ByMatch.placeholder(StorePlugin, "by", default: "1")}
+            {ByMatch.field(@by_match, "by", default: "1")}
             inputmode="decimal"
             autocomplete="off"
             phx-change="change"
@@ -950,11 +955,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             name={"#{@prefix}-create-if-missing"}
             label="Create if missing"
             options={[
-              {ByMatch.choice_label(StorePlugin, "create_if_missing", "off"), ""},
+              {ByMatch.choice_label(@by_match, "create_if_missing", "off"), ""},
               {"On", "true"},
               {"Off", "false"}
             ]}
             value={@create_if_missing_value}
+            title={ByMatch.title(@by_match, "create_if_missing", default: "off")}
             phx-change="change"
             phx-target={@myself}
             disabled={@read_only}
@@ -979,11 +985,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
             name={"#{@prefix}-initial"}
             label="Initial"
             value={@initial}
-            placeholder={
-              ByMatch.placeholder(StorePlugin, "initial",
-                default: if(@mode == "merge", do: "{}", else: "0")
-              )
-            }
+            {ByMatch.field(@by_match, "initial", default: if(@mode == "merge", do: "{}", else: "0"))}
             autocomplete="off"
             spellcheck="false"
             phx-change="change"
@@ -1003,11 +1005,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
               label="TTL (seconds)"
               value={@ttl}
               min="0"
-              placeholder={
-                ByMatch.placeholder(StorePlugin, "ttl",
-                  default: if(@operation == "put", do: "store default", else: "keep current")
-                )
-              }
+              {ByMatch.field(@by_match, "ttl", default: if(@operation == "put", do: "store default", else: "keep current"))}
               phx-change="change"
               phx-debounce="300"
               phx-target={@myself}

@@ -1363,7 +1363,7 @@ headers to the catalogue yet.
 Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
-`props/0` names the 28 assigns `StepBodies` passes every step editor,
+`props/0` names the 30 assigns `StepBodies` passes every step editor,
 `notify_step_settings_changed/2` reports new settings to the pipeline editor,
 `put_text/3` and `put_number/3` put a field as typed into the settings (blank
 left out, a number kept as an integer when it is one and as typed otherwise,
@@ -1392,6 +1392,25 @@ both lists once on connect (`assign_call_targets`). The flow view's step
 editor reads the store names once, and the shared names only for a
 plugin that exports `shared_names/1` (`StepAnalysis.shares_names?/1`).
 An editor mounted outside them falls back to `[]` through `assign_new`.
+
+[[plugin-editor-by-match]]
+A field a Configuration step may fill (`Plugin.configurable?/2`) says so
+while the step leaves it empty, through `Plugin.Editor.ByMatch`. The
+`configured` prop is what it reads: by setting key, the Configuration
+steps that may set it before the step, each `%{value, from, certain?}`
+(`ByMatch.source/0`), which the proxy builds from the same entries as the
+"Set by Configuration steps" list under the editor
+(`ConfiguredByList.configured/3`). An editor builds one `ByMatch.context/3`
+per render from its plugin, that prop and its settings, and passes it in
+place of the plugin: `field/3` gives an input's placeholder and hover as
+attributes to spread, `choice_label/5` a select's first choice and
+`title/3` its hover. The placeholder and the choice name the effective
+value in brackets ("From Configuration (5000 or 30000, else 60000)"): the
+values set (`value_text/2`, worded by an editor's `labels:`), then the
+default unless one is certain. The hover lists each value with where it
+comes from, and is nil for a key the step sets itself, whose value wins.
+An editor mounted without the prop falls back to `%{}` through
+`assign_new`, and every field then names the default.
 
 A template field suggests from `Editor.TemplateSuggestions`.
 `step_entries/1` takes `name_hints` and `steps_before` from the editor's

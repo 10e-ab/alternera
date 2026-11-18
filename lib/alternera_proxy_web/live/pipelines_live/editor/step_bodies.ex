@@ -97,9 +97,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         clients: EditingPresence.in_fields(assigns.ctx.collab, assigns.node_id, @settings_fields)
       })
       |> assign(:advanced_fields, @advanced_fields)
+      |> assign(:state, step_state(node.plugin))
+
+    # Only a plugin step's editor shows what Configuration steps set.
+    assigns =
+      assign(
+        assigns,
+        :configured_by,
+        case assigns.state do
+          {:ok, plugin} when plugin not in [Constructs.Continue, Constructs.Upstream] ->
+            configured_by(assigns.ctx, node)
+
+          _other ->
+            []
+        end
+      )
 
     ~H"""
-    <%= case step_state(@node.plugin) do %>
+    <%= case @state do %>
       <% {:ok, plugin} when plugin in [Constructs.Continue, Constructs.Upstream] -> %>
         <%!-- A pivot has no settings: its card shows the call, not the
              plugin's description, which the title already names. --%>
@@ -183,6 +198,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             shared_names={
               SharedNames.for_plugin(@ctx.shared_names, @node.plugin, @ctx.shared_names_here)
             }
+            configured={ConfiguredByList.configured(@configured_by, @settings, @node.plugin)}
             pair={Map.get(@ctx.pairs, @node.key)}
             notify={@ctx.myself}
           />
@@ -191,17 +207,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
           id={"#{@dom}-configured-by"}
           settings={@settings}
           plugin={@node.plugin}
-          entries={
-            ConfiguredBy.for_plugin(
-              Map.get(@ctx, :configured_by, %{}),
-              @node.plugin,
-              ConfiguredBy.before(
-                Map.get(@ctx, :configured_here, []),
-                Map.get(@ctx.info, @node.key, %{id: nil}).id
-              ),
-              head_cut(@ctx, Map.get(@ctx.info, @node.key, %{id: nil}).id)
-            )
-          }
+          entries={@configured_by}
         />
         <StepFields.body_transformations_off_note
           :if={@node.key == @ctx.body_note_key and not @ctx.body_transformations?}
@@ -298,6 +304,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       </div>
     </StepFields.disclosure>
     """
+  end
+
+  # The Configuration steps that may set the step's plugin's settings: the
+  # other pipelines' as stored, and those before it in this one.
+  defp configured_by(ctx, node) do
+    id = Map.get(ctx.info, node.key, %{id: nil}).id
+
+    ConfiguredBy.for_plugin(
+      Map.get(ctx, :configured_by, %{}),
+      node.plugin,
+      ConfiguredBy.before(Map.get(ctx, :configured_here, []), id),
+      head_cut(ctx, id)
+    )
   end
 
   # The cut of the other pipelines' Configuration steps for the step `id`
