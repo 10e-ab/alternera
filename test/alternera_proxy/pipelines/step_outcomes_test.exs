@@ -92,7 +92,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomesTest do
              recorded.execution_data.summary.steps
   end
 
-  test "a head phase's own skip, or a body phase's skip, keeps the entry's outcome" do
+  test "a head phase's own skip, or a body phase's skip, keeps the entry's outcome; a failure replaces it" do
     reasoned = %{placeholder(0, "transform") | summary: %{reason: "disabled by configuration"}}
 
     [recorded] =
@@ -108,7 +108,27 @@ defmodule AlterneraProxy.Pipelines.StepOutcomesTest do
         }
       )
 
-    assert [%{outcome: :skipped}, %{outcome: :skipped}, %{outcome: :applied}] =
+    assert [%{outcome: :skipped}, %{outcome: :skipped}, %{outcome: :failed}] =
+             recorded.execution_data.summary.steps
+  end
+
+  test "a head run a Configuration step left out gives way to the body run's outcome" do
+    left_out = %{
+      placeholder(0, "validate_api")
+      | summary: %{
+          reason: "a Configuration step set request_check to skip_head",
+          left_out: "head"
+        }
+    }
+
+    [recorded] =
+      StepOutcomes.record(
+        [pipeline("p", [left_out])],
+        :request_body,
+        %{"p" => [outcome("on_receive/0", "validate_api", :applied)]}
+      )
+
+    assert [%{outcome: :applied, request_body: %{outcome: :applied}}] =
              recorded.execution_data.summary.steps
   end
 

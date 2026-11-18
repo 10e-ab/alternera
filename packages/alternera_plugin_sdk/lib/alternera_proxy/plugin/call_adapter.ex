@@ -155,7 +155,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     :run_in_task?,
     :body_handles?,
     :writes_url?,
-    :tenant_vars?
+    :tenant_vars?,
+    :checks_head?
   ]
 
   @typedoc "The model's data beside a step's opts; nil where a host has none."
@@ -279,14 +280,26 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   @doc """
   The phases the step needs, from its signature (that of empty settings
   when `extras` is nil, as `run/6` takes it): the request head for a step
-  that holds.
+  that holds; its side's head and body for a body step of a plugin that
+  checks the head (`checks_head: true`), head first.
   """
   @spec requirements(module(), term(), extras()) :: [atom()]
   def requirements(module, _opts, extras) do
-    if holds?(module),
-      do: [:request],
-      else: Signature.requirements((extras || extras(module, %{})).signature)
+    if holds?(module) do
+      [:request]
+    else
+      case Signature.requirements((extras || extras(module, %{})).signature) do
+        [body] when body in [:request_body, :response_body] ->
+          if trait?(module, :checks_head?), do: [head_of(body), body], else: [body]
+
+        phases ->
+          phases
+      end
+    end
   end
+
+  defp head_of(:request_body), do: :request
+  defp head_of(:response_body), do: :response
 
   @doc """
   A boolean answer of the step (`exchange?`, `neutral?`, `follows?`,
@@ -466,7 +479,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   defp content_type_write?(_write, _headers), do: false
 
   # `{:ok, writes, summary, extra}`: `extra` holds `outputs`, `directives`,
-  # `calls` and `record`, each optional, and nothing else.
+  # `calls`, `record` and `carry`, each optional, and nothing else.
   #
   # `outputs` are the step's outputs (its `outputs/0`), which the runner
   # keeps as `steps.<id>.*` (`values`), and which the step's To rows
@@ -485,6 +498,10 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   # a played preview saves it (Request's call and its response): a map,
   # which the runner keeps only when the preview played the step.
   #
+  # `carry` is what a `checks_head: true` step's head run hands its body
+  # run (`context.carried`): any term, kept in the exchange between the
+  # phases, and only in the head phase.
+  #
   # A row whose place the step wrote itself is not written again from the
   # outputs: the step said what goes there (Request writes a whole body as
   # it came, and keeps the body output as JSON).
@@ -493,7 +510,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
          {:ok, more, routed} <- extra_outputs(module, extra, extras),
          {:ok, more} <- extra_directives(extra, more, context),
          {:ok, more} <- extra_calls(extra, more),
-         {:ok, more} <- extra_record(extra, more) do
+         {:ok, more} <- extra_record(extra, more),
+         {:ok, more} <- extra_carry(module, extra, more, context) do
       # Writes that are no list fail the check, routed or not.
       writes = if is_list(writes), do: writes ++ unwritten(routed, writes), else: writes
       written(module, inputs, writes, fn -> result.(writes, more) end)
@@ -503,14 +521,14 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   end
 
   defp extra_keys(extra) when is_map(extra) do
-    case Map.keys(extra) -- [:outputs, :directives, :calls, :record] do
+    case Map.keys(extra) -- [:outputs, :directives, :calls, :record, :carry] do
       [] ->
         :ok
 
       other ->
         {:error,
-         "an {:ok, writes, summary, extra} holds only :outputs, :directives, :calls and " <>
-           ":record in extra, not #{Enum.map_join(Enum.sort(other), ", ", &inspect/1)}"}
+         "an {:ok, writes, summary, extra} holds only :outputs, :directives, :calls, " <>
+           ":record and :carry in extra, not #{Enum.map_join(Enum.sort(other), ", ", &inspect/1)}"}
     end
   end
 
@@ -531,6 +549,23 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     do: {:error, "the record in extra is a map or nil, not #{shape(other)}"}
 
   defp extra_record(_extra, more), do: {:ok, more}
+
+  defp extra_carry(module, %{carry: carry}, more, context) do
+    cond do
+      not trait?(module, :checks_head?) ->
+        {:error, "a carry in extra is for a plugin declared checks_head: true"}
+
+      Map.get(context, :phase) not in [:request, :response] ->
+        {:error,
+         "a carry in extra is returned in the head phase only, not in the " <>
+           "#{Map.get(context, :phase) || "unknown"} phase"}
+
+      true ->
+        {:ok, Map.put(more, :carry, carry)}
+    end
+  end
+
+  defp extra_carry(_module, _extra, more, _context), do: {:ok, more}
 
   defp extra_outputs(module, %{outputs: values}, extras) do
     case outputs(module, values, extras) do

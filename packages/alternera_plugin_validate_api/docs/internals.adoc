@@ -49,7 +49,7 @@ has none of them stored, so it checks only the first half.
 `init/1` refuses a setting it does not know, a check key of the other
 side (`query` on a response, `status` on a request), a check that is not
 a boolean, an `on_invalid` other than `fail` or `continue`, a `request_check` or
-`response_check` other than `run` or `skip` and a To row
+`response_check` other than `run`, `skip`, `skip_head` or `skip_body` and a To row
 `Targets.parse/3` refuses. Given the name (a save's checks, the editor) it
 keeps `{:name, name}`; given the compiled definition it runs
 `Check.prepare/1`, which builds every schema with `JsonSchema.check/1`,
@@ -66,6 +66,41 @@ URL's query (request, when `query` is on), the response status
 :response_headers, name: nil}`, not a part entry, so no `reads_any`) when
 headers or the body are checked, and the side's own
 body when `body` is on, which puts the step in that side's body phase.
+The plugin says `checks_head: true`, so such a step runs in its side's
+head phase too, first (`CallAdapter.requirements/3`).
+
+[[validate-api-plugin-two-runs]]
+=== The head run and the body run
+
+A step that checks the body is walked twice. The head run
+(`context.phase` `:request` or `:response`) finds the operation and runs
+the checks without `body`: the path, query and header parameters on a
+request, the status and the declared headers on a response. It writes
+no outputs and returns `carry: %{operation: key, errors: errors, more:
+count}` (`%{unchecked: reason}` for a response whose request the
+definition lacks). A mismatch under `on_invalid` `fail` fails the step
+there, before the head steps after it (Alternera Store F45); under
+`continue` its errors go into the carry, at most `@max_errors` (50) of
+them with `more` counting the rest, since the carry rides the exchange
+between phases. The body run gets the carry as `context.carried`
+(`Runner`'s `with_carried/3`), finds the operation again by key
+(`Check.operation/2`), so a later head step's rewrite of the path does
+not change it, checks the body alone, and writes the outputs with the
+head's errors first and `more` added to the count of those left out.
+Head errors are carried only under `continue`, where nothing fails, so
+the status is the body's own: 400 or 502, or 502 when only an unread
+body failed. A head run that failed (the step's error policy
+`continue`, or a catch that took it) is not followed by a body run:
+the runner leaves it out (`visit_part/3`), so the step fails once. A
+body run with no carry (the head run left out by `skip_head`) checks
+everything it is set to, as a single run does. In a catch, On error or
+a For each the runner walks a step in one phase alone and says so
+(`context.one_phase?`): there a run on the head checks the head, writes
+the outputs and puts "the step ran on the head alone here, so the body
+was not checked" in the execution's `body_unchecked`, and a run in a
+body phase checks everything. `ForEachSkips` warns on save about a For
+each of a head phase that runs such a step. A step with `body: false` reads no body and runs once, on
+the head, as before.
 
 `call/3` finds the operation (`Check.find/4`: the path's escapes decoded
 but `%2F`, the base path stripped, the first operation whose pattern
@@ -104,14 +139,22 @@ bytes each, as Validate JSON's do.
 `request_check` and `response_check` are the fields a Configuration
 step may fill, and the only ones no step stores: their schema entries
 say `configurable: :only`, `configurable_on: :request` or `:response`,
-and `skips: ["skip"]`
+`skips: ["skip"]`, `skips_head: ["skip_head"]` and `skips_body:
+["skip_body"]`
 (xref:plugins.adoc#plugin-sdk-settings-by-match[Settings by match]), and
 carry the labels "Request check" and "Response check". So each reaches
 only its own side's steps (`answer`, an Implementation's, counts as the
 request side), and `skip` never reaches `call/3`: the runner reads it
 first and records the step skipped, and `CallAdapter.init/2` refuses the
-fields in a step's stored settings. `init/1` checks a filled value and
-otherwise ignores it: `run`, the default, changes nothing. `on_invalid`
+fields in a step's stored settings. `skip_head` and `skip_body` reach
+`init/1` (`Runner.Fill`), which keeps them as `left_out` and narrows the
+checks: `skip_body` drops `body`, and the runner asks for no body phase
+for the step, so the head run checks the head and, with no body run to
+follow (`body` is not among its checks), writes the outputs;
+`skip_head` keeps `body` alone, the runner records the head run skipped
+(`left_out: "head"` in its summary, which `StepOutcomes` lets the body
+run's outcome replace), and a request whose operation the lookup does
+not find passes with `unchecked`. `run`, the default, changes nothing. `on_invalid`
 stays the step's own (`configurable: false`). The editor says on each
 side that a Configuration step may turn it off.
 

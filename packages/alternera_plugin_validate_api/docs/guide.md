@@ -11,4 +11,10 @@ from the definition, so they are not repeated in the pipeline. Without
 an on_error the client gets the failure's status; for your own answer,
 add an on_error respond step with status ${error.status} and body
 ${error.message}. "on_invalid": "continue"
-writes valid and errors to the To rows ("targets") instead of failing.
+writes valid and errors to the To rows ("targets") instead of failing. A step that checks the body also checks the head where it stands:
+in before it refuses a bad path, query or header before the head steps
+after it (a lookup Request, a Set) run, and checks the body once it is
+in. A configuration step's plugins.validate_api.request_check (or
+response_check) "skip_head" or "skip_body" turns off only the head's or
+only the body's checks for the requests it matches; "skip" turns the
+step off.

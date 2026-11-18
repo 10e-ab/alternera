@@ -1,10 +1,11 @@
 defmodule AlterneraProxy.Pipelines.OuterRequestCheckTest do
   @moduledoc """
   A request body step in an outer pipeline's Before (Validate API, which
-  checks the request in the request body phase) runs when an inner
-  pipeline answers by itself, on a request with no body as on one with:
-  the inner answer waits for the request body phase, which can still fail
-  the exchange.
+  checks the request's head on the head and its body in the request body
+  phase) runs when an inner pipeline answers by itself, on a request with
+  no body as on one with: a head the check refuses fails the exchange
+  before the inner pipeline runs, and the inner answer waits for the
+  request body phase, which can still fail the exchange.
   """
   use ExUnit.Case, async: true
 
@@ -92,17 +93,28 @@ defmodule AlterneraProxy.Pipelines.OuterRequestCheckTest do
         {"a Respond in Before",
          %{before: [@respond], implementation: [%{"id" => "up", "type" => "upstream"}]}}
       ] do
-    test "an inner pipeline answering with #{name} waits for the outer request check" do
+    test "an inner pipeline answering with #{name} does not run for a head the outer check refuses" do
       inner = pipeline("inner", 100, unquote(Macro.escape(inner)))
       {request, applied} = cascade([outer(), inner], request("/missing"))
+
+      # Failed by the check's head run, with the status the client gets,
+      # before the inner pipeline ran.
+      assert %{status: :error, error: error} = request.pipeline_result
+      assert %{type: "validation", status: 404, declared_status: true} = error
+      assert Enum.map(applied, & &1.id) == ["outer"]
+    end
+
+    test "an inner pipeline answering with #{name} waits for the outer request body check" do
+      inner = pipeline("inner", 100, unquote(Macro.escape(inner)))
+      {request, applied} = cascade([outer(), inner], request("/orders"))
 
       refute Map.has_key?(request, :pipeline_result)
       assert Runner.needs_phase?(applied, :request_body)
 
-      result = Runner.run_body(applied, :request_body, "", nil, Runner.exchange(request))
-      # Failed by the check, with the status the client gets.
+      # The operation takes no body: the body run fails it.
+      result = Runner.run_body(applied, :request_body, "x", nil, Runner.exchange(request))
       assert result.status == :error
-      assert %{type: "validation", status: 404, declared_status: true} = result.error
+      assert %{type: "validation", status: 400, declared_status: true} = result.error
       assert %{outcome: :failed} = check(result)
     end
 

@@ -225,6 +225,8 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
           for field <- fields do
             assert PluginTest.schema_field_problems(field) == []
           end
+
+          assert PluginTest.part_skip_problems(@contract_plugin) == []
         end
 
         test "names an editor and describes a step" do

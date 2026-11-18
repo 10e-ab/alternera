@@ -879,7 +879,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       var_owner: nil,
       test_run?: false,
       call_ordinals: %{},
-      directives: %{}
+      directives: %{},
+      carried: %{}
     }
   end
 
@@ -976,7 +977,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
       # The directives set so far, across the pipelines: the forwarder reads
       # the merged ones when the pipelines are done, a step that acts while
       # they run reads these (`context.directives`).
-      directives: Map.get(state, :directives, %{})
+      directives: Map.get(state, :directives, %{}),
+      # What the head runs of `checks_head: true` steps handed their body
+      # runs (`put_carry/3`).
+      carried: Map.get(state, :carried, %{})
     }
   end
 
@@ -1215,7 +1219,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # (spec 063), and the other pipelines' variables (S3).
     state =
       Enum.reduce(
-        [:steps, :path_params, :context, :cascade, :var_scopes, :call_ordinals, :directives],
+        [
+          :steps,
+          :path_params,
+          :context,
+          :cascade,
+          :var_scopes,
+          :call_ordinals,
+          :directives,
+          :carried
+        ],
         state,
         fn key, acc ->
           put_nonempty(acc, key, Map.get(frame.ex, key))
@@ -1413,6 +1426,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
       pivotless?(last) and not request_body_side?(last) ->
         {request, answer_after_request_body(applied)}
 
+      true ->
+        finish_upstream(request, applied, last)
+    end
+  end
+
+  defp finish_upstream(request, applied, last) do
+    cond do
       match?(%{kind: :upstream}, pivot(last)) and Map.get(request, :no_upstream?) == true ->
         fail_cascade(request, applied, no_upstream_error(last))
 
@@ -4685,11 +4705,41 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp visit_step(step, frame) do
-    case Fill.skipping(step, Map.get(frame.ex, :directives, %{})) do
-      nil -> visit_unskipped(step, frame)
+    directives = Map.get(frame.ex, :directives, %{})
+
+    case Fill.skipping(step, directives) do
+      nil -> visit_part(step, frame, Fill.skipping_part(step, directives))
       {key, value} -> {:cont, record_configured_skip(step, frame, key, value)}
     end
   end
+
+  # One run of a step that runs in both phases skipped by a Configuration
+  # step (`Runner.Fill.skipping_part/2`): the phase of that run is left
+  # out. A skipped head run is recorded skipped there, and the body run's
+  # outcome replaces it (`StepOutcomes`); a skipped body run leaves the
+  # head run's outcome as the step's. In On error or a For each, which run
+  # a step in one phase, a run left out is recorded skipped.
+  defp visit_part(step, frame, nil) do
+    if not head_phase?(frame) and not one_phase?(frame) and carried(step, frame) == {:ok, :failed},
+      do: {:cont, frame},
+      else: visit_unskipped(step, frame)
+  end
+
+  defp visit_part(step, frame, {part, key, value}) do
+    if part_phase?(part, frame) do
+      if part == :head or frame.handler? or iteration?(frame) do
+        summary = %{reason: "a Configuration step set #{key} to #{value}", left_out: "#{part}"}
+        {:cont, record(frame, outcome(step, frame, :skipped, summary, nil))}
+      else
+        {:cont, frame}
+      end
+    else
+      visit_unskipped(step, frame)
+    end
+  end
+
+  defp part_phase?(:head, frame), do: head_phase?(frame)
+  defp part_phase?(:body, frame), do: not head_phase?(frame)
 
   # Skipped by a Configuration step (`Runner.Fill.skipping/2`): recorded
   # once, in the head phase, as a disabled step is. The step asks for its
@@ -4887,6 +4937,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> with_ignore_cache(frame.ex)
       |> with_tenant_vars(step, frame)
       |> with_recorded_refusal(step, frame, dry_run?)
+      |> with_carried(step, frame)
+      |> with_one_phase(frame)
 
     # The step reads the parts as the exchange holds them before it runs: a
     # Request step builds its call from them (`SecretParts.of_call/4`), and
@@ -5066,7 +5118,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> Map.merge(nested)
       |> then(&if(spent, do: put_spent(&1, spent), else: &1))
 
-    frame = record(frame, out)
+    frame = record(frame, out) |> put_carry(step, :failed)
 
     if Map.get(step, :policy, :fail) == :continue,
       do: {:cont, frame},
@@ -5881,6 +5933,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp closing_writes(frame, _step, _hold, _writes), do: frame
 
   defp applied_head(step, frame, new_message, extras) do
+    {carry, extras} = Map.pop(extras, :carry)
+    frame = put_carry(frame, step, {:carry, carry})
     {frame, calls} = adopt_calls(frame, extras)
     new_message = step |> called(new_message, calls, frame.msg) |> reindexed(frame.msg)
 
@@ -5888,6 +5942,56 @@ defmodule AlterneraProxy.Pipelines.Runner do
     |> applied_head_writes(frame, new_message, adoptable(extras, calls))
     |> keep_values(step, extras)
     |> put_calls(calls)
+  end
+
+  # What a `checks_head: true` step's head run handed its body run
+  # (`carry`, `Plugin.CallAdapter`): kept in the exchange's `carried`, which
+  # rides the exchange from one phase to the next (`with_state/2`,
+  # `exchange/1`), under the step's scope, so a call that starts afresh
+  # drops it (`fresh_scope/2`). The body run reads it as `context.carried`.
+  # A head run that failed is kept as `:failed` (`fail_step/5`): the walk
+  # went on past it (a catch that continued, the step's policy
+  # `continue`), and its body run does not run, so the step fails once.
+  defp put_carry(frame, step, carry) do
+    if two_phase?(step) and head_phase?(frame) and not one_phase?(frame) do
+      carried = Map.get(frame.ex, :carried) || %{}
+      %{frame | ex: Map.put(frame.ex, :carried, Map.put(carried, carry_key(step, frame), carry))}
+    else
+      frame
+    end
+  end
+
+  defp carry_key(step, frame), do: {frame.scope, Map.get(step, :id) || step.path}
+
+  defp carried(step, frame),
+    do: Map.fetch(Map.get(frame.ex, :carried) || %{}, carry_key(step, frame))
+
+  # A step that runs in its side's head and body phases (`checks_head: true`).
+  defp two_phase?(%{needs: [head, body]})
+       when {head, body} in [{:request, :request_body}, {:response, :response_body}],
+       do: true
+
+  defp two_phase?(_step), do: false
+
+  # A catch, On error and a For each walk a step in one phase alone.
+  defp one_phase?(frame), do: frame.handler? or iteration?(frame)
+
+  defp with_carried(context, step, %{phase: phase} = frame)
+       when phase in [:request_body, :response_body] do
+    case carried(step, frame) do
+      {:ok, {:carry, carry}} -> Map.put(context, :carried, carry)
+      _none -> context
+    end
+  end
+
+  defp with_carried(context, _step, _frame), do: context
+
+  # A catch, On error and a For each run a step in one phase alone: a step
+  # that runs in both phases (`checks_head: true`) does all it can there.
+  defp with_one_phase(context, frame) do
+    if one_phase?(frame),
+      do: Map.put(context, :one_phase?, true),
+      else: context
   end
 
   defp applied_head_writes(step, frame, new_message, extras) do
@@ -7815,7 +7919,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
           false
       end)
 
-    %{sub | ex: %{Map.put(sub.ex, :steps, steps) | decisions: decisions}}
+    # What the call's head runs carried (`put_carry/3`) starts afresh too.
+    carried =
+      (Map.get(sub.ex, :carried) || %{})
+      |> Map.reject(fn {{carried_scope, _step}, _carry} -> within?.(carried_scope) end)
+
+    %{
+      sub
+      | ex:
+          sub.ex
+          |> Map.put(:steps, steps)
+          |> Map.put(:carried, carried)
+          |> Map.put(:decisions, decisions)
+    }
   end
 
   defp fresh_scope(sub, false = _entry?), do: sub
@@ -8560,11 +8676,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # (`Runner.Fill.skipping/2`) asks for no body: the proxy holds none for
   # it. It asks for the head phase of its side instead (its section is
   # walked on that side only), cheap, where the walk records it skipped,
-  # so the execution says why it did not run.
+  # so the execution says why it did not run. One whose body run is
+  # skipped (`Runner.Fill.skipping_part/2`) asks for its head phase alone,
+  # and holds no body either; one whose head run is skipped asks for the
+  # body phase as well, where it runs.
   defp asks_for?(%{fill: %{}} = step, phase, %{directives: %{} = directives} = needs) do
     case Fill.skipping(step, directives) do
-      nil -> runs_in?(step, phase, needs)
-      _skip -> phase in [:request, :response]
+      nil ->
+        case Fill.skipping_part(step, directives) do
+          {:body, _key, _value} -> phase in [:request, :response] and runs_in?(step, phase, needs)
+          _none_or_head -> runs_in?(step, phase, needs)
+        end
+
+      _skip ->
+        phase in [:request, :response]
     end
   end
 

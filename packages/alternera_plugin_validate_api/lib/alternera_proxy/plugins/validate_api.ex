@@ -16,6 +16,28 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   headers (`headers`) and its body (`body`). `AlterneraProxy.Plugins.ValidateApi.Check`
   says how.
 
+  ## Two runs: the head, then the body
+
+  A step that checks the body runs twice (`checks_head: true`): in its
+  side's head phase, at its place among the head steps, it finds the
+  operation and checks what the head holds (the path, query and header
+  parameters on a request; the status and the declared headers on a
+  response), and in the body phase it checks the body. So a request whose
+  head does not match fails before the head steps after it run, as its
+  place says, although the body arrives later. The head run hands the
+  body run the operation it found and the errors it kept (`carry`, read
+  back as `context.carried`): the body run checks the body against that
+  operation, whatever a later head step did to the path, and writes the
+  outputs of both runs. A head mismatch under `on_invalid` `fail` ends
+  the walk there; under `continue` the head run writes nothing and the
+  body run reports the head's errors with the body's. A step that does
+  not check the body runs once, on the head. In a catch, On error or a
+  For each, where a step runs in one phase alone (`context.one_phase?`),
+  it checks the head alone on the head and everything in the body phase.
+  A body run without a carry (after a head run that failed under the
+  step's error policy `continue`) checks everything, as a single run
+  would.
+
   The definition is read when the pipeline is prepared, not while it
   runs: `api_definition` is marked `api_definition: true`
   (`AlterneraProxy.Plugin.schema_field`), so the host hands `init/1` the
@@ -56,7 +78,12 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   matching production's hosts keeps the response checks out of there, and
   `run` turns them back on. The runner reads them before the step runs
   (the fields' `skips`): a skipped step does not run and the proxy holds
-  no body for it. Each reaches only its own side's steps.
+  no body for it. `skip_head` leaves the head run out (`skips_head`): the
+  body run checks the body alone, and a message the definition has no
+  operation for passes unchecked. `skip_body` leaves the body run out
+  (`skips_body`): the head run checks the head and writes the outputs,
+  and the proxy holds no body for the step. Each reaches only its own
+  side's steps.
   """
 
   use AlterneraProxy.Plugin,
@@ -69,7 +96,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
     feature: nil,
     directional: true,
     body_required: true,
-    runs_bodiless: true
+    runs_bodiless: true,
+    checks_head: true
 
   require Logger
 
@@ -84,7 +112,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
           ~w(request_check response_check) ++
           Enum.uniq(@request_checks ++ @response_checks)
   @on_invalid ~w(fail continue)
-  @run_or_skip ~w(run skip)
+  @run_or_skip ~w(run skip skip_head skip_body)
   @directions ~w(request response)
   @max_errors 50
   @max_error_message_bytes 500
@@ -98,6 +126,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
     with :ok <- known_keys(settings),
          {:ok, direction, access} <- direction(Map.get(settings, "direction")),
          {:ok, checks} <- checks(settings, direction),
+         left_out = left_out(settings, direction),
          {:ok, definition} <- definition(Map.get(settings, "api_definition")),
          {:ok, on_invalid} <- on_invalid(Map.get(settings, "on_invalid")),
          :ok <- run_or_skip(settings, "request_check"),
@@ -107,7 +136,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
        %{
          direction: direction,
          definition: definition,
-         checks: checks,
+         checks: without(checks, left_out),
+         left_out: left_out,
          on_invalid: on_invalid,
          targets: rows
        }}
@@ -161,6 +191,23 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         {:ok, MapSet.new(for key <- own, Map.get(settings, key, true), do: key)}
     end
   end
+
+  # The run a Configuration step left out (`skip_head`, `skip_body`), by
+  # the field of the step's side; the runner does not run it, and the
+  # other run checks the rest.
+  defp left_out(settings, direction) do
+    key = if direction == :request, do: "request_check", else: "response_check"
+
+    case Map.get(settings, key) do
+      "skip_head" -> :head
+      "skip_body" -> :body
+      _run_or_none -> nil
+    end
+  end
+
+  defp without(checks, nil), do: checks
+  defp without(checks, :body), do: MapSet.delete(checks, "body")
+  defp without(checks, :head), do: MapSet.intersection(checks, MapSet.new(["body"]))
 
   defp opposite(:request), do: :response
   defp opposite(:response), do: :request
@@ -260,7 +307,81 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   def call(inputs, opts, context) do
     side = Location.phase_side(opts.direction)
 
-    case outcome(inputs, opts, context, side) do
+    case run(opts, context) do
+      :head -> head_run(inputs, opts, context, side)
+      :head_alone -> answer(head_alone(outcome(inputs, head_only(opts), context, side)), opts)
+      {:body, carried} -> answer(body_outcome(inputs, opts, context, side, carried), opts)
+      :whole -> answer(outcome(inputs, opts, context, side), opts)
+    end
+  end
+
+  # Which run this is (`checks_head: true`): the head run of a step that
+  # checks the body, the body run that follows it with what it carried, or
+  # a whole run, which checks everything at once (a step that checks no
+  # body, one whose head run was left out). In a catch, On error or a
+  # For each a step runs in one phase alone (`one_phase?`): on
+  # the head it checks the head and writes the outputs itself, as no body
+  # run follows, and in the body phase it checks everything.
+  defp run(opts, context) do
+    head? = Map.get(context, :phase) in [:request, :response]
+
+    cond do
+      head? and MapSet.member?(opts.checks, "body") and Map.get(context, :one_phase?) == true ->
+        :head_alone
+
+      head? and MapSet.member?(opts.checks, "body") ->
+        :head
+
+      Map.has_key?(context, :carried) and Map.get(context, :one_phase?) != true ->
+        {:body, context.carried}
+
+      true ->
+        :whole
+    end
+  end
+
+  # On the head alone (a catch, On error or a For each there): valid says
+  # so, since the body it would check is not there.
+  defp head_alone({:valid, key, _unchecked}),
+    do: {:valid, key, "the step ran on the head alone here, so the body was not checked"}
+
+  defp head_alone(outcome), do: outcome
+
+  # The head run checks what the head holds and carries what it found to
+  # the body run, which writes the outputs. A mismatch fails here under
+  # `fail`; under `continue` its errors go on to the body run, at most as
+  # many as the outputs keep, with the count of the rest.
+  defp head_run(inputs, opts, context, side) do
+    case outcome(inputs, head_only(opts), context, side) do
+      {:valid, key, _unchecked} ->
+        {:ok, [], %{checked: "head", operation: key},
+         %{carry: %{operation: key, errors: [], more: 0}}}
+
+      {:unchecked, reason} ->
+        {:ok, [], %{checked: "head", unchecked: reason}, %{carry: %{unchecked: reason}}}
+
+      {:invalid, _status, _message, errors, key} = invalid ->
+        case opts.on_invalid do
+          :continue ->
+            {:ok, [], %{checked: "head", errors: length(errors), operation: key},
+             %{
+               carry: %{
+                 operation: key,
+                 errors: Enum.take(errors, @max_errors),
+                 more: max(length(errors) - @max_errors, 0)
+               }
+             }}
+
+          :fail ->
+            answer(invalid, opts)
+        end
+    end
+  end
+
+  defp head_only(opts), do: %{opts | checks: MapSet.delete(opts.checks, "body")}
+
+  defp answer(outcome, opts) do
+    case outcome do
       {:valid, key, nil} ->
         {:ok, [], %{validated: true, operation: key},
          %{outputs: %{"valid" => true, "errors" => []}}}
@@ -279,18 +400,92 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
          %{outputs: %{"valid" => true, "errors" => []}}}
 
       {:invalid, status, message, errors, key} ->
-        entries = error_entries(errors)
-        values = %{"valid" => false, "errors" => entries}
+        answer_invalid(status, message, errors, key, 0, opts)
 
-        case opts.on_invalid do
-          :continue ->
-            {:ok, [], %{validated: false, errors: length(errors), operation: key},
-             %{outputs: values}}
+      {:invalid, status, message, errors, key, more} ->
+        answer_invalid(status, message, errors, key, more, opts)
+    end
+  end
 
-          :fail ->
-            {:error, "validation", message, %{status: status, outputs: values}}
+  # `more`: errors the head run counted but did not carry.
+  defp answer_invalid(status, message, errors, key, more, opts) do
+    entries = error_entries(errors, more)
+    values = %{"valid" => false, "errors" => entries}
+
+    case opts.on_invalid do
+      :continue ->
+        {:ok, [], %{validated: false, errors: length(errors) + more, operation: key},
+         %{outputs: values}}
+
+      :fail ->
+        {:error, "validation", message, %{status: status, outputs: values}}
+    end
+  end
+
+  # The body run after a head run: the body against the operation the head
+  # run found, its errors after the head's.
+  defp body_outcome(_inputs, _opts, _context, _side, %{unchecked: reason}),
+    do: {:unchecked, reason}
+
+  # A head run that found no operation, under `continue`: its errors are
+  # the step's, and there is no operation to check the body against.
+  defp body_outcome(_inputs, opts, _context, side, %{operation: nil} = carried) do
+    message = "the #{side} does not match API definition #{definition_name(opts)}"
+    {:invalid, failure_status(side), message, carried.errors, nil, carried.more}
+  end
+
+  defp body_outcome(inputs, %{definition: %{} = definition} = opts, context, side, carried) do
+    case Check.operation(definition, carried.operation) do
+      nil ->
+        Logger.error(
+          "Validate API definition: the operation #{carried.operation} its head run found " <>
+            "is not in API definition #{definition.name}; checking the whole #{side}"
+        )
+
+        outcome(inputs, opts, context, side)
+
+      operation ->
+        body_opts = %{opts | checks: MapSet.intersection(opts.checks, MapSet.new(["body"]))}
+
+        case body_errors(inputs, body_opts, context, side, operation) do
+          {:error, reason} ->
+            {:invalid, 502, "the #{side} could not be checked: #{reason}",
+             [%{"path" => "", "message" => reason}], operation.key}
+
+          {body_errors, unchecked, unread} ->
+            # Head errors are carried only under `continue`, where nothing
+            # fails, so the status is the body's own.
+            case carried.errors ++ body_errors do
+              [] ->
+                {:valid, operation.key, unchecked}
+
+              errors ->
+                status = if errors == unread, do: 502, else: failure_status(side)
+
+                {:invalid, status, mismatch(side, definition, operation, errors), errors,
+                 operation.key, carried.more}
+            end
         end
     end
+  end
+
+  defp body_outcome(inputs, opts, context, side, _carried),
+    do: outcome(inputs, opts, context, side)
+
+  defp definition_name(%{definition: %{name: name}}), do: name
+  defp definition_name(%{definition: {:name, name}}), do: name
+
+  defp body_errors(inputs, opts, context, side, operation) do
+    with {:ok, method} <- read(inputs, %{in: :method}, "method") do
+      errors(inputs, opts, context, side, operation, method, %{})
+    end
+  end
+
+  defp mismatch(side, definition, operation, errors) do
+    truncate(
+      "the #{side} does not match API definition #{definition.name} " <>
+        "(#{operation.key}): " <> summary(errors)
+    )
   end
 
   defp outcome(_inputs, %{definition: {:name, name}}, _context, side) do
@@ -315,11 +510,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
           {:valid, operation.key, unchecked}
 
         errors ->
-          message =
-            truncate(
-              "the #{side} does not match API definition #{definition.name} " <>
-                "(#{operation.key}): " <> summary(errors)
-            )
+          message = mismatch(side, definition, operation, errors)
 
           # A body the host could not hold or read is its fault, not the
           # client's: 502 when that is all that failed.
@@ -328,6 +519,11 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
       end
     else
       {:found, {:error, _status, reason}} when side == :response ->
+        {:unchecked, "no operation of API definition #{definition.name}: #{reason}"}
+
+      # A Configuration step left the head run out: finding the operation
+      # is the head's check, so a message without one passes.
+      {:found, {:error, _status, reason}} when opts.left_out == :head ->
         {:unchecked, "no operation of API definition #{definition.name}: #{reason}"}
 
       {:found, {:error, status, reason}} ->
@@ -492,8 +688,9 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   end
 
   # At most @max_errors entries, each message cut to its byte cap, and one
-  # more saying how many were left out.
-  defp error_entries(errors) do
+  # more saying how many were left out (`more` of them counted elsewhere,
+  # by a head run that did not carry them).
+  defp error_entries(errors, more) do
     entries =
       errors
       |> Enum.take(@max_errors)
@@ -504,7 +701,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         }
       end)
 
-    case length(errors) - @max_errors do
+    case length(errors) - @max_errors + more do
       left when left > 0 -> entries ++ [%{"path" => "", "message" => "… and #{left} more"}]
       _none -> entries
     end
@@ -532,7 +729,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         type: :enum,
         required: true,
         values: @directions,
-        description: "The message the step checks, and so the one phase it runs in."
+        description:
+          "The message the step checks: its head where the step stands among the head steps, its body in the body phase."
       },
       %{
         key: "api_definition",
@@ -582,9 +780,11 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         configurable: :only,
         configurable_on: :request,
         skips: ["skip"],
+        skips_head: ["skip_head"],
+        skips_body: ["skip_body"],
         values: @run_or_skip,
         description:
-          "Turns request checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the request (in Before, or in an Implementation) do not run, so nothing is checked, a request the definition does not have goes on, and no request body is held for them. `run` (default): they run. Response checks are not affected (response_check)."
+          "Turns request checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the request (in Before, or in an Implementation) do not run, so nothing is checked, a request the definition does not have goes on, and no request body is held for them. `skip_head`: they check the request body only, and a request the definition does not have goes on. `skip_body`: they check the request head only (the operation, path, query and headers), and no request body is held for them. `run` (default): they run. Response checks are not affected (response_check)."
       },
       %{
         key: "response_check",
@@ -594,9 +794,11 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         configurable: :only,
         configurable_on: :response,
         skips: ["skip"],
+        skips_head: ["skip_head"],
+        skips_body: ["skip_body"],
         values: @run_or_skip,
         description:
-          "Turns response checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the response (in After) do not run, so nothing is checked and no response body is held for them. `run` (default): they run. Request checks are not affected (request_check)."
+          "Turns response checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the response (in After) do not run, so nothing is checked and no response body is held for them. `skip_head`: they check the response body only. `skip_body`: they check the response head only (the status and headers), and no response body is held for them. `run` (default): they run. Request checks are not affected (request_check)."
       },
       Targets.schema_field(
         outputs(),

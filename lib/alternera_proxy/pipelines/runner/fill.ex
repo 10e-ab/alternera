@@ -21,7 +21,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Fill do
   Only the fields the step's side takes count (`Plugin.configurable_fields/2`):
   one marked `configurable_on: :response` is never filled on a step in
   Before. A filled value a field lists in `skips` skips the step
-  (`skipping/2`): the runner records it skipped and runs nothing.
+  (`skipping/2`): the runner records it skipped and runs nothing. One it
+  lists in `skips_head` or `skips_body` skips one run of a step that runs
+  in both phases (`skipping_part/2`): the runner leaves that phase out,
+  and the plugin's `init/1` gets the value for its other run.
 
   A required field still empty after the fill fails the step
   `not_configured`, before `init/1`, so no plugin writes that message. A
@@ -48,7 +51,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Fill do
             cache_key: term(),
             keys: [String.t()],
             required: [String.t()],
-            skips: %{String.t() => [String.t()]}
+            skips: %{String.t() => [String.t()]},
+            part_skips: %{String.t() => %{String.t() => :head | :body}}
           }
           | nil
 
@@ -86,7 +90,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Fill do
             keys: keys,
             required: for(%{required: true, key: key} <- fields, do: key),
             # Worked out once here: `skipping/2` runs on every phase check.
-            skips: module |> Plugin.skip_values() |> Map.take(keys)
+            skips: module |> Plugin.skip_values() |> Map.take(keys),
+            part_skips: module |> Plugin.part_skip_values() |> Map.take(keys)
           }
       end
     end
@@ -183,6 +188,32 @@ defmodule AlterneraProxy.Pipelines.Runner.Fill do
   end
 
   def skipping(_step, _directives), do: nil
+
+  @doc """
+  Whether `directives` skip one run of the step: a value a Configuration
+  step filled in that its field lists in `skips_head` or `skips_body`
+  (`Plugin.part_skip_values/1`), as `{:head | :body, key, value}`; nil
+  otherwise.
+  """
+  @spec skipping_part(map(), map() | nil) :: {:head | :body, String.t(), String.t()} | nil
+  def skipping_part(
+        %{fill: %{part_skips: parts} = fill, module: module},
+        %{plugin_settings: %{}} = directives
+      )
+      when map_size(parts) > 0 do
+    values = values(fill, module, directives)
+
+    Enum.find_value(parts, fn {key, by_value} ->
+      value = Map.get(values, key)
+
+      case Map.fetch(by_value, value) do
+        {:ok, part} -> {part, key, value}
+        :error -> nil
+      end
+    end)
+  end
+
+  def skipping_part(_step, _directives), do: nil
 
   # The directive's values for the keys the step leaves empty.
   defp values(fill, module, directives) do

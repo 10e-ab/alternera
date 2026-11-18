@@ -9,7 +9,9 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
   step in Before, which otherwise fails a path the definition does not
   have, answering the 404 or 405 its error carries (declared in its
   `raises/1`), never the 502 of an undeclared one, and runs before an
-  inner pipeline's own answer.
+  inner pipeline's own answer. The step checks the request's head where
+  it stands, before the Implementation's head steps (Alternera Store
+  F45), and its body in the request body phase.
   """
 
   # async: false — shared-mode sandbox so listener/recorder processes can reach
@@ -31,6 +33,33 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
   alias AlterneraProxy.TrafficRepo
 
   @paths %{
+    "/checkout/{cart_id}" => %{
+      "post" => %{
+        "parameters" => [
+          %{
+            "in" => "path",
+            "name" => "cart_id",
+            "required" => true,
+            "schema" => %{"type" => "string"}
+          },
+          %{
+            "in" => "header",
+            "name" => "Idempotency-Key",
+            "required" => true,
+            "schema" => %{"type" => "string"}
+          }
+        ],
+        "requestBody" => %{
+          "required" => true,
+          "content" => %{
+            "application/json" => %{
+              "schema" => %{"type" => "object", "required" => ["payment_method_id"]}
+            }
+          }
+        },
+        "responses" => %{"200" => %{"description" => "paid"}}
+      }
+    },
     "/orders" => %{
       "get" => %{
         "responses" => %{
@@ -193,6 +222,77 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
     assert response.body =~ ~s("code":"validation")
   end
 
+  # Checkout's shape: the check first in Before, then the Implementation's
+  # cart lookup, a head step that answers 404 for a cart it does not find.
+  defp checkout(ctx) do
+    insert_pipeline(%{
+      tenant_id: ctx.tenant.id,
+      name: "Checkout",
+      host_pattern: ctx.host,
+      enabled: true,
+      priority: 100,
+      conditions: [],
+      before: [
+        %{
+          "id" => "check-request",
+          "plugin" => "validate_api",
+          "settings" => %{"api_definition" => "Orders"}
+        }
+      ],
+      implementation: [
+        %{
+          "id" => "cart",
+          "plugin" => "script",
+          "settings" => %{
+            "language" => "lua",
+            "source" => ~s|fail("not_found", "no such cart", 404)|
+          }
+        }
+      ]
+    })
+
+    Pipelines.Engine.clear_cache(ctx.tenant.id)
+  end
+
+  test "a request head the check refuses answers the check's 400, not a later head step's",
+       ctx do
+    checkout(ctx)
+
+    # No Idempotency-Key: the check's head run refuses it before the cart
+    # lookup runs.
+    assert {:ok, response} =
+             h1_request(
+               ctx.http_port,
+               "POST",
+               "/checkout/c1",
+               [
+                 {"Host", ctx.host},
+                 {"Content-Type", "application/json"}
+               ],
+               body: ~s({"payment_method_id":"pm"})
+             )
+
+    assert response.status == 400
+    assert response.body =~ ~s("code":"validation")
+
+    # A head the check passes reaches the lookup, which answers first: the
+    # body is checked later, in the body phase.
+    assert {:ok, response} =
+             h1_request(
+               ctx.http_port,
+               "POST",
+               "/checkout/c1",
+               [
+                 {"Host", ctx.host},
+                 {"Content-Type", "application/json"},
+                 {"Idempotency-Key", "k1"}
+               ],
+               body: ~s({"amount":1})
+             )
+
+    assert response.status == 404
+  end
+
   test "an inner pipeline's own answer waits for an outer request check", ctx do
     add(ctx, "Checks", 10, [
       %{
@@ -211,10 +311,17 @@ defmodule AlterneraProxy.Integration.ValidateApiConfiguredSkipH1Test do
       }
     ])
 
-    # A GET with no body: the check runs in the request body phase all
-    # the same, before the inner answer goes out.
+    # A path the definition lacks fails the check's head run, before the
+    # inner pipeline runs.
     assert {:ok, response} = h1_request(ctx.http_port, "GET", "/missing", [{"Host", ctx.host}])
     assert response.status == 404
+
+    # A GET with a body the operation does not take: the check's body run
+    # fails it in the request body phase, before the inner answer goes out.
+    assert {:ok, response} =
+             h1_request(ctx.http_port, "GET", "/orders", [{"Host", ctx.host}], body: "x")
+
+    assert response.status == 400
 
     assert {:ok, response} = h1_request(ctx.http_port, "GET", "/orders", [{"Host", ctx.host}])
     assert response.status == 200

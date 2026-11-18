@@ -13,6 +13,33 @@ then that operation's parameters and body. In After it checks the response
 to that operation: its status, its declared headers and its body. Nothing
 is changed. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
+## The head first, then the body
+
+The step checks the message's head where it stands among the steps,
+and its body once the body is in. In Before it finds the operation and
+checks the path, query and header parameters before the steps after it
+that read only the head (a Request that looks something up, a Set);
+then, once the request body has arrived, it checks the body against
+that same operation. In After it checks the status and the declared
+headers on the response head, and the body when it comes.
+
+So a request with a path the definition lacks, or a missing required
+header, gets the step's 404 or 400 before a later lookup runs. A request
+whose head matches but whose body does not still reaches the head steps
+after the check first: the body is not there yet. A step with the
+**Body** box off checks the head only.
+
+With **On mismatch** **Continue**, a head mismatch does not stop the
+walk: the step reports the head's errors with the body's, once the body
+is checked. The execution lists the step once: failed when either
+check failed. A head mismatch the step's **on failure: go on** or a
+Try's catch takes is not checked again on the body.
+
+In On error, a Try's catch and a For each over something other than the
+body, a step runs at one point only. There, on the head, this step
+checks the head, and the execution says the body was not checked;
+saving a For each like that warns.
+
 Where a [Validate JSON](plugin-validate.md) step checks a body against
 the one schema it holds, this step reads everything from the definition,
 so a pipeline does not repeat what the definition already says.
@@ -171,9 +198,22 @@ Configuration step sets, one per side:
 | **Response check** (`response_check`) | the steps that check the response, in After | the steps that check the request |
 | **Request check** (`request_check`) | the steps that check the request, in Before or in an Implementation | the steps that check the response |
 
-`run`, also what happens with no Configuration step, keeps the steps on.
+Each takes four values:
+
+| Value | What the steps of that side check |
+|-------|-----------------------------------|
+| `run` | everything their boxes say (the default) |
+| `skip` | nothing: they do not run |
+| `skip_head` | the body alone: the operation, parameters, status and headers are not checked |
+| `skip_body` | the head alone: the operation and parameters on a request, the status and headers on a response; the proxy holds no body for them |
+
+`run` is also what happens with no Configuration step.
 A skipped step does not run: nothing is checked, and the proxy holds no
-body for it. A skipped request check also lets a request through that
+body for it. With `skip_head` a request the definition does not have
+goes on, its body unchecked, and the execution says why. With
+`skip_body` the step checks the head where it stands and writes its
+outputs there; a response streams to the client unless another step
+holds it. A skipped request check also lets a request through that
 the definition does not have, which the step would otherwise fail, so it
 is rarely what production wants; a response check only
 reports on what the upstream sent.

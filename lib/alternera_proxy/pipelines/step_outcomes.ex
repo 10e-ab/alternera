@@ -15,7 +15,9 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   with the outcome, the plugin's summary and the error, and when the
   entry is the head phase's placeholder for a step that runs in a body
   phase (`:skipped`, nothing more), the entry's own `outcome` becomes the
-  phase's (the executions list reads it); a node the
+  phase's (the executions list reads it), and so it does for a step that
+  runs in both phases (`checks_head: true`) when its head run was skipped
+  by a Configuration step or a later run failed; a node the
   request phase never visited (a response-side step, an On error step) is
   appended as an entry of its own. A failed step marks the execution
   `success: false` with its error unless an earlier failure already did.
@@ -388,14 +390,18 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   # with nothing more (`Runner`'s walk: every step of the side gets an
   # outcome there), a placeholder. When the body phase ran it, its outcome
   # replaces the placeholder's, so the entry says what the step did, as a
-  # Choice the head phase passes says what the body phase decided. A
-  # Choice's branch and a Try's catch come with it. The error, the
+  # Choice the head phase passes says what the body phase decided. A step
+  # that runs in both phases (`checks_head: true`) keeps its head run's
+  # outcome unless a Configuration step left that run out (`left_out`).
+  # A later phase's failure is the step's outcome, whatever the head phase
+  # recorded: a step that failed in its body run failed.
+  # A Choice's branch and a Try's catch come with it. The error, the
   # summary, the time and the rest stay on the phase's sub-entry alone:
   # `costs/1` and `timeouts/1` read both, and would count them twice.
   @lifted_keys [:branch, :branch_name, :caught]
 
   defp ran(entry, %{outcome: outcome} = later) when outcome != :skipped do
-    if placeholder?(entry) do
+    if placeholder?(entry) or left_out_head?(entry) or outcome == :failed do
       Enum.reduce(@lifted_keys, %{entry | outcome: outcome}, fn key, entry ->
         case Map.get(later, key) do
           nil -> entry
@@ -413,6 +419,10 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     do: Map.get(entry, :summary, %{}) == %{} and is_nil(Map.get(entry, :error))
 
   defp placeholder?(_entry), do: false
+
+  # A head run a Configuration step left out (`Runner`'s `visit_part/3`).
+  defp left_out_head?(%{outcome: :skipped, summary: %{left_out: "head"}}), do: true
+  defp left_out_head?(_entry), do: false
 
   defp entry(outcome),
     do: Map.drop(summary(outcome), [:id, :path, :section, :side, :plugin, :type])

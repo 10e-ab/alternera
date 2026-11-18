@@ -269,7 +269,12 @@ inner pipeline, at the upstream, or in their After steps
 Within a section a step runs in the head phase, before any body is read,
 unless it needs the body: a body step (a Transform body action, a Script
 that reads the body) runs once the body is in, after every head step of
-the section. A Respond or Fail step runs where the steps before it are,
+the section, the Implementation's included. So a head step placed after
+a body step runs before it. A [Validate API
+definition](plugin-validate_api.md#the-head-first-then-the-body) step is
+the exception: it checks the request's or response's head where it
+stands, before the head steps after it, and its body once the body is
+in. A Respond or Fail step runs where the steps before it are,
 the Before steps counting as before the Implementation's: after a body
 step (or a Call step, which counts as one) it waits for the body too. With no body to wait for (a request without one, a `204`) it
 still answers or fails; only the body steps before it are skipped. A
@@ -2375,7 +2380,8 @@ side only: a Configuration step's **Response check** `skip` for
 [Validate API definition](plugin-validate_api.md) turns its response
 checks in After off for the requests it matches, while its request
 checks still run, and **Request check** does the same for the request
-checks ([Turning checks off by
+checks; `skip_head` and `skip_body` turn off only the head's checks or
+only the body's ([Turning checks off by
 environment](plugin-validate_api.md#turning-checks-off-by-environment)).
 The step's list under **Set by Configuration steps** leaves out a
 setting its side does not take. Never one that
@@ -2463,11 +2469,13 @@ Every pipeline that matched is listed on the exchange.
 
 Steps that check the request body (a Validate API or Validate JSON
 step in Before) run once the body is in, after the steps that only read
-the request's head. When an outer pipeline has such a step and an inner
-pipeline answers by itself (a Respond in its Before, or an
-implementation of its own), the answer waits for the outer check, even
-on a request with no body: a request the check refuses gets the check's
-error, never the inner answer.
+the request's head; a Validate API step checks the head first, where it
+stands, so a request whose path, query or headers do not match is
+refused before the inner pipelines run. When an outer pipeline has such
+a step and an inner pipeline answers by itself (a Respond in its Before,
+or an implementation of its own), the answer waits for the outer check,
+even on a request with no body: a request the check refuses gets the
+check's error, never the inner answer.
 
 ```mermaid
 flowchart TB

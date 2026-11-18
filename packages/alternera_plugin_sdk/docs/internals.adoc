@@ -237,7 +237,9 @@ editor's draft check settings with `CallAdapter.init/2`.
   from the message or body the calls left, the step's writes on top),
   `record`, a JSON-ready map of the call a step made, which the runner
   saves as the step's output when it plays the step in a preview
-  (`context.play?`; nil otherwise, which is dropped), or any of them,
+  (`context.play?`; nil otherwise, which is dropped), `carry`, for a
+  `checks_head: true` plugin in a head phase only, any term the runner
+  hands the same step's body run as `context.carried`, or any of them,
   and nothing else;
 * `{:respond, answer, writes}` or `{:respond, answer, writes, summary}`:
   the step answers the exchange;
@@ -444,7 +446,8 @@ The answers the runner needs follow from the signature or from `use`, so
 a plugin defines none of them (`use` raises a `CompileError` for one it
 does, `CallAdapter.generated/1`). From the signature:
 `requirements` (`Signature.requirements/1`: its side's body phase when it
-reads or writes that side's own body, else its side's head phase), and
+reads or writes that side's own body, else its side's head phase; with
+`checks_head: true`, a body step's side's head phase too, first), and
 `neutral?`, `follows?` and `keeps_request_body?`, which a plugin cannot
 override. A step that touches nothing (a Configuration, a static Return)
 runs in its side's head phase too; a step with no phase would never run.
@@ -453,7 +456,7 @@ so a read of an earlier step's output makes it follow that step; one that
 touches nothing is not.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
 `secret_references?/1` (the signature's `secret_references`; what a
-step resolves is in `templates/1`), and the nine trait options, each a literal `true` or
+step resolves is in `templates/1`), and the ten trait options, each a literal `true` or
 `false` that defaults to `false` (anything else raises `ArgumentError`
 at compile time), kept in `__call__/0`'s `traits` when true
 (`Plugin.trait_options/0`):
@@ -487,7 +490,15 @@ at compile time), kept in `__call__/0`'s `traits` when true
   from text it reads at run time. A plugin that can tell per step says so
   in its signature instead (`Signature`'s `tenant_vars`, Script's when
   its source names `tenant`). A step whose templates reference a tenant
-  variable gets them without either.
+  variable gets them without either;
+* `checks_head: true` (`checks_head?`): a step whose signature puts it in
+  its side's body phase runs in that side's head phase too, at its place
+  among the head steps (`CallAdapter.requirements/3` answers both, head
+  first), for what it can check without the body (Validate API
+  definition). `context.phase` says which run it is; what the head run
+  returns as `carry` reaches the body run as `context.carried`, and
+  `context.one_phase?` says the step runs in one phase alone (in a catch,
+  On error or a For each), where no second run follows.
 
 `CallAdapter.requirements/3` and `CallAdapter.flag/4` answer all of them;
 `Runner.Prepare` keeps each flag on the prepared step.
@@ -769,8 +780,16 @@ configurable `:enum`, lists values that skip the step for the requests a
 Configuration step sets them for: `Plugin.skip_values/1` lists them,
 the runner finds one among the filled values (`Runner.Fill.skipping/2`),
 and `Plugin.skip_errors/2`, from `CallAdapter.init/2`, refuses one in a
-step's stored settings. The contract kit checks both keys' shape
-(`schema_field_problems/1`) and that a stored skip value is refused.
+step's stored settings. On a `checks_head: true` plugin, `skips_head` and
+`skips_body` list values that skip one run alone
+(`Plugin.part_skip_values/1`, `Runner.Fill.skipping_part/2`): the runner
+leaves that phase out (a skipped body run asks for no body, so none is
+held) and, unlike `skips`, the value reaches `init/1`, so the run that
+is left tells what it checks. `skip_errors/2` refuses them in stored
+settings too. The contract kit checks the keys' shape
+(`schema_field_problems/1`), that the part skips sit on a `checks_head:
+true` plugin (`part_skip_problems/1`) and that a stored skip value is
+refused.
 A field's `label`, when it has one, is the name the proxy's UI shows for
 it outside the plugin's own editor (`Plugin.field_label/1,2`: the
 Configuration step's Plugin settings and card, the "Set by Configuration
