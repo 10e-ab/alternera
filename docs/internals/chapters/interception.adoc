@@ -6339,12 +6339,40 @@ a rollback copies those of the release it goes back to, a row with
 `pinned_tests` nil freezes on activation and exports the saved tests until then,
 and `PipelineTests.shown_frozen/3` masks them under the export's scope. Mocks
 and spies are not in a release: a save of one goes live at once.
+`ExportImport.ReleaseClosure.of/2` adds `schemas` and `api_definitions`
+after the pipelines, each list left out when empty, in the archive's
+document shapes (`Exporter.export_schema/1`,
+`ApiDefinitionImport.document/3` with the definition's releases made by
+the release's cutoff, `coalesce(api_releases_as_of, inserted_at)` as
+`Versions.cutoff/2` reads it, so a range picks on the target what it
+picked at the source). It walks from the pipelines breadth first: the
+registry references of their schema steps (`UsedBy.schema_steps/1`) and
+declared parameters, the definitions their steps name
+(`StepSettings.named_definitions/1`), the references in those
+definitions' documents and in each schema read, and, for a reference
+with a version, the definition whose namespace holds it
+(`ApiDefinitions.namespace_of/1`, looked up in the names and namespaces
+`ApiDefinitions.revision_heads/2` reads without the documents), each
+round reading its new definitions and schemas in one query each.
+Everything is read at the revision the release pinned
+(`SchemaRegistry.revision_snapshots/3` from `pinned_schemas`, bounded by
+the release's `inserted_at` so a schema deleted and made again under the
+same name does not stand in for the pinned one;
+`ApiDefinitions.revision_snapshots/2` from `pinned_definitions`; both
+join on the pinned pairs, so other revisions are never read), a row
+with nil pins reading the stored rows. A referenced name the release did
+not pin is left out with a warning; a pinned revision, the definitions'
+releases or the reverse sites that cannot be read fail the export, as a
+pipeline's does. A test assertion's schema cannot refer to the registry,
+so frozen tests add nothing.
 `Releases.calls_outside/2` names those Calls on the Releases tab, and the
 import preview warns about a Call or a proxy user that resolves to nothing.
 `Importer` lands it: it refuses a tenant
-without release control, forces `:overwrite_all` so a pipeline the tenant has
-takes the file's state, and creates a ready release from the revisions the
-pipelines landed at, with `imported_from` naming the source. A failed
+without release control, forces `:overwrite_all` so a pipeline, schema or
+definition the tenant has takes the file's state (the active release's pins
+keep live traffic on the old ones until activation), writes the schemas and
+definitions first, as for an archive, and creates a ready release from the
+revisions everything landed at, with `imported_from` naming the source. A failed
 pipeline leaves the rest written and creates no release, since that release
 would hold something other than the file.
 

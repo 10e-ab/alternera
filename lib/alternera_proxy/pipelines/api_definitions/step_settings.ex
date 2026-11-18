@@ -314,6 +314,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
            "step #{entry.label}: #{key} #{name} has no version (it reads the draft)"}
   end
 
+  @doc """
+  The definition names `lists`' steps (a pipeline's sections) name, each
+  once: what a release file carries with the pipeline
+  (`ExportImport.ReleaseClosure`).
+  """
+  @spec named_definitions(map()) :: [String.t()]
+  def named_definitions(lists) do
+    for {_entry, _key, name, _version} <- named(lists),
+        is_binary(name) and name != "",
+        uniq: true,
+        do: name
+  end
+
   # `{entry, key, value, version}` for each field of `lists`' steps that
   # names a definition (`Refs.Walk.nodes/1` entries), `version` the
   # setting beside it (`version_key/1`).

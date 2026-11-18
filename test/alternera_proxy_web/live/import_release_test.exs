@@ -14,6 +14,7 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Schema
 
   setup do
     source = create_tenant()
@@ -154,6 +155,53 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
 
       assert selection == %{to_string(live.id) => saved.revision}
     end
+  end
+
+  test "the schemas the release refers to are listed to pick and land with it",
+       %{conn: conn} = ctx do
+    source = create_tenant()
+    source_user = create_user(%{current_tenant_id: source.id})
+
+    {:ok, _schema} =
+      Schema.create(%{tenant_id: source.id, name: "orders/Order", body: %{"type" => "object"}},
+        authorize?: false,
+        tenant: source.id
+      )
+
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: source.id,
+        name: "Checks orders",
+        host_pattern: "orders.example.com",
+        priority: 10,
+        before: [
+          %{
+            "id" => "check",
+            "plugin" => "validate",
+            "settings" => %{"schema" => %{"$ref" => "registry:orders/Order"}}
+          }
+        ],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
+      },
+      tenant: source.id,
+      actor: source_user
+    )
+    |> Ash.create!(tenant: source.id)
+
+    {:ok, release} = Releases.create(source.id, source_user, name: "Orders")
+    {:ok, map} = Exporter.export_release(release, :unmasked)
+    {:ok, _tenant} = Releases.turn_on(ctx.target, ctx.admin)
+
+    view = upload(conn, %{ctx | yaml: Exporter.to_yaml(map)})
+
+    assert has_element?(view, "#import-schemas-pick", "orders/Order")
+    view |> element("button[phx-click='apply_import']") |> render_click()
+    assert has_element?(view, "#import-release-ready")
+
+    assert {:ok, [%{name: "orders/Order"}]} =
+             Schema.list_for_tenant(ctx.target.id, authorize?: false, tenant: ctx.target.id)
   end
 
   test "without release control the page says what to do first", %{conn: conn} = ctx do
