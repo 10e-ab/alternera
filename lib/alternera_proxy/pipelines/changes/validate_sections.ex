@@ -642,7 +642,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         parameter <- Declarations.input_parameters(callee.parameters || []),
         schema = Declarations.schema_of(parameter),
         schema != nil,
-        [name] = Declarations.names([parameter]),
+        name <- Declarations.names([parameter]),
         constant_input?(step, name) do
       {schema, parameter}
     end
