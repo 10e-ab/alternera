@@ -673,15 +673,23 @@ format, with `Content-Language: en`:
   or `title`; otherwise it is the status in words, `NOT_FOUND` or
   `SERVICE_UNAVAILABLE`.
 
-The status is the one a Fail step or `fail(...)` sets (a 1xx, 204, 205
-or 304, which cannot carry the answer, gives 502); for `http_status`,
-the upstream's status when it is a 4xx (404 stays 404, the client's
-problem), else 502; 413 for a request body over a
-[body limit](#body-size) and 502 for a response body over one; 429 for
+The status is the one a Fail step or `fail(...)` sets (one that gives
+none, or a 1xx, 204, 205 or 304, which cannot carry the answer, gives
+500); for `http_status`, the upstream's status when it is a 4xx (404
+stays 404, the client's problem), else 502; 413 for a request body over
+a [body limit](#body-size) and 502 for a response body over one; 429 for
 `throttled` and 503 for `circuit_open`, with a `Retry-After` header; 503
 for `pipelines_unavailable`; for `validation`, a Validate JSON or Validate
 API step's own status (400 on a request, 404 or 405 for a path or method
-the API definition lacks, 502 on a response); 502 for every other error.
+the API definition lacks, 502 on a response). Every other error answers
+by who failed:
+
+| Status | When | Types |
+|---|---|---|
+| 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit`, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed` and the store errors |
+| 503 | nothing was available to serve it | `unavailable`, `store_unavailable` |
+| 504 | the upstream or the pipeline ran out of time | `timeout`, `deadline` |
+| 502 | the upstream failed or answered badly | `connection`, `tls`, `response_too_large`, `auth_failed`, a response body the proxy could not read, and a type a plugin raises of its own (a Camel step's `operation_failed`) |
 
 The tenant's **Pipeline error detail**, on the **Resilience** card of the
 [**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page,
@@ -790,8 +798,8 @@ can reach it from this pipeline's Before, Implementation and After:
 each type with the steps that raise it and the status the client gets
 when nothing answers (429 for `throttled` and a Rate limit's
 `rate_limited`, 503 for `circuit_open`, an
-upstream 4xx as it is for `http_status`, a Fail step's own status, 502
-otherwise). The list follows the settings: a Store get with a default
+upstream 4xx as it is for `http_status`, a Fail step's own status, else
+the type's: 500, 502, 503 or 504, as in [The error answer](#the-error-answer)). The list follows the settings: a Store get with a default
 cannot miss, a Request step with authorize can fail with `auth_failed`,
 a Throttle or Circuit breaker step that skips to After on a refusal
 raises nothing, and a [Script](plugin-script.md) lists the types its
@@ -915,8 +923,8 @@ the proxy refused the address (`blocked`: a private, loopback,
 link-local or metadata address the SSRF guard does not allow; see
 [Blocked upstream addresses](blocked-upstream-addresses.md#which-addresses-are-refused)).
 On error runs from the last matched pipeline, in the response phase,
-with `${error.status}` the status the proxy would answer with (502, 503
-or 504). When it answers, on HTTP/1.1 and HTTP/2 alike, the client gets
+with `${error.status}` the status the proxy would answer with (500,
+502, 503 or 504). When it answers, on HTTP/1.1 and HTTP/2 alike, the client gets
 its answer instead of the proxy's error; when it does not, the proxy
 answers as usual. Only a failure before the response head reached the
 client can be answered: once the head is out, a failing upstream ends
@@ -3537,7 +3545,7 @@ the steps left them.
 - **Response**: the recorded status and headers before and after the
   response steps, or that the exchange has no response. When a step
   answers (a Respond, an Implementation of own steps, On error), or a
-  step fails and nothing answers (the 502 the exchange would fail with),
+  step fails and nothing answers (the error answer the exchange would fail with),
   that answer replaces the upstream's response and no later response
   step runs, as on traffic. The banner above the sections says which
   step answered and with what.

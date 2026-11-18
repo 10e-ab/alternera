@@ -18,7 +18,8 @@ defmodule AlterneraProxy.Pipelines.Responses do
       (whatever the pipelines inside answer) or nil (its own steps).
     * `errors`: the statuses the client gets for an error nothing
       answers, grouped by status, each with its types: `Raises.of/1`'s
-      types and their statuses, the runner's any-step types (502), the
+      types and their statuses, the runner's any-step types (each its
+      type's, `ErrorAnswer.default_status/1`: 500, or 504 for a time-out), the
       types steps raise unnamed, and `body_too_large` (413 for a request
       body, else 502) when a step holds a body and `over_limit` refuses
       (`BodySteps.effect/2`).
@@ -45,6 +46,7 @@ defmodule AlterneraProxy.Pipelines.Responses do
 
   alias AlterneraProxy.Pipelines.Access
   alias AlterneraProxy.Pipelines.BodySteps
+  alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
@@ -251,8 +253,12 @@ defmodule AlterneraProxy.Pipelines.Responses do
 
   defp errors(pipeline, %{types: types, others: others}) do
     typed = Enum.map(types, &{&1.status, &1.type})
-    any_step = Enum.map(Raises.any_step(pipeline), &{"502", &1})
-    unnamed = if others == [], do: [], else: [{"its fail status, else 502", "unnamed types"}]
+    any_step = Enum.map(Raises.any_step(pipeline), &{default_status(&1), &1})
+
+    unnamed =
+      if others == [],
+        do: [],
+        else: [{"its fail status, else 500 (502 for a plugin's own)", "unnamed types"}]
 
     body =
       if BodySteps.effect(nil, pipeline) == :refuse,
@@ -264,6 +270,9 @@ defmodule AlterneraProxy.Pipelines.Responses do
     |> Enum.map(fn {status, types} -> %{status: status, types: Enum.uniq(types)} end)
     |> Enum.sort_by(&status_order(&1.status))
   end
+
+  defp default_status(type),
+    do: type |> Runner.Error.new("") |> ErrorAnswer.default_status() |> Integer.to_string()
 
   # ── the proxy's own answers ────────────────────────────────────────────
 

@@ -598,6 +598,14 @@ run unsaved
 (`PipelineTestApi.run_unsaved/3`, the writer's right to run tests
 required) on the tenant's pipelines with the text in place of the
 stored pipeline; a new pipeline runs under an id made up for the run.
+A `kind: call` answer whose `pipeline_id` is absent, empty or `owner`
+(as an exported test writes the owner) answers a step of the pipeline
+under test: `PipelineTestsText.drafts/3` gives it the stored pipeline's
+id, or the run's for a new one, which the save then moves to the saved
+id, so a new pipeline's text can answer its Request and Camel calls
+without an id to name. Where that leaves two answers for one call (the
+draft's own placeholder for a Request step and the text's), the text's is
+kept.
 The result adds `tests_passed` and, per test, its outcome, its failing
 expectations masked as `run_pipeline_tests_on_draft` masks them, and why
 an outcome compared nothing (the host pattern or condition that did not

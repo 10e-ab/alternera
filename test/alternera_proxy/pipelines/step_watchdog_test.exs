@@ -119,7 +119,7 @@ defmodule AlterneraProxy.Pipelines.StepWatchdogTest do
     assert stop.error.step_id == "slow"
     assert stop.error.message =~ "50 ms"
     # Every `timeout` fails closed as 502 (`Pipelines.ErrorAnswer.status/1`).
-    assert stop.fail_closed_answer.status == 502
+    assert stop.fail_closed_answer.status == 504
   end
 
   test "the budget bounds the step when it is the smaller" do

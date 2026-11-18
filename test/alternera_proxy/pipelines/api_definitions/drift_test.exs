@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Parameters
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
@@ -950,6 +951,30 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
       assert parameters.note =~ "No step reads query limit"
       refute parameters.note =~ "X-Page"
       assert row.drift?
+    end
+
+    test "a Camel step's routes are Camel's text, not templates: only its inputs read headers" do
+      camel = %{
+        "id" => "select",
+        "plugin" => "camel",
+        "settings" => %{
+          "host" => "erp",
+          "route" => "main",
+          "definition" => """
+          - route:
+              from:
+                uri: direct:main
+                steps:
+                  - toD: "sql:select 1?dataSource=#erp_${header.company}"
+          """,
+          "inputs" => [%{"name" => "company", "value" => "${header.X-Company}", "as" => "header"}]
+        }
+      }
+
+      pipeline = %{id: "p", name: "Get order", conditions: [], implementation: [camel]}
+
+      assert {[%{in: "header", name: "X-Company", where: "step select"}], []} =
+               Parameters.of_chain([pipeline])
     end
 
     test "declared parameters, an API key and standard headers are not drift", ctx do

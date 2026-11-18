@@ -7,9 +7,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
   meanwhile is queued and reaches the upstream once the decision lands; a
   client reset while the decision is pending is honoured and the late
   outcome ignored; a decision past its wall-clock bound is stopped and the
-  stream answered 502, the connection living on; a step past its own
+  stream answered 504, the connection living on; a step past its own
   timeout is stopped with the task (`Pipelines.StepWatchdog`) and the
-  stream answered 502 at once, naming the step.
+  stream answered 504 at once, naming the step.
 
   The response side runs the same way (`H2HolderCodec.start_phase/7`): a
   stream whose response head or response body steps sleep does not hold
@@ -257,7 +257,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(ctx.tenant.id)
     started = System.monotonic_time(:millisecond)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
-    {conn, "502", _body, _headers} = read_response(conn, 1)
+    {conn, "504", _body, _headers} = read_response(conn, 1)
     assert System.monotonic_time(:millisecond) - started < @sleep_ms
     pipeline_id = ctx.pipeline.id
 
@@ -312,7 +312,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(ctx.tenant.id)
     started = System.monotonic_time(:millisecond)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
-    {conn, "502", _body, _headers} = read_response(conn, 1)
+    {conn, "504", _body, _headers} = read_response(conn, 1)
     assert System.monotonic_time(:millisecond) - started < @sleep_ms
     assert_receive {:step_killed, %{step_id: "sleeper", phase: :response}}
 
@@ -425,7 +425,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(ctx.tenant.id)
     started = System.monotonic_time(:millisecond)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
-    {conn, "502", _body, _headers} = read_response(conn, 1)
+    {conn, "504", _body, _headers} = read_response(conn, 1)
     assert System.monotonic_time(:millisecond) - started < @sleep_ms
     assert_receive {:step_killed, %{step_id: "sleeper"}}
 
@@ -480,7 +480,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     started = System.monotonic_time(:millisecond)
     :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, 1, "held"))
 
-    {conn, "502", _body, _headers} = read_response(conn, 1)
+    {conn, "504", _body, _headers} = read_response(conn, 1)
     assert System.monotonic_time(:millisecond) - started < @sleep_ms
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 3)
@@ -564,7 +564,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(ctx.tenant.id)
     started = System.monotonic_time(:millisecond)
     conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
-    {conn, "502", _body, _headers} = read_response(conn, 1)
+    {conn, "504", _body, _headers} = read_response(conn, 1)
     assert System.monotonic_time(:millisecond) - started < @sleep_ms
     assert_receive {:step_killed, %{step_id: "sleeper"}}
 
@@ -620,7 +620,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(ctx.tenant.id)
     started = System.monotonic_time(:millisecond)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
-    {conn, "502", _body, _headers} = read_response(conn, 1)
+    {conn, "504", _body, _headers} = read_response(conn, 1)
     assert System.monotonic_time(:millisecond) - started < @sleep_ms
     assert_receive {:step_killed, %{step_id: "sleeper", phase: :response}}
 
@@ -713,13 +713,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     port
   end
 
-  test "a decision past its bound is stopped and the stream answered 502", ctx do
+  test "a decision past its bound is stopped and the stream answered 504", ctx do
     Application.put_env(:alternera_proxy, :pipeline_decision_timeout_ms, 100)
     on_exit(fn -> Application.delete_env(:alternera_proxy, :pipeline_decision_timeout_ms) end)
 
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
-    {conn, "502", _body, _headers} = read_response(conn, 1)
+    {conn, "504", _body, _headers} = read_response(conn, 1)
 
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 3)

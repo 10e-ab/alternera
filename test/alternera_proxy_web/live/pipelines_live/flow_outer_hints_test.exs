@@ -294,9 +294,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowOuterHintsTest do
 
       # Not the 200 this pipeline's own Respond gives: the wrapper's
       # Continue fails, and with no handler of its own the answer is the
-      # fail-closed 502.
+      # fail-closed 500.
       refute has_element?(view, "#pipeline-flow-response-status", "200")
-      assert has_element?(view, "#pipeline-flow-response-status", "502")
+      assert has_element?(view, "#pipeline-flow-response-status", "500")
 
       assert view |> element("#pipeline-flow-response-way-out-error") |> render() =~
                "health is an inner parameter of platform · health"

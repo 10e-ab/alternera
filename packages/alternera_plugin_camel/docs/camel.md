@@ -68,7 +68,25 @@ The host's rules decide what a document may use: which components (`sql`,
 `log`, …), which expression languages, which of the host's connections
 (as `#name` in an endpoint's options), which of the host's own routes it
 may call with `to: direct:<name>`, and which kinds of connection it may
-define itself. Steps that run code (a processor, a bean call, a script)
+define itself.
+
+Where the rules list a group of connections by pattern, such as
+`orders_*`, a `toD` may pick one of them as the call runs, by a header,
+property or variable:
+
+```yaml
+- toD: "sql:select id, name from customer where id = :#id?dataSource=#orders_${header.company}"
+```
+
+A `toD` fills each `${…}` into its address as text before the call, so
+its query reads values as parameters, `:#id` (a field of the body or a
+header), never as `${body[id]}`: the check refuses that, since it would
+paste the value into the SQL.
+
+The call fails, naming the part but not its value, when `company` names
+no connection of the group, or when any other `${…}` in a `toD`'s address
+gives a value with `?`, `&` or `#`, which would add a setting to the
+address. Steps that run code (a processor, a bean call, a script)
 are refused, and so is a simple expression that reads the host's
 properties or environment or calls a method. A routes document holds at
 most 64 KB.

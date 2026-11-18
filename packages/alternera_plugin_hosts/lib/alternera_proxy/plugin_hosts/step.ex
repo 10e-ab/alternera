@@ -85,8 +85,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
   the resolved input, until it is played. In a provisional request pass it
   sends nothing and asks for the deciding pass, as Request does.
 
-  Neither plugin is shipped: each is installed only with
-  `:experimental_plugins` (`AlterneraProxy.Plugins`).
+  Camel is shipped; Command is installed only with `:experimental_plugins`
+  (`Pipelines.PluginRegistry`).
   """
 
   @enforce_keys [:plugin, :id, :name, :op_key, :op_noun, :op_description]

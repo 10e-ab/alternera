@@ -1,12 +1,12 @@
 defmodule AlterneraProxyWeb.Plugs.McpPluginToolsTest do
   @moduledoc """
   The MCP tools plugins add (`Plugin.Provisional.Tools`,
-  `Pipelines.PluginTools`, `Mcp.PluginTools`): the Camel plugin's two are
-  listed and callable while it is installed, and neither while it is not.
-  What the tools answer against a running host is in
-  `Plugins.CamelWrittenTest`.
+  `Pipelines.PluginTools`, `Mcp.PluginTools`): the Camel plugin is shipped,
+  so its two are listed and callable whatever `:experimental_plugins` says;
+  a plugin that is not installed has none listed. What the tools answer
+  against a running host is in `Plugins.CamelWrittenTest`.
 
-  async: false — installing the experimental plugins is the application env.
+  async: false — it switches the global `:experimental_plugins` app-env key.
   """
   use AlterneraProxyWeb.ConnCase, async: false
 
@@ -76,16 +76,12 @@ defmodule AlterneraProxyWeb.Plugs.McpPluginToolsTest do
       |> Ash.run_action()
     end
 
-    Application.put_env(:alternera_proxy, :experimental_plugins, true)
-
     assert {:error, %Ash.Error.Forbidden{}} = run.(:camel_check_route)
     assert {:error, error} = run.(:camel_describe_host)
     refute match?(%Ash.Error.Forbidden{}, error)
   end
 
-  test "installed, they are listed with their arguments and answer a call", %{conn: conn} do
-    Application.put_env(:alternera_proxy, :experimental_plugins, true)
-
+  test "they are listed with their arguments and answer a call", %{conn: conn} do
     tools = listed(conn)
     assert Enum.all?(@camel_tools, &Map.has_key?(tools, &1))
 
@@ -101,26 +97,16 @@ defmodule AlterneraProxyWeb.Plugs.McpPluginToolsTest do
     assert %{"hosts" => []} = Jason.decode!(text)
   end
 
-  test "not installed, they are neither listed nor callable", %{conn: conn} do
+  test "shipped, they stay listed with the experimental plugins off", %{conn: conn} do
     Application.put_env(:alternera_proxy, :experimental_plugins, false)
 
-    assert PluginTools.installed_names(PluginRegistry.all()) == []
-    refute Enum.any?(@camel_tools, &Map.has_key?(listed(conn), &1))
+    assert Enum.sort(PluginTools.installed_names(PluginRegistry.all())) ==
+             [:camel_check_route, :camel_describe_host]
 
-    response =
-      rpc(conn, "tools/call", %{name: "camel_describe_host", arguments: %{input: %{}}})
-
-    refute Map.has_key?(response, "result") and not response["result"]["isError"]
+    assert Enum.all?(@camel_tools, &Map.has_key?(listed(conn), &1))
   end
 
-  test "the action refuses a call while the plugin is not installed", %{tenant: tenant} do
-    Application.put_env(:alternera_proxy, :experimental_plugins, false)
-
-    assert {:error, error} =
-             AlterneraProxy.Mcp.PluginTools
-             |> Ash.ActionInput.for_action(:camel_describe_host, %{})
-             |> Ash.run_action(tenant: tenant.id, authorize?: false)
-
-    assert Exception.message(error) =~ "its plugin is not installed"
+  test "a plugin that is not installed brings no tools" do
+    assert PluginTools.installed_names(PluginRegistry.all() -- [Camel]) == []
   end
 end

@@ -161,8 +161,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1UpstreamOutcomeRecordingTest do
     pipeline!(tenant, %{on_receive: [fail]})
     {response, row} = exchange(tenant, unused_port())
 
-    assert response =~ "HTTP/1.1 502"
-    assert %{status: 502, upstream: "not_called", on_error: nil, answered_by: nil} = row
+    assert response =~ "HTTP/1.1 500"
+    assert %{status: 500, upstream: "not_called", on_error: nil, answered_by: nil} = row
   end
 
   test "a Respond in On send replaces the upstream's response", %{tenant: tenant} do

@@ -92,12 +92,11 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
   end
 
   describe "reference-mcp-tools" do
-    # The test suite installs the experimental Camel plugin, whose tools the
-    # guide does not document.
-    test "leaves out the tools of a plugin the guide does not document" do
+    # Camel is shipped, so the guide documents its plugin's tools.
+    test "lists the tools of a shipped plugin" do
       html = page!("reference-mcp-tools").html
-      refute html =~ ~s(<h3 id="camel_check_route">)
-      refute html =~ ~s(<h3 id="camel_describe_host">)
+      assert html =~ ~s(<h3 id="camel_check_route">)
+      assert html =~ ~s(<h3 id="camel_describe_host">)
     end
 
     test "lists every tool of the MCP domain, grouped by tools module" do

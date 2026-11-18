@@ -142,7 +142,8 @@ final class WrittenVocabulary {
         out.put("steps", steps);
         out.put("expressions", expressions);
         out.put("components", components(context, rules));
-        out.put("beans", new java.util.TreeSet<>(rules.beans()));
+        // The host's beans by name, a pattern's too: what a step may write after #.
+        out.put("beans", new java.util.TreeSet<>(rules.listed(context).keySet()));
         out.put("calls", new java.util.TreeSet<>(rules.calls()));
         out.put("bean_types", creatable);
         out.put("simple", SIMPLE);

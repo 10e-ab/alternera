@@ -37,7 +37,7 @@ references they can read, the error's fields too in a catch or On error
 
 When nothing handles the failure, the client gets the
 [error answer](pipelines.md#the-error-answer) with the step's status
-(502 without one), the type as its `code`, the message as its `message`
+(500 without one), the type as its `code`, the message as its `message`
 and the target as its `target`, at every detail level. Write the
 message for the client, and never put an internal reason in it.
 
@@ -45,5 +45,5 @@ A Fail step with **On failure: Go on** is recorded as failed and the
 steps after it run, like any failed step. A script fails the same way
 with [`fail(type, message, status)`](plugin-script.md#failing-on-purpose)
 when the decision is easier to make there; unhandled, a script's
-failure is answered as any step's, 502 and a fixed message at the
-default detail level.
+failure (`script_error`) is answered as any step's, 500 and a fixed
+message at the default detail level.

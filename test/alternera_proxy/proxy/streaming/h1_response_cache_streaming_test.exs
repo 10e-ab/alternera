@@ -512,7 +512,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseCacheStreamingTest do
     Task.await(task, 10_000)
 
     assert calls(up) == 1
-    assert response =~ ~r/^HTTP\/1.1 502/
+    assert response =~ ~r/^HTTP\/1.1 500/
     assert response =~ ~s({"error":{"code":"script_error")
   end
 

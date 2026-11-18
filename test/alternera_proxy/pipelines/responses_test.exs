@@ -105,7 +105,9 @@ defmodule AlterneraProxy.Pipelines.ResponsesTest do
       errors = errors(responses)
       assert errors["404"] == ["no_route"]
       assert "connection" in errors["502"]
-      assert "deadline" in errors["502"]
+      assert "deadline" in errors["504"]
+      assert "timeout" in errors["504"]
+      assert "crashed" in errors["500"]
 
       assert Responses.of(%{"implementation" => [%{"id" => "next", "type" => "continue"}]}).pivot ==
                :continue

@@ -108,14 +108,48 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   body and 502 for a response body; for `pipelines_unavailable`, 503 (the
   proxy could not read the tenant's pipelines, and the client may retry);
   for `forbidden`, 403 (a pipeline's access block refused the caller,
-  `Pipelines.Access`); 502 otherwise.
+  `Pipelines.Access`). Otherwise the type's own (`default_status/1`): 500
+  when the pipeline failed itself (a script, a step's settings or result,
+  a store, an error raised on purpose without a status that can carry the
+  body), 503 when no connection or store was available, 504 when the
+  upstream or the pipeline ran out of time, and 502, the upstream's
+  fault, for the rest.
   """
   @spec status(Error.t()) :: 100..599
   def status(%Error{status: status} = error) when is_integer(status) do
-    if keeps_status?(error, status), do: status, else: 502
+    if keeps_status?(error, status), do: status, else: default_status(error)
   end
 
-  def status(%Error{}), do: 502
+  def status(%Error{} = error), do: default_status(error)
+
+  # The pipeline's own failures: its script, its steps' settings, results
+  # and writes, its stores, a call it could not make. Not the upstream's,
+  # so not a bad gateway.
+  @internal_types ~w(script_error crashed invalid_result write_refused memory_limit
+                     not_configured invalid_config unresolved_variable input_error
+                     missing_value unreadable_value depth_exceeded not_found
+                     invalid_request blocked failed store_key_not_found
+                     store_key_exists store_value_too_large store_full
+                     store_invalid_value store_type_mismatch)
+  @unavailable_types ~w(unavailable store_unavailable)
+  @timeout_types ~w(timeout deadline)
+
+  @doc """
+  The status of an error whose own status is not the answer's
+  (`status/1`): 500 for the pipeline's own failures, and for an error
+  raised on purpose (a Fail step, `fail(...)`) whose status cannot carry
+  the body or that has none; 503 for `unavailable` and
+  `store_unavailable`; 504 for `timeout` and `deadline`; 502 otherwise:
+  the upstream's answer (`http_status` 5xx and 3xx, `connection`, `tls`,
+  `response_too_large`), a response refused (`validation`) or a type a
+  plugin raises of its own, such as a plugin host's `operation_failed`.
+  """
+  @spec default_status(Error.t()) :: 500 | 502 | 503 | 504
+  def default_status(%Error{on_purpose: true}), do: 500
+  def default_status(%Error{type: type}) when type in @internal_types, do: 500
+  def default_status(%Error{type: type}) when type in @unavailable_types, do: 503
+  def default_status(%Error{type: type}) when type in @timeout_types, do: 504
+  def default_status(%Error{}), do: 502
 
   # Whether the error's own status is the answer's (the doc of `status/1`).
   defp keeps_status?(%Error{on_purpose: true}, status)

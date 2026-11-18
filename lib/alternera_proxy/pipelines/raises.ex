@@ -30,9 +30,12 @@ defmodule AlterneraProxy.Pipelines.Raises do
   (`Pipelines.ErrorAnswer.status/1`), as text: a Fail step's own status, an
   upstream 4xx for `http_status`, the status a plugin declares for the
   type (`{type, status}` in its `raises/1`, a refusal's `refuses:`) or
-  a Throttle or Circuit breaker container's refusal declares, else 502.
+  a Throttle or Circuit breaker container's refusal declares, else the
+  type's own (`ErrorAnswer.default_status/1`: 500 for the pipeline's own
+  failures, 503, 504, or 502 for the upstream's).
   """
 
+  alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
@@ -250,17 +253,25 @@ defmodule AlterneraProxy.Pipelines.Raises do
   defp status(type, nil, node) do
     case {get(node, "plugin"), get(node, "settings")} do
       {"fail", %{"status" => status}} when is_integer(status) and status in 200..599 ->
-        if status in [204, 205, 304], do: "502", else: Integer.to_string(status)
+        if status in [204, 205, 304], do: "500", else: Integer.to_string(status)
 
+      # Raised on purpose without a status: the pipeline's own failure.
       {"fail", _settings} ->
-        "502"
+        "500"
 
-      # A type the step names itself (a script's `fail(...)`) may carry a
-      # status of its own; the proxy's own types answer 502.
+      # The proxy's own types answer their type's status. A type the step
+      # names itself may carry a status of its own: a script's `fail(...)`
+      # its fail status, else 500 as raised on purpose; a type a plugin
+      # raises of its own answers 502.
       {_plugin, _settings} ->
-        if type in @proxy_types, do: "502", else: "its fail status, else 502"
+        if type in @proxy_types,
+          do: default_status(type),
+          else: "its fail status, else 500 (502 for a plugin's own)"
     end
   end
+
+  defp default_status(type),
+    do: type |> Error.new("") |> ErrorAnswer.default_status() |> Integer.to_string()
 
   # What a Throttle or Circuit breaker container's refusal answers: the
   # status its plugin declares (`Guards.refusal_status/1`).

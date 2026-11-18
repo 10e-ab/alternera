@@ -623,6 +623,28 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     its own outputs: send message_id, receive messages|message|count,
     every one status.
     """,
+    "camel" => """
+    settings: {"host": "<the tenant's host>", "route": "<name>",
+               "definition": "<YAML of route: entries, a beans: entry>" (optional),
+               "inputs": [{"name": ..., "value": "<template>", "as": "field|header|property"}],
+               "source": <location> (send a body in place of the inputs object),
+               "targets": [{"output": "body|headers", "to": <location>}]}
+    Calls the host's route whose from is direct:<route>, or with
+    "definition" the entry route of routes written in the step (only on a
+    host whose written_routes allow it; the document is Camel's text, not
+    a template: its ${...} is Camel's simple language, and only
+    {{NAME}} and {{secret.NAME}} are filled in). Inputs reach the route as
+    ${body[name]}, ${header.name} or ${exchangeProperty.name}; a SQL value
+    goes as a parameter, :#name, never ${...} in the query. A connection
+    picked as the call runs, #erp_${header.company}, needs a toD and a
+    bean pattern erp_* in the host's rules. The route's body is the answer;
+    the headers it leaves are the headers output. Errors: unavailable (no
+    such host), operation_failed (the route threw, or the check refused
+    the document), timeout; a route fails on purpose with the exchange
+    property AlterneraErrorType (and AlterneraErrorMessage,
+    AlterneraErrorStatus). camel_describe_host lists hosts, components and a
+    database's tables and procedures; camel_check_route checks a document.
+    """,
     "request" => """
     settings: {"method": "GET", "url": "https://host/path?q=${var.q}",
                "headers": [{"name": ..., "value": "<template>"}],
@@ -1374,8 +1396,12 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     {"request_id", ...}}} with Content-Language: en, or OData's XML <error>
     when the failing message is XML and the client's Accept takes it, or
     the Accept asks for XML alone. Its status is a Fail step's or a script
-    fail()'s status (502 for 1xx, 204, 205, 304), an
-    http_status error's upstream 4xx, body_too_large's 413/502, else 502.
+    fail()'s status (500 without one, or for 1xx, 204, 205, 304), an
+    http_status error's upstream 4xx, body_too_large's 413/502, else by
+    type: 500 for the pipeline's own failures (script_error, crashed,
+    invalid_config, unresolved_variable, store errors...), 503 for
+    unavailable, 504 for timeout and deadline, 502 for the upstream's
+    (connection, tls, http_status 5xx, a plugin's own type).
     Its message is a Fail step's or a script fail()'s message (the client
     reads it, so never
     put an internal reason there), else a fixed sentence; the innermost
@@ -1708,7 +1734,11 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       in tests on check_pipeline_text (its description shows the YAML): a
       request, the upstream's answer (default 200 {}), and expectations.
       The check runs it on the unsaved text; save_pipeline_text with the
-      same tests saves them with the pipeline once they pass. A mock or a
+      same tests saves them with the pipeline once they pass. A Request or
+      Camel step's call is answered by {kind: call, step_id, status_code,
+      response_headers: [{name, value}], response_body} in answers
+      (ordinal 1, 2... for its later calls), a step of the pipeline under
+      test without naming the pipeline. A mock or a
       spy (create_test) is not a pipeline test and never stands in for
       the upstream here.
     - Write the upstream's answer as the real upstream sends it: read a

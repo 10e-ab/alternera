@@ -1029,9 +1029,12 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-p
 `Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`,
 `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
 (xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
-`Plugins.ResponseCache` (xref:plugins.adoc#response-cache-plugin[Response cache]), `Plugins.Validate` (xref:plugins.adoc#validate-plugin[Validate JSON]), `Plugins.Store`
-and `Plugins.Request`, in that order. The experimental ones,
-`Plugins.Map`, `Plugins.Camel` and `Plugins.Command` today, are in the code base with their tests but not
+`Plugins.ResponseCache` (xref:plugins.adoc#response-cache-plugin[Response cache]), `Plugins.Validate` (xref:plugins.adoc#validate-plugin[Validate JSON]),
+`Plugins.ValidateApi` (xref:plugins.adoc#validate-api-plugin[Validate API definition]),
+`Plugins.ServeApi` (xref:plugins.adoc#serve-api-plugin[Serve API definition]), `Plugins.Store`,
+`Plugins.Request`, `Plugins.AnypointMq` (xref:plugins.adoc#anypoint-mq-plugin[Anypoint MQ]),
+`Plugins.Sqs` and `Plugins.Camel` (xref:plugins.adoc#camel-plugin[Camel]), in that order. The experimental ones,
+`Plugins.Map` and `Plugins.Command` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
 `:alternera_proxy, :experimental_plugins` is `true`, which
 `test/test_helper.exs` sets with `Application.put_env/3` and only the dev
@@ -1238,7 +1241,7 @@ does not name `sdk:`.
   migration before it, `20261005150000`, had split the single two-sided
   Transform plugin of the time (`transform`, settings `request` and
   `response`) into those two, one step per side.
-* *Camel* (`camel`) and *Command* (`command`), experimental, no feature,
+* *Camel* (`camel`, shipped) and *Command* (`command`, experimental), no feature,
   call an operation of a plugin host the proxy supervises, a Camel route or
   any other program, over its port or its HTTP channel, the latter as the
   plugin's own outbound call to a name it claims

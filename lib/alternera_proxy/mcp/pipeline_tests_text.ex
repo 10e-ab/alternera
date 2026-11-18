@@ -597,8 +597,37 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
         end
 
       {:ok, shown} = base |> PipelineTestText.render() |> PipelineTestText.parse()
-      {PipelineTestText.merge(Map.merge(shown, test.fields), base), original}
+      draft = PipelineTestText.merge(Map.merge(shown, test.fields), base)
+      {Map.update(draft, "stubs", [], &owned(&1, owner)), original}
     end
+  end
+
+  # A call answer that names no pipeline, or names `owner` as an exported
+  # test does, answers a step of the pipeline under test: the stored one,
+  # or a new one under the id it runs with, which `save/4` moves to the
+  # saved id. A new pipeline's text has no id to name otherwise. Where that
+  # leaves two answers for one call (the draft's own for a Request step and
+  # the text's), the later, the text's, is the one kept.
+  defp owned(stubs, owner) do
+    id = to_string(owner.id)
+
+    stubs
+    |> Enum.map(fn stub ->
+      if to_string(stub["kind"]) == "call" and Map.get(stub, "pipeline_id") in [nil, "", "owner"],
+        do: Map.put(stub, "pipeline_id", id),
+        else: stub
+    end)
+    |> Enum.reverse()
+    |> Enum.uniq_by(&call_key/1)
+    |> Enum.reverse()
+  end
+
+  # Two answers to one call are one: the later (the text's) is kept. Any
+  # other stub is its own, so each keeps a key no other has.
+  defp call_key(stub) do
+    if to_string(stub["kind"]) == "call",
+      do: {:call, stub["pipeline_id"], stub["step_id"], stub["ordinal"] || 0},
+      else: {:other, make_ref()}
   end
 
   # A new test's request goes to the pipeline's host; one it does not

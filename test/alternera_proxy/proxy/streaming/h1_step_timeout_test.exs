@@ -223,7 +223,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1StepTimeoutTest do
     watch_kills(ctx.tenant.id)
     put_sleeper(ctx.tenant, ctx.pipeline, policy: :continue, timeout_ms: 50)
     {status_line, _body, took_ms} = get(ctx.tenant, "/slow")
-    assert status_line =~ "502"
+    assert status_line =~ "504"
     assert took_ms < @sleep_ms
     refute_receive {:upstream_request, _head}, 100
 
@@ -242,7 +242,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1StepTimeoutTest do
     watch_kills(ctx.tenant.id)
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue, timeout_ms: 50)
     {status_line, _body, took_ms} = get(ctx.tenant, "/slow")
-    assert status_line =~ "502"
+    assert status_line =~ "504"
     assert took_ms < @sleep_ms
     # The upstream was called: the kill came in the response phase.
     assert_receive {:upstream_request, _head}, 2_000

@@ -16,7 +16,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Parameters do
     * a location a step reads (`Plugin.Location`): `query` and
       `request_headers` with a name. One under a `to`, `target` or
       `targets` key is written, not read;
-    * a `${header.<name>}` in any text of a node's settings (a cache key);
+    * a `${header.<name>}` in any text of a node's settings (a cache key)
+      that is a template: of a step whose plugin lists its templates
+      (`templates/1`), only those texts, so a text it passes on as it is
+      (a Camel step's routes, in Camel's own `${…}`) reads nothing;
     * what cannot be named: a `query` or `request_headers` location
       without a name, a URL location of the query or the whole URL, a
       `${query}`, and a step whose plugin says it may read the request's
@@ -44,6 +47,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Parameters do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Refs.Walk
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepKinds
+
+  require Logger
 
   @type read :: %{in: String.t(), name: String.t(), pipeline: map(), where: String.t()}
   @type unknown :: %{pipeline: map(), where: String.t(), what: String.t()}
@@ -56,6 +62,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Parameters do
   @not_compared_prefixes ~w(x-forwarded- alternera-)
 
   @written_keys ["to", "target", "targets", :to, :target, :targets]
+  @settings_keys ["settings", :settings, "configuration", :configuration]
   @header_template ~r/\$\{header\.([^}]+)\}/
   @unknown_fields ~w(req req.headers req.query req.url)
   @condition_lists ~w(when conditions skip_lookup_when store_when)
@@ -112,10 +119,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Parameters do
       |> drop_child_steps()
       |> Walk.values()
 
+    templates = template_texts(node)
+
     located =
       Enum.flat_map(values, fn
-        {path, %{} = map} -> map_reads(map, path, pipeline, where)
-        {_path, text} -> text_reads(text, pipeline, where)
+        {path, %{} = map} ->
+          map_reads(map, path, pipeline, where)
+
+        {path, text} ->
+          if template?(path, text, templates),
+            do: text_reads(text, pipeline, where),
+            else: []
       end)
 
     located ++ analysed(node, pipeline, where)
@@ -208,6 +222,38 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Parameters do
   defp condition_read(%{"type" => "user_agent"}), do: {"header", "User-Agent"}
   defp condition_read(%{"type" => "content_type"}), do: {"header", "Content-Type"}
   defp condition_read(_condition), do: nil
+
+  # The texts of a step's settings its plugin fills in as templates
+  # (`templates/1`), or nil when the plugin cannot say: then every text
+  # counts. A text the plugin passes on as it is, such as a Camel step's
+  # routes written in the step (Camel's own `${header.…}`), reads nothing
+  # of the request.
+  defp template_texts(node) do
+    with true <- Node.type(node) == :step,
+         id when is_binary(id) <- Node.step_kind(node),
+         {:ok, module} <- StepKinds.fetch(id),
+         true <- function_exported?(module, :templates, 1) do
+      node |> Node.settings() |> module.templates() |> MapSet.new(&elem(&1, 0))
+    else
+      _cannot_say -> nil
+    end
+  rescue
+    exception ->
+      Logger.error(
+        "[ApiDefinitions.Parameters] the templates of step #{inspect(Node.id(node))} " <>
+          "could not be read, so every text of it counts: " <>
+          Exception.format(:error, exception, __STACKTRACE__)
+      )
+
+      nil
+  end
+
+  defp template?(_path, _text, nil), do: true
+
+  defp template?([key | _rest], text, templates) when key in @settings_keys,
+    do: MapSet.member?(templates, text)
+
+  defp template?(_path, _text, _templates), do: true
 
   defp text_reads(text, pipeline, where) do
     headers =

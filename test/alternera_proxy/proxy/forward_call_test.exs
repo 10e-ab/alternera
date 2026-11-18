@@ -849,7 +849,7 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
       %{"plugin" => "fail", "settings" => %{"type" => "no_key", "message" => "no key"}}
     ])
 
-    assert {502, _} = through_port(ctx, "/port-fail")
+    assert {500, _} = through_port(ctx, "/port-fail")
 
     assert {{:error, "forward_pipeline_failed", message, %{exchange_id: _}}, _} =
              via_call(ctx, "/call-fail")

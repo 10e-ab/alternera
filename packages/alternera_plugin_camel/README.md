@@ -3,8 +3,9 @@
 The Camel pipeline plugin (`AlterneraProxy.Plugins.Camel`): a step that
 calls an Apache Camel route on a Camel plugin host the proxy runs. It is
 built on the plugin hosts' runtime, `alternera_plugin_hosts`, and is
-experimental: `PluginRegistry` lists it in `@experimental`, so it is
-installed only while `:alternera_proxy, :experimental_plugins` is true.
+shipped: `PluginRegistry` lists it in `@shipped`, so every installation
+installs it; where no host is configured, a Camel step has no host to
+pick.
 
 Whoever runs the proxy configures the hosts, under the package's own
 application; each belongs to one tenant, named by its slug:
