@@ -579,7 +579,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   # The definition's releases, who released each, and what a release made
   # now would hold: `%{list: [release] | :error, by: %{user id => email},
-  # preview: {:ok, %{dependencies: map, schemas: count}} | {:error, message}}`
+  # preview: {:ok, %{dependencies: map, schemas: count, changes: [change]}} |
+  # {:error, message}}`, `changes` saying how it differs from the newest release
   # (each failure logged).
   defp read_releases(state, user) do
     %{tenant_id: tenant_id, definition: definition} = state
@@ -594,7 +595,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     preview =
       case Versions.contents(tenant_id, definition) do
         {:ok, attrs} ->
-          {:ok, %{dependencies: attrs.dependencies, schemas: map_size(attrs.schemas)}}
+          {:ok,
+           %{
+             dependencies: attrs.dependencies,
+             schemas: map_size(attrs.schemas),
+             changes: changes_since_newest(list, attrs)
+           }}
 
         {:error, message} ->
           Logger.warning(
@@ -607,6 +613,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
     %{list: list, by: released_by(list), preview: preview}
   end
+
+  # How a release now would differ from the highest one (`[]` with none).
+  defp changes_since_newest([newest | _older], attrs), do: Versions.changes_since(newest, attrs)
+  defp changes_since_newest(_none, _attrs), do: []
 
   # The emails of the users who made `releases`, by user id.
   defp released_by(releases) when is_list(releases) do
@@ -2819,7 +2829,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             id={@dom_prefix <> "api-definition-release-status"}
             class="text-sm text-gray-600 dark:text-gray-300"
           >
-            {release_status(@state.definition, list)}
+            {release_status(@state.definition, list, releases.preview)}
           </p>
 
           <div :if={@state.can_write?} class="alternera-card p-4 space-y-3">
@@ -2979,16 +2989,26 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     """
   end
 
-  # Whether the stored revision is the newest release's (the list is
-  # highest version first).
-  defp release_status(_definition, []), do: "Not released yet."
+  # Whether a release now would hold what the newest release holds (the
+  # list is highest version first). The revision alone misses a schema of
+  # the namespace changed in the registry and a dependency's new release.
+  defp release_status(_definition, [], _preview), do: "Not released yet."
 
-  defp release_status(definition, [newest | _older]) do
-    if definition.revision > newest.revision,
-      do:
+  defp release_status(definition, [newest | _older], preview) do
+    cond do
+      definition.revision > newest.revision ->
         "Revision #{definition.revision} has changes since #{newest.version}, " <>
-          "made from revision #{newest.revision}.",
-      else: "Revision #{definition.revision} is released as #{newest.version}."
+          "made from revision #{newest.revision}."
+
+      match?({:ok, %{changes: [_ | _]}}, preview) ->
+        {:ok, %{changes: changes}} = preview
+
+        "Revision #{definition.revision} is released as #{newest.version}, but a release " <>
+          "now would differ: #{Enum.map_join(changes, "; ", &Versions.describe_change/1)}."
+
+      true ->
+        "Revision #{definition.revision} is released as #{newest.version}."
+    end
   end
 
   defp released_by_label(%{released_by_id: nil, imported: true}, _by), do: "import"

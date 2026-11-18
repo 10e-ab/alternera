@@ -213,6 +213,92 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
     end
   end
 
+  @typedoc """
+  One way a release made now (`contents/2`) differs from an earlier one:
+  the definition's revision (its document, hosts, base path or namespace),
+  its base path, a schema it holds (`nil` on the side that lacks it), or a
+  dependency's release.
+  """
+  @type change ::
+          {:revision, pos_integer(), pos_integer()}
+          | {:base_path, String.t() | nil, String.t() | nil}
+          | {:schema, String.t(), pos_integer() | nil, pos_integer() | nil}
+          | {:dependency, String.t(), String.t() | nil, String.t() | nil}
+
+  @doc """
+  How a release holding `attrs` (`contents/2`) would differ from `release`,
+  revision first, then base path, schemas and dependencies by name: `[]`
+  when it would hold the same.
+
+  The definition's own revision does not cover its schemas: a schema of its
+  namespace changes in the registry, and a dependency gets a new release,
+  without a save of the definition. Schemas are compared by revision, which
+  a schema takes only when its body changes.
+  """
+  @spec changes_since(ApiDefinitionRelease.t(), map()) :: [change()]
+  def changes_since(%ApiDefinitionRelease{} = release, attrs) do
+    revision =
+      if release.revision == attrs.revision,
+        do: [],
+        else: [{:revision, release.revision, attrs.revision}]
+
+    base_path =
+      if release.base_path == attrs.base_path,
+        do: [],
+        else: [{:base_path, release.base_path, attrs.base_path}]
+
+    revision ++
+      base_path ++
+      for(
+        {name, from, to} <-
+          differing(schema_revisions(release.schemas), schema_revisions(attrs.schemas)),
+        do: {:schema, name, from, to}
+      ) ++
+      for {namespace, from, to} <- differing(release.dependencies || %{}, attrs.dependencies),
+          do: {:dependency, namespace, from, to}
+  end
+
+  defp schema_revisions(schemas) do
+    Map.new(schemas || %{}, fn {name, entry} -> {name, entry["revision"]} end)
+  end
+
+  # `{key, old value, new value}` for each key whose value differs, by key.
+  defp differing(old, new) do
+    old
+    |> Map.keys()
+    |> Enum.concat(Map.keys(new))
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.flat_map(fn key ->
+      from = Map.get(old, key)
+      to = Map.get(new, key)
+      if from == to, do: [], else: [{key, from, to}]
+    end)
+  end
+
+  @doc "A change (`changes_since/2`) in words: `schema shop/Rates changed (revision 2 → 3)`."
+  @spec describe_change(change()) :: String.t()
+  def describe_change({:revision, from, to}), do: "revision #{from} → #{to}"
+  def describe_change({:base_path, from, to}), do: "base path #{path(from)} → #{path(to)}"
+  def describe_change({:schema, name, nil, to}), do: "schema #{name} added (revision #{to})"
+
+  def describe_change({:schema, name, from, nil}),
+    do: "schema #{name} removed (was revision #{from})"
+
+  def describe_change({:schema, name, from, to}),
+    do: "schema #{name} changed (revision #{from} → #{to})"
+
+  def describe_change({:dependency, namespace, nil, to}), do: "takes #{namespace} #{to}"
+
+  def describe_change({:dependency, namespace, from, nil}),
+    do: "no longer takes #{namespace} #{from}"
+
+  def describe_change({:dependency, namespace, from, to}),
+    do: "takes #{namespace} #{to} instead of #{from}"
+
+  defp path(nil), do: "none"
+  defp path(path), do: path
+
   defp current_revisions(tenant_id) do
     case SchemaRegistry.current_revisions(tenant_id) do
       {:ok, revisions} -> {:ok, revisions}

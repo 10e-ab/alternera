@@ -6779,6 +6779,19 @@ among them, or refused), else refused; a `draft` entry, its own namespace,
 and a range with no release are refused. A release write calls
 `ApiDefinitions.saved/1`.
 
+The definition's `revision` does not tell whether its next release would
+differ: a schema of its namespace is saved in the registry, and a
+dependency gets a new release, without a save of the definition. So
+whether one is due is answered by content: `Versions.contents/2`, what a
+release made now would hold (the Releases sub-tab's preview), is compared
+with the highest release by `Versions.changes_since/2`, which names the
+revision and base path if they differ, every schema added, removed or at
+another revision (a schema takes a revision only when its body changes,
+`LockedSave`), and every dependency that would take another version. The
+Releases sub-tab's status line and the MCP `list_api_definition_releases`
+(`changed_since_newest`, `changes`) both read it; a release now that
+would be refused leaves the answer open (`nil`) there.
+
 The document's references are read at its schema positions
 (`ApiDefinitions.document_references/1`, `ApiDefinitions.DocumentRefs`),
 never with the schema walker `Closure.references/1` run over the whole

@@ -547,7 +547,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     end
 
     action :list_api_definition_releases, :map do
-      description "An API definition's releases, highest first: version, revision, dependencies taken, schema count, notes."
+      description "An API definition's releases, highest first: version, revision, dependencies taken, schema count, notes. changed_since_newest says whether a release made now would differ from the highest one (its schemas and dependencies included, which the revision does not cover), changes how; null when there is none or a release now would be refused (release_refused)."
 
       argument :name, :string, allow_nil?: false, description: "The definition's name"
 
@@ -557,11 +557,14 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
             case Versions.list_for_definition(tenant_id, definition.id, opts[:actor]) do
               {:ok, releases} ->
                 {:ok,
-                 %{
-                   name: definition.name,
-                   revision: definition.revision,
-                   releases: Enum.map(releases, &release_row/1)
-                 }}
+                 Map.merge(
+                   %{
+                     name: definition.name,
+                     revision: definition.revision,
+                     releases: Enum.map(releases, &release_row/1)
+                   },
+                   changes_since_newest(tenant_id, definition, releases)
+                 )}
 
               {:error, error} ->
                 {:error, "Failed to list the releases: #{ErrorMessage.detailed(error)}"}
@@ -737,6 +740,28 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
         Logger.warning("MCP release_api_definition: #{definition.name} not released: #{message}")
 
         {:error, "Not released: #{message}"}
+    end
+  end
+
+  # Whether a release made now would differ from the highest one: the
+  # definition's revision alone misses a schema of its namespace changed in
+  # the registry and a dependency's new release (`Versions.changes_since/2`).
+  defp changes_since_newest(_tenant_id, _definition, []),
+    do: %{changed_since_newest: nil, changes: []}
+
+  defp changes_since_newest(tenant_id, definition, [newest | _older]) do
+    case Versions.contents(tenant_id, definition) do
+      {:ok, attrs} ->
+        changes = Enum.map(Versions.changes_since(newest, attrs), &Versions.describe_change/1)
+        %{changed_since_newest: changes != [], changes: changes}
+
+      {:error, message} ->
+        Logger.warning(
+          "MCP list_api_definition_releases: #{definition.name} could not be released as it " <>
+            "stands: #{message}"
+        )
+
+        %{changed_since_newest: nil, changes: [], release_refused: message}
     end
   end
 
