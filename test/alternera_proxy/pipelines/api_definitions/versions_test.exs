@@ -187,6 +187,74 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
     end
   end
 
+  describe "what a release now changes since an earlier one" do
+    defp changes(ctx, definition, release) do
+      {:ok, definition} = Ash.get(ApiDefinition, definition.id, opts(ctx))
+      {:ok, attrs} = Versions.contents(ctx.tenant.id, definition)
+      Versions.changes_since(release, attrs)
+    end
+
+    test "is nothing right after the release", ctx do
+      common = by_namespace!(ctx, "common")
+      release = release!(ctx, common, "1.0.0")
+
+      assert changes(ctx, common, release) == []
+    end
+
+    test "names a schema of the namespace changed in the registry, though the revision stays",
+         ctx do
+      common = by_namespace!(ctx, "common")
+      release = release!(ctx, common, "1.0.0")
+
+      {:ok, address} = Schema.get_by_name(ctx.tenant.id, "common/Address", opts(ctx))
+      {:ok, _saved} = Schema.update(address, %{body: %{"type" => "string"}}, opts(ctx))
+      schema!(ctx, "common/Phone", %{"type" => "string"})
+
+      {:ok, stored} = Ash.get(ApiDefinition, common.id, opts(ctx))
+      assert stored.revision == release.revision
+
+      assert changes(ctx, common, release) == [
+               {:schema, "common/Address", 1, 2},
+               {:schema, "common/Phone", nil, 1}
+             ]
+
+      assert Enum.map(changes(ctx, common, release), &Versions.describe_change/1) == [
+               "schema common/Address changed (revision 1 → 2)",
+               "schema common/Phone added (revision 1)"
+             ]
+    end
+
+    test "names a dependency's new release and the schema it brings", ctx do
+      common = by_namespace!(ctx, "common")
+      release!(ctx, common, "1.0.0")
+      shop = shop!(ctx, %{"common" => "^1"})
+      release = release!(ctx, shop, "1.0.0")
+
+      {:ok, address} = Schema.get_by_name(ctx.tenant.id, "common/Address", opts(ctx))
+      {:ok, _saved} = Schema.update(address, %{body: %{"type" => "string"}}, opts(ctx))
+      release!(ctx, common, "1.1.0")
+
+      assert changes(ctx, shop, release) == [
+               {:schema, "common/Address", 1, 2},
+               {:dependency, "common", "1.0.0", "1.1.0"}
+             ]
+    end
+
+    test "names the definition's own revision and base path", ctx do
+      common = by_namespace!(ctx, "common")
+      release!(ctx, common, "1.0.0")
+      shop = shop!(ctx, %{"common" => "^1"})
+      release = release!(ctx, shop, "1.0.0")
+
+      {:ok, _saved} = ApiDefinition.update(shop, %{base_path: "/v2"}, opts(ctx))
+
+      assert changes(ctx, shop, release) == [
+               {:revision, release.revision, release.revision + 1},
+               {:base_path, "/v1", "/v2"}
+             ]
+    end
+  end
+
   describe "a registry reference under a response named default" do
     # `responses.default` is a Response object, not the JSON Schema data
     # keyword; a media type's `examples` is data. The Seller document of

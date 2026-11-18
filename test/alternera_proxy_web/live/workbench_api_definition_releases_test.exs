@@ -2,7 +2,8 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionReleasesTest do
   @moduledoc """
   The Releases sub-tab of an API definition's Workbench tab
   (`Workbench.ApiDefinitionItem`): the list of releases with who made each,
-  whether the stored revision has changes since the newest, the Release
+  whether a release now would differ from the newest (its revision or its
+  schemas and dependencies), the Release
   form (prefilled with the next minor, Patch / Minor / Major, a preview of
   what a release would hold), a refusal shown above it, the form held while
   the tab has unsaved changes, a release made elsewhere read again, and a
@@ -240,6 +241,36 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionReleasesTest do
              view,
              "#p0-api-definition-release-status",
              "has changes since 1.0.0, made from revision 1"
+           )
+  end
+
+  test "says a release now would differ when a schema of the namespace changed", ctx do
+    {:ok, rates} =
+      Schema.create(
+        %{tenant_id: ctx.tenant.id, name: "shop/Rates", body: %{"type" => "object"}},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    {:ok, _release} =
+      Versions.release(ctx.tenant.id, ctx.definition.id, "1.0.0", actor: ctx.user)
+
+    view = open_releases(ctx)
+    assert has_element?(view, "#p0-api-definition-release-status", "is released as 1.0.0.")
+
+    {:ok, _saved} =
+      Schema.update(rates, %{body: %{"type" => "object", "required" => ["zip"]}},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    view = open_releases(ctx)
+
+    assert has_element?(
+             view,
+             "#p0-api-definition-release-status",
+             "Revision 1 is released as 1.0.0, but a release now would differ: " <>
+               "schema shop/Rates changed (revision 1 → 2)."
            )
   end
 

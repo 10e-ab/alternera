@@ -86,6 +86,42 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert Exception.message(error) =~ "No API definition named"
   end
 
+  test "the releases say whether a release now would differ, a re-imported schema included",
+       ctx do
+    assert {:ok, _imported} =
+             run(
+               :import_api_definition,
+               %{name: "Shop", namespace: "shop", hosts: [@host], text: @openapi_30},
+               ctx
+             )
+
+    assert {:ok, %{changed_since_newest: nil, changes: [], releases: []}} =
+             run(:list_api_definition_releases, %{name: "Shop"}, ctx)
+
+    assert {:ok, %{version: "1.0.0"}} =
+             run(:release_api_definition, %{name: "Shop", version: "1.0.0"}, ctx)
+
+    assert {:ok, %{revision: 1, changed_since_newest: false, changes: []}} =
+             run(:list_api_definition_releases, %{name: "Shop"}, ctx)
+
+    # Only the schema changes: the definition keeps its revision.
+    with_pattern =
+      String.replace(@openapi_30, "note: {type: string, nullable: true}", """
+      note: {type: string, nullable: true, pattern: "^[a-z]+$"}\
+      """)
+
+    assert {:ok, _imported} =
+             run(:import_api_definition, %{name: "Shop", text: with_pattern}, ctx)
+
+    assert {:ok,
+            %{
+              revision: 1,
+              releases: [%{revision: 1}],
+              changed_since_newest: true,
+              changes: ["schema shop/Order changed (revision 1 → 2)"]
+            }} = run(:list_api_definition_releases, %{name: "Shop"}, ctx)
+  end
+
   test "a document is inferred from the recorded traffic, and a definition checked against it",
        ctx do
     {:ok, _pid} = AlterneraProxy.SettingsCache.start_test_instance(self())

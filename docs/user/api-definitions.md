@@ -504,7 +504,11 @@ library is released the same way.
 The definition's **Releases** tab lists its releases, highest version
 first: the revision each was made from, who released it and when, its
 notes, the library versions it took and how many schemas it holds. It
-says when the stored definition has changed since the newest release.
+says when a release made now would differ from the newest one, and how:
+a saved change of the definition, but also a schema of its namespace
+changed or added (by a re-import or in [Schemas](pipeline-schemas.md)),
+which leaves the definition's revision as it is, and a library it uses
+having a newer release its range takes.
 To release, save your changes first, fill in the version (the next minor
 version is suggested; **Patch**, **Minor** and **Major** fill in the
 others), add notes, and press **Release**. A version is released once:
