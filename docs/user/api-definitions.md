@@ -172,6 +172,13 @@ tenant admins pick an operation and press **New example**, or **Delete**
 an example. The [**APIs**](app:/pipelines?pipelines_tab=apis) tab counts
 each definition's examples.
 
+**Generate examples**, for tenant admins, makes an example from the
+schemas for every operation that has none, under the key `generated`. It
+first lists the operations it will make one for and how many already
+have examples, which it leaves alone; **Generate** makes them, and an
+operation it could not make one for is named above the list. Rename or
+rewrite them as you would any example.
+
 The example's tab shows its operation, a link to the definition, the
 key, and the saved summary and description, then the scenario as YAML:
 
@@ -191,9 +198,15 @@ responses:
 `request` takes `path`, `query`, `headers`, `cookies` and a `body` with
 its `mediaType` and a `value`; `responses` is a list, each with a
 `status`, a `mediaType`, a `value` and `headers`. A new example starts
-from its operation: the required parameters with empty values, the
-request body's media type and the first success status. An empty path
-value is one **Try** leaves for you to fill in. Its key is
+from its operation's schemas: every path parameter and each required one,
+the request body (JSON first) and the first success status with its body
+and required headers. Each value is the schema's own example, default or
+first allowed value where it gives one, else one made from the type and
+its limits (a `date` format gets a date, a `minimum` is kept). A
+`pattern` is not followed, so such a value shows as a misfit to correct.
+When the definition does not compile, the parameters start empty
+instead; an empty path value is one **Try** leaves for you to fill in.
+Its key is
 letters, digits, dots, dashes and underscores. A save is refused when the
 example names a parameter, status or media type its operation does not
 have. A value that does not fit its schema is a warning under the text,
@@ -246,7 +259,8 @@ request it came from; rewrite it and pick a key before **Save**. An open
 tab with unsaved text is not overwritten.
 
 The [assistant](assistant.md) can list, read, write and delete examples
-too, and reads an operation's example keys with its definition.
+too, make an example's text from the schemas as a new example starts,
+and reads an operation's example keys with its definition.
 
 ## Drift
 

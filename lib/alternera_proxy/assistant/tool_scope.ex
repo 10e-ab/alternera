@@ -293,6 +293,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :list_api_definition_releases,
     :list_api_examples,
     :get_api_example,
+    # Makes text from the schemas; writes nothing.
+    :generate_api_example,
     # Their writes ask first (`card_groups/0`, writes and deletes).
     :save_schema,
     :delete_schema,

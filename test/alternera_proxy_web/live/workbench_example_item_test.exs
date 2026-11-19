@@ -65,6 +65,38 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
                       id: o-1
   """
 
+  # Two operations with no examples, appended to `@text`'s paths.
+  @without_examples """
+    /customers:
+      get:
+        responses:
+          "200":
+            description: The customers
+            content:
+              application/json:
+                schema:
+                  type: array
+                  items:
+                    type: object
+                    required: [name]
+                    properties:
+                      name:
+                        type: string
+      post:
+        requestBody:
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties:
+                  name:
+                    type: string
+        responses:
+          "201":
+            description: Created
+  """
+
   setup %{conn: conn} do
     set_feature_flag(:workbench_enabled, true)
     raise_module_level(WorkbenchLive, :info)
@@ -187,7 +219,7 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
                Ash.get!(ApiExample, ctx.found.id, tenant: ctx.tenant.id, authorize?: false).revision
     end
 
-    test "a new example starts from its operation, checks its key and takes its key", ctx do
+    test "a new example starts from its operation's schemas, checks its key and takes it", ctx do
       key = ExampleItem.key(ctx.tenant.id, {:new, ctx.definition.id, "GET /orders/{id}"})
       view = mount_workbench(ctx.conn, key)
 
@@ -201,7 +233,7 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
         |> LazyHTML.text()
 
       assert text =~ "status: '200'"
-      assert text =~ "id: ''"
+      assert text =~ "id: string"
 
       change(view, %{"key" => "not a key"})
       view |> element("#wb-example-save") |> render_click()
@@ -242,7 +274,11 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
       key = ExampleItem.key(ctx.tenant.id, {:new, ctx.definition.id, "GET /orders/{id}"})
       view = mount_workbench(ctx.conn, key)
 
-      change(view, %{"key" => "blank-id"})
+      change(view, %{
+        "key" => "blank-id",
+        "source" => "request:\n  path:\n    id: ''\nresponses:\n  - status: '200'\n"
+      })
+
       view |> element("#wb-example-save") |> render_click()
 
       refute has_element?(view, "#p0-api-example-checks-ok")
@@ -286,6 +322,64 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
       assert ExampleItem.key(ctx.tenant.id, {:new, ctx.definition.id, "GET /orders/{id}"}) in tab_keys(
                view
              )
+    end
+
+    test "Generate examples plans, then makes one for each operation without", ctx do
+      {:ok, %{definition: definition}} =
+        Import.run(
+          ctx.tenant.id,
+          ctx.user,
+          @text <> @without_examples,
+          {:new, %{name: "Shop", namespace: "shop", hosts: ["shop.example.test"]}}
+        )
+
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, definition.id))
+
+      view
+      |> element("#p0-api-definition-tabs button[phx-value-tab=examples]")
+      |> render_click()
+
+      view |> element("#p0-api-definition-examples-generate") |> render_click()
+
+      plan = "#p0-api-definition-examples-generate-plan"
+      assert has_element?(view, plan, "for 2 operations:")
+      assert has_element?(view, plan <> "-operations", "GET /customers")
+      assert has_element?(view, plan <> "-operations", "POST /customers")
+      refute has_element?(view, plan <> "-operations", "GET /orders/{id}")
+
+      assert has_element?(
+               view,
+               plan <> "-left",
+               "1 operation already has examples and is left alone."
+             )
+
+      view |> element("#p0-api-definition-examples-generate-confirm") |> render_click()
+
+      refute has_element?(view, plan)
+
+      generated =
+        ctx.tenant
+        |> examples(definition)
+        |> Enum.filter(&(&1.key == "generated"))
+        |> Enum.map(& &1.operation)
+        |> Enum.sort()
+
+      assert generated == ["GET /customers", "POST /customers"]
+
+      assert [%{key: "found"}] =
+               ctx.tenant
+               |> examples(definition)
+               |> Enum.filter(&(&1.operation == "GET /orders/{id}"))
+
+      for example <- examples(ctx.tenant, definition) do
+        assert has_element?(view, "#p0-api-definition-examples-table-#{example.id}")
+      end
+
+      view |> element("#p0-api-definition-examples-generate") |> render_click()
+      assert has_element?(view, plan <> "-none", "nothing to generate")
+
+      view |> element("#p0-api-definition-examples-generate-cancel") |> render_click()
+      refute has_element?(view, plan)
     end
 
     test "the Drift sub-tab counts an operation's examples on its line", ctx do
