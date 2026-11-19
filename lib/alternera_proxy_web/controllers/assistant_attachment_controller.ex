@@ -64,7 +64,8 @@ defmodule AlterneraProxyWeb.AssistantAttachmentController do
   end
 
   defp disposition(type, name) do
-    ascii = String.replace(name, ~r/[^\w.\- ]/u, "_")
+    # The plain filename stays ASCII; filename* carries the real one.
+    ascii = String.replace(name, ~r/[^A-Za-z0-9._\- ]/u, "_")
 
     ~s(#{type}; filename="#{ascii}"; filename*=UTF-8''#{URI.encode(name, &URI.char_unreserved?/1)})
   end

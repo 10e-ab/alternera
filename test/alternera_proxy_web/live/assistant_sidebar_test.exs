@@ -335,6 +335,8 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert response(conn, 200) == <<0x89, "PNG">>
       assert get_resp_header(conn, "content-type") == ["image/png"]
       assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+      assert [disposition] = get_resp_header(conn, "content-disposition")
+      assert disposition =~ ~s(filename="shot.png")
 
       other = create_user(%{current_tenant_id: ctx.tenant.id})
 
