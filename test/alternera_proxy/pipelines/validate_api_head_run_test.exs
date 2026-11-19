@@ -345,6 +345,101 @@ defmodule AlterneraProxy.Pipelines.ValidateApiHeadRunTest do
     end
   end
 
+  describe "the media type, the head's part of the body check" do
+    defp typed(type, headers \\ %{"idempotency-key" => "k1"}),
+      do: %{request(headers) | headers: Map.put(headers, "content-type", type)}
+
+    defp failed_with(result, text) do
+      assert %{type: "validation", status: 400, message: message} = result.error
+      assert message =~ text
+    end
+
+    test "a Content-Type the operation does not list fails on the head, before the lookup" do
+      result = Runner.run_request(checkout(), typed("text/plain"))
+
+      failed_with(result, "no text/plain body")
+      refute Map.has_key?(result.exchange.vars, "looked_up")
+    end
+
+    test "under skip_body too, though no body is checked" do
+      before = [configure("skip_body"), check()]
+      result = Runner.run_request(checkout(before), typed("text/plain"))
+
+      failed_with(result, "no text/plain body")
+      refute Map.has_key?(result.exchange.vars, "looked_up")
+    end
+
+    test "a listed type with parameters, any case, passes the head" do
+      result = Runner.run_request(checkout(), typed("Application/JSON; charset=utf-8"))
+      assert result.status == :cont
+    end
+
+    test "a head that declares no body (the door's has_body) is left to the body check" do
+      before = [configure("skip_body"), check()]
+      bodiless = Map.put(typed("text/plain"), :has_body, false)
+      assert Runner.run_request(checkout(before), bodiless).status == :cont
+
+      declared = Map.put(typed("text/plain"), :has_body, true)
+      failed_with(Runner.run_request(checkout(before), declared), "no text/plain body")
+    end
+
+    test "an empty body (Content-Length 0) is left to the body check" do
+      before = [configure("skip_body"), check()]
+      headers = %{"idempotency-key" => "k1", "content-length" => "0"}
+      assert Runner.run_request(checkout(before), typed("text/plain", headers)).status == :cont
+    end
+
+    test "under skip_head the body run checks it, as it checks the body" do
+      before = [configure("skip_head"), check()]
+      {request, applied} = cascade(checkout(before), typed("text/plain"))
+
+      result = body(applied, request, @good_body)
+      failed_with(result, "no text/plain body")
+    end
+
+    test "under on_invalid continue it is reported once, not by both runs" do
+      continuing = checkout([check(%{"on_invalid" => "continue", "targets" => @targets})])
+      {request, applied} = cascade(continuing, typed("text/plain"))
+      result = body(applied, request, @good_body)
+
+      assert %{"valid" => false, "errors" => errors} = result.exchange.vars
+      assert [_once] = Enum.filter(errors, &(&1["message"] =~ "no text/plain body"))
+    end
+  end
+
+  describe "a run a Configuration step left the other out of says so" do
+    test "skip_body: checked the head, skipped the body, and why" do
+      before = [configure("skip_body"), check()]
+      result = Runner.run_request(checkout(before), request())
+
+      assert %{outcome: :applied, outputs: %{"valid" => true}, summary: summary} =
+               outcome(result, "check-request")
+
+      assert %{checked: "head", left_out: "body", left_out_by: "request_check: skip_body"} =
+               summary
+    end
+
+    test "skip_head: the body run checked the body, skipped the head, and why" do
+      before = [configure("skip_head"), check()]
+      {request, applied} = cascade(checkout(before), request(%{}))
+      result = body(applied, request, @good_body)
+
+      assert %{outcome: :applied, outputs: %{"valid" => true}, summary: summary} =
+               outcome(result, "check-request")
+
+      assert %{checked: "body", left_out: "head", left_out_by: "request_check: skip_head"} =
+               summary
+    end
+
+    test "a full check carries no skip" do
+      {request, applied} = cascade(checkout(), request())
+      result = body(applied, request, @good_body)
+
+      assert %{summary: summary} = outcome(result, "check-request")
+      refute Map.has_key?(summary, :skipped)
+    end
+  end
+
   describe "in After" do
     @check_response %{
       "id" => "check-response",
@@ -386,6 +481,64 @@ defmodule AlterneraProxy.Pipelines.ValidateApiHeadRunTest do
 
       assert good.status == :cont
       assert %{outcome: :applied, outputs: %{"valid" => true}} = outcome(good, "check-response")
+    end
+
+    test "response_check skip_body: a Content-Type the definition does not give is 502" do
+      {request, applied} =
+        cascade(responding([configure("skip_body", "response_check")]), request())
+
+      typed = %{status: 200, headers: %{"content-type" => "text/html"}}
+      head = Runner.run_response(applied, typed, Runner.exchange(request))
+
+      assert %{type: "validation", status: 502, message: message} = head.error
+      assert message =~ "no text/html body"
+    end
+
+    test "response_check skip_body: the passing head says the body was skipped" do
+      {request, applied} =
+        cascade(responding([configure("skip_body", "response_check")]), request())
+
+      head = Runner.run_response(applied, response(200), Runner.exchange(request))
+      assert head.status == :cont
+
+      assert %{outcome: :applied, summary: summary} = outcome(head, "check-response")
+
+      assert %{checked: "head", left_out: "body", left_out_by: "response_check: skip_body"} =
+               summary
+    end
+
+    test "a response head's media type is not checked for HEAD or an empty body" do
+      {:ok, definition} = ValidateApi.Check.prepare(@definition)
+      operation = ValidateApi.Check.operation(definition, "POST /checkout/{cart_id}")
+      head_checks = MapSet.new(["status", "headers", "media_type"])
+      html = %{"content-type" => ["text/html"]}
+
+      check = fn method, headers ->
+        ValidateApi.Check.response_errors(operation, head_checks, %{
+          method: method,
+          status: 200,
+          headers: headers,
+          body: nil
+        })
+      end
+
+      assert [%{"path" => "body", "message" => message}] = check.("POST", html)
+      assert message =~ "no text/html body"
+      assert check.("HEAD", html) == []
+      assert check.("POST", Map.put(html, "content-length", ["0"])) == []
+
+      # Statuses that have no body; the definition gives 200 only, so the
+      # status check is left out here to reach the media type.
+      media_only = MapSet.new(["media_type"])
+
+      for status <- [100, 204, 304] do
+        assert ValidateApi.Check.response_errors(operation, media_only, %{
+                 method: "POST",
+                 status: status,
+                 headers: html,
+                 body: nil
+               }) == []
+      end
     end
 
     test "response_check skip_body leaves the response body out" do

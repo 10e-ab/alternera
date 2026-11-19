@@ -39,7 +39,9 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
 
   The body's media type (its `Content-Type`, without parameters, any case)
   picks the operation's content: the exact type, else `type/*`, else
-  `*/*`. A JSON type (`application/json` or a `+json` type) is decoded and
+  `*/*`; a type none of these lists is a mismatch, which a run without
+  the body (`media_type` among the checks, `body` not: the head run)
+  reports from the head. A JSON type (`application/json` or a `+json` type) is decoded and
   checked against its schema; any other type is accepted as it is. An
   empty body is a mismatch only when the request body is required. A
   request body to an operation that takes none is a mismatch.
@@ -283,7 +285,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   The errors of a request to `operation`: `checks` says which parts are
   checked (`"path"`, `"query"`, `"headers"`, `"body"`), `request` holds
   what was read (`path_params`, `query` the raw query string or nil,
-  `headers` lower-cased names to values, `body` the body or nil).
+  `headers` lower-cased names to values, `body` the body or nil, and
+  `body_declared?`, false when the head declares no body).
   """
   @spec request_errors(map(), MapSet.t(), map()) :: [error()]
   def request_errors(operation, checks, request) do
@@ -298,12 +301,32 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
           do: error
 
     body_errors =
-      if MapSet.member?(checks, "body"),
-        do: request_body_errors(operation.request_body, request),
-        else: []
+      cond do
+        MapSet.member?(checks, "body") ->
+          request_body_errors(operation.request_body, request)
+
+        MapSet.member?(checks, "media_type") and Map.get(request, :body_declared?) != false ->
+          request_media_type_errors(operation.request_body, request.headers)
+
+        true ->
+          []
+      end
 
     parameter_errors ++ body_errors
   end
+
+  # The head's part of the body check, in a run without the body (the
+  # head run, or one a `skip_body` left alone): a Content-Type the
+  # operation's request body does not list. No Content-Type, a body the
+  # operation does not describe, a head that declares no body
+  # (`body_declared?` false) and an empty body (Content-Length 0) are the
+  # body check's to judge.
+  defp request_media_type_errors(%{"content" => content}, headers)
+       when map_size(content) > 0 do
+    if empty_body?(headers), do: [], else: media_type_errors(content, headers, "request")
+  end
+
+  defp request_media_type_errors(_request_body, _headers), do: []
 
   defp checked_places(checks) do
     for {check, place} <- [{"path", "path"}, {"query", "query"}, {"headers", "header"}],
@@ -472,11 +495,22 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
 
         # A response the definition gives no content describes no body:
         # many definitions leave `content` out of responses that have one,
-        # so its body is not checked (`unchecked_body/3` says so).
+        # so its body is not checked (`unchecked_body/3` says so). Without
+        # the body (the head run, a `skip_body`), its Content-Type is.
         body_errors =
-          if body_to_check?(checks, response) and map_size(content) > 0,
-            do: body_errors(content, response.headers, response.body, "response"),
-            else: []
+          cond do
+            map_size(content) == 0 ->
+              []
+
+            body_to_check?(checks, response) ->
+              body_errors(content, response.headers, response.body, "response")
+
+            response_media_type?(checks, response) ->
+              media_type_errors(content, response.headers, "response")
+
+            true ->
+              []
+          end
 
         header_errors ++ body_errors
     end
@@ -527,13 +561,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
 
         case pick(content, type) do
           nil ->
-            [
-              error(
-                "body",
-                "the definition gives this #{side} no #{type} body, only " <>
-                  Enum.join(Enum.sort(Map.keys(content)), ", ")
-              )
-            ]
+            unlisted_media_type(content, type, side)
 
           {declared, schema} ->
             json_errors(json_type?(declared) or json_type?(type), schema, body, side)
@@ -543,6 +571,45 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
 
   defp media_type(content_type),
     do: content_type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
+
+  # The media type of a response without its body: not to HEAD, whose
+  # Content-Type describes a body it does not carry, nor of a status that
+  # has no body (1xx, 204, 304), nor of an empty body.
+  defp response_media_type?(checks, response),
+    do:
+      MapSet.member?(checks, "media_type") and not MapSet.member?(checks, "body") and
+        response.method != "HEAD" and not bodiless_status?(response.status) and
+        not empty_body?(response.headers)
+
+  defp bodiless_status?(status), do: status in 100..199 or status in [204, 304]
+
+  defp empty_body?(headers), do: header_values(headers, "content-length") == ["0"]
+
+  # The Content-Type against the content the definition lists, when there
+  # is one: the same error the body check gives, so a body run after a
+  # head run that reported it does not report it twice.
+  defp media_type_errors(content, headers, side) do
+    case header_values(headers, "content-type") do
+      [] -> []
+      [content_type | _] -> unlisted_media_type(content, media_type(content_type), side)
+    end
+  end
+
+  defp unlisted_media_type(content, type, side) do
+    case pick(content, type) do
+      nil ->
+        [
+          error(
+            "body",
+            "the definition gives this #{side} no #{type} body, only " <>
+              Enum.join(Enum.sort(Map.keys(content)), ", ")
+          )
+        ]
+
+      _listed ->
+        []
+    end
+  end
 
   # The exact type, else `type/*`, else `*/*`.
   defp pick(content, type) do

@@ -4939,6 +4939,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> with_recorded_refusal(step, frame, dry_run?)
       |> with_carried(step, frame)
       |> with_one_phase(frame)
+      |> with_body_declared(frame)
 
     # The step reads the parts as the exchange holds them before it runs: a
     # Request step builds its call from them (`SecretParts.of_call/4`), and
@@ -5993,6 +5994,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
       do: Map.put(context, :one_phase?, true),
       else: context
   end
+
+  # On the request head, whether the head declares a body (`has_body`,
+  # which each door sets from Content-Length, Transfer-Encoding or the
+  # HTTP/2 stream): a head check can tell a bodiless request from one
+  # whose body has not arrived. Left out where the head does not say.
+  defp with_body_declared(context, %{phase: :request, msg: %{has_body: declared}})
+       when is_boolean(declared),
+       do: Map.put(context, :body_declared?, declared)
+
+  defp with_body_declared(context, _frame), do: context
 
   defp applied_head_writes(step, frame, new_message, extras) do
     summary = Map.get(extras, :summary, %{})

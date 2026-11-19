@@ -16,5 +16,7 @@ in before it refuses a bad path, query or header before the head steps
 after it (a lookup Request, a Set) run, and checks the body once it is
 in. A configuration step's plugins.validate_api.request_check (or
 response_check) "skip_head" or "skip_body" turns off only the head's or
-only the body's checks for the requests it matches; "skip" turns the
-step off.
+only the body's checks for the requests it matches (the Content-Type is
+the head's, so skip_body still refuses a type the definition does not
+list), and the execution summary then says checked, left_out and
+left_out_by; "skip" turns the step off.

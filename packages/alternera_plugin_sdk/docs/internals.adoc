@@ -498,7 +498,10 @@ at compile time), kept in `__call__/0`'s `traits` when true
   definition). `context.phase` says which run it is; what the head run
   returns as `carry` reaches the body run as `context.carried`, and
   `context.one_phase?` says the step runs in one phase alone (in a catch,
-  On error or a For each), where no second run follows.
+  On error or a For each), where no second run follows. On the request
+  head `context.body_declared?` says whether the head declares a body
+  (the door's `has_body`, `Runner`'s `with_body_declared/2`), so a head
+  run can tell a bodiless request from one whose body is still to come.
 
 `CallAdapter.requirements/3` and `CallAdapter.flag/4` answer all of them;
 `Runner.Prepare` keeps each flag on the prepared step.
