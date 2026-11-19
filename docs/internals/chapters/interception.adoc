@@ -7018,7 +7018,9 @@ and declared headers. `Authorization`, `Proxy-Authorization`, `Cookie`,
 are never taken, so no cookie parameter is; a masked value
 (`DataMasker.mask_value/0`, a `MaskToken`, `[REDACTED]`) is dropped by
 place in a JSON body, or the whole parameter, never written as a
-stand-in. Each thing left out is a phrase in `left_out`, which
+stand-in. Path parameters are taken as the request wrote them, since
+the tenant's masking has no rule for the URL path. Each thing left out
+is a phrase in `left_out`, which
 `Workbench.ExampleItem.open_from/4` shows above a new example's tab,
 filled through `{:fill_from_exchange, body, left_out}` unless that tab
 already holds unsaved text.

@@ -4,6 +4,9 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.SaveAs do
   recorded exchange's): the API definition the request is to, and the
   scenario it gives there (`ApiExamples.FromExchange`).
 
+  Path parameters are taken as the request wrote them: the tenant's
+  masking has no rule for the URL path.
+
   The definitions are read as the user. One covers the request when one of
   its hosts matches the request's (`HostPattern.match?/3`, as every host
   list of the tenant matches) and its path is under the definition's base
@@ -124,8 +127,14 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.SaveAs do
       end
     end)
     |> case do
-      nil -> {:error, "The API definition could not be read for checking"}
-      result -> result
+      # Every covering definition failed to compile (`Listing.compile/1`
+      # logged each).
+      nil ->
+        names = Enum.map_join(definitions, ", ", & &1.name)
+        {:error, "#{names}: the document does not compile, so no operation can be found"}
+
+      result ->
+        result
     end
   end
 

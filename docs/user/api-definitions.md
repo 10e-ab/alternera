@@ -236,6 +236,11 @@ was left out:
   values;
 - a body that is not text, or JSON that does not parse.
 
+Path parameters are taken as the request wrote them: the tenant's
+masking covers headers, the query and bodies, not the URL path, so check
+a path that carries a token or an id you would not publish before you
+save.
+
 A body the recording cut short is not taken. The summary names the
 request it came from; rewrite it and pick a key before **Save**. An open
 tab with unsaved text is not overwritten.
