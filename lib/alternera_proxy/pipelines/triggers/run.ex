@@ -92,7 +92,7 @@ defmodule AlterneraProxy.Pipelines.Triggers.Run do
     {outcome, error, recorded_id, status, headers} =
       case built do
         {:ok, harness} -> call(trigger, harness, exchange_id, extra)
-        {_unfit_or_error, message} -> {:failed, message, nil, nil, []}
+        {refused, message} when refused in [:unfit, :error] -> {:failed, message, nil, nil, []}
       end
 
     result = %{
