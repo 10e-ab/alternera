@@ -175,7 +175,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in, :atom do
-        description "Whether callers sign in: open (default; no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under optional and required a credential that does not sign in is answered 401. How they sign in is sign_in_methods. Changing it needs the client_auth licensed feature"
+        description "Whether callers sign in: open (default; no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under both, a credential that does not sign in is answered 401. How: sign_in_methods. Changing it needs the client_auth licensed feature"
         constraints one_of: [:open, :optional, :required]
       end
 
@@ -360,7 +360,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in, :atom do
-        description "Whether callers sign in: open (no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under optional and required a credential that does not sign in is answered 401. How they sign in is sign_in_methods. Changing it needs the client_auth licensed feature"
+        description "Whether callers sign in: open (no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under both, a credential that does not sign in is answered 401. How: sign_in_methods. Changing it needs the client_auth licensed feature"
         constraints one_of: [:open, :optional, :required]
       end
 
