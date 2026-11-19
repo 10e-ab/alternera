@@ -118,7 +118,7 @@ defmodule AlterneraProxy.Pipelines.Triggers.Run do
       {:ok, prepared} ->
         case build.(prepared, tenant_id: trigger.tenant_id, timeout_ms: trigger.timeout_ms) do
           {:unfit, reason} -> {:unfit, reason}
-          harness -> {:ok, harness}
+          %{} = harness -> {:ok, harness}
         end
 
       :error ->
