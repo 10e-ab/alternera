@@ -134,6 +134,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   require Logger
 
   import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_badge: 1, alternera_modal: 1]
+  import AlterneraProxyWeb.AlterneraButton, only: [alternera_button: 1]
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Accounts.TenantRole
@@ -144,6 +145,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleExpect
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.ReplayRun
@@ -162,6 +164,8 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
   alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
   alias AlterneraProxyWeb.TestWriteAccess
+  alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ExampleItem
 
   # Headers not surfaced for editing: framing headers are recomputed by the
   # transport (Mint sets content-length from the actual body) and proxy-control
@@ -215,7 +219,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     body_size body_decompressed body_truncated body_problem active_tab mode record_exchange
     replay_summary sending response response_record response_headers response_error
     masking_permitted body_peeked response_headers_stored response_peeked auth_profile_match
-    reauthorize reauthorize_touched trace_id run tasks example)a
+    reauthorize reauthorize_touched trace_id run tasks example example_checks sent_request)a
 
   # A Workbench tab's component. Drawn for the first time it opens on what
   # the tab asks for, and drawn again it goes on from what the tab kept; a
@@ -377,6 +381,9 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     |> assign_new(:replay_summary, fn -> nil end)
     |> assign_new(:sending, fn -> false end)
     |> assign_new(:response, fn -> nil end)
+    |> assign_new(:example_checks, fn -> [] end)
+    |> assign_new(:sent_request, fn -> nil end)
+    |> assign_new(:save_example_error, fn -> nil end)
     |> assign_new(:response_record, fn -> nil end)
     |> assign_new(:response_headers, fn -> %{} end)
     |> assign_new(:response_error, fn -> nil end)
@@ -886,6 +893,40 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   defp on_event("close_replay", _params, socket), do: {:noreply, close(socket)}
 
+  # Save as example: the request as sent and its response, inflated as it
+  # is shown, open a new example's tab filled in from them.
+  defp on_event("save_as_example", _params, socket) do
+    case {socket.assigns.sent_request, socket.assigns.response} do
+      {%{} = sent, %{} = response} ->
+        {body, _inflated?} = maybe_decompress(response.body || "", response.headers)
+
+        request =
+          Map.put(sent, :response, %{
+            status: response.status,
+            headers: response.headers,
+            body: body
+          })
+
+        case ExampleItem.open_from(
+               socket,
+               socket.assigns.tenant_id,
+               socket.assigns.current_user,
+               request
+             ) do
+          :ok ->
+            {:noreply, assign(socket, :save_example_error, nil)}
+
+          {:error, reason} ->
+            Logger.warning("[ReplayModal] Save as example refused: #{reason}")
+            {:noreply, assign(socket, :save_example_error, reason)}
+        end
+
+      _nothing_sent ->
+        Logger.warning("[ReplayModal] Ignoring Save as example with no response")
+        {:noreply, socket}
+    end
+  end
+
   # Show on the flow: the host goes to the run. Only a run found; the event
   # can be pushed without the button.
   defp on_event("show_run", _params, socket) do
@@ -1109,6 +1150,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
      |> assign(
        sending: false,
        response: response,
+       example_checks: example_checks(socket.assigns.example, response),
        response_record: build_response_record(response),
        response_headers: response_headers_for_display(response.headers, socket.assigns),
        response_headers_stored: fold_response_headers(response.headers),
@@ -1522,6 +1564,9 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
       |> assign(
         trace_id: trace_id,
         sending: true,
+        # What Save as example takes (`ExampleItem.open_from/4`).
+        sent_request: Map.take(request, [:method, :url, :headers, :body]),
+        save_example_error: nil,
         response: nil,
         response_record: nil,
         response_headers: %{},
@@ -2118,6 +2163,21 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   def build_response_record(_response), do: nil
 
+  # The Expected panel's checks of a Try's response against its example
+  # (`ApiDefinitions.ExampleExpect`), on the body as it reads (inflated as
+  # it is shown); none for a request no example opened.
+  defp example_checks(%{expected: %{} = expected}, response) do
+    {body, _inflated?} = maybe_decompress(response.body || "", response.headers)
+
+    ExampleExpect.compare(expected, %{
+      status: response.status,
+      content_type: HeaderUtils.get_header_case_insensitive(response.headers, "content-type"),
+      body: body
+    })
+  end
+
+  defp example_checks(_example, _response), do: []
+
   # Recorded exchanges store the body already inflated (the recording pipeline
   # decompresses before storage), but the in-memory replay response is raw wire
   # bytes — inflate here so a gzip/br/zstd JSON body renders as text instead of
@@ -2368,6 +2428,9 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
         of <span class="font-mono">{@example.operation}</span>
       </:title>
       <p :if={@example.summary}>{@example.summary}</p>
+      <p :if={@example[:description]} id={@id <> "-description"} class="whitespace-pre-line">
+        {@example.description}
+      </p>
       <div :if={@example.gaps != []} id={@id <> "-gaps"}>
         <p>Fill in before sending:</p>
         <ul class="list-disc pl-5">
@@ -2377,6 +2440,47 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     </.callout>
     """
   end
+
+  attr :id, :string, required: true
+  attr :expected, :map, required: true
+  attr :checks, :list, required: true
+
+  # What an example's Try expects back (`ApiDefinitions.ExampleExpect`):
+  # the responses it lists, and after a send one pill per check, its
+  # outcome in words and in the colour-blind-safe pair (sky for a pass,
+  # orange for a failure, gray for what is information only).
+  defp expected_panel(assigns) do
+    ~H"""
+    <div id={@id} class="mb-3 shrink-0 text-sm">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-medium text-gray-700 dark:text-gray-200">Expected</span>
+        <span
+          :for={{entry, index} <- Enum.with_index(@expected.responses)}
+          id={"#{@id}-response-#{index}"}
+          class="font-mono text-xs text-gray-600 dark:text-gray-300"
+        >
+          {entry["status"]}{if(entry["mediaType"], do: " · #{entry["mediaType"]}")}
+        </span>
+      </div>
+      <ul :if={@checks != []} id={@id <> "-checks"} class="mt-2 flex flex-col gap-1">
+        <li :for={check <- @checks} id={"#{@id}-check-#{check.check}"} class="flex gap-2">
+          <.alternera_badge color={check_colour(check.outcome)} class="shrink-0">
+            {check_word(check.outcome)}
+          </.alternera_badge>
+          <span class="text-gray-700 dark:text-gray-200">{check.text}</span>
+        </li>
+      </ul>
+    </div>
+    """
+  end
+
+  defp check_colour(:pass), do: "sky"
+  defp check_colour(:fail), do: "orange"
+  defp check_colour(:info), do: "gray"
+
+  defp check_word(:pass), do: "As expected"
+  defp check_word(:fail), do: "Not expected"
+  defp check_word(:info), do: "Note"
 
   # The two columns, in the dialog and in a Workbench tab alike.
   defp replay_body(assigns) do
@@ -2823,6 +2927,13 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
           Response
         </h3>
 
+        <.expected_panel
+          :if={@example && @example[:expected] && @example.expected.responses != []}
+          id={"#{@id}-expected"}
+          expected={@example.expected}
+          checks={if(@response, do: @example_checks, else: [])}
+        />
+
         <div :if={@response_error} class="text-sm text-red-600 dark:text-red-400">
           {@response_error}
         </div>
@@ -2861,7 +2972,27 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
             <span :if={@replay_summary} class="text-xs text-gray-600 dark:text-gray-300">
               {replay_summary_label(@replay_summary)}
             </span>
+            <.alternera_button
+              :if={@sent_request && Workbench.enabled?()}
+              id={"#{@id}-save-as-example"}
+              type="button"
+              variant="outline"
+              size="xs"
+              phx-click="save_as_example"
+              phx-target={@myself}
+              class="ml-auto"
+              title="Open a new example of the operation this request is for, filled in from it"
+            >
+              <.icon name="hero-bookmark" class="h-3.5 w-3.5" /> Save as example
+            </.alternera_button>
           </div>
+          <p
+            :if={@save_example_error}
+            id={"#{@id}-save-as-example-error"}
+            class="text-xs text-orange-700 dark:text-orange-300"
+          >
+            {@save_example_error}
+          </p>
 
           <%!-- `alternera-replay-sections` shares the column out by weight. A
                handle comes before a section, and the hook shows the ones

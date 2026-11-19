@@ -976,12 +976,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
     do:
       content
       |> Enum.filter(&match?({_, %{}}, &1))
-      |> Enum.sort_by(fn {type, _} -> {not json?(type), type} end)
+      |> Enum.sort_by(fn {type, _} -> {not json_media_type?(type), type} end)
 
-  defp json?(type) do
-    base = type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
+  @doc """
+  Whether `media_type` is JSON: `application/json` or a `+json` type, its
+  parameters and case aside.
+  """
+  @spec json_media_type?(term()) :: boolean()
+  def json_media_type?(media_type) when is_binary(media_type) do
+    base = media_type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
     base == "application/json" or String.ends_with?(base, "+json")
   end
+
+  def json_media_type?(_media_type), do: false
 
   defp map_or_empty(%{} = map), do: map
   defp map_or_empty(_other), do: %{}

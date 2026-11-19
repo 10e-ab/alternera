@@ -291,6 +291,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :generate_api_definition,
     :list_api_definition_versions,
     :list_api_definition_releases,
+    :list_api_examples,
+    :get_api_example,
     # Their writes ask first (`card_groups/0`, writes and deletes).
     :save_schema,
     :delete_schema,
@@ -300,6 +302,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :apply_api_definition_drift_fixes,
     :release_api_definition,
     :delete_api_definition,
+    :save_api_example,
+    :delete_api_example,
     :list_settings_versions,
     :compare_versions,
     # Tests and scenarios
@@ -480,6 +484,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       :import_api_definition,
       :add_pipeline_to_api_definition,
       :apply_api_definition_drift_fixes,
+      # An example: steps that serve the stored definition read it at once.
+      :save_api_example,
       # The same, made from a recorded exchange: both create enabled records.
       :create_test_from_exchange,
       :create_pipeline_from_exchange,
@@ -518,6 +524,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       :delete_saved_search,
       :delete_schema,
       :delete_api_definition,
+      :delete_api_example,
       :delete_store_entry,
       :clear_store,
       :delete_pipeline_test,

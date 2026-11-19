@@ -488,11 +488,19 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   end
 
   # A definition or an example saved in the tenant (every tab hears it,
-  # `WorkbenchLive`): the canvas's API section reads its drift and
-  # examples again.
-  def handle_info({:api_definitions_changed, tenant_id}, %{key: key, state: state}, _ctx) do
-    if to_string(tenant_id) == to_string(state.tenant_id),
-      do: ApiSection.refresh(ApiSection.section_id(Workbench.item_dom_id(key) <> "-flow"))
+  # `WorkbenchLive`): the API section under the canvas and the one in the
+  # editor's Details column, whose id carries the tab's pane, read their
+  # drift and examples again.
+  def handle_info({:api_definitions_changed, tenant_id}, %{key: key, state: state}, ctx) do
+    if to_string(tenant_id) == to_string(state.tenant_id) do
+      ApiSection.refresh(ApiSection.section_id(Workbench.item_dom_id(key) <> "-flow"))
+
+      if state.pipeline.id && ctx.pane do
+        ApiSection.refresh(
+          ApiSection.editor_section_id(Workbench.dom_prefix(ctx.pane), state.pipeline.id)
+        )
+      end
+    end
 
     {:ok, state, []}
   end

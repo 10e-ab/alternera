@@ -55,6 +55,7 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Pipelines.ApiExample
   alias AlterneraProxy.Pipelines.ApiExamples.Listing
+  alias AlterneraProxy.Pipelines.ApiExamples.SaveAs
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
@@ -66,7 +67,6 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   alias AlterneraProxyWeb.Workbench.ReplayItem
 
   @log "[Workbench.ExampleItem]"
-  @key_pattern ~r/\A[A-Za-z0-9._-]+\z/
 
   # ---- Keys ------------------------------------------------------------------
 
@@ -79,6 +79,33 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
     do: "example:#{tenant_id}:new:#{definition_id}:#{URI.encode_www_form(operation)}"
 
   def key(tenant_id, example_id), do: "example:#{tenant_id}:#{example_id}"
+
+  @doc """
+  **Save as example** of `request` (`ApiExamples.SaveAs.request/0`: the
+  request with its response) in `tenant_id`, as `user`: the definition and
+  operation it is for are found, and a new example's tab of that operation
+  opens filled in from it, unsaved, listing what was left out. `{:error,
+  reason}` says why none could open (no definition for the host, no
+  operation, no Workbench).
+  """
+  @spec open_from(Phoenix.LiveView.Socket.t(), String.t(), term(), SaveAs.request()) ::
+          :ok | {:error, String.t()}
+  def open_from(socket, tenant_id, user, request) do
+    with {:ok, found} <- SaveAs.find(tenant_id, user, request) do
+      key = key(tenant_id, {:new, found.definition.id, found.operation})
+
+      with :ok <- Workbench.open(socket, key),
+           :ok <-
+             Workbench.send_item(socket, key, {:fill_from_exchange, found.body, found.left_out}) do
+        :ok
+      else
+        # The one refusal both give: the page has no Workbench (yet).
+        {:error, :not_running} ->
+          Logger.warning("#{@log} could not open #{key} to save as example: no Workbench")
+          {:error, "The Workbench is not open on this page"}
+      end
+    end
+  end
 
   # ---- Item ------------------------------------------------------------------
 
@@ -191,6 +218,18 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
       )
       when change in [:api_definitions_changed, :pipeline_schemas_changed],
       do: {:ok, refreshed(state, user), []}
+
+  # Save as example (`open_from/4`): a new example's text from a request
+  # and its response, and what was left out of it. An open tab with text
+  # of its own keeps it; a saved example is never filled.
+  def handle_info({:fill_from_exchange, body, left_out}, %{state: %{example: nil} = state}, _ctx) do
+    if dirty?(state) do
+      Logger.info("#{@log} not filled from an exchange: the new example has unsaved text")
+      {:ok, %{state | error: "Not filled in: this new example already has text of its own"}, []}
+    else
+      {:ok, %{state | source: YamlSource.write(body), left_out: left_out}, []}
+    end
+  end
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
 
@@ -320,6 +359,7 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
       source: source,
       saved_source: source,
       row: example && Listing.row(definition, example),
+      left_out: [],
       error: nil,
       key_error: nil,
       close_warning: false,
@@ -504,7 +544,7 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   defp save(socket, %{example: nil} = state) do
     key = String.trim(state.key_text)
 
-    if Regex.match?(@key_pattern, key) do
+    if ApiExample.valid_new_key?(key) do
       write(socket, state, fn user ->
         ApiExample.create(
           %{
@@ -521,7 +561,7 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
     else
       push_state(socket, %{
         state
-        | key_error: "A key is letters, digits, dots, dashes and underscores (open-orders)."
+        | key_error: ApiExample.new_key_rule()
       })
     end
   end
@@ -657,6 +697,19 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
           class="shrink-0"
         >
           {@state.error}
+        </.callout>
+
+        <.callout
+          :if={@state.left_out != []}
+          id={@dom_prefix <> "api-example-left-out"}
+          kind={:info}
+          size={:sm}
+          class="shrink-0"
+        >
+          <:title>Filled in from a request; left out</:title>
+          <ul class="list-disc pl-5">
+            <li :for={what <- @state.left_out}>{what}</li>
+          </ul>
         </.callout>
 
         <div id={@dom_prefix <> "api-example-body-block"} class="flex flex-1 flex-col">

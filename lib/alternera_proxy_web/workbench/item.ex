@@ -74,8 +74,17 @@ defmodule AlterneraProxyWeb.Workbench.Item do
           | :persist
           | :called_drafts
 
-  @typedoc "What `handle_info/3` is told beside the tab: the user, the tab's tenant, whether it is drawn (in either pane)."
-  @type info_ctx :: %{current_user: term(), tenant_id: String.t() | nil, shown?: boolean()}
+  @typedoc """
+  What `handle_info/3` is told beside the tab: the user, the tab's tenant,
+  whether it is drawn (in either pane), and the pane it is in (nil for none),
+  whose `Workbench.dom_prefix/1` its components' ids carry.
+  """
+  @type info_ctx :: %{
+          current_user: term(),
+          tenant_id: String.t() | nil,
+          shown?: boolean(),
+          pane: non_neg_integer() | nil
+        }
 
   @optional_callbacks key: 1,
                       open_key: 2,

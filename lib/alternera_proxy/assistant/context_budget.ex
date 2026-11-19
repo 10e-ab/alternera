@@ -75,9 +75,15 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # update_reverse_site's upstream_pool_size and upstream_http2_connections,
     # the connections a site keeps to its own upstream, which a site an
     # agent builds otherwise leaves at the defaults; about 300 bytes, with
-    # their descriptions cut to the minimum.
-    config_only: %{tools: 160_600, count: 207},
-    masked: %{tools: 198_150, count: 247},
+    # their descriptions cut to the minimum. 162,200 and 199,750, 211 and
+    # 251 on 2026-11-19: list_api_examples, get_api_example,
+    # save_api_example and delete_api_example, a definition's Examples
+    # sub-tab, and the example keys in get_api_definition, so an agent can
+    # write the request-and-response scenarios Try sends and Serve API
+    # answers with; about 1,600 bytes, with their descriptions cut to the
+    # minimum.
+    config_only: %{tools: 162_200, count: 211},
+    masked: %{tools: 199_750, count: 251},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

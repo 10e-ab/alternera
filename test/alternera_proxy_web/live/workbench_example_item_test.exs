@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
   saves its text, creates a new one under a checked key and takes its
   key, shows what does not fit and deletes it; the definition's Examples
   sub-tab lists them with their fit and Try, the Drift sub-tab counts them
-  per operation, the flow's API section counts and lists them, and Try opens a Replay tab (`Workbench.ReplayItem`) on the
+  per operation, the flow's API section and the editor's count and list them, and Try opens a Replay tab (`Workbench.ReplayItem`) on the
   example's request, from the API view and through a pipeline.
 
   As in `workbench_schema_item_test.exs`, the hook's events are pushed with
@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
 
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
+  import AlterneraProxy.ListFixtures, only: [create_http_exchange: 2]
   import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
@@ -233,7 +234,7 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
       )
       |> Ash.update!()
 
-      send(view.pid, {:api_definitions_changed, ctx.tenant.id})
+      changed(view, ctx)
       assert has_element?(view, "#p0-api-example-checks-misfits", "response 200")
     end
 
@@ -321,24 +322,95 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
                ~s(##{flow}-api-example-try-#{ctx.found.id}[data-workbench-open="#{try_key}"])
              )
 
-      {:ok, _example} =
-        ApiExample.create(
-          %{
-            tenant_id: ctx.tenant.id,
-            api_definition_id: ctx.definition.id,
-            operation: "GET /orders/{id}",
-            key: "missing",
-            source: "summary: An order that does not exist\n"
-          },
-          actor: ctx.user,
-          tenant: ctx.tenant.id
-        )
-
-      send(view.pid, {:api_definitions_changed, ctx.tenant.id})
-      # The section reads again on a `send_update`, queued behind this render.
-      _html = render(view)
+      example!(ctx, "missing")
+      changed(view, ctx)
       assert has_element?(view, "##{flow}-api-examples-#{line}", "2 examples")
       assert has_element?(view, "##{flow}-api-example-list-#{line}", "missing")
+    end
+
+    test "the editor's Details column follows a new example too", ctx do
+      pipeline = get_order_pipeline!(ctx)
+
+      Ash.update!(ctx.user, %{default_editor_layout: "parallel"},
+        action: :update_preferences,
+        actor: ctx.user
+      )
+
+      line = "#{ctx.definition.id}-get-orders-id"
+      view = mount_workbench(ctx.conn, "pipeline-flow:#{pipeline.id}")
+      assert has_element?(view, "#p0-pipeline-editor-api-examples-#{line}", "1 example")
+
+      example!(ctx, "missing")
+      changed(view, ctx)
+      assert has_element?(view, "#p0-pipeline-editor-api-examples-#{line}", "2 examples")
+    end
+  end
+
+  defp example!(ctx, key) do
+    {:ok, example} =
+      ApiExample.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          api_definition_id: ctx.definition.id,
+          operation: "GET /orders/{id}",
+          key: key,
+          source: "summary: An order that does not exist\n"
+        },
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    example
+  end
+
+  # What a save broadcasts. The test's own call after its send is ordered
+  # behind it, and the `send_update` the handler queues runs before the
+  # next render, which goes through the client proxy and could overtake a
+  # bare send.
+  defp changed(view, ctx) do
+    send(view.pid, {:api_definitions_changed, ctx.tenant.id})
+    _state = :sys.get_state(view.pid)
+    _html = render(view)
+  end
+
+  describe "Save as example" do
+    test "an exchange's menu opens a new example of its operation, filled in", ctx do
+      exchange =
+        create_http_exchange(ctx.tenant, %{
+          url: "https://#{@host}/orders/o-7?utm=x",
+          request_headers: %{"authorization" => "Bearer secret", "user-agent" => "curl"},
+          response_headers: %{"content-type" => "application/json"},
+          response_text_body: ~s({"id":"o-7"}),
+          response_storage_type: :inline_text,
+          response_body_size: 12
+        })
+
+      view = mount_workbench(ctx.conn, "exchange:#{exchange.id}")
+      menu = "#actions_dropdown_p0-wb-exchange-detail_#{exchange.id}"
+      view |> element("#{menu} button[phx-click='save_as_example']") |> render_click()
+
+      key = ExampleItem.key(ctx.tenant.id, {:new, ctx.definition.id, "GET /orders/{id}"})
+      assert key in tab_keys(view)
+      open(view, key)
+
+      text = view |> element("#p0-api-example-body") |> render()
+      assert text =~ "o-7"
+      refute text =~ "secret"
+      assert has_element?(view, "#p0-api-example-left-out", "header authorization (never taken)")
+      assert has_element?(view, "#p0-api-example-left-out", "query parameter utm")
+    end
+
+    test "an exchange no definition covers says why", ctx do
+      exchange = create_http_exchange(ctx.tenant, %{url: "https://elsewhere.example.test/x"})
+      view = mount_workbench(ctx.conn, "exchange:#{exchange.id}")
+      menu = "#actions_dropdown_p0-wb-exchange-detail_#{exchange.id}"
+
+      view |> element("#{menu} button[phx-click='save_as_example']") |> render_click()
+
+      assert_push_event(view, "notification", %{
+        type: "error",
+        message: "No API definition covers elsewhere.example.test"
+      })
     end
   end
 
@@ -369,6 +441,15 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
                "##{Workbench.item_dom_id(key)}-replay-example",
                "An order that exists"
              )
+
+      # Expected: what the example lists, checked once a response is in.
+      assert has_element?(
+               view,
+               "##{Workbench.item_dom_id(key)}-replay-expected-response-0",
+               "200 · application/json"
+             )
+
+      refute has_element?(view, "##{Workbench.item_dom_id(key)}-replay-expected-checks")
     end
 
     test "through a pipeline: under the pipeline's name", ctx do

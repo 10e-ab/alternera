@@ -1033,7 +1033,13 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   defp offer(socket, %{type: module} = tab, message) do
     %{tabs: tabs, current_user: user} = socket.assigns
-    ctx = %{current_user: user, tenant_id: tab.tenant_id, shown?: tab.key in Tabs.drawn(tabs)}
+
+    ctx = %{
+      current_user: user,
+      tenant_id: tab.tenant_id,
+      shown?: tab.key in Tabs.drawn(tabs),
+      pane: Tabs.pane_of(tabs, tab.key)
+    }
 
     with true <- implements?(module, :handle_info, 3),
          {:ok, state, effects} <- module.handle_info(message, tab, ctx) do
