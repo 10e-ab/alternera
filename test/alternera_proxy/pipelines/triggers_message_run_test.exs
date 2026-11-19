@@ -15,9 +15,12 @@ defmodule AlterneraProxy.Pipelines.TriggersMessageRunTest do
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.Trigger
   alias AlterneraProxy.Pipelines.Triggers.MessageRun
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Repo
   alias AlterneraProxy.Settings
   alias AlterneraProxy.TrafficRepo
 
@@ -177,6 +180,85 @@ defmodule AlterneraProxy.Pipelines.TriggersMessageRunTest do
              MessageRun.run(trigger, message(%{attributes: %{"k" => <<0xFF, 0xFE>>}}))
 
     assert error =~ "cannot be passed as the input message"
+  end
+
+  describe "the schema of the input message" do
+    defp with_schema(schema),
+      do: %{
+        parameters: [
+          %{"name" => "message", "type" => "json", "required" => true, "schema" => schema},
+          %{"name" => "region", "required" => false}
+        ]
+      }
+
+    @envelope %{
+      "type" => "object",
+      "required" => ["json"],
+      "properties" => %{
+        "json" => %{"type" => "object", "required" => ["order"]}
+      }
+    }
+
+    test "a message that does not match it fails at once, unfit, naming the mismatch", ctx do
+      trigger =
+        consumer(
+          ctx,
+          [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}],
+          %{},
+          with_schema(@envelope)
+        )
+
+      assert %{outcome: :done, status: 200, unfit: false} = MessageRun.run(trigger, message())
+
+      assert %{outcome: :failed, exchange_id: nil, status: nil, unfit: true, error: error} =
+               MessageRun.run(trigger, message(%{body: ~s({"serial": 7})}))
+
+      assert error =~ "does not match the schema of the input message"
+      assert error =~ "order"
+    end
+
+    test "a schema that cannot be read fails the run, not the message: it is retried", ctx do
+      {:ok, schema} =
+        Schema.create(%{tenant_id: ctx.tenant.id, name: "orders/Gone", body: @envelope},
+          authorize?: false,
+          tenant: ctx.tenant.id
+        )
+
+      trigger =
+        consumer(
+          ctx,
+          [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}],
+          %{},
+          with_schema("orders/Gone")
+        )
+
+      # Gone from under the pipeline, as a delete that its use would refuse.
+      Repo.query!("DELETE FROM pipeline_schemas WHERE id = $1", [Ecto.UUID.dump!(schema.id)])
+      Pipelines.Cache.clear(ctx.tenant.id)
+
+      assert %{outcome: :failed, unfit: false, status: 500, error: error} =
+               MessageRun.run(trigger, message())
+
+      assert error =~ "orders/Gone"
+    end
+
+    test "a message passed without json for its size is not judged by it: it is retried",
+         ctx do
+      trigger =
+        consumer(
+          ctx,
+          [%{"id" => "r", "plugin" => "return", "settings" => %{"value" => ""}}],
+          %{},
+          Map.put(with_schema(@envelope), :body_max_bytes, 0)
+        )
+
+      cap = max(Settings.get_body_inspect_max_bytes(ctx.tenant.id), Location.max_var_bytes())
+      body = Jason.encode!(%{"order" => 7, "s" => String.duplicate("x", cap)})
+
+      # Binding still refuses the null json, as a failure of the run.
+      assert %{outcome: :failed, unfit: false, status: 500} =
+               MessageRun.run(trigger, message(%{body: body}))
+    end
   end
 
   test "the pipeline's On error answers its run: a Validate failure is the step's 400", ctx do

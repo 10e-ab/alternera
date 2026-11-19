@@ -77,20 +77,25 @@ defmodule AlterneraProxy.Pipelines.Triggers.Run do
   # its pipeline, sent with the call fields `extra` (`url`, a trace, and for
   # a message's run its `method`, `headers` and `body`) over the run's own
   # (a `GET` with no headers): `result/0` with the answer's `status` and
-  # `headers` (nil and [] when none came). `Triggers.MessageRun` shares it.
-  @spec execute(Trigger.t(), (map(), keyword() -> map()), map()) :: map()
+  # `headers` (nil and [] when none came), and `unfit: true` when `build`
+  # refused the run (`{:unfit, reason}`). `Triggers.MessageRun` shares it.
+  @spec execute(Trigger.t(), (map(), keyword() -> map() | {:unfit, String.t()}), map()) ::
+          map()
   def execute(%Trigger{} = trigger, build, extra) do
     at = DateTime.utc_now()
     started = System.monotonic_time(:millisecond)
     exchange_id = Uniq.UUID.uuid7()
 
+    built = harness(trigger, build)
+    unfit? = match?({:unfit, _reason}, built)
+
     {outcome, error, recorded_id, status, headers} =
-      case harness(trigger, build) do
+      case built do
         {:ok, harness} -> call(trigger, harness, exchange_id, extra)
-        {:error, message} -> {:failed, message, nil, nil, []}
+        {refused, message} when refused in [:unfit, :error] -> {:failed, message, nil, nil, []}
       end
 
-    %{
+    result = %{
       outcome: outcome,
       at: at,
       duration_ms: System.monotonic_time(:millisecond) - started,
@@ -99,15 +104,22 @@ defmodule AlterneraProxy.Pipelines.Triggers.Run do
       status: status,
       headers: headers
     }
+
+    if unfit?, do: Map.put(result, :unfit, true), else: result
   end
 
   # The pipeline as a Call step finds it (`Pipelines.CallTargets`): the one
   # the proxy serves (its released revision under releases), enabled, with
-  # its sections prepared.
+  # its sections prepared. `build` may refuse the run with `{:unfit,
+  # reason}` (`MessageRun`: a message the pipeline cannot take): no call
+  # is made, and the result is marked `unfit`.
   defp harness(trigger, build) do
     case CallTargets.fetch(trigger.tenant_id, trigger.pipeline_id) do
       {:ok, prepared} ->
-        {:ok, build.(prepared, tenant_id: trigger.tenant_id, timeout_ms: trigger.timeout_ms)}
+        case build.(prepared, tenant_id: trigger.tenant_id, timeout_ms: trigger.timeout_ms) do
+          {:unfit, reason} -> {:unfit, reason}
+          %{} = harness -> {:ok, harness}
+        end
 
       :error ->
         {:error, "the pipeline is disabled, not served, or no longer exists"}
