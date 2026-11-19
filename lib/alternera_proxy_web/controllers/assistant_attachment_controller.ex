@@ -46,6 +46,10 @@ defmodule AlterneraProxyWeb.AssistantAttachmentController do
     end
   end
 
+  # The type is one `Attachments.signature/1` read from the bytes (PNG,
+  # JPEG, GIF or WebP, never SVG or HTML), served with `nosniff` and a
+  # sandboxing CSP.
+  # sobelow_skip ["XSS.ContentType"]
   defp deliver(conn, %{kind: :image} = attachment) do
     conn
     |> put_resp_content_type(attachment.media_type, nil)
