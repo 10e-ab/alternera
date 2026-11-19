@@ -285,6 +285,39 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ValidateApiStepTest do
     end
   end
 
+  describe "readOnly and writeOnly" do
+    test "a request need not send a required readOnly property", ctx do
+      pet = %{
+        "type" => "object",
+        "required" => ["id", "name"],
+        "properties" => %{
+          "id" => %{"type" => "string", "readOnly" => true},
+          "name" => %{"type" => "string"}
+        }
+      }
+
+      paths = %{
+        "/pets" => %{
+          "post" => %{
+            "requestBody" => %{"content" => %{"application/json" => %{"schema" => pet}}},
+            "responses" => %{"201" => %{"description" => "created"}}
+          }
+        }
+      }
+
+      definition!(ctx, "Pets", paths)
+      settings = %{"api_definition" => "Pets"}
+
+      fits = run(ctx, settings, "https://#{@host}/v1/pets", ~s({"name":"Rex"}))
+      assert fits =~ ~s(summary: %{operation: "POST /pets", validated: true})
+
+      missing = run(ctx, settings, "https://#{@host}/v1/pets", ~s({"id":"p1"}))
+      assert missing =~ ~s(type: "validation")
+      assert missing =~ "name"
+      refute missing =~ "missing id"
+    end
+  end
+
   describe "Drift" do
     test "counts the body and responses the step checks as the same", ctx do
       definition = definition!(ctx)

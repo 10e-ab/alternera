@@ -21,6 +21,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
     * `responses`: each status as the document keys it, with its `content`
       and its `headers` (name, required, schema; `Content-Type` left out).
 
+  A body's schema is as its direction sees it (`ReadWriteOnly`): a
+  request body's `required` names no `readOnly` property, a response's
+  no `writeOnly` one.
+
   A `$ref` to `#/components/parameters`, `requestBodies`, `responses` or
   `headers` is followed inside the document. In a schema, a `$ref` to
   `#/components/schemas/<name>` is rewritten to the same schema embedded
@@ -33,6 +37,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
   """
 
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ReadWriteOnly
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
 
   @draft_2020_12 "https://json-schema.org/draft/2020-12/schema"
@@ -172,7 +177,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
   defp request_body(document, body, lookup) do
     case follow(document, body) do
       %{} = body ->
-        with {:ok, content} <- content(document, body["content"], lookup) do
+        with {:ok, content} <- content(document, body["content"], lookup, :request) do
           {:ok, %{"required" => body["required"] == true, "content" => content}}
         end
 
@@ -187,7 +192,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
     |> collect(fn {status, response} ->
       case follow(document, response) do
         %{} = response ->
-          with {:ok, content} <- content(document, response["content"], lookup),
+          with {:ok, content} <- content(document, response["content"], lookup, :response),
                {:ok, headers} <- response_headers(document, response["headers"], lookup) do
             {:ok, {to_string(status), %{"content" => content, "headers" => headers}}}
           end
@@ -204,12 +209,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
 
   defp responses(_document, _responses, _lookup), do: {:ok, %{}}
 
-  defp content(document, %{} = content, lookup) do
+  # A body's schemas, each as its direction sees it (`ReadWriteOnly`).
+  defp content(document, %{} = content, lookup, direction) do
     content
     |> Enum.sort()
     |> collect(fn
       {type, %{"schema" => %{} = schema}} ->
-        with {:ok, schema} <- schema(document, schema, lookup), do: {:ok, {type, schema}}
+        with {:ok, schema} <- schema(document, schema, lookup),
+             do: {:ok, {type, ReadWriteOnly.for_direction(schema, direction)}}
 
       {type, _media} ->
         {:ok, {type, nil}}
@@ -220,7 +227,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
     end
   end
 
-  defp content(_document, _content, _lookup), do: {:ok, %{}}
+  defp content(_document, _content, _lookup, _direction), do: {:ok, %{}}
 
   defp response_headers(document, %{} = headers, lookup) do
     headers

@@ -7013,10 +7013,9 @@ the type: a string by its `format`, padded to `minLength` and cut to
 value); an integer inside its bounds, one past an exclusive one; a
 number inside its bounds, the middle of a range with an exclusive bound;
 either on `multipleOf`; an array of `minItems` items, one when unbounded
-and three at most; an object with every property but an optional
-`readOnly` one in a request body and an optional `writeOnly` one in a
-response (a required one stays, since the fit check and Validate API
-hold `required` in both directions). `allOf` is merged,
+and three at most; an object with every property but a `readOnly` one
+in a request body and a `writeOnly` one in a response (unless `required`
+names it, which a compiled body schema does not). `allOf` is merged,
 the first non-`null` choice of `oneOf`/`anyOf` taken with the
 properties and `required` beside it, and keywords that only annotate
 (`description`, `nullable`, …) are no part of a value. A `$ref` resolves
@@ -7205,7 +7204,21 @@ schema self-contained: `$schema` 2020-12 when it has none, each
 `#/components/schemas/X` it reaches embedded as `$defs["openapi:X"]`
 with the references rewritten, then `SchemaRegistry.Closure.resolve/2`
 for its `registry:` references through the same lookup the step's own
-schema fields use. A reference to a missing component or registry schema
+schema fields use. Each body schema is then made as its direction sees
+it (`ApiDefinitions.ReadWriteOnly.for_direction/2`): a request body's
+`required` loses each property marked `readOnly`, a response's each one
+marked `writeOnly`, since OpenAPI makes such a `required` apply to the
+other direction only and a JSON Schema validator would hold it both
+ways. The mark is read where the property is declared, through its
+`$ref`s, in any part of an `allOf` around it, or in every non-null
+choice of an `anyOf`/`oneOf`; a `required` loses the names marked in its
+own object and in the `allOf` parts that object is composed of, their
+`$ref`s followed. A property sent the wrong way is not refused (OpenAPI
+says SHOULD NOT). Every check that reads a compiled definition
+(Validate API, an example's fit, the drift from traffic, a Try's
+Expected panel) gets the same, and the drift report's Answers fact
+(`ApiDefinitions.Answers`) applies it to the response schema it checks a
+Respond step's body against. A reference to a missing component or registry schema
 fails the preparation with the operation's key. A `:document` field
 (Serve API definition, xref:plugins.adoc#serve-api-plugin[its chapter])
 takes `StepSettings.document/3` instead of `Compile`, at the same draft

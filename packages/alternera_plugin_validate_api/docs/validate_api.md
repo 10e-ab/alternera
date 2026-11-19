@@ -123,6 +123,11 @@ for being there. Cookie parameters are not checked, and neither are
 `Accept`, `Content-Type` and `Authorization` header parameters, which
 OpenAPI says to ignore.
 
+A property the schema marks `readOnly` need not be in a request body even
+when `required` names it, and one marked `writeOnly` need not be in a
+response body: OpenAPI makes such a `required` apply to the other
+direction only. Sending one the wrong way is not a mismatch.
+
 A body is checked when its media type is JSON (`application/json` or a
 `+json` type) and the definition gives it a schema; a body of another type
 the definition lists is accepted as it is. A request body the operation

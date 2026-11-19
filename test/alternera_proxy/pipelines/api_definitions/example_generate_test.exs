@@ -276,6 +276,44 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerateTest do
     assert {:ok, %{"id" => _, "name" => _, "password" => _}} = ExampleGenerate.value(schema)
   end
 
+  test "a compiled body leaves out a required readOnly or writeOnly property, and fits" do
+    pet = %{
+      "type" => "object",
+      "required" => ["id", "password", "name"],
+      "properties" => %{
+        "id" => %{"type" => "string", "readOnly" => true},
+        "password" => %{"type" => "string", "writeOnly" => true},
+        "name" => %{"type" => "string"}
+      }
+    }
+
+    content = %{"application/json" => %{"schema" => pet}}
+
+    document = %{
+      "openapi" => "3.1.0",
+      "info" => %{"title" => "Pets", "version" => "1"},
+      "paths" => %{
+        "/pets" => %{
+          "post" => %{
+            "requestBody" => %{"content" => content},
+            "responses" => %{"201" => %{"description" => "made", "content" => content}}
+          }
+        }
+      }
+    }
+
+    {:ok, compiled} =
+      Compile.compile(
+        %{name: "Pets", revision: 1, base_path: nil, document: document},
+        fn _name -> :error end
+      )
+
+    assert {:ok, body} = ExampleGenerate.scenario(compiled, document, "POST /pets")
+    assert body["request"]["body"]["value"] == %{"name" => "string", "password" => "string"}
+    assert [%{"value" => %{"name" => "string", "id" => "string"}}] = body["responses"]
+    assert ExampleFit.check(compiled, %{operation: "POST /pets", body: body}) == []
+  end
+
   test "required cookies are filled and a writable media type is preferred" do
     document = %{
       "openapi" => "3.1.0",
