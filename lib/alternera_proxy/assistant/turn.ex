@@ -379,106 +379,120 @@ defmodule AlterneraProxy.Assistant.Turn do
     end
   end
 
-  defp handle_parsed(line, state) do
-    case Parser.parse_line(line) do
-      {:text_delta, text} ->
-        timer = state.batch_timer || Process.send_after(self(), :flush_text, state.batch_ms)
-        %{state | text: [state.text | text], batch_timer: timer}
+  defp handle_parsed(line, state), do: on_parsed(Parser.parse_line(line), line, state)
 
-      {:skip, :not_json} ->
-        Logger.warning(
-          "Assistant #{state.label}: non-JSON line from the agent: #{String.slice(line, 0, 200)}"
-        )
+  defp on_parsed({:text_delta, text}, _line, state) do
+    timer = state.batch_timer || Process.send_after(self(), :flush_text, state.batch_ms)
+    %{state | text: [state.text | text], batch_timer: timer}
+  end
 
-        state
+  defp on_parsed({:skip, :not_json}, line, state) do
+    Logger.warning(
+      "Assistant #{state.label}: non-JSON line from the agent: #{String.slice(line, 0, 200)}"
+    )
 
-      # The CLI answered a task's notification by itself: the `result` line
-      # that closes that answer is not the end of the user's turn, which
-      # comes next (a model call can be silent for longer than the wait).
-      {:skip, :synthetic} ->
-        Map.put(state, :notification_answer?, true)
+    state
+  end
 
-      {:skip, _reason} ->
-        state
+  # The CLI answered a task's notification by itself: the `result` line
+  # that closes that answer is not the end of the user's turn, which
+  # comes next (a model call can be silent for longer than the wait).
+  defp on_parsed({:skip, :synthetic}, _line, state) do
+    Map.put(state, :notification_answer?, true)
+  end
 
-      {:mcp_failed, server, status} = event ->
-        Logger.error("Assistant #{state.label}: MCP server #{server} is #{status} in the agent")
-        %{state | outcome: {:error, event}}
+  defp on_parsed({:skip, _reason}, _line, state) do
+    state
+  end
 
-      {:init, %{permission_mode: mode}} = event ->
-        if expected_mode?(mode, state.spec) do
-          send(state.owner, {:turn_event, self(), event})
-          state
-        else
-          # The CLI ignored --permission-mode (a renamed value, a new version,
-          # a mode this login cannot use): it would run tools under other
-          # rules than the conversation shows. Stop before it acts.
-          Logger.error(
-            "Assistant #{state.label}: the agent runs in permission mode #{inspect(mode)}, not #{inspect(requested_mode(state.spec))}; stopping it"
-          )
+  defp on_parsed({:mcp_failed, server, status} = event, _line, state) do
+    Logger.error("Assistant #{state.label}: MCP server #{server} is #{status} in the agent")
+    %{state | outcome: {:error, event}}
+  end
 
-          send(state.owner, {:turn_event, self(), event})
-          %{state | outcome: {:error, {:permission_mode, mode}}}
-        end
+  defp on_parsed({:init, %{permission_mode: mode}} = event, _line, state) do
+    if expected_mode?(mode, state.spec) do
+      send(state.owner, {:turn_event, self(), event})
+      state
+    else
+      # The CLI ignored --permission-mode (a renamed value, a new version,
+      # a mode this login cannot use): it would run tools under other
+      # rules than the conversation shows. Stop before it acts.
+      Logger.error(
+        "Assistant #{state.label}: the agent runs in permission mode #{inspect(mode)}, not #{inspect(requested_mode(state.spec))}; stopping it"
+      )
 
-      # Not the end of the user's turn: the CLI answered a task's
-      # notification by itself (with or without its "No response
-      # requested."), which takes no model call (`num_turns` 0), or it still
-      # has turns queued. The user's message comes next, and its model call
-      # can be silent for longer than the exit wait.
-      {:result, %{queued_turns: queued, num_turns: turns} = result} = event
-      when (is_map_key(state, :notification_answer?) and
-              :erlang.map_get(:notification_answer?, state)) or queued > 0 or turns == 0 ->
-        state = flush_text(state)
-        send(state.owner, {:turn_event, self(), event})
-
-        Logger.info(
-          "Assistant #{state.label}: a result with more to come (#{turns || "?"} agent " <>
-            "turns, #{queued} queued); the turn goes on"
-        )
-
-        # Kept as the turn's result until a later one replaces it: an agent
-        # that exits after it (a session it no longer has, a Stop before the
-        # first model call) is judged on it. Only the exit wait is not armed.
-        Map.merge(state, %{notification_answer?: false, result: result})
-
-      {:result, result} = event ->
-        state = flush_text(state)
-        send(state.owner, {:turn_event, self(), event})
-
-        if map_size(tasks_of(state)) > 0 do
-          Logger.info(
-            "Assistant #{state.label}: result with #{map_size(tasks_of(state))} task(s) still running; waiting for them"
-          )
-        end
-
-        arm_exit_wait(%{state | result: result})
-
-      # Only a task in the background outlives a `result` line: one in the
-      # foreground blocks its tool call, and its end comes as that call's
-      # result (no task_notification may follow), so it is not tracked.
-      {:task_started, %{backgrounded?: false}} = event ->
-        state = flush_text(state)
-        send(state.owner, {:turn_event, self(), event})
-        state
-
-      {:task_started, task} = event ->
-        state = flush_text(state)
-        send(state.owner, {:turn_event, self(), event})
-        tasks = Map.put(tasks_of(state), task.task_id, task)
-        if Map.get(state, :exit_timer), do: Process.cancel_timer(Map.get(state, :exit_timer))
-        Map.merge(state, %{tasks: tasks, exit_timer: nil})
-
-      {:task_ended, ending} = event ->
-        state = flush_text(state)
-        send(state.owner, {:turn_event, self(), event})
-        arm_exit_wait(Map.put(state, :tasks, Map.delete(tasks_of(state), ending.task_id)))
-
-      event ->
-        state = flush_text(state)
-        send(state.owner, {:turn_event, self(), event})
-        state
+      send(state.owner, {:turn_event, self(), event})
+      %{state | outcome: {:error, {:permission_mode, mode}}}
     end
+  end
+
+  # Not the end of the user's turn: the CLI answered a task's
+  # notification by itself (with or without its "No response
+  # requested."), which takes no model call (`num_turns` 0), or it still
+  # has turns queued. The user's message comes next, and its model call
+  # can be silent for longer than the exit wait.
+  defp on_parsed(
+         {:result, %{queued_turns: queued, num_turns: turns} = result} = event,
+         _line,
+         state
+       )
+       when (is_map_key(state, :notification_answer?) and
+               :erlang.map_get(:notification_answer?, state)) or queued > 0 or turns == 0 do
+    state = flush_text(state)
+    send(state.owner, {:turn_event, self(), event})
+
+    Logger.info(
+      "Assistant #{state.label}: a result with more to come (#{turns || "?"} agent " <>
+        "turns, #{queued} queued); the turn goes on"
+    )
+
+    # Kept as the turn's result until a later one replaces it: an agent
+    # that exits after it (a session it no longer has, a Stop before the
+    # first model call) is judged on it. Only the exit wait is not armed.
+    Map.merge(state, %{notification_answer?: false, result: result})
+  end
+
+  defp on_parsed({:result, result} = event, _line, state) do
+    state = flush_text(state)
+    send(state.owner, {:turn_event, self(), event})
+
+    if map_size(tasks_of(state)) > 0 do
+      Logger.info(
+        "Assistant #{state.label}: result with #{map_size(tasks_of(state))} task(s) still running; waiting for them"
+      )
+    end
+
+    arm_exit_wait(%{state | result: result})
+  end
+
+  # Only a task in the background outlives a `result` line: one in the
+  # foreground blocks its tool call, and its end comes as that call's
+  # result (no task_notification may follow), so it is not tracked.
+  defp on_parsed({:task_started, %{backgrounded?: false}} = event, _line, state) do
+    state = flush_text(state)
+    send(state.owner, {:turn_event, self(), event})
+    state
+  end
+
+  defp on_parsed({:task_started, task} = event, _line, state) do
+    state = flush_text(state)
+    send(state.owner, {:turn_event, self(), event})
+    tasks = Map.put(tasks_of(state), task.task_id, task)
+    if Map.get(state, :exit_timer), do: Process.cancel_timer(Map.get(state, :exit_timer))
+    Map.merge(state, %{tasks: tasks, exit_timer: nil})
+  end
+
+  defp on_parsed({:task_ended, ending} = event, _line, state) do
+    state = flush_text(state)
+    send(state.owner, {:turn_event, self(), event})
+    arm_exit_wait(Map.put(state, :tasks, Map.delete(tasks_of(state), ending.task_id)))
+  end
+
+  defp on_parsed(event, _line, state) do
+    state = flush_text(state)
+    send(state.owner, {:turn_event, self(), event})
+    state
   end
 
   # A turn that started under older code (a code reload mid-turn, in

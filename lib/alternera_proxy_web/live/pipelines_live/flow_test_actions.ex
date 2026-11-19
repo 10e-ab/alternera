@@ -43,7 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
   the schedule, the pending updates of `tests` (per test id) and whether
   `user` may write tests.
   """
-  @spec extras(String.t(), [%PipelineTest{}], map(), term(), String.t()) :: map()
+  @spec extras(String.t(), [PipelineTest.t()], map(), term(), String.t()) :: map()
   def extras(pipeline_id, tests, before, user, tenant_id) do
     Map.merge(
       %{

@@ -652,7 +652,7 @@ defmodule AlterneraProxy.Mcp do
 
     tool :update_pipeline_test, AlterneraProxy.Mcp.PipelinesTools, :update_pipeline_test do
       description """
-      Change a pipeline test's name, labels, enabled flag, input, expectations, ignore rules or store seed. With expected_updated_at, refused as stale when the test changed after you read it. The same as PATCH /tenants/:tenant_id/pipeline-tests/:id.
+      Change the pipeline test fields you pass. With expected_updated_at, refused as stale when the test changed after you read it. The same as PATCH /tenants/:tenant_id/pipeline-tests/:id.
       """
     end
 

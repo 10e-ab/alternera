@@ -132,11 +132,7 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "store_seed" => Enum.map(test.store_seed || [], &seed/1),
       "expectations" => test.expectations || empty_expectations(),
       "ignored_headers" => ignored_header_names(ignored),
-      "ignored_paths" =>
-        for(
-          %{"path" => path} <- get_in(ignored, ["body", "ignored_field_patterns"]) || [],
-          do: path
-        ),
+      "ignored_paths" => ignored_paths(ignored),
       "staleness" => test.staleness || %{}
     }
   end
@@ -222,6 +218,10 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
     for entry <- get_in(ignored, ["headers", "ignored"]) || [],
         name = ignored_header_name(entry),
         do: name
+  end
+
+  defp ignored_paths(ignored) do
+    for %{"path" => path} <- get_in(ignored, ["body", "ignored_field_patterns"]) || [], do: path
   end
 
   @doc """
