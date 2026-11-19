@@ -134,6 +134,20 @@ defmodule AlterneraProxy.Mcp.ApiExampleToolsTest do
     assert DateTime.compare(second.updated_at, first.updated_at) == :gt
   end
 
+  test "an example made from the schemas fits and is not saved", ctx do
+    assert {:ok, %{source: source} = made} =
+             run(:generate_api_example, %{definition: "Shop", operation: "GET /orders/{id}"}, ctx)
+
+    refute Map.has_key?(made, :misfits)
+    assert source =~ "total: 1"
+    assert {:ok, %{count: 0}} = run(:list_api_examples, %{definition: "Shop"}, ctx)
+
+    assert {:error, error} =
+             run(:generate_api_example, %{definition: "Shop", operation: "GET /x"}, ctx)
+
+    assert Exception.message(error) =~ "No operation GET /x in Shop"
+  end
+
   test "a log viewer reads examples and cannot save one", ctx do
     viewer = %{ctx | actor: TestHelpers.member_with_key(ctx.tenant, :log_viewer)}
 

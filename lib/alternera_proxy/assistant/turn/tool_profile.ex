@@ -89,7 +89,8 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
       check_api_definition_traffic add_pipeline_to_api_definition
       get_api_definition_drift_fixes check_api_definition_drift_fixes
       apply_api_definition_drift_fixes
-      list_api_examples get_api_example save_api_example delete_api_example
+      list_api_examples get_api_example generate_api_example save_api_example
+      delete_api_example
       list_schemas get_schema save_schema list_schema_versions format_yaml
     ),
     reverse_sites:

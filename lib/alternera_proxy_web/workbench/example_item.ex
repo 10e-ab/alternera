@@ -24,9 +24,11 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   key (typed for a new example, from `[A-Za-z0-9._-]`), and the saved
   summary and description. Then the scenario's YAML in the shared code
   editor (the LuaEditor hook in its `yaml` language), filling the tab's
-  height; a new example starts from a skeleton of its operation: the
-  required parameters, the request body's first media type and the first
-  success status. Under it, for the saved text (`ApiExamples.Listing`):
+  height; a new example starts from values made from its operation's
+  schemas (`ApiDefinitions.ExampleGenerate`): every path parameter and
+  each required one, the request body and the first success status (only
+  the parameters, with empty values, and the media types when the
+  definition does not compile). Under it, for the saved text (`ApiExamples.Listing`):
   what the document no longer has of it (a detached example, whose body
   save is refused until it fits again), the values that do not fit their
   schemas (a warning, never a refusal), and what Try could not fill in.
@@ -52,6 +54,7 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   require Logger
 
   alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Pipelines.ApiExample
   alias AlterneraProxy.Pipelines.ApiExamples.Listing
@@ -67,6 +70,7 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   alias AlterneraProxyWeb.Workbench.ReplayItem
 
   @log "[Workbench.ExampleItem]"
+  @new_summary "What this scenario shows"
 
   # ---- Keys ------------------------------------------------------------------
 
@@ -348,7 +352,7 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   # ---- State -----------------------------------------------------------------
 
   defp new_state(tenant_id, definition, example, operation, user) do
-    source = if example, do: example.source, else: skeleton(definition.document, operation)
+    source = if example, do: example.source, else: skeleton(definition, operation)
 
     %{
       tenant_id: tenant_id,
@@ -373,12 +377,24 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   defp dirty?(state), do: state.source != state.saved_source
 
   @doc """
-  A new example's text for `operation` of `document`: a summary to replace,
-  the required parameters with empty values, the request body's first
-  media type and the first success status.
+  A new example's text for `operation` of `definition`: made from the
+  operation's schemas (`ExampleGenerate.scenario/4`) with a summary to
+  replace. When the definition does not compile, the required parameters
+  with empty values, the request body's first media type and the first
+  success status.
   """
-  @spec skeleton(map() | nil, String.t()) :: String.t()
-  def skeleton(document, operation) do
+  @spec skeleton(map(), String.t()) :: String.t()
+  def skeleton(definition, operation) do
+    with %{} = compiled <- Listing.compile(definition),
+         {:ok, body} <-
+           ExampleGenerate.scenario(compiled, definition.document, operation, @new_summary) do
+      YamlSource.write(body)
+    else
+      _none -> blank_skeleton(definition.document, operation)
+    end
+  end
+
+  defp blank_skeleton(document, operation) do
     case Examples.operation(document || %{}, operation) do
       {:ok, %{op: op, parameters: parameters, request_body: request_body}} ->
         request =
@@ -388,13 +404,13 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
           |> put_section(parameters, "header", "headers")
           |> put_body(request_body)
 
-        %{"summary" => "What this scenario shows"}
+        %{"summary" => @new_summary}
         |> then(&if(request == %{}, do: &1, else: Map.put(&1, "request", request)))
         |> Map.put("responses", [response(op["responses"])])
         |> YamlSource.write()
 
       :error ->
-        YamlSource.write(%{"summary" => "What this scenario shows"})
+        YamlSource.write(%{"summary" => @new_summary})
     end
   end
 

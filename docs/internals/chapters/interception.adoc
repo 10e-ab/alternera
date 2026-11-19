@@ -6968,7 +6968,7 @@ it is text, its media type the `Content-Type`. A required parameter the
 example does not give falls back to the parameter's `example`, then its
 schema's `examples[0]`, then its `default`. What it cannot write is a
 gap, returned as a phrase: a required parameter with none, an empty path
-value (a new example's blank, which would send an empty segment), a style other
+value (which would send an empty segment), a style other
 than OpenAPI's default (`simple` for path and header, `form` for query
 and cookie), an object value, an `externalValue` (never fetched), a
 structured value under a non-JSON type. The host and scheme are the
@@ -6986,6 +6986,45 @@ implements or wraps (`ApiDefinitions.PipelineStatus.of/3`). Compiling
 the document is its costly part, so `list/3` takes `compile/1`'s result
 from a caller that lists the same revision again: the definition's tab
 keeps it per revision and drops it when a registry schema changes.
+
+`ApiDefinitions.ExampleGenerate.scenario/4` makes a scenario from an
+operation of the compiled definition: every path parameter and each
+required query, header and cookie one (the parameter's own `example`,
+read from the document since the compiled form drops it, else a value
+from its schema; a cookie's schema is the document's, since the compiled
+operation has no cookies, and one that refers elsewhere gives
+`"string"`), the request body's first media type (JSON first, then one a
+value can be written under) and one response, the first success status
+(a numbered `2xx`, then `2XX`, then `default`) with its first media type
+and its required headers. A value is written only under a JSON, form or
+`text/plain` media type. `value/2` takes a schema's `const`,
+`examples[0]`, `example`, `default` or `enum[0]`, else makes one from
+the type: a string by its `format`, padded to `minLength` and cut to
+`maxLength` (a `pattern` is not followed, so the fit check names such a
+value); an integer inside its bounds, one past an exclusive one; a
+number inside its bounds, the middle of a range with an exclusive bound;
+either on `multipleOf`; an array of `minItems` items, one when unbounded
+and three at most; an object with every property but an optional
+`readOnly` one in a request body and an optional `writeOnly` one in a
+response (a required one stays, since the fit check and Validate API
+hold `required` in both directions). `allOf` is merged,
+the first non-`null` choice of `oneOf`/`anyOf` taken with the
+properties and `required` beside it, and keywords that only annotate
+(`description`, `nullable`, …) are no part of a value. A `$ref` resolves
+as a pointer from the current resource's root, through array indexes
+too, or as an embedded registry schema by its `$id`, and what its target
+says wins over its siblings; a `$ref` the walk is already inside keeps
+only required properties the second time and gives nothing the third,
+and the walk stops at depth 12. A new example's tab starts from it
+(`Workbench.ExampleItem.skeleton/2`, with the parameters left empty when
+the definition does not compile), and so does the assistant's
+`generate_api_example`, which saves nothing and returns the misfits.
+`ApiExamples.Generate` is the Examples sub-tab's **Generate examples**:
+`plan/3` lists the operations with no example (a detached one counts)
+and `run/2` creates one under the key `generated` for each operation of
+the confirmed plan that still has none, through the resource's create,
+collecting a refusal per operation rather than stopping. Both take the
+definition compiled from the tab, which keeps it per revision.
 
 `ApiDefinitions.ExampleExpect` is the **Expected** panel beside a
 **Try**'s response, pure. `expected/2` runs when the Try opens
@@ -7026,7 +7065,8 @@ filled through `{:fill_from_exchange, body, left_out}` unless that tab
 already holds unsaved text.
 
 `Mcp.ApiExampleTools` gives the assistant `list_api_examples`,
-`get_api_example`, `save_api_example` (create or update by operation and
+`get_api_example`, `generate_api_example` (the text above, unsaved),
+`save_api_example` (create or update by operation and
 key, through the resource's checks; misfits come back in the answer; a
 new key must pass `ApiExample.valid_new_key?/1`, the example tab's rule,
 while a stored one keeps the name an imported document gave it; an

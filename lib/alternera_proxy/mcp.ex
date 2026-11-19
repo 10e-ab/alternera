@@ -1346,6 +1346,10 @@ defmodule AlterneraProxy.Mcp do
       description "Read one API example's scenario as YAML."
     end
 
+    tool :generate_api_example, AlterneraProxy.Mcp.ApiExampleTools, :generate_api_example do
+      description "Make an API example's YAML from its operation's schemas, unsaved."
+    end
+
     tool :save_api_example, AlterneraProxy.Mcp.ApiExampleTools, :save_api_example do
       description "Create or change an API example of an operation."
     end

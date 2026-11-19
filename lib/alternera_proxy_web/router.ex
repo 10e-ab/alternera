@@ -429,6 +429,7 @@ defmodule AlterneraProxyWeb.Router do
         :delete_api_definition,
         :list_api_examples,
         :get_api_example,
+        :generate_api_example,
         :save_api_example,
         :delete_api_example,
         :list_usage_plans,

@@ -4,7 +4,9 @@ defmodule AlterneraProxy.Mcp.ApiExampleTools do
   scenarios its operations show, each a request and the responses it
   expects, named by operation and key (`ApiDefinitions.Examples` has the
   scenario format). List, read, save and delete, as the definition's
-  Examples sub-tab and an example's Workbench tab do.
+  Examples sub-tab and an example's Workbench tab do, and make one's text
+  from the operation's schemas (`ApiDefinitions.ExampleGenerate`), unsaved,
+  as a new example's tab starts.
 
   What the screens show beside a row is worked out here too
   (`ApiExamples.Listing`): `detached` (what the document no longer has of
@@ -23,8 +25,11 @@ defmodule AlterneraProxy.Mcp.ApiExampleTools do
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Mcp.ApiDefinitionTools
   alias AlterneraProxy.Mcp.ErrorLog
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate
   alias AlterneraProxy.Pipelines.ApiExample
   alias AlterneraProxy.Pipelines.ApiExamples.Listing
+  alias AlterneraProxy.Pipelines.YamlSource
 
   @definition "Definition name"
   @operation "METHOD /path"
@@ -66,6 +71,19 @@ defmodule AlterneraProxy.Mcp.ApiExampleTools do
             {:ok,
              definition |> Listing.row(example) |> row_json() |> Map.put(:source, example.source)}
           end
+        end)
+      end
+    end
+
+    action :generate_api_example, :map do
+      description "An example's YAML made from the operation's schemas; not saved."
+
+      argument :definition, :string, allow_nil?: false, description: @definition
+      argument :operation, :string, allow_nil?: false, description: @operation
+
+      run fn input, context ->
+        with_definition(context, "generate_api_example", input, fn definition, _opts ->
+          generate(definition, input.arguments.operation)
         end)
       end
     end
@@ -125,7 +143,7 @@ defmodule AlterneraProxy.Mcp.ApiExampleTools do
       authorize_if always()
     end
 
-    policy action([:list_api_examples, :get_api_example]) do
+    policy action([:list_api_examples, :get_api_example, :generate_api_example]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
@@ -180,6 +198,27 @@ defmodule AlterneraProxy.Mcp.ApiExampleTools do
       {:error, error} ->
         ErrorLog.log("read an API example", error)
         {:error, "Failed to read the example: #{ErrorMessage.detailed(error)}"}
+    end
+  end
+
+  # The scenario from the schemas, with what of it does not fit (a
+  # `pattern` the made value does not follow), for the agent to change
+  # and save.
+  defp generate(definition, operation) do
+    with %{} = compiled <- Listing.compile(definition),
+         {:ok, body} <- ExampleGenerate.scenario(compiled, definition.document, operation) do
+      misfits = ExampleFit.check(compiled, %{operation: operation, body: body})
+
+      {:ok,
+       %{source: YamlSource.write(body)}
+       |> then(&if(misfits == [], do: &1, else: Map.put(&1, :misfits, misfits)))}
+    else
+      nil ->
+        {:error, "#{definition.name} does not compile, so no schema can be read"}
+
+      :error ->
+        Logger.warning("MCP generate_api_example: no #{operation} in #{definition.name}")
+        {:error, "No operation #{operation} in #{definition.name}"}
     end
   end
 

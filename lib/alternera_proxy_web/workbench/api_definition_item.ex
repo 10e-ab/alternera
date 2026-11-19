@@ -11,7 +11,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   ## The tab
 
-  Six sub-tabs (`<.alternera_tabs>`), History only with version history
+  Seven sub-tabs (`<.alternera_tabs>`), History only with version history
   licensed:
 
     * **Drift**: `ApiDefinitions.Drift.report/2`, read when the tab opens,
@@ -78,6 +78,14 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       which the Workbench hands every tab). A definition without
       operations (one that only holds schemas) opens on this sub-tab; any
       other on Drift.
+    * **Examples**: the definition's examples (`ApiExamples.Listing`),
+      with their fit and Try; writers get New example for a picked
+      operation and Delete. **Generate examples** first shows its plan
+      (`ApiExamples.Generate.plan/3`: the operations without an example,
+      and how many it leaves alone) and, confirmed, makes one from the
+      schemas for each still without one under the key `generated`
+      (`Generate.run/2`),
+      naming any it could not make above the list.
     * **Releases**: the definition's releases
       (`ApiDefinitions.Versions.list_for_definition/3`), highest version
       first: version, the revision it was made from, who released it (an
@@ -140,6 +148,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.ApiExample
+  alias AlterneraProxy.Pipelines.ApiExamples.Generate, as: GenerateExamples
   alias AlterneraProxy.Pipelines.ApiExamples.Listing
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
@@ -171,6 +180,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   @release_parts %{"patch" => :patch, "minor" => :minor, "major" => :major}
   @empty_release_form %{"version" => "", "notes" => ""}
+
+  # The operations Generate examples' plan names before "and N more".
+  @generate_plan_shown 20
 
   @drift_filters [{"all", "All"}, {"drift", "Drift"}, {"not_implemented", "Not implemented"}]
   @drift_filter_values Enum.map(@drift_filters, &elem(&1, 0))
@@ -572,6 +584,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       # when a registry schema changes.
       examples_compiled: Map.get(keep, :examples_compiled),
       new_example_operation: Map.get(keep, :new_example_operation, ""),
+      # Generate examples' plan (`ApiExamples.Generate.plan/3`) while it
+      # asks to go ahead: nil otherwise, and after any read of the
+      # definition, so a plan never outlives the document it was made from.
+      generate_plan: nil,
       # The Releases sub-tab's list and preview: nil until the sub-tab is
       # shown; its form's text, kept across a save.
       releases: nil,
@@ -687,11 +703,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   defp with_examples(state, user) do
     %{definition: %{id: id, revision: revision} = definition} = state
 
-    compiled =
-      case state.examples_compiled do
-        {^id, ^revision, compiled} -> compiled
-        _other -> Listing.compile(definition)
-      end
+    compiled = examples_compiled(state)
 
     rows =
       case Listing.list(definition, user, compiled) do
@@ -700,6 +712,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       end
 
     %{state | examples: rows, examples_compiled: {id, revision, compiled}}
+  end
+
+  # The definition compiled, as the examples were last listed with it when
+  # that was this revision; compiled now otherwise.
+  defp examples_compiled(%{definition: %{id: id, revision: revision} = definition} = state) do
+    case state.examples_compiled do
+      {^id, ^revision, compiled} -> compiled
+      _other -> Listing.compile(definition)
+    end
   end
 
   # After a write elsewhere: the examples are read again where a sub-tab
@@ -1015,6 +1036,97 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       end
     end)
   end
+
+  # Generate examples, first step: what a run would make, shown to confirm.
+  def handle_event("generate_examples_plan", _params, socket) do
+    %{state: state, current_user: user} = socket.assigns
+
+    with_write(socket, "generate examples", fn socket ->
+      state = with_examples(state, user)
+
+      case state.examples do
+        :error ->
+          Logger.warning("#{@log} no examples of #{state.definition.id} read to plan generating")
+
+          push_state(socket, %{
+            state
+            | generate_plan: nil,
+              examples_error: "The examples could not be read."
+          })
+
+        rows ->
+          case GenerateExamples.plan(state.definition, Enum.map(rows, & &1.example),
+                 compiled: examples_compiled(state)
+               ) do
+            {:ok, plan} ->
+              push_state(socket, %{state | generate_plan: plan, examples_error: nil})
+
+            {:error, reason} ->
+              Logger.warning(
+                "#{@log} no examples of #{state.definition.id} to generate: #{reason}"
+              )
+
+              push_state(socket, %{state | generate_plan: nil, examples_error: reason})
+          end
+      end
+    end)
+  end
+
+  # Generate examples, confirmed: one per operation of the plan shown that
+  # still has none. With no plan (a read of the definition dropped it), no
+  # run: the button that sent this is gone.
+  def handle_event(
+        "generate_examples",
+        _params,
+        %{assigns: %{state: %{generate_plan: nil}}} = socket
+      ),
+      do: push_state(socket, socket.assigns.state)
+
+  def handle_event("generate_examples", _params, socket) do
+    %{state: %{generate_plan: plan} = state, current_user: user} = socket.assigns
+
+    with_write(socket, "generate examples", fn socket ->
+      state = %{state | generate_plan: nil}
+
+      case GenerateExamples.run(state.definition,
+             actor: user,
+             tenant: state.tenant_id,
+             operations: plan.operations,
+             compiled: examples_compiled(state)
+           ) do
+        {:ok, %{created: created, failed: failed}} ->
+          Enum.each(failed, fn %{operation: operation, reason: reason} ->
+            Logger.warning(
+              "#{@log} no example generated for #{operation} of #{state.definition.id}: #{reason}"
+            )
+          end)
+
+          error =
+            if failed != [],
+              do:
+                "Not generated: " <> Enum.map_join(failed, "; ", &"#{&1.operation}: #{&1.reason}")
+
+          count = length(created)
+
+          push_state(
+            socket,
+            with_examples(%{state | examples_error: error}, user),
+            [{:notify, :success, "#{count} #{plural(count, "example")} generated"}]
+          )
+
+        {:error, reason} ->
+          Logger.error(
+            "#{@log} examples of #{state.definition.id} of tenant #{state.tenant_id} not " <>
+              "generated: #{reason}"
+          )
+
+          push_state(socket, %{with_examples(state, user) | examples_error: reason})
+      end
+    end)
+  end
+
+  def handle_event("generate_examples_cancel", _params, socket),
+    do: push_state(socket, %{socket.assigns.state | generate_plan: nil})
 
   def handle_event("dismiss_examples_error", _params, socket),
     do: push_state(socket, %{socket.assigns.state | examples_error: nil})
@@ -3001,11 +3113,29 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New example
           </button>
         </.form>
+        <.alternera_button
+          :if={@state.can_write? and @operations != []}
+          id={@dom_prefix <> "api-definition-examples-generate"}
+          variant="secondary"
+          size="xs"
+          phx-click="generate_examples_plan"
+          phx-target={@myself}
+          title="Make an example from the schemas for every operation that has none"
+        >
+          <.icon name="hero-sparkles" class="w-3.5 h-3.5 mr-1" /> Generate examples
+        </.alternera_button>
       </div>
       <p class="text-xs text-gray-500 dark:text-gray-300">
         Scenarios of the operations: a request to Try and the responses it expects. Download and
         Serve API write them into the document as named examples.
       </p>
+
+      <.generate_plan
+        :if={@state.generate_plan}
+        id={@dom_prefix <> "api-definition-examples-generate"}
+        plan={@state.generate_plan}
+        myself={@myself}
+      />
 
       <.callout
         :if={@state.examples_error}
@@ -3062,6 +3192,82 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           <p class="text-sm text-gray-500 dark:text-gray-300">Reading the examples…</p>
       <% end %>
     </div>
+    """
+  end
+
+  attr :id, :string, required: true, doc: "the Generate examples button's id, the plan's prefix"
+  attr :plan, :map, required: true, doc: "`ApiExamples.Generate.plan/3`'s plan"
+  attr :myself, :any, required: true
+
+  # Generate examples' plan, asking to go ahead: the operations it would
+  # make an example of (the first `@generate_plan_shown`) and how many it
+  # leaves alone.
+  defp generate_plan(assigns) do
+    %{operations: operations, with_examples: with_examples} = assigns.plan
+    count = length(operations)
+
+    assigns =
+      assign(assigns,
+        count: count,
+        shown: Enum.take(operations, @generate_plan_shown),
+        more: max(count - @generate_plan_shown, 0),
+        with_examples: with_examples
+      )
+
+    ~H"""
+    <.callout kind={:info} size={:sm} id={@id <> "-plan"}>
+      <div class="space-y-2">
+        <%= if @count > 0 do %>
+          <p>
+            Generate an example, key <code class="font-mono">{GenerateExamples.key()}</code>, for {@count} {plural(
+              @count,
+              "operation"
+            )}:
+          </p>
+          <ul id={@id <> "-plan-operations"} class="font-mono text-xs space-y-0.5">
+            <li :for={operation <- @shown}>{operation}</li>
+            <li :if={@more > 0} class="font-sans">and {@more} more</li>
+          </ul>
+          <p :if={@with_examples > 0} id={@id <> "-plan-left"}>
+            {@with_examples} {if(@with_examples == 1,
+              do: "operation already has examples and is",
+              else: "operations already have examples and are"
+            )} left alone.
+          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <.alternera_button
+              id={@id <> "-confirm"}
+              variant="primary"
+              size="xs"
+              phx-click="generate_examples"
+              phx-target={@myself}
+            >
+              Generate {@count} {plural(@count, "example")}
+            </.alternera_button>
+            <.alternera_button
+              id={@id <> "-cancel"}
+              variant="secondary"
+              size="xs"
+              phx-click="generate_examples_cancel"
+              phx-target={@myself}
+            >
+              Cancel
+            </.alternera_button>
+          </div>
+        <% else %>
+          <p id={@id <> "-plan-none"}>Every operation has an example already; nothing to generate.</p>
+          <.alternera_button
+            id={@id <> "-cancel"}
+            variant="secondary"
+            size="xs"
+            phx-click="generate_examples_cancel"
+            phx-target={@myself}
+          >
+            Dismiss
+          </.alternera_button>
+        <% end %>
+      </div>
+    </.callout>
     """
   end
 
