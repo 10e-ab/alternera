@@ -160,6 +160,13 @@ defmodule AlterneraProxy.Pipelines.Compiler do
     Module.concat([AlterneraProxy.CompiledPipelines, :"Tenant#{clean_tenant_id}_v#{version}"])
   end
 
+  defp build_entries(pipelines, lookup) do
+    pipelines
+    |> Enum.map(&build_entry(&1, lookup))
+    |> Enum.reject(&(&1 == :never_matches))
+    |> Enum.with_index()
+  end
+
   defp generate_optimized_module(module_name, pipelines, compiler_options) do
     sorted_pipelines =
       pipelines
@@ -169,19 +176,17 @@ defmodule AlterneraProxy.Pipelines.Compiler do
     # Extract compiler options for embedding
     record_execution = record_execution_option(compiler_options)
 
-    # The registry's bodies read once for the whole list
-    # (`SchemaRegistry.snapshot/2`), the tenant's: every pipeline here is.
-    lookup =
-      case sorted_pipelines do
-        [%{"tenant_id" => tenant_id} | _] -> SchemaRegistry.snapshot(tenant_id, :live)
-        _none -> nil
-      end
-
+    # The registry's bodies read once for the whole list, and only when a
+    # step names one (`SchemaRegistry.with_snapshot/3`), the tenant's:
+    # every pipeline here is.
     entries =
-      sorted_pipelines
-      |> Enum.map(&build_entry(&1, lookup))
-      |> Enum.reject(&(&1 == :never_matches))
-      |> Enum.with_index()
+      case sorted_pipelines do
+        [%{"tenant_id" => tenant_id} | _] ->
+          SchemaRegistry.with_snapshot(tenant_id, :live, &build_entries(sorted_pipelines, &1))
+
+        none ->
+          build_entries(none, nil)
+      end
 
     """
     defmodule #{module_name} do
