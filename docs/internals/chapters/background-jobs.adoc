@@ -334,9 +334,10 @@ error is the Call step's, but a pipeline's On error handling a failure of
 one of its own steps sees that step as `error.step_id`
 (`Runner.own_step/2`, by `error.step`'s `pipeline_id`), as on traffic; the
 run's recorded error still names `call-harness`. Nothing else
-calls a triggered pipeline, and without this a step's own status (a
-Validate step's 400, which a source trigger rejects) never reached the
-verdict: the run failed closed with 502, a retry. An Async step's run
+calls a triggered pipeline, so what answers a request the pipeline
+matched answers its run. Without an On error, a failed step's own
+status is the answer (a Validate step's 400, which a source trigger
+rejects). An Async step's run
 (`async_caller/3`, `on_error: false`) keeps the rule of a call.
 
 The answer is read up to 1 048 576 bytes. A status of 400 or more is a
@@ -652,7 +653,17 @@ variable's in the tenant (`body_inspect_max_bytes`, at least the floor):
 one that fits only without `json` is passed with `json` null, logged. One
 larger than the cap even then, or one that does not encode as JSON (an
 attribute that is not text), fails at once without an exchange and is
-marked `unfit`: every delivery would fail the same way. A `traceparent`
+marked `unfit`: every delivery would fail the same way. So does an input
+that does not match the schema the pipeline declares for its `message`
+parameter (`Declarations.schema_mismatch/2`, on the parameters as
+`CallTargets.fetch/2` prepared them): `MessageRun`'s caller answers
+`Run.execute/3` with `{:unfit, reason}` in place of a harness, and no
+call is made. A schema that could not be read is not the message's fault:
+binding fails the run with `input_error`, a 500, and the message is
+retried. So is an input passed with `json` null for its size: the
+check is skipped there, and binding decides. The body is not part of the input; a pipeline holds it to a
+schema as any request body, with a Validate step whose 400 the verdict
+rejects. A `traceparent`
 among the attributes puts the run in that trace. It is done only on a
 2xx answer. The harness carries `consumed` (the message's `message_id` and `receive_count`), which
 `Engine.build_execution_records/4` copies into the summary of the

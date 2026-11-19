@@ -230,6 +230,27 @@ defmodule AlterneraProxy.Pipelines.Declarations do
   """
   @spec schema_check(map(), term()) :: :ok | {:error, String.t()}
   def schema_check(parameter, value) do
+    case schema_result(parameter, value) do
+      {:mismatch, summary} -> {:error, "does not match its schema: #{summary}"}
+      result -> result
+    end
+  end
+
+  @doc """
+  What `value` breaks of `parameter`'s schema, as preparing resolved it,
+  summarised; nil when it matches, when the parameter has no schema, and
+  when the schema could not be read or is not valid, which is no fault of
+  the value (`schema_check/2` says those).
+  """
+  @spec schema_mismatch(map(), term()) :: String.t() | nil
+  def schema_mismatch(parameter, value) do
+    case schema_result(parameter, value) do
+      {:mismatch, summary} -> summary
+      _other -> nil
+    end
+  end
+
+  defp schema_result(parameter, value) do
     case {get(parameter, "schema"), get(parameter, "schema_error")} do
       {nil, _} ->
         :ok
@@ -246,7 +267,7 @@ defmodule AlterneraProxy.Pipelines.Declarations do
               :ok
 
             {:error, errors} ->
-              {:error, "does not match its schema: #{JsonSchema.summary(errors, 3)}"}
+              {:mismatch, JsonSchema.summary(errors, 3)}
 
             {:invalid_schema, reason} ->
               {:error, "its schema is not valid: #{reason}"}
@@ -447,6 +468,11 @@ defmodule AlterneraProxy.Pipelines.Declarations do
         []
     end
   end
+
+  @doc "The input parameter (`input_parameters/1`) named `name`, or nil."
+  @spec input_parameter(list() | nil, String.t()) :: map() | nil
+  def input_parameter(list, name),
+    do: list |> input_parameters() |> Enum.find(&(names([&1]) == [name]))
 
   @doc "The declared names, in order."
   @spec names(list() | nil) :: [String.t()]

@@ -215,6 +215,14 @@ many times it was delivered (`receive_count`) and when it was sent
 as an input, of type json. With **Record runs** on, each run is recorded
 as its own exchange, with the message's body as its request body.
 
+To hold messages to a schema, check the body as any request body: a
+Validate step naming a schema from the
+[schema registry](pipeline-schemas.md) refuses one that does not match
+with 400, and the message is rejected. A schema on the `message`
+parameter checks the rest (`id`, `attributes` and the others): a message
+that does not match it is rejected without a run, and the trigger's last
+runs say why.
+
 How the run ends decides what becomes of the message:
 
 | The run answers | The message |
@@ -224,6 +232,7 @@ How the run ends decides what becomes of the message:
 | anything else, or no answer | comes back later |
 | 413: a step refused a body over the pipeline's **Body limit** | is rejected |
 | no run: the message's attributes cannot be passed as the input `message` | is rejected |
+| no run: the input `message` does not match the schema its parameter declares | is rejected |
 
 A message that comes back waits the run's `Retry-After` when it gave one,
 else the trigger's retry time, doubled on each delivery up to its cap. A
@@ -232,10 +241,9 @@ sooner than a second, and the queue's own dead-letter settings move it
 once it has come back often enough. A 401 or 403 retries: fix the
 credential, and the messages are still there. A Fail step's status is the
 answer, so a pipeline decides with a Fail step: 422 to reject a message,
-503 to try it again. A failed step's own status reaches the answer only
-through On error: a Validate step that refuses a body fails with status
-400, which an On error answering with `${error.status}` passes on, so the
-message is rejected; without that it fails as 502 and comes back.
+503 to try it again. A failed step's own status is the answer too: a
+Validate step that refuses a body fails with status 400, so the message
+is rejected. An On error answers in its place when the pipeline has one.
 
 A message can be delivered more than once (a run whose answer was lost,
 an instance that stopped mid-run, a delete the queue refused), so make the

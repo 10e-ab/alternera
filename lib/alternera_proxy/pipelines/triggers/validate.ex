@@ -273,10 +273,7 @@ defmodule AlterneraProxy.Pipelines.Triggers.Validate do
   # (`Triggers.MessageRun`), which a pipeline that declares inputs must
   # declare, as json, or every run fails binding it.
   defp message_input(:source, pipeline, inputs) do
-    message =
-      pipeline.parameters
-      |> Declarations.input_parameters()
-      |> Enum.find(&(Declarations.names([&1]) == ["message"]))
+    message = Declarations.input_parameter(pipeline.parameters, "message")
 
     cond do
       Map.has_key?(inputs, "message") ->

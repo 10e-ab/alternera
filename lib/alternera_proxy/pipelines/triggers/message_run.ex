@@ -39,11 +39,22 @@ defmodule AlterneraProxy.Pipelines.Triggers.MessageRun do
   exchange, marked `unfit`, with an error that names the cause: every
   delivery would fail the same way, so the verdict rejects it rather than
   retrying it, and the cause is in the trigger's last runs.
+
+  So does a message whose input does not match the schema the pipeline
+  declares for its `message` parameter (a `json` parameter's `schema`,
+  read as the run reads it): it is `unfit`, refused before the call, with
+  the mismatch as its error. A schema that could not be read is the
+  pipeline's fault, not the message's: binding fails the run with
+  `input_error`, and the message is retried. So is one passed without
+  `json` for its size, whose fit the run does not judge: binding does. The body is not part of the
+  input: a pipeline checks it as any request body (a Validate step,
+  whose 400 the verdict rejects).
   """
 
   require Logger
 
   alias AlterneraProxy.Pipelines.CallHarness
+  alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Trigger
   alias AlterneraProxy.Pipelines.Triggers.Run
   alias AlterneraProxy.Plugin.Location
@@ -77,7 +88,7 @@ defmodule AlterneraProxy.Pipelines.Triggers.MessageRun do
         {:ok, fitted} ->
           Run.execute(
             trigger,
-            &CallHarness.message_caller(&1, trigger.inputs, fitted, &2),
+            &caller(trigger, fitted, json_dropped?(input, fitted), &1, &2),
             Map.merge(request(trigger.name, message, input), trace(message))
           )
 
@@ -105,6 +116,41 @@ defmodule AlterneraProxy.Pipelines.Triggers.MessageRun do
     |> Map.put_new(:unfit, false)
     |> Map.merge(%{message_id: id, receive_count: Map.get(message, :receive_count)})
   end
+
+  # The harness of a run of `prepared` for `message` (the input), or
+  # `{:unfit, reason}` when the input does not match the schema the
+  # pipeline declares for its `message` parameter: every delivery of the
+  # message would fail binding it the same way. Not when `json` was left
+  # out for its size (`json_dropped?`): that is the cap's doing, not the
+  # message's, so binding decides and a failure is retried, as is one
+  # whose schema could not be read.
+  defp caller(trigger, message, json_dropped?, prepared, opts) do
+    case message_mismatch(Map.get(prepared, :parameters), message, json_dropped?) do
+      nil ->
+        CallHarness.message_caller(prepared, trigger.inputs, message, opts)
+
+      summary ->
+        reason = "the message does not match the schema of the input message: #{summary}"
+
+        Logger.warning(
+          "[Triggers.MessageRun] Trigger #{trigger.id} rejects message " <>
+            "#{inspect(message["id"])}: #{reason}"
+        )
+
+        {:unfit, reason}
+    end
+  end
+
+  defp message_mismatch(_parameters, _message, true), do: nil
+
+  defp message_mismatch(parameters, message, false) do
+    case Declarations.input_parameter(parameters, "message") do
+      nil -> nil
+      parameter -> Declarations.schema_mismatch(parameter, message)
+    end
+  end
+
+  defp json_dropped?(input, fitted), do: input["json"] != nil and fitted["json"] == nil
 
   @doc """
   The run's request for `message` of the trigger named `name`, as

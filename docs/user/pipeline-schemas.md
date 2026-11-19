@@ -163,6 +163,12 @@ same way when you save the step or the trigger, and Save refuses one
 the schema does not take. A value with a `${…}` or `{{…}}` template is
 only known when the call runs, and is checked then.
 
+A source trigger passes each message as the input `message`; one that
+does not match that parameter's schema is rejected without a run,
+rather than retried. The message's body is the run's request body, so
+hold it to a schema with a Validate step
+([Pipeline triggers](pipeline-triggers.md)).
+
 In the pipeline that declares the parameter, the template fields
 suggest the fields the schema declares as `${input.<name>.<field>}`
 (`${input.order.customer.email}`), up to four levels deep, after the
