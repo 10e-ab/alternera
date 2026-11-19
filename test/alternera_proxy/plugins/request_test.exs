@@ -55,6 +55,12 @@ defmodule AlterneraProxy.Plugins.RequestTest do
             {:ok, %{status: 200, headers: [], body: "held", exchange_id: "held"}}
           end
 
+        # A guard around the step that keeps the call waiting for its turn
+        # until the call's time is gone.
+        :turn_wait ->
+          Process.sleep(call.timeout_ms)
+          {:error, "timeout", "the call's time ran out waiting for its turn"}
+
         :crash ->
           raise "the stub crashed"
 
@@ -785,6 +791,19 @@ defmodule AlterneraProxy.Plugins.RequestTest do
                  type: "timeout",
                  status: 504,
                  message: "no complete response within the attempt's 150 ms"
+               }
+             } = run_within(retry, 2_000)
+    end
+
+    test "a turn waited for past the attempt's time keeps its reason" do
+      script([:turn_wait])
+      retry = %{"max_attempts" => 1, "attempt_timeout_ms" => 150}
+
+      assert %Result{
+               error: %Error{
+                 type: "timeout",
+                 message:
+                   "the call's time ran out waiting for its turn, within the attempt's 150 ms"
                }
              } = run_within(retry, 2_000)
     end

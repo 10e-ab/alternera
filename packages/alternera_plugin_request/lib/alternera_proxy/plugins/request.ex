@@ -1382,14 +1382,24 @@ defmodule AlterneraProxy.Plugins.Request do
   # A timeout of an attempt cut off by its own time says so: the step's
   # time may be far from over, and the next attempt goes ahead. A timeout
   # that came back before then (the service's own) keeps its message.
-  defp attempt_timed_out({{:error, "timeout", _message, status}, calls} = result, own, ms) do
+  defp attempt_timed_out({{:error, "timeout", message, status}, calls} = result, own, ms) do
     if remaining(own) == 0,
-      do:
-        {{:error, "timeout", "no complete response within the attempt's #{ms} ms", status}, calls},
+      do: {{:error, "timeout", attempt_message(message, ms), status}, calls},
       else: result
   end
 
   defp attempt_timed_out(result, _own, _ms), do: result
+
+  # The forward side and `follow/7` word a timeout by the time they were
+  # given, which here is the attempt's; any other reason (a guard's turn
+  # waited for) keeps its words, with the attempt's time added.
+  defp attempt_message("no complete response" <> _, ms),
+    do: "no complete response within the attempt's #{ms} ms"
+
+  defp attempt_message("the step's time ran out" <> _, ms),
+    do: "the attempt's #{ms} ms ran out before the call"
+
+  defp attempt_message(message, ms), do: "#{message}, within the attempt's #{ms} ms"
 
   # One attempt (`Outbound.call/3`), past the guards of the containers
   # around the step (`Pipelines.Guards`): what came back is reported to

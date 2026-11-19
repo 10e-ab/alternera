@@ -126,9 +126,12 @@ step's time. `attempts/6` gives an attempt the step's deadline, or with
 `attempt_timeout_ms` the earlier of that and its own
 (`attempt_deadline/2`), which `follow/7` hands the call as `timeout_ms`
 and its redirects share. A `timeout` that comes back once the attempt's
-own deadline has passed is renamed "no complete response within the
-attempt's N ms" (`attempt_timed_out/3`); one that came back earlier, or
-at the step's deadline, keeps its message. Whether another attempt goes
+own deadline has passed is reworded by the attempt's time
+(`attempt_timed_out/3`): "no complete response within the attempt's N ms"
+for a call cut off, "the attempt's N ms ran out before the call" for a
+redirect hop that found none left, and any other reason (a guard's turn
+waited for) keeps its words with ", within the attempt's N ms" added. One
+that came back earlier, or at the step's deadline, keeps its message. Whether another attempt goes
 ahead is still measured against the step's deadline. Its summary carries `calls`
 (`exchange_id`, `method`, `url`, `status`, `time_ms`, `time_us`,
 `attempt`), `attempts` and `outbound_us`, the calls' `time_us` summed: the
