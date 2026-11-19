@@ -270,6 +270,13 @@
     @apply bg-amber-700 text-white shadow-sm hover:bg-amber-800 focus-visible:ring-amber-500;
   }
 
+  /* Review N updates (the Tests page, a flow's Tests tab): solid amber with
+   * dark text, the colour of the Update pills it reviews. gray-900 on
+   * amber-500 is 9:1. */
+  .alternera-btn-updates {
+    @apply bg-amber-500 text-gray-900 shadow-sm hover:bg-amber-400 focus-visible:ring-amber-500;
+  }
+
   .alternera-btn-outline {
     @apply border-blue-300 bg-white text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-blue-900/30;
   }
@@ -1265,6 +1272,10 @@
   }
   .alternera-flow-called-by {
     @apply w-80 space-y-0.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800;
+  }
+  /* Triggers and API in a column right of the pipeline's card column. */
+  .alternera-flow-sheets-row {
+    @apply flex flex-row items-start gap-2;
   }
   /* The pipeline's card and the boxes under it (Called by or Wrapped by,
    * then Calls): one column, evenly apart. */

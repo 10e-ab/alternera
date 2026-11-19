@@ -19,6 +19,8 @@
 %%     calls that tool for real; a deny turns the recorded tool_result into
 %%     the denial the CLI would report;
 %%   * <name>.stderr goes to stderr, <name>.exit is the exit status.
+%%   * a {"type":"fake_sleep","ms":N} line is not written: the replay
+%%     pauses N ms there;
 %% Env: FAKE_AGENT_DELAY_MS (between stream events, default 5),
 %% FAKE_AGENT_SLEEP_BEFORE_RESULT, FAKE_AGENT_SLEEP_AT_END (seconds).
 
@@ -113,6 +115,11 @@ line(Line, St) ->
         <<"result">> ->
             sleep_env("FAKE_AGENT_SLEEP_BEFORE_RESULT"),
             out(Line),
+            St;
+        %% Not a CLI line: a pause in the replay (a model call that writes
+        %% nothing for a while, a background task at work).
+        <<"fake_sleep">> ->
+            timer:sleep(maps:get(<<"ms">>, Decoded, 0)),
             St;
         _ ->
             out(Line),

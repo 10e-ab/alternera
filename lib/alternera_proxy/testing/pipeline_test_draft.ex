@@ -22,7 +22,8 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
         "store_seed" => [%{"store" => "…", "key" => "…", "value" => "<JSON>", "age_ms" => 0, "ttl_ms" => nil}],
         "expectations" => %{"combinator" => "and", "assertions" => […], "groups" => []},
         "ignored_headers" => ["date"],
-        "ignored_paths" => ["$.requestId"]
+        "ignored_paths" => ["$.requestId"],
+        "staleness" => %{"compare" => "structure", "headers" => %{"upstream" => ["etag"]}}
       }
 
   A call test's input (`TestRun.call?/1`) adds `"kind" => "call"`,
@@ -96,7 +97,8 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "store_seed" => [],
       "expectations" => empty_expectations(),
       "ignored_headers" => [],
-      "ignored_paths" => []
+      "ignored_paths" => [],
+      "staleness" => %{}
     }
   end
 
@@ -130,11 +132,8 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "store_seed" => Enum.map(test.store_seed || [], &seed/1),
       "expectations" => test.expectations || empty_expectations(),
       "ignored_headers" => ignored_header_names(ignored),
-      "ignored_paths" =>
-        for(
-          %{"path" => path} <- get_in(ignored, ["body", "ignored_field_patterns"]) || [],
-          do: path
-        )
+      "ignored_paths" => ignored_paths(ignored),
+      "staleness" => test.staleness || %{}
     }
   end
 
@@ -219,6 +218,10 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
     for entry <- get_in(ignored, ["headers", "ignored"]) || [],
         name = ignored_header_name(entry),
         do: name
+  end
+
+  defp ignored_paths(ignored) do
+    for %{"path" => path} <- get_in(ignored, ["body", "ignored_field_patterns"]) || [], do: path
   end
 
   @doc """
@@ -490,8 +493,17 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
          input_digest: PipelineTestFromExchange.digest(input),
          expectations: draft["expectations"] || empty_expectations(),
          ignored_diff_patterns: ignored(draft, original && original.ignored_diff_patterns),
+         staleness: staleness(draft, original),
          store_seed: seed
        }}
+    end
+  end
+
+  # A draft from before the setting keeps the stored one.
+  defp staleness(draft, original) do
+    case Map.fetch(draft, "staleness") do
+      {:ok, %{} = setting} -> setting
+      _none -> (original && original.staleness) || %{}
     end
   end
 

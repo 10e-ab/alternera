@@ -757,6 +757,10 @@ defmodule AlterneraProxy.Testing.IgnoreRuleMatcher do
     |> String.trim()
   end
 
+  # A structure-only diff (`Testing.StubDiff`) holds no size: its bodies
+  # differ in shape, which a size threshold does not judge.
+  defp below_size_threshold?(_body_rules, %{"comparison" => "structure"}), do: false
+
   defp below_size_threshold?(body_rules, diff_summary) do
     threshold = body_rules["ignored_size_change_threshold"]
     size_change = abs(Map.get(diff_summary, :size_change_bytes, 0))

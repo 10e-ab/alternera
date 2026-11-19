@@ -492,15 +492,25 @@ tool's name, a short summary of its input, and what it returned, or the
 error it got.
 
 - One answer at a time: a message you send while the agent is answering
-  (the button then reads **Queue**) joins the queue above the message
-  box, and the next one starts when the answer ends, with the page you
-  sent it from. The **×** beside a queued message takes it out. Up to 20
-  can wait.
+  (the button then reads **Queue**) waits above the message box, and
+  starts when the answer ends, with the page you sent it from. Only one
+  message waits: what you send after it joins its end, after a blank
+  line, and the page you sent the last part from is the one it carries.
+  The pencil beside it moves it back into the message box, ahead of
+  anything you have typed there, to edit and send again; the **×** takes
+  it out.
+- **Background agents**: when the assistant hands part of the work to an
+  agent that runs in the background, it is listed under *Working…* with
+  what it does, and the answer goes on until it ends. Its end is a line in
+  the conversation: finished, failed (with the start of what went wrong),
+  or stopped. A message you send meanwhile waits in the queue. **Stop**
+  ends background agents too, and a line says which ones it stopped.
 - **Stop**, beside *Working…* under the answer, ends the current answer.
   The line reads *Stopping…* until the agent has gone, which takes a few
   seconds at most. What the agent produced so far stays in the
-  conversation. A stopped or failed answer holds the queue: **Send
-  next** releases it, as does sending another message, which goes last.
+  conversation. A stopped or failed answer holds the queued message:
+  **Send now** sends it, as does sending another message, which joins
+  its end.
   The queue is kept only while the conversation is running, so a held
   queue is lost if the sidebar stays closed for about ten minutes.
 - Moving to another page does not interrupt an answer; the sidebar picks
@@ -669,6 +679,16 @@ until the conversation stops running or moves to another tenant, and
 the sidebar still lists each action it let through. **Deny** refuses it
 and the agent continues without it. A card not answered within ten
 minutes is denied, and says so.
+
+When the agent asks you to choose (*The assistant asks you to* … Answer a
+question), the card shows each question with its options and what each
+one means. Pick one, or several where the options are checkboxes, or
+write your own answer in the **Other** box (it is added to any options
+you picked), then **Answer**. A question you leave empty goes back
+unanswered. **Deny** sends no answer, and the agent goes on without one.
+A question the card cannot read says so and offers **Deny** alone.
+Such a card always waits for you: neither **Allow in this session** nor
+your auto-approval settings answer a question.
 
 A command or file tool you allow runs as the proxy's operating-system
 user: it can read what that user can read, its home folder included,

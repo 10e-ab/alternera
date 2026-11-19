@@ -505,6 +505,21 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     {:ok, state, []}
   end
 
+  # A pipeline test's update settled, checked or run anywhere (every tab
+  # hears it, `WorkbenchLive`): the Tests tab's counts are read again.
+  def handle_info(message, %{state: state}, _ctx)
+      when is_tuple(message) and
+             elem(message, 0) in [
+               :pipeline_test_updates_changed,
+               :pipeline_test_staleness_complete,
+               :pipeline_test_run
+             ],
+      do:
+        if(FlowTests.concerns?(state, message),
+          do: {:ok, FlowTests.refresh_counts(state), []},
+          else: {:ok, state, []}
+        )
+
   # The Parallel layout's editor (`FlowParallel`), with this tab's key as
   # its host tag: its messages, as the editor tab takes them.
   def handle_info(message, %{state: state}, ctx) do

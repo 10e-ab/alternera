@@ -22,16 +22,19 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   ## The queue
 
-  A message sent while a turn runs waits in the queue (at most 20,
-  `{:error, :queue_full}` beyond that) with the page context it was
-  sent from, and gets its `:user` row only when its turn starts.
-  `remove_queued/3` takes one out. Each finished turn starts the next
-  one, moving the conversation to the message's tenant first when they
-  differ.
+  A message sent while a turn runs waits in the queue with the page
+  context it was sent from, and gets its `:user` row only when its turn
+  starts. The queue holds one message: another sent while it waits joins
+  its end, after a blank line, and brings its page context, the newest
+  place the user wrote from, up to 100,000 characters in all
+  (`{:error, :queue_full}` beyond). `remove_queued/3` takes it out, and
+  `take_queued/3` takes it out and returns its text for the user to edit.
+  Each finished turn starts it, moving the conversation to the message's
+  tenant first when they differ.
 
   A turn that was stopped or failed holds the queue instead: what waits was
   written before that happened. `resume_queue/2` releases it, and so does
-  the next message sent, which goes to the end so the order stands. A
+  the next message sent, which joins its end so the order stands. A
   queued message that cannot start stays at the front of a held queue,
   with an `:error` row saying why. The queue lives in this process only, as
   proposals do: a server that stops loses it.
@@ -58,6 +61,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     `:turn_finished` once the agent has gone (a few seconds at most)
   * `{:turn_finished, turn_id, row}` — the `:result` or `:error` row
   * `{:queue_changed, %{items: [%{id, text}], held?: boolean}}`
+  * `{:background, turn_id, tasks}` — the turn's subagents still running in
+    the background (`background_view/1`, `[]` when none): the turn goes on
+    until they end, each end a `:system` row (finished, failed, stopped)
   * `{:conversation_changed, conversation}`
 
   The server stops `:idle_ms` (10 min) after the last turn when no sidebar
@@ -81,6 +87,14 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   `ask_permission/3` is called from the agent's MCP request
   (`AlterneraProxy.Assistant.Permissions`); the reply waits until
   `answer_permission/4` or the card's timeout. At most one card is open.
+
+  `AskUserQuestion` is not a permission: the agent asks the user to pick
+  among options. Its card always opens (no session grant or auto-approval
+  answers a question) and carries the questions, `card.questions`; the
+  sidebar answers it with `{:answers, %{question => answer}}`, and the
+  agent's call gets `{:ok, {:answered, answers}}`, which
+  `AlterneraProxy.Mcp.AssistantTools` hands to the tool as its `answers`
+  input.
   """
 
   use GenServer, restart: :temporary
@@ -116,9 +130,13 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.SystemActor
 
   @idle_ms 10 * 60_000
+  # The queued message, all the messages joined into it, at most: past it
+  # a message is refused (`{:error, :queue_full}`) rather than grow the one
+  # prompt the next turn sends without bound.
+  @max_queued_chars 100_000
   @proxy_tool_prefix "mcp__alternera_proxy__"
+  @ask_user_question "AskUserQuestion"
   @max_proposals 20
-  @max_queued 20
   @preview_chars 2048
   @title_length 120
 
@@ -169,6 +187,14 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   @spec remove_queued(pid(), struct(), String.t()) :: :ok | {:error, term()}
   def remove_queued(server, user, id),
     do: GenServer.call(server, {:remove_queued, id, user.id})
+
+  @doc """
+  Takes the queued message out and returns its text, for the user to edit
+  and send again. `{:error, :not_found}` once it has started.
+  """
+  @spec take_queued(pid(), struct(), String.t()) :: {:ok, String.t()} | {:error, term()}
+  def take_queued(server, user, id),
+    do: GenServer.call(server, {:take_queued, id, user.id})
 
   @doc "Releases a held queue: its first message starts now, unless a turn runs."
   @spec resume_queue(pid(), struct()) :: :ok | {:error, term()}
@@ -235,7 +261,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   @doc false
   @spec ask_permission(pid(), Permissions.request(), timeout()) ::
-          {:ok, :allowed | :denied | :timed_out} | {:error, term()}
+          {:ok, :allowed | {:answered, map()} | :denied | :timed_out} | {:error, term()}
   def ask_permission(server, request, timeout),
     do: GenServer.call(server, {:ask_permission, request}, timeout)
 
@@ -351,7 +377,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       stopping?: (state.turn && state.turn.stopping?) || false,
       streamed_text: (state.turn && IO.iodata_to_binary(state.turn.streamed)) || "",
       pending_permission: state.pending && state.pending.card,
-      queue: queue_view(state)
+      queue: queue_view(state),
+      background: background_view(state.turn)
     }
 
     {:reply, {:ok, snapshot}, cancel_idle(state)}
@@ -429,6 +456,25 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
       {_removed, queue} ->
         {:reply, :ok, put_queue(state, queue, state.queue_held? and queue != [])}
+    end
+  end
+
+  def handle_call({:take_queued, _id, user_id}, _from, state)
+      when user_id != state.conversation.user_id do
+    Logger.error(
+      "Assistant conversation #{state.conversation.id}: queue taken by user #{user_id}, not its owner"
+    )
+
+    {:reply, {:error, :not_owner}, state}
+  end
+
+  def handle_call({:take_queued, id, _user_id}, _from, state) do
+    case Enum.split_with(state.queue, &(&1.id == id)) do
+      {[], _queue} ->
+        {:reply, {:error, :not_found}, state}
+
+      {[item], queue} ->
+        {:reply, {:ok, item.text}, put_queue(state, queue, state.queue_held? and queue != [])}
     end
   end
 
@@ -606,6 +652,16 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     end
   end
 
+  # A question waits for the user's answer: nothing grants it.
+  def handle_call({:ask_permission, %{tool_name: @ask_user_question} = request}, from, state) do
+    if state.pending do
+      {:reply, {:error, :pending}, state}
+    else
+      details = card_details(state, request.tool_name, request.input)
+      {:noreply, open_card(state, request, details, from)}
+    end
+  end
+
   # Allowed for this session, then the user's auto-approval settings
   # (`AutoApprove`), come first: the agent's parallel calls arrive while a
   # card is open, and a granted one needs no card of its own.
@@ -624,6 +680,20 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       when user_id != state.conversation.user_id do
     {:reply, {:error, :not_owner}, state}
   end
+
+  def handle_call(
+        {:answer_permission, req_id, {:answers, answers}, _user_id},
+        _from,
+        %{pending: %{req_id: req_id, card: %{questions: [_ | _]}}} = state
+      ) do
+    Logger.info("Assistant conversation #{state.conversation.id}: question answered")
+    note = "answered in the sidebar: " <> answers_summary(answers)
+
+    {:reply, :ok, resolve_permission(state, :allowed, truncate(note), {:answered, answers})}
+  end
+
+  def handle_call({:answer_permission, _req_id, {:answers, _}, _user_id}, _from, state),
+    do: {:reply, {:error, :not_a_question}, state}
 
   def handle_call(
         {:answer_permission, req_id, decision, _user_id},
@@ -810,7 +880,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
             context_window: nil,
             context_tokens: nil,
             result: nil,
-            stopping?: false
+            stopping?: false,
+            tasks: %{}
           }
 
           broadcast(state, {:turn_started, turn_id, user_row})
@@ -846,15 +917,29 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       text == "" ->
         {:reply, {:error, :empty}, state}
 
-      length(state.queue) >= @max_queued ->
-        Logger.warning("Assistant conversation #{state.conversation.id}: the queue is full")
+      queued_length(state.queue) + String.length(text) > @max_queued_chars ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: the queued message is full " <>
+            "(#{@max_queued_chars} characters)"
+        )
+
         {:reply, {:error, :queue_full}, state}
 
       true ->
-        item = %{id: Ecto.UUID.generate(), text: text, page_context: page_context}
-        state = put_queue(state, state.queue ++ [item], state.queue_held?)
+        state = put_queue(state, join_queued(state.queue, text, page_context), state.queue_held?)
         {:reply, {:ok, :queued}, if(state.turn, do: state, else: run_next(state))}
     end
+  end
+
+  defp queued_length([%{text: text}]), do: String.length(text)
+  defp queued_length(_none), do: 0
+
+  # The queue holds one message: a new one joins the end of what waits.
+  defp join_queued([], text, page_context),
+    do: [%{id: Ecto.UUID.generate(), text: text, page_context: page_context}]
+
+  defp join_queued([item], text, page_context) do
+    [%{item | text: item.text <> "\n\n" <> text, page_context: page_context || item.page_context}]
   end
 
   defp run_next(%{queue: []} = state), do: state
@@ -1224,7 +1309,120 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     state
   end
 
+  # A subagent started in the background (see `Turn`): the sidebar shows
+  # it running until its end comes. One started in the foreground blocks
+  # its tool call, whose card already shows it.
+  defp handle_turn_event({:task_started, %{backgrounded?: true} = task}, state) do
+    task = Map.put(task, :started_at, DateTime.utc_now())
+
+    state =
+      put_in(state.turn[:tasks], Map.put(Map.get(state.turn, :tasks, %{}), task.task_id, task))
+
+    broadcast(state, {:background, state.turn.id, background_view(state.turn)})
+    state
+  end
+
+  # Its end, whatever it was, is a line in the conversation: the agent's
+  # own report reaches only the agent.
+  defp handle_turn_event({:task_ended, ending}, state) do
+    case Map.pop(Map.get(state.turn, :tasks, %{}), ending.task_id) do
+      {nil, _tasks} ->
+        state
+
+      {task, tasks} ->
+        state = put_in(state.turn[:tasks], tasks)
+
+        row =
+          append(state, %{
+            turn_id: state.turn.id,
+            kind: :system,
+            text: task_end_text(task, ending)
+          })
+
+        broadcast(state, {:message, state.turn.id, row})
+        broadcast(state, {:background, state.turn.id, background_view(state.turn)})
+        state
+    end
+  end
+
   defp handle_turn_event(_event, state), do: state
+
+  @doc false
+  # The background tasks running in `turn`, oldest first, as the sidebar
+  # shows them.
+  def background_view(%{tasks: tasks}) when map_size(tasks) > 0 do
+    tasks
+    |> Map.values()
+    |> Enum.sort_by(& &1.started_at, DateTime)
+    |> Enum.map(&Map.take(&1, [:task_id, :description, :subagent_type, :started_at]))
+  end
+
+  def background_view(_turn), do: []
+
+  @summary_chars 300
+
+  @doc false
+  def task_end_text(task, %{status: status} = ending) do
+    name = task_name(task)
+
+    case status do
+      "completed" ->
+        "Background agent #{name} finished."
+
+      "failed" ->
+        "Background agent #{name} failed" <> detail(ending.summary)
+
+      "stopped" ->
+        "Background agent #{name} was stopped" <>
+          if(ending.reason == "worker_restart",
+            do: ": its process restarted.",
+            else: "."
+          )
+
+      other ->
+        "Background agent #{name} ended (#{other})."
+    end
+  end
+
+  defp task_name(%{description: description}) when is_binary(description),
+    do: "“#{description}”"
+
+  defp task_name(_task), do: "(no description)"
+
+  defp detail(summary) when is_binary(summary) do
+    case String.trim(summary) do
+      "" ->
+        "."
+
+      text ->
+        ": " <>
+          String.slice(text, 0, @summary_chars) <>
+          if(String.length(text) > @summary_chars, do: "…", else: "")
+    end
+  end
+
+  defp detail(_summary), do: "."
+
+  # The turn ended (stopped, failed, past its ceiling, crashed) with tasks
+  # still running: the agent and they went with it.
+  defp end_tasks(%{tasks: tasks} = turn, state) when map_size(tasks) > 0 do
+    for task <- background_view(turn) do
+      row =
+        append(state, %{
+          turn_id: turn.id,
+          kind: :system,
+          text:
+            "Background agent #{task_name(task)} was stopped: the turn ended before it finished."
+        })
+
+      broadcast(state, {:message, turn.id, row})
+    end
+
+    broadcast(state, {:background, turn.id, []})
+    :ok
+  end
+
+  defp end_tasks(_turn, _state), do: :ok
 
   defp finish_turn(state, outcome) do
     %{turn: turn} = state
@@ -1234,6 +1432,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       if state.pending, do: resolve_permission(state, :denied, "the turn ended"), else: state
 
     keep_streamed_text(state, turn)
+    end_tasks(turn, state)
 
     {state, row} =
       case outcome do
@@ -1336,7 +1535,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     do:
       "This conversation runs on #{Backends.label(backend)}, which cannot run now (#{backend_problem(problem)}). Start a new conversation, or ask an administrator."
 
-  defp error_text(:ceiling), do: "The agent did not finish in time and was stopped."
+  defp error_text(:ceiling),
+    do:
+      "The assistant was stopped: it wrote nothing for 30 minutes, or ran past the 4-hour limit of one answer."
 
   defp error_text({:spawn_failed, reason}),
     do: "The agent could not be started: #{inspect(reason)}"
@@ -1379,7 +1580,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       target: target,
       change: change,
       expires_at: expires_at,
-      message_id: row && row.id
+      message_id: row && row.id,
+      questions: card_questions(request.tool_name, request.input)
     }
 
     timer = Process.send_after(self(), {:permission_timeout, req_id}, timeout)
@@ -1446,9 +1648,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     broadcast(state, {:message, turn_id, row})
   end
 
-  defp resolve_permission(%{pending: pending} = state, outcome, note) do
+  defp resolve_permission(%{pending: pending} = state, outcome, note, reply \\ nil) do
     Process.cancel_timer(pending.timer)
-    GenServer.reply(pending.from, {:ok, outcome})
+    GenServer.reply(pending.from, {:ok, reply || outcome})
 
     row =
       case pending.row &&
@@ -1512,6 +1714,17 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     {title, if(target == "", do: nil, else: target), nil}
   end
 
+  defp card_details(_state, @ask_user_question, input) do
+    title =
+      case card_questions(@ask_user_question, input) do
+        [_one] -> "Answer a question"
+        [_ | _] = questions -> "Answer #{length(questions)} questions"
+        _none -> "Answer a question"
+      end
+
+    {title, nil, nil}
+  end
+
   defp card_details(_state, tool, input) when is_map(input) do
     target =
       input["file_path"] || input["notebook_path"] || input["command"] || input["url"] ||
@@ -1530,6 +1743,34 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   end
 
   defp card_details(_state, tool, _input), do: {builtin_title(tool), nil, nil}
+
+  # The questions an AskUserQuestion call asks, as the card shows them:
+  # each with its header, whether several options may be picked, and its
+  # options. Anything not shaped so is left out (the agent writes it).
+  defp card_questions(@ask_user_question, %{"questions" => questions}) when is_list(questions) do
+    for %{"question" => question} = item <- questions, is_binary(question) do
+      options = if is_list(item["options"]), do: item["options"], else: []
+
+      %{
+        question: question,
+        header: string_or_nil(item["header"]),
+        multi_select?: item["multiSelect"] == true,
+        options:
+          for %{"label" => label} = option <- options, is_binary(label) do
+            %{label: label, description: string_or_nil(option["description"])}
+          end
+      }
+    end
+  end
+
+  defp card_questions(_tool, _input), do: nil
+
+  defp string_or_nil(value) when is_binary(value), do: value
+  defp string_or_nil(_value), do: nil
+
+  defp answers_summary(answers) do
+    Enum.map_join(answers, "; ", fn {question, answer} -> "#{question} #{answer}" end)
+  end
 
   # Which pipeline a delete is about: its id alone says nothing to the user.
   defp pipeline_named(

@@ -50,7 +50,10 @@ defmodule AlterneraProxy.Testing.ResponseDiffer do
     "x-cache",
     "x-served-by",
     "x-timer",
-    "alternera-proxy-"
+    "alternera-proxy-",
+    # A plugin host's per-call trace (`PluginHosts.HttpCall`): the route's
+    # steps with their timings, different on every call.
+    "alternera-trace"
   ]
 
   @doc """

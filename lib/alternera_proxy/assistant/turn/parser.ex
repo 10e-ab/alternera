@@ -16,19 +16,29 @@ defmodule AlterneraProxy.Assistant.Turn.Parser do
   | `assistant`                                   | `{:assistant, %{text, tool_uses, usage}}` (`usage`: `ContextWindow.tokens/1`) |
   | `user` with `tool_result` blocks              | `{:tool_results, [result]}`            |
   | `result`                                      | `{:result, result}`                    |
+  | `system`/`task_started` (2.1.328)             | `{:task_started, task}`                |
+  | `system`/`task_notification` (2.1.328)        | `{:task_ended, ending}`                |
+
+  A task is a subagent the agent started (the Agent tool); one started in
+  the background (`is_backgrounded`) keeps working after the agent's
+  `result` line, and the agent exits only once it has ended (its
+  `task_notification`, status `completed`, `failed` or `stopped`).
 
   Everything else is `{:skip, reason}`: `:not_json` for a line that does
   not decode, `:unknown` for a `type` this module does not know, `:ignored`
   for a known line that carries nothing for the sidebar (hooks, status,
   rate-limit notices, `input_json_delta`, message framing), and `:subagent`
   for the lines of a subagent the agent started (`parent_tool_use_id` set),
-  whose work the sidebar shows only through the parent's tool card.
+  whose work the sidebar shows only through the parent's tool card, and
+  `:synthetic` for the CLI's own "No response requested." (model
+  `<synthetic>`) when it answers a task's notification by itself.
   Unknown fields are ignored, so a newer CLI that adds fields still parses.
   """
 
   alias AlterneraProxy.Assistant.ContextWindow
 
   @server "alternera_proxy"
+  @no_response "No response requested."
 
   @type tool_use :: %{id: String.t(), name: String.t(), input: map()}
   @type tool_result :: %{tool_use_id: String.t(), content: String.t(), is_error: boolean()}
@@ -42,7 +52,20 @@ defmodule AlterneraProxy.Assistant.Turn.Parser do
           num_turns: non_neg_integer() | nil,
           duration_ms: non_neg_integer() | nil,
           total_cost_usd: number() | nil,
-          permission_denials: [map()]
+          permission_denials: [map()],
+          queued_turns: non_neg_integer()
+        }
+  @type task :: %{
+          task_id: String.t(),
+          description: String.t() | nil,
+          subagent_type: String.t() | nil,
+          backgrounded?: boolean()
+        }
+  @type ending :: %{
+          task_id: String.t(),
+          status: String.t(),
+          summary: String.t() | nil,
+          reason: String.t() | nil
         }
   @type event ::
           {:init, map()}
@@ -53,7 +76,9 @@ defmodule AlterneraProxy.Assistant.Turn.Parser do
              %{text: String.t(), tool_uses: [tool_use()], usage: non_neg_integer() | nil}}
           | {:tool_results, [tool_result()]}
           | {:result, result()}
-          | {:skip, :not_json | :unknown | :ignored | :subagent}
+          | {:task_started, task()}
+          | {:task_ended, ending()}
+          | {:skip, :not_json | :unknown | :ignored | :subagent | :synthetic}
 
   @doc "The MCP server name the proxy registers itself under in `--mcp-config`."
   @spec server_name() :: String.t()
@@ -93,7 +118,43 @@ defmodule AlterneraProxy.Assistant.Turn.Parser do
     end
   end
 
+  defp parse(%{"type" => "system", "subtype" => "task_started", "task_id" => id} = line)
+       when is_binary(id) do
+    {:task_started,
+     %{
+       task_id: id,
+       description: string_or_nil(line["description"]),
+       subagent_type: string_or_nil(line["subagent_type"]),
+       backgrounded?: line["is_backgrounded"] == true
+     }}
+  end
+
+  defp parse(%{"type" => "system", "subtype" => "task_notification", "task_id" => id} = line)
+       when is_binary(id) do
+    {:task_ended,
+     %{
+       task_id: id,
+       status: string_or_nil(line["status"]) || "completed",
+       summary: string_or_nil(line["summary"]),
+       reason: string_or_nil(line["reason"])
+     }}
+  end
+
   defp parse(%{"type" => "system"}), do: {:skip, :ignored}
+
+  # The CLI's own answer to a task notification nothing waits for (a
+  # resumed session delivers a task's end left from before, then the user's
+  # message): not the model's, and not an answer to the user.
+  defp parse(%{
+         "type" => "assistant",
+         "message" => %{
+           "model" => "<synthetic>",
+           "content" => [%{"type" => "text", "text" => text}]
+         }
+       })
+       when text == @no_response,
+       do: {:skip, :synthetic}
+
   defp parse(%{"type" => "rate_limit_event"}), do: {:skip, :ignored}
 
   defp parse(%{"type" => "stream_event", "event" => event}), do: parse_stream_event(event)
@@ -135,7 +196,11 @@ defmodule AlterneraProxy.Assistant.Turn.Parser do
        num_turns: line["num_turns"],
        duration_ms: line["duration_ms"],
        total_cost_usd: line["total_cost_usd"],
-       permission_denials: List.wrap(line["permission_denials"])
+       permission_denials: List.wrap(line["permission_denials"]),
+       # Turns the CLI still has to run in this process (a message queued
+       # behind a task notification it answered first): more is coming.
+       queued_turns:
+         if(is_integer(line["queued_turn_count"]), do: line["queued_turn_count"], else: 0)
      }}
   end
 
@@ -178,4 +243,7 @@ defmodule AlterneraProxy.Assistant.Turn.Parser do
 
   defp content_text(nil), do: ""
   defp content_text(other), do: inspect(other)
+
+  defp string_or_nil(value) when is_binary(value) and value != "", do: value
+  defp string_or_nil(_value), do: nil
 end

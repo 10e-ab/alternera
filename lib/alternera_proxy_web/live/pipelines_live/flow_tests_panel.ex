@@ -135,9 +135,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             :if={@can_write? and @updates > 0}
             id={"#{@id}-tests-review-updates"}
             navigate={"/pipelines?" <> URI.encode_query(%{"test_review" => "updates", "test_review_from" => review_from(@id), "test_review_pipeline" => @pipeline_id})}
-            class="alternera-btn alternera-btn-outline alternera-btn-xs"
+            class="alternera-btn alternera-btn-updates alternera-btn-sm gap-1.5"
             title="Review what newer traffic answers differently, on the Pipelines page"
           >
+            <.icon name="hero-clipboard-document-check" class="w-4 h-4" />
             Review {@updates} {if @updates == 1, do: "update", else: "updates"}
           </.link>
         </div>
@@ -213,6 +214,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
                 >
                   call
                 </.alternera_badge>
+                <%!-- Pending staleness updates of its stubs, as the Tests
+                     page marks a mock's (`TestStatus` the pipeline's). --%>
+                <span
+                  :if={(n = Map.get(@tests[:updates] || %{}, to_string(test.id), 0)) > 0}
+                  id={"#{@id}-test-#{test.id}-row-updates"}
+                  data-updates={n}
+                  title="Newer recorded traffic answers this test's stubs differently"
+                  class="alternera-pill alternera-pill-round alternera-pill-yellow shrink-0 text-[10px] font-semibold"
+                >
+                  <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />{updates_text(n)}
+                </span>
                 <.result_pill
                   id={"#{@id}-test-#{test.id}-result"}
                   test={test}
@@ -371,9 +383,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             >
               {if @checking == @test.id, do: "Checking…", else: "Check staleness"}
             </.alternera_button>
-            <.alternera_badge :if={@updates > 0} id={"#{@row_id}-updates"} color="amber">
-              {@updates} {if @updates == 1, do: "update", else: "updates"}
-            </.alternera_badge>
+            <span
+              :if={@updates > 0}
+              id={"#{@row_id}-updates"}
+              class="alternera-pill alternera-pill-round alternera-pill-yellow text-[10px] font-semibold"
+            >
+              <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />{updates_text(@updates)}
+            </span>
             <.alternera_button
               :if={@can_write?}
               id={"#{@row_id}-delete"}
@@ -605,6 +621,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
     </.link>
     """
   end
+
+  defp updates_text(1), do: "1 update"
+  defp updates_text(n), do: "#{n} updates"
 
   # Where closing the review goes back to: a Workbench tab's ids start so.
   defp review_from("workbench-" <> _rest), do: "workbench"

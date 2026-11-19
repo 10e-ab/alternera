@@ -22,6 +22,9 @@ defmodule AlterneraProxy.Testing.PipelineTest do
       `[%{"store", "key", "value", "age_ms", "ttl_ms"}]`.
     * `redaction_flags` — the `[REDACTED]` input values a step read when
       the test was saved (FR-015).
+    * `staleness` — how the staleness check compares the stubs with newer
+      traffic: on their structure (the default) or in full, and the
+      response headers a person watches per answer (`Testing.StubStaleness`).
 
   The test goes with its pipeline: the foreign key removes it, and its
   stubs, when the pipeline is deleted. Who may write one is who may write
@@ -37,6 +40,7 @@ defmodule AlterneraProxy.Testing.PipelineTest do
 
   alias AlterneraProxy.Testing.PipelineTestApi
   alias AlterneraProxy.Testing.PipelineTestFromExchange
+  alias AlterneraProxy.Testing.StubStaleness
 
   @editable [
     :name,
@@ -48,7 +52,8 @@ defmodule AlterneraProxy.Testing.PipelineTest do
     :expectations,
     :ignored_diff_patterns,
     :store_seed,
-    :redaction_flags
+    :redaction_flags,
+    :staleness
   ]
 
   postgres do
@@ -154,6 +159,11 @@ defmodule AlterneraProxy.Testing.PipelineTest do
       argument :expectations, :map
       argument :ignored_diff_patterns, :map
       argument :store_seed, {:array, :map}
+
+      argument :staleness, :map,
+        description:
+          ~s({"compare": "structure" | "full", "headers": {"<answer>": ["etag"]}}: how the ) <>
+            "staleness check compares the stubs"
 
       argument :expected_updated_at, :utc_datetime_usec,
         description: "The test's updated_at as you read it; refused (409) if it moved since"
@@ -386,6 +396,26 @@ defmodule AlterneraProxy.Testing.PipelineTest do
 
   changes do
     change AlterneraProxy.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
+
+    # Header names lower-case and once each, `owner/<step>` keyed by the
+    # pipeline's id as the stubs are (`StubStaleness.stored/2`).
+    change fn changeset, _context ->
+             case Ash.Changeset.fetch_change(changeset, :staleness) do
+               {:ok, setting} ->
+                 Ash.Changeset.force_change_attribute(
+                   changeset,
+                   :staleness,
+                   StubStaleness.stored(
+                     setting,
+                     Ash.Changeset.get_attribute(changeset, :pipeline_id)
+                   )
+                 )
+
+               :error ->
+                 changeset
+             end
+           end,
+           on: [:create, :update]
   end
 
   validations do
@@ -397,6 +427,10 @@ defmodule AlterneraProxy.Testing.PipelineTest do
     # A json_schema expectation's registry names exist (`AssertionSchemas`).
     validate {AlterneraProxy.Testing.Validations.AssertionSchemas, field: :expectations},
       before_action?: true
+
+    validate AlterneraProxy.Testing.Validations.StubStaleness do
+      on [:create, :update]
+    end
   end
 
   multitenancy do
@@ -476,6 +510,15 @@ defmodule AlterneraProxy.Testing.PipelineTest do
 
     attribute :source_exchange_id, :uuid do
       public? true
+    end
+
+    attribute :staleness, :map do
+      allow_nil? false
+      default %{}
+      public? true
+
+      description ~s(How the staleness check compares the stubs: {"compare": "structure" | "full", ) <>
+                    ~s("headers": {"<answer>": [name]}}; structure when compare is absent)
     end
 
     attribute :last_snapshot_at, :utc_datetime_usec do

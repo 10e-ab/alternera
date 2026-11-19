@@ -414,12 +414,6 @@
                     title={mark.text}
                     aria-label={mark.text}
                   ></span>
-                  <%!-- The latest stored run of its tests (spec 067). --%>
-                  <TestStatus.pipeline_status
-                    id={"pipeline-tests-#{pipeline.id}"}
-                    class="ml-2 align-middle"
-                    status={@pipeline_test_status[to_string(pipeline.id)]}
-                  />
                   <%!-- Unsaved edits (feature 055). A literal span: a stream row. --%>
                   <span
                     :if={draft = @pipeline_drafts[to_string(pipeline.id)]}
@@ -607,6 +601,16 @@
                       <span class="hero-stop h-3 w-3 mr-1" /> Own steps
                     </span>
                 <% end %>
+              </:col>
+              <%!-- The latest stored run of its tests and their pending
+                 updates (spec 067), in a column of their own: in the name's
+                 cell a long name cut them off. --%>
+              <:col :let={pipeline} label="Tests" class="w-56">
+                <TestStatus.pipeline_status
+                  id={"pipeline-tests-#{pipeline.id}"}
+                  class="flex-wrap"
+                  status={@pipeline_test_status[to_string(pipeline.id)]}
+                />
               </:col>
               <:row_action :let={pipeline}>
                 <%!-- Edit without opening the row and its Actions menu: the

@@ -199,6 +199,7 @@ defmodule AlterneraProxy.Testing.Review do
     case result do
       {:ok, settled} ->
         refresh_owner_flag(settled, opts)
+        announce_stub_settled(settled, opts)
 
         decided(
           candidate_test_id(settled, opts),
@@ -264,6 +265,14 @@ defmodule AlterneraProxy.Testing.Review do
     with {:ok, view} <- stub_view(stub_id, opts),
          do: CandidateSweeper.refresh_update_available(view, tenant(opts))
   end
+
+  # A pipeline test's update settled: the Pipelines page's badges (followed
+  # on `"pipeline_tests:<tenant>"`, not on the mocks' topic `decided/4`
+  # uses) are read again, wherever the verdict came from.
+  defp announce_stub_settled(%{pipeline_test_stub_id: stub_id}, opts) when is_binary(stub_id),
+    do: PipelineTests.broadcast_updates_changed(tenant(opts))
+
+  defp announce_stub_settled(_mock_candidate, _opts), do: :ok
 
   # The test a decision on `candidate` is about: the mock, or the pipeline
   # test that owns the stub.
@@ -661,7 +670,7 @@ defmodule AlterneraProxy.Testing.Review do
   """
   @spec dismissed_candidates(String.t(), opts()) :: {:ok, [struct()]} | {:error, term()}
   def dismissed_candidates(test_id, opts) do
-    swept = CandidateSweeper.dismissed_reason()
+    swept = CandidateSweeper.covered_reasons()
 
     tenant_id = tenant(opts)
 
@@ -676,7 +685,7 @@ defmodule AlterneraProxy.Testing.Review do
            |> Ash.Query.filter(
              tenant_id == ^tenant_id and test_id == ^test_id and not is_nil(dismissed_at) and
                is_nil(applied_at) and
-               (is_nil(dismissed_reason) or dismissed_reason != ^swept) and
+               (is_nil(dismissed_reason) or dismissed_reason not in ^swept) and
                fragment(
                  "(? -> 'fingerprint' ->> 'mock') = ? OR ? -> 'fingerprint' IS NULL",
                  diff_summary,
@@ -736,8 +745,10 @@ defmodule AlterneraProxy.Testing.Review do
   Takes a dismissal back: the candidate is pending again and the change it
   shows is offered by later checks. A candidate that is not dismissed (never
   was, or somebody restored it first) answers `{:error, :not_dismissed}`; one
-  that ignore rules dismissed answers `{:error, :covered_by_rules}`, since the
-  sweeper would dismiss it again on the next check.
+  that ignore rules dismissed, or a pipeline test's structure-only
+  comparison (`CandidateSweeper.covered_reasons/0`), answers `{:error,
+  :covered_by_rules}`, since the sweeper would dismiss it again on the
+  next check.
   """
   @spec restore_candidate(String.t(), opts()) :: {:ok, struct()} | {:error, term()}
   def restore_candidate(candidate_id, opts) do
@@ -751,12 +762,14 @@ defmodule AlterneraProxy.Testing.Review do
     end
   end
 
-  # The sweeper dismissed it because ignore rules cover its whole change, and
-  # would dismiss it again on the next check: a restore that silently undoes
-  # itself. `dismissed_candidates/2` never lists these; the rule is what to
-  # change.
+  # The sweeper dismissed it because ignore rules cover its whole change, or
+  # because the stub's test compares structure only and it holds no change
+  # of structure, and would dismiss it again on the next check: a restore
+  # that silently undoes itself. `dismissed_candidates/2` never lists these;
+  # the rule, or the test's comparison, is what to change. Both answer
+  # `:covered_by_rules`.
   defp not_covered_by_rules(candidate) do
-    if candidate.dismissed_reason == CandidateSweeper.dismissed_reason() do
+    if candidate.dismissed_reason in CandidateSweeper.covered_reasons() do
       Logger.warning(
         "[Testing.Review] Candidate #{candidate.id} was dismissed by ignore rules; " <>
           "not restoring it"

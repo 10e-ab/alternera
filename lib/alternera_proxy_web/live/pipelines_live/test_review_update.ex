@@ -273,6 +273,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
   defp summary_text("body_not_compared"),
     do: "The content type changed, so the bodies were not compared."
 
+  defp summary_text("structure"),
+    do:
+      "This test compares the saved answer's structure only: key paths added or removed, " <>
+        "the kind of content and the watched headers' presence, never a value."
+
   defp summary_text(_comparison), do: nil
 
   # `ResponseDiffer.diff_headers/2` entries: atom keys fresh from the

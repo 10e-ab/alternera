@@ -1657,7 +1657,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
     action :update_pipeline_test, :map do
       description """
-      Change a pipeline test's name, labels, enabled flag, input, expectations, ignore rules or store seed. With expected_updated_at, refused as stale when the test changed after you read it. The same as PATCH /tenants/:tenant_id/pipeline-tests/:id.
+      Change the pipeline test fields you pass. With expected_updated_at, refused as stale when the test changed after you read it. The same as PATCH /tenants/:tenant_id/pipeline-tests/:id.
       """
 
       argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
@@ -1670,6 +1670,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :store_seed, {:array, :map},
         description: "[{\"store\", \"key\", \"value\", \"age_ms\", \"ttl_ms\"}]"
+
+      argument :staleness, :map,
+        description: "{compare: structure|full, headers: {upstream|pipeline/step: [name]}}"
 
       argument :expected_updated_at, :utc_datetime_usec, description: "The updated_at you read"
       run fn input, context -> PipelineTestApi.update(input.arguments, context) end

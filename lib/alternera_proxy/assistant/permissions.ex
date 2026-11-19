@@ -35,7 +35,7 @@ defmodule AlterneraProxy.Assistant.Permissions do
   session (the conversation's server, until it stops or the conversation
   changes tenant).
   """
-  @type decision :: :allow | :allow_session | :deny
+  @type decision :: :allow | :allow_session | :deny | {:answers, %{String.t() => String.t()}}
 
   @doc "How long a card waits for an answer, in milliseconds."
   @spec timeout_ms() :: pos_integer()
@@ -54,7 +54,7 @@ defmodule AlterneraProxy.Assistant.Permissions do
   no server (it crashed or stopped mid-turn).
   """
   @spec ask(String.t(), request()) ::
-          {:ok, :allowed | :denied | :timed_out} | {:error, term()}
+          {:ok, :allowed | {:answered, map()} | :denied | :timed_out} | {:error, term()}
   def ask(conversation_id, request) do
     case Conversations.lookup(conversation_id) do
       nil ->
@@ -76,12 +76,20 @@ defmodule AlterneraProxy.Assistant.Permissions do
 
   @doc """
   The user's answer to the open card `req_id`. Only the conversation's own
-  user may answer; anyone else gets `{:error, :not_owner}`.
+  user may answer; anyone else gets `{:error, :not_owner}`. A question card
+  (`AskUserQuestion`) is answered with `{:answers, %{question => answer}}`.
   """
   @spec answer(String.t(), String.t(), decision(), %{id: String.t()}) ::
           :ok | {:error, term()}
+  def answer(conversation_id, req_id, {:answers, answers} = decision, user)
+      when is_map(answers),
+      do: do_answer(conversation_id, req_id, decision, user)
+
   def answer(conversation_id, req_id, decision, user)
-      when decision in [:allow, :allow_session, :deny] do
+      when decision in [:allow, :allow_session, :deny],
+      do: do_answer(conversation_id, req_id, decision, user)
+
+  defp do_answer(conversation_id, req_id, decision, user) do
     result =
       case Conversations.lookup(conversation_id) do
         nil -> {:error, :not_running}

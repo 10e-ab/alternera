@@ -39,6 +39,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
     * `save/4` saves the drafts after the pipeline (`PipelineTestDraft.save/5`).
     * `render/2` writes the stored tests as such a list, for
       `get_pipeline_text`: name, request method and URL, expectations,
+      the staleness setting when it is set (its own pipeline as `owner`),
       shown as the viewer may see them, a masked value as its token. The answers, headers and bodies are
       not shown and stay as stored when a test is written back without them.
 
@@ -806,7 +807,8 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
 
   @doc """
   `tests`, a pipeline's stored tests, as a list `read/1` reads back: name,
-  request method and URL, and expectations, as the viewer may see them.
+  request method and URL, expectations, as the viewer may see them, and
+  `staleness` when set.
   Nil when there are none.
   """
   @spec render([PipelineTest.t()], map()) :: String.t() | nil
@@ -830,7 +832,9 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
           "input" =>
             %{"method" => input["method"], "url" => input["url"]}
             |> Map.merge(shown_call(input)),
-          "expectations" => shown["expectations"]
+          "expectations" => shown["expectations"],
+          # Written only when set (`render/1` leaves an empty map out).
+          "staleness" => shown["staleness"]
         }
         |> PipelineTestText.render()
         |> String.trim_trailing("\n")

@@ -279,7 +279,16 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
     end
   end
 
-  @editable [:name, :labels, :enabled, :input, :expectations, :ignored_diff_patterns, :store_seed]
+  @editable [
+    :name,
+    :labels,
+    :enabled,
+    :input,
+    :expectations,
+    :ignored_diff_patterns,
+    :store_seed,
+    :staleness
+  ]
 
   @doc "Changes a test's editable fields, guarded by `expected_updated_at`."
   @spec update(map(), map()) :: result()

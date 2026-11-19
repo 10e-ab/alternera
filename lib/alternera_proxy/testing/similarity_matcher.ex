@@ -353,10 +353,23 @@ defmodule AlterneraProxy.Testing.SimilarityMatcher do
     # Exclude exchanges that were responded to by a test/mock, and exchanges
     # that were never delivered (feature 038) — an aborted 200 with 0 bytes is
     # not what the endpoint serves. NULL termination = pre-feature row.
+    #
+    # Only an answer the upstream really gave is a sample: the upstream was
+    # called (and perhaps a pipeline replaced its answer afterwards, the
+    # upstream's kept as `OriginalResponse`), the same rule
+    # `PipelineTestFromExchange` saves an upstream stub by. An exchange a
+    # pipeline answered itself (a Respond, an On error), a response cache or
+    # a mock answered, or whose upstream failed, shows no upstream answer: as
+    # a sample it took a pipeline's own `{"status":"UP"}` for a change in the
+    # upstream's `{}`. A row from before the `upstream` column falls back on
+    # `answered_by`.
     Ash.Query.filter(
       query,
       (test_executed == false or is_nil(test_executed)) and
-        is_nil(termination)
+        is_nil(termination) and
+        (upstream in ["called", "replaced"] or
+           (is_nil(upstream) and
+              (is_nil(answered_by) or answered_by not in ["pipeline", "cache", "mock"])))
     )
   end
 
@@ -647,7 +660,10 @@ defmodule AlterneraProxy.Testing.SimilarityMatcher do
         request =
           RequestIdentity.build_request(exchange, fn -> ResponseDiffer.request_body(exchange) end)
 
-        case RequestIdentity.evaluate(test, request, test_body_loader: test_body_loader) do
+        case RequestIdentity.evaluate(test, request,
+               test_body_loader: test_body_loader,
+               body: body_rule(test)
+             ) do
           {:adoptable, explanation} ->
             explanation = Map.put(explanation, "dimensions", dimension_scores_for(test, exchange))
             {[%{exchange: exchange, score: score, explanation: explanation} | matches], drift}
@@ -664,6 +680,12 @@ defmodule AlterneraProxy.Testing.SimilarityMatcher do
 
     {Enum.reverse(matches), Enum.reverse(drift)}
   end
+
+  # A pipeline test's stub is one recorded request: only an equal body is
+  # that request (FR-042). A mock answers every body of its shape, so one of
+  # the same key paths is its request too.
+  defp body_rule(%AlterneraProxy.Testing.StubView{}), do: :equal
+  defp body_rule(_mock), do: :structural
 
   # The mock's recorded request body is the SAME bytes for every exchange in
   # the batch, so it is read at most once per run instead of once per gated
@@ -895,7 +917,9 @@ defmodule AlterneraProxy.Testing.SimilarityMatcher do
 
   # What defines the endpoint of a mock that has no url condition: its Host
   # field and its enabled path and port conditions (and a legacy host
-  # condition, from before the Host field).
+  # condition, from before the Host field), and an equality condition on a
+  # header that names the endpoint (`RequestIdentity.endpoint_header?/1`:
+  # a plugin host call's route, every route of a host sharing its path).
   defp endpoint_definition(test) do
     conditions =
       case Map.get(test, :conditions) do
@@ -903,7 +927,7 @@ defmodule AlterneraProxy.Testing.SimilarityMatcher do
           conditions
           |> Map.values()
           |> Enum.filter(fn condition ->
-            is_map(condition) and condition["type"] in ["host", "path", "port"] and
+            is_map(condition) and endpoint_condition?(condition) and
               Map.get(condition, "enabled", true) and endpoint_pattern(condition) != ""
           end)
 
@@ -919,6 +943,15 @@ defmodule AlterneraProxy.Testing.SimilarityMatcher do
 
     %{host_pattern: host_pattern, conditions: conditions}
   end
+
+  defp endpoint_condition?(%{"type" => type}) when type in ["host", "path", "port"], do: true
+
+  defp endpoint_condition?(%{"type" => "header"} = condition) do
+    Map.get(condition, "operator", "equals") == "equals" and
+      RequestIdentity.endpoint_header?(condition["field"] || condition["name"])
+  end
+
+  defp endpoint_condition?(_condition), do: false
 
   # How an identity-pool exchange came to be this endpoint's traffic.
   defp pool_via({:literal, _normalized, _template}), do: :url

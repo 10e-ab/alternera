@@ -193,6 +193,36 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineTestsApiTest do
       assert stale.status == 409
     end
 
+    test "an update sets how the staleness check compares the stubs; a bad one is a 400", ctx do
+      conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
+      owner = ctx.pipeline.id
+
+      json =
+        conn
+        |> patch(
+          "#{base(ctx)}/#{ctx.saved.id}",
+          body(%{staleness: %{compare: "full", headers: %{"#{owner}/fetch" => ["ETag"]}}})
+        )
+        |> json_response(200)
+
+      # Shown with the test's own pipeline as `owner`, as an export writes it.
+      assert json["staleness"] == %{
+               "compare" => "full",
+               "headers" => %{"owner/fetch" => ["etag"]}
+             }
+
+      assert %{staleness: %{"headers" => %{(^owner <> "/fetch") => ["etag"]}}} =
+               Ash.get!(PipelineTest, ctx.saved.id, tenant: ctx.tenant.id, authorize?: false)
+
+      refused =
+        build_conn()
+        |> key_conn(ctx.tenant, :test_admin)
+        |> patch("#{base(ctx)}/#{ctx.saved.id}", body(%{staleness: %{compare: "values"}}))
+
+      assert refused.status == 400
+      assert refused.resp_body =~ "compare is"
+    end
+
     test "deletes a test", ctx do
       conn = key_conn(ctx.conn, ctx.tenant, :test_admin)
 

@@ -837,8 +837,8 @@ defmodule AlterneraProxy.Mcp.ReviewTools do
 
   defp error_text(_operation, :covered_by_rules, _pid),
     do:
-      "covered_by_rules: ignore rules dismissed this candidate and would again; " <>
-        "change the rule instead"
+      "covered_by_rules: ignore rules (or a pipeline test's structure-only comparison) " <>
+        "dismissed this candidate and would again; change the rule or the comparison instead"
 
   defp error_text(_operation, :not_dismissed, _pid),
     do:

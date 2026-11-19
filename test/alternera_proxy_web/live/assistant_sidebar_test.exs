@@ -499,8 +499,27 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert_receive {:assistant, _, {:turn_started, _, _}}, 5_000
       send_message(view, "second")
 
-      eventually(view, "#assistant-queue li")
-      view |> element("#assistant-queue li button") |> render_click()
+      eventually(view, "#assistant-queue [id^='assistant-queued-remove-']")
+      view |> element("#assistant-queue [id^='assistant-queued-remove-']") |> render_click()
+      Process.sleep(100)
+      refute has_element?(view, "#assistant-queue")
+    end
+
+    test "queued messages join into one, and Edit moves it back into the box", ctx do
+      conversation_with_server(ctx, "simple_text", sleep_before_result: 30)
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      send_message(view, "first")
+      assert_receive {:assistant, _, {:turn_started, _, _}}, 5_000
+      send_message(view, "second")
+      send_message(view, "third")
+
+      eventually(view, "#assistant-queue", "third")
+      assert view |> element("#assistant-queue p") |> render() =~ "second\n\nthird"
+
+      view |> element("#assistant-queue [id^='assistant-queued-edit-']") |> render_click()
+      assert_push_event(view, "assistant:edit", %{text: "second\n\nthird"})
       Process.sleep(100)
       refute has_element?(view, "#assistant-queue")
     end
@@ -549,6 +568,41 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
 
       ConversationServer.stop_turn(server)
       assert %{outcome: :stopped} = await_turn()
+    end
+
+    # The turn goes on while a subagent works in the background: the
+    # working line names it until its end comes.
+    test "a background agent shows under the working line until it ends", ctx do
+      {conversation, server} =
+        conversation_with_server(ctx, "simple_text", sleep_before_result: 30)
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      send_message(view, "go")
+      assert_receive {:assistant, _, {:turn_started, turn_id, _}}, 5_000
+      eventually(view, "#assistant-working-#{turn_id}")
+      refute has_element?(view, "#assistant-background")
+
+      task = %{
+        task_id: "task-1",
+        description: "Fix the checker",
+        subagent_type: "general-purpose",
+        started_at: DateTime.utc_now()
+      }
+
+      send(view.pid, {:assistant, conversation.id, {:background, turn_id, [task]}})
+      eventually(view, "#assistant-background-task-1", "Fix the checker")
+
+      # Another turn's tasks are not this one's.
+      send(view.pid, {:assistant, conversation.id, {:background, "other-turn", []}})
+      assert has_element?(view, "#assistant-background-task-1")
+
+      send(view.pid, {:assistant, conversation.id, {:background, turn_id, []}})
+      refute_eventually(view, "#assistant-background")
+
+      ConversationServer.stop_turn(server)
+      await_turn()
     end
 
     test "Stop on a conversation whose server is gone opens it again", ctx do
@@ -603,6 +657,100 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert {:ok, :allowed} = Task.await(asker, 5_000)
       eventually(view, "#assistant-transcript [data-kind='permission'][data-outcome='allowed']")
       refute has_element?(view, "#assistant-permission-card")
+    end
+
+    test "a question card shows the questions and options, and Answer sends the picks", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      asker =
+        Task.async(fn ->
+          Permissions.ask(conversation.id, %{
+            tool_name: "AskUserQuestion",
+            input: %{
+              "questions" => [
+                %{
+                  "header" => "Headers",
+                  "question" => "How should watched headers compare?",
+                  "multiSelect" => false,
+                  "options" => [
+                    %{"label" => "Presence only", "description" => "Values may change."},
+                    %{"label" => "Presence and value"}
+                  ]
+                },
+                %{
+                  "question" => "Which answers?",
+                  "multiSelect" => true,
+                  "options" => [%{"label" => "200"}, %{"label" => "404"}]
+                }
+              ]
+            },
+            tool_use_id: "toolu_q",
+            user_id: ctx.admin.id
+          })
+        end)
+
+      assert_receive {:assistant, _, {:permission_requested, _card}}, 5_000
+      eventually(view, "#assistant-question-form")
+      assert has_element?(view, "#assistant-permission-title", "Answer 2 questions")
+      assert has_element?(view, "#assistant-question-0 legend", "How should watched headers")
+      assert has_element?(view, "#assistant-question-0", "Values may change.")
+      assert has_element?(view, "#assistant-question-1-1[type='checkbox']")
+      refute has_element?(view, "#assistant-permission-allow")
+
+      # A crafted submit with maps where the form sends strings answers
+      # nothing and keeps the card open.
+      view
+      |> element("#assistant-question-form")
+      |> render_submit(%{
+        "answers" => %{"0" => %{"x" => "y"}, "1" => [%{"x" => "y"}]},
+        "other" => %{"0" => %{"x" => "y"}}
+      })
+
+      assert has_element?(view, "#assistant-question-form")
+
+      view
+      |> form("#assistant-question-form", %{
+        "answers" => %{"0" => "Presence only", "1" => ["200", "404"]},
+        "other" => %{"1" => "301"}
+      })
+      |> render_submit()
+
+      assert {:ok, {:answered, answers}} = Task.await(asker, 5_000)
+
+      assert answers == %{
+               "How should watched headers compare?" => "Presence only",
+               "Which answers?" => "200, 404, 301"
+             }
+
+      eventually(view, "#assistant-transcript [data-kind='permission'][data-outcome='allowed']")
+      refute has_element?(view, "#assistant-permission-card")
+    end
+
+    test "a question card with nothing readable offers Deny alone", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      asker =
+        Task.async(fn ->
+          Permissions.ask(conversation.id, %{
+            tool_name: "AskUserQuestion",
+            input: %{"questions" => [%{"header" => "No question text"}]},
+            tool_use_id: "toolu_q_empty",
+            user_id: ctx.admin.id
+          })
+        end)
+
+      assert_receive {:assistant, _, {:permission_requested, _card}}, 5_000
+      eventually(view, "#assistant-question-unreadable")
+      refute has_element?(view, "#assistant-question-answer")
+      refute has_element?(view, "#assistant-permission-allow")
+
+      view |> element("#assistant-permission-deny") |> render_click()
+
+      assert {:ok, :denied} = Task.await(asker, 5_000)
     end
 
     test "the conversation list: new, switch and delete", ctx do

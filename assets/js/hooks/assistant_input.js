@@ -12,7 +12,9 @@
 // the sidebar is rendered by each page's LiveView, so moving to another
 // page (or a reconnect) mounts a new, empty box. `assistant:sent` (the
 // message was sent or queued) clears both. A message that was refused
-// (an error, a full queue) stays in the box.
+// (an error) stays in the box. `assistant:edit` puts the queued message,
+// taken out of the queue, back in the box before what is typed there: it
+// was written first.
 //
 // The box grows with its text, from its CSS min-height up to its
 // max-height (40% of the window), and scrolls past that: refitted when a
@@ -101,6 +103,15 @@ export default {
       this.el.value = "";
       writeDraft("");
       this.fit();
+    });
+
+    this.handleEvent("assistant:edit", ({ text }) => {
+      const after = this.el.value.replace(/^\s+/, "");
+      this.el.value = after === "" ? text : `${text}\n\n${after}`;
+      writeDraft(this.el.value);
+      this.fit();
+      this.el.focus();
+      this.el.setSelectionRange(text.length, text.length);
     });
   },
 

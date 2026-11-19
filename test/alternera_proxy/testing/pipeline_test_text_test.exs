@@ -174,6 +174,37 @@ defmodule AlterneraProxy.Testing.PipelineTestTextTest do
     assert answers =~ "unknown field color"
   end
 
+  test "the staleness setting is written when set and read back" do
+    draft =
+      Map.put(@draft, "staleness", %{
+        "compare" => "full",
+        "headers" => %{"upstream" => ["etag"], "owner/fetch" => ["x-total"]}
+      })
+
+    text = PipelineTestText.render(draft)
+    assert text =~ "staleness:"
+    assert text =~ "compare: full"
+    assert round_trip(text, draft) == draft
+
+    # Empty, it is left out; left out, it is empty.
+    refute PipelineTestText.render(Map.put(@draft, "staleness", %{})) =~ "staleness"
+    assert round_trip(PipelineTestText.render(@draft), draft)["staleness"] == %{}
+  end
+
+  test "a staleness setting that is not one is refused on its line" do
+    for {text, expected} <- [
+          {"staleness:\n  compare: values\n", "compare is"},
+          {"staleness:\n  watch: etag\n", "unknown key"},
+          {"staleness:\n  headers:\n    upstream: etag\n", "list of header names"},
+          {"staleness: full\n", "must be a map"}
+        ] do
+      assert {:error, [%{line: 2, message: message}]} =
+               PipelineTestText.parse("name: x\n" <> text)
+
+      assert message =~ expected
+    end
+  end
+
   test "a value of the wrong kind in the request or an answer is refused" do
     for {text, expected} <- [
           {"request:\n  body: 5\n", "body is text"},

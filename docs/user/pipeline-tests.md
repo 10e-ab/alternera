@@ -245,6 +245,44 @@ default. The upstream's answer is compared as the upstream sent it,
 before response steps changed it. Where staleness scanning is licensed,
 the scheduled scan checks tests too.
 
+An answer is compared on its **structure** by default, since a call's
+answer is mostly a database row or the result of an upsert whose values
+change with every call. What counts as a change:
+
+- a status of another class (a 500 where a 200 was recorded is first a
+  question about the status, as for a mock);
+- a content type of another family (JSON where HTML was recorded);
+- a JSON key path the answer gained or lost (array positions count as
+  one; rows where the recorded answer had an empty list or `null` are no
+  change of shape); a changed value is not;
+- a **watched** response header that appeared or disappeared; its value
+  is not compared, and no other header is.
+
+A header is watched when the pipelines read it of that answer: a
+`${steps.<id>.headers.<name>}` template, a location or step condition
+naming the header, the Request step's own To row of a header, an On
+error reading `${error.response.headers.<name>}`; for the upstream's
+answer, a response header location or condition. A Script that reads a
+step's headers (or `res.headers`) whole is not followed to a name. Add
+more by hand per answer in the test's `staleness` setting.
+
+To compare values as well, as a mock is compared, set the test's
+comparison to full. The setting is part of the test's text (and of its
+export), of the API's PATCH and of the assistant's `update_pipeline_test`:
+
+```yaml
+staleness:
+  compare: full            # or structure, the default
+  headers:
+    upstream: [etag]       # the upstream's answer
+    owner/fetch: [x-total] # the call of step fetch; another pipeline by its id
+```
+
+An update found while the test compared in full, or before structure
+was the default, is dismissed at the next check when it shows no change
+of structure ("Covered by structure-only comparison"); it cannot be
+restored, change the comparison instead.
+
 A test with a changed answer gets an **Update** badge, and its pipeline
 and tree group count them. **Review N updates** (on the flow's **Tests** tab, beside
 **Review failures** on the Pipelines page, or in a tree node's actions)

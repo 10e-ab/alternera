@@ -121,6 +121,38 @@ defmodule AlterneraProxy.Testing.BodyPaths do
   end
 
   @doc """
+  The key-paths one decoded JSON body has and the other lacks, for a
+  structure-only comparison of one recorded answer with one newer one
+  (`Testing.StubDiff`): `%{added: [path], removed: [path]}`, sorted, array
+  indexes collapsed. The evidence rule of `drifted_paths/2` holds: a path
+  is added only when `old` witnessed its parent (an empty array or a
+  `null` where `new` has rows is no change of shape), removed only when
+  `new` witnessed it. Paths under an object the map guard catches (more
+  than #{@max_object_keys} keys, or more than #{@max_digit_leading_keys}
+  digit-leading keys: ids used as keys) are left out.
+  """
+  @spec structure_change(term(), term()) :: %{added: [String.t()], removed: [String.t()]}
+  def structure_change(old, new) do
+    guarded = guarded_object_paths(old, [new])
+    old_presence = presence(old)
+    new_presence = presence(new)
+    old_paths = reject_guarded(old_presence.paths, guarded)
+    new_paths = reject_guarded(new_presence.paths, guarded)
+
+    added =
+      for path <- MapSet.difference(new_paths, old_paths),
+          MapSet.member?(old_presence.containers, Map.fetch!(new_presence.parents, path)),
+          do: path
+
+    removed =
+      for path <- MapSet.difference(old_paths, new_paths),
+          MapSet.member?(new_presence.containers, Map.fetch!(old_presence.parents, path)),
+          do: path
+
+    %{added: Enum.sort(added), removed: Enum.sort(removed)}
+  end
+
+  @doc """
   Value-paths whose values differ among at least 2 of the given samples.
 
   With fewer than 2 samples no volatility judgment is made (returns `[]`), and

@@ -480,39 +480,42 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
           else: []
 
       declared ->
-        header_errors =
-          if MapSet.member?(checks, "headers"),
-            do:
-              Enum.flat_map(declared["headers"] || [], fn header ->
-                parameter_errors(
-                  Map.merge(header, %{"in" => "header", "style" => "simple", "explode" => false}),
-                  header_values(response.headers, header["name"])
-                )
-              end),
-            else: []
+        declared_header_errors(declared, checks, response) ++
+          declared_body_errors(declared, checks, response)
+    end
+  end
 
-        content = declared["content"] || %{}
+  defp declared_header_errors(declared, checks, response) do
+    if MapSet.member?(checks, "headers"),
+      do:
+        Enum.flat_map(declared["headers"] || [], fn header ->
+          parameter_errors(
+            Map.merge(header, %{"in" => "header", "style" => "simple", "explode" => false}),
+            header_values(response.headers, header["name"])
+          )
+        end),
+      else: []
+  end
 
-        # A response the definition gives no content describes no body:
-        # many definitions leave `content` out of responses that have one,
-        # so its body is not checked (`unchecked_body/3` says so). Without
-        # the body (the head run, a `skip_body`), its Content-Type is.
-        body_errors =
-          cond do
-            map_size(content) == 0 ->
-              []
+  # A response the definition gives no content describes no body:
+  # many definitions leave `content` out of responses that have one,
+  # so its body is not checked (`unchecked_body/3` says so). Without
+  # the body (the head run, a `skip_body`), its Content-Type is.
+  defp declared_body_errors(declared, checks, response) do
+    content = declared["content"] || %{}
 
-            body_to_check?(checks, response) ->
-              body_errors(content, response.headers, response.body, "response")
+    cond do
+      map_size(content) == 0 ->
+        []
 
-            response_media_type?(checks, response) ->
-              media_type_errors(content, response.headers, "response")
+      body_to_check?(checks, response) ->
+        body_errors(content, response.headers, response.body, "response")
 
-            true ->
-              []
-          end
+      response_media_type?(checks, response) ->
+        media_type_errors(content, response.headers, "response")
 
-        header_errors ++ body_errors
+      true ->
+        []
     end
   end
 

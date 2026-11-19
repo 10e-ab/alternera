@@ -43,6 +43,13 @@ defmodule AlterneraProxy.Workers.PipelineTestStalenessTest do
     saved = exchange(tenant, pipeline, ~s({"partNo":"1","stock":3}), -2 * 86_400)
     {:ok, test} = PipelineTests.save_from_exchange(saved.id, pipeline.id, admin, tenant.id)
 
+    # Compared in full, values too, as a mock is: the structure-only
+    # default is `PipelineTestStructureStalenessTest`'s.
+    test =
+      test
+      |> Ash.Changeset.for_update(:update, %{staleness: %{"compare" => "full"}})
+      |> Ash.update!(authorize?: false, tenant: tenant.id)
+
     %{tenant: tenant, admin: admin, pipeline: pipeline, saved: test}
   end
 
@@ -103,6 +110,45 @@ defmodule AlterneraProxy.Workers.PipelineTestStalenessTest do
 
     assert candidates(ctx) == []
     assert stub(ctx).last_staleness_check_at
+  end
+
+  # A staleness sample is only an answer the upstream gave: an exchange a
+  # pipeline, a cache or a mock answered (or whose upstream failed) is no
+  # newer version of the upstream's answer, however different it is.
+  for {upstream, answered_by} <- [
+        {"not_called", "pipeline"},
+        {"not_called", "cache"},
+        {"not_called", "mock"},
+        {"failed", nil},
+        {nil, "pipeline"}
+      ] do
+    test "an exchange with upstream #{inspect(upstream)}, answered by #{inspect(answered_by)}, " <>
+           "is no sample",
+         ctx do
+      ListFixtures.create_http_exchange(ctx.tenant, %{
+        url: "http://parts.example/parts/1",
+        method: "GET",
+        direction: :reverse,
+        request_headers: %{"accept" => "application/json", "host" => "parts.example"},
+        status_code: 200,
+        upstream: unquote(upstream),
+        answered_by: unquote(answered_by),
+        applied_pipeline_ids: [ctx.pipeline.id],
+        response_headers: %{"content-type" => "application/json; charset=utf-8"},
+        response_content_type: "application/json",
+        response_storage_type: :inline_text,
+        response_text_body: ~s({"status":"UP"}),
+        response_body_size: 15,
+        requested_at: DateTime.add(DateTime.utc_now(), -60, :second)
+      })
+      |> backdate(-60)
+
+      assert %{stubs_checked: 1, candidates_created: 0} =
+               TestStalenessChecker.check_pipeline_test(ctx.saved.id, ctx.tenant.id)
+
+      assert candidates(ctx) == []
+      refute stub(ctx).update_available
+    end
   end
 
   test "a changed answer becomes the stub's candidate, and Update the saved answer takes it",

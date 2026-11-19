@@ -14,7 +14,10 @@ defmodule AlterneraProxy.Mcp.AssistantTools do
 
   The answer is the map the agent expects, sent as the tool's JSON text:
   `%{"behavior" => "allow", "updatedInput" => input}` or
-  `%{"behavior" => "deny", "message" => why}`. Every failure on our side
+  `%{"behavior" => "deny", "message" => why}`; an answered `AskUserQuestion`
+  is allowed with the user's picks added to its input as `answers`, the
+  question's text to the picked labels (comma-separated when several), the
+  shape the agent reads. Every failure on our side
   is a deny, so the agent never runs a tool nobody approved.
 
   `propose_form_values` (spec 058, R4) prepares a change to one of the
@@ -176,6 +179,10 @@ defmodule AlterneraProxy.Mcp.AssistantTools do
 
   defp answer({:ok, :allowed}, tool_input, _conversation_id),
     do: %{"behavior" => "allow", "updatedInput" => tool_input}
+
+  # AskUserQuestion: the user's picks go to the tool as its `answers`.
+  defp answer({:ok, {:answered, answers}}, tool_input, _conversation_id),
+    do: %{"behavior" => "allow", "updatedInput" => Map.put(tool_input, "answers", answers)}
 
   defp answer({:ok, :denied}, _tool_input, _conversation_id),
     do: deny("Denied in the assistant sidebar")
