@@ -32,7 +32,7 @@
 // max-height (40% of the window), and scrolls past that: refitted when a
 // draft is put back, as it is typed in, and when a send empties it.
 
-import { pastedFiles, pastedName, scaled } from "../assistant_attachments";
+import { pastedFiles, pastedName, scaled } from "../assistant_attachments.js";
 
 const DRAFT_KEY = "alterneraProxy.assistantDraft";
 const UPLOAD = "assistant_attachments";
