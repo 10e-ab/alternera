@@ -699,6 +699,17 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert has_element?(view, "#assistant-question-1-1[type='checkbox']")
       refute has_element?(view, "#assistant-permission-allow")
 
+      # A crafted submit with maps where the form sends strings answers
+      # nothing and keeps the card open.
+      view
+      |> element("#assistant-question-form")
+      |> render_submit(%{
+        "answers" => %{"0" => %{"x" => "y"}, "1" => [%{"x" => "y"}]},
+        "other" => %{"0" => %{"x" => "y"}}
+      })
+
+      assert has_element?(view, "#assistant-question-form")
+
       view
       |> form("#assistant-question-form", %{
         "answers" => %{"0" => "Presence only", "1" => ["200", "404"]},

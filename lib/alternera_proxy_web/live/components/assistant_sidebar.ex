@@ -1800,17 +1800,22 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   end
 
   # The submitted question form as the agent reads it: question text =>
-  # answer.
+  # answer. The params come from the client, so anything but strings
+  # where the form puts strings is left out rather than raising.
   defp question_answers(questions, params) do
     for {question, index} <- Enum.with_index(questions),
         key = Integer.to_string(index),
-        picks = List.wrap(get_in(params, ["answers", key])),
-        other = String.trim(get_in(params, ["other", key]) || ""),
+        picks = submitted(params["answers"], key) |> List.wrap() |> Enum.filter(&is_binary/1),
+        other = submitted(params["other"], key),
+        other = if(is_binary(other), do: String.trim(other), else: ""),
         answer = Enum.join(picks ++ if(other == "", do: [], else: [other]), ", "),
         answer != "",
         into: %{},
         do: {question.question, answer}
   end
+
+  defp submitted(%{} = values, key), do: Map.get(values, key)
+  defp submitted(_values, _key), do: nil
 
   attr :card, :map, required: true
   attr :myself, :any, required: true
