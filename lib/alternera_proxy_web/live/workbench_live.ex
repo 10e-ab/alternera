@@ -986,16 +986,21 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   end
 
   # A pipeline saved or deleted, a tenant's triggers, registry schemas or
-  # API definitions changed: every tab hears of it, since several can draw
-  # the same pipeline, or call it, or list it (`OtherPipelines`, an API
-  # definition's schemas and releases), and none of them stops the others.
+  # API definitions changed, its pipeline tests' updates settled, checked
+  # or run: every tab hears of it, since several can draw the same
+  # pipeline, or call it, or list it (`OtherPipelines`, an API definition's
+  # schemas and releases, a flow's Tests tab), and none of them stops the
+  # others.
   defp route_to_items(socket, message)
        when elem(message, 0) in [
               :pipeline_changed,
               :pipelines_deleted,
               :triggers_changed,
               :pipeline_schemas_changed,
-              :api_definitions_changed
+              :api_definitions_changed,
+              :pipeline_test_updates_changed,
+              :pipeline_test_staleness_complete,
+              :pipeline_test_run
             ] do
     socket =
       Enum.reduce(socket.assigns.tabs.tabs, socket, fn %{key: key}, socket ->
@@ -1339,14 +1344,16 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   # a flow tab draws a save made outside its draft, an agent's or another
   # user's, which no editing session tells it of (`route_to_items/2`). Its
   # trigger changes likewise, for a flow tab's Triggers sheet, its
-  # registry schema writes, for an API definition tab's Schemas, and its
-  # API definition writes and releases, for that tab's Releases.
+  # registry schema writes, for an API definition tab's Schemas, its API
+  # definition writes and releases, for that tab's Releases, and its
+  # pipeline tests' verdicts, checks and runs, for a flow tab's Tests counts.
   defp follow_pipelines(old, new) do
     if old do
       Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, "pipelines:#{old}")
       Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, Triggers.tenant_topic(old))
       Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, SchemaRegistry.topic(old))
       Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, ApiDefinitions.topic(old))
+      Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, "pipeline_tests:#{old}")
     end
 
     if new do
@@ -1354,6 +1361,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, Triggers.tenant_topic(new))
       Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, SchemaRegistry.topic(new))
       Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ApiDefinitions.topic(new))
+      Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipeline_tests:#{new}")
     end
 
     :ok

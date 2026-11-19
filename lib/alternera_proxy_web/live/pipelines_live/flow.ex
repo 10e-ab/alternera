@@ -138,6 +138,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
             Triggers.tenant_topic(pipeline.tenant_id)
           )
 
+          # Its tests' updates settled, checked or run anywhere: the Tests
+          # tab's counts (`FlowTests.refresh_counts/1`).
+          Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipeline_tests:#{pipeline.tenant_id}")
+
           # The API section's drift and examples (`ApiSection.refresh/1`).
           Phoenix.PubSub.subscribe(
             AlterneraProxy.PubSub,
@@ -762,6 +766,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   # pipelines stay as they were.
   def handle_info({:pipelines_released, _tenant_id}, socket), do: {:noreply, socket}
 
+  # A pipeline test's update settled, checked or run anywhere: the Tests
+  # tab's counts are read again.
+  def handle_info(message, socket)
+      when is_tuple(message) and
+             elem(message, 0) in [
+               :pipeline_test_updates_changed,
+               :pipeline_test_staleness_complete,
+               :pipeline_test_run
+             ],
+      do: {:noreply, refresh_test_counts(socket, message)}
+
   # A definition or an example saved in the tenant: the API section under
   # the canvas and the one in the editor's Details column read their drift
   # and examples again.
@@ -910,5 +925,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
       />
     </Layouts.app>
     """
+  end
+
+  defp refresh_test_counts(socket, message) do
+    flow = socket.assigns.flow
+
+    if FlowTests.concerns?(flow, message),
+      do: assign(socket, :flow, FlowTests.refresh_counts(flow)),
+      else: socket
   end
 end

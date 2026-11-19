@@ -56,6 +56,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
     {:ok, test} = PipelineTests.save_from_exchange(saved.id, pipeline.id, admin, tenant.id)
     exchange(tenant, pipeline, ~s({"partNo":"1","stock":7}), -60)
 
+    # Compared in full: under the structure-only default another stock is
+    # no update (`PipelineTestStructureStalenessTest`).
+    test =
+      test
+      |> Ash.Changeset.for_update(:update, %{staleness: %{"compare" => "full"}})
+      |> Ash.update!(authorize?: false, tenant: tenant.id)
+
     {:ok, tenant: tenant, admin: admin, pipeline: pipeline, saved: test}
   end
 
@@ -164,6 +171,112 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
       refute has_element?(view, "#pipeline-test-review-position")
       assert has_element?(view, "#pipeline-test-review-update-stub", "The upstream's answer")
     end
+
+    # A verdict from outside the page (an MCP tool, the API, another tab)
+    # reaches the tree too: `Review.settle_candidate/3` announces it on
+    # `"pipeline_tests:<tenant>"`, not only the review the page has open.
+    test "an update dismissed elsewhere leaves the tree's count", ctx do
+      view = open_page(ctx.conn, "/pipelines?pipelines_group_by=team")
+      assert has_element?(view, "#pipelines-tree-node-updates-0", "1 test with updates")
+      assert has_element?(view, "#pipelines-review-updates")
+
+      for candidate <- candidates(ctx) do
+        assert {:ok, _} =
+                 Review.dismiss_candidate(candidate.id, "Dismissed through the API",
+                   actor: ctx.admin,
+                   tenant: ctx.tenant.id
+                 )
+      end
+
+      render_async(view, 10_000)
+      refute has_element?(view, "#pipelines-tree-node-updates-0")
+      refute has_element?(view, "#pipelines-review-updates")
+    end
+
+    # The table shows a row's tests in a column of their own, and reads them
+    # again when an update is settled elsewhere.
+    test "the table's Tests column shows the update and leaves it when dismissed elsewhere",
+         ctx do
+      table = open_page(ctx.conn, "/pipelines?pipelines_view=table")
+
+      assert has_element?(
+               table,
+               "#pipeline-tests-#{ctx.pipeline.id}-updates",
+               "1 test with updates"
+             )
+
+      for candidate <- candidates(ctx) do
+        assert {:ok, _} =
+                 Review.dismiss_candidate(candidate.id, "Dismissed through the API",
+                   actor: ctx.admin,
+                   tenant: ctx.tenant.id
+                 )
+      end
+
+      render_async(table, 10_000)
+      refute has_element?(table, "#pipeline-tests-#{ctx.pipeline.id}-updates")
+    end
+
+    # The flow's Tests tab counts the updates per test: the counts were once
+    # read with the pipeline's id in place of its tests' ids, and so were none.
+    # An open flow hears a verdict made anywhere and reads its counts again.
+    test "the flow's Tests tab leaves the update dismissed elsewhere", ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow?pipeline_tab=tests")
+      render_async(view, 10_000)
+      assert has_element?(view, "#pipeline-flow-test-#{ctx.saved.id}-updates", "1 update")
+      # The list row says so too, without picking the test.
+      assert has_element?(view, "#pipeline-flow-test-#{ctx.saved.id}-row-updates", "1 update")
+
+      for candidate <- candidates(ctx) do
+        assert {:ok, _} =
+                 Review.dismiss_candidate(candidate.id, "Dismissed through the API",
+                   actor: ctx.admin,
+                   tenant: ctx.tenant.id
+                 )
+      end
+
+      render_async(view, 10_000)
+      refute has_element?(view, "#pipeline-flow-test-#{ctx.saved.id}-updates")
+      refute has_element?(view, "#pipeline-flow-tests-review-updates")
+    end
+
+    # The same flow as a Workbench tab: the Workbench follows the tenant's
+    # pipeline tests and offers their events to every tab.
+    test "a Workbench flow tab's Tests leave the update dismissed elsewhere", ctx do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(ctx.conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+
+      render_hook(view, "init", %{
+        "url" => "http://localhost/pipelines?pipeline_tab=tests",
+        "stored" => nil
+      })
+
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{ctx.pipeline.id}"})
+      render_async(view, 10_000)
+      pill = "[id$='-test-#{ctx.saved.id}-updates']"
+      assert has_element?(view, pill, "1 update")
+
+      for candidate <- candidates(ctx) do
+        assert {:ok, _} =
+                 Review.dismiss_candidate(candidate.id, "Dismissed through the API",
+                   actor: ctx.admin,
+                   tenant: ctx.tenant.id
+                 )
+      end
+
+      render_async(view, 10_000)
+      refute has_element?(view, pill)
+    end
+
+    test "the flow's Tests tab shows the test's update and Review updates", ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow?pipeline_tab=tests")
+      render_async(view, 10_000)
+
+      assert has_element?(view, "#pipeline-flow-tests-review-updates", "Review 1 update")
+      assert has_element?(view, "#pipeline-flow-test-#{ctx.saved.id}-updates", "1 update")
+      # The list row says so too, without picking the test.
+      assert has_element?(view, "#pipeline-flow-test-#{ctx.saved.id}-row-updates", "1 update")
+    end
   end
 
   describe "verdicts" do
@@ -212,6 +325,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
       assert stub(ctx).response_text_body == ~s({"partNo":"1","stock":3})
     end
 
+    test "a structure-only update says what it compared and lists the paths", ctx do
+      Enum.each(candidates(ctx), &Ash.destroy!(&1, authorize?: false, tenant: ctx.tenant.id))
+
+      ctx.saved
+      |> Ash.Changeset.for_update(:update, %{staleness: %{"compare" => "structure"}})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      exchange(ctx.tenant, ctx.pipeline, ~s({"partNo":"1","stock":9,"bin":"A"}), -30)
+      check!(ctx)
+
+      view = open_review(ctx)
+
+      assert has_element?(
+               view,
+               "#pipeline-test-review-update-summary",
+               "compares the saved answer's structure only"
+             )
+
+      assert has_element?(view, "#pipeline-test-review-update-body", "+ $.bin")
+    end
+
     test "a settled update drops out of a review opened before it", ctx do
       view = open_review(ctx)
       [candidate] = candidates(ctx)
@@ -233,5 +367,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdatesTest do
 
       assert has_element?(view, "#pipeline-test-review-done", "All updates handled")
     end
+  end
+
+  # An open flow reads its counts again for a check of one of its own
+  # tests only: a scheduled scan sends one completion per test of the tenant.
+  test "a flow's counts follow checks of its own tests only" do
+    alias AlterneraProxyWeb.PipelinesLive.FlowTests
+
+    state = %{tests: %{list: [%{id: "mine"}]}}
+    assert FlowTests.concerns?(state, {:pipeline_test_staleness_complete, "mine", %{}})
+    refute FlowTests.concerns?(state, {:pipeline_test_staleness_complete, "theirs", %{}})
+    refute FlowTests.concerns?(%{tests: nil}, {:pipeline_test_staleness_complete, "mine", %{}})
+    assert FlowTests.concerns?(state, {:pipeline_test_updates_changed})
+    assert FlowTests.concerns?(state, {:pipeline_test_run, "run", %{}})
   end
 end

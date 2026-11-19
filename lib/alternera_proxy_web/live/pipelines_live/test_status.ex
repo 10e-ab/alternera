@@ -252,9 +252,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestStatus do
         id={"#{@id}-updates"}
         data-updates={@updates}
         title="Tests whose saved answers newer recorded traffic contradicts"
-        class="alternera-pill alternera-pill-amber text-[10px]"
+        class="alternera-pill alternera-pill-round alternera-pill-yellow text-[10px] font-semibold"
       >
-        {updates_label(@updates)}
+        <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />{updates_label(@updates)}
       </span>
     </span>
     """
@@ -290,9 +290,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestStatus do
       id={"pipelines-tree-node-updates-#{@path}"}
       data-updates={@updates}
       title="Tests with pending updates to their saved answers, in the pipelines of this group"
-      class="alternera-pill alternera-pill-amber text-[10px]"
+      class="alternera-pill alternera-pill-round alternera-pill-yellow text-[10px] font-semibold"
     >
-      {updates_label(@updates)}
+      <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />{updates_label(@updates)}
     </span>
     """
   end

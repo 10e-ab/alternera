@@ -40,10 +40,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
 
   @doc """
   The extras the panel needs, read with the tests (`FlowTests.reload/2`):
-  the schedule, the pending updates and whether `user` may write tests.
+  the schedule, the pending updates of `tests` (per test id) and whether
+  `user` may write tests.
   """
-  @spec extras(String.t(), map(), term(), String.t()) :: map()
-  def extras(pipeline_id, before, user, tenant_id) do
+  @spec extras(String.t(), [%PipelineTest{}], map(), term(), String.t()) :: map()
+  def extras(pipeline_id, tests, before, user, tenant_id) do
     Map.merge(
       %{
         notice: nil,
@@ -58,7 +59,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
     |> Map.merge(%{
       can_write?: TestWriteAccess.check(user, tenant_id) == :granted,
       schedule: TestSchedule.for_pipeline(pipeline_id, tenant_id, user),
-      updates: PipelineTests.update_counts([pipeline_id], tenant_id),
+      updates: PipelineTests.update_counts(Enum.map(tests, &to_string(&1.id)), tenant_id),
       staleness?: Licensing.feature_enabled?(:test_staleness)
     })
   end

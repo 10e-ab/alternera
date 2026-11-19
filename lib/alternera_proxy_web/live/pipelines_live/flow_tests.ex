@@ -123,6 +123,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   def ensure(%{tests: %{}} = state, _user), do: state
   def ensure(state, user), do: reload(state, user)
 
+  @doc """
+  The Tests tab's counts read again: each test's pending updates and the
+  latest stored run, after a verdict, a staleness check or a stored run
+  anywhere (`{:pipeline_test_updates_changed}`,
+  `{:pipeline_test_staleness_complete, _, _}`, `{:pipeline_test_run, _, _}`
+  on `"pipeline_tests:<tenant>"`). The list, the pick and a run under way
+  stay. A flow whose tests were not read yet is left as it is.
+  """
+  @spec refresh_counts(FlowState.t()) :: FlowState.t()
+  def refresh_counts(%{tests: %{list: [_ | _] = list} = tests} = state) do
+    %{pipeline: pipeline, tenant_id: tenant_id} = state
+
+    tests =
+      Map.merge(tests, %{
+        updates: PipelineTests.update_counts(Enum.map(list, &to_string(&1.id)), tenant_id),
+        saved: PipelineTests.latest_results([to_string(pipeline.id)], tenant_id)
+      })
+
+    %{state | tests: tests}
+  end
+
+  def refresh_counts(state), do: state
+
+  @doc """
+  Whether a pipeline-test event concerns this flow's Tests counts. A
+  staleness check names its test, and only a check of one of this flow's
+  tests does (a scheduled scan sends one per test of the tenant); a
+  verdict or a stored run, which a person starts, always does.
+  """
+  @spec concerns?(FlowState.t(), tuple()) :: boolean()
+  def concerns?(%{tests: %{list: list}}, {:pipeline_test_staleness_complete, test_id, _result}),
+    do: Enum.any?(list, &(to_string(&1.id) == to_string(test_id)))
+
+  def concerns?(_state, {:pipeline_test_staleness_complete, _test_id, _result}), do: false
+  def concerns?(_state, _event), do: true
+
   @doc "The tests read again (a test saved or removed meanwhile), keeping what was picked."
   @spec reload(FlowState.t(), term()) :: FlowState.t()
   def reload(state, user) do
@@ -164,7 +200,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
             editing: still_editing(before[:editing], list, error)
           }
           # Accept, delete, history, the stored run, the schedule, staleness.
-          |> Map.merge(FlowTestActions.extras(to_string(pipeline.id), before, user, tenant_id))
+          |> Map.merge(
+            FlowTestActions.extras(to_string(pipeline.id), list, before, user, tenant_id)
+          )
     }
     |> clamp_page()
     |> view_picked()

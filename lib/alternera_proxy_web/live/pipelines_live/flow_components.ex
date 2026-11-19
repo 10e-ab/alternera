@@ -841,50 +841,59 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           >
             <div class="alternera-flow-world" data-flow-world>
               <%!-- The pipeline's card, and under it what is around it:
-                   Called by (a private pipeline) or Wrapped by, then Calls. --%>
-              <div class="alternera-flow-sheets">
-                <.pipeline_box
-                  pipeline={@state.drawn_from}
-                  linked={FlowState.linked_exchange_id(@state)}
-                  ctx={@ctx}
-                />
-                <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
-                <.triggers_box
-                  :if={FlowTriggers.offered?(@state)}
-                  id={@id}
-                  triggers={@state.triggers}
-                  pipeline_id={@state.pipeline.id}
-                  tenant_id={@state.tenant_id}
-                  can_write={@state.can_write?}
-                />
-                <%!-- Where the saved pipeline stands against the API
-                   definitions. Not while the canvas is hidden under
-                   Parallel or Text: the editor's Details column shows it
-                   there, and each one runs a drift report. --%>
-                <.live_component
-                  :if={api_section?(@state, @ctx, @parallel?)}
-                  module={ApiSection}
-                  id={ApiSection.section_id(@id)}
-                  prefix={@id}
-                  pipeline={@state.pipeline}
-                  tenant_id={@state.tenant_id}
-                  current_user={@current_user}
-                  can_write={@state.can_write?}
-                />
-                <.wrapped_by
-                  :if={wrappers_offered?(@state)}
-                  id={@id}
-                  wrappers={@state.wrappers}
-                  flow={@state}
-                  target={@target}
-                />
-                <.calls_box
-                  :if={calls_offered?(@state)}
-                  id={@id}
-                  calls={top_calls(@state)}
-                  flow={@state}
-                  target={@target}
-                />
+                   Called by (a private pipeline) or Wrapped by, then Calls.
+                   Triggers and the API definitions stand in a column to
+                   its right. --%>
+              <div class="alternera-flow-sheets-row">
+                <div class="alternera-flow-sheets">
+                  <.pipeline_box
+                    pipeline={@state.drawn_from}
+                    linked={FlowState.linked_exchange_id(@state)}
+                    ctx={@ctx}
+                  />
+                  <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
+                  <.wrapped_by
+                    :if={wrappers_offered?(@state)}
+                    id={@id}
+                    wrappers={@state.wrappers}
+                    flow={@state}
+                    target={@target}
+                  />
+                  <.calls_box
+                    :if={calls_offered?(@state)}
+                    id={@id}
+                    calls={top_calls(@state)}
+                    flow={@state}
+                    target={@target}
+                  />
+                </div>
+                <div
+                  :if={FlowTriggers.offered?(@state) or api_section?(@state, @ctx, @parallel?)}
+                  class="alternera-flow-sheets"
+                >
+                  <.triggers_box
+                    :if={FlowTriggers.offered?(@state)}
+                    id={@id}
+                    triggers={@state.triggers}
+                    pipeline_id={@state.pipeline.id}
+                    tenant_id={@state.tenant_id}
+                    can_write={@state.can_write?}
+                  />
+                  <%!-- Where the saved pipeline stands against the API
+                     definitions. Not while the canvas is hidden under
+                     Parallel or Text: the editor's Details column shows it
+                     there, and each one runs a drift report. --%>
+                  <.live_component
+                    :if={api_section?(@state, @ctx, @parallel?)}
+                    module={ApiSection}
+                    id={ApiSection.section_id(@id)}
+                    prefix={@id}
+                    pipeline={@state.pipeline}
+                    tenant_id={@state.tenant_id}
+                    current_user={@current_user}
+                    can_write={@state.can_write?}
+                  />
+                </div>
               </div>
               <%= if @frames == [] do %>
                 <div class="alternera-flow-seq alternera-flow-main" style={pair_room(@pair_lines)}>
