@@ -22,15 +22,17 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateApiTest do
        still gets the lookup's 404.
     2. The body is checked in the body phase: a valid head with a body
        that breaks the schema is 400, a valid body passes.
-    3. `request_check: skip_body`: a bad header is still 400 before the
-       lookup, a bad body passes, and the step has no body-phase entry.
+    3. `request_check: skip_body`: a bad header or Content-Type is still
+       400 before the lookup, a bad body passes, and the step has no
+       body-phase entry.
     4. `request_check: skip_head`: a bad header goes on, a bad body is
        400. `skip`: nothing is checked.
     5. The response side: `response_check: skip_body` still refuses a
-       wrong status or declared header with 502 and lets a
-       schema-breaking body through, and a Content-Type the definition
-       does not give with it (the media type is checked with the body);
-       `run` refuses all four.
+       wrong status, declared header or Content-Type with 502 and lets a
+       schema-breaking body through; `run` refuses all four.
+
+  Under a skip the step's record says which part it checked, which it
+  skipped and the setting that skipped it (F50).
 
   The definition is imported over MCP (`import_api_definition`) and
   deleted with the row; the pipelines are swept by name prefix.
@@ -234,7 +236,7 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateApiTest do
 
   defp put_item(ctx, mode, id, opts) do
     headers =
-      [{"content-type", "application/json"}] ++
+      [{"content-type", Keyword.get(opts, :content_type, "application/json")}] ++
         if ref = Keyword.get(opts, :ref, @good_ref), do: [{@ref_header, ref}], else: []
 
     PipelineMatrix.send!(ctx,
@@ -360,13 +362,26 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateApiTest do
       assert response.status == 200, show(ctx, response)
       assert response.body == "found"
 
-      # Only that the body run was left out. The record of the head run
-      # says `validated: true` and `valid: true` with nothing marking the
-      # body as unchecked (Alternera Store finding F50, open): not asserted
-      # here, so a fix to that record does not break this test.
+      # The record says the head alone was checked, and why (F50).
       check = assert_ran(ctx, response, "check")
       assert check["outcome"] == "applied", "#{ctx.label}: #{inspect(check)}"
       assert check["request_body"] == nil, "#{ctx.label}: body run present: #{inspect(check)}"
+      assert check["outputs"]["valid"] == true
+
+      assert %{
+               "checked" => "head",
+               "left_out" => "body",
+               "left_out_by" => "request_check: skip_body"
+             } = check["summary"],
+             "#{ctx.label}: #{inspect(check)}"
+    end
+
+    test "a Content-Type the operation does not list is still 400 before the lookup", ctx do
+      response = put_item(ctx, "skip_body", "404", content_type: "text/plain")
+
+      assert response.status == 400, show(ctx, response)
+      assert response.body == "validation"
+      refute_ran(ctx, response, "lookup")
     end
   end
 
@@ -386,6 +401,24 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateApiTest do
 
       assert response.status == 400, show(ctx, response)
       assert response.body == "validation"
+    end
+
+    test "skip_head: the body run checks the Content-Type, and says it skipped the head",
+         ctx do
+      typed = put_item(ctx, "skip_head", "200", ref: nil, content_type: "text/plain")
+      assert typed.status == 400, show(ctx, typed)
+
+      passed = put_item(ctx, "skip_head", "200", ref: nil)
+      assert passed.status == 200, show(ctx, passed)
+
+      check = assert_ran(ctx, passed, "check")
+
+      assert %{
+               "checked" => "body",
+               "left_out" => "head",
+               "left_out_by" => "request_check: skip_head"
+             } = check["request_body"]["summary"],
+             "#{ctx.label}: #{inspect(check)}"
     end
 
     test "skip: a bad header and a bad body both pass", ctx do
@@ -421,25 +454,31 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateApiTest do
       end
     end
 
-    test "skip_body: a wrong status or declared header is still 502", ctx do
-      for {status, ref} <- [{"201", @good_ref}, {"200", "nope"}] do
-        response = get_order(ctx, "skip_body", status, "application/json", ~s({"order":1}), ref)
-        assert response.status == 502, "#{status} #{ref}: " <> show(ctx, response)
+    test "skip_body: a wrong status, header or content type is still 502", ctx do
+      for {status, ctype, ref} <- [
+            {"201", "application/json", @good_ref},
+            {"200", "application/json", "nope"},
+            {"200", "text/plain", @good_ref}
+          ] do
+        response = get_order(ctx, "skip_body", status, ctype, ~s({"order":1}), ref)
+        assert response.status == 502, "#{status} #{ctype} #{ref}: " <> show(ctx, response)
       end
     end
 
-    # The media type picks the operation's content, so the plugin checks it
-    # with the body (`Check.body_errors/4`): left out with the body run.
-    test "skip_body: a schema-breaking body or another content type goes through", ctx do
-      for {ctype, body} <- [
-            {"application/json", ~s({"other":1})},
-            {"text/plain", ~s({"order":1})}
-          ] do
-        response = get_order(ctx, "skip_body", "200", ctype, body)
+    test "skip_body: a schema-breaking body goes through, recorded as head only", ctx do
+      response = get_order(ctx, "skip_body", "200", "application/json", ~s({"other":1}))
 
-        assert response.status == 200, "#{ctype} #{body}: " <> show(ctx, response)
-        assert response.body == body
-      end
+      assert response.status == 200, show(ctx, response)
+      assert response.body == ~s({"other":1})
+
+      check = assert_ran(ctx, response, "check-response")
+
+      assert %{
+               "checked" => "head",
+               "left_out" => "body",
+               "left_out_by" => "response_check: skip_body"
+             } = check["summary"],
+             "#{ctx.label}: #{inspect(check)}"
     end
   end
 

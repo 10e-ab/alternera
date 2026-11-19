@@ -383,19 +383,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ValidateApiStepTest do
       {next, applied, _continue?} = Runner.cascade_step(pipeline, request)
       {request, applied} = Runner.finish_cascade(next, [applied])
 
+      # A media type the operation does not list fails on the head run.
       response = %{status: 200, headers: %{"content-type" => "text/plain"}}
       head = Runner.run_response(applied, response, Runner.exchange(request))
 
-      body =
-        Runner.run_body(applied, :response_body, "hello", "text/plain", %{
-          head.exchange
-          | response: response
-        })
-
       assert %{outcome: :failed, error: error} =
-               body.outcomes |> List.flatten() |> Enum.find(&(&1.id == "check-response"))
+               head.outcomes |> List.flatten() |> Enum.find(&(&1.id == "check-response"))
 
       assert error =~ "does not match API definition Orders"
+      assert error =~ "no text/plain body"
       refute error =~ "was not read"
     end
   end

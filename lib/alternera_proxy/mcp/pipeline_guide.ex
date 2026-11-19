@@ -562,7 +562,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     refuses a name the tenant has none of. In Before: the operation the
     method and path reach under the definition's base path (none: status
     404, the path there but not the method: 405), then its path, query and
-    header parameters and its body by Content-Type. In After: that the
+    header parameters, its Content-Type (on the head) and its body. In After: that the
     definition gives a response for the status (exact, then 2XX, then
     default), its declared headers and its body; a response to a request
     the definition does not describe is not checked, and neither is a body

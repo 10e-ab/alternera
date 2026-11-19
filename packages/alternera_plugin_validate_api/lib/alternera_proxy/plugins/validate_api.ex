@@ -81,8 +81,11 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   no body for it. `skip_head` leaves the head run out (`skips_head`): the
   body run checks the body alone, and a message the definition has no
   operation for passes unchecked. `skip_body` leaves the body run out
-  (`skips_body`): the head run checks the head and writes the outputs,
-  and the proxy holds no body for the step. Each reaches only its own
+  (`skips_body`): the head run checks the head, the media type with it,
+  and writes the outputs, and the proxy holds no body for the step. Either
+  run says in its summary what it checked, what it skipped and which
+  setting skipped it (`checked`, `left_out`, `left_out_by`); `valid` then
+  covers the part checked. Each reaches only its own
   side's steps.
   """
 
@@ -188,8 +191,16 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         {:error, "#{key} must be true or false"}
 
       true ->
-        {:ok, MapSet.new(for key <- own, Map.get(settings, key, true), do: key)}
+        {:ok, settings |> on(own) |> with_media_type()}
     end
+  end
+
+  defp on(settings, own), do: MapSet.new(for key <- own, Map.get(settings, key, true), do: key)
+
+  # The media type is the head's part of the body check (`media_type`, no
+  # setting of its own): it goes with `body`, and the head run checks it.
+  defp with_media_type(checks) do
+    if MapSet.member?(checks, "body"), do: MapSet.put(checks, "media_type"), else: checks
   end
 
   # The run a Configuration step left out (`skip_head`, `skip_body`), by
@@ -207,7 +218,9 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   defp without(checks, nil), do: checks
   defp without(checks, :body), do: MapSet.delete(checks, "body")
-  defp without(checks, :head), do: MapSet.intersection(checks, MapSet.new(["body"]))
+
+  defp without(checks, :head),
+    do: MapSet.intersection(checks, MapSet.new(["body", "media_type"]))
 
   defp opposite(:request), do: :response
   defp opposite(:response), do: :request
@@ -254,7 +267,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
       %{
         name: "valid",
         label: "Valid",
-        description: "Whether the message matched the API definition: true or false",
+        description:
+          "Whether the message matched the API definition: true or false; under skip_head or skip_body, the part checked",
         kind: :value,
         keyed?: false,
         default?: false
@@ -311,9 +325,32 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
       :head -> head_run(inputs, opts, context, side)
       :head_alone -> answer(head_alone(outcome(inputs, head_only(opts), context, side)), opts)
       {:body, carried} -> answer(body_outcome(inputs, opts, context, side, carried), opts)
-      :whole -> answer(outcome(inputs, opts, context, side), opts)
+      :whole -> inputs |> outcome(opts, context, side) |> answer(opts) |> mark_left_out(opts)
     end
   end
+
+  # A run a Configuration step left the other one out of says so in its
+  # summary, as a head run does (`checked`), with the part it did not
+  # check and the setting that left it out: a head-only check in
+  # production reads apart from a full one.
+  defp mark_left_out({:ok, changes, summary, extra}, %{left_out: part} = opts)
+       when part in [:head, :body] do
+    checked = if part == :body, do: "head", else: "body"
+
+    marked =
+      Map.merge(summary, %{
+        checked: checked,
+        left_out: Atom.to_string(part),
+        left_out_by: "#{check_field(opts)}: skip_#{part}"
+      })
+
+    {:ok, changes, marked, extra}
+  end
+
+  defp mark_left_out(result, _opts), do: result
+
+  defp check_field(%{direction: :response}), do: "response_check"
+  defp check_field(_request), do: "request_check"
 
   # Which run this is (`checks_head: true`): the head run of a step that
   # checks the body, the body run that follows it with what it carried, or
@@ -454,8 +491,9 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
           {body_errors, unchecked, unread} ->
             # Head errors are carried only under `continue`, where nothing
-            # fails, so the status is the body's own.
-            case carried.errors ++ body_errors do
+            # fails, so the status is the body's own. A media type the head
+            # run refused, the body check finds again: once is enough.
+            case Enum.uniq(carried.errors ++ body_errors) do
               [] ->
                 {:valid, operation.key, unchecked}
 
@@ -629,7 +667,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   end
 
   defp headers(inputs, opts, kind) do
-    if MapSet.disjoint?(opts.checks, MapSet.new(~w(headers body))) do
+    if MapSet.disjoint?(opts.checks, MapSet.new(~w(headers body media_type))) do
       %{}
     else
       case Inputs.read(inputs, %{in: kind, name: nil}) do
@@ -784,7 +822,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         skips_body: ["skip_body"],
         values: @run_or_skip,
         description:
-          "Turns request checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the request (in Before, or in an Implementation) do not run, so nothing is checked, a request the definition does not have goes on, and no request body is held for them. `skip_head`: they check the request body only, and a request the definition does not have goes on. `skip_body`: they check the request head only (the operation, path, query and headers), and no request body is held for them. `run` (default): they run. Response checks are not affected (response_check)."
+          "Turns request checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the request (in Before, or in an Implementation) do not run, so nothing is checked, a request the definition does not have goes on, and no request body is held for them. `skip_head`: they check the request body only, and a request the definition does not have goes on. `skip_body`: they check the request head only (the operation, path, query, headers and Content-Type), and no request body is held for them. `run` (default): they run. Response checks are not affected (response_check)."
       },
       %{
         key: "response_check",
@@ -798,7 +836,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         skips_body: ["skip_body"],
         values: @run_or_skip,
         description:
-          "Turns response checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the response (in After) do not run, so nothing is checked and no response body is held for them. `skip_head`: they check the response body only. `skip_body`: they check the response head only (the status and headers), and no response body is held for them. `run` (default): they run. Request checks are not affected (request_check)."
+          "Turns response checks off or on for the requests this Configuration step matches. `skip`: the Validate API steps that check the response (in After) do not run, so nothing is checked and no response body is held for them. `skip_head`: they check the response body only. `skip_body`: they check the response head only (the status, headers and Content-Type), and no response body is held for them. `run` (default): they run. Request checks are not affected (request_check)."
       },
       Targets.schema_field(
         outputs(),

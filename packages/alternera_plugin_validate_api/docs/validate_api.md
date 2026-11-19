@@ -129,7 +129,14 @@ the definition lists is accepted as it is. A request body the operation
 does not take, a required one that is empty, a body without a
 `Content-Type` and a type the definition does not list are mismatches. A
 request sent without a body (a plain `GET`) counts as an empty one, so it
-passes an operation that takes no body. A body the proxy did not hold to
+passes an operation that takes no body. The `Content-Type` is the head's
+part of the body check: a type the definition does not list for the
+operation (or for the response's status) fails as soon as the head
+arrives, before the head steps after the step run, even when the body
+itself is not checked. A type is listed when the definition gives it
+exactly, its `type/*` or `*/*`, without parameters and in any case. An
+empty body (`Content-Length: 0`) and the answer to a `HEAD` keep their
+type unchecked. A body the proxy did not hold to
 check (over the body inspection cap, body transformations off) is a
 mismatch, named with the other parts that failed. An empty response body
 is not checked, and neither is the body of a response to `HEAD`; a
@@ -165,7 +172,7 @@ Validate JSON's:
 
 | Output | What it is |
 |--------|------------|
-| Valid  | `true` when the message matched, else `false` |
+| Valid  | `true` when the message matched, else `false`; under `skip_head` or `skip_body`, the part that was checked |
 | Errors | a list of `{"path": "query page", "message": "type must be integer"}`, empty when valid; `path` is `path <name>`, `query <name>`, `header <name>`, `status`, `operation` or `body` followed by where in the body; at most 50, and one last entry `… and N more` when there were more |
 
 ```yaml
@@ -205,7 +212,7 @@ Each takes four values:
 | `run` | everything their boxes say (the default) |
 | `skip` | nothing: they do not run |
 | `skip_head` | the body alone: the operation, parameters, status and headers are not checked |
-| `skip_body` | the head alone: the operation and parameters on a request, the status and headers on a response; the proxy holds no body for them |
+| `skip_body` | the head alone: the operation, parameters and `Content-Type` on a request, the status, headers and `Content-Type` on a response; the proxy holds no body for them |
 
 `run` is also what happens with no Configuration step.
 A skipped step does not run: nothing is checked, and the proxy holds no
@@ -213,7 +220,11 @@ body for it. With `skip_head` a request the definition does not have
 goes on, its body unchecked, and the execution says why. With
 `skip_body` the step checks the head where it stands and writes its
 outputs there; a response streams to the client unless another step
-holds it. A skipped request check also lets a request through that
+holds it. Either way the execution's summary of the step says what it
+checked and why it left the rest out: `checked: head`, `left_out: body`,
+`left_out_by: request_check: skip_body` (or `checked: body`,
+`left_out: head` under `skip_head`), so a head-only check in production
+reads apart from a full one, where **Valid** covers the whole message. A skipped request check also lets a request through that
 the definition does not have, which the step would otherwise fail, so it
 is rarely what production wants; a response check only
 reports on what the upstream sent.

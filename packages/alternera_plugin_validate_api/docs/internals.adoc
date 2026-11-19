@@ -75,7 +75,18 @@ head phase too, first (`CallAdapter.requirements/3`).
 A step that checks the body is walked twice. The head run
 (`context.phase` `:request` or `:response`) finds the operation and runs
 the checks without `body`: the path, query and header parameters on a
-request, the status and the declared headers on a response. It writes
+request, the status and the declared headers on a response, and the
+media type. `init/1` adds `media_type` to the checks whenever `body` is
+among them (no setting of its own): with `body` out of a run's checks,
+`Check.request_errors/3` and `Check.response_errors/3` refuse a
+`Content-Type` the operation's request body, or the status's response,
+does not list (`Check.pick/2`: exact, `type/*`, `*/*`), the error the
+body check gives for it, word for word. A request body the operation
+does not describe, no `Content-Type`, `Content-Length: 0` and a response
+to `HEAD` are left to the body check. With `body` in the checks (a body
+run, a whole run) the body check reports the type, so a whole run does
+not report it twice, and the body run after a head run under `continue`
+drops the duplicate (`Enum.uniq/1` over the carried errors and its own). It writes
 no outputs and returns `carry: %{operation: key, errors: errors, more:
 count}` (`%{unchecked: reason}` for a response whose request the
 definition lacks). A mismatch under `on_invalid` `fail` fails the step
@@ -148,13 +159,19 @@ request side), and `skip` never reaches `call/3`: the runner reads it
 first and records the step skipped, and `CallAdapter.init/2` refuses the
 fields in a step's stored settings. `skip_head` and `skip_body` reach
 `init/1` (`Runner.Fill`), which keeps them as `left_out` and narrows the
-checks: `skip_body` drops `body`, and the runner asks for no body phase
-for the step, so the head run checks the head and, with no body run to
-follow (`body` is not among its checks), writes the outputs;
-`skip_head` keeps `body` alone, the runner records the head run skipped
+checks: `skip_body` drops `body` (keeping `media_type`), and the runner asks for
+no body phase for the step, so the head run checks the head and, with no
+body run to follow (`body` is not among its checks), writes the outputs;
+`skip_head` keeps `body` and `media_type`, the runner records the head run skipped
 (`left_out: "head"` in its summary, which `StepOutcomes` lets the body
 run's outcome replace), and a request whose operation the lookup does
-not find passes with `unchecked`. `run`, the default, changes nothing. `on_invalid`
+not find passes with `unchecked`. A run with a part left out (`:whole`
+in `call/3`) adds `checked` (`"head"` or `"body"`), `left_out` (the
+other) and `left_out_by` (`"request_check: skip_body"` and so on) to its
+summary (`mark_left_out/2`; not `skipped`, which `BodyRewrite` reads as
+a step's list of skipped actions), so its execution reads apart from a
+full check's; `valid` then covers the part checked. `run`, the default,
+changes nothing. `on_invalid`
 stays the step's own (`configurable: false`). The editor says on each
 side that a Configuration step may turn it off.
 
