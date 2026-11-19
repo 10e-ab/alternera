@@ -46,9 +46,9 @@ defmodule AlterneraProxy.Pipelines.Triggers.MessageRun do
   the mismatch as its error. A schema that could not be read is the
   pipeline's fault, not the message's: binding fails the run with
   `input_error`, and the message is retried. So is one passed without
-  `json` for its size, whose fit the run does not judge: binding does. The body is not part of the
-  input: a pipeline checks it as any request body (a Validate step,
-  whose 400 the verdict rejects).
+  `json` for its size, whose fit the run does not judge: binding does.
+  The body is not part of the input: a pipeline checks it as any request
+  body (a Validate step, whose 400 the verdict rejects).
   """
 
   require Logger
