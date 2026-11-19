@@ -165,6 +165,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
 
     example!.("empty")
     send(view.pid, {:api_definitions_changed, ctx.tenant.id})
+    # The test's own call after its send is ordered behind it; the
+    # `send_update` the handler queues then runs before the next render,
+    # which goes through the client proxy and could overtake the send.
+    _state = :sys.get_state(view.pid)
     assert has_element?(view, "#pipelines-api-examples-#{counted.id}", "2")
   end
 
