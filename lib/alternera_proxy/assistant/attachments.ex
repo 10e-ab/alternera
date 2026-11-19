@@ -38,7 +38,9 @@ defmodule AlterneraProxy.Assistant.Attachments do
   base64. `measure/1` is the JSON size of messages with each image counted
   as 6,400 bytes (some 1,600 tokens, what a 1568-pixel picture costs) and each
   PDF page as 12,000 (some 3,000 tokens, its text and its picture; the pages
-  are counted once, into the reference), so one screenshot does not set off
+  are counted once, into the reference, from the `/Type /Page` objects in
+  its raw bytes: a heuristic that counts a PDF keeping its page objects in
+  compressed object streams as one page), so one screenshot does not set off
   `Turn.Compaction` or `Turn.ContextClearing`.
   """
 
@@ -195,7 +197,8 @@ defmodule AlterneraProxy.Assistant.Attachments do
   @doc """
   The message text with the text attachments put after it, each inside
   `<attachment name="…">` tags, a closing tag in a file's own text
-  neutralised as `<\\/attachment`. Images and PDFs are not in it.
+  neutralised with a backslash after its `<`, as is an opening one.
+  Images and PDFs are not in it.
   """
   @spec message_text(String.t(), [t()]) :: String.t()
   def message_text(text, attachments) do
@@ -488,9 +491,10 @@ defmodule AlterneraProxy.Assistant.Attachments do
 
   defp escape_name(name), do: String.replace(name, ~s("), "'")
 
-  # A closing tag inside the file would end its wrapper early and put the
-  # rest outside it: `</attachment` becomes `<\/attachment`.
-  defp escape_body(data), do: String.replace(data, ~r{</(attachment)}i, "<\\/\\1")
+  # A tag inside the file would end its wrapper early, or open what reads
+  # as another attachment: `</attachment` and `<attachment` get a
+  # backslash after the `<`.
+  defp escape_body(data), do: String.replace(data, ~r{<(/?attachment)}i, "<\\\\\\1")
 
   defp kind_label(:image), do: "An image"
   defp kind_label(:pdf), do: "A PDF"
