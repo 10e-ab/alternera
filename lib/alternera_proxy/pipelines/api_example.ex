@@ -47,6 +47,20 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
   @spec max_body_bytes() :: pos_integer()
   def max_body_bytes, do: @max_body_bytes
 
+  @doc """
+  Whether `key` is one a person or an agent may give a new example:
+  letters, digits, dots, dashes and underscores. A document's own named
+  examples keep the names it writes (`ApiDefinitions.Import`), so the
+  resource itself takes any key.
+  """
+  @spec valid_new_key?(String.t()) :: boolean()
+  def valid_new_key?(key) when is_binary(key), do: Regex.match?(~r/\A[A-Za-z0-9._-]+\z/, key)
+
+  @doc "What `valid_new_key?/1` refuses, in words."
+  @spec new_key_rule() :: String.t()
+  def new_key_rule,
+    do: "A key is letters, digits, dots, dashes and underscores (open-orders)."
+
   postgres do
     table "pipeline_api_examples"
     repo AlterneraProxy.Repo
@@ -78,6 +92,12 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
   code_interface do
     domain AlterneraProxy.Pipelines
     define :for_definition, action: :for_definition, args: [:api_definition_id]
+
+    define :by_key,
+      action: :by_key,
+      args: [:api_definition_id, :operation, :key],
+      not_found_error?: false
+
     define :create
     define :update
     define :destroy
@@ -90,6 +110,19 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
       argument :api_definition_id, :uuid, allow_nil?: false
       filter expr(api_definition_id == ^arg(:api_definition_id))
       prepare build(sort: [operation: :asc, key: :asc])
+    end
+
+    read :by_key do
+      description "The example of a definition's operation with that key, nil for none."
+      get? true
+      argument :api_definition_id, :uuid, allow_nil?: false
+      argument :operation, :string, allow_nil?: false
+      argument :key, :string, allow_nil?: false
+
+      filter expr(
+               api_definition_id == ^arg(:api_definition_id) and
+                 operation == ^arg(:operation) and key == ^arg(:key)
+             )
     end
 
     create :create do

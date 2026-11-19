@@ -2725,8 +2725,10 @@ first gets the pipeline, again when the saved pipeline's id or
 `updated_at` changes, on its refresh button, and on
 `ApiSection.refresh/1`, which the flow page (subscribed to
 `ApiDefinitions.topic/1`) and the Workbench's flow tab send on
-`{:api_definitions_changed, tenant_id}`, so a definition or an example
-saved elsewhere shows: per definition whose
+`{:api_definitions_changed, tenant_id}` to the canvas's section and to
+the editor's (`ApiSection.editor_section_id/2`, under the prefix of the
+pane the flow tab is in, which `handle_info/3` is told as `pane`), so a
+definition or an example saved elsewhere shows: per definition whose
 hosts and base path the pipeline answers, a drift report on the saved
 side, read as `:implements` (the pipeline is the endpoint of those
 operations, each with its drift), `:wraps` (it is in their chain),

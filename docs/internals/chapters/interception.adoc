@@ -6987,6 +6987,53 @@ the document is its costly part, so `list/3` takes `compile/1`'s result
 from a caller that lists the same revision again: the definition's tab
 keeps it per revision and drops it when a registry schema changes.
 
+`ApiDefinitions.ExampleExpect` is the **Expected** panel beside a
+**Try**'s response, pure. `expected/2` runs when the Try opens
+(`PipelinesLive.ReplayRequest.from_example`) and keeps the example's
+responses and the operation's response schemas, so the Replay holds no
+definition; `compare/2` runs on each answer, its body inflated first, and
+gives a check per status (exact, then `NXX`, then `default`), content
+type (parameters and case aside), schema (`ExampleFit.response_for/2`
+and `Plugin.Provisional.JsonSchema`, JSON media types only) and value. A
+check with nothing to hold the response against is left out; the value
+check, the places the body differs from the example's value (the first
+three named), is information only.
+
+**Save as example** goes the other way. `ApiExamples.SaveAs.find/3`
+takes a request and its response (a Replay's as sent, or a recorded
+exchange's through `Components.SaveAsExample`, which drops a body marked
+`*_is_truncated` or `:capture_failed`), masks its query and both bodies
+with the tenant's settings (`DataMasker.mask_url_query/2`,
+`mask_body/2`) whatever the viewer's access, since an example is text
+Serve API may publish, and reads the definitions as the user. A
+definition covers the request when one of its hosts equals the request's
+host or is a `*.suffix` it ends in, case aside; among several, the first
+by name whose `ApiExamples.FromExchange.scenario/3` succeeds wins, and
+with none the first one's reason is the answer. `scenario/3` finds the
+operation as the traffic check does (`BasePath.strip/2`,
+`TrafficDrift.find/2`) and takes the declared path, query and header
+parameters, the request body and the response's status, media type, body
+and declared headers. `Authorization`, `Proxy-Authorization`, `Cookie`,
+`Set-Cookie` and the tenant's masked headers (`Settings.get_mask_headers/1`)
+are never taken, so no cookie parameter is; a masked value
+(`DataMasker.mask_value/0`, a `MaskToken`, `[REDACTED]`) is dropped by
+place in a JSON body, or the whole parameter, never written as a
+stand-in. Each thing left out is a phrase in `left_out`, which
+`Workbench.ExampleItem.open_from/4` shows above a new example's tab,
+filled through `{:fill_from_exchange, body, left_out}` unless that tab
+already holds unsaved text.
+
+`Mcp.ApiExampleTools` gives the assistant `list_api_examples`,
+`get_api_example`, `save_api_example` (create or update by operation and
+key, through the resource's checks; misfits come back in the answer; a
+new key must pass `ApiExample.valid_new_key?/1`, the example tab's rule,
+while a stored one keeps the name an imported document gave it; an
+`expected_updated_at` makes it a locked save, refused when the example
+was saved since) and `delete_api_example`, readable by `tenant_admin`,
+`test_admin` and `log_viewer` keys and writable by `tenant_admin`;
+`get_api_definition` adds the keys by operation. Saves and deletes ask
+first in the assistant (`Assistant.ToolScope`).
+
 A definition, or a schema library, is released under a semantic version
 (`Pipelines.Semver`, `MAJOR.MINOR.PATCH`) into `api_definition_releases`
 (`Pipelines.ApiDefinitionRelease`, never updated, unique per definition

@@ -41,6 +41,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
   alias AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
+  alias AlterneraProxy.Pipelines.ApiExample
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Semver
@@ -77,7 +78,8 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     action :get_api_definition, :map do
       description """
       Read one API definition by name with its document as YAML text (source),
-      comments and key order as written. The stored document refers to its
+      comments and key order as written, and its examples' keys by operation
+      (get_api_example reads one). The stored document refers to its
       schemas as $ref: registry:<namespace>/<Name>; whole: true writes their
       texts back into components.schemas, the form an OpenAPI tool reads.
       """
@@ -96,7 +98,11 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
                 {:ok,
                  definition
                  |> summary()
-                 |> Map.merge(%{source: source, missing_schemas: missing})}
+                 |> Map.merge(%{
+                   source: source,
+                   missing_schemas: missing,
+                   examples: example_keys(definition, opts)
+                 })}
 
               :error ->
                 {:error, "The registry schemas could not be read"}
@@ -814,7 +820,23 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     do:
       DraftGuard.check(tenant_id, :api_definition, to_string(definition.id), false, opts[:actor])
 
-  defp with_definition(tenant_id, name, opts, fun) do
+  # The definition's examples (`ApiExample`) as operation => keys; they
+  # live beside the document, not in it.
+  defp example_keys(definition, opts) do
+    case ApiExample.for_definition(definition.id, opts) do
+      {:ok, examples} ->
+        Enum.group_by(examples, & &1.operation, & &1.key)
+
+      {:error, error} ->
+        ErrorLog.log("read the API examples of #{definition.name}", error)
+        nil
+    end
+  end
+
+  @doc false
+  # `fun` of the definition named `name`, or the refusal in words; shared
+  # with `Mcp.ApiExampleTools`.
+  def with_definition(tenant_id, name, opts, fun) do
     case get(tenant_id, name, opts) do
       {:ok, nil} ->
         {:error, "No API definition named #{name}"}

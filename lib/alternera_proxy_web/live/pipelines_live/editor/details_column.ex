@@ -137,7 +137,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
         <.live_component
           :if={@pipeline.id && not Private.private?(@given_pipeline)}
           module={ApiSection}
-          id={@dom_prefix <> "pipeline-editor-api-section-#{@pipeline.id}"}
+          id={ApiSection.editor_section_id(@dom_prefix, @pipeline.id)}
           prefix={@dom_prefix <> "pipeline-editor"}
           class="w-full"
           pipeline={@given_pipeline}

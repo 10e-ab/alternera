@@ -38,6 +38,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraProxyWeb.Workbench
   alias Phoenix.HTML.Safe
   alias Phoenix.LiveView.JS
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
@@ -112,7 +113,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   attr :can_create_pipeline, :boolean,
     default: false,
     doc:
-      "Whether the viewer may write pipelines (AlterneraProxyWeb.PipelineWriteAccess); the Create Pipeline item renders only when true"
+      "Whether the viewer may write pipelines (AlterneraProxyWeb.PipelineWriteAccess); the Create Pipeline and Save as example items render only when true"
 
   attr :target, :any,
     default: nil,
@@ -226,6 +227,20 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
         >
           <.icon name="hero-share" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
           <span>Create Pipeline</span>
+        </button>
+
+        <%!-- An example of the API definition operation the request is
+                for, opened as a Workbench tab (`SaveAsExample`). --%>
+        <button
+          :if={@can_create_pipeline && Map.get(@exchange, :url) && Workbench.enabled?()}
+          type="button"
+          phx-click="save_as_example"
+          phx-value-request_id={@exchange.id}
+          phx-target={@target}
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-bookmark" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
+          <span>Save as example</span>
         </button>
       </:group>
 

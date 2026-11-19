@@ -456,7 +456,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
   defp encode_body(value, media_type) do
     cond do
-      json?(media_type) ->
+      Examples.json_media_type?(media_type) ->
         case Jason.encode(value, pretty: true) do
           {:ok, text} ->
             {text, media_type, []}
@@ -492,13 +492,6 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       {:gap, why} -> {nil, ["the request body's media type #{why}"]}
     end
   end
-
-  defp json?(media_type) when is_binary(media_type) do
-    type = media_type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
-    type == "application/json" or String.ends_with?(type, "+json")
-  end
-
-  defp json?(_media_type), do: false
 
   # The header Try writes itself (`Cookie`, `Content-Type`) wins over an
   # example's of the same name in any case.

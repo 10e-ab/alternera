@@ -25,6 +25,7 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeDetails do
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.Settings
   alias AlterneraProxyWeb.Components.BlockedAddressNote
+  alias AlterneraProxyWeb.Components.SaveAsExample
   alias AlterneraProxyWeb.JsonFormatter
   alias AlterneraProxyWeb.Live.Shared.BodyDownload
   alias AlterneraProxyWeb.Live.Shared.MaskingReveal
@@ -132,6 +133,13 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeDetails do
         {:noreply,
          notify_error(socket, PipelineWriteAccess.refusal_message(access, "create pipelines"))}
     end
+  end
+
+  # Save as example: a new example of the operation the exchange is for,
+  # as a tab after this one (`SaveAsExample`).
+  def handle_event("save_as_example", %{"request_id" => id}, socket, %{log: log}) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    {:noreply, SaveAsExample.start(socket, id, user, tenant_id, log)}
   end
 
   # The peek button beside a masked value (`MaskingReveal.peek/3` reads the

@@ -132,6 +132,19 @@ scheme are the pipeline's, as for a new request, and what the pipeline
 did shows as for a replay. **Send** is refused while `<host>` or a
 `{name}` is in the URL. Nothing of the example is masked: you wrote it.
 
+A box named **Expected** lists the responses the example expects, each
+as its status and media type. After **Send** it checks what came back
+against them, each check in words:
+
+- **As expected** or **Not expected**: the status is one the example
+  lists (an exact status, else a range such as `4XX`, else `default`),
+  the content type is that response's media type, and the body fits the
+  operation's schema for that status (a misfit names how many places and
+  the first).
+- **Note**: whether the body is the example's value, and if not, the
+  first few places it differs. A live answer rarely repeats an example
+  word for word, so this is never a failure.
+
 ### What you can edit
 
 - The method and the URL.
@@ -245,6 +258,10 @@ exchange view. A recorded replay appears in the
 body over 32 MiB is not read to its end: the replay stops with an error
 that says so. The same limit applies to a probe's response and an auth
 profile's token response.
+
+**Save as example** beside the response opens a new
+[API example](api-definitions.md#save-as-example) of the operation the
+request was for, filled in from the request as sent and its response.
 
 Drag the line between **Request** and **Response** to change their
 widths. **Headers**, **Body** and **Pipeline** each fold at their

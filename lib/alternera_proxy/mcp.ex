@@ -1338,6 +1338,22 @@ defmodule AlterneraProxy.Mcp do
       description "Delete an API definition; its registry schemas are kept."
     end
 
+    tool :list_api_examples, AlterneraProxy.Mcp.ApiExampleTools, :list_api_examples do
+      description "List an API definition's examples: request-and-response scenarios per operation."
+    end
+
+    tool :get_api_example, AlterneraProxy.Mcp.ApiExampleTools, :get_api_example do
+      description "Read one API example's scenario as YAML."
+    end
+
+    tool :save_api_example, AlterneraProxy.Mcp.ApiExampleTools, :save_api_example do
+      description "Create or change an API example of an operation."
+    end
+
+    tool :delete_api_example, AlterneraProxy.Mcp.ApiExampleTools, :delete_api_example do
+      description "Delete an API example."
+    end
+
     tool :list_usage_plans, AlterneraProxy.Mcp.UsagePlanTools, :list_usage_plans do
       description "List the tenant's usage plans: the rate and quota each lets one caller send."
     end
@@ -2397,6 +2413,7 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.UsagePlanTools
     resource AlterneraProxy.Mcp.SchemaTools
     resource AlterneraProxy.Mcp.ApiDefinitionTools
+    resource AlterneraProxy.Mcp.ApiExampleTools
     resource AlterneraProxy.Mcp.TriggerTools
     resource AlterneraProxy.Mcp.ObservabilityTools
     resource AlterneraProxy.Mcp.SavedSearchTools

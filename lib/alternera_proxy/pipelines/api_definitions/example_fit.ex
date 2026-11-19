@@ -78,7 +78,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
   defp response_misfits(%{} = responses, %{"status" => status} = entry) do
     status = to_string(status)
 
-    case response(responses, status) do
+    case response_for(responses, status) do
       %{} = response ->
         content_misfits(response, status, entry) ++ header_misfits(response, status, entry)
 
@@ -89,7 +89,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
 
   defp response_misfits(_responses, _entry), do: []
 
-  defp response(responses, status) do
+  @doc """
+  The response `responses` (an operation's, by status) states for
+  `status`, as OpenAPI picks one: the exact status, else its range (`4XX`,
+  or `4xx` as some documents write it), else `default`; nil for none.
+  """
+  @spec response_for(map(), String.t()) :: map() | nil
+  def response_for(responses, status) when is_map(responses) do
     # OpenAPI writes a range `4XX`; a document may write it `4xx`.
     range = String.slice(status, 0, 1) <> "XX"
 

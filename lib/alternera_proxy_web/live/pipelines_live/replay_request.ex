@@ -21,8 +21,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleExpect
   alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest
   alias AlterneraProxy.Pipelines.ApiExample
+  alias AlterneraProxy.Pipelines.ApiExamples.Listing
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Proxy.ReplayExecutor
@@ -55,7 +57,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
   The dialog's `open_request` for `example` (an `ApiExample`) of
   `definition`, in `tenant_id`: the request it sends
   (`ApiDefinitions.ExampleRequest`), with the headers and body, and
-  `example` (`%{key:, operation:, summary:, gaps:}`) for the note above it.
+  `example` (`%{key:, operation:, summary:, description:, gaps:,
+  expected:}`) for the note above it and the Expected panel beside the
+  response (`ApiDefinitions.ExampleExpect`).
   From `pipeline`, the host and scheme are the pipeline's, as **New
   request**'s; from the API view (`nil`), the definition's first exact
   host (none for only wildcards, which leaves `<host>`) and its door.
@@ -87,8 +91,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
            example: %{
              key: example.key,
              operation: example.operation,
-             summary: example.body["summary"],
-             gaps: request.gaps
+             summary: text_or_nil(example.body["summary"]),
+             description: text_or_nil(example.body["description"]),
+             gaps: request.gaps,
+             expected: ExampleExpect.expected(Listing.compile(definition), example)
            }
          }}
 
@@ -96,6 +102,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
         {:error, "the definition no longer has #{example.operation}"}
     end
   end
+
+  defp text_or_nil(text) when is_binary(text) and text != "", do: text
+  defp text_or_nil(_text), do: nil
 
   @doc """
   `from_example/4` for the example `example_id`, read with its definition

@@ -75,6 +75,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
   def section_id(flow_id), do: flow_id <> "-api-section"
 
   @doc """
+  The id of the section in the pipeline editor's Details column
+  (`Editor.DetailsColumn`), for `refresh/1`: the editor's `dom_prefix`
+  (`""` on the flow page, `Workbench.dom_prefix/1` in a pane) and the
+  pipeline's id.
+  """
+  @spec editor_section_id(String.t(), term()) :: String.t()
+  def editor_section_id(dom_prefix, pipeline_id),
+    do: dom_prefix <> "pipeline-editor-api-section-#{pipeline_id}"
+
+  @doc """
   Reads the section `id` again, from its host's process: a definition or an
   example saved elsewhere (`ApiDefinitions.topic/1`) changes what it shows
   without changing the pipeline.

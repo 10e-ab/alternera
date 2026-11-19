@@ -24,6 +24,7 @@ defmodule AlterneraProxyWeb.SearchLive do
   alias AlterneraProxyWeb.Components.BlockedAddressNote
   alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.Components.PipelineExecutionsModal
+  alias AlterneraProxyWeb.Components.SaveAsExample
   alias AlterneraProxyWeb.Components.SavePipelineTest
   alias AlterneraProxyWeb.HtmlFormatter
   alias AlterneraProxyWeb.JsonFormatter
@@ -1427,6 +1428,13 @@ defmodule AlterneraProxyWeb.SearchLive do
   # from this exchange
   def handle_event("create_pipeline", %{"request_id" => request_id}, socket) do
     {:noreply, open_pipeline_editor(socket, request_id)}
+  end
+
+  # Save as example: a new example of the operation the exchange is for,
+  # as a Workbench tab (`SaveAsExample`).
+  def handle_event("save_as_example", %{"request_id" => request_id}, socket) do
+    %{current_user: user, current_tenant_id: tenant_id} = socket.assigns
+    {:noreply, SaveAsExample.start(socket, request_id, user, tenant_id, "SearchLive")}
   end
 
   # Save as pipeline test (spec 067): saved at once when one pipeline ran

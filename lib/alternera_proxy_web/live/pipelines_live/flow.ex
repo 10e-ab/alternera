@@ -762,11 +762,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   # pipelines stay as they were.
   def handle_info({:pipelines_released, _tenant_id}, socket), do: {:noreply, socket}
 
-  # A definition or an example saved in the tenant: the canvas's API
-  # section reads its drift and examples again.
+  # A definition or an example saved in the tenant: the API section under
+  # the canvas and the one in the editor's Details column read their drift
+  # and examples again.
   def handle_info({:api_definitions_changed, tenant_id}, socket) do
-    if to_string(tenant_id) == to_string(socket.assigns.flow.tenant_id),
-      do: ApiSection.refresh(ApiSection.section_id("pipeline-flow"))
+    %{tenant_id: flow_tenant, pipeline: pipeline} = socket.assigns.flow
+
+    if to_string(tenant_id) == to_string(flow_tenant) do
+      ApiSection.refresh(ApiSection.section_id("pipeline-flow"))
+      if pipeline.id, do: ApiSection.refresh(ApiSection.editor_section_id("", pipeline.id))
+    end
 
     {:noreply, socket}
   end

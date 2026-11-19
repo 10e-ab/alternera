@@ -209,6 +209,40 @@ it fits again.
 Drift tab, opens a [Send request](replay.md#trying-an-example) tab with
 the example's request filled in.
 
+### Save as example
+
+**Save as example** turns a real request into an example. It is in the
+**Actions** menu of an exchange in the [**HTTP**](app:/monitor?monitor_tab=http)
+monitor and in Search, for those who may write pipelines, and beside the
+response of a [Send request](replay.md#the-result) tab once it has
+sent. The request's host picks the definition (one of its hosts, a
+`*.` host matching any name under it; with several, the first by name
+with an operation for the request), and its method and path less the
+base path pick the operation. A request no definition covers, or that is
+no operation of one, is refused with the reason.
+
+A new example's tab of that operation opens, unsaved, with the scenario
+filled in: the path, query and header parameters the operation declares,
+the request body, and the response's status, media type, body and the
+response headers the operation declares. A box above the text lists what
+was left out:
+
+- `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` and the
+  tenant's masked headers, which are never taken;
+- a query parameter the operation does not declare;
+- a value the tenant's masking hides, left out by its place in the body
+  rather than written as a stand-in, since Serve API may publish the
+  example; the tenant's masking applies even for a viewer who sees the
+  values;
+- a body that is not text, or JSON that does not parse.
+
+A body the recording cut short is not taken. The summary names the
+request it came from; rewrite it and pick a key before **Save**. An open
+tab with unsaved text is not overwritten.
+
+The [assistant](assistant.md) can list, read, write and delete examples
+too, and reads an operation's example keys with its definition.
+
 ## Drift
 
 The **Drift** tab of a definition compares it with the pipelines under its
