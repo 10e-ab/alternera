@@ -282,10 +282,10 @@ no complete response after that long fails as `timeout` ("no complete
 response within the attempt's … ms"), and the next attempt goes ahead
 when **Retry on** lists `timeout`; the step's **Timeout** still ends them
 all. Time an attempt waits for its turn at a guard around the step
-counts against its own time too. Give it room for the attempts you want: three attempts of 4,000 ms
-with their delays fit in a 15,000 ms step. A retry sends the call again
-as it was, body and method included, whatever the method: retry a `POST`
-only when the service tolerates receiving it twice (a `timeout` may mean
+counts against its own time too. Give it room for the attempts you
+want: three attempts of 4,000 ms with their delays fit in a 15,000 ms
+step. A retry sends the call again as it was, body and method included,
+whatever the method: retry a `POST` only when the service tolerates receiving it twice (a `timeout` may mean
 the first one arrived). When a `429` or `503` asks for a pause with
 `Retry-After` (seconds or a date), the next attempt waits at least that
 long; when the pause runs past the step's **Timeout**, the step stops
