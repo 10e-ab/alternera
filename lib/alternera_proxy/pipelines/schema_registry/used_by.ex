@@ -24,6 +24,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
@@ -43,6 +44,14 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
             }
           | %{kind: :schema, name: String.t()}
           | %{kind: :definition, definition_id: String.t(), definition_name: String.t()}
+          | %{kind: :test, test_id: String.t(), test_name: String.t()}
+          | %{
+              kind: :pipeline_test,
+              test_id: String.t(),
+              test_name: String.t(),
+              pipeline_id: String.t(),
+              pipeline_name: String.t() | nil
+            }
 
   @doc """
   Every use of each name in `tenant_id`, `%{name => [use]}`: `{:ok, uses}`
@@ -52,7 +61,8 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
   def all(tenant_id) do
     with {:ok, pipelines} <- pipelines(tenant_id),
          {:ok, schemas} <- schemas(tenant_id),
-         {:ok, definitions} <- definitions(tenant_id) do
+         {:ok, definitions} <- definitions(tenant_id),
+         {:ok, test_uses} <- Hooks.schema_test_uses(tenant_id) do
       step_uses =
         for pipeline <- pipelines,
             {name, step} <- pipeline_references(pipeline),
@@ -89,7 +99,18 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.UsedBy do
                  definition_name: definition.name
                }}
 
-      uses = step_uses ++ parameter_uses ++ schema_uses ++ definition_uses
+      pipeline_names = Map.new(pipelines, &{&1.id, &1.name})
+
+      test_uses =
+        Enum.map(test_uses, fn
+          {name, %{kind: :pipeline_test, pipeline_id: id} = use} ->
+            {name, Map.put(use, :pipeline_name, Map.get(pipeline_names, id))}
+
+          other ->
+            other
+        end)
+
+      uses = step_uses ++ parameter_uses ++ schema_uses ++ definition_uses ++ test_uses
       {:ok, Enum.group_by(uses, &elem(&1, 0), &elem(&1, 1))}
     end
   end

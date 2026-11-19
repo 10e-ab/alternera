@@ -6413,8 +6413,9 @@ join on the pinned pairs, so other revisions are never read), a row
 with nil pins reading the stored rows. A referenced name the release did
 not pin is left out with a warning; a pinned revision, the definitions'
 releases or the reverse sites that cannot be read fail the export, as a
-pipeline's does. A test assertion's schema cannot refer to the registry,
-so frozen tests add nothing.
+pipeline's does. The release's frozen tests (`pinned_tests`) seed the
+walk too, with the names their `json_schema` expectations refer to
+(`Testing.AssertionSchemas.references/1`).
 `Releases.calls_outside/2` names those Calls on the Releases tab, and the
 import preview warns about a Call or a proxy user that resolves to nothing.
 `Importer` lands it: it refuses a tenant
@@ -6649,11 +6650,38 @@ for each step whose schema fields refer to the registry
 import's too). The save-time checks of the plugin itself run where no
 tenant is at hand (`FlowCheck`, the editor), so `Provisional.JsonSchema.check/1`
 reads a reference nothing embeds as a schema that allows everything; the
-value checks never do. A delete is refused while a stored step or another
-stored schema refers to the schema (`SchemaRegistry.UsedBy`,
-`Validate.NotInUse`); a revision a release pinned does not hold it, since
-the versions keep it. The `json_schema` test assertions refuse a registry
-reference at save: no test path resolves one yet.
+value checks never do. A delete is refused while a stored step or
+parameter, another stored schema, an API definition, a test or a pipeline
+test refers to the schema (`SchemaRegistry.UsedBy`, `Validate.NotInUse`;
+the tests come through `Pipelines.Hooks.schema_test_uses/1`, since
+`Pipelines` cannot read `Testing`); a revision a release pinned does not
+hold it, since the versions keep it.
+
+A `json_schema` test assertion may refer to the registry too. A save of a
+test's `assertions` or a pipeline test's `expectations` is refused when a
+name does not resolve (`Testing.Validations.AssertionSchemas`, before the
+action, so the tenant is set); a schema written in is not checked further.
+`Testing.Assertions` sits below `Pipelines` and cannot read the registry,
+so each caller embeds the schemas before evaluating
+(`Testing.AssertionSchemas.resolve/3`, `Closure.resolve/2`): a pipeline
+test (`PipelineTests.test_input/2`), the test editor's live preview and
+the re-check of a failed execution read `:newest`; a mock's request
+assertions, a spy and a probe read `:live`. A tree that names no registry
+schema is not walked and costs no read. A resolved schema is kept in
+`:pipelines_cache` under `{tenant_id, :assertion_schemas}`, by source and
+schema as written, since a mock and a spy resolve on every request and the
+editor's chip on every render; `Pipelines.Cache.clear/2` drops it with the
+tenant's pipelines after a schema save, a definition release or a release
+change, an entry lasts at most 60 seconds (bounding a read that raced a
+clear), a failure is never kept, and a full cache (256 entries) starts over.
+`SchemaRegistry.UsedBy` reads only the tests and pipeline tests whose
+assertions mention `registry:` (a text match in SQL), and an import's
+preview refuses a test whose assertions name a schema neither the tenant
+nor the file holds, the file's schemas lent as to its pipelines. A schema that does not resolve
+sets `"schema_error"` on the assertion (logged), and the assertion fails
+with it; one that reaches the evaluator still unresolved fails too
+(`Assertions.SchemaReadiness`), where `Provisional.JsonSchema` would
+otherwise read it as allowing everything.
 
 A `json` pipeline parameter (`Pipelines.Declarations`) may carry a
 `schema`: a stored schema's name, or a JSON Schema written in (at most

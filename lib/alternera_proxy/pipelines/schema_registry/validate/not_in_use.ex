@@ -49,6 +49,12 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry.Validate.NotInUse do
 
         %{kind: :definition, definition_name: name} ->
           "API definition #{name}"
+
+        %{kind: :test, test_name: name} ->
+          "test #{name}"
+
+        %{kind: :pipeline_test, test_name: name, pipeline_name: pipeline} ->
+          "pipeline test #{name}" <> if(pipeline, do: " of #{pipeline}", else: "")
       end)
 
     case length(uses) - @shown do

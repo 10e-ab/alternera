@@ -43,6 +43,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.Testing.AssertionSchemas
   alias AlterneraProxy.Testing.ManifestVariables
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Testing.Test, as: TestResource
@@ -2003,7 +2004,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
     scope = MaskingAccess.scope(opts[:actor], tenant_id)
 
     {test_summary, test_changes, test_errors} =
-      preview_tests(parsed.tests, tenant_id, mode, scope, opts)
+      preview_tests(parsed.tests, tenant_id, mode, scope, Keyword.put(opts, :lent, lent(parsed)))
 
     refused = context_refusals(parsed.pipelines, tenant_id)
 
@@ -2114,6 +2115,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # and none of its errors stand in the way.
   defp preview_tests(tests, tenant_id, mode, scope, opts) do
     leave_out = MapSet.new(Keyword.get(opts, :leave_out_tests, []))
+    lent = Keyword.get(opts, :lent, %{})
 
     {existing_by_id, existing_by_name} =
       case tenant_tests(tenant_id) do
@@ -2131,6 +2133,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
                                                                     {sum, ch, errs} ->
         existing = find_existing(test_data, existing_by_id, existing_by_name)
         {count, change, own_errors} = preview_test(test_data, existing, mode, scope)
+        own_errors = assertion_schema_errors(test_data, count, tenant_id, lent) ++ own_errors
 
         if test_data["name"] != nil and key in leave_out do
           change = change && Map.merge(change, %{key: key, left_out: true})
@@ -2182,6 +2185,31 @@ defmodule AlterneraProxy.ExportImport.Importer do
       true ->
         {:create, %{resource_type: "test", name: name, action: :create, diff: %{}}, errs}
     end
+  end
+
+  # A test the import would write whose json_schema assertions name a
+  # schema neither the tenant nor the file holds: its save would be refused
+  # (`Testing.Validations.AssertionSchemas`), so the preview says so first.
+  # The file's schemas are lent, as to its pipelines (`lent/1`).
+  defp assertion_schema_errors(test_data, count, tenant_id, lent)
+       when count in [:create, :update] do
+    test_data
+    |> Map.get("assertions")
+    |> AssertionSchemas.save_errors(tenant_id, lent)
+    |> Enum.map(&"Test #{inspect(test_data["name"])}: #{&1}")
+  end
+
+  defp assertion_schema_errors(_test_data, _count, _tenant_id, _lent), do: []
+
+  # The file's schemas by name, as the import would have them (those left
+  # out are already off the file), for a save check that runs before any
+  # is written. A schema whose text did not read lends nothing: its own
+  # refusal says why.
+  defp lent(parsed) do
+    for %{"name" => name, "body" => body} <- Map.get(parsed, :schemas, []),
+        is_binary(name) and is_map(body),
+        into: %{},
+        do: {name, body}
   end
 
   # A body that is still a reference map after resolution cannot be imported:

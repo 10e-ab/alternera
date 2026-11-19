@@ -29,6 +29,11 @@ defmodule AlterneraProxy.Application.PipelinesHooks do
     as: :freeze
 
   @impl true
+  defdelegate schema_test_uses(tenant_id),
+    to: AlterneraProxy.Testing.AssertionSchemas,
+    as: :test_uses
+
+  @impl true
   def export_release_yaml(release, scope) do
     with {:ok, exported} <- Exporter.export_release(release, scope) do
       {:ok, Exporter.to_yaml(exported)}

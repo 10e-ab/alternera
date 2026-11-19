@@ -18,9 +18,10 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
   Each as the release pinned it (`PipelineRelease.pinned_schemas`,
   `pinned_definitions`), not as it is saved now. A release made before
   pinning carries the stored rows. A name the release did not pin, made
-  after it, is not carried: the release does not read it either. A test
-  assertion's schema cannot refer to the registry, so the release's frozen
-  tests add nothing.
+  after it, is not carried: the release does not read it either. The
+  release's frozen tests (`pinned_tests`) add the schemas their
+  `json_schema` expectations name (`Testing.AssertionSchemas`), so that
+  they import with the release.
 
   A definition's releases go with it as far as the release saw them: those
   made by its cutoff (`api_releases_as_of`, `Versions.cutoff/2`), so that a
@@ -48,6 +49,7 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
   alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
   alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.SystemActor
+  alias AlterneraProxy.Testing.AssertionSchemas
 
   @definition_fields ~w(id name description labels namespace source document base_path
                         reverse_site_id hosts)a
@@ -65,7 +67,8 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
           {:ok, %{schemas: [map()], api_definitions: [map()]}} | {:error, term()}
   def of(release, pipelines) do
     seed = %{
-      refs: Enum.flat_map(pipelines, &pipeline_references/1),
+      refs:
+        Enum.flat_map(pipelines, &pipeline_references/1) ++ test_references(release, pipelines),
       definitions: pipelines |> Enum.flat_map(&named_definitions/1) |> Enum.uniq()
     }
 
@@ -89,6 +92,17 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
   end
 
   # ---- What the pipelines refer to ---------------------------------------------
+
+  # The registry names the frozen tests of `pipelines` name, versions
+  # kept, as `pipeline_references/1` keeps them.
+  defp test_references(%{pinned_tests: %{} = pinned}, pipelines) do
+    pipelines
+    |> Enum.flat_map(&Map.get(pinned, to_string(&1.id), []))
+    |> Enum.map(&Map.get(&1, "expectations"))
+    |> AssertionSchemas.references()
+  end
+
+  defp test_references(_release, _pipelines), do: []
 
   # Every registry reference of a pipeline's steps and parameters, versions
   # kept: a versioned one brings its namespace's definition.

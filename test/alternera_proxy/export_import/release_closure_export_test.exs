@@ -19,6 +19,7 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosureExportTest do
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.Testing.PipelineTest
 
   setup do
     {:ok, _pid} = SettingsCache.start_test_instance(self())
@@ -200,6 +201,44 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosureExportTest do
 
     assert {:ok, results} = import!(yaml, ctx)
     assert results.pipelines.failed == 0, inspect(results.pipelines.errors)
+  end
+
+  test "a frozen test's schema crosses with the release", ctx do
+    schema!(ctx.dev, "orders/Order", %{"type" => "object"})
+    schema!(ctx.dev, "misc/Other", %{"type" => "string"})
+
+    pipeline =
+      pipeline!(ctx.dev, ctx.dev_user, %{
+        "plugin" => "rewrite",
+        "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Part" => "1"}}]}
+      })
+
+    PipelineTest
+    |> Ash.Changeset.for_create(:create, %{
+      pipeline_id: pipeline.id,
+      name: "Answers an order",
+      input: %{"method" => "GET", "url" => "http://orders.example.com/o", "headers" => %{}},
+      expectations: %{
+        "combinator" => "and",
+        "assertions" => [
+          %{
+            "type" => "response_body",
+            "operator" => "json_schema",
+            "schema" => %{"$ref" => "registry:orders/Order"}
+          }
+        ]
+      }
+    })
+    |> Ash.Changeset.force_change_attribute(:tenant_id, ctx.dev.id)
+    |> Ash.create!(tenant: ctx.dev.id, authorize?: false)
+
+    {_release, yaml} = export!(ctx)
+    assert names(file(yaml)["schemas"]) == ["orders/Order"]
+
+    assert {:ok, results} = import!(yaml, ctx)
+    assert results.pipelines.failed == 0, inspect(results.pipelines.errors)
+    assert is_integer(results.release)
+    assert Map.has_key?(stored(Schema, ctx.prod), "orders/Order")
   end
 
   test "a release made before pinning carries the stored rows", ctx do

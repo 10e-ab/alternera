@@ -62,6 +62,17 @@ defmodule AlterneraProxy.Pipelines.Hooks do
   def export_release_yaml(release, scope), do: impl().export_release_yaml(release, scope)
 
   @doc """
+  `Testing.AssertionSchemas.test_uses/1`: `{name, use}` for each registry
+  schema a test's assertions or a pipeline test's expectations name
+  (`SchemaRegistry.UsedBy`).
+  """
+  @callback schema_test_uses(tenant_id :: String.t()) ::
+              {:ok, [{String.t(), map()}]} | {:error, term()}
+
+  @doc "See `c:schema_test_uses/1`."
+  def schema_test_uses(tenant_id), do: impl().schema_test_uses(tenant_id)
+
+  @doc """
   `Assistant.ContextOverrides.disabled_names/2` for recipes: the slugs of the
   recipes a tenant turned off, which `Pipelines.RecipeIndex` serves no more.
   """

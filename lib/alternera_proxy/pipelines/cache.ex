@@ -35,6 +35,8 @@ defmodule AlterneraProxy.Pipelines.Cache do
   For one tenant it drops what `Pipelines.Engine` reads (`{tenant_id,
   :pipelines}`, plus the bare `tenant_id` key older entries used), the
   release preview's prepared rows (`{tenant_id, :candidates_prepared}`), the
+  registry schemas test assertions resolved (`{tenant_id,
+  :assertion_schemas}`), the
   lock of a list being built (`{tenant_id, :pipelines_storing}`) and the
   tenant's host index and per-host verdicts
   (`Evaluator.invalidate_host_pipelines_cache/1`, one scan of the table).
@@ -61,6 +63,9 @@ defmodule AlterneraProxy.Pipelines.Cache do
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_unread})
     # The release preview's prepared rows (`Engine`'s `prepared_candidates/2`).
     :ets.delete(@pipelines_cache_table, {tenant_id, :candidates_prepared})
+    # The registry schemas test assertions resolved
+    # (`Testing.AssertionSchemas`), which change with what a pipeline reads.
+    :ets.delete(@pipelines_cache_table, {tenant_id, :assertion_schemas})
     # The list the row named lives in `:persistent_term`: it goes too, unless
     # it is the one the engine falls back on (`{tenant_id, :pipelines_served}`).
     Engine.erase_pipelines(tenant_id)

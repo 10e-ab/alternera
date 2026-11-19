@@ -823,6 +823,10 @@ defmodule AlterneraProxy.Testing.Test do
     validate AlterneraProxy.Testing.Validations.ResponseScript
     validate AlterneraProxy.Testing.Validations.StatusCode
 
+    # A json_schema assertion's registry names exist (`AssertionSchemas`).
+    validate {AlterneraProxy.Testing.Validations.AssertionSchemas, field: :assertions},
+      before_action?: true
+
     # The tenant's rules for test names (`Pipelines.Conventions`).
     validate {AlterneraProxy.Pipelines.Validations.Convention, field: :name, kind: :test_name}
   end

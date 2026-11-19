@@ -764,6 +764,11 @@ from the linked exchange: the request body, else the method, on the
 request side; the response body on the response side. A disabled
 assertion or group is skipped; an empty group passes.
 
+A **json_schema** schema may refer to a [stored schema](pipeline-schemas.md#test-assertions)
+as `{"$ref": "registry:orders/Order"}`; a mock or a spy checks the
+revision live traffic reads, and an assertion whose schema cannot be read
+fails.
+
 ```yaml
 combinator: and
 assertions:

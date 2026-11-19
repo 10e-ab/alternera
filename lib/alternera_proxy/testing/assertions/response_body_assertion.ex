@@ -99,6 +99,7 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
 
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
+  alias AlterneraProxy.Testing.Assertions.SchemaReadiness
   @behaviour AlterneraProxy.Testing.Assertions.Assertion
 
   @impl true
@@ -107,6 +108,11 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
     operator = Map.get(config, "operator", "equals")
 
     cond do
+      # A schema that was not read is the assertion's own fault, whatever
+      # the response holds: said first, so a missing body does not hide it.
+      operator == "json_schema" and SchemaReadiness.problem(config) != nil ->
+        {:error, "Schema error: #{SchemaReadiness.problem(config)}"}
+
       actual_body == nil ->
         {:error, "Response body not available"}
 
@@ -371,6 +377,8 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
   defp truncate_for_error(other, _max_len), do: inspect(other)
 
   defp evaluate_json_schema(actual_body, config) do
+    # `evaluate/3` answered a schema that was not read
+    # (`SchemaReadiness`) before it looked at the body.
     case Map.get(config, "schema") do
       schema when is_map(schema) -> evaluate_json_schema_with(actual_body, schema)
       nil -> {:error, "schema is required for json_schema operator"}
@@ -479,11 +487,8 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
       not Map.has_key?(schema, "type") ->
         {:error, "schema must have a 'type' property"}
 
-      # A test runs no tenant lookup yet: a reference would only fail when
-      # the test runs (`Pipelines.SchemaRegistry`).
-      JsonSchema.registry_references(schema) != [] ->
-        {:error, "a test assertion's schema cannot refer to the registry yet; write it inline"}
-
+      # A registry name is checked where the tenant is known
+      # (`Testing.AssertionSchemas.save_errors/3`); here it stands in.
       true ->
         case JsonSchema.check(schema) do
           :ok -> {:ok, schema}

@@ -393,6 +393,10 @@ defmodule AlterneraProxy.Testing.PipelineTest do
     validate {AlterneraProxy.Pipelines.Validations.Convention, field: :name, kind: :test_name} do
       on [:create, :update]
     end
+
+    # A json_schema expectation's registry names exist (`AssertionSchemas`).
+    validate {AlterneraProxy.Testing.Validations.AssertionSchemas, field: :expectations},
+      before_action?: true
   end
 
   multitenancy do

@@ -347,14 +347,52 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertionTest do
   end
 
   describe "validate_config/1 for json_schema operator" do
-    test "refuses a registry reference, which a test does not resolve yet" do
+    test "takes a registry reference, which the caller resolves" do
       config = %{
         "operator" => "json_schema",
         "schema" => %{"type" => "object", "properties" => %{"a" => %{"$ref" => "registry:A"}}}
       }
 
-      assert {:error, reason} = ResponseBodyAssertion.validate_config(config)
-      assert reason =~ "cannot refer to the registry"
+      assert :ok = ResponseBodyAssertion.validate_config(config)
+    end
+  end
+
+  describe "evaluate/3 with a registry reference" do
+    @referring %{"type" => "object", "properties" => %{"a" => %{"$ref" => "registry:orders/A"}}}
+
+    test "fails, naming the schema, when nothing resolved it, rather than matching anything" do
+      config = %{"operator" => "json_schema", "schema" => @referring}
+
+      assert {:error, reason} =
+               ResponseBodyAssertion.evaluate(config, %{}, %{response_text_body: ~s({"a":1})})
+
+      assert reason == "Schema error: it names registry:orders/A, which was not read"
+    end
+
+    test "fails with the read error the caller left" do
+      config = %{
+        "operator" => "json_schema",
+        "schema" => @referring,
+        "schema_error" => "no schema named orders/A in the registry"
+      }
+
+      assert {:error, "Schema error: no schema named orders/A in the registry"} =
+               ResponseBodyAssertion.evaluate(config, %{}, %{response_text_body: ~s({"a":1})})
+    end
+
+    test "runs once the schema is embedded" do
+      schema =
+        Map.put(@referring, "$defs", %{
+          "registry:orders/A" => %{"$id" => "registry:orders/A", "type" => "string"}
+        })
+
+      config = %{"operator" => "json_schema", "schema" => schema}
+
+      assert {:ok, _} =
+               ResponseBodyAssertion.evaluate(config, %{}, %{response_text_body: ~s({"a":"x"})})
+
+      assert {:error, "Validation failed: " <> _} =
+               ResponseBodyAssertion.evaluate(config, %{}, %{response_text_body: ~s({"a":1})})
     end
   end
 

@@ -18,7 +18,9 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Testing.Assertions.CallOutcomeAssertion
+  alias AlterneraProxy.Testing.Assertions.Evaluator
   alias AlterneraProxy.Testing.Assertions.StepRuns
+  alias AlterneraProxy.Testing.AssertionSchemas
   import AlterneraProxyWeb.Components.HttpMethodSelect, only: [http_method_select: 1]
 
   alias AlterneraProxy.Testing.TestMasking
@@ -1476,8 +1478,11 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
         response_time_us: Map.get(exchange_data, :response_time_us, 0)
       }
 
-      # Call the evaluator
-      alias AlterneraProxy.Testing.Assertions.Evaluator
+      # A json_schema assertion's registry schemas, read as the newest for
+      # the tenant the editor puts beside the exchange (`AssertionSchemas`):
+      # only for a row whose schema names one.
+      assertion =
+        AssertionSchemas.resolve(assertion, Map.get(exchange_data, :tenant_id), :newest)
 
       case Evaluator.evaluate_single_assertion(assertion, request, response) do
         {:ok, result} -> %{passed: true, details: result}
