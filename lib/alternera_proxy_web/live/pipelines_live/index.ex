@@ -741,6 +741,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     end
   end
 
+  # An example in the popover: its Try through the pipeline.
+  def handle_event("replay_picker_example", %{"example" => id}, socket) do
+    picker = socket.assigns.replay_picker
+
+    if picker && ReplayPicker.example_offered?(picker, id) do
+      case test_write(socket, "replay_picker_example", "try an example") do
+        :granted ->
+          source = %{example: %{example_id: id}}
+          {:noreply, socket |> assign(:replay_picker, nil) |> open_replay(picker, source)}
+
+        {:refused, message} ->
+          {:noreply, notify_error(socket, message)}
+      end
+    else
+      Logger.warning("PipelinesLive: ignored the pick of example #{inspect(id)} for a Try")
+      {:noreply, socket}
+    end
+  end
+
   # New request in the popover: the pipeline was read when it opened.
   def handle_event("replay_picker_new", _params, socket) do
     case {socket.assigns.replay_picker,

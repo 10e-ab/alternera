@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
   @moduledoc """
   The APIs tab of the Pipelines page (`/pipelines?pipelines_tab=apis`,
   `PipelinesLive.ApiDefinitionsTab`): the list with each definition's
-  hosts, operations and revision; New, Import (an uploaded OpenAPI file)
+  hosts, operations, examples and revision; New, Import (an uploaded OpenAPI file)
   and Generate (from the pipelines) in the dialog; a refused save shown
   under its field; Delete; a reader's list without the writing buttons;
   and a write elsewhere reaching the list.
@@ -14,6 +14,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
   import AlterneraProxy.ReverseProxyTestHelpers, only: [create_reverse_site!: 2]
 
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiExample
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
@@ -135,6 +136,40 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     assert has_element?(view, "#pipelines-api-operations-#{definition.id}", "2")
     assert has_element?(view, "#pipelines-api-revision-#{definition.id}", "1")
     assert has_element?(view, "#pipelines-api-labels-#{definition.id}", "shop")
+  end
+
+  test "counts each definition's examples; one added elsewhere reaches the count", ctx do
+    counted = definition!(ctx)
+    none = definition!(ctx, %{name: "Other", namespace: "other", hosts: ["other.example.com"]})
+
+    example! = fn key ->
+      {:ok, _example} =
+        ApiExample.create(
+          %{
+            tenant_id: ctx.tenant.id,
+            api_definition_id: counted.id,
+            operation: "GET /orders",
+            key: key,
+            source: "summary: #{key}\n"
+          },
+          actor: ctx.user,
+          tenant: ctx.tenant.id
+        )
+    end
+
+    example!.("all")
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+    assert has_element?(view, "#pipelines-api-examples-#{counted.id}", "1")
+    assert has_element?(view, "#pipelines-api-examples-#{none.id}", "0")
+
+    example!.("empty")
+    send(view.pid, {:api_definitions_changed, ctx.tenant.id})
+    # The test's own call after its send is ordered behind it; the
+    # `send_update` the handler queues then runs before the next render,
+    # which goes through the client proxy and could overtake the send.
+    _state = :sys.get_state(view.pid)
+    assert has_element?(view, "#pipelines-api-examples-#{counted.id}", "2")
   end
 
   test "New creates a definition with an empty document", ctx do

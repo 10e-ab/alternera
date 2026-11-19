@@ -108,6 +108,30 @@ URL and a path template its `{id}`, and **Send** is refused until they
 are filled in. What the pipeline did shows as for a replay, without
 **Replay of**.
 
+### Trying an example
+
+**Try** on an [API example](api-definitions.md#examples) opens a tab
+named **Try** and the example's operation and key, with the example's
+request filled in: the operation's method, the base path and the path
+with the example's path values, its query, headers and cookies (as one
+`Cookie` header) and its body, the body's media type as `Content-Type`.
+A required parameter the example leaves out takes the parameter's
+`example`, else its schema's first `examples` entry, else its `default`.
+A box above the request names the example, its summary and anything
+left for you to fill in: a required parameter with no value (its
+`{name}` stays in the URL), a style other than OpenAPI's default, a body
+given only as an external URL, which the proxy does not fetch.
+
+From the definition's Examples or Drift tab, or the example's own tab,
+the host is the definition's first host without a wildcard; with none,
+`<host>` stays in the URL. From a pipeline (the send icon's **Examples**
+in the [pipelines list](app:/pipelines), which lists the first five
+examples of the operations the pipeline implements or wraps, or an
+operation's examples pill in the flow's **API** section) the host and
+scheme are the pipeline's, as for a new request, and what the pipeline
+did shows as for a replay. **Send** is refused while `<host>` or a
+`{name}` is in the URL. Nothing of the example is masked: you wrote it.
+
 ### What you can edit
 
 - The method and the URL.

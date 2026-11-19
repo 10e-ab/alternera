@@ -864,7 +864,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 <.live_component
                   :if={api_section?(@state, @ctx, @parallel?)}
                   module={ApiSection}
-                  id={"#{@id}-api-section"}
+                  id={ApiSection.section_id(@id)}
                   prefix={@id}
                   pipeline={@state.pipeline}
                   tenant_id={@state.tenant_id}

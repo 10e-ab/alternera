@@ -17,6 +17,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
   pipeline keeps its copy: that row goes from the copy (`:copy` on it), and
   says so. **New request** is always there, on `:request`
   (`PipelinesLive.ReplayRequest`).
+
+  **Examples** lists the API examples of the operations the pipeline
+  implements or wraps (`ApiDefinitions.PipelineStatus.of/3`,
+  `ApiExamples.Listing.for_status/3`), the first five by definition name,
+  operation and key, with how many more the API view has; a pick opens
+  the example's Try through this pipeline (`:example`).
   """
 
   use AlterneraProxyWeb, :html
@@ -25,6 +31,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
   require Logger
 
   alias AlterneraProxy.Partition.UUIDv7
+  alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineStatus
+  alias AlterneraProxy.Pipelines.ApiExamples.Listing
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.Private
@@ -37,6 +45,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
   alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
 
   @newest 5
+  @examples 5
   @window_seconds 86_400
   @read_ms 5_000
 
@@ -45,6 +54,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
           connected: map() | nil,
           rows: [FlowExecutions.row()],
           request: ReplayRequest.t(),
+          examples: [%{id: String.t(), key: String.t(), operation: String.t(), summary: term()}],
+          more_examples: non_neg_integer(),
           error: String.t() | nil
         }
 
@@ -71,6 +82,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
   def source(%{connected: %{exchange_id: id, copy: %{} = copy}}, id), do: %{copy: copy}
   def source(_picker, id), do: %{exchange_id: id}
 
+  @doc "Whether the offer holds the example `id`: what comes from the browser is not trusted."
+  @spec example_offered?(t(), term()) :: boolean()
+  def example_offered?(%{examples: examples}, id),
+    do: is_binary(id) and Enum.any?(examples, &(&1.id == id))
+
+  def example_offered?(_picker, _id), do: false
+
   @doc "Whether the offer holds the exchange `id`: what comes from the browser is not trusted."
   @spec offered?(t(), term()) :: boolean()
   def offered?(%{connected: connected, rows: rows}, id) do
@@ -84,6 +102,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
     summary = %{id: id, name: pipeline.name, revision: pipeline.revision}
     connected = connected(pipeline, user, tenant_id)
     request = ReplayRequest.new(pipeline, tenant_id)
+    {examples, more} = examples(pipeline, user, tenant_id)
+    base = %{examples: examples, more_examples: more}
 
     case newest(id, user, tenant_id) do
       {:ok, executions} ->
@@ -92,21 +112,50 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
           |> FlowExecutions.rows(id, tenant_id, user)
           |> Enum.filter(&(is_binary(&1.exchange_id) and &1.status != :gone))
 
-        %{pipeline: summary, connected: connected, rows: rows, request: request, error: nil}
+        Map.merge(base, %{
+          pipeline: summary,
+          connected: connected,
+          rows: rows,
+          request: request,
+          error: nil
+        })
 
       {:error, error} ->
         Logger.error(
           "Pipelines list: the executions of pipeline #{id} not read: #{inspect(error)}"
         )
 
-        %{
+        Map.merge(base, %{
           pipeline: summary,
           connected: connected,
           rows: [],
           request: request,
           error: "The requests could not be read."
-        }
+        })
     end
+  end
+
+  # The first @examples examples of the operations it implements or wraps,
+  # by definition name, operation and key, and how many more there are.
+  defp examples(pipeline, user, tenant_id) do
+    entries = PipelineStatus.of(pipeline, tenant_id, user)
+    names = Map.new(entries, &{to_string(&1.id), &1.name})
+
+    all =
+      entries
+      |> Listing.for_status(user, tenant_id)
+      |> Enum.sort_by(fn {{id, operation}, _examples} -> {names[id], id, operation} end)
+      |> Enum.flat_map(&elem(&1, 1))
+      |> Enum.map(fn example ->
+        %{
+          id: to_string(example.id),
+          key: example.key,
+          operation: example.operation,
+          summary: (example.body || %{})["summary"]
+        }
+      end)
+
+    {Enum.take(all, @examples), max(length(all) - @examples, 0)}
   end
 
   defp newest(pipeline_id, user, tenant_id) do
@@ -262,6 +311,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
           </.alternera_badge>
         </span>
       </button>
+      <div :if={@picker.examples != []} id="replay-picker-examples" class="py-1">
+        <p class="px-3 pt-1 text-xs font-medium text-gray-700 dark:text-gray-200">Examples</p>
+        <button
+          :for={example <- @picker.examples}
+          type="button"
+          id={"replay-picker-example-#{example.id}"}
+          phx-click="replay_picker_example"
+          phx-value-example={example.id}
+          class="block w-full px-3 py-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50"
+        >
+          <span class="block truncate font-mono text-xs text-gray-900 dark:text-white">
+            {example.operation} · {example.key}
+          </span>
+          <span
+            :if={is_binary(example.summary)}
+            class="block truncate text-xs text-gray-500 dark:text-gray-300"
+          >
+            {example.summary}
+          </span>
+        </button>
+        <.link
+          :if={@picker.more_examples > 0}
+          id="replay-picker-examples-more"
+          navigate={~p"/pipelines?#{[pipelines_tab: "apis"]}"}
+          class="block px-3 py-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
+        >
+          {@picker.more_examples} more in the API view
+        </.link>
+      </div>
       <div class="flex items-center justify-between gap-2 px-3 py-2">
         <.alternera_button
           id="replay-picker-new"

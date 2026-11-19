@@ -516,6 +516,44 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
     end)
   end
 
+  @example_object_fields ~w(summary description value dataValue serializedValue externalValue)
+
+  @doc """
+  Whether `map` is an Example Object (it has one of its fields: `summary`,
+  `description`, `value`, `dataValue`, `serializedValue`,
+  `externalValue`), rather than an object value written short.
+  """
+  @spec example_object?(map()) :: boolean()
+  def example_object?(map) when is_map(map),
+    do: Enum.any?(@example_object_fields, &Map.has_key?(map, &1))
+
+  @doc """
+  The operation `operation` (`GET /orders/{id}`) of `document`: `{:ok,
+  %{op:, parameters:, request_body:}}`, its parameters the path item's and
+  its own (its own winning by name and `in`) and its request body, each
+  followed when it is a `$ref`; `:error` when the document has no such
+  operation.
+  """
+  @spec operation(map(), String.t()) ::
+          {:ok, %{op: map(), parameters: [map()], request_body: map() | nil}} | :error
+  def operation(%{} = document, operation) when is_binary(operation) do
+    with [method, path] <- String.split(operation, " ", parts: 2),
+         {:ok, _where, item} <- path_item(document, path),
+         %{} = op <- item[String.downcase(method)] do
+      body =
+        case follow(document, op["requestBody"]) do
+          %{} = body -> body
+          _none -> nil
+        end
+
+      {:ok, %{op: op, parameters: parameters(document, item, op), request_body: body}}
+    else
+      _missing -> :error
+    end
+  end
+
+  def operation(_document, _operation), do: :error
+
   @doc """
   What of `example` (`operation`, `body`) `document` does not have: the
   operation, a parameter, a request body media type, a response status or

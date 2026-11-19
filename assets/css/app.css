@@ -2274,10 +2274,12 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
   height: 100dvh;
 }
 
-/* A schema's editor (`Workbench.SchemaItem`) the same way: its JSON Schema
+/* A schema's editor (`Workbench.SchemaItem`) and an example's
+   (`Workbench.ExampleItem`) the same way: its JSON Schema
    code editor fills what the fields above it leave (`data-fill` on the
    LuaEditor textarea), which needs a body with a height to share out. */
-#workbench:not([data-split]) [data-modal-panel]:has([data-schema-fill]) {
+#workbench:not([data-split]) [data-modal-panel]:has([data-schema-fill]),
+#workbench:not([data-split]) [data-modal-panel]:has([data-example-fill]) {
   height: 100dvh;
 }
 

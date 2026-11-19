@@ -10,6 +10,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ListReplayTest do
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
@@ -30,7 +31,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ListReplayTest do
         role: :tenant_admin
       })
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant}
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user}
   end
 
   defp pipeline(tenant, attrs \\ %{}) do
@@ -187,6 +188,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.ListReplayTest do
     assert dialog.exchange_id == nil
     assert dialog.url == "https://list-replay.example.test/orders"
     assert dialog.method == "GET"
+  end
+
+  test "Examples lists the examples of the operations it implements; a pick tries one",
+       %{conn: conn, tenant: tenant, user: user} do
+    {:ok, _result} =
+      Import.run(
+        tenant.id,
+        user,
+        """
+        openapi: 3.1.0
+        info: {title: Orders, version: "1"}
+        paths:
+          /orders/{id}:
+            get:
+              parameters:
+                - name: id
+                  in: path
+                  required: true
+                  schema: {type: string}
+                  examples:
+                    found: {value: o-1}
+              responses:
+                "200": {description: An order}
+        """,
+        {:new, %{name: "Orders", namespace: "orders", hosts: ["list-replay.example.test"]}}
+      )
+
+    pipeline =
+      pipeline(tenant, %{
+        conditions: [
+          %{"type" => "method", "operator" => "equals", "value" => "GET"},
+          %{"type" => "path", "operator" => "template", "pattern" => "/orders/{id}"}
+        ]
+      })
+
+    view = conn |> tree(pipeline) |> open_picker(pipeline)
+
+    assert [example] = assigns(view).replay_picker.examples
+    assert has_element?(view, "#replay-picker-example-#{example.id}", "GET /orders/{id} · found")
+
+    view |> element("#replay-picker-example-#{example.id}") |> render_click()
+    render(view)
+
+    dialog = modal(view)
+    assert dialog.open
+    assert dialog.url == "https://list-replay.example.test/orders/o-1"
+    assert dialog.example.key == "found"
   end
 
   test "the Connected row reads the stored copy when the exchange is gone",

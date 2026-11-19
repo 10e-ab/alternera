@@ -79,9 +79,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Triggers
   alias AlterneraProxyWeb.Components.ReplayModal
+  alias AlterneraProxyWeb.PipelinesLive.ApiSection
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -134,6 +136,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
           Phoenix.PubSub.subscribe(
             AlterneraProxy.PubSub,
             Triggers.tenant_topic(pipeline.tenant_id)
+          )
+
+          # The API section's drift and examples (`ApiSection.refresh/1`).
+          Phoenix.PubSub.subscribe(
+            AlterneraProxy.PubSub,
+            ApiDefinitions.topic(pipeline.tenant_id)
           )
 
           FlowState.observe_draft(flow)
@@ -753,6 +761,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   # A release changes what is live, not what these pages show: the stored
   # pipelines stay as they were.
   def handle_info({:pipelines_released, _tenant_id}, socket), do: {:noreply, socket}
+
+  # A definition or an example saved in the tenant: the canvas's API
+  # section reads its drift and examples again.
+  def handle_info({:api_definitions_changed, tenant_id}, socket) do
+    if to_string(tenant_id) == to_string(socket.assigns.flow.tenant_id),
+      do: ApiSection.refresh(ApiSection.section_id("pipeline-flow"))
+
+    {:noreply, socket}
+  end
 
   def handle_info(message, socket) do
     user = socket.assigns.current_user

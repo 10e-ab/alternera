@@ -134,10 +134,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
   alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
   alias AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
+  alias AlterneraProxy.Pipelines.ApiExample
+  alias AlterneraProxy.Pipelines.ApiExamples.Listing
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
@@ -156,13 +159,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.EditorActions
+  alias AlterneraProxyWeb.Workbench.ExampleItem
+  alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
   alias AlterneraProxyWeb.Workbench.TrafficWindow
 
   @log "[Workbench.ApiDefinitionItem]"
 
-  @views ~w(drift document schemas releases settings history)
+  @views ~w(drift document schemas examples releases settings history)
 
   @release_parts %{"patch" => :patch, "minor" => :minor, "major" => :major}
   @empty_release_form %{"version" => "", "notes" => ""}
@@ -285,13 +290,20 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   # A registry schema written in the page's tenant (every tab hears it,
-  # `WorkbenchLive`): the Schemas sub-tab's list, once read, is read again.
+  # `WorkbenchLive`): the Schemas sub-tab's list, once read, is read again,
+  # and the examples are checked against the schemas as they are now.
   def handle_info(
         {:pipeline_schemas_changed, tenant_id},
-        %{state: %{tenant_id: tenant_id, schemas: %{}} = state},
+        %{state: %{tenant_id: tenant_id} = state},
         %{current_user: user}
-      ),
-      do: {:ok, %{state | schemas: read_schemas(state, user)}, []}
+      ) do
+    state = %{state | examples_compiled: nil}
+
+    state =
+      if is_map(state.schemas), do: %{state | schemas: read_schemas(state, user)}, else: state
+
+    {:ok, refresh_examples(state, user), []}
+  end
 
   # A definition written in the page's tenant, a release included (every
   # tab hears it, `WorkbenchLive`): see `after_write_elsewhere/2`.
@@ -299,8 +311,14 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         {:api_definitions_changed, tenant_id},
         %{state: %{tenant_id: tenant_id} = state},
         %{current_user: user}
-      ),
-      do: {:ok, after_write_elsewhere(state, user), []}
+      ) do
+    state = after_write_elsewhere(state, user)
+
+    # An example's save says the definition changed (`ApiExample.saved/3`)
+    # without writing it, and every tab of the tenant hears it: the list is
+    # read again only where it is shown (`refresh_examples/2`).
+    {:ok, refresh_examples(state, user), []}
+  end
 
   # A pipeline saved or deleted in the page's tenant (every tab hears it,
   # `WorkbenchLive`): the drift report is read again, once, @drift_refresh_ms
@@ -544,6 +562,16 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       # The Schemas sub-tab's list: nil until the sub-tab is shown.
       schemas: nil,
       schemas_error: nil,
+      # The examples (`ApiExamples.Listing`), for the Examples sub-tab and
+      # the Drift sub-tab's pills: nil until either is shown, `:error`
+      # when they could not be read; the operation New example is for.
+      examples: nil,
+      examples_error: nil,
+      # `{definition id, revision, Listing.compile/1}`: the document the
+      # examples are checked against, compiled once per revision; dropped
+      # when a registry schema changes.
+      examples_compiled: Map.get(keep, :examples_compiled),
+      new_example_operation: Map.get(keep, :new_example_operation, ""),
       # The Releases sub-tab's list and preview: nil until the sub-tab is
       # shown; its form's text, kept across a save.
       releases: nil,
@@ -556,6 +584,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     case view do
       "schemas" -> %{state | schemas: read_schemas(state, user)}
       "releases" -> with_releases(state, user)
+      view when view in ["examples", "drift"] -> with_examples(state, user)
       _other -> state
     end
   end
@@ -652,6 +681,41 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # on its drift.
   defp default_view(definition),
     do: if(ApiDefinitions.operations?(definition.document), do: "drift", else: "schemas")
+
+  # The state with the examples read again as `user` (`Listing.list/3`),
+  # against the document compiled once per revision.
+  defp with_examples(state, user) do
+    %{definition: %{id: id, revision: revision} = definition} = state
+
+    compiled =
+      case state.examples_compiled do
+        {^id, ^revision, compiled} -> compiled
+        _other -> Listing.compile(definition)
+      end
+
+    rows =
+      case Listing.list(definition, user, compiled) do
+        {:ok, rows} -> rows
+        :error -> :error
+      end
+
+    %{state | examples: rows, examples_compiled: {id, revision, compiled}}
+  end
+
+  # After a write elsewhere: the examples are read again where a sub-tab
+  # shows them (Examples, Drift); elsewhere they are dropped, and read when
+  # one is shown.
+  defp refresh_examples(%{view: view} = state, user) when view in ["examples", "drift"],
+    do: with_examples(state, user)
+
+  defp refresh_examples(state, _user), do: %{state | examples: nil}
+
+  # The examples of one operation, for its Drift line; [] before they are
+  # read or when they could not be.
+  defp examples_of(%{examples: [_ | _] = rows}, operation),
+    do: Enum.filter(rows, &(&1.example.operation == operation))
+
+  defp examples_of(_state, _operation), do: []
 
   # The schemas the definition owns and what uses each, read as `user`:
   # `%{list: [schema] | :error, uses: map | :unknown}` (each failure logged).
@@ -811,6 +875,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     })
   end
 
+  # The Examples sub-tab likewise, and Drift for its examples pills.
+  def handle_event("select_view", %{"tab" => view}, socket) when view in ["examples", "drift"] do
+    state = socket.assigns.state
+    push_state(socket, with_examples(%{state | view: view}, socket.assigns.current_user))
+  end
+
   # The Releases sub-tab likewise.
   def handle_event("select_view", %{"tab" => "releases"}, socket) do
     state = socket.assigns.state
@@ -890,6 +960,64 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       end
     end)
   end
+
+  # New example: the operation picked beside the button.
+  def handle_event("new_example_operation", %{"operation" => operation}, socket),
+    do: push_state(socket, %{socket.assigns.state | new_example_operation: operation})
+
+  # A new example's tab, for the operation picked (one the document has).
+  def handle_event("new_example", params, socket) do
+    state = socket.assigns.state
+    operation = Map.get(params, "operation", state.new_example_operation)
+
+    with_write(socket, "create an example", fn socket ->
+      if operation in operation_keys(state.definition) do
+        key = ExampleItem.key(state.tenant_id, {:new, state.definition.id, operation})
+        send(self(), {:workbench_open, key, state.tenant_id})
+        {:noreply, socket}
+      else
+        Logger.warning("#{@log} no operation #{inspect(operation)} to make an example of")
+        push_state(socket, %{state | examples_error: "Pick an operation of the definition."})
+      end
+    end)
+  end
+
+  # Delete asks first (`data-confirm`).
+  def handle_event("delete_example", %{"id" => id}, socket) do
+    %{state: state, current_user: user} = socket.assigns
+
+    with_write(socket, "delete an example", fn socket ->
+      case find_example(state, id) do
+        nil ->
+          Logger.warning("#{@log} no example #{inspect(id)} of #{state.definition.id} to delete")
+          push_state(socket, with_examples(state, user))
+
+        example ->
+          case ApiExample.destroy(example, actor: user, tenant: state.tenant_id) do
+            :ok ->
+              push_state(
+                socket,
+                with_examples(%{state | examples_error: nil}, user),
+                [{:notify, :success, "Example #{example.key} deleted"}]
+              )
+
+            {:error, error} ->
+              Logger.error(
+                "#{@log} example #{example.id} of tenant #{state.tenant_id} not deleted: " <>
+                  inspect(error)
+              )
+
+              push_state(socket, %{
+                with_examples(state, user)
+                | examples_error: AlterneraProxy.ErrorMessage.human(error)
+              })
+          end
+      end
+    end)
+  end
+
+  def handle_event("dismiss_examples_error", _params, socket),
+    do: push_state(socket, %{socket.assigns.state | examples_error: nil})
 
   def handle_event("dismiss_schemas_error", _params, socket),
     do: push_state(socket, %{socket.assigns.state | schemas_error: nil})
@@ -1590,7 +1718,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         :all_facts,
         :undocumented_open,
         :release_form,
-        :traffic_window
+        :traffic_window,
+        :examples_compiled
       ])
 
   defp with_write(socket, action, fun) do
@@ -1617,6 +1746,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     do: Enum.find_value(report.operations, &(&1.operation.key == key && &1.operation))
 
   defp find_operation(_report, _key), do: nil
+
+  defp find_example(%{examples: [_ | _] = rows}, id),
+    do: Enum.find_value(rows, &(to_string(&1.example.id) == id and &1.example))
+
+  defp find_example(_state, _id), do: nil
+
+  # The operations of the stored document, by their keys (`GET /orders`).
+  defp operation_keys(definition),
+    do: definition.document |> Operations.list() |> Enum.map(& &1.key)
 
   defp find_schema(%{schemas: %{list: [_ | _] = list}}, id),
     do: Enum.find(list, &(to_string(&1.id) == id))
@@ -2555,6 +2693,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         <:tab id="drift" label="Drift" />
         <:tab id="document" label="Document" />
         <:tab id="schemas" label="Schemas" />
+        <:tab id="examples" label="Examples" />
         <:tab id="releases" label="Releases" />
         <:tab id="settings" label="Settings" />
         <:tab :if={history?()} id="history" label="History" />
@@ -2584,6 +2723,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
       <.schemas
         :if={@state.view == "schemas"}
+        state={@state}
+        dom_prefix={@dom_prefix}
+        myself={@myself}
+      />
+
+      <.examples
+        :if={@state.view == "examples"}
         state={@state}
         dom_prefix={@dom_prefix}
         myself={@myself}
@@ -2800,6 +2946,217 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           <p class="text-sm text-gray-500 dark:text-gray-300">Reading the schemas…</p>
       <% end %>
     </div>
+    """
+  end
+
+  # ---- Examples ----
+
+  attr :state, :map, required: true
+  attr :dom_prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  defp examples(assigns) do
+    assigns =
+      assign(assigns,
+        operations: operation_keys(assigns.state.definition),
+        new_form: to_form(%{"operation" => assigns.state.new_example_operation}),
+        misfit_count:
+          case assigns.state.examples do
+            [_ | _] = rows -> Enum.count(rows, &(&1.misfits != []))
+            _none -> 0
+          end
+      )
+
+    ~H"""
+    <div id={@dom_prefix <> "api-definition-examples"} class="space-y-3">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <h3 class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+          Examples <.help_link topic={:api_definition_examples} />
+        </h3>
+        <.form
+          :if={@state.can_write? and @operations != []}
+          for={@new_form}
+          id={@dom_prefix <> "api-definition-examples-new-form"}
+          phx-change="new_example_operation"
+          phx-submit="new_example"
+          phx-target={@myself}
+          class="flex flex-wrap items-center gap-2"
+        >
+          <.input
+            field={@new_form[:operation]}
+            type="select"
+            id={@dom_prefix <> "api-definition-examples-new-operation"}
+            options={@operations}
+            prompt="Pick an operation…"
+            aria-label="The operation of the new example"
+            control_size="xs"
+            class="w-64 font-mono"
+          />
+          <button
+            type="submit"
+            id={@dom_prefix <> "api-definition-examples-new"}
+            disabled={@state.new_example_operation not in @operations}
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
+          >
+            <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New example
+          </button>
+        </.form>
+      </div>
+      <p class="text-xs text-gray-500 dark:text-gray-300">
+        Scenarios of the operations: a request to Try and the responses it expects. Download and
+        Serve API write them into the document as named examples.
+      </p>
+
+      <.callout
+        :if={@state.examples_error}
+        id={@dom_prefix <> "api-definition-examples-error"}
+        kind={:error}
+        size={:sm}
+      >
+        <div class="flex items-start justify-between gap-2">
+          <span>{@state.examples_error}</span>
+          <button
+            type="button"
+            phx-click="dismiss_examples_error"
+            phx-target={@myself}
+            class="alternera-icon-btn"
+            aria-label="Dismiss"
+          >
+            <.icon name="hero-x-mark" class="w-4 h-4" />
+          </button>
+        </div>
+      </.callout>
+
+      <%= case @state.examples do %>
+        <% :error -> %>
+          <.callout id={@dom_prefix <> "api-definition-examples-unread"} kind={:error} size={:sm}>
+            The examples could not be read.
+          </.callout>
+        <% [] -> %>
+          <p
+            id={@dom_prefix <> "api-definition-examples-empty"}
+            class="text-sm text-gray-500 dark:text-gray-300"
+          >
+            No examples yet. Import a document with named examples, or pick an operation and
+            press New example.
+          </p>
+        <% [_ | _] = rows -> %>
+          <p
+            :if={@misfit_count > 0}
+            id={@dom_prefix <> "api-definition-examples-misfit-count"}
+            class="text-xs text-gray-600 dark:text-gray-300"
+          >
+            {@misfit_count} {if(@misfit_count == 1, do: "example has", else: "examples have")} values that do not fit their schemas.
+          </p>
+          <div class="alternera-card overflow-x-auto">
+            <.example_rows
+              id={@dom_prefix <> "api-definition-examples-table"}
+              rows={rows}
+              tenant_id={@state.tenant_id}
+              operation?={true}
+              can_write?={@state.can_write?}
+              myself={@myself}
+            />
+          </div>
+        <% nil -> %>
+          <p class="text-sm text-gray-500 dark:text-gray-300">Reading the examples…</p>
+      <% end %>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :rows, :list, required: true
+  attr :tenant_id, :string, required: true
+  attr :operation?, :boolean, required: true, doc: "an Operation column (the Examples sub-tab)"
+  attr :can_write?, :boolean, required: true
+  attr :myself, :any, required: true
+
+  # Examples as a table: key (opening the example's tab), summary,
+  # statuses, revision, fit in words, and Try; Delete for writers.
+  defp example_rows(assigns) do
+    ~H"""
+    <table id={@id} class="alternera-table alternera-table-compact text-xs">
+      <thead>
+        <tr>
+          <th :if={@operation?}>Operation</th>
+          <th>Key</th>
+          <th>Summary</th>
+          <th>Responses</th>
+          <th class="text-right">Revision</th>
+          <th>Fit</th>
+          <th><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr :for={row <- @rows} id={@id <> "-#{row.example.id}"}>
+          <td :if={@operation?} class="whitespace-nowrap font-mono">{row.example.operation}</td>
+          <td class="whitespace-nowrap">
+            <button
+              type="button"
+              id={@id <> "-open-#{row.example.id}"}
+              data-workbench-open={ExampleItem.key(@tenant_id, row.example.id)}
+              title={"Open #{row.example.key}"}
+              class="font-mono text-blue-700 dark:text-blue-300 hover:underline"
+            >
+              {row.example.key}
+            </button>
+          </td>
+          <td class="min-w-[10rem] text-gray-700 dark:text-gray-200">{row.summary}</td>
+          <td class="whitespace-nowrap font-mono">{Enum.join(row.statuses, ", ")}</td>
+          <td class="text-right tabular-nums">{row.example.revision}</td>
+          <td id={@id <> "-fit-#{row.example.id}"} class="whitespace-nowrap">
+            <%= cond do %>
+              <% row.missing != [] -> %>
+                <.alternera_badge color="orange" title={Enum.join(row.missing, "; ")}>
+                  Detached
+                </.alternera_badge>
+              <% row.misfits != [] -> %>
+                <.alternera_badge
+                  color="orange"
+                  title={Enum.map_join(row.misfits, "; ", &"#{&1.at}: #{&1.message}")}
+                >
+                  {length(row.misfits)} {if(length(row.misfits) == 1, do: "misfit", else: "misfits")}
+                </.alternera_badge>
+              <% true -> %>
+                <.alternera_badge color="sky">Fits</.alternera_badge>
+            <% end %>
+            <.alternera_badge
+              :if={row.gaps != []}
+              color="gray"
+              title={"Try leaves to fill in: " <> Enum.join(row.gaps, "; ")}
+            >
+              {length(row.gaps)} to fill in
+            </.alternera_badge>
+          </td>
+          <td class="whitespace-nowrap text-right">
+            <div class="flex justify-end gap-2">
+              <button
+                :if={row.missing == []}
+                type="button"
+                id={@id <> "-try-#{row.example.id}"}
+                data-workbench-open={ReplayItem.key_for(%{example: %{example_id: row.example.id}})}
+                class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+              >
+                Try
+              </button>
+              <button
+                :if={@can_write?}
+                type="button"
+                id={@id <> "-delete-#{row.example.id}"}
+                phx-click="delete_example"
+                phx-value-id={row.example.id}
+                phx-target={@myself}
+                data-confirm={"Delete the example #{row.example.key} of #{row.example.operation}?"}
+                class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+              >
+                Delete
+              </button>
+            </div>
+          </td>
+        </tr>
+      </tbody>
+    </table>
     """
   end
 
@@ -3212,6 +3569,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                 index={index}
                 open={operation_open?(@state, row)}
                 all_facts={all_facts?(@state, row)}
+                examples={examples_of(@state, row.operation.key)}
+                tenant_id={@state.tenant_id}
                 can_write?={@state.can_write?}
                 dom_prefix={@dom_prefix}
                 myself={@myself}
@@ -3730,6 +4089,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   attr :index, :integer, required: true
   attr :open, :boolean, required: true
   attr :all_facts, :boolean, required: true
+  attr :examples, :list, default: [], doc: "its examples (`ApiExamples.Listing` rows)"
+  attr :tenant_id, :string, required: true
   attr :can_write?, :boolean, required: true
   attr :dom_prefix, :string, required: true
   attr :myself, :any, required: true
@@ -3792,6 +4153,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         {kind_label(@row.link.kind)}
       </.alternera_badge>
       <.alternera_badge
+        :if={@examples != []}
+        id={@id <> "-examples"}
+        color="gray"
+        title="Its examples: open the line to Try them"
+        class="shrink-0"
+      >
+        {length(@examples)} {if(length(@examples) == 1, do: "example", else: "examples")}
+      </.alternera_badge>
+      <.alternera_badge
         id={@id <> "-drift"}
         color={if(@row.drift?, do: "orange", else: "sky")}
         class="shrink-0"
@@ -3834,6 +4204,18 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       <p :if={@row.link.kind == :not_implemented} class="text-xs text-gray-600 dark:text-gray-300">
         No pipeline answers it.
       </p>
+
+      <div :if={@examples != []} id={@id <> "-example-rows"} class="space-y-1">
+        <p class="text-xs font-medium text-gray-700 dark:text-gray-200">Examples</p>
+        <.example_rows
+          id={@id <> "-example-table"}
+          rows={@examples}
+          tenant_id={@tenant_id}
+          operation?={false}
+          can_write?={false}
+          myself={@myself}
+        />
+      </div>
 
       <div :if={@facts != []} class="overflow-x-auto">
         <table id={@id <> "-facts"} class="alternera-table alternera-table-compact text-xs">

@@ -10,7 +10,10 @@ defmodule AlterneraProxyWeb.Workbench.ReplayItem do
       pipeline's pages;
     * `"replay:copy:<exchange id>?pipeline=<pipeline id>"`: the pipeline's
       stored copy of its connected exchange;
-    * `"replay:new?pipeline=<pipeline id>"`: **New request** on the pipeline.
+    * `"replay:new?pipeline=<pipeline id>"`: **New request** on the pipeline;
+    * `"replay:example:<example id>"`: an API example's **Try** from the API
+      view, and `"replay:example:<example id>?pipeline=<pipeline id>"` from
+      a pipeline's pages (`ReplayRequest.read_example/4`, read as the user).
 
   A key says all a reload needs, and nothing the browser could lie about: the
   pipeline's name and revision, whether a draft of it is open, a copy's
@@ -61,6 +64,11 @@ defmodule AlterneraProxyWeb.Workbench.ReplayItem do
 
   @doc "The tab's key for a page's ask (`ReplayHost.t:ask/0`)."
   @spec key_for(map()) :: String.t()
+  def key_for(%{example: %{example_id: example_id}, pipeline: %{id: pipeline_id}}),
+    do: "replay:example:#{example_id}?pipeline=#{pipeline_id}"
+
+  def key_for(%{example: %{example_id: example_id}}), do: "replay:example:#{example_id}"
+
   def key_for(%{request: _request, pipeline: %{id: pipeline_id}}),
     do: "replay:new?pipeline=#{pipeline_id}"
 
@@ -84,16 +92,19 @@ defmodule AlterneraProxyWeb.Workbench.ReplayItem do
   defp parse_id(id) do
     case String.split(id, "?pipeline=", parts: 2) do
       ["new", pipeline_id] -> checked({:request, nil}, pipeline_id)
+      ["example:" <> example_id, pipeline_id] -> checked({:example, example_id}, pipeline_id)
+      ["example:" <> example_id] -> checked({:example, example_id}, nil)
       ["copy:" <> exchange_id, pipeline_id] -> checked({:copy, exchange_id}, pipeline_id)
       [exchange_id, pipeline_id] -> checked({:exchange, exchange_id}, pipeline_id)
       [exchange_id] -> checked({:exchange, exchange_id}, nil)
     end
   end
 
-  # A new request has no exchange, a plain exchange no pipeline; a copy has both.
+  # A new request has no exchange, a plain exchange or an example no
+  # pipeline needed; a copy has both.
   defp checked({kind, exchange_id} = source, pipeline_id) do
     exchange? = kind == :request or uuid?(exchange_id)
-    pipeline? = uuid?(pipeline_id) or (kind == :exchange and is_nil(pipeline_id))
+    pipeline? = uuid?(pipeline_id) or (kind in [:exchange, :example] and is_nil(pipeline_id))
 
     if exchange? and pipeline?, do: {source, pipeline_id}, else: :error
   end
@@ -129,9 +140,15 @@ defmodule AlterneraProxyWeb.Workbench.ReplayItem do
     end
   end
 
-  defp read_pipeline(nil, _user, _tenant_id), do: {:ok, nil}
+  @doc """
+  The pipeline `id` as `user` reads it in `tenant_id` (`{:ok, nil}` for no
+  id), refused when it is private: `{:error, reason}` for the log.
+  """
+  @spec read_pipeline(String.t() | nil, term(), String.t()) ::
+          {:ok, Pipeline.t() | nil} | {:error, String.t()}
+  def read_pipeline(nil, _user, _tenant_id), do: {:ok, nil}
 
-  defp read_pipeline(id, user, tenant_id) do
+  def read_pipeline(id, user, tenant_id) do
     case Ash.get(Pipeline, id, actor: user, tenant: tenant_id) do
       {:ok, pipeline} ->
         if Private.private?(pipeline),
@@ -182,6 +199,13 @@ defmodule AlterneraProxyWeb.Workbench.ReplayItem do
        heading: label,
        opening: [open_request: ReplayRequest.new(pipeline, tenant_id)]
      }}
+  end
+
+  defp read_source({:example, id}, pipeline, user, tenant_id) do
+    with {:ok, request} <- ReplayRequest.read_example(id, pipeline, user, tenant_id) do
+      label = "Try · #{request.example.operation} #{request.example.key}"
+      {:ok, %{title: label, heading: label, opening: [open_request: request]}}
+    end
   end
 
   # The URL is drawn without its query, which masking could hide.

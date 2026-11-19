@@ -82,7 +82,10 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
       The replay mark still names the exchange the copy is of.
     * `open_request: %{method:, url:, direction:}`, **New request**
       (`PipelinesLive.ReplayRequest.new/2`): no headers, no body, HTTP/1.1, no
-      source and no mark. A send is refused, logged and shown while the URL
+      source and no mark. An example's **Try** (`PipelinesLive.ReplayHost`)
+      opens it with `headers`, `body` and `example` (`%{key:, operation:,
+      summary:, gaps:}`), which stands above the columns with what the
+      request could not be filled in with. A send is refused, logged and shown while the URL
       is not one a request can go to (`ReplayRequest.unfinished_url?/1`).
 
   Only HTTP exchanges are replayable (HTTP/1.x and HTTP/2, over http or
@@ -212,7 +215,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     body_size body_decompressed body_truncated body_problem active_tab mode record_exchange
     replay_summary sending response response_record response_headers response_error
     masking_permitted body_peeked response_headers_stored response_peeked auth_profile_match
-    reauthorize reauthorize_touched trace_id run tasks)a
+    reauthorize reauthorize_touched trace_id run tasks example)a
 
   # A Workbench tab's component. Drawn for the first time it opens on what
   # the tab asks for, and drawn again it goes on from what the tab kept; a
@@ -352,6 +355,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     |> assign_new(:copy_at, fn -> nil end)
     |> assign_new(:request_direction, fn -> nil end)
     |> assign_new(:exchange_record, fn -> nil end)
+    |> assign_new(:example, fn -> nil end)
     |> assign_new(:load_error, fn -> nil end)
     |> assign_new(:method, fn -> "GET" end)
     |> assign_new(:client_protocol, fn -> "HTTP/1.1" end)
@@ -414,6 +418,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     |> drop_run()
     |> assign(
       exchange_record: nil,
+      example: nil,
       copy_at: nil,
       request_direction: nil,
       url: "",
@@ -492,10 +497,17 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   end
 
   defp load_permitted(socket, {:request, request}) do
+    body = Map.get(request, :body)
+
     fill_form(socket, %{
-      record: %{method: request.method, url: request.url, request_headers: %{}},
+      record: %{
+        method: request.method,
+        url: request.url,
+        request_headers: Map.get(request, :headers, %{})
+      },
       direction: request.direction,
-      body: {nil, nil, 0, false},
+      body: {body, nil, byte_size(body || ""), false},
+      example: Map.get(request, :example),
       uncheck: & &1
     })
     |> assign(exchange_record: nil)
@@ -519,6 +531,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     |> assign(
       load_error: nil,
       exchange_record: record,
+      example: Map.get(form, :example),
       copy_at: Map.get(form, :copy_at),
       request_direction: Map.get(form, :direction),
       method: record.method || "GET",
@@ -2337,12 +2350,42 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     """
   end
 
+  attr :example, :map, required: true
+  attr :id, :string, required: true
+
+  # What an example's Try opened (`open_request`'s `example`): its key and
+  # summary, and what the request could not be filled in with.
+  defp example_note(assigns) do
+    ~H"""
+    <.callout
+      id={@id}
+      kind={if(@example.gaps == [], do: :info, else: :warning)}
+      size={:sm}
+      class="mb-3 shrink-0"
+    >
+      <:title>
+        Example <span class="font-mono">{@example.key}</span>
+        of <span class="font-mono">{@example.operation}</span>
+      </:title>
+      <p :if={@example.summary}>{@example.summary}</p>
+      <div :if={@example.gaps != []} id={@id <> "-gaps"}>
+        <p>Fill in before sending:</p>
+        <ul class="list-disc pl-5">
+          <li :for={gap <- @example.gaps}>{gap}</li>
+        </ul>
+      </div>
+    </.callout>
+    """
+  end
+
   # The two columns, in the dialog and in a Workbench tab alike.
   defp replay_body(assigns) do
     ~H"""
     <div :if={@load_error} class="text-sm text-red-600 dark:text-red-400">
       {@load_error}
     </div>
+
+    <.example_note :if={!@load_error && @example} example={@example} id={"#{@id}-example"} />
 
     <div
       :if={!@load_error}

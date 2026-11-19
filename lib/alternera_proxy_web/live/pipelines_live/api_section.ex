@@ -22,9 +22,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
   dialog with the pipeline's host (`ApiDefinitionsTab`, the
   `generate_host` URL parameter).
 
-  The definitions open in the Workbench, so the definition links and Add
-  are drawn only with the Workbench on; Add and Generate only for a user
-  who may write (`can_write`).
+  An operation the pipeline implements or wraps that has examples
+  (`ApiExamples.Listing.for_status/3`) carries an "N examples" pill, which
+  opens them under the line: each key and summary, opening the example's
+  tab, and **Try**, which opens a Replay tab on the example sent through
+  this pipeline (`Workbench.ReplayItem`, `"replay:example:<id>?pipeline=<id>"`).
+  Its host reads it again with `refresh/1` when a definition or an example
+  is saved elsewhere (`ApiDefinitions.topic/1`).
+
+  The definitions, examples and Try open in the Workbench, so they are
+  links only with the Workbench on; Add and Generate only for a user who
+  may write (`can_write`).
 
   The status runs a drift report per covering definition, so it is read
   when the component first gets the pipeline, again when the saved
@@ -38,16 +46,45 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
   require Logger
 
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineStatus
+  alias AlterneraProxy.Pipelines.ApiExamples.Listing
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
+  alias AlterneraProxyWeb.Workbench.ExampleItem
+  alias AlterneraProxyWeb.Workbench.ReplayItem
 
   @log "[PipelinesLive.ApiSection]"
 
   @impl true
-  def mount(socket), do: {:ok, assign(socket, entries: [], read_for: nil, class: nil)}
+  def mount(socket),
+    do:
+      {:ok,
+       assign(socket,
+         entries: [],
+         examples: %{},
+         examples_open: MapSet.new(),
+         read_for: nil,
+         class: nil
+       )}
+
+  @doc """
+  The id of the section under the flow `flow_id` (`FlowComponents.flow_view/1`),
+  for `refresh/1`.
+  """
+  @spec section_id(String.t()) :: String.t()
+  def section_id(flow_id), do: flow_id <> "-api-section"
+
+  @doc """
+  Reads the section `id` again, from its host's process: a definition or an
+  example saved elsewhere (`ApiDefinitions.topic/1`) changes what it shows
+  without changing the pipeline.
+  """
+  @spec refresh(String.t()) :: :ok
+  def refresh(id), do: send_update(__MODULE__, id: id, refresh: true)
 
   @impl true
+  def update(%{refresh: true}, socket), do: {:ok, read_entries(socket)}
+
   def update(assigns, socket) do
     socket =
       socket
@@ -66,11 +103,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
 
   defp read_entries(socket) do
     %{pipeline: pipeline, tenant_id: tenant_id, current_user: user} = socket.assigns
-    assign(socket, :entries, PipelineStatus.of(pipeline, tenant_id, user))
+    entries = PipelineStatus.of(pipeline, tenant_id, user)
+
+    socket
+    |> assign(:entries, entries)
+    |> assign(:examples, Listing.for_status(entries, user, tenant_id))
   end
 
   @impl true
   def handle_event("refresh", _params, socket), do: {:noreply, read_entries(socket)}
+
+  def handle_event("toggle_examples", %{"id" => id, "operation" => operation}, socket) do
+    open = socket.assigns.examples_open
+    key = {id, operation}
+
+    open = if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
+    {:noreply, assign(socket, :examples_open, open)}
+  end
 
   def handle_event("add", %{"id" => id}, socket) do
     %{tenant_id: tenant_id, pipeline: pipeline, can_write: can_write} = socket.assigns
@@ -155,6 +204,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
               <span class="min-w-0 flex-1 truncate font-mono text-gray-700 dark:text-gray-200">
                 {operation.key}
               </span>
+              <.examples_pill
+                prefix={@prefix}
+                entry={entry}
+                operation={operation}
+                examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
+                open={MapSet.member?(@examples_open, {to_string(entry.id), operation.key})}
+                myself={@myself}
+              />
               <.alternera_badge
                 id={@prefix <> "-api-drift-#{entry.id}-#{operation_slug(operation.key)}"}
                 color={if(operation.drift?, do: "orange", else: "sky")}
@@ -163,6 +220,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
                 {drift_label(operation)}
               </.alternera_badge>
             </div>
+            <.example_list
+              :for={operation <- entry.operations}
+              :if={MapSet.member?(@examples_open, {to_string(entry.id), operation.key})}
+              prefix={@prefix}
+              entry={entry}
+              operation={operation}
+              examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
+              pipeline_id={@pipeline.id}
+              tenant_id={@tenant_id}
+              workbench?={@workbench?}
+            />
           <% :wraps -> %>
             <div id={@prefix <> "-api-wraps-#{entry.id}"}>
               <.definition_name
@@ -179,6 +247,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
                 <span class="min-w-0 flex-1 truncate font-mono text-gray-700 dark:text-gray-200">
                   {operation.key}
                 </span>
+                <.examples_pill
+                  prefix={@prefix}
+                  entry={entry}
+                  operation={operation}
+                  examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
+                  open={MapSet.member?(@examples_open, {to_string(entry.id), operation.key})}
+                  myself={@myself}
+                />
                 <.alternera_badge
                   color="gray"
                   class="shrink-0"
@@ -187,6 +263,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
                   Wraps
                 </.alternera_badge>
               </div>
+              <.example_list
+                :for={operation <- entry.operations}
+                :if={MapSet.member?(@examples_open, {to_string(entry.id), operation.key})}
+                prefix={@prefix}
+                entry={entry}
+                operation={operation}
+                examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
+                pipeline_id={@pipeline.id}
+                tenant_id={@tenant_id}
+                workbench?={@workbench?}
+              />
             </div>
           <% :addable -> %>
             <div
@@ -247,6 +334,86 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
     <% else %>
       <span class="font-medium text-gray-700 dark:text-gray-200">{@entry.name}</span>
     <% end %>
+    """
+  end
+
+  attr :prefix, :string, required: true
+  attr :entry, :map, required: true
+  attr :operation, :map, required: true
+  attr :examples, :list, required: true
+  attr :open, :boolean, required: true
+  attr :myself, :any, required: true
+
+  # "N examples" on an operation's line, opening its examples under it.
+  defp examples_pill(assigns) do
+    ~H"""
+    <button
+      :if={@examples != []}
+      type="button"
+      id={@prefix <> "-api-examples-#{@entry.id}-#{operation_slug(@operation.key)}"}
+      phx-click="toggle_examples"
+      phx-value-id={@entry.id}
+      phx-value-operation={@operation.key}
+      phx-target={@myself}
+      aria-expanded={to_string(@open)}
+      title="Its examples, to Try through this pipeline"
+      class="shrink-0"
+    >
+      <.alternera_badge color="gray">
+        {length(@examples)} {if(length(@examples) == 1, do: "example", else: "examples")}
+      </.alternera_badge>
+    </button>
+    """
+  end
+
+  attr :prefix, :string, required: true
+  attr :entry, :map, required: true
+  attr :operation, :map, required: true
+  attr :examples, :list, required: true
+  attr :pipeline_id, :any, required: true
+  attr :tenant_id, :string, required: true
+  attr :workbench?, :boolean, required: true
+
+  # An operation's examples: the key (opening the example's tab) and
+  # summary, and Try through this pipeline; links only with the Workbench.
+  defp example_list(assigns) do
+    ~H"""
+    <ul
+      id={@prefix <> "-api-example-list-#{@entry.id}-#{operation_slug(@operation.key)}"}
+      class="space-y-0.5 pl-4"
+    >
+      <li :for={example <- @examples} class="flex items-center gap-2">
+        <%= if @workbench? do %>
+          <button
+            type="button"
+            id={@prefix <> "-api-example-open-#{example.id}"}
+            data-workbench-open={ExampleItem.key(@tenant_id, example.id)}
+            class="font-mono text-blue-600 hover:underline dark:text-blue-400"
+          >
+            {example.key}
+          </button>
+        <% else %>
+          <span class="font-mono text-gray-700 dark:text-gray-200">{example.key}</span>
+        <% end %>
+        <span class="min-w-0 flex-1 truncate text-gray-500 dark:text-gray-400">
+          {(example.body || %{})["summary"]}
+        </span>
+        <button
+          :if={@workbench?}
+          type="button"
+          id={@prefix <> "-api-example-try-#{example.id}"}
+          data-workbench-open={
+            ReplayItem.key_for(%{
+              example: %{example_id: example.id},
+              pipeline: %{id: to_string(@pipeline_id)}
+            })
+          }
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+        >
+          Try
+        </button>
+      </li>
+    </ul>
     """
   end
 

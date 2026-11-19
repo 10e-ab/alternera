@@ -152,6 +152,63 @@ for `orders/Order`), with what uses each, and **New schema** adds one
 under the namespace; see [Pipeline schemas](pipeline-schemas.md#where-schemas-are)
 for the schema editor.
 
+## Examples
+
+An example is a scenario of one operation: a use case, the request it
+sends and the responses it expects, under a key such as `open-orders`.
+The definition keeps its examples apart from the document, one per
+operation and key: an import reads the file's named examples into them
+(see [The APIs tab](#the-apis-tab)), and **Download** and a
+[Serve API definition](plugin-serve_api.md) step write them back into the
+document as named examples under their key.
+
+The definition's **Examples** tab lists them, detached ones first, with
+the operation, the key, the summary, the response statuses, the revision,
+and in words whether its values fit: **Fits**, a count of **misfits**
+(values its operation's schemas refuse, the paths in the pill's tooltip),
+or **Detached**. A count of the parts **Try** has to leave for you to
+fill in follows. A click on the key opens the example in the Workbench;
+tenant admins pick an operation and press **New example**, or **Delete**
+an example. The [**APIs**](app:/pipelines?pipelines_tab=apis) tab counts
+each definition's examples.
+
+The example's tab shows its operation, a link to the definition, the
+key, and the saved summary and description, then the scenario as YAML:
+
+```yaml
+summary: A customer's open orders
+request:
+  query:
+    status: open
+  headers:
+    Accept-Language: en
+responses:
+  - status: "200"
+    mediaType: application/json
+    value: [{ id: ord_1042, status: open }]
+```
+
+`request` takes `path`, `query`, `headers`, `cookies` and a `body` with
+its `mediaType` and a `value`; `responses` is a list, each with a
+`status`, a `mediaType`, a `value` and `headers`. A new example starts
+from its operation: the required parameters with empty values, the
+request body's media type and the first success status. An empty path
+value is one **Try** leaves for you to fill in. Its key is
+letters, digits, dots, dashes and underscores. A save is refused when the
+example names a parameter, status or media type its operation does not
+have. A value that does not fit its schema is a warning under the text,
+never a refusal. The checks follow a save of the definition or of a
+schema at once, also one made in another tab.
+
+When the document changes under an example (a path renamed, a parameter
+dropped), the example is kept and marked **Detached**, with what the
+definition no longer has. **Download** and Serve API leave it out until
+it fits again.
+
+**Try**, on the example's tab, on a row of the Examples tab and on the
+Drift tab, opens a [Send request](replay.md#trying-an-example) tab with
+the example's request filled in.
+
 ## Drift
 
 The **Drift** tab of a definition compares it with the pipelines under its
@@ -269,6 +326,10 @@ pipeline or traffic group you added stays in its list marked **Added, not
 saved** instead of offering **Add** again; **Discard** offers it again. A pipeline that cannot be added says why instead: it has no
 path template, exact path or method condition, or the document already has all its
 operations.
+
+An operation with examples carries an **N examples** pill on its line,
+and its details list them, each with **Try** (see
+[Examples](#examples)).
 
 ### Recorded traffic
 
