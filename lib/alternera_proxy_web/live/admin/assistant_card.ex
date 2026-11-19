@@ -350,6 +350,12 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
         "claude_code_models" => Enum.join(Backends.models("claude_code"), ", "),
         "anthropic_api_models" => Enum.join(Backends.models("anthropic_api"), ", "),
         "openai_api_models" => Enum.join(Backends.models("openai_api"), ", "),
+        "claude_code_image_models" => Backends.attachment_models_text("claude_code", :image),
+        "claude_code_pdf_models" => Backends.attachment_models_text("claude_code", :pdf),
+        "anthropic_api_image_models" => Backends.attachment_models_text("anthropic_api", :image),
+        "anthropic_api_pdf_models" => Backends.attachment_models_text("anthropic_api", :pdf),
+        "openai_api_image_models" => Backends.attachment_models_text("openai_api", :image),
+        "openai_api_pdf_models" => Backends.attachment_models_text("openai_api", :pdf),
         "anthropic_api_enabled" => to_string(Backends.enabled?("anthropic_api")),
         "anthropic_api_model" => string_value(anthropic["model"]),
         "anthropic_api_effort" => string_value(anthropic["effort"]),
@@ -636,22 +642,28 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
               "effort" => trimmed(params["anthropic_api_effort"]),
               "tools" => trimmed(params["anthropic_api_tools"]),
               "models" => model_list(params["anthropic_api_models"])
-            },
+            }
+            |> Map.merge(Backends.attachment_params(params, "anthropic_api")),
             prompt_caching(params["anthropic_api_prompt_caching"])
           )
         )
       )
       |> put_backend(
         "openai_api",
-        shared_config(params, "openai_api", %{
-          "enabled" => params["openai_api_enabled"] == "true",
-          "base_url" => trimmed(params["openai_api_base_url"]),
-          "model" => trimmed(params["openai_api_model"]),
-          "effort" => trimmed(params["openai_api_effort"]),
-          "tools" => trimmed(params["openai_api_tools"]),
-          "context_window" => context_window(params["openai_api_context_window"]),
-          "models" => model_list(params["openai_api_models"])
-        })
+        shared_config(
+          params,
+          "openai_api",
+          %{
+            "enabled" => params["openai_api_enabled"] == "true",
+            "base_url" => trimmed(params["openai_api_base_url"]),
+            "model" => trimmed(params["openai_api_model"]),
+            "effort" => trimmed(params["openai_api_effort"]),
+            "tools" => trimmed(params["openai_api_tools"]),
+            "context_window" => context_window(params["openai_api_context_window"]),
+            "models" => model_list(params["openai_api_models"])
+          }
+          |> Map.merge(Backends.attachment_params(params, "openai_api"))
+        )
       )
 
     base = %{
@@ -720,6 +732,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
         "working_dir" => working_dir,
         "extra_dirs" => extra_dirs
       })
+      |> Map.merge(Backends.attachment_params(params, "claude_code"))
 
     case Map.fetch(params, "claude_code_executable") do
       {:ok, path} -> Map.put(config, "executable", trimmed(path))

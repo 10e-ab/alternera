@@ -70,7 +70,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
         "users" => "chosen",
         "anthropic_api_enabled" => "true",
         "anthropic_api_key" => "sk-test-123",
-        "anthropic_api_models" => "a, b, a"
+        "anthropic_api_models" => "a, b, a",
+        "anthropic_api_pdf_models" => "b"
       }
     })
     |> render_submit()
@@ -78,6 +79,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     config = TenantConfig.get(tenant.id)
     assert config.users == :chosen
     assert config.backends["anthropic_api"]["models"] == ["a", "b"]
+    assert config.backends["anthropic_api"]["image_models"] == ["*"]
+    assert config.backends["anthropic_api"]["pdf_models"] == ["b"]
     assert TenantConfig.api_key(tenant.id, "anthropic_api") == "sk-test-123"
 
     assert has_element?(view, @form)

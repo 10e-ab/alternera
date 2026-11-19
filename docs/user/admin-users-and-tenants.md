@@ -929,6 +929,14 @@ address as entered, before **Save** (the coding agent takes the
 Anthropic API's list when its key is entered, and otherwise its short names and the current model
 ids the proxy knows); remove the ones not to offer, then **Save**. A model
 removed from the list falls back to the default on the next message.
+**Models that read images** and **Models that read PDFs**, per backend,
+say which models a message may carry such files to: model ids,
+comma-separated, where `*` matches anything (`claude-*`, or `*` for every
+model). They apply to the backend's default model as to the ones in the
+picker. Left as they come, the coding agent and the Anthropic API read
+both (`*`) and an OpenAI-compatible model neither, since only its server
+knows whether it reads pictures; empty means none. Text files go into the
+message as text, so every model reads them.
 **Effort** and **Reasoning** are defaults too: each conversation can pick
 its own level in the sidebar.
 

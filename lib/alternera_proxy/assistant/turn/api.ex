@@ -91,6 +91,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
 
   require Logger
 
+  alias AlterneraProxy.Assistant.Attachments
   alias AlterneraProxy.Assistant.ContextWindow
   alias AlterneraProxy.Assistant.McpClient
   alias AlterneraProxy.Assistant.Permissions
@@ -282,6 +283,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
 
       spec =
         spec
+        |> put_attachments(history)
         |> Map.put(:wrapped_tools, wrapped)
         |> Map.put(:callable, callable)
         |> Map.put(:all_tools, tools)
@@ -325,12 +327,35 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
       )
 
       history = compact(turn, spec, tools, history)
-      messages = history ++ [spec.adapter.user_message(spec.message)]
+      messages = history ++ [user_message(spec)]
 
       with :ok <- save(spec, messages, []) do
         loop(turn, spec, client, tools, messages, 1)
       end
     end
+  end
+
+  # The new message's images and PDFs are references in the history
+  # (`Attachments.history_content/2`); text files are in its text.
+  defp user_message(%{attachments: [_ | _] = attachments} = spec),
+    do: %{"role" => "user", "content" => Attachments.history_content(spec.message, attachments)}
+
+  defp user_message(spec), do: spec.adapter.user_message(spec.message)
+
+  # The images and PDFs the turn's requests carry: the new message's, and
+  # the ones the history refers to, loaded once; their provider blocks are
+  # built once, for every request of the turn (`Attachments.expand/2`).
+  defp put_attachments(spec, history) do
+    new = Attachments.with_refs(Map.get(spec, :attachments, []))
+    known = MapSet.new(new, & &1.ref)
+    older = history |> Attachments.refs() |> Enum.reject(&MapSet.member?(known, &1))
+
+    blocks =
+      (new ++ Attachments.load(older, spec.conversation_id))
+      |> Enum.filter(&(&1.kind in [:image, :pdf]))
+      |> Map.new(&{&1.ref, spec.adapter.attachment_block(&1)})
+
+    spec |> Map.put(:attachments, new) |> Map.put(:attachment_blocks, blocks)
   end
 
   # The model's context window in tokens: the backend's setting, else what
@@ -345,7 +370,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   # history: clearing still makes room within the turn.
   defp compact(turn, spec, tools, history) do
     at_bytes = Compaction.at_bytes(window(spec))
-    next = history ++ [spec.adapter.user_message(spec.message)]
+    next = history ++ [user_message(spec)]
 
     if Compaction.due?(history, next, spec.prefix_bytes, at_bytes) do
       do_compact(turn, spec, tools, history)
@@ -510,6 +535,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
 
   defp answer(spec, request, on_text, step) do
     started = System.monotonic_time()
+    request = %{request | messages: Attachments.expand(request.messages, spec.attachment_blocks)}
 
     case spec.adapter.answer(spec.config, request, on_text) do
       {:error, {:stream, :cut_off} = reason} ->

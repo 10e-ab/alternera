@@ -60,7 +60,8 @@ defmodule AlterneraProxy.Assistant.Message do
         :is_error,
         :outcome,
         :stats,
-        :place
+        :place,
+        :attachments
       ]
 
       change AlterneraProxy.Assistant.Changes.AssignSeq
@@ -223,6 +224,13 @@ defmodule AlterneraProxy.Assistant.Message do
       constraints max_length: 300
 
       description "A user message's place: where in an editor the user was when they sent it, as the chip above the message box named it (`PageContext.place_label/1`)."
+    end
+
+    attribute :attachments, {:array, :map} do
+      allow_nil? true
+      public? true
+
+      description "A user message's attached files, in the order sent: `id` (an `Assistant.Attachment`), `kind`, `media_type`, `name` and `size`; never the bytes."
     end
 
     create_timestamp :inserted_at

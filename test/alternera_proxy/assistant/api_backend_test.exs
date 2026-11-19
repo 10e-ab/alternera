@@ -16,6 +16,8 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Assistant.Agent.AnthropicApi
+  alias AlterneraProxy.Assistant.Attachment
+  alias AlterneraProxy.Assistant.Attachments
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
@@ -634,6 +636,130 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
 
     assert result["role"] == "tool"
     assert result["tool_call_id"] == call["id"]
+  end
+
+  describe "attachments" do
+    setup do
+      png = <<0x89, "PNG\r\n", 0x1A, "\n", 0::64>>
+      {:ok, image} = Attachments.from_upload(png, "shot.png")
+      {:ok, pdf} = Attachments.from_upload("%PDF-1.7\n<< /Type /Page >>", "spec.pdf")
+      {:ok, text} = Attachments.from_upload(~s({"status": 502}), "error.json")
+      %{image: image, pdf: pdf, text: text}
+    end
+
+    test "Anthropic: an image, a PDF and a text file reach the model; the transcript keeps them",
+         ctx do
+      {conversation, server, fake} = open(ctx, "anthropic_api", [{:text, "Seen."}])
+
+      :ok =
+        ConversationServer.send_message(server, "what went wrong?", ctx.admin, nil, [
+          ctx.image,
+          ctx.pdf,
+          ctx.text
+        ])
+
+      assert %{outcome: :success} = await_turn()
+
+      [request] = FakeModelApi.requests(fake)
+      %{"role" => "user", "content" => content} = List.last(request["messages"])
+      assert ["image", "document", "text"] = Enum.map(content, & &1["type"])
+      text = List.last(content)["text"]
+      assert text =~ "what went wrong?"
+      assert text =~ ~s(<attachment name="error.json">\n{"status": 502}\n</attachment>)
+
+      [user_row] = Enum.filter(rows(conversation), &(&1.kind == :user))
+      assert user_row.text == "what went wrong?"
+
+      assert [
+               %{"kind" => "image", "name" => "shot.png", "id" => image_id},
+               %{"kind" => "pdf", "name" => "spec.pdf"},
+               %{"kind" => "text", "name" => "error.json", "media_type" => "text/plain"}
+             ] = user_row.attachments
+
+      # The bytes are kept apart, for the conversation's user alone.
+      assert {:ok, stored} = Ash.get(Attachment, image_id, actor: ctx.admin)
+      assert stored.data == ctx.image.data and stored.size == byte_size(ctx.image.data)
+
+      other = create_user()
+      assert {:error, _} = Ash.get(Attachment, image_id, actor: other)
+    end
+
+    test "a message of attachments alone is sent, and titles the conversation", ctx do
+      {conversation, server, _fake} = open(ctx, "anthropic_api", [{:text, "A screenshot."}])
+
+      :ok = ConversationServer.send_message(server, "  ", ctx.admin, nil, [ctx.image])
+      assert %{outcome: :success} = await_turn()
+
+      {:ok, conversation} = Ash.get(Conversation, conversation.id, authorize?: false)
+      assert conversation.title == "shot.png"
+    end
+
+    test "OpenAI-compatible: refused for a model not set to read images, sent once it is",
+         ctx do
+      {conversation, server, fake} = open(ctx, "openai_api", [{:text, "A cat."}])
+
+      assert {:error, {:attachments, {:not_read, :image}}} =
+               ConversationServer.send_message(server, "what is it?", ctx.admin, nil, [ctx.image])
+
+      assert [] == Enum.filter(rows(conversation), &(&1.kind == :user))
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{
+          "openai_api" => %{
+            "enabled" => true,
+            "model" => "test-model",
+            "image_models" => ["test-*"]
+          }
+        },
+        openai_api_key_set?: true
+      })
+
+      :ok =
+        ConversationServer.send_message(server, "what is it?", ctx.admin, nil, [
+          ctx.image,
+          ctx.text
+        ])
+
+      assert %{outcome: :success} = await_turn()
+
+      [request] = FakeModelApi.requests(fake)
+      %{"content" => [image, text]} = List.last(request["messages"])
+
+      assert %{"type" => "image_url", "image_url" => %{"url" => "data:image/png;base64," <> _}} =
+               image
+
+      assert %{"type" => "text", "text" => text} = text
+      assert text =~ "what is it?\n\n<attachment name=\"error.json\">"
+
+      # Still no PDFs for it.
+      assert {:error, {:attachments, {:not_read, :pdf}}} =
+               ConversationServer.send_message(server, "and this?", ctx.admin, nil, [ctx.pdf])
+    end
+
+    test "the history keeps the picture for the next turn", ctx do
+      {conversation, server, fake} =
+        open(ctx, "anthropic_api", [{:text, "A chart."}, {:text, "Blue."}])
+
+      :ok = ConversationServer.send_message(server, "what is it?", ctx.admin, nil, [ctx.image])
+      assert %{outcome: :success} = await_turn()
+      :ok = ConversationServer.send_message(server, "which colour?", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [_first, second] = FakeModelApi.requests(fake)
+      [first_user | _rest] = Enum.filter(second["messages"], &(&1["role"] == "user"))
+
+      assert [%{"type" => "image", "source" => source}, %{"type" => "text"}] =
+               first_user["content"]
+
+      assert source["data"] == Base.encode64(ctx.image.data)
+      assert List.last(second["messages"])["content"] =~ "which colour?"
+
+      # The history file refers to the stored picture; its bytes are not in it.
+      [path] = Path.wildcard(Path.join(Paths.history_dir(conversation.id), "*.json"))
+      history = File.read!(path)
+      assert history =~ ~s("alternera_attachment")
+      refute history =~ Base.encode64(ctx.image.data)
+    end
   end
 
   test "a turn reports its prefix, each model call and each tool call as telemetry", ctx do

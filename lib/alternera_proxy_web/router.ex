@@ -170,6 +170,11 @@ defmodule AlterneraProxyWeb.Router do
     # tenant and refuses paths outside the body storage root.
     get "/tests/:id/response-body", TestBodyController, :download_response_body
 
+    # A file attached to a message to the assistant, for the sidebar's
+    # transcript. Only the conversation's own user may read it (the
+    # resource's read policy).
+    get "/assistant/attachments/:id", AssistantAttachmentController, :show
+
     # Promotes a tenant to the user's stored default. POST, not GET: it writes
     # `user.current_tenant_id`, so it must not be reachable by navigation, and
     # this pipeline's `protect_from_forgery` is what covers it. The switcher

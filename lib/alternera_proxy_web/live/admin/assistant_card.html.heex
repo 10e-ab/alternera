@@ -419,6 +419,38 @@
               </:more>
             </.setting_row>
 
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <.setting_row
+                :for={
+                  {kind, label} <- [
+                    image: "Models that read images",
+                    pdf: "Models that read PDFs"
+                  ]
+                }
+                id={"system-assistant-#{id}-#{kind}-models-row"}
+                field={"#{id}_#{kind}_models"}
+                changed={@assistant_changed}
+              >
+                <.assistant_text_field
+                  id={"system-assistant-#{id}-#{kind}-models"}
+                  field={@assistant_form[:"#{id}_#{kind}_models"]}
+                  label={label}
+                  placeholder="none"
+                />
+                <:help>
+                  Model ids, comma-separated; * matches anything (claude-*, or * for every model).
+                </:help>
+                <:more>
+                  <p>
+                    A message to a model listed here may carry {if kind == :image,
+                      do: "images (pasted, dropped or attached)",
+                      else: "PDFs"}; the sidebar refuses them for any other model. Text files
+                    are put into the message as text, so every model reads them.
+                  </p>
+                </:more>
+              </.setting_row>
+            </div>
+
             <.setting_row
               :if={@multi_user?}
               id={"system-assistant-backend-#{id}-shared-wrap"}

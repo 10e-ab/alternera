@@ -105,6 +105,100 @@ defmodule AlterneraProxy.Assistant.Backends do
     end
   end
 
+  # Which models read images and PDFs when the settings say nothing: every
+  # Claude model does, an OpenAI-compatible server's are unknown.
+  @attachment_defaults %{
+    "claude_code" => ["*"],
+    "anthropic_api" => ["*"],
+    "openai_api" => []
+  }
+
+  @doc """
+  The model patterns of `id` from `source` that read attachments of `kind`
+  (`:image` or `:pdf`): `backends[id]["image_models"]` or `"pdf_models"`,
+  model ids or patterns where `*` stands for any run of characters. With
+  nothing stored, `["*"]` for the coding agent and the Anthropic API and
+  `[]` for an OpenAI-compatible one.
+  """
+  @spec attachment_models(String.t(), :image | :pdf, source()) :: [String.t()]
+  def attachment_models(id, kind, source \\ :installation) when kind in [:image, :pdf] do
+    case config(id, source)["#{kind}_models"] do
+      list when is_list(list) -> Enum.filter(list, &(is_binary(&1) and String.trim(&1) != ""))
+      _ -> Map.get(@attachment_defaults, id, [])
+    end
+  end
+
+  @doc "`attachment_models/3` as a settings field shows it: a comma list."
+  @spec attachment_models_text(String.t(), :image | :pdf, source()) :: String.t()
+  def attachment_models_text(id, kind, source \\ :installation),
+    do: Enum.join(attachment_models(id, kind, source), ", ")
+
+  @doc """
+  The `"image_models"` and `"pdf_models"` entries of backend `id`'s config
+  from a settings form's `<id>_image_models` and `<id>_pdf_models` fields
+  (comma lists; duplicates and blanks dropped, empty meaning none). A field
+  the form did not send is left out, so the stored list, or the default,
+  stays in force.
+  """
+  @spec attachment_params(map(), String.t()) :: map()
+  def attachment_params(params, id) do
+    for kind <- ["image", "pdf"],
+        {:ok, value} <- [Map.fetch(params, "#{id}_#{kind}_models")],
+        into: %{} do
+      {"#{kind}_models", pattern_list(value)}
+    end
+  end
+
+  defp pattern_list(value) when is_binary(value) do
+    value
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
+  defp pattern_list(_value), do: []
+
+  @doc """
+  The kinds of attachment (`Assistant.Attachments`) a turn on `id` from
+  `source` with `model` (the conversation's pick, nil for the backend's
+  default) may carry: `:text` always, `:image` and `:pdf` when the model a
+  turn runs with matches one of `attachment_models/3`. The coding agent's
+  default model has no name here, so only `*` matches it.
+  """
+  @spec attachment_kinds(String.t() | nil, String.t() | nil, source()) :: [atom()]
+  def attachment_kinds(id, model, source \\ :installation)
+  def attachment_kinds(nil, _model, _source), do: [:text]
+
+  def attachment_kinds(id, model, source) do
+    name = running_model(id, effective_model(id, model, source), source)
+
+    [:image, :pdf]
+    |> Enum.filter(fn kind ->
+      Enum.any?(attachment_models(id, kind, source), &model_matches?(&1, name))
+    end)
+    |> Kernel.++([:text])
+  end
+
+  defp running_model("claude_code", model, _source), do: model || ""
+
+  defp running_model(id, nil, source),
+    do: present(config(id, source)["model"]) || default_model(id) || ""
+
+  defp running_model(_id, model, _source), do: model
+
+  @doc "Whether `model` matches `pattern`, where `*` is any run of characters; case is ignored."
+  @spec model_matches?(String.t(), String.t()) :: boolean()
+  def model_matches?(pattern, model) do
+    regex =
+      pattern
+      |> String.trim()
+      |> String.split("*")
+      |> Enum.map_join(".*", &Regex.escape/1)
+
+    Regex.match?(~r/\A#{regex}\z/i, model)
+  end
+
   @doc """
   The model a turn of a conversation on `id` runs with: the conversation's
   pick while the installation still lists it, else nil (the backend's

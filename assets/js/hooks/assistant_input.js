@@ -16,11 +16,26 @@
 // taken out of the queue, back in the box before what is typed there: it
 // was written first.
 //
+// Attachments: a file pasted into the box (a screenshot, a file copied in
+// a file manager; `pastedFiles` tells them from a paste of text), dropped
+// on the form or picked with its attach button ([data-attach]) is scaled
+// down when it is a large picture (`scaled`) and uploaded to the sidebar
+// component's `assistant_attachments` upload, which shows it above the box
+// and checks it as it arrives. Only what is pasted, dropped or picked goes
+// through here, so a picked picture is scaled as a pasted one is. A message
+// of attachments alone may be sent. A queued message taken back to edit
+// keeps its attachments on the server, shown in the same strip; the
+// `assistant:edit` event carries its text alone. Attachments are not kept
+// in the draft: a page change leaves them behind.
+//
 // The box grows with its text, from its CSS min-height up to its
 // max-height (40% of the window), and scrolls past that: refitted when a
 // draft is put back, as it is typed in, and when a send empties it.
 
+import { pastedFiles, pastedName, scaled } from "../assistant_attachments";
+
 const DRAFT_KEY = "alterneraProxy.assistantDraft";
+const UPLOAD = "assistant_attachments";
 
 // Also ask_assistant.js's: a page's Ask the assistant puts its question in
 // the draft before it opens the sidebar, and this hook puts it in the box.
@@ -85,7 +100,7 @@ export default {
       if (event.isComposing || event.keyCode === 229) return;
 
       event.preventDefault();
-      if (this.el.value.trim() === "") return;
+      if (this.el.value.trim() === "" && !this.hasAttachments()) return;
 
       const form = this.el.form;
       if (form) form.requestSubmit();
@@ -96,8 +111,70 @@ export default {
       this.scheduleFit();
     };
 
+    this.hasAttachments = () =>
+      Boolean(this.el.form && this.el.form.querySelector("[data-attachment-entry]"));
+
+    this.attach = async (files) => {
+      if (files.length === 0) return;
+      const ready = await Promise.all(files.map((file) => scaled(file)));
+      this.upload(UPLOAD, ready);
+    };
+
+    this.onPaste = (event) => {
+      const files = pastedFiles(event.clipboardData);
+      if (files.length === 0) return;
+
+      event.preventDefault();
+      const now = new Date();
+      this.attach(
+        files.map((file) => {
+          const name = pastedName(file, now);
+          return name === file.name ? file : new File([file], name, { type: file.type });
+        }),
+      );
+    };
+
+    // Dropping files anywhere on the form; the ring says it takes them.
+    const form = this.el.form;
+    this.form = form;
+    const carriesFiles = (event) =>
+      Boolean(event.dataTransfer && Array.from(event.dataTransfer.types || []).includes("Files"));
+    this.onDragOver = (event) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      form.classList.add("ring-2", "ring-blue-400", "rounded-md");
+    };
+    this.onDragLeave = (event) => {
+      if (event.relatedTarget && form.contains(event.relatedTarget)) return;
+      form.classList.remove("ring-2", "ring-blue-400", "rounded-md");
+    };
+    this.onDrop = (event) => {
+      if (!carriesFiles(event)) return;
+      event.preventDefault();
+      form.classList.remove("ring-2", "ring-blue-400", "rounded-md");
+      this.attach(Array.from(event.dataTransfer.files || []));
+    };
+
+    // The attach button opens a picker of the hook's own, outside every
+    // form, so what is picked goes through `attach` like a paste.
+    this.onAttachClick = (event) => {
+      if (!event.target.closest("[data-attach]")) return;
+      const picker = document.createElement("input");
+      picker.type = "file";
+      picker.multiple = true;
+      picker.addEventListener("change", () => this.attach(Array.from(picker.files || [])));
+      picker.click();
+    };
+
     this.el.addEventListener("keydown", this.onKeydown);
     this.el.addEventListener("input", this.onInput);
+    this.el.addEventListener("paste", this.onPaste);
+    if (form) {
+      form.addEventListener("dragover", this.onDragOver);
+      form.addEventListener("dragleave", this.onDragLeave);
+      form.addEventListener("drop", this.onDrop);
+      form.addEventListener("click", this.onAttachClick);
+    }
 
     this.handleEvent("assistant:sent", () => {
       this.el.value = "";
@@ -107,7 +184,8 @@ export default {
 
     this.handleEvent("assistant:edit", ({ text }) => {
       const after = this.el.value.replace(/^\s+/, "");
-      this.el.value = after === "" ? text : `${text}\n\n${after}`;
+      // A queued message of attachments alone has no text to put first.
+      this.el.value = [text, after].filter((part) => part !== "").join("\n\n");
       writeDraft(this.el.value);
       this.fit();
       this.el.focus();
@@ -119,5 +197,13 @@ export default {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.el.removeEventListener("keydown", this.onKeydown);
     this.el.removeEventListener("input", this.onInput);
+    this.el.removeEventListener("paste", this.onPaste);
+    const form = this.form;
+    if (form) {
+      form.removeEventListener("dragover", this.onDragOver);
+      form.removeEventListener("dragleave", this.onDragLeave);
+      form.removeEventListener("drop", this.onDrop);
+      form.removeEventListener("click", this.onAttachClick);
+    }
   },
 };

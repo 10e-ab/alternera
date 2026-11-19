@@ -44,18 +44,27 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   require Logger
 
   alias AlterneraProxy.Assistant.Access
+  alias AlterneraProxy.Assistant.Attachments
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
   alias AlterneraProxy.Assistant.Message
   alias AlterneraProxy.Assistant.Permissions
+  alias AlterneraProxyWeb.Assistant.AttachmentWriter
   alias AlterneraProxyWeb.Assistant.Markdown
   alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Live.Hooks.AssistantHook
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @proxy_tool_prefix "mcp__alternera_proxy__"
+  # The message's attachments (`Assistant.Attachments`): pasted, dropped or
+  # picked in the browser, where the AssistantInput hook scales a large
+  # picture down, then uploaded at once and checked by `AttachmentWriter`
+  # as they arrive. They stay entries until the message is sent. A queued
+  # message taken back to edit brings its attachments back as
+  # `:held_attachments`, kept here rather than sent to the browser again.
+  @upload :assistant_attachments
 
   @impl true
   def mount(socket) do
@@ -67,7 +76,15 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
      |> assign(:show_list?, false)
      |> assign(:new_conversation_at, nil)
      |> reset_conversation()
-     |> assign(:form, to_form(%{"text" => ""}, as: :assistant))}
+     |> assign(:form, to_form(%{"text" => ""}, as: :assistant))
+     |> assign(:held_attachments, [])
+     |> allow_upload(@upload,
+       accept: :any,
+       max_entries: Attachments.max_count(),
+       max_file_size: Attachments.max_file_bytes(),
+       auto_upload: true,
+       writer: fn _name, entry, _socket -> {AttachmentWriter, name: entry.client_name} end
+     )}
   end
 
   defp reset_conversation(socket) do
@@ -306,15 +323,53 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   # --- Sending ------------------------------------------------------------------
 
   defp send_text(socket, text, page_context) do
-    if String.trim(text) == "" do
-      socket
-    else
-      case prepare(socket, page_context) do
-        {:ok, socket} -> deliver(socket, text, page_context)
-        {:error, :turn_in_progress, socket} -> queue(socket, text, page_context)
-        {:error, reason, socket} -> send_failed(socket, reason)
-      end
+    case attachments(socket) do
+      {:ok, attachments} ->
+        if String.trim(text) == "" and attachments == [] do
+          socket
+        else
+          message = {text, attachments}
+
+          case prepare(socket, page_context) do
+            {:ok, socket} -> deliver(socket, message, page_context)
+            {:error, :turn_in_progress, socket} -> queue(socket, message, page_context)
+            {:error, reason, socket} -> send_failed(socket, reason)
+          end
+        end
+
+      {:error, notice} ->
+        assign(socket, :notice, {:error, notice})
     end
+  end
+
+  # The attachments ready to go with the message, left as entries
+  # (`:postpone`) until the message is accepted: a refused message keeps
+  # them in the box, as it keeps its text.
+  defp attachments(socket) do
+    upload = socket.assigns.uploads[@upload]
+    {_done, in_progress} = uploaded_entries(socket, @upload)
+
+    cond do
+      Enum.any?(upload.entries, &(upload_errors(upload, &1) != [])) ->
+        {:error, "Remove the files that could not be attached first."}
+
+      in_progress != [] ->
+        {:error, "Wait for the attached files to finish uploading."}
+
+      true ->
+        uploaded =
+          consume_uploaded_entries(socket, @upload, fn meta, _entry ->
+            {:postpone, meta.attachment}
+          end)
+
+        {:ok, socket.assigns.held_attachments ++ uploaded}
+    end
+  end
+
+  # Sent or queued: the server has the attachments now.
+  defp drop_attachments(socket) do
+    consume_uploaded_entries(socket, @upload, fn _meta, _entry -> {:ok, nil} end)
+    assign(socket, :held_attachments, [])
   end
 
   defp prepare(socket, page_context) do
@@ -327,10 +382,13 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       {:error, :server_exit, assign(socket, :server, nil)}
   end
 
-  defp deliver(socket, text, page_context) do
+  defp deliver(socket, {text, attachments}, page_context) do
     %{server: server, current_user: user} = socket.assigns
 
-    accepted(socket, ConversationServer.send_message(server, text, user, page_context))
+    accepted(
+      socket,
+      ConversationServer.send_message(server, text, user, page_context, attachments)
+    )
   catch
     :exit, reason ->
       Logger.error("[Assistant] the conversation's server did not answer: #{inspect(reason)}")
@@ -339,10 +397,13 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
 
   # The page is in another tenant and a turn holds the conversation in this
   # one: the queue moves it when the message's turn comes.
-  defp queue(socket, text, page_context) do
+  defp queue(socket, {text, attachments}, page_context) do
     %{server: server, current_user: user} = socket.assigns
 
-    accepted(socket, ConversationServer.queue_message(server, text, user, page_context))
+    accepted(
+      socket,
+      ConversationServer.queue_message(server, text, user, page_context, attachments)
+    )
   catch
     :exit, reason ->
       Logger.error("[Assistant] the conversation's server did not answer: #{inspect(reason)}")
@@ -350,7 +411,11 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   end
 
   defp accepted(socket, result) when result in [:ok, {:ok, :queued}],
-    do: socket |> assign(:notice, nil) |> push_event("assistant:sent", %{})
+    do:
+      socket
+      |> assign(:notice, nil)
+      |> drop_attachments()
+      |> push_event("assistant:sent", %{})
 
   defp accepted(socket, {:error, :empty}), do: socket
   defp accepted(socket, {:error, reason}), do: send_failed(socket, reason)
@@ -366,6 +431,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         :not_allowed -> "This tenant does not let you use the assistant."
         :queue_full -> "Too much is waiting already: send this once the assistant has answered."
         {:switch_tenant, reason} -> switch_refused_text(reason)
+        {:attachments, reason} -> Attachments.error_text(reason)
         _ -> "The message could not be sent. See the server log for details."
       end
 
@@ -577,8 +643,12 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
 
     socket =
       case server && ConversationServer.take_queued(server, user, id) do
-        {:ok, text} ->
-          push_event(socket, "assistant:edit", %{text: text})
+        {:ok, text, attachments} ->
+          # The attachments stay here, beside the box's own entries; the
+          # browser is sent the text alone.
+          socket
+          |> update(:held_attachments, &(&1 ++ attachments))
+          |> push_event("assistant:edit", %{text: text})
 
         {:error, :not_found} ->
           assign(socket, :notice, {:error, "The queued message has already been sent."})
@@ -594,11 +664,36 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     {:noreply, socket}
   end
 
+  # The upload form's change: the entries are checked as they upload
+  # (`AttachmentWriter`), so there is nothing to validate here.
+  def handle_event("attachments_validate", _params, socket), do: {:noreply, socket}
+
+  def handle_event("attachment_remove", %{"ref" => ref}, socket),
+    do: {:noreply, cancel_upload(socket, @upload, ref)}
+
+  def handle_event("held_attachment_remove", %{"index" => index}, socket) do
+    case Integer.parse(index) do
+      {index, ""} -> {:noreply, update(socket, :held_attachments, &List.delete_at(&1, index))}
+      _other -> {:noreply, socket}
+    end
+  end
+
   def handle_event("resume_queue", _params, socket) do
     %{server: server, current_user: user} = socket.assigns
 
     socket =
       case server && ConversationServer.resume_queue(server, user) do
+        {:error, {:attachments, reason}} ->
+          Logger.warning("[Assistant] queue not resumed: attachments refused: #{inspect(reason)}")
+
+          assign(
+            socket,
+            :notice,
+            {:error,
+             Attachments.error_text(reason) <>
+               " Edit the queued message, or pick a model that reads it."}
+          )
+
         {:error, reason} ->
           Logger.warning("[Assistant] queue not resumed: #{inspect(reason)}")
           assign(socket, :notice, {:error, "The queue could not be resumed."})
@@ -1145,6 +1240,19 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
             {elem(@notice, 1)}
           </.callout>
 
+          <%!-- The attachments' upload: its own form, as the message form is
+               the LiveView's (for the page context) and an upload belongs to
+               this component. Never shown: the AssistantInput hook hands it
+               what is pasted, dropped or picked. --%>
+          <form
+            id="assistant-attachments-form"
+            phx-change="attachments_validate"
+            phx-target={@myself}
+            class="hidden"
+          >
+            <.live_file_input upload={@uploads.assistant_attachments} tabindex="-1" />
+          </form>
+
           <.form for={@form} id="assistant-form" phx-submit="assistant_send" class="space-y-2">
             <%!-- Where the user was in an editor, which the message carries:
                  the AssistantPlace hook owns the chip and the hidden field
@@ -1178,6 +1286,11 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
                  permission card's button, a streamed answer). The
                  AssistantInput hook owns the value: it keeps the draft across
                  pages and clears it once a message is sent. --%>
+            <.attachment_strip
+              upload={@uploads.assistant_attachments}
+              held={@held_attachments}
+              myself={@myself}
+            />
             <textarea
               id="assistant-input"
               name={@form[:text].name}
@@ -1190,6 +1303,18 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               class="alternera-input block w-full min-h-[7rem] max-h-[40vh] overflow-y-auto resize-y leading-6 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 text-sm"
             >{Phoenix.HTML.Form.normalize_value("textarea", @form[:text].value)}</textarea>
             <div class="flex items-center justify-end gap-2">
+              <%!-- Opens a file picker the AssistantInput hook owns, so a
+                   picked picture is scaled down as a pasted one is. --%>
+              <button
+                type="button"
+                id="assistant-attach"
+                data-attach
+                class="alternera-icon-btn shrink-0"
+                title="Attach images, PDFs or text files (or paste or drop them in the box)"
+                aria-label="Attach files"
+              >
+                <.icon name="hero-paper-clip" class="w-4 h-4" />
+              </button>
               <p id="assistant-input-hint" class="mr-auto text-xs text-gray-500 dark:text-gray-400">
                 Enter to {if @turn_id, do: "queue", else: "send"}, Shift+Enter for a new line
               </p>
@@ -1433,7 +1558,13 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       <%!-- The text touches both tags: pre-wrap would show the template's
            line breaks and indentation as a gap around it. phx-no-format
            keeps the formatter from moving it back onto its own line. --%>
+      <.sent_attachments
+        :if={Map.get(@row, :attachments) not in [nil, []]}
+        row_id={@row.id}
+        attachments={@row.attachments}
+      />
       <div
+        :if={@row.text not in [nil, ""]}
         class="max-w-[85%] rounded-lg px-3 py-2 bg-blue-50 dark:bg-gray-800 text-gray-900 dark:text-gray-100 whitespace-pre-wrap"
         phx-no-format
       >{@row.text}</div>
@@ -1667,9 +1798,21 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         id={"assistant-queued-#{item.id}"}
         class="flex items-start gap-2 rounded-md bg-gray-50 dark:bg-gray-800 px-2 py-1 text-xs text-gray-800 dark:text-gray-200"
       >
-        <p class="flex-1 min-w-0 max-h-40 overflow-y-auto whitespace-pre-wrap break-words">
-          {item.text}
-        </p>
+        <div class="flex-1 min-w-0 space-y-1">
+          <p
+            :if={item.text != ""}
+            class="max-h-40 overflow-y-auto whitespace-pre-wrap break-words"
+          >
+            {item.text}
+          </p>
+          <p
+            :for={name <- Map.get(item, :attachments, [])}
+            class="flex items-center gap-1 text-gray-600 dark:text-gray-300"
+          >
+            <.icon name="hero-paper-clip" class="w-3 h-3 shrink-0" />
+            <span class="truncate">{name}</span>
+          </p>
+        </div>
         <button
           type="button"
           id={"assistant-queued-edit-#{item.id}"}
@@ -1701,6 +1844,178 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         </button>
       </div>
     </div>
+    """
+  end
+
+  attr :upload, :any, required: true
+  attr :held, :list, required: true
+  attr :myself, :any, required: true
+
+  # What goes with the next message: a thumbnail for a picture, a chip for
+  # any other file, a bar while it uploads, and why one was refused. The
+  # files of a queued message taken back to edit come first, as chips.
+  defp attachment_strip(assigns) do
+    ~H"""
+    <div :if={@upload.entries != [] or @held != []} id="assistant-attachments" class="space-y-1">
+      <ul class="flex flex-wrap gap-2">
+        <li
+          :for={{attachment, index} <- Enum.with_index(@held)}
+          id={"assistant-held-attachment-#{index}"}
+          data-attachment-entry
+          class="flex items-center gap-2 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/60 py-1 pl-2 pr-1 max-w-[14rem] text-xs"
+          title={attachment.name}
+        >
+          <.icon name={held_icon(attachment.kind)} class="w-4 h-4 shrink-0 text-gray-500" />
+          <span class="truncate text-gray-800 dark:text-gray-200">{attachment.name}</span>
+          <button
+            type="button"
+            id={"assistant-held-attachment-remove-#{index}"}
+            phx-click="held_attachment_remove"
+            phx-value-index={index}
+            phx-target={@myself}
+            class="alternera-icon-btn shrink-0"
+            aria-label={"Remove #{attachment.name}"}
+          >
+            <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
+          </button>
+        </li>
+        <li
+          :for={entry <- @upload.entries}
+          id={"assistant-attachment-#{entry.ref}"}
+          data-attachment-entry
+          data-error={to_string(upload_errors(@upload, entry) != [])}
+          class={[
+            "relative flex items-center gap-2 rounded-md border bg-white dark:bg-gray-900/60 text-xs",
+            if(upload_errors(@upload, entry) != [],
+              do:
+                "border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500 dark:border-l-red-500",
+              else: "border-gray-200 dark:border-gray-700"
+            ),
+            if(image_entry?(entry), do: "p-1", else: "py-1 pl-2 pr-1 max-w-[14rem]")
+          ]}
+          title={entry.client_name}
+        >
+          <.live_img_preview
+            :if={image_entry?(entry)}
+            entry={entry}
+            id={"assistant-attachment-preview-#{entry.ref}"}
+            class="h-14 w-14 rounded object-cover"
+          />
+          <%= if not image_entry?(entry) do %>
+            <.icon name={file_icon(entry.client_type)} class="w-4 h-4 shrink-0 text-gray-500" />
+            <span class="truncate text-gray-800 dark:text-gray-200">{entry.client_name}</span>
+          <% end %>
+          <span
+            :if={not entry.done? and upload_errors(@upload, entry) == []}
+            class="absolute inset-x-1 bottom-0.5 h-0.5 rounded bg-gray-200 dark:bg-gray-700"
+            aria-hidden="true"
+          >
+            <span class="block h-full rounded bg-blue-500" style={"width: #{entry.progress}%"} />
+          </span>
+          <button
+            type="button"
+            id={"assistant-attachment-remove-#{entry.ref}"}
+            phx-click="attachment_remove"
+            phx-value-ref={entry.ref}
+            phx-target={@myself}
+            class={[
+              "alternera-icon-btn shrink-0",
+              image_entry?(entry) &&
+                "absolute -top-2 -right-2 rounded-full bg-white dark:bg-gray-800 shadow"
+            ]}
+            aria-label={"Remove #{entry.client_name}"}
+          >
+            <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
+          </button>
+        </li>
+      </ul>
+      <p
+        :for={{entry, error} <- entry_errors(@upload)}
+        id={"assistant-attachment-error-#{entry.ref}"}
+        class="text-xs text-red-700 dark:text-red-400"
+      >
+        {entry.client_name}: {upload_error_text(error)}
+      </p>
+      <p :for={error <- upload_errors(@upload)} class="text-xs text-red-700 dark:text-red-400">
+        {upload_error_text(error)}
+      </p>
+    </div>
+    """
+  end
+
+  defp entry_errors(upload) do
+    for entry <- upload.entries,
+        error <- Enum.take(upload_errors(upload, entry), 1),
+        do: {entry, error}
+  end
+
+  defp image_entry?(entry),
+    do: entry.client_type in ["image/png", "image/jpeg", "image/gif", "image/webp"]
+
+  defp file_icon("application/pdf"), do: "hero-document"
+  defp file_icon(_type), do: "hero-document-text"
+
+  defp held_icon(:image), do: "hero-photo"
+  defp held_icon(:pdf), do: "hero-document"
+  defp held_icon(_kind), do: "hero-document-text"
+
+  defp upload_error_text({:writer_failure, reason}), do: Attachments.error_text(reason)
+
+  defp upload_error_text(:too_large),
+    do: Attachments.error_text({:too_large, :file, Attachments.max_file_bytes()})
+
+  defp upload_error_text(:too_many_files),
+    do: Attachments.error_text({:too_many, Attachments.max_count()})
+
+  defp upload_error_text(_error), do: Attachments.error_text(:failed)
+
+  attr :row_id, :string, required: true
+  attr :attachments, :list, required: true
+
+  # A sent message's attachments: a picture as a thumbnail that opens it
+  # whole, any other file as a chip that downloads it
+  # (`AssistantAttachmentController`). One that was not stored has no id
+  # and is named only.
+  defp sent_attachments(assigns) do
+    ~H"""
+    <ul
+      id={"assistant-msg-#{@row_id}-attachments"}
+      class="flex max-w-[85%] flex-wrap justify-end gap-2"
+    >
+      <li :for={attachment <- @attachments} title={attachment["name"]}>
+        <%= cond do %>
+          <% attachment["id"] == nil -> %>
+            <span class="alternera-pill alternera-pill-gray inline-flex items-center gap-1">
+              <.icon name="hero-paper-clip" class="w-3 h-3" />{attachment["name"]}
+            </span>
+          <% attachment["kind"] == "image" -> %>
+            <a
+              href={~p"/assistant/attachments/#{attachment["id"]}"}
+              target="_blank"
+              rel="noopener"
+              class="block"
+            >
+              <img
+                src={~p"/assistant/attachments/#{attachment["id"]}"}
+                alt={attachment["name"]}
+                loading="lazy"
+                class="h-20 max-w-[10rem] rounded border border-gray-200 dark:border-gray-700 object-cover"
+              />
+            </a>
+          <% true -> %>
+            <a
+              href={~p"/assistant/attachments/#{attachment["id"]}"}
+              class="flex items-center gap-1 rounded-md border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900/60 px-2 py-1 text-xs text-gray-800 dark:text-gray-200 hover:underline"
+            >
+              <.icon
+                name={file_icon(attachment["media_type"])}
+                class="w-4 h-4 shrink-0 text-gray-500"
+              />
+              <span class="truncate max-w-[12rem]">{attachment["name"]}</span>
+            </a>
+        <% end %>
+      </li>
+    </ul>
     """
   end
 

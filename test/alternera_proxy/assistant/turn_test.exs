@@ -3,6 +3,7 @@ defmodule AlterneraProxy.Assistant.TurnTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Assistant.Agent.Claude
+  alias AlterneraProxy.Assistant.Attachments
   alias AlterneraProxy.Assistant.ToolScope
   alias AlterneraProxy.Assistant.Turn
   alias AlterneraProxy.FakeAgent
@@ -448,6 +449,15 @@ defmodule AlterneraProxy.Assistant.TurnTest do
     test "the stdin line carries the message as stream-json" do
       assert %{"type" => "user", "message" => %{"role" => "user", "content" => "hi \"there\""}} =
                Jason.decode!(Claude.stdin_line(~s(hi "there")))
+    end
+
+    test "the stdin line carries images and PDFs as blocks before the text" do
+      {:ok, image} = Attachments.from_upload(<<0xFF, 0xD8, 0xFF, 0xE0>>, "a.jpg")
+
+      assert %{"message" => %{"content" => [block, %{"type" => "text", "text" => "look"}]}} =
+               Jason.decode!(Claude.stdin_line("look", [image]))
+
+      assert %{"type" => "image", "source" => %{"media_type" => "image/jpeg"}} = block
     end
 
     test "the spawned agent gets the argv and the stdin line", %{dir: dir} do

@@ -42,6 +42,7 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
   require Logger
 
   alias AlterneraProxy.Assistant.Agent.Sse
+  alias AlterneraProxy.Assistant.Attachments
 
   @default_base_url "https://api.anthropic.com"
   @default_model "claude-opus-5-5"
@@ -62,6 +63,9 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
 
   @impl true
   def user_message(text), do: %{"role" => "user", "content" => text}
+
+  @impl true
+  def attachment_block(attachment), do: Attachments.anthropic_block(attachment)
 
   @impl true
   def tool_results_messages(results) do

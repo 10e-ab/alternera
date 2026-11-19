@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Accounts.ApiKey
+  alias AlterneraProxy.Assistant.Attachments
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
@@ -368,9 +369,32 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     [id] = queued_ids(server)
     other = create_user(%{})
     assert {:error, :not_owner} = ConversationServer.take_queued(server, other, id)
-    assert {:ok, "second\n\nthird"} = ConversationServer.take_queued(server, ctx.admin, id)
+    assert {:ok, "second\n\nthird", []} = ConversationServer.take_queued(server, ctx.admin, id)
     assert_receive {:assistant, _, {:queue_changed, %{items: [], held?: false}}}
     assert {:error, :not_found} = ConversationServer.take_queued(server, ctx.admin, id)
+  end
+
+  test "a queued message's attachments join it, and come back when it is taken", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 30)
+    {:ok, one} = Attachments.from_upload("one", "one.txt")
+    {:ok, two} = Attachments.from_upload("two", "two.txt")
+
+    :ok = ConversationServer.send_message(server, "first", ctx.admin)
+    {:ok, :queued} = ConversationServer.send_message(server, "second", ctx.admin, nil, [one])
+    {:ok, :queued} = ConversationServer.send_message(server, "", ctx.admin, nil, [two])
+
+    assert_receive {:assistant, _,
+                    {:queue_changed,
+                     %{items: [%{text: "second", attachments: ["one.txt", "two.txt"]}]}}}
+
+    # Never more than ten files a message, the queued ones included.
+    many = List.duplicate(one, 9)
+
+    assert {:error, {:attachments, {:too_many, 10}}} =
+             ConversationServer.send_message(server, "more", ctx.admin, nil, many)
+
+    [id] = queued_ids(server)
+    assert {:ok, "second", [^one, ^two]} = ConversationServer.take_queued(server, ctx.admin, id)
   end
 
   test "a stop holds the queue until it is resumed", ctx do
@@ -387,6 +411,31 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
 
     assert :ok = ConversationServer.resume_queue(server, ctx.admin)
     assert_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 5_000
+  end
+
+  test "a held message with an image the model does not read is not resumed", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 30)
+    {:ok, image} = Attachments.from_upload(<<0x89, "PNG\r\n", 0x1A, "\n", 0::64>>, "a.png")
+
+    :ok = ConversationServer.send_message(server, "first", ctx.admin)
+    {:ok, :queued} = ConversationServer.send_message(server, "look", ctx.admin, nil, [image])
+    assert_receive {:assistant, _, {:message, _, %{kind: :assistant}}}, 5_000
+    ConversationServer.stop_turn(server)
+    assert %{outcome: :stopped} = await_turn()
+    assert_receive {:assistant, _, {:queue_changed, %{items: [_], held?: true}}}
+
+    AlterneraProxy.SystemSettings.put_test_override(:assistant, %{
+      backends: %{"claude_code" => %{"enabled" => true, "image_models" => []}}
+    })
+
+    on_exit(fn -> AlterneraProxy.SystemSettings.delete_test_override(:assistant) end)
+
+    # Refused to the caller, with no error row; the message stays held.
+    assert {:error, {:attachments, {:not_read, :image}}} =
+             ConversationServer.resume_queue(server, ctx.admin)
+
+    refute_receive {:assistant, _, {:message, _, %{kind: :error}}}, 200
+    assert [_] = queued_ids(server)
   end
 
   test "a stop for a turn that already ended does not stop the next one", ctx do

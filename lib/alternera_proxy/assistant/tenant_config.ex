@@ -51,8 +51,10 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
   # The keys a tenant's backend config may hold; anything else is dropped
   # on save, so an installation-only key (a program path) never lands here.
   @backend_keys %{
-    "anthropic_api" => ~w(enabled model models effort tools prompt_caching),
-    "openai_api" => ~w(enabled model models effort tools base_url context_window)
+    "anthropic_api" =>
+      ~w(enabled model models image_models pdf_models effort tools prompt_caching),
+    "openai_api" =>
+      ~w(enabled model models image_models pdf_models effort tools base_url context_window)
   }
 
   @type users :: :everyone | :tenant_admins | :chosen

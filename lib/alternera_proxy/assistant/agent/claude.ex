@@ -64,6 +64,7 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
     JSON on stdout; the turn reads its tail when the agent fails.
   """
 
+  alias AlterneraProxy.Assistant.Attachments
   alias AlterneraProxy.Assistant.ToolScope
 
   @server "alternera_proxy"
@@ -102,6 +103,7 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
           required(:mcp_url) => String.t(),
           required(:key) => String.t(),
           required(:message) => String.t(),
+          optional(:attachments) => [Attachments.t()],
           required(:cwd) => String.t(),
           required(:stdin_path) => String.t(),
           required(:stderr_path) => String.t(),
@@ -148,7 +150,7 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
       env: env(input),
       cwd: input.cwd,
       files: [
-        {input.stdin_path, stdin_line(input.message)},
+        {input.stdin_path, stdin_line(input.message, Map.get(input, :attachments, []))},
         {mcp_config_path(input), mcp_config(input.mcp_url, input.key)}
       ],
       stderr_path: input.stderr_path,
@@ -247,10 +249,16 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
     })
   end
 
-  @doc "The one stdin line carrying the user's message."
-  @spec stdin_line(String.t()) :: String.t()
-  def stdin_line(message) do
-    Jason.encode!(%{"type" => "user", "message" => %{"role" => "user", "content" => message}}) <>
+  @doc """
+  The one stdin line carrying the user's message: its images and PDFs as
+  the Messages API's blocks before the text (`Attachments.anthropic_content/2`);
+  the text alone when there are none.
+  """
+  @spec stdin_line(String.t(), [Attachments.t()]) :: String.t()
+  def stdin_line(message, attachments \\ []) do
+    content = Attachments.anthropic_content(message, attachments)
+
+    Jason.encode!(%{"type" => "user", "message" => %{"role" => "user", "content" => content}}) <>
       "\n"
   end
 

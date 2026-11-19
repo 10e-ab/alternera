@@ -16,7 +16,9 @@ defmodule AlterneraProxy.Assistant.Turn.ContextClearing do
   and the cleared history is what the turn keeps and saves: the requests
   after it share their prefix again until the size is passed once more.
 
-  The size counts the system prompt, the tools and the messages as JSON;
+  The size counts the system prompt, the tools and the messages as JSON,
+  an image or a PDF by what it costs the model
+  (`Assistant.Attachments.measure/1`);
   about four bytes make a token. With the model's context window known
   (the backend's setting, `Backends.context_window?/1`, else a Claude
   model's by id) it is 60% of that window, leaving the rest for what the
@@ -29,6 +31,8 @@ defmodule AlterneraProxy.Assistant.Turn.ContextClearing do
   65,536-token window room to answer. `:assistant_clear_at_bytes` in the
   application env replaces both (tests and the eval).
   """
+
+  alias AlterneraProxy.Assistant.Attachments
 
   @keep 4
   @min_bytes 1_000
@@ -56,7 +60,7 @@ defmodule AlterneraProxy.Assistant.Turn.ContextClearing do
   """
   @spec clear([map()], non_neg_integer(), pos_integer()) :: {[map()], non_neg_integer()}
   def clear(messages, prefix_bytes, at_bytes \\ at_bytes()) do
-    if prefix_bytes + byte_size(Jason.encode!(messages)) <= at_bytes do
+    if prefix_bytes + Attachments.measure(messages) <= at_bytes do
       {messages, 0}
     else
       names = tool_names(messages)
