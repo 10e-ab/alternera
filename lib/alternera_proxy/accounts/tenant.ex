@@ -1470,7 +1470,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :http2_max_connections_per_host, :integer do
-      description "Most upstream HTTP/2 connections the proxy opens to one host (per scheme, port and client identity) for this tenant; at the limit new streams share the least-loaded connection (empty = installation default 20)"
+      description "Most upstream HTTP/2 connections the proxy opens to one host (per scheme, port and client identity) for this tenant; at the limit new streams share the least-loaded connection (empty = installation default 20). A reverse site's own upstream has connections of the site's, as many again, or the site's Upstream HTTP/2 connections when it sets them"
       allow_nil? true
       public? true
       constraints min: 1, max: 50

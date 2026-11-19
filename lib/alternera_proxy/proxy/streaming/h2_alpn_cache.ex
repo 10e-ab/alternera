@@ -18,8 +18,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AlpnCache do
   (default #{60_000}ms) so an upstream that later enables h2 is picked up
   within one TTL rather than never.
 
-  Keys are the full holder 6-tuple
-  `{tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp}`.
+  Keys are the holder key (`H2ConnectionHolder.holder_key/5`,
+  `{tenant_id, host, port, scheme, dial_class, client_identity_fp,
+  generation}`) with a reverse site's `{:site, site_id}` dial class folded
+  back to `true`: whether an origin speaks h2 does not depend on which site
+  dialed it, so one site's failed dial spares the other sites on the origin.
   The table is a public named ETS owned by this GenServer; readers and
   writers touch ETS directly (no GenServer round-trip on the hot path).
   Reads fail OPEN (`:miss`) when the table is briefly absent during a

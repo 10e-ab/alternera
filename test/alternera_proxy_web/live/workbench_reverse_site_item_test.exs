@@ -113,6 +113,14 @@ defmodule AlterneraProxyWeb.WorkbenchReverseSiteItemTest do
     assert reload(site, tenant).upstream_pool_size == nil
   end
 
+  test "sets the site's upstream HTTP/2 connections", %{conn: conn, tenant: tenant, site: site} do
+    view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))
+
+    change(view, %{"upstream_http2_connections" => "5"})
+    view |> element("#wb-reverse-site-save") |> render_click()
+    assert reload(site, tenant).upstream_http2_connections == 5
+  end
+
   test "unticking a box is a change that saves", %{conn: conn, tenant: tenant, site: site} do
     assert site.forward_headers
     view = mount_workbench(conn, ReverseSiteItem.key(tenant.id, site.id))

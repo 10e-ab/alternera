@@ -40,6 +40,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSiteForm do
       "send_server_timing" => "false",
       "max_concurrent_connections" => "",
       "upstream_pool_size" => "",
+      "upstream_http2_connections" => "",
       "enabled" => "true",
       "server_certificate_id" => "",
       "client_certificate" => "off",
@@ -76,6 +77,8 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSiteForm do
       "max_concurrent_connections" => to_string(site.max_concurrent_connections),
       # nil (the default size) shows as an empty box.
       "upstream_pool_size" => to_string(site.upstream_pool_size),
+      # nil (the tenant's value) shows as an empty box.
+      "upstream_http2_connections" => to_string(site.upstream_http2_connections),
       "enabled" => to_string(site.enabled),
       "server_certificate_id" => site.server_certificate_id || "",
       "client_certificate" => to_string(site.client_certificate),
@@ -132,6 +135,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSiteForm do
       max_concurrent_connections: blank_to_nil(params["max_concurrent_connections"]),
       # The same: empty is the default size, and clears a stored one.
       upstream_pool_size: blank_to_nil(params["upstream_pool_size"]),
+      upstream_http2_connections: blank_to_nil(params["upstream_http2_connections"]),
       server_certificate_id: blank_to_nil(params["server_certificate_id"]),
       hostnames: hostnames
     })

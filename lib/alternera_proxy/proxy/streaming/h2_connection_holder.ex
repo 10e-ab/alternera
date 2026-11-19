@@ -28,6 +28,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
 
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.PoolManager
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
 
   alias AlterneraProxy.Proxy.Streaming.{
@@ -38,7 +39,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
     H2FlowControl,
     H2FrameRouter,
     H2HolderSupervisor,
-    H2HpackCodecPair
+    H2HpackCodecPair,
+    SiteDial
   }
 
   alias AlterneraProxy.Proxy.TlsInfoExtractor
@@ -154,9 +156,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
       is deferred to T045h's wiring.)
     * `:idle_close_ms` — passed through to the holder; defaults to the
       tenant's `http2_idle_timeout_ms`.
-    * `:busy_threshold`, `:max_holders` — selection overrides (tests);
-      default to the tenant's `http2_busy_threshold` and
-      `http2_max_connections_per_host`.
+    * `:busy_threshold`, `:max_holders` — selection overrides; default to
+      the tenant's `http2_busy_threshold` and
+      `http2_max_connections_per_host`. A reverse site's own upstream passes
+      the site's `upstream_http2_connections` as `:max_holders`.
+    * `:reverse_site_id` — with `reverse_trusted?: true`, keys the holder on
+      the site (`holder_key/5`).
   """
   @spec acquire(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
           {:ok, pid()} | {:error, term()}
@@ -203,9 +208,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
       |> Keyword.put_new_lazy(:busy_threshold, fn ->
         AlterneraProxy.Settings.get_pool_setting(tenant_id, :http2_busy_threshold)
       end)
-      |> Keyword.put_new_lazy(:max_holders, fn ->
-        AlterneraProxy.Settings.get_pool_setting(tenant_id, :http2_max_connections_per_host)
-      end)
+      # A site's own upstream (`SiteDial.site_id/1`) is capped at the site's
+      # `upstream_http2_connections`, read here per acquire so every caller
+      # that names the site gets its limit; the tenant's value otherwise.
+      |> Keyword.put_new_lazy(:max_holders, fn -> max_holders(tenant_id, opts) end)
       # The tenant's pool generation is the last key element: a settings save
       # bumps it (`PoolManager.recreate_pools/3`), so this acquire misses every
       # holder of the previous generation and spawns one under the new
@@ -253,7 +259,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
         # the registry miss: a live holder proves the upstream speaks h2 and
         # always wins. The wrapper shape is bridge-eligible in
         # `H2HolderCodec.alpn_fallback_eligible?/1`.
-        case H2AlpnCache.lookup(key) do
+        case H2AlpnCache.lookup(alpn_key(key)) do
           {:hit, reason} ->
             {:error, {:alpn_no_h2_cached, reason}}
 
@@ -264,7 +270,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
             result = H2AcquireCoordinator.acquire(tenant_id, host, port, scheme, opts)
 
             with {:error, reason} <- result do
-              if H2AlpnCache.no_h2_reason?(reason), do: H2AlpnCache.mark_no_h2(key, reason)
+              if H2AlpnCache.no_h2_reason?(reason),
+                do: H2AlpnCache.mark_no_h2(alpn_key(key), reason)
+
               result
             end
         end
@@ -283,6 +291,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
             host: binary(),
             port: pos_integer(),
             scheme: :http | :https,
+            site_id: binary() | nil,
             pid: pid(),
             capacity: map() | nil
           }
@@ -292,7 +301,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
       Registry.select(AlterneraProxy.Proxy.Streaming.H2HolderRegistry, [
         {{{:"$1", :"$2", :"$3", :"$4", :"$5", :"$6", :_}, :"$7", :_}, [],
          [
-           {{:"$1", :"$2", :"$3", :"$4", :"$7"}}
+           {{:"$1", :"$2", :"$3", :"$4", :"$5", :"$7"}}
          ]}
       ])
 
@@ -304,7 +313,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
     # cleanly falls back to `:not_found`.
     entries
     |> Task.async_stream(
-      fn {tenant_id, host, port, scheme, pid} ->
+      fn {tenant_id, host, port, scheme, dial_class, pid} ->
         cap =
           try do
             case capacity(pid) do
@@ -315,7 +324,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
             :exit, _ -> nil
           end
 
-        %{tenant_id: tenant_id, host: host, port: port, scheme: scheme, pid: pid, capacity: cap}
+        %{
+          tenant_id: tenant_id,
+          host: host,
+          port: port,
+          scheme: scheme,
+          # The reverse site whose own holder it is (`holder_key/5`), else nil.
+          site_id: holder_site_id(dial_class),
+          pid: pid,
+          capacity: cap
+        }
       end,
       timeout: 6_000,
       on_timeout: :kill_task,
@@ -326,6 +344,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
       {:exit, _} -> []
     end)
   end
+
+  defp holder_site_id({:site, site_id}), do: site_id
+  defp holder_site_id(_dial_class), do: nil
 
   @doc """
   Forcibly terminate every H2 holder for `tenant_id`, whatever its
@@ -391,13 +412,48 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
   # The registry key: tenant, upstream authority, the two trust/identity
   # elements and the tenant's pool generation. `H2AcquireCoordinator` keys
   # its per-key serializer on the same tuple, so the two must not drift.
+  #
+  # The fifth element is the dial's `reverse_trusted?`, except for a reverse
+  # site's own upstream, where it is `{:site, site_id}`
+  # (`SiteDial.site_id/1`): each site has HTTP/2 connections of
+  # its own, as it has an HTTP/1.1 pool of its own, and `max_holders` (the
+  # site's `upstream_http2_connections`) counts that site's alone.
   @spec holder_key(binary() | nil, binary(), pos_integer(), :http | :https, keyword()) ::
           tuple()
   def holder_key(tenant_id, host, port, scheme, opts) do
-    {tenant_id, host, port, scheme, Keyword.get(opts, :reverse_trusted?, false),
-     Keyword.get(opts, :client_identity_fp),
+    {tenant_id, host, port, scheme, dial_class(opts), Keyword.get(opts, :client_identity_fp),
      Keyword.get_lazy(opts, :generation, fn -> PoolManager.generation(tenant_id) end)}
   end
+
+  defp dial_class(opts) do
+    case SiteDial.site_id(opts) do
+      site_id when is_binary(site_id) -> {:site, site_id}
+      nil -> Keyword.get(opts, :reverse_trusted?, false)
+    end
+  end
+
+  @doc false
+  # The most holders the key may have: the site's `upstream_http2_connections`
+  # for a site's own upstream when it sets one, else the tenant's
+  # `http2_max_connections_per_host`.
+  @spec max_holders(binary() | nil, keyword()) :: pos_integer()
+  def max_holders(tenant_id, opts) do
+    with site_id when is_binary(site_id) <- SiteDial.site_id(opts),
+         limit when is_integer(limit) <- SiteCache.upstream_http2_connections(site_id) do
+      limit
+    else
+      _ -> AlterneraProxy.Settings.get_pool_setting(tenant_id, :http2_max_connections_per_host)
+    end
+  end
+
+  # The ALPN negative cache answers for the origin, not for the site: one
+  # site's dial that learned "no h2" spares every other site on the origin
+  # the same failed dial. So it is keyed with a site's dial class folded back
+  # to the `true` every trusted dial had before sites had holders of their own.
+  defp alpn_key({tenant_id, host, port, scheme, {:site, _site_id}, fp, generation}),
+    do: {tenant_id, host, port, scheme, true, fp, generation}
+
+  defp alpn_key(key), do: key
 
   @doc false
   # Internal: the actual pick-or-spawn logic, called by

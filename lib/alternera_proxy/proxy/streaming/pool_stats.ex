@@ -15,6 +15,8 @@ defmodule AlterneraProxy.Proxy.Streaming.PoolStats do
   Application env keys.
   """
 
+  require Logger
+
   alias AlterneraProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
 
   @doc """
@@ -71,15 +73,19 @@ defmodule AlterneraProxy.Proxy.Streaming.PoolStats do
           tenant_id: h.tenant_id,
           host: h.host,
           port: h.port,
+          site_id: Map.get(h, :site_id),
           pool_name: h.pid,
           capacity: capacity_entry(h.capacity)
         }
       end)
 
+    # A reverse site's own holders are a group of their own, beside the
+    # tenant's for the same host, each with the limit that caps it
+    # (`H2ConnectionHolder.max_holders/2`).
     hosts_summary =
       pool_entries
-      |> Enum.group_by(fn e -> {e.tenant_id, e.host, e.port} end)
-      |> Enum.map(fn {{tenant_id, host, port}, pools} ->
+      |> Enum.group_by(fn e -> {e.tenant_id, e.host, e.port, e.site_id} end)
+      |> Enum.map(fn {{tenant_id, host, port, site_id}, pools} ->
         total_open =
           pools |> Enum.map(fn p -> Map.get(p.capacity, :open_streams, 0) end) |> Enum.sum()
 
@@ -98,6 +104,8 @@ defmodule AlterneraProxy.Proxy.Streaming.PoolStats do
           tenant_id: tenant_id,
           host: host,
           port: port,
+          site_id: site_id,
+          max_connections: group_max_connections(tenant_id, site_id),
           connection_count: length(pools),
           total_open_streams: total_open,
           total_max_streams: total_max,
@@ -114,6 +122,21 @@ defmodule AlterneraProxy.Proxy.Streaming.PoolStats do
       max_connections_per_host: config.http2_max_connections_per_host,
       busy_threshold: config.http2_busy_threshold
     }
+  end
+
+  defp group_max_connections(tenant_id, site_id) do
+    opts = if site_id, do: [reverse_trusted?: true, reverse_site_id: site_id], else: []
+    H2ConnectionHolder.max_holders(tenant_id, opts)
+  rescue
+    # A tenant whose settings cannot be read (a stale holder of a deleted
+    # tenant) still lists, without a limit.
+    error ->
+      Logger.warning(
+        "[PoolStats] could not read the HTTP/2 connection limit of tenant " <>
+          "#{inspect(tenant_id)}: #{Exception.message(error)}"
+      )
+
+      nil
   end
 
   @doc """

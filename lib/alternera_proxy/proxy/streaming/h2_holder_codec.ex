@@ -45,6 +45,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     MockResponseSteps,
     Recording,
     ResponsePipelineTransforms,
+    SiteDial,
     SpyInjection,
     Termination
   }
@@ -9731,7 +9732,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     # upstream only speaks HTTP/1.1.
     if (alpn_fallback_eligible?(reason) or exhausted_fallback?(state.tenant_id, reason)) and
          bridge_h2_to_h1_setting(state.tenant_id) != :disabled do
-      log_h1_fallback(reason, host, port)
+      log_h1_fallback(reason, host, port, h2_limit_name(state, host, port))
 
       open_bridged_h2_to_h1_stream(
         state,
@@ -9759,7 +9760,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # A fresh ALPN discovery is worth one info line; a cache-served
   # answer (`H2AlpnCache`) would repeat it per request to an
   # H1-only upstream — keep those at debug.
-  defp log_h1_fallback(reason, host, port) do
+  defp log_h1_fallback(reason, host, port, limit_name) do
     case reason do
       {:alpn_no_h2_cached, cached_reason} ->
         Logger.debug(
@@ -9769,8 +9770,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
       :h2_connections_exhausted ->
         Logger.info(
-          "[H2HolderCodec] every HTTP/2 connection to #{host}:#{port} is at the " <>
-            "tenant's connection limit and full; bridging to H1 (http2_fallback_to_http1)"
+          "[H2HolderCodec] every HTTP/2 connection to #{host}:#{port} is at " <>
+            "#{limit_name} and full; bridging to H1 (http2_fallback_to_http1)"
         )
 
       _fresh ->
@@ -10181,8 +10182,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp alpn_fallback_eligible?({:alpn_no_h2_cached, _}), do: true
   defp alpn_fallback_eligible?(_), do: false
 
-  # Every HTTP/2 connection to the host is at the tenant's
-  # `http2_max_connections_per_host` with no free stream slot. The tenant's
+  # The limit an exhausted acquire hit, named for the log: a site's own
+  # upstream is capped by the site when it sets one (`H2ConnectionHolder`).
+  defp h2_limit_name(state, host, port) do
+    with true <- reverse_trusted?(state, host, port),
+         site_id when is_binary(site_id) <- Map.get(state.reverse, :site_id),
+         n when is_integer(n) <- SiteCache.upstream_http2_connections(site_id) do
+      "the site's HTTP/2 connection limit (#{n})"
+    else
+      _ -> "the tenant's HTTP/2 connections per host"
+    end
+  end
+
+  # Every HTTP/2 connection to the host is at its limit (the tenant's
+  # `http2_max_connections_per_host`, or a site's `upstream_http2_connections`)
+  # with no free stream slot. The tenant's
   # `http2_fallback_to_http1` (default true) decides whether the stream is
   # served over an H1 worker instead of refused.
   defp exhausted_fallback?(tenant_id, :h2_connections_exhausted) do
@@ -11149,9 +11163,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       state.tenant_id,
       host,
       scheme,
-      reverse_trusted_opts(state, host, port),
+      reverse_holder_opts(state, host, port),
       "H2HolderCodec"
     )
+  end
+
+  @doc false
+  # The holder-acquire trust options: `reverse_trusted?` for a dial to the
+  # site's fixed upstream, with the site, so the holders are the site's own
+  # and capped at its `upstream_http2_connections` (`H2ConnectionHolder`
+  # resolves the cap from the site). Empty on the forward path and for a
+  # target a rule moved the request to. Public for its tests.
+  @spec reverse_holder_opts(map(), String.t(), pos_integer()) :: keyword()
+  def reverse_holder_opts(state, host, port) do
+    if reverse_trusted?(state, host, port),
+      do: SiteDial.opts(true, Map.get(state.reverse, :site_id)),
+      else: []
   end
 
   # The trust belongs to the TARGET, not to the connection: only a dial to the

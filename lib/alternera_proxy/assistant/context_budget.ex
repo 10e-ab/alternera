@@ -71,9 +71,13 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # schema and API definition editors' Format button, so a schema or a
     # document the agent writes is saved laid out as a person's Format
     # would leave it; about 250 bytes, with its descriptions cut to the
-    # minimum.
-    config_only: %{tools: 160_250, count: 207},
-    masked: %{tools: 197_850, count: 247},
+    # minimum. 160,600 and 198,150 on 2026-11-18: create_reverse_site and
+    # update_reverse_site's upstream_pool_size and upstream_http2_connections,
+    # the connections a site keeps to its own upstream, which a site an
+    # agent builds otherwise leaves at the defaults; about 300 bytes, with
+    # their descriptions cut to the minimum.
+    config_only: %{tools: 160_600, count: 207},
+    masked: %{tools: 198_150, count: 247},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and
@@ -83,7 +87,9 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # read of each pipeline did (`docs/PIPELINE_QUERY_RESEARCH.md`).
     compact: %{tools: 23_000, count: 22},
     # The core plus the tools of the page's area (`ToolProfile.area/1`).
-    compact_page: %{tools: 34_000},
+    # 34,300 on 2026-11-18: the two reverse site upstream arguments above,
+    # in the Reverse sites tab's area.
+    compact_page: %{tools: 34_300},
     # It names the small pieces below, so a model reads those and not
     # the whole guide and catalogue. Measured with the user's name "Ada"
     # (`reference_name/0`), as the budget test fills it in: a longer name

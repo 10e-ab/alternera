@@ -82,6 +82,7 @@ defmodule AlterneraProxy.Proxy.SiteCache do
           send_server_timing: boolean(),
           max_concurrent_connections: pos_integer() | nil,
           upstream_pool_size: pos_integer() | nil,
+          upstream_http2_connections: pos_integer() | nil,
           sign_in: :open | :optional | :required,
           api_key_header: String.t() | nil,
           cert_id: String.t() | nil,
@@ -164,7 +165,7 @@ defmodule AlterneraProxy.Proxy.SiteCache do
   @spec upstream_pool_size(String.t()) :: pos_integer()
   def upstream_pool_size(site_id) when is_binary(site_id) do
     with true <- table_exists?(@pool_sizes_table),
-         [{^site_id, size}] <- :ets.lookup(@pool_sizes_table, site_id) do
+         [{^site_id, size, _http2}] <- :ets.lookup(@pool_sizes_table, site_id) do
       size
     else
       _ -> Defaults.reverse_site_upstream_pool_size()
@@ -176,11 +177,27 @@ defmodule AlterneraProxy.Proxy.SiteCache do
   upstream in the site's pool, at its current size. The one place both
   doors (`H1PoolForwarder`, and `H2ToH1Translator` for bridged HTTP/2)
   derive them, so a site's clients share one pool whichever protocol they
-  speak.
+  speak. `H2ConnectionHolder` reads `upstream_http2_connections/1` itself.
   """
   @spec upstream_pool_opts(String.t()) :: keyword()
   def upstream_pool_opts(site_id) when is_binary(site_id),
     do: [reverse_site_id: site_id, size: upstream_pool_size(site_id)]
+
+  @doc """
+  The most HTTP/2 connections a site's own upstream may have: the site's
+  `upstream_http2_connections`, or nil when it sets none (or is not in the
+  table), for the tenant's `http2_max_connections_per_host`. Read per
+  acquire by `H2ConnectionHolder`, so a saved limit applies to the next one.
+  """
+  @spec upstream_http2_connections(String.t()) :: pos_integer() | nil
+  def upstream_http2_connections(site_id) when is_binary(site_id) do
+    with true <- table_exists?(@pool_sizes_table),
+         [{^site_id, _size, http2}] <- :ets.lookup(@pool_sizes_table, site_id) do
+      http2
+    else
+      _ -> nil
+    end
+  end
 
   @doc """
   The exact hostnames the tenant `tenant_id` is served under, each with its
@@ -346,21 +363,26 @@ defmodule AlterneraProxy.Proxy.SiteCache do
     end
   end
 
-  # One row per served site, its pool size resolved. Written the same way as
+  # One row per served site: its HTTP/1.1 pool size resolved, and its HTTP/2
+  # connection limit or nil. Written the same way as
   # the vhost rows, new before stale, so a lookup never finds the table empty.
   defp store_pool_sizes(rows) do
     if table_exists?(@pool_sizes_table) do
       sizes =
         rows
-        |> Enum.map(fn {_key, entry} -> {entry.site_id, resolved_pool_size(entry)} end)
+        |> Enum.map(fn {_key, entry} ->
+          {entry.site_id, resolved_pool_size(entry), http2_connections(entry)}
+        end)
         |> Enum.uniq()
 
       :ets.insert(@pool_sizes_table, sizes)
       current = MapSet.new(sizes, &elem(&1, 0))
 
-      for {site_id, _size} <- :ets.tab2list(@pool_sizes_table),
-          not MapSet.member?(current, site_id) do
-        :ets.delete(@pool_sizes_table, site_id)
+      # By key alone, whatever a row's shape, so a row an earlier version
+      # of this module wrote is removed too.
+      for row <- :ets.tab2list(@pool_sizes_table),
+          not MapSet.member?(current, elem(row, 0)) do
+        :ets.delete(@pool_sizes_table, elem(row, 0))
       end
     end
 
@@ -371,6 +393,10 @@ defmodule AlterneraProxy.Proxy.SiteCache do
     do: size
 
   defp resolved_pool_size(_entry), do: Defaults.reverse_site_upstream_pool_size()
+
+  # nil: the holder takes the tenant's `http2_max_connections_per_host`.
+  defp http2_connections(%{upstream_http2_connections: n}) when is_integer(n) and n > 0, do: n
+  defp http2_connections(_entry), do: nil
 
   # A connection is pinned to its site when the ingress admits it, and a
   # WebSocket or an idle keep-alive connection asks nothing of this table
@@ -489,6 +515,9 @@ defmodule AlterneraProxy.Proxy.SiteCache do
       # resolved into the pool-size table (`upstream_pool_size/1`), which
       # the codecs read per request.
       upstream_pool_size: site.upstream_pool_size,
+      # The most HTTP/2 connections to the site's own upstream, nil for the
+      # tenant's; read per acquire through `upstream_http2_connections/1`.
+      upstream_http2_connections: site.upstream_http2_connections,
       # Read per request by `Proxy.ReverseSignIn`, through the codec's
       # `reverse` context; `sign_in_methods` also by the TLS listener, which
       # asks for a client certificate when it names `:client_certificate`.

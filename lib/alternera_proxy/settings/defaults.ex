@@ -103,6 +103,14 @@ defmodule AlterneraProxy.Settings.Defaults do
   @spec reverse_site_upstream_pool_size() :: pos_integer()
   def reverse_site_upstream_pool_size, do: 64
 
+  @doc """
+  The largest `upstream_http2_connections` a reverse site may set: 50, the
+  tenant's own `http2_max_connections_per_host` limit. A site that sets none
+  takes the tenant's value.
+  """
+  @spec reverse_site_upstream_http2_connections_max() :: pos_integer()
+  def reverse_site_upstream_http2_connections_max, do: 50
+
   @doc "The largest `upstream_pool_size` a reverse site may set."
   @spec reverse_site_upstream_pool_size_max() :: pos_integer()
   def reverse_site_upstream_pool_size_max, do: 1_024

@@ -826,7 +826,22 @@ new holder is spawned for the same key, and if the reason was saturation
 rather than a cold start, that is genuine outbound pressure and is
 reported to the tenant's `StreamBudget`. The tenant's
 `http2_max_connections_per_host` (default 20) caps the non-draining
-holders per key: at the cap the least-loaded holder with a free stream
+holders per key, or for a reverse site's own upstream the site's
+`upstream_http2_connections` when it sets one (1 to 50). That upstream's
+holders are keyed on the site, `{:site, site_id}` in place of
+`reverse_trusted?` (`H2ConnectionHolder.holder_key/5`), so the cap counts
+the site's alone and two sites on one origin do not share connections.
+Both callers that dial it, `H2HolderCodec` and `H1ToH2Translator` (for an
+HTTP/1.1 client of the site), pass only the site (`SiteDial.opts/2`, the
+rule `H1ConnectionPool` keys its site pools by too); `H2ConnectionHolder`
+reads the site's limit per acquire (`max_holders/2`, from
+`SiteCache.upstream_http2_connections/1`), so a saved limit applies to the
+next acquire and no caller can key on the site without its cap. The ALPN
+"no h2" cache stays keyed on the origin, the site folded out of the key,
+so one site's failed dial spares the other sites on it. Pool stats list a
+site's holders as a group of their own with the limit that caps them. The cap is a selection rule, not part of the key: lowering it
+closes nothing, the holders over it stay until they drain or idle out.
+At the cap the least-loaded holder with a free stream
 slot is reused even past the threshold, still reported as pressure, and
 when none has a slot the acquire fails with `:h2_connections_exhausted`.
 Both codecs treat that failure the same way: when the tenant's

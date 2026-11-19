@@ -163,6 +163,46 @@ defmodule AlterneraProxy.Mcp.ReverseProxyToolsTest do
                )
     end
 
+    test "upstream_http2_connections: create sets it, a null goes back to the tenant's", %{
+      tenant: tenant
+    } do
+      assert {:ok, %{upstream_http2_connections: 4} = created} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 site_args(%{upstream_http2_connections: 4}),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert {:ok, %{upstream_http2_connections: 4}} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, name: "renamed"},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert {:ok, %{upstream_http2_connections: nil}} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, upstream_http2_connections: nil},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert {:error, _} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 site_args(%{upstream_http2_connections: 51}),
+                 tenant,
+                 :tenant_admin
+               )
+    end
+
     test "a value outside 1 to 1024 is refused", %{tenant: tenant} do
       for size <- [0, 1_025] do
         assert {:error, _} =

@@ -25,6 +25,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
 
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Settings.Defaults
 
   @moduletag :integration
@@ -59,6 +60,18 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
       assert reverse_site_pool_classes(ctx.tenant.id) == [
                {:site, ctx.site.id, Defaults.reverse_site_upstream_pool_size()}
              ]
+    end
+
+    test "a saved HTTP/2 connection limit reaches the site's row, and a cleared one goes", ctx do
+      assert SiteCache.upstream_http2_connections(ctx.site.id) == nil
+
+      site = update_reverse_site!(ctx.site, %{upstream_http2_connections: 3})
+      refresh_site_cache()
+      assert SiteCache.upstream_http2_connections(ctx.site.id) == 3
+
+      update_reverse_site!(site, %{upstream_http2_connections: nil})
+      refresh_site_cache()
+      assert SiteCache.upstream_http2_connections(ctx.site.id) == nil
     end
 
     # The shared spy answers `Connection: close`, which would end the client's

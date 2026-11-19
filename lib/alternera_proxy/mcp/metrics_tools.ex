@@ -237,9 +237,20 @@ defmodule AlterneraProxy.Mcp.MetricsTools do
 
   defp format_h2_stats(h2_stats) do
     case h2_stats do
-      %{connections: connections} ->
-        Enum.map(connections, fn c ->
-          Map.take(c, [:tenant_id, :host, :port, :connection_count, :capacity])
+      # One entry per host, or per reverse site for a site's own holders,
+      # with the limit that caps the group.
+      %{hosts: hosts} ->
+        Enum.map(hosts, fn h ->
+          Map.take(h, [
+            :tenant_id,
+            :host,
+            :port,
+            :site_id,
+            :connection_count,
+            :max_connections,
+            :total_open_streams,
+            :total_max_streams
+          ])
         end)
 
       list when is_list(list) ->

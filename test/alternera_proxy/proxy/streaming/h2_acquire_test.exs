@@ -195,6 +195,38 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AcquireTest do
     assert h_a != h_b
   end
 
+  describe "holder_key/5" do
+    test "a reverse site's own upstream is keyed on the site" do
+      opts = [reverse_trusted?: true, reverse_site_id: "site-a", generation: 0]
+
+      assert H2ConnectionHolder.holder_key("t", "origin", 443, :https, opts) ==
+               {"t", "origin", 443, :https, {:site, "site-a"}, nil, 0}
+
+      refute H2ConnectionHolder.holder_key("t", "origin", 443, :https, opts) ==
+               H2ConnectionHolder.holder_key(
+                 "t",
+                 "origin",
+                 443,
+                 :https,
+                 Keyword.put(opts, :reverse_site_id, "site-b")
+               )
+    end
+
+    test "a site id on an untrusted dial is ignored, and a trusted dial without one keeps true" do
+      assert {_, _, _, _, false, nil, 0} =
+               H2ConnectionHolder.holder_key("t", "origin", 443, :https,
+                 reverse_site_id: "site-a",
+                 generation: 0
+               )
+
+      assert {_, _, _, _, true, nil, 0} =
+               H2ConnectionHolder.holder_key("t", "origin", 443, :https,
+                 reverse_trusted?: true,
+                 generation: 0
+               )
+    end
+  end
+
   ## ── handshake connection-window grant recovery ──────────────────────────
   #
   # CloudFront/Cloudflare grant a large connection send window by batching a

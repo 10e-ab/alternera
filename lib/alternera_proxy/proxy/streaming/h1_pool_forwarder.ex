@@ -7066,6 +7066,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
            # upstream gets the guard's reverse check (key-isolated in the H2
            # holder); a rule-rewritten target gets the client check.
            reverse_trusted?: dial_trust(state, parsed),
+           # The site, for its own HTTP/2 connections to its upstream; the
+           # translator keys them on it only with `reverse_trusted?: true`.
+           reverse_site_id: get_in(state, [:reverse, :site_id]),
            # Tune the translator's per-event idle guard to the tenant's
            # `read_timeout_ms` (was the translator's hardcoded 60s default) so
            # slow-uplink tenants can raise it, and so the owner's completion
@@ -7114,8 +7117,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp bridge_start_failed(state, parsed, rec_acc, reason) do
     # Bridge couldn't reach upstream over HTTP/2 — e.g. h2c
     # cleartext upstream is actually H1-only, so the H2 preface
-    # bounces — or every HTTP/2 connection to the host is at the
-    # tenant's connection limit and full (`:h2_connections_exhausted`).
+    # bounces — or every HTTP/2 connection to the host is at its
+    # connection limit and full (`:h2_connections_exhausted`).
     # When the tenant allows H1 outbound, fall back to the regular H1
     # pool path so the request still completes; for the exhausted
     # case the tenant's `http2_fallback_to_http1` decides. Bodied
@@ -7136,14 +7139,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       h2_connections_exhausted?(reason) ->
         # Nothing was sent upstream and the condition is transient, so
         # this is a 503 the client may retry, not a 502 about the host.
+        limit_name = h2_limit_name(state, parsed)
+
         Logger.warning(
           "[H1PoolForwarder] every HTTP/2 connection to #{parsed.host}:#{parsed.port} " <>
-            "is at the tenant's connection limit and full; HTTP/1.1 fallback is disabled"
+            "is at #{limit_name} and full; HTTP/1.1 fallback is disabled"
         )
 
         failure_body =
           "Service unavailable - every HTTP/2 connection to #{parsed.host}:#{parsed.port} " <>
-            "is at the tenant's connection limit and full"
+            "is at #{limit_name} and full"
 
         emit_bridge_failure_recording(state, parsed, rec_acc, 503, failure_body,
           termination: reason
@@ -7172,9 +7177,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # `H2ConnectionHolder.acquire/5` found the key at the tenant's
-  # `http2_max_connections_per_host` with no free stream slot anywhere; the
-  # translator wraps it as a holder-acquire failure.
+  # The limit an exhausted acquire hit, named in the 503: a site's own
+  # upstream is capped by the site when it sets one (`H2ConnectionHolder`).
+  defp h2_limit_name(state, parsed) do
+    with true <- dial_trust(state, parsed),
+         site_id when is_binary(site_id) <- get_in(state, [:reverse, :site_id]),
+         n when is_integer(n) <- SiteCache.upstream_http2_connections(site_id) do
+      "the site's HTTP/2 connection limit (#{n})"
+    else
+      _ -> "the tenant's HTTP/2 connections per host"
+    end
+  end
+
+  # `H2ConnectionHolder.acquire/5` found the key at its limit (the tenant's
+  # `http2_max_connections_per_host`, or a site's `upstream_http2_connections`)
+  # with no free stream slot anywhere; the translator wraps it as a
+  # holder-acquire failure.
   defp h2_connections_exhausted?({:holder_acquire_failed, :h2_connections_exhausted}), do: true
   defp h2_connections_exhausted?(_), do: false
 

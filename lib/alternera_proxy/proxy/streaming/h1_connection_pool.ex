@@ -52,7 +52,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
     H1NimbleWorker,
     H1PoolRegistry,
     H1PoolSupervisor,
-    H1PoolSweeper
+    H1PoolSweeper,
+    SiteDial
   }
 
   @default_checkout_timeout_ms 5_000
@@ -105,11 +106,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
     # is in the key, so saving a new one moves the site to a new pool and
     # leaves the old one to the sweeper, as a new client identity does.
     dial_class =
-      case {reverse_trusted?, Keyword.get(opts, :reverse_site_id)} do
-        {true, site_id} when is_binary(site_id) ->
+      case SiteDial.site_id(opts) do
+        site_id when is_binary(site_id) ->
           {:site, site_id, Keyword.get(opts, :size, default_size())}
 
-        _ ->
+        nil ->
           reverse_trusted?
       end
 

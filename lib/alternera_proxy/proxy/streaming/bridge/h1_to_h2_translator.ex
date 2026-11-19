@@ -41,6 +41,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     H2HolderCodec,
     LocalAnswer,
     ResponsePipelineTransforms,
+    SiteDial,
     SpyInjection,
     Termination
   }
@@ -142,8 +143,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # keeps the held body in memory.
     spool_opts = Keyword.get(opts, :spool)
     # Feature 026: skip the client-SSRF guard on a reverse site's fixed upstream
-    # (key-isolated in H2ConnectionHolder). false on the forward path.
-    reverse_trusted? = Keyword.get(opts, :reverse_trusted?, false)
+    # (key-isolated in H2ConnectionHolder). false on the forward path. With it,
+    # the site the owner names: the holder is the site's own, at most its
+    # `upstream_http2_connections` (resolved per acquire by the holder).
+    holder_trust = holder_trust(opts)
     # The directive of the Authorize step whose token the request carries
     # (`Proxy.AuthRenewal`), when a 401 to it is to be renewed for; nil
     # otherwise.
@@ -223,7 +226,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               connect_timeout,
               decoded_h2_headers,
               end_stream_on_headers?,
-              reverse_trusted?
+              holder_trust
             )
           rescue
             e ->
@@ -268,7 +271,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               port: port,
               scheme: scheme,
               connect_timeout: connect_timeout,
-              reverse_trusted?: reverse_trusted?,
+              holder_trust: holder_trust,
               decoded_h2_headers: decoded_h2_headers,
               end_stream_on_headers?: end_stream_on_headers?,
               # True once ANY request-DATA left for the upstream (async cast
@@ -456,7 +459,21 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   # Acquire the pooled H2 holder, logging + tagging its failure so the caller's
   # `with` can stay `else`-free.
-  defp acquire_holder(tenant_id, host, port, scheme, connect_timeout, reverse_trusted?) do
+  # The trust options of the holder acquire (`SiteDial.opts/2`):
+  # `reverse_trusted?`, and the site when the dial is to the site's own
+  # upstream, which `H2ConnectionHolder` keys and caps on. Kept in the state,
+  # so a refused-stream retry and a renewal acquire the same way. Public for
+  # its tests.
+  @doc false
+  @spec holder_trust(keyword()) :: keyword()
+  def holder_trust(opts),
+    do:
+      SiteDial.opts(
+        Keyword.get(opts, :reverse_trusted?, false),
+        Keyword.get(opts, :reverse_site_id)
+      )
+
+  defp acquire_holder(tenant_id, host, port, scheme, connect_timeout, holder_trust) do
     with {:ok, identity_opts} <- bridge_client_identity_opts(tenant_id, host, scheme),
          {:ok, holder} <-
            H2ConnectionHolder.acquire(
@@ -464,8 +481,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
              host,
              port,
              scheme,
-             [connect_timeout_ms: connect_timeout, reverse_trusted?: reverse_trusted?] ++
-               identity_opts
+             [connect_timeout_ms: connect_timeout] ++ holder_trust ++ identity_opts
            ) do
       {:ok, holder}
     else
@@ -550,10 +566,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
          connect_timeout,
          decoded_h2_headers,
          end_stream_on_headers?,
-         reverse_trusted?
+         holder_trust
        ) do
     with {:ok, holder} <-
-           acquire_holder(tenant_id, host, port, scheme, connect_timeout, reverse_trusted?) do
+           acquire_holder(tenant_id, host, port, scheme, connect_timeout, holder_trust) do
       open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port)
     end
   end
@@ -626,7 +642,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
            state.connect_timeout,
            state.decoded_h2_headers,
            state.end_stream_on_headers?,
-           state.reverse_trusted?
+           state.holder_trust
          ) do
       {:ok, handle} ->
         do_refused_stream_retry_send(state, handle, pending_final_body)
@@ -1266,7 +1282,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
              state.connect_timeout,
              headers,
              end_stream_on_headers?,
-             state.reverse_trusted?
+             state.holder_trust
            ),
          :ok <- send_renewed_body(handle, body) do
       AuthRenewal.resent(state.tenant_id, state.auth_renewal)

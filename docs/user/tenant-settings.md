@@ -651,7 +651,8 @@ each field names beside its label. For HTTP/1.1 the proxy reads
 [connections to the upstream](reverse-proxy.md#connections-to-the-upstream)),
 **Pool timeout** and **Idle timeout**; for HTTP/2 **Connections per host**
 (1–50, default 20 — at the limit new streams share the least-loaded
-connection), **Busy threshold** (0.1–1.0, default 0.8 — the share of a
+connection; a reverse site can set its own, see
+[connections to the upstream](reverse-proxy.md#connections-to-the-upstream)), **Busy threshold** (0.1–1.0, default 0.8 — the share of a
 connection's advertised stream limit at which the proxy opens another
 connection), **Fall back to HTTP/1.1** (on by default: with every
 connection at the limit and full, the request is served over HTTP/1.1

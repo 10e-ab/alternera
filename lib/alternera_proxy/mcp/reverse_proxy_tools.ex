@@ -169,6 +169,11 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         constraints min: 1, max: Defaults.reverse_site_upstream_pool_size_max()
       end
 
+      argument :upstream_http2_connections, :integer do
+        description "Upstream HTTP/2 connections (1-#{Defaults.reverse_site_upstream_http2_connections_max()}); null: tenant's"
+        constraints min: 1, max: Defaults.reverse_site_upstream_http2_connections_max()
+      end
+
       argument :sign_in, :atom do
         description "Whether callers sign in: open (default; no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under optional and required a credential that does not sign in is answered 401. How they sign in is sign_in_methods. Changing it needs the client_auth licensed feature"
         constraints one_of: [:open, :optional, :required]
@@ -233,6 +238,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :server_certificate_id,
               :max_concurrent_connections,
               :upstream_pool_size,
+              :upstream_http2_connections,
               :client_certificate,
               :client_ca_pem,
               :sign_in,
@@ -348,6 +354,11 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         constraints min: 1, max: Defaults.reverse_site_upstream_pool_size_max()
       end
 
+      argument :upstream_http2_connections, :integer do
+        description "Upstream HTTP/2 connections (1-#{Defaults.reverse_site_upstream_http2_connections_max()}); null: tenant's"
+        constraints min: 1, max: Defaults.reverse_site_upstream_http2_connections_max()
+      end
+
       argument :sign_in, :atom do
         description "Whether callers sign in: open (no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under optional and required a credential that does not sign in is answered 401. How they sign in is sign_in_methods. Changing it needs the client_auth licensed feature"
         constraints one_of: [:open, :optional, :required]
@@ -412,6 +423,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :server_certificate_id,
               :max_concurrent_connections,
               :upstream_pool_size,
+              :upstream_http2_connections,
               :client_certificate,
               :client_ca_pem,
               :sign_in,
@@ -427,7 +439,12 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
             |> keep_explicit_cap_nil(input.arguments)
             |> keep_explicit_key_header_nil(input.arguments)
             |> keep_explicit_nil(
-              [:default_usage_plan_id, :anonymous_usage_plan_id, :upstream_pool_size],
+              [
+                :default_usage_plan_id,
+                :anonymous_usage_plan_id,
+                :upstream_pool_size,
+                :upstream_http2_connections
+              ],
               input.arguments
             )
             |> clear_upstream_on_explicit_nil(input.arguments)
@@ -871,6 +888,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       server_certificate_id: site.server_certificate_id,
       max_concurrent_connections: site.max_concurrent_connections,
       upstream_pool_size: site.upstream_pool_size,
+      upstream_http2_connections: site.upstream_http2_connections,
       client_certificate: site.client_certificate,
       client_ca_pem: site.client_ca_pem,
       sign_in: site.sign_in,

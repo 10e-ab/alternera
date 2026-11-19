@@ -432,7 +432,7 @@
 
         <.alternera_input
           id="reverse-site-upstream-pool-size"
-          label="Upstream connections"
+          label="Upstream HTTP/1.1 connections"
           type="number"
           name="site_form[upstream_pool_size]"
           value={@site_form["upstream_pool_size"]}
@@ -441,6 +441,19 @@
           step="1"
           placeholder={to_string(Defaults.reverse_site_upstream_pool_size())}
           help={upstream_pool_size_help()}
+        />
+
+        <.alternera_input
+          id="reverse-site-upstream-http2-connections"
+          label="Upstream HTTP/2 connections"
+          type="number"
+          name="site_form[upstream_http2_connections]"
+          value={@site_form["upstream_http2_connections"]}
+          min="1"
+          max={Defaults.reverse_site_upstream_http2_connections_max()}
+          step="1"
+          placeholder="Tenant's"
+          help={upstream_http2_connections_help()}
         />
 
         <%!-- Sign-in is licensed client auth: the controls show only

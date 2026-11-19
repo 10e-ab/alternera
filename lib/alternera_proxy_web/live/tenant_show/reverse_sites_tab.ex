@@ -368,6 +368,14 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       "until the upstream closes them, so keep it within what the upstream accepts."
   end
 
+  @doc "The help under a site form's Upstream HTTP/2 connections box (this tab and the Workbench)."
+  def upstream_http2_connections_help do
+    "HTTP/2 connections the proxy opens to the upstream for this site, when the upstream " <>
+      "speaks HTTP/2. Each carries many requests at once, so a few are usually enough; at " <>
+      "the limit new requests share the least-loaded one. Empty means the tenant's " <>
+      "Connections per host."
+  end
+
   # The badge beside a site's hostnames when it asks clients for a
   # certificate; a site with client certificates off shows none.
   def client_certificate_label(:required), do: "mTLS required"

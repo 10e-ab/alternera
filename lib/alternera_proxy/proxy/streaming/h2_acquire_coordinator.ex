@@ -42,8 +42,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AcquireCoordinator do
   same key share one connect+handshake.
 
   The coordinator key MUST mirror `H2ConnectionHolder`'s registry key —
-  `{tenant_id, host, port, scheme, reverse_trusted?, client_identity_fp}`
-  — or callers with DIFFERENT holder keys would serialize behind one
+  `H2ConnectionHolder.holder_key/5`, `{tenant_id, host, port, scheme,
+  dial_class, client_identity_fp, generation}`, the dial class being
+  `{:site, site_id}` for a reverse site's own upstream — or callers with DIFFERENT holder keys would serialize behind one
   coordinator and, worse, all be handed whatever holder the first
   caller's key produced (feature 028: two client identities to the same
   authority must never share a coordinator).

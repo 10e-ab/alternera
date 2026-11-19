@@ -140,6 +140,30 @@ defmodule AlterneraProxyWeb.ReverseSitesTabUpstreamPoolSizeTest do
     assert stored(tenant, site).upstream_pool_size == nil
   end
 
+  test "the HTTP/2 connections box stores a limit, and emptying it goes back to the tenant's",
+       %{conn: conn, tenant: tenant} do
+    view = open_new_site_form(conn, tenant)
+
+    assert has_element?(
+             view,
+             "#reverse-site-form input#reverse-site-upstream-http2-connections" <>
+               "[type='number'][name='site_form[upstream_http2_connections]'][min='1'][max='50']"
+           )
+
+    submit(view, new_site_params(%{"upstream_http2_connections" => "6"}))
+    assert [%{upstream_http2_connections: 6} = site] = stored_sites(tenant)
+
+    view = open_edit_form(conn, tenant, site)
+
+    assert has_element?(
+             view,
+             "#reverse-site-form input#reverse-site-upstream-http2-connections[value='6']"
+           )
+
+    submit(view, %{"upstream_http2_connections" => ""})
+    assert stored(tenant, site).upstream_http2_connections == nil
+  end
+
   test "a size above 1024 is refused: the form names the field and nothing is created", %{
     conn: conn,
     tenant: tenant

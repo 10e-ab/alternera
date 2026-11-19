@@ -764,7 +764,7 @@ defmodule AlterneraProxyWeb.Workbench.ReverseSiteItem do
       <.alternera_input
         :if={not @answer_only?}
         id={@prefix <> "upstream-pool-size"}
-        label="Upstream connections"
+        label="Upstream HTTP/1.1 connections"
         type="number"
         name="site_form[upstream_pool_size]"
         value={@state.form["upstream_pool_size"]}
@@ -774,6 +774,21 @@ defmodule AlterneraProxyWeb.Workbench.ReverseSiteItem do
         placeholder={to_string(AlterneraProxy.Settings.Defaults.reverse_site_upstream_pool_size())}
         phx-debounce="300"
         help={ReverseSitesTab.upstream_pool_size_help()}
+      />
+
+      <.alternera_input
+        :if={not @answer_only?}
+        id={@prefix <> "upstream-http2-connections"}
+        label="Upstream HTTP/2 connections"
+        type="number"
+        name="site_form[upstream_http2_connections]"
+        value={@state.form["upstream_http2_connections"]}
+        min="1"
+        max={AlterneraProxy.Settings.Defaults.reverse_site_upstream_http2_connections_max()}
+        step="1"
+        placeholder="Tenant's"
+        phx-debounce="300"
+        help={ReverseSitesTab.upstream_http2_connections_help()}
       />
     </.section>
     """

@@ -123,6 +123,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       :server_certificate_id,
       :max_concurrent_connections,
       :upstream_pool_size,
+      :upstream_http2_connections,
       :client_certificate,
       :client_ca_pem,
       :hostnames,
@@ -155,6 +156,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :server_certificate_id,
         :max_concurrent_connections,
         :upstream_pool_size,
+        :upstream_http2_connections,
         :client_certificate,
         :client_ca_pem,
         :sign_in,
@@ -211,6 +213,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :server_certificate_id,
         :max_concurrent_connections,
         :upstream_pool_size,
+        :upstream_http2_connections,
         :client_certificate,
         :client_ca_pem,
         :sign_in,
@@ -510,6 +513,15 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       constraints min: 1, max: Defaults.reverse_site_upstream_pool_size_max()
 
       description "HTTP/1.1 connections the proxy keeps to this site's upstream, in a pool of the site's own; empty means #{Defaults.reverse_site_upstream_pool_size()}. Requests beyond it wait for a free connection, up to the tenant's pool timeout. A connection is opened when a request needs one and stays open until the upstream closes it, it is found idle past the tenant's idle timeout at its next use, or the site sends nothing for about a minute. A request a pipeline sends elsewhere uses the tenant's forward pool instead."
+    end
+
+    # nil takes the tenant's `http2_max_connections_per_host`.
+    attribute :upstream_http2_connections, :integer do
+      allow_nil? true
+      public? true
+      constraints min: 1, max: Defaults.reverse_site_upstream_http2_connections_max()
+
+      description "HTTP/2 connections the proxy opens to this site's upstream, the site's own; empty means the tenant's HTTP/2 connections per host. Each carries many requests at once; at the limit new requests share the least-loaded connection."
     end
 
     attribute :client_certificate, :atom do
