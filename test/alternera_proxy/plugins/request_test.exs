@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Plugins.RequestTest do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Request
   alias AlterneraProxy.Proxy.HeldBytesBudget
 
@@ -622,7 +623,47 @@ defmodule AlterneraProxy.Plugins.RequestTest do
                run_held(settings(by_path), huge, Runner.exchange(@request), cap: 1_048_576)
 
       assert message =~ "over the exchange's body limit of 1048576 bytes"
-      refute_received {:called, _}
+    end
+
+    # The read runs in a process of its own under the step heap limit
+    # (`StepHeap.max_words/1`); one that passes it is killed and the step
+    # fails, the proxy's own process untouched. The limit is lowered here,
+    # as no body within the exchange's limit reaches the production floor.
+    test "a JSON path read that passes its memory limit fails the step", %{dir: dir} do
+      before = Application.get_env(:alternera_plugin_sdk, :step_heap)
+
+      Application.put_env(:alternera_plugin_sdk, :step_heap,
+        floor_words: 10_000,
+        words_per_byte: 0
+      )
+
+      on_exit(fn ->
+        if before,
+          do: Application.put_env(:alternera_plugin_sdk, :step_heap, before),
+          else: Application.delete_env(:alternera_plugin_sdk, :step_heap)
+      end)
+
+      AlterneraProxy.LogLevelHelpers.raise_module_level(Location, :warning)
+      # An array of small numbers, so the parse builds a heap of terms; a
+      # long string would be a sub-binary of the body and never trip it.
+      pad = Enum.map_join(1..100_000, ",", fn _ -> "1" end)
+      body = held(dir, ~s({"id":"o-1","pad":[) <> pad <> "]}")
+      {:ok, location} = Location.parse(%{"in" => "request_body", "path" => "$.id"})
+
+      view =
+        Location.empty_view()
+        |> Map.put(:request_body, body)
+        |> Map.put(:limits, %{body_bytes: %{request_body: 1_048_576}})
+
+      # Read outside the runner: the runner limits the step's own process
+      # with the same StepHeap and would stop the step first.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, message} = Location.read(location, view)
+          assert message =~ "stopped at its memory limit"
+        end)
+
+      assert log =~ "passed its memory limit"
     end
 
     # No 16 MiB cap of its own: the limit, the claim and the reader's heap

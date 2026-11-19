@@ -74,6 +74,34 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
     Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
   end
 
+  # The instance's ceiling on a held body (`HeldDiskBudget.body_max_bytes/0`)
+  # lowered for one test, with spooling on so a hold can reach it.
+  defp lower_ceiling(bytes) do
+    before = Application.get_env(:alternera_proxy, :proxy, [])
+
+    Application.put_env(
+      :alternera_proxy,
+      :proxy,
+      Keyword.put(before, :held_body_max_bytes, bytes)
+    )
+
+    on_exit(fn -> Application.put_env(:alternera_proxy, :proxy, before) end)
+    BodySpoolHelpers.spool_storage()
+  end
+
+  # A body limit of 0 holds up to the ceiling; On error answers 200, which
+  # a body past the ceiling must not turn into a success.
+  defp ceiling_pipeline(tenant) do
+    create_pipeline(tenant, %{
+      response_transformations: [body_op("append", %{"value" => "!"})],
+      body_max_bytes: 0,
+      over_limit: "refuse",
+      on_error: [%{"plugin" => "respond", "settings" => %{"status" => "200", "body" => "ok"}}]
+    })
+
+    update_settings(tenant, %{body_transformations_enabled: true, spool_threshold_bytes: 65_536})
+  end
+
   defp response_steps(tenant, transformations),
     do: create_pipeline(tenant, %{response_transformations: transformations})
 
@@ -516,6 +544,34 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
       assert dechunk(chunked) == text <> "!"
     end
 
+    # Past the instance's ceiling on a held body a mock's body is refused as
+    # an upstream's is: 502 whatever On error answers, the body never sent.
+    test "a mock body past the ceiling is answered 502, even when On error answers 200", ctx do
+      lower_ceiling(100_000)
+      ceiling_pipeline(ctx.tenant)
+      create_mock(ctx.tenant, %{response_text_body: String.duplicate("a", 150_000)})
+
+      {head, body} = h1_fetch(ctx.tenant, ctx.authority)
+      assert head =~ ~r/^HTTP\/1.1 502/
+      assert body =~ "body_too_large"
+      refute body =~ "aaaa"
+    end
+
+    test "a gzip mock body that decodes past the ceiling is answered 502", ctx do
+      lower_ceiling(100_000)
+      ceiling_pipeline(ctx.tenant)
+
+      create_mock(ctx.tenant, %{
+        response_text_body: String.duplicate("a", 150_000),
+        response_headers: %{"content-type" => "text/plain"},
+        response_content_encoding: "gzip"
+      })
+
+      {head, body} = h1_fetch(ctx.tenant, ctx.authority, "Accept-Encoding: gzip\r\n")
+      assert head =~ ~r/^HTTP\/1.1 502/
+      assert body =~ "body_too_large"
+    end
+
     test "body transformations off, with Refuse: the mock's response body step fails, 502",
          ctx do
       response_steps(ctx.tenant, [body_op("json_set", %{"field" => "b", "value" => "2"})])
@@ -584,6 +640,15 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
   end
 
   describe "H2" do
+    test "a mock body past the ceiling is answered 502, even when On error answers 200", ctx do
+      lower_ceiling(100_000)
+      ceiling_pipeline(ctx.tenant)
+      create_mock(ctx.tenant, %{response_text_body: String.duplicate("a", 150_000)})
+
+      assert {"502", _headers, body} = h2_fetch(ctx)
+      assert body =~ "body_too_large"
+    end
+
     test "body transformations off, with Refuse: the mock's response body step fails, 502",
          ctx do
       response_steps(ctx.tenant, [body_op("json_set", %{"field" => "b", "value" => "2"})])

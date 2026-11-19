@@ -31,7 +31,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsTest do
     * B-6: two pipelines on one path with limits of 4 and 8 MiB and a
       6 MiB body: the hold takes the larger limit and both body phases run.
 
-  B-8 (a bypass limit over 16 MiB is refused at save) is in the second
+  B-8 (a bypass limit over 16 MiB is saved) is in the second
   module below; it does not depend on the door or the mode.
 
   Every test ends with `ProxyProbe.await_baseline!/3` (FR-049): no held
@@ -339,9 +339,9 @@ end
 
 defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsSaveTest do
   @moduledoc """
-  B-8: a pipeline that bypasses bodies over its limit cannot set a limit
-  over 16 MiB (the bypass prefix is held in memory). Refused at save by the
-  JSON:API.
+  B-8: a pipeline that bypasses bodies over its limit takes any limit, one
+  over 16 MiB included: the bypass prefix streams from the spool file, not
+  from memory, so the JSON:API saves it.
   """
 
   use ExUnit.Case, async: false
@@ -354,7 +354,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsSaveTest do
     {:ok, H.setup_context!("ST047 SaveLimits")}
   end
 
-  test "B-8: a bypass limit over 16 MiB is refused at save", ctx do
+  test "B-8: a bypass limit over 16 MiB is saved", ctx do
     url = "#{H.api_base()}/tenants/#{ctx.tenant.id}/pipelines"
 
     attrs = %{
@@ -375,22 +375,13 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyLimitsSaveTest do
     ]
 
     body = Jason.encode!(%{data: %{type: "pipeline", attributes: attrs}})
-    {:ok, response} = Req.post(url, body: body, headers: headers, retry: false)
-
-    assert response.status in [400, 422],
-           "a bypass limit over 16 MiB was saved: #{inspect(response.body)}"
-
-    assert inspect(response.body) =~ "body_max_bytes"
-
-    at_cap =
-      Jason.encode!(%{
-        data: %{type: "pipeline", attributes: %{attrs | body_max_bytes: 16 * 1_048_576}}
-      })
-
-    {:ok, saved} = Req.post(url, body: at_cap, headers: headers, retry: false)
+    {:ok, saved} = Req.post(url, body: body, headers: headers, retry: false)
 
     assert saved.status in [200, 201],
-           "a bypass limit of exactly 16 MiB was refused: #{inspect(saved.body)}"
+           "a bypass limit over 16 MiB was refused: #{inspect(saved.body)}"
+
+    document = if is_binary(saved.body), do: Jason.decode!(saved.body), else: saved.body
+    assert get_in(document, ["data", "attributes", "body_max_bytes"]) == 16 * 1_048_576 + 1
   end
 end
 

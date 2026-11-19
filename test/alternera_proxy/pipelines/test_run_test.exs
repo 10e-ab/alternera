@@ -187,6 +187,52 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       assert result.outcome == :failed
     end
 
+    # The whole chain as the codecs run it (`BodyRewrite.run_opts/2`): the
+    # endpoint's Warn raises the hold past the exchange's number, and the
+    # wrapper still meets the number as a refusal, though its step leaves
+    # the body as it was.
+    test "a hold a Warn pipeline raises still refuses a wrapper past the number",
+         %{tenant: t} do
+      body_step = fn id, action, value ->
+        %{
+          "id" => id,
+          "plugin" => "transform",
+          "settings" => %{"actions" => [%{"action" => action, "value" => value}]}
+        }
+      end
+
+      wrapper =
+        pipeline("wrapper", %{
+          priority: 10,
+          body_max_bytes: 30,
+          implementation: [%{"id" => "next", "type" => "continue"}],
+          after: [body_step.("same", "append", "")]
+        })
+
+      endpoint =
+        pipeline("endpoint", %{
+          body_max_bytes: 10,
+          over_limit: "warn",
+          after: [body_step.("mark", "prepend", ">")]
+        })
+
+      run = fn size ->
+        TestRun.run(
+          test_case(%{upstream: upstream(String.duplicate("a", size))}),
+          [wrapper, endpoint],
+          tenant_id: t,
+          body_transformations_enabled: true,
+          body_cap: 20
+        )
+      end
+
+      assert run.(50).observed.response.status == 502
+
+      within = run.(25).observed.response
+      assert within.status == 200
+      assert within.body == ">" <> String.duplicate("a", 25)
+    end
+
     test "a pipeline error is a completed result, compared as any answer", %{tenant: t} do
       refusing =
         pipeline("endpoint", %{
