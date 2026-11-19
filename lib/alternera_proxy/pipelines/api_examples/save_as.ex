@@ -5,10 +5,10 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.SaveAs do
   scenario it gives there (`ApiExamples.FromExchange`).
 
   The definitions are read as the user. One covers the request when one of
-  its hosts is the request's (an exact host, or a `*.suffix` one, case
-  aside) and its path is under the definition's base path with an
-  operation for it; among several, the first by name with an operation
-  wins. The answer says why there is none: no definition for the host, or
+  its hosts matches the request's (`HostPattern.match?/3`, as every host
+  list of the tenant matches) and its path is under the definition's base
+  path with an operation for it; among several, the first by name with an
+  operation wins. The answer says why there is none: no definition for the host, or
   the first one's reason (outside its base path, no operation). Saving is
   for writers of the definition, which the example's tab checks on save.
 
@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.SaveAs do
   require Logger
 
   alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiExamples.FromExchange
@@ -96,17 +97,12 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.SaveAs do
   defp covers?(_definition, nil), do: false
 
   defp covers?(definition, host) do
-    host = String.downcase(host)
-
     case ApiDefinitions.hosts(definition) do
-      {:ok, hosts} -> Enum.any?(hosts, &host_matches?(String.downcase(&1), host))
+      {:ok, hosts} -> Enum.any?(hosts, &HostPattern.match?(&1, host))
       # Logged by `hosts/2`.
       _error -> false
     end
   end
-
-  defp host_matches?("*." <> suffix, host), do: String.ends_with?(host, "." <> suffix)
-  defp host_matches?(listed, host), do: listed == host
 
   # The first definition (by name) with a scenario for the request, else
   # the first one's reason; one that does not compile is passed over.

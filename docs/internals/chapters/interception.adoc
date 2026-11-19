@@ -7006,8 +7006,8 @@ exchange's through `Components.SaveAsExample`, which drops a body marked
 with the tenant's settings (`DataMasker.mask_url_query/2`,
 `mask_body/2`) whatever the viewer's access, since an example is text
 Serve API may publish, and reads the definitions as the user. A
-definition covers the request when one of its hosts equals the request's
-host or is a `*.suffix` it ends in, case aside; among several, the first
+definition covers the request when one of its hosts matches the
+request's host (`HostPattern.match?/3`); among several, the first
 by name whose `ApiExamples.FromExchange.scenario/3` succeeds wins, and
 with none the first one's reason is the answer. `scenario/3` finds the
 operation as the traffic check does (`BasePath.strip/2`,
