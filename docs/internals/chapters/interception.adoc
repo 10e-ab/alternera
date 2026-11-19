@@ -10335,9 +10335,65 @@ recorded. The upstream stub's request is the test's input, the client's
 request: recorded traffic keeps the client's URL in `url` and has a target
 a pipeline moved only in `forwarded_url`, which the matcher does not read,
 so traffic through the same pipelines is found by the client's request.
+A call stub without a recorded request (an answer written by hand, with
+no URL or method) is not checked (`StubView.checkable?/1`): read as a
+mock it was `GET /` on any host. A call stub's view also has an `equals`
+header condition on each of `Alternera-Definition`, `Alternera-Headers`,
+`Alternera-Properties` and `Alternera-Inputs` its request carried
+(`StubView.call_identity_headers/0`): a plugin host call
+(`PluginHosts.HttpCall`) POSTs every route of a host to the same
+`/ops/<op>`, told apart by the route's hash and its inputs. The matcher
+takes the `Alternera-Definition` condition into the endpoint
+(`RequestIdentity.endpoint_header?/1`), so another route's calls are not
+drift evidence either. For a call to a name a plugin claims
+(`ReservedUpstreams.reserved?/1`) the view drops the port condition: the
+port is a pool member's loopback port, which changes when the host
+restarts, and the host name already holds the host's name and the
+tenant's id. `ResponseDiffer` counts `alternera-trace`, the route's
+per-call trace with its timings, among the volatile headers.
 The stub holds the upstream's answer before any response step, so before
 the comparison `TestStalenessChecker` gives each sampled exchange the
 headers the upstream sent (`TestFromExchange.pre_pipeline_response_headers/1`).
+
+How a stub's answer is diffed is the pipeline test's `staleness` map
+(`Testing.StubStaleness`: `"compare"`, `"structure"` when absent or
+`"full"`, and `"headers"`, answer key to header names, the answer key
+`"upstream"` or `"<pipeline_id>/<step_id>"` as the stub stores its
+`pipeline_id`; the owner written `"owner"`, as an export and the test
+text write it, is stored under its id, `StubStaleness.stored/2`). `Testing.StubDiff.generate/3` is the one diff the checker's
+`create_update_candidate` and `CandidateSweeper` use; a mock and a
+`"full"` stub get `ResponseDiffer.generate_diff/3` unchanged. A
+structure diff keeps the status gate (statuses the rules do not call
+one outcome get the `status_only` diff), sets `status_code_changed` only
+for another status class, reports a moved content type family
+(`ResponseComparability.bodies_comparable?/2`) as one `content-type`
+entry with no body comparison, lists the JSON key paths one body has
+and the other lacks (`BodyPaths.structure_change/2`: array indexes
+collapsed, a path only where the other side witnessed its parent, the
+map guard applied, paths the ignore rules cover left out) as `+ $.path`
+/ `- $.path` lines, and reports the watched headers by presence only.
+Its summary is `"comparison" => "structure"` with `paths_added`,
+`paths_removed` and the counts the granular ignore options read; the size
+threshold does not apply to it (`IgnoreRuleMatcher`).
+`DismissedChanges.exchange_fingerprint/5` makes it a values-free
+fingerprint (signed paths, header presence, the content type's family),
+the checker gives it no volatile paths and never calls it churn
+(`all_changes_volatile?`). The watched headers are those the stub's
+pipeline reads (`Testing.StubHeaderReads`, over `Pipelines.Refs.sites/2`,
+`Plugin.StepOutputs.sites/2`, the step's own To rows, On error and the
+catches around the step; `response_headers` read locations and `response_header`
+conditions of the owner, and a Script's `res.headers`, for the upstream stub) plus the user's, read
+once per run by `StubDiff.prepare/1` into `StubView.watched_headers`.
+The sweeper dismisses a pending candidate whose regenerated structure
+diff has no change with `CandidateSweeper.structure_reason/0`; that
+reason and the ignore-rule one (`covered_reasons/0`) hide nothing in
+`DismissedChanges.load/3`, are not listed by
+`Review.dismissed_candidates/2`, and refuse a restore as
+`:covered_by_rules`. With the exchange gone the stored diff is judged as
+it was made. `PipelineTests.update_ignorable/4` offers a structure
+candidate's paths, not the value differences, and the update review
+(`PipelinesLive.TestReviewUpdate`) says the answer was compared on its
+structure.
 
 A finding is a `TestUpdateCandidate` with `pipeline_test_stub_id` set and
 `test_id` nil; the `one_owner` check constraint requires exactly one of

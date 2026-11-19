@@ -160,6 +160,29 @@ defmodule AlterneraProxy.Mcp.PipelineTestsToolsTest do
              run(:run_pipeline_tests, %{scope: %{"test_id" => ctx.saved.id}}, ctx, :test_admin)
   end
 
+  test "update_pipeline_test sets the staleness comparison and refuses one that is not", ctx do
+    assert {:ok, %{"staleness" => %{"compare" => "full", "headers" => %{"upstream" => ["etag"]}}}} =
+             run(
+               :update_pipeline_test,
+               %{
+                 id: ctx.saved.id,
+                 staleness: %{"compare" => "full", "headers" => %{"upstream" => ["ETag"]}}
+               },
+               ctx,
+               :test_admin
+             )
+
+    assert {:error, error} =
+             run(
+               :update_pipeline_test,
+               %{id: ctx.saved.id, staleness: %{"headers" => %{"upstream" => "etag"}}},
+               ctx,
+               :test_admin
+             )
+
+    assert Exception.message(error) =~ "list of header names"
+  end
+
   test "a log viewer may not run or write", ctx do
     assert {:error, %Ash.Error.Forbidden{}} =
              run(:run_pipeline_tests, %{scope: %{"all" => true}}, ctx, :log_viewer)

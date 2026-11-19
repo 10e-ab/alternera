@@ -15,7 +15,10 @@ page explains when a check runs, what it reports, and how to take a
 change into the mock or silence it for good.
 
 Pipeline tests' recorded answers are checked the same way, from the
-pipeline editor's **Tests** panel; see
+pipeline editor's **Tests** panel, but on their structure by default:
+a status class, a content type family, the JSON key paths and the
+presence of the headers the pipelines read, not the values. A test can
+be set to compare in full, as a mock is; see
 [Stale answers](pipeline-tests.md#stale-answers).
 
 ## In practice

@@ -1671,6 +1671,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       argument :store_seed, {:array, :map},
         description: "[{\"store\", \"key\", \"value\", \"age_ms\", \"ttl_ms\"}]"
 
+      argument :staleness, :map,
+        description: "{compare: structure|full, headers: {upstream|<pipeline>/<step>: [name]}}"
+
       argument :expected_updated_at, :utc_datetime_usec, description: "The updated_at you read"
       run fn input, context -> PipelineTestApi.update(input.arguments, context) end
     end

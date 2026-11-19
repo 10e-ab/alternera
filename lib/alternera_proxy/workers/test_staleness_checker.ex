@@ -94,6 +94,7 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
     ResponseDiffer,
     SimilarityMatcher,
     StalenessOwner,
+    StubDiff,
     StubView,
     Test,
     TestFromExchange,
@@ -668,6 +669,10 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
   end
 
   defp do_process_test(test, tenant_id, tenant, pending_count, settings) do
+    # A stub's watched headers, read once for every exchange it is compared
+    # with (`StubDiff.prepare/1`).
+    test = StubDiff.prepare(test)
+
     # Look for exchanges within the tenant's staleness window
     newer_than = DateTime.utc_now() |> DateTime.add(-settings.window_hours, :hour)
 
@@ -1253,7 +1258,9 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
 
       {:skipped, :already_exists}
     else
-      diff_result = ResponseDiffer.generate_diff(test, exchange, rules)
+      # A stub whose test compares its structure is diffed on its shape
+      # (`StubDiff`), as the sweeper judges it.
+      diff_result = StubDiff.generate(test, exchange, rules)
 
       evaluate_and_store_candidate(
         test,
@@ -1292,11 +1299,14 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
     # Enriched BEFORE the duplicate check: stored candidates carry the
     # enriched summary, so comparing the bare one would never match and the
     # dedup would silently stop working.
+    # A structure-only diff holds no value: no value path is volatile in it.
+    volatile = if StubDiff.structure?(diff_result), do: [], else: body.volatile
+
     diff_result =
       Map.put(
         diff_result,
         :diff_summary,
-        enrich_summary(diff_result.diff_summary, explanation, differing, body.volatile)
+        enrich_summary(diff_result.diff_summary, explanation, differing, volatile)
       )
 
     fingerprint =
@@ -1381,8 +1391,12 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
   # `differing == nil` means the bodies could not be compared as JSON — never
   # suppress in that case (contract §4.4: absence of judgment is not a
   # judgment).
+  #
+  # A structure-only diff (`StubDiff`) is never churn: it holds only paths,
+  # headers and a status class that changed, none of them a value.
   defp all_changes_volatile?(diff_result, differing, volatile) do
-    is_map(differing) and differing.presence == [] and differing.value != [] and
+    not StubDiff.structure?(diff_result) and is_map(differing) and differing.presence == [] and
+      differing.value != [] and
       volatile != [] and
       Enum.all?(differing.value, &(&1 in volatile)) and
       diff_result.headers_diff in [nil, %{}] and

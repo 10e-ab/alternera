@@ -31,6 +31,10 @@ defmodule AlterneraProxy.Testing.RequestIdentity do
   alias AlterneraProxy.Testing.{BodyPaths, ConditionEvaluator, TestIdHeader}
 
   @body_methods ~w(POST PUT PATCH)
+  # A plugin host call's route (`PluginHosts.HttpCall`): every route of a
+  # host is POSTed to the same `/ops/<op>`, so the route is part of which
+  # endpoint a call is, not only of which request.
+  @endpoint_headers ~w(alternera-definition)
   @body_condition_types ~w(request_body request_body_json request_body_xml)
 
   @doc """
@@ -40,6 +44,19 @@ defmodule AlterneraProxy.Testing.RequestIdentity do
   """
   @spec body_method?(term()) :: boolean()
   def body_method?(method), do: String.upcase(to_string(method || "")) in @body_methods
+
+  @doc """
+  Whether a header condition on `name` says which endpoint a request is
+  for, as a host and path do: `Alternera-Definition`, the route of a
+  plugin host call. `SimilarityMatcher` takes such a condition into the
+  endpoint, so a call to another route on the same host and path is not
+  drift evidence either.
+  """
+  @spec endpoint_header?(term()) :: boolean()
+  def endpoint_header?(name) when is_binary(name) or is_atom(name),
+    do: String.downcase(to_string(name)) in @endpoint_headers
+
+  def endpoint_header?(_name), do: false
 
   @doc """
   Reconstructs the `ConditionEvaluator`-shaped request map from an exchange.
@@ -79,7 +96,11 @@ defmodule AlterneraProxy.Testing.RequestIdentity do
       request body (binary or `nil`), invoked only when body identity applies;
     * `:var_scope` — `{tenant_id, environment_id}` for `{{VARIABLE}}`
       substitution; defaults to the test's own scope when its conditions
-      reference variables.
+      reference variables;
+    * `:body` — `:structural` (default, a mock's rule): a JSON body with the
+      same key paths is the same request; `:equal`: only an equal body is
+      (a pipeline test's stub, FR-042 — an upsert of other values is
+      another request, whose answer says nothing about the recorded one).
   """
   @spec evaluate(map(), map(), keyword()) ::
           {:adoptable, map()} | {:drift, :conditions | :query_values | :body | :unknown_body}
@@ -188,21 +209,22 @@ defmodule AlterneraProxy.Testing.RequestIdentity do
       cond do
         is_nil(exchange_body) or is_nil(test_body) -> {:drift, :unknown_body}
         exchange_body == test_body -> {:ok, "exact"}
-        true -> json_body_identity(test_body, exchange_body)
+        true -> json_body_identity(test_body, exchange_body, Keyword.get(opts, :body))
       end
     else
       {:ok, "no_body"}
     end
   end
 
-  defp json_body_identity(test_body, exchange_body) do
+  defp json_body_identity(test_body, exchange_body, rule) do
     with {:ok, test_json} <- Jason.decode(test_body),
          {:ok, exchange_json} <- Jason.decode(exchange_body) do
       cond do
         test_json == exchange_json ->
           {:ok, "json_equal"}
 
-        BodyPaths.extract_paths(test_json) == BodyPaths.extract_paths(exchange_json) ->
+        rule != :equal and
+            BodyPaths.extract_paths(test_json) == BodyPaths.extract_paths(exchange_json) ->
           {:ok, "structural"}
 
         true ->

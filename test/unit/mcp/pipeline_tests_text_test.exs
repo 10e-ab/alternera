@@ -281,6 +281,29 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
     assert {:ok, %{tests: nil}} = run(ctx, :get_pipeline_text, %{pipeline_id: other})
   end
 
+  test "the staleness setting is written by get_pipeline_text, read back, and kept when left out",
+       ctx do
+    with_setting =
+      @staging_test <>
+        "  staleness:\n    compare: full\n    headers:\n      upstream: [ETag]\n"
+
+    {:ok, %{pipeline_id: id}} =
+      run(ctx, :save_pipeline_text, %{text: @tagged, tests: with_setting})
+
+    assert [%{staleness: %{"compare" => "full", "headers" => %{"upstream" => ["etag"]}}}] =
+             tests_of(ctx, id)
+
+    assert {:ok, %{tests: tests}} = run(ctx, :get_pipeline_text, %{pipeline_id: id})
+    assert tests =~ "staleness:"
+    assert tests =~ "compare: full"
+
+    # Left out, it keeps the stored value.
+    assert {:ok, %{saved: true}} =
+             run(ctx, :save_pipeline_text, %{text: @tagged, pipeline_id: id, tests: @staging_test})
+
+    assert [%{staleness: %{"compare" => "full"}}] = tests_of(ctx, id)
+  end
+
   test "a reader who may not run tests checks a text as before", ctx do
     {:ok, %{pipeline_id: id}} =
       run(ctx, :save_pipeline_text, %{text: @tagged, tests: @staging_test})

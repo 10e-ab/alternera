@@ -486,6 +486,49 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
     assert imported.expectations == saved.expectations
   end
 
+  test "an export carries the staleness setting, the owner as owner, and an import keeps it",
+       %{tenant: tenant, admin: admin} do
+    pipeline = add_pipeline(tenant, %{})
+    {:ok, saved} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    saved
+    |> Ash.Changeset.for_update(:update, %{
+      staleness: %{
+        "compare" => "full",
+        "headers" => %{"upstream" => ["etag"], "#{pipeline.id}/fetch" => ["x-total"]}
+      }
+    })
+    |> Ash.update!(authorize?: false, tenant: tenant.id)
+
+    [exported] = Exporter.export_pipeline(pipeline)["tests"]
+
+    assert exported["staleness"] == %{
+             "compare" => "full",
+             "headers" => %{"upstream" => ["etag"], "owner/fetch" => ["x-total"]}
+           }
+
+    copy = add_pipeline(tenant, %{priority: 200})
+    :ok = PipelineTests.import_tests(copy, [exported], admin, tenant.id)
+
+    assert {:ok, [imported]} =
+             PipelineTest.list_for_pipeline(copy.id, tenant: tenant.id, authorize?: false)
+
+    # Stored under the new pipeline's id, as its stubs are.
+    assert imported.staleness == %{
+             "compare" => "full",
+             "headers" => %{"upstream" => ["etag"], "#{copy.id}/fetch" => ["x-total"]}
+           }
+
+    # A document from before the setting imports with the default.
+    older = add_pipeline(tenant, %{priority: 300})
+    :ok = PipelineTests.import_tests(older, [Map.delete(exported, "staleness")], admin, tenant.id)
+
+    assert {:ok, [default]} =
+             PipelineTest.list_for_pipeline(older.id, tenant: tenant.id, authorize?: false)
+
+    assert default.staleness == %{}
+  end
+
   test "an export masks a test's recorded values for a viewer who sees them masked", %{
     admin: admin
   } do

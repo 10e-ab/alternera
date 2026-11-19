@@ -19,6 +19,13 @@ defmodule AlterneraProxy.Testing.CandidateSweeper do
   `AlterneraProxy.Testing.ResponseComparability`), which is how candidates
   detected before that gate existed get cleaned up.
 
+  A pipeline test's stub is judged with the diff the checker makes
+  (`Testing.StubDiff`): under its test's structure-only comparison, a
+  candidate whose exchange shows no change of structure (a value-only
+  change, found before that was the default or while the test compared in
+  full) is dismissed with `structure_reason/0`. When the exchange is gone,
+  the stored diff is judged as it was made.
+
   It runs whenever a test's or a tenant's `ignored_diff_patterns` change (via
   `AlterneraProxy.Workers.CandidateSweepWorker`) and at the start of every
   staleness check.
@@ -43,10 +50,12 @@ defmodule AlterneraProxy.Testing.CandidateSweeper do
 
   alias AlterneraProxy.Testing.{
     IgnoreRuleMatcher,
+    PipelineTests,
     PipelineTestStub,
     ResponseDiffer,
     Review,
     StalenessOwner,
+    StubDiff,
     StubView,
     Test,
     TestUpdateCandidate
@@ -55,6 +64,7 @@ defmodule AlterneraProxy.Testing.CandidateSweeper do
   @dismissed_reason "Covered by ignore rules"
   @cross_class_reason "Response status class differs - not an update to this mock"
   @not_completed_reason "Source exchange did not complete - not an update to this mock"
+  @structure_reason "Covered by structure-only comparison"
 
   @doc "Reason stamped on candidates the rules already cover."
   def dismissed_reason, do: @dismissed_reason
@@ -64,6 +74,25 @@ defmodule AlterneraProxy.Testing.CandidateSweeper do
 
   @doc "Retirement reason for a finding whose source exchange did not complete (feature 038)."
   def not_completed_reason, do: @not_completed_reason
+
+  @doc """
+  Reason stamped on a pipeline test stub's candidate whose change is no
+  change of structure, when its test compares structure only
+  (`Testing.StubDiff`): a value that changed, from before that was the
+  default or while the test compared in full.
+  """
+  def structure_reason, do: @structure_reason
+
+  @doc """
+  The reasons this module dismisses with because the test's own settings
+  cover the change (its ignore rules, its structure-only comparison):
+  neither is an operator's decision, so neither hides a later change
+  (`DismissedChanges.load/3`), is listed to take back
+  (`Review.dismissed_candidates/2`) or may be restored
+  (`Review.restore_candidate/2`): the setting is what to change.
+  """
+  @spec covered_reasons() :: [String.t()]
+  def covered_reasons, do: [@dismissed_reason, @structure_reason]
 
   @doc """
   Sweeps every pending candidate of one test.
@@ -126,6 +155,7 @@ defmodule AlterneraProxy.Testing.CandidateSweeper do
   end
 
   defp do_sweep_test(test, tenant_id, tenant) do
+    test = StubDiff.prepare(test)
     rules = IgnoreRuleMatcher.merge_ignore_rules(test, tenant)
 
     dismissed =
@@ -136,6 +166,7 @@ defmodule AlterneraProxy.Testing.CandidateSweeper do
     if dismissed > 0 do
       refresh_update_available(test, tenant_id)
       broadcast_swept(tenant_id, test.id, dismissed)
+      if match?(%StubView{}, test), do: PipelineTests.broadcast_updates_changed(tenant_id)
     end
 
     {:ok, dismissed}
@@ -184,7 +215,7 @@ defmodule AlterneraProxy.Testing.CandidateSweeper do
             @not_completed_reason
 
           Comparability.sourceable?(test.status_code, exchange.status_code) ->
-            covered_reason(test, tenant, ResponseDiffer.generate_diff(test, exchange, rules))
+            covered_reason(test, tenant, StubDiff.generate(test, exchange, rules))
 
           true ->
             # Predates the status-class gate, or the mock's own status has since
@@ -224,12 +255,15 @@ defmodule AlterneraProxy.Testing.CandidateSweeper do
     )
   end
 
+  # A structure diff without a change: whatever the candidate showed was
+  # values only, which the test's comparison does not look at.
   defp covered_reason(test, tenant, diff) do
-    covered? =
-      not ResponseDiffer.has_changes?(diff) or
-        IgnoreRuleMatcher.should_ignore_candidate?(test, diff, tenant)
-
-    if covered?, do: @dismissed_reason
+    cond do
+      StubDiff.structure?(diff) and not ResponseDiffer.has_changes?(diff) -> @structure_reason
+      not ResponseDiffer.has_changes?(diff) -> @dismissed_reason
+      IgnoreRuleMatcher.should_ignore_candidate?(test, diff, tenant) -> @dismissed_reason
+      true -> nil
+    end
   end
 
   defp stored_diff(candidate, test) do

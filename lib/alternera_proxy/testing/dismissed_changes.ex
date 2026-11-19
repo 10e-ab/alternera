@@ -26,6 +26,11 @@ defmodule AlterneraProxy.Testing.DismissedChanges do
       a timestamp never does. Headers work the same way, by name and value.
       When the bodies are not JSON, `"paths"` and `"values"` are `nil` and
       `"shape"` (the summary counts without the size delta) stands in.
+      A structure-only diff (`Testing.StubDiff`) holds no value: its
+      `"paths"` are the added (`+$.a`) and removed (`-$.b`) key paths,
+      `"values"` is empty, and a header is its presence (`"added"`,
+      `"removed"`), the content type its family; the same added path is
+      the same change from every exchange.
     * `"status_only"` — the status finding: the drifted codes and their share
       of the matching traffic.
     * `"body_drift"` — the drift finding: the added paths with their share of
@@ -35,9 +40,10 @@ defmodule AlterneraProxy.Testing.DismissedChanges do
   different answers. A dismissed finding returns once a share has grown by
   25 percentage points or has become the majority.
 
-  Dismissals stamped by `CandidateSweeper` because ignore rules cover them do
-  not count: that was the rules' decision, and removing the rule must bring the
-  change back.
+  Dismissals stamped by `CandidateSweeper` because the test's own settings
+  cover them (ignore rules, a stub's structure-only comparison:
+  `CandidateSweeper.covered_reasons/0`) do not count: that was the
+  settings' decision, and changing the setting must bring the change back.
 
   A dismissal is taken back with `Review.restore_candidate/2`, which makes the
   candidate pending again; `Review.dismissed_candidates/2` lists the ones that
@@ -49,7 +55,14 @@ defmodule AlterneraProxy.Testing.DismissedChanges do
   import Ecto.Query, only: [from: 2]
 
   alias AlterneraProxy.Repo
-  alias AlterneraProxy.Testing.{BodyPaths, CandidateSweeper, StalenessOwner, TestUpdateCandidate}
+
+  alias AlterneraProxy.Testing.{
+    BodyPaths,
+    CandidateSweeper,
+    ResponseComparability,
+    StalenessOwner,
+    TestUpdateCandidate
+  }
 
   # Newest dismissals against the current mock only.
   @load_limit 200
@@ -96,6 +109,28 @@ defmodule AlterneraProxy.Testing.DismissedChanges do
   """
   @spec exchange_fingerprint(String.t(), map() | nil, term(), [String.t()], map()) ::
           map()
+  def exchange_fingerprint(
+        digest,
+        _differing,
+        _exchange_json,
+        _volatile,
+        %{diff_summary: %{"comparison" => "structure"} = summary} = diff_result
+      ) do
+    %{
+      "kind" => "exchange",
+      "mock" => digest,
+      "paths" =>
+        Enum.sort(
+          Enum.map(summary["paths_added"] || [], &("+" <> &1)) ++
+            Enum.map(summary["paths_removed"] || [], &("-" <> &1))
+        ),
+      "values" => %{},
+      "shape" => nil,
+      "headers" => header_presence(diff_result.headers_diff),
+      "status" => if(diff_result.status_code_changed == true, do: diff_result.status_code_new)
+    }
+  end
+
   def exchange_fingerprint(digest, differing, exchange_json, volatile, diff_result) do
     body =
       case differing do
@@ -166,7 +201,7 @@ defmodule AlterneraProxy.Testing.DismissedChanges do
   """
   @spec load(map(), Ecto.UUID.t(), String.t()) :: [map()]
   def load(owner, tenant_id, digest) do
-    swept = CandidateSweeper.dismissed_reason()
+    swept = CandidateSweeper.covered_reasons()
     {field, owner_id} = {StalenessOwner.field(owner), owner.id}
 
     Repo.all(
@@ -174,7 +209,7 @@ defmodule AlterneraProxy.Testing.DismissedChanges do
         where:
           field(c, ^field) == ^owner_id and c.tenant_id == ^tenant_id and
             not is_nil(c.dismissed_at) and is_nil(c.applied_at) and
-            (is_nil(c.dismissed_reason) or c.dismissed_reason != ^swept) and
+            (is_nil(c.dismissed_reason) or c.dismissed_reason not in ^swept) and
             fragment("(? -> 'fingerprint' ->> 'mock') = ?", c.diff_summary, ^digest),
         order_by: [desc: c.dismissed_at],
         limit: @load_limit,
@@ -274,6 +309,26 @@ defmodule AlterneraProxy.Testing.DismissedChanges do
   end
 
   defp header_values(_), do: %{}
+
+  # A structure diff's headers: a watched header's presence, and the
+  # content type's family, never a value.
+  defp header_presence(headers) when is_map(headers) do
+    Map.new(headers, fn {name, change} ->
+      name = String.downcase(to_string(name))
+      {name, hash(presence(name, change))}
+    end)
+  end
+
+  defp header_presence(_), do: %{}
+
+  defp presence("content-type", change),
+    do: change |> new_header_value() |> ResponseComparability.body_kind() |> to_string()
+
+  defp presence(_name, change), do: change_kind(change)
+
+  defp change_kind(%{change: kind}), do: kind
+  defp change_kind(%{"change" => kind}), do: kind
+  defp change_kind(other), do: other
 
   # `ResponseDiffer.diff_headers/2` entries; atom keys fresh from the differ.
   defp new_header_value(%{change: "removed"}), do: %{"removed" => true}

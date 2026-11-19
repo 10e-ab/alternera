@@ -36,6 +36,8 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   alias AlterneraProxy.Testing.PipelineTestRun
   alias AlterneraProxy.Testing.PipelineTestStub
   alias AlterneraProxy.Testing.ResponseDiffer
+  alias AlterneraProxy.Testing.StubDiff
+  alias AlterneraProxy.Testing.StubStaleness
   alias AlterneraProxy.Testing.TestExecutor
 
   @redacted "[REDACTED]"
@@ -571,6 +573,7 @@ defmodule AlterneraProxy.Testing.PipelineTests do
       "input" => shown_input(test.input, tenant_id, scope),
       "expectations" => shown_expectations(test.expectations, tenant_id, scope),
       "ignored_diff_patterns" => test.ignored_diff_patterns,
+      "staleness" => exported_staleness(test.staleness, test.pipeline_id),
       "store_seed" => Enum.map(test.store_seed || [], &shown_seed(&1, tenant_id, scope)),
       "stubs" => Enum.map(test.stubs, &exported_stub(&1, test.pipeline_id, tenant_id, scope))
     }
@@ -734,6 +737,17 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     |> put_base64("response_binary_body_base64", stub.response_binary_body)
   end
 
+  # The answer keys name the owner `owner`, as its stubs do: the
+  # document lands under another id.
+  defp exported_staleness(setting, owner_id) do
+    owner_id = to_string(owner_id)
+
+    StubStaleness.map_pipeline_ids(setting || %{}, fn
+      ^owner_id -> "owner"
+      id -> id
+    end)
+  end
+
   defp put_base64(map, _key, nil), do: map
   defp put_base64(map, key, body), do: Map.put(map, key, Base.encode64(body))
 
@@ -831,6 +845,8 @@ defmodule AlterneraProxy.Testing.PipelineTests do
       expectations: data["expectations"],
       ignored_diff_patterns: data["ignored_diff_patterns"],
       store_seed: data["store_seed"] || [],
+      # A document from before the setting has none: the default.
+      staleness: imported_staleness(data["staleness"], callee_ids),
       input_digest: data["input"] && PipelineTestFromExchange.digest(data["input"]),
       stubs: Enum.map(data["stubs"] || [], &imported_stub(&1, pipeline.id, callee_ids))
     }
@@ -869,6 +885,13 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
   defp known_atom(value) when is_atom(value), do: value
   defp known_atom(value), do: Map.get(@known_atoms, value, value)
+
+  # A callee's id is moved as its stubs are; `owner` becomes the new
+  # pipeline's id when the test is saved (`StubStaleness.stored/2`).
+  defp imported_staleness(nil, _callee_ids), do: %{}
+
+  defp imported_staleness(setting, callee_ids),
+    do: StubStaleness.map_pipeline_ids(setting, &Map.get(callee_ids, &1, &1))
 
   defp stub_pipeline_id("owner", owner_id, _callee_ids), do: owner_id
   defp stub_pipeline_id(id, _owner_id, callee_ids), do: Map.get(callee_ids, id, id)
@@ -1487,6 +1510,31 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   end
 
   @doc """
+  Says that pending staleness updates of the tenant's pipeline tests were
+  settled (applied, dismissed, or swept by an ignore rule), from wherever:
+  the update review, the API, an MCP tool. Pages showing the **Update**
+  badges (the Pipelines page, its tree and flows) read their counts again on
+  `{:pipeline_test_updates_changed}` on `"pipeline_tests:<tenant_id>"`.
+  """
+  @spec broadcast_updates_changed(String.t() | nil) :: :ok
+  def broadcast_updates_changed(nil), do: :ok
+
+  def broadcast_updates_changed(tenant_id) do
+    case Phoenix.PubSub.broadcast(
+           AlterneraProxy.PubSub,
+           "pipeline_tests:#{tenant_id}",
+           {:pipeline_test_updates_changed}
+         ) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.warning("Pipeline tests: could not announce settled updates: #{inspect(error)}")
+        :ok
+    end
+  end
+
+  @doc """
   How many pending staleness updates each of `test_ids` has on its stubs:
   the **Update** badge. Tests without one are left out.
   """
@@ -1537,7 +1585,9 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   What Ignore this field offers for a stub's staleness update: each header
   the candidate's header diff names, and each JSON body path on which the
   stub's answer and `exchange`'s disagree (`IgnoreFields.suggest/2`),
-  minus what the test or the tenant ignores already.
+  minus what the test or the tenant ignores already. A structure-only
+  update (`StubDiff`) offers the key paths it found added or removed, the
+  only body change it shows.
   """
   @spec update_ignorable(PipelineTest.t(), map(), map(), map()) :: [tuple()]
   def update_ignorable(%PipelineTest{} = test, candidate, stub, exchange) do
@@ -1548,11 +1598,19 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     ignored = IgnoreFields.paths(ignore_fields(test, test.tenant_id))
 
     bodies =
-      for path <- IgnoreFields.suggest(stub_body(stub), exchange_body(exchange)),
+      for path <- changed_paths(candidate, stub, exchange),
           path not in ignored,
           do: {:body, "response_body", path}
 
     headers ++ bodies
+  end
+
+  defp changed_paths(candidate, stub, exchange) do
+    summary = candidate.diff_summary || %{}
+
+    if StubDiff.structure?(summary),
+      do: Enum.uniq((summary["paths_added"] || []) ++ (summary["paths_removed"] || [])),
+      else: IgnoreFields.suggest(stub_body(stub), exchange_body(exchange))
   end
 
   defp stub_body(stub), do: stub.response_text_body || stub.response_binary_body

@@ -9,7 +9,9 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
     * `render/1` writes the draft in reading order: `name`, `enabled`,
       `labels`, `call` (a call test's `parameters` and `context`, whose
       presence makes it one), `request`, `answers`, `store_seed`, `expectations`,
-      `ignored_headers`, `ignored_paths`. An empty list or map is left out.
+      `ignored_headers`, `ignored_paths`, `staleness` (how the staleness
+      check compares the answers, `Testing.StubStaleness`). An empty list
+      or map is left out.
       The editing ids (a stub's `key` and `id`, an assertion's `id`) are not
       shown, and a header is a `name` and a `value`, so that order and a
       repeated header survive.
@@ -28,10 +30,11 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
   """
 
   alias AlterneraProxy.Testing.PipelineTestDraft
+  alias AlterneraProxy.Testing.StubStaleness
   alias AlterneraProxy.YamlText
 
   @fields ~w(name enabled labels call request answers store_seed expectations
-             ignored_headers ignored_paths)
+             ignored_headers ignored_paths staleness)
 
   @call_fields ~w(parameters context)
 
@@ -46,7 +49,7 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
         @fields ++
           ~w(kind pipeline_id step_id ordinal method url headers status_code response_headers
              response_body binary store key value age_ms ttl_ms combinator enabled assertions
-             groups type operator header_name side part path parameters context)
+             groups type operator header_name side part path parameters context compare)
       ),
     tail: ~w(body),
     plain: ~w(labels parameters context)
@@ -71,7 +74,8 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
       "store_seed" => draft["store_seed"] || [],
       "expectations" => group(draft["expectations"] || %{}),
       "ignored_headers" => draft["ignored_headers"] || [],
-      "ignored_paths" => draft["ignored_paths"] || []
+      "ignored_paths" => draft["ignored_paths"] || [],
+      "staleness" => draft["staleness"] || %{}
     }
     |> Map.reject(fn {_key, value} -> value in [[], %{}] end)
     |> YamlText.write(@rank)
@@ -219,6 +223,13 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
       else: "#{field} must be a list of text."
   end
 
+  defp invalid("staleness", value) do
+    case StubStaleness.validate(value) do
+      :ok -> nil
+      {:error, reason} -> "staleness: #{reason}."
+    end
+  end
+
   defp invalid_answer(%{} = row) do
     cond do
       name = unknown(row, @answer_fields) ->
@@ -300,6 +311,15 @@ defmodule AlterneraProxy.Testing.PipelineTestText do
     })
     # The lists the text holds as they are, empty when it leaves one out.
     |> Map.merge(Map.new(~w(store_seed ignored_headers ignored_paths), &{&1, fields[&1] || []}))
+    |> merged_staleness(fields)
+  end
+
+  # Empty when the text leaves it out, as the lists; a draft that never
+  # had one (from before the setting) gets none.
+  defp merged_staleness(draft, fields) do
+    if Map.has_key?(fields, "staleness") or Map.has_key?(draft, "staleness"),
+      do: Map.put(draft, "staleness", StubStaleness.normalize(fields["staleness"] || %{})),
+      else: draft
   end
 
   defp merged_input(nil), do: merged_input(%{})
