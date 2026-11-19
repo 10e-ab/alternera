@@ -254,7 +254,10 @@ defmodule AlterneraProxy.Plugin do
   `Pipelines.BodyMatch.body_needed?/1`). `:body_held?` is true when a
   `streams: true` plugin's `call/3` runs on a body held whole, which the
   adapter feeds through its filter (no cap per piece is needed there).
-  `:dry_run?` is true in a preview
+  `:body_declared?`, on the request head alone, says whether the head
+  declares a body (a Content-Length above zero, a chunked transfer
+  coding, an HTTP/2 HEADERS frame that does not end the stream); it is
+  left out where the head does not say. `:dry_run?` is true in a preview
   (`Pipelines.Preview`): a step with effects outside the exchange (a call)
   describes them in its summary and does not act. `:exchange_request` and
   `:plugin` are the host's, not the step's to read: the exchange's request
@@ -595,7 +598,8 @@ defmodule AlterneraProxy.Plugin do
           optional(:plugin) => module() | nil,
           optional(:body_held?) => boolean(),
           optional(:carried) => term(),
-          optional(:one_phase?) => boolean()
+          optional(:one_phase?) => boolean(),
+          optional(:body_declared?) => boolean()
         }
 
   @typedoc "Handling instructions for the forwarder. The last step to set a key wins."

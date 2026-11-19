@@ -82,8 +82,11 @@ among them (no setting of its own): with `body` out of a run's checks,
 `Content-Type` the operation's request body, or the status's response,
 does not list (`Check.pick/2`: exact, `type/*`, `*/*`), the error the
 body check gives for it, word for word. A request body the operation
-does not describe, no `Content-Type`, `Content-Length: 0` and a response
-to `HEAD` are left to the body check. With `body` in the checks (a body
+does not describe, no `Content-Type`, a request head that declares no
+body (`context.body_declared?` false: no Content-Length above zero, no
+chunked coding, an HTTP/2 HEADERS frame that ends the stream),
+`Content-Length: 0`, a response to `HEAD` and a 1xx, 204 or 304 are
+left to the body check. With `body` in the checks (a body
 run, a whole run) the body check reports the type, so a whole run does
 not report it twice, and the body run after a head run under `continue`
 drops the duplicate (`Enum.uniq/1` over the carried errors and its own). It writes

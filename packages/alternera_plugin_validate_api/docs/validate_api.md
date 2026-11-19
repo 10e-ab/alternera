@@ -136,7 +136,8 @@ arrives, before the head steps after the step run, even when the body
 itself is not checked. A type is listed when the definition gives it
 exactly, its `type/*` or `*/*`, without parameters and in any case. An
 empty body (`Content-Length: 0`) and the answer to a `HEAD` keep their
-type unchecked. A body the proxy did not hold to
+type unchecked, and so do a request sent without a body and a 1xx, 204
+or 304 response. A body the proxy did not hold to
 check (over the body inspection cap, body transformations off) is a
 mismatch, named with the other parts that failed. An empty response body
 is not checked, and neither is the body of a response to `HEAD`; a

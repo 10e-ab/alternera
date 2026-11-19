@@ -374,6 +374,15 @@ defmodule AlterneraProxy.Pipelines.ValidateApiHeadRunTest do
       assert result.status == :cont
     end
 
+    test "a head that declares no body (the door's has_body) is left to the body check" do
+      before = [configure("skip_body"), check()]
+      bodiless = Map.put(typed("text/plain"), :has_body, false)
+      assert Runner.run_request(checkout(before), bodiless).status == :cont
+
+      declared = Map.put(typed("text/plain"), :has_body, true)
+      failed_with(Runner.run_request(checkout(before), declared), "no text/plain body")
+    end
+
     test "an empty body (Content-Length 0) is left to the body check" do
       before = [configure("skip_body"), check()]
       headers = %{"idempotency-key" => "k1", "content-length" => "0"}
@@ -517,6 +526,19 @@ defmodule AlterneraProxy.Pipelines.ValidateApiHeadRunTest do
       assert message =~ "no text/html body"
       assert check.("HEAD", html) == []
       assert check.("POST", Map.put(html, "content-length", ["0"])) == []
+
+      # Statuses that have no body; the definition gives 200 only, so the
+      # status check is left out here to reach the media type.
+      media_only = MapSet.new(["media_type"])
+
+      for status <- [100, 204, 304] do
+        assert ValidateApi.Check.response_errors(operation, media_only, %{
+                 method: "POST",
+                 status: status,
+                 headers: html,
+                 body: nil
+               }) == []
+      end
     end
 
     test "response_check skip_body leaves the response body out" do

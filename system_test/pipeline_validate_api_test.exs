@@ -60,8 +60,8 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateApiTest do
 
   # POST /items/{mode}/{id}: a required header and a required JSON body.
   # GET /orders/{mode}/{status}/{ctype}/{ref}/{body}: answers 200 with a
-  # JSON object that holds `order` and an `X-Shop-Ref` header. The path parameters let one pipeline per
-  # mode answer what the request asks for.
+  # JSON object that holds `order` and an `X-Shop-Ref` header. The path
+  # parameters let one pipeline per mode answer what the request asks for.
   defp document do
     path_param = fn name ->
       %{"in" => "path", "name" => name, "required" => true, "schema" => %{"type" => "string"}}

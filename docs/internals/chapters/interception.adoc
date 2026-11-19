@@ -1842,7 +1842,10 @@ out: a catch that took the failure, or the step's `on_error:
 continue`, has already dealt with it, so the step fails once. A
 catch, On error and a For each walk a step in one phase alone;
 `with_one_phase/2` says so with `one_phase?: true`, so such a step does
-there all it can, and nothing is carried. `ForEachSkips` warns on save
+there all it can, and nothing is carried. On the request head
+`with_body_declared/2` puts the head's `has_body` in the context as
+`body_declared?`, so a head run can tell a bodiless request from one
+whose body is still to come. `ForEachSkips` warns on save
 when a For each of a head phase runs such a step, whose body part never
 runs there. Moving every
 step after a body step into the body phase instead would keep the order

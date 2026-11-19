@@ -285,7 +285,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   The errors of a request to `operation`: `checks` says which parts are
   checked (`"path"`, `"query"`, `"headers"`, `"body"`), `request` holds
   what was read (`path_params`, `query` the raw query string or nil,
-  `headers` lower-cased names to values, `body` the body or nil).
+  `headers` lower-cased names to values, `body` the body or nil, and
+  `body_declared?`, false when the head declares no body).
   """
   @spec request_errors(map(), MapSet.t(), map()) :: [error()]
   def request_errors(operation, checks, request) do
@@ -304,7 +305,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
         MapSet.member?(checks, "body") ->
           request_body_errors(operation.request_body, request)
 
-        MapSet.member?(checks, "media_type") ->
+        MapSet.member?(checks, "media_type") and Map.get(request, :body_declared?) != false ->
           request_media_type_errors(operation.request_body, request.headers)
 
         true ->
@@ -317,8 +318,9 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   # The head's part of the body check, in a run without the body (the
   # head run, or one a `skip_body` left alone): a Content-Type the
   # operation's request body does not list. No Content-Type, a body the
-  # operation does not describe and an empty body (Content-Length 0) are
-  # the body check's to judge.
+  # operation does not describe, a head that declares no body
+  # (`body_declared?` false) and an empty body (Content-Length 0) are the
+  # body check's to judge.
   defp request_media_type_errors(%{"content" => content}, headers)
        when map_size(content) > 0 do
     if empty_body?(headers), do: [], else: media_type_errors(content, headers, "request")
@@ -571,11 +573,15 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
     do: content_type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
 
   # The media type of a response without its body: not to HEAD, whose
-  # Content-Type describes a body it does not carry, nor of an empty body.
+  # Content-Type describes a body it does not carry, nor of a status that
+  # has no body (1xx, 204, 304), nor of an empty body.
   defp response_media_type?(checks, response),
     do:
       MapSet.member?(checks, "media_type") and not MapSet.member?(checks, "body") and
-        response.method != "HEAD" and not empty_body?(response.headers)
+        response.method != "HEAD" and not bodiless_status?(response.status) and
+        not empty_body?(response.headers)
+
+  defp bodiless_status?(status), do: status in 100..199 or status in [204, 304]
 
   defp empty_body?(headers), do: header_values(headers, "content-length") == ["0"]
 

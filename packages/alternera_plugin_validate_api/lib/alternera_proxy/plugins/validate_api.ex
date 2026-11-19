@@ -593,7 +593,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
           path_params: path_params,
           query: optional(inputs, %{in: :url, name: "query"}, MapSet.member?(checks, "query")),
           headers: headers(inputs, opts, :request_headers),
-          body: body
+          body: body,
+          body_declared?: Map.get(context, :body_declared?)
         })
 
     {errors, nil, body_errors}
