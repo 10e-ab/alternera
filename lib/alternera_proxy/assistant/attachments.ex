@@ -194,7 +194,8 @@ defmodule AlterneraProxy.Assistant.Attachments do
 
   @doc """
   The message text with the text attachments put after it, each inside
-  `<attachment name="…">` tags. Images and PDFs are not in it.
+  `<attachment name="…">` tags, a closing tag in a file's own text
+  neutralised as `<\\/attachment`. Images and PDFs are not in it.
   """
   @spec message_text(String.t(), [t()]) :: String.t()
   def message_text(text, attachments) do
@@ -206,7 +207,7 @@ defmodule AlterneraProxy.Assistant.Attachments do
         files =
           Enum.map_join(texts, "\n\n", fn attachment ->
             ~s(<attachment name="#{escape_name(attachment.name)}">\n) <>
-              attachment.data <> "\n</attachment>"
+              escape_body(attachment.data) <> "\n</attachment>"
           end)
 
         case text do
@@ -486,6 +487,10 @@ defmodule AlterneraProxy.Assistant.Attachments do
   defp default_name(:text, _media_type), do: "pasted.txt"
 
   defp escape_name(name), do: String.replace(name, ~s("), "'")
+
+  # A closing tag inside the file would end its wrapper early and put the
+  # rest outside it: `</attachment` becomes `<\/attachment`.
+  defp escape_body(data), do: String.replace(data, ~r{</(attachment)}i, "<\\/\\1")
 
   defp kind_label(:image), do: "An image"
   defp kind_label(:pdf), do: "A PDF"
