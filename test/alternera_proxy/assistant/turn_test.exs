@@ -240,7 +240,9 @@ defmodule AlterneraProxy.Assistant.TurnTest do
   # subagent in the foreground, a test run) is not cut off mid-work. Ten
   # stream lines 60 ms apart run 600 ms, twice the ceiling.
   test "an agent that keeps writing runs past the ceiling", %{dir: dir} do
-    turn = start_turn(dir, "simple_text", delay_ms: 60, ceiling_ms: 300)
+    # 17 lines 100 ms apart run ~1.7 s, twice the ceiling, while no gap
+    # comes near it (a busy CI runner stretched a 60 ms gap past 300 ms).
+    turn = start_turn(dir, "simple_text", delay_ms: 100, ceiling_ms: 800)
     assert {_events, {:done, info}} = collect(turn)
     refute info.stopped?
   end
