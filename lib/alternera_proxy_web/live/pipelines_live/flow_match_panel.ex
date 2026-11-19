@@ -260,7 +260,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
               :if={@match.us}
               id={"#{@id}-match-time"}
               us={@match.us}
-              label="Time to match the request: the host, then every condition"
+              label={
+                Map.get(@match, :us_label) ||
+                  "Time to match the request: the host, then every condition"
+              }
               class="text-xs tabular-nums text-gray-500 dark:text-gray-400"
             />
           </div>

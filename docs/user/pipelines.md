@@ -4193,7 +4193,8 @@ and a line saying what is drawn:
   step's outcome and time, a response cache's hit or miss and whether
   its Close stored the response, the wrappers and the called pipelines are
   the recording's; **Match** says the request matched (an execution
-  keeps no condition's result); **Response** shows the status the client
+  keeps no condition's result) and how long the proxy took to find this
+  pipeline, the pipelines it tried before it included; **Response** shows the status the client
   got; a step's box lists the values it wrote, and its details show its
   recorded entry. The line reads **As recorded · rev 4 · ‹time›**.
   **Inputs** and the response cache switches are hidden: nothing drawn

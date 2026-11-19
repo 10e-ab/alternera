@@ -1176,7 +1176,12 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # `disabled`, `responded`, `branched`, `caught`, `called`), the plugin's
   # own summary, the error and its type, a choice's `branch`, a try's
   # `caught`, a call's nested `calls`, and, for a stored step loaded
-  # leniently, the entries its plugin skipped (`skipped_entries`). The
+  # leniently, the entries its plugin skipped (`skipped_entries`).
+  # `match_ns` is the row's own: the time the cascade spent finding this
+  # pipeline, from the start of matching or the previous match, the
+  # pipelines passed over on the way included (`Pipelines.Evaluator`,
+  # `Pipelines.Compiler`); nil for a run through `CallHarness` (an Async
+  # step's, a trigger's), which no request matched. The
   # later phases add theirs (`Pipelines.StepOutcomes`). `answered_by`,
   # `error` (with its `cause`), `handled_by` (the On error that answered,
   # nil when none did) and `handlers` (every On error that ran, in order)
@@ -1227,6 +1232,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
       handled_by: stop && Map.get(stop, :handled_by),
       cascaded: match?([_, _ | _], applied_pipelines),
       pipeline_order: 0,
+      match_ns: nil,
       engine_time_us: execution_time_us,
       evaluation_time_us: evaluation_time_us,
       evaluation_mode: transformed_request[:pipeline_evaluation_mode],
@@ -1277,7 +1283,8 @@ defmodule AlterneraProxy.Pipelines.Engine do
               %{
                 summary
                 | steps: Enum.map(outcomes, &StepOutcomes.summary/1),
-                  pipeline_order: index
+                  pipeline_order: index,
+                  match_ns: match_ns(pipeline)
               },
               pipeline
             ),
@@ -1286,6 +1293,11 @@ defmodule AlterneraProxy.Pipelines.Engine do
       })
     end)
   end
+
+  # A run through `CallHarness` matched its catch-all caller, not a
+  # request against the pipeline: no match time of its own.
+  defp match_ns(%{call_harness?: true}), do: nil
+  defp match_ns(pipeline), do: Map.get(pipeline, :match_ns)
 
   # An inline Async scope's run (`CallHarness.async_caller/3`): its
   # harness says which step's run it is. Not a column: it marks the row

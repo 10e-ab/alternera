@@ -1701,7 +1701,17 @@ step per request.
   `finish_cascade/2` hands a failure to On error, makes an own
   Implementation's answer (<<implementation-of-its-own>>), fails an Upstream on a request
   marked `no_upstream?` with `no_upstream`, and puts the cascade's stop on
-  the request as `:pipeline_result`.
+  the request as `:pipeline_result`. Both cascades, the interpreted one
+  (`Evaluator`) and the compiled modules' `evaluate_cascade/1`, put
+  `match_ns` on each applied pipeline before `finish_cascade/2`: the
+  nanoseconds spent finding it, from the start of matching or the previous
+  match, the pipelines passed over on the way included (the compiled
+  search tests every pipeline at once, so a pipeline's own conditions have
+  no time of their own there). A body condition the head phase assumed
+  held is checked again in the body phase, outside this time. The engine
+  writes it to that pipeline's execution summary, which the flow's Match
+  shows As recorded; a run through `CallHarness` (an Async step's, a
+  trigger's) matched its catch-all caller, not a request, and writes none.
 * `merge_directives/1` merges the directives of several pipelines the same
   way, in cascade order (outer to inner), so across a cascade the last
   step to set a key wins, key by key: the innermost matched pipeline's,

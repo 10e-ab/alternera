@@ -9,6 +9,9 @@ defmodule AlterneraProxyWeb.Components.DurationTest do
   describe "format_us/2" do
     test "steps the unit up with the figure" do
       assert Duration.format_us(0) == "0 µs"
+      # Measured, but under a microsecond: not none.
+      assert Duration.format_us(0.3) == "<1 µs"
+      assert Duration.format_us(0.6) == "1 µs"
       assert Duration.format_us(840) == "840 µs"
       assert Duration.format_us(999.6) == "1.0 ms"
       assert Duration.format_us(4_200) == "4.2 ms"

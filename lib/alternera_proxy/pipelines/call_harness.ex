@@ -19,7 +19,9 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   pipeline's id and name, so the run's steps are said to be the
   pipeline's, and it matches any request (`host_pattern` `*`, no
   conditions), so a test's cascade takes it; the pipeline's own
-  privacy does not come with it.
+  privacy does not come with it. Every caller here is marked
+  `call_harness?`: no request was matched against the pipeline, so its
+  execution records no match time (`Engine`'s `match_ns`).
   """
 
   alias AlterneraProxy.Pipelines.Runner
@@ -59,7 +61,13 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
 
     prepared
     |> Map.take([:id, :name, :tenant_id, :deadline_ms, :body_max_bytes, :over_limit])
-    |> Map.merge(%{host_pattern: "*", conditions: [], priority: 0, enabled: true})
+    |> Map.merge(%{
+      host_pattern: "*",
+      conditions: [],
+      priority: 0,
+      enabled: true,
+      call_harness?: true
+    })
     |> Map.merge(harness)
     |> with_callee(prepared, values)
   end
@@ -130,7 +138,8 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
       conditions: [],
       priority: 0,
       enabled: true,
-      deadline_ms: timeout_ms
+      deadline_ms: timeout_ms,
+      call_harness?: true
     })
     |> Map.merge(harness)
     |> with_on_error(prepared, Keyword.get(opts, :on_error, true))

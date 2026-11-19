@@ -1335,7 +1335,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     >
       <span :if={@ctx.match} class="inline-flex items-center gap-1.5 self-start">
         <.alternera_badge color="indigo">called</.alternera_badge>
-        <.node_time us={@ctx.match.us} />
+        <.node_time us={@ctx.match.us} label={Map.get(@ctx.match, :us_label)} />
       </span>
       <span class="flex items-center gap-1.5">
         <.icon
@@ -1654,7 +1654,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         class="inline-flex items-center gap-1.5 self-start"
       >
         <.match_pill matched?={@ctx.match.matched?} />
-        <.node_time us={@ctx.match.us} />
+        <.node_time us={@ctx.match.us} label={Map.get(@ctx.match, :us_label)} />
       </span>
       <FlowHistoryPanel.diff_badge
         :if={@ctx.diff && @ctx.diff.match?}
@@ -4793,8 +4793,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp call_title(_node), do: "Response time, as the exchange recorded it"
 
-  # A step's or the match's time on its box, beside its outcome.
-  attr :us, :integer, required: true
+  # A step's or the match's time on its box, beside its outcome. `label`
+  # says what the time covers when it is more than the box's own (the
+  # match As recorded, `FlowState.recorded_match/1`).
+  attr :us, :any, required: true
+  attr :label, :string, default: nil
 
   defp node_time(%{us: nil} = assigns), do: ~H""
 
@@ -4802,7 +4805,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <.duration_text
       us={@us}
-      label="Time on this exchange"
+      label={@label || "Time on this exchange"}
       class="alternera-flow-node-id tabular-nums"
     />
     """
