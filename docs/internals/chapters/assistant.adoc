@@ -329,22 +329,50 @@ then SIGKILL; a turn whose server dies kills the tree at once. The first
 attach snapshot carries `stopping?`, so every sidebar shows *Stopping…*
 for that wait instead of an answer that seems to ignore the button.
 
+*When a turn is over.* A `result` line is not always the agent's last.
+A subagent it started in the background (the CLI's `system`
+`task_started`, `is_backgrounded: true`) keeps working after it, and the
+CLI exits only once the subagent has ended (`task_notification`, status
+`completed`, `failed` or `stopped`) and it has answered that. A resumed
+session first answers a notification left from an earlier process by
+itself, without a model call (an assistant line from model `<synthetic>`
+reading "No response requested.", then a `result` line, with
+`queued_turn_count` above 0 while the user's message waits), and only
+then takes the user's message. So `Turn` arms its 10 s wait for the exit
+only after a `result` line with no task running and nothing queued, and
+starts it again on every line the agent writes after it; the synthetic
+answer is not shown (`Turn.Parser`, `{:skip, :synthetic}`). Ending the
+agent 10 s after its first `result` line killed every background
+subagent and, after a resume, the user's answer. The server keeps the
+turn's background tasks: `{:background, turn_id, tasks}` (and the
+snapshot's `background`) tells the sidebars, which list them under
+*Working…*, and each end is a `:system` row (finished, failed with the
+start of its summary, stopped); a turn that ends with tasks still
+running (Stop, the ceiling, a crash) writes a row for each saying it was
+stopped. A message sent meanwhile waits in the queue: the prompt reaches
+the CLI as a file on stdin, so a running agent takes no more.
+
 [[assistant-queue]]
 === The queue
 
 A message sent while a turn runs waits in the server's state with the page
-context it was sent from, at most 20 of them (`{:error, :queue_full}`
-beyond that); it gets its `:user` row only when its turn starts.
-`remove_queued/3` takes one out, and every change goes to the sidebars as
-`{:queue_changed, %{items, held?}}`. Each turn that ends well starts the
-next message, after moving the conversation to that message's tenant when
-they differ. That move is why the sidebar calls `queue_message/4` when a
+context it was sent from; it gets its `:user` row only when its turn
+starts. The queue holds one message: another sent while it waits joins its
+end after a blank line (`join_queued/3`) and replaces its page context, so
+the message carries the newest place the user wrote from. `remove_queued/3`
+takes it out, `take_queued/3` takes it out and returns its text (the
+sidebar's Edit puts that back in the message box, ahead of the draft, with
+the `assistant:edit` push event, so it cannot start while it is edited),
+and every change goes to the sidebars as `{:queue_changed, %{items,
+held?}}`, whose `items` has one entry at most. Each turn that ends well
+starts the queued message, after moving the conversation to its tenant
+when they differ. That move is why the sidebar calls `queue_message/4` when a
 running turn refuses a tenant switch: `send_message/4` could start in the
 old tenant had the turn ended in between.
 
 A stopped or failed turn holds the queue, since what waits was written
-before that happened. `resume_queue/2` (the sidebar's **Send next**)
-releases it, and so does the next message sent, which joins the end so the
+before that happened. `resume_queue/2` (the sidebar's **Send now**)
+releases it, and so does the next message sent, which joins its end so the
 order stands. A queued message that cannot start stays at the front of the
 held queue, with an `:error` row saying why; one whose agent would not
 start has its rows in the transcript already and leaves the queue. The
@@ -1230,6 +1258,21 @@ the JSON the CLI expects, `{"behavior":"allow","updatedInput":…}` or
 card while one is open, a server that is gone, a turn that ended) is a
 deny. The request process blocks for as long as the card is open, which the
 660 s server timeout above allows.
+
+`AskUserQuestion` is a question, not a permission. Its card always opens,
+before the session grants and `AutoApprove` (an allow without answers would
+answer nothing), and carries `card.questions`: each one's text, header,
+`multi_select?` and options, read from the call's input. The sidebar
+answers it with `{:answers, %{question => answer}}`, an answer being the
+picked labels and any Other text joined with `", "`, questions left empty
+left out; the call then gets `{:ok, {:answered, answers}}`, and
+`AssistantTools` replies `{"behavior":"allow","updatedInput":…}` with the
+answers added to the input under `"answers"`, which is where the CLI's tool
+reads them. The `:permission` row is `:allowed` with the answers as its
+note. Deny and the timeout work as for any card. An input with no
+readable question leaves `card.questions` empty: the card says so and
+offers Deny alone, since `{:answers, _}` is refused unless the card has a
+question.
 
 *Allow in this session* answers the card with `:allow_session`: the server
 adds the card's grant to `session_grants`, and a later `ask_permission` with

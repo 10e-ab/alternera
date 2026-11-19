@@ -80,6 +80,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:streamed_text, "")
     |> assign(:pending, nil)
     |> assign(:queue, %{items: [], held?: false})
+    |> assign(:background, [])
     |> assign(:next_model, nil)
     |> assign(:next_effort, nil)
     |> assign(:next_permission_mode, nil)
@@ -212,6 +213,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       |> assign(:streamed_text, snapshot.streamed_text)
       |> assign(:pending, snapshot.pending_permission)
       |> assign(:queue, snapshot.queue)
+      |> assign(:background, Map.get(snapshot, :background, []))
     else
       {:error, error} ->
         Logger.error(
@@ -234,6 +236,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:stopping?, false)
     |> assign(:streamed_text, "")
     |> assign(:notice, nil)
+    |> assign(:background, [])
     |> upsert(row)
   end
 
@@ -261,7 +264,14 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:turn_id, nil)
     |> assign(:stopping?, false)
     |> assign(:pending, nil)
+    |> assign(:background, [])
     |> upsert(row)
+  end
+
+  # The turn's subagents still running in the background
+  # (`ConversationServer.background_view/1`); each end comes as a row.
+  defp apply_event(socket, {:background, turn_id, tasks}) do
+    if socket.assigns.turn_id == turn_id, do: assign(socket, :background, tasks), else: socket
   end
 
   defp apply_event(socket, {:queue_changed, queue}), do: assign(socket, :queue, queue)
@@ -354,7 +364,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       case reason do
         :not_available -> "The assistant is not available right now."
         :not_allowed -> "This tenant does not let you use the assistant."
-        :queue_full -> "The queue is full. Wait for an answer, or remove a queued message."
+        :queue_full -> "Too much is waiting already: send this once the assistant has answered."
         {:switch_tenant, reason} -> switch_refused_text(reason)
         _ -> "The message could not be sent. See the server log for details."
       end
@@ -560,6 +570,30 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     {:noreply, socket}
   end
 
+  # Edit: the queued message goes back into the box, before what is typed
+  # there, and leaves the queue, so it cannot start while it is edited.
+  def handle_event("edit_queued", %{"id" => id}, socket) do
+    %{server: server, current_user: user} = socket.assigns
+
+    socket =
+      case server && ConversationServer.take_queued(server, user, id) do
+        {:ok, text} ->
+          push_event(socket, "assistant:edit", %{text: text})
+
+        {:error, :not_found} ->
+          assign(socket, :notice, {:error, "The queued message has already been sent."})
+
+        {:error, reason} ->
+          Logger.warning("[Assistant] queued message not taken for editing: #{inspect(reason)}")
+          assign(socket, :notice, {:error, "The queued message could not be edited."})
+
+        nil ->
+          socket
+      end
+
+    {:noreply, socket}
+  end
+
   def handle_event("resume_queue", _params, socket) do
     %{server: server, current_user: user} = socket.assigns
 
@@ -598,6 +632,36 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
 
         nil ->
           socket
+      end
+
+    {:noreply, socket}
+  end
+
+  # A question card (AskUserQuestion): per question the picked option, or
+  # options when several may be picked, and what was typed in Other; all
+  # of it joined with commas, keyed by the question's text as the agent
+  # reads it. A question left unanswered is left out.
+  def handle_event("permission_answer", %{"req" => req_id} = params, socket) do
+    %{conversation: conversation, current_user: user, pending: card} = socket.assigns
+    answers = question_answers((card && card[:questions]) || [], params)
+
+    socket =
+      cond do
+        answers == %{} ->
+          assign(socket, :notice, {:error, "Pick an answer first."})
+
+        conversation == nil ->
+          socket
+
+        true ->
+          case Permissions.answer(conversation.id, req_id, {:answers, answers}, user) do
+            :ok ->
+              assign(socket, :notice, nil)
+
+            {:error, reason} ->
+              Logger.warning("[Assistant] question #{req_id} not answered: #{inspect(reason)}")
+              assign(socket, :notice, {:error, "The answer did not reach the assistant."})
+          end
       end
 
     {:noreply, socket}
@@ -1028,6 +1092,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
                 id="assistant-stop"
                 variant="danger-outline"
                 size="xs"
+                class="ml-auto"
                 disabled={@stopping?}
                 phx-click={
                   JS.push("stop", value: %{turn: @turn_id}, target: @myself)
@@ -1041,6 +1106,28 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
                 <.icon name="hero-stop" class="w-3.5 h-3.5" /> Stop
               </.alternera_button>
             </div>
+            <%!-- Subagents the agent left working in the background: the
+                 turn goes on until they end (a message sent meanwhile waits
+                 in the queue), and Stop ends them too. --%>
+            <ul
+              :if={@background != []}
+              id="assistant-background"
+              class="mt-1.5 space-y-1"
+              aria-label="Background agents"
+            >
+              <li
+                :for={task <- @background}
+                id={"assistant-background-#{task.task_id}"}
+                class="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300"
+              >
+                <span class="alternera-pill alternera-pill-round alternera-pill-blue shrink-0 text-[10px] font-semibold">
+                  <.icon name="hero-arrow-path" class="w-3 h-3 mr-0.5 animate-spin" />Background agent
+                </span>
+                <span class="min-w-0 truncate" title={task.description}>
+                  {task.description || task.subagent_type || "running"}
+                </span>
+              </li>
+            </ul>
           </div>
         </div>
 
@@ -1554,14 +1641,14 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   attr :running?, :boolean, required: true
   attr :myself, :any, required: true
 
-  # What waits for the running turn, oldest first. Held after a stopped or
-  # failed turn, until the user sends the next one on.
+  # What waits for the running turn: one message, which later ones join.
+  # Held after a stopped or failed turn, until the user sends it on.
   defp queue_panel(assigns) do
     ~H"""
     <div :if={@queue.items != []} id="assistant-queue" class="space-y-1">
       <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
         <span id="assistant-queue-title" class="mr-auto">
-          Queued ({length(@queue.items)}){if @queue.held?, do: ", held until you send the next one"}
+          Queued{if @queue.held?, do: ", held until you send it on"}
         </span>
         <.alternera_button
           :if={@queue.held? and not @running?}
@@ -1572,30 +1659,47 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
           phx-click="resume_queue"
           phx-target={@myself}
         >
-          Send next
+          Send now
         </.alternera_button>
       </div>
-      <ul class="max-h-40 overflow-y-auto space-y-1">
-        <li
-          :for={item <- @queue.items}
-          id={"assistant-queued-#{item.id}"}
-          class="flex items-start gap-2 rounded-md bg-gray-50 dark:bg-gray-800 px-2 py-1 text-xs text-gray-800 dark:text-gray-200"
+      <div
+        :for={item <- @queue.items}
+        id={"assistant-queued-#{item.id}"}
+        class="flex items-start gap-2 rounded-md bg-gray-50 dark:bg-gray-800 px-2 py-1 text-xs text-gray-800 dark:text-gray-200"
+      >
+        <p class="flex-1 min-w-0 max-h-40 overflow-y-auto whitespace-pre-wrap break-words">
+          {item.text}
+        </p>
+        <button
+          type="button"
+          id={"assistant-queued-edit-#{item.id}"}
+          phx-click="edit_queued"
+          phx-value-id={item.id}
+          phx-target={@myself}
+          class="alternera-icon-btn shrink-0"
+          title="Edit: move it back into the message box"
+          aria-label="Edit the queued message"
         >
-          <span class="flex-1 min-w-0 line-clamp-2 whitespace-pre-wrap break-words">{item.text}</span>
-          <button
-            type="button"
-            id={"assistant-queued-remove-#{item.id}"}
-            phx-click="remove_queued"
-            phx-value-id={item.id}
-            phx-target={@myself}
-            class="alternera-icon-btn shrink-0"
-            title="Remove from the queue"
-            aria-label="Remove from the queue"
-          >
-            <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
-          </button>
-        </li>
-      </ul>
+          <.icon name="hero-pencil-square" class="w-3.5 h-3.5" />
+        </button>
+        <button
+          type="button"
+          id={"assistant-queued-remove-#{item.id}"}
+          phx-click="remove_queued"
+          phx-value-id={item.id}
+          phx-target={@myself}
+          class="alternera-icon-btn shrink-0"
+          title="Remove from the queue"
+          aria-label="Remove from the queue"
+        >
+          <%!-- A spinner in place of the × while the server takes it out. --%>
+          <.icon name="hero-x-mark" class="w-3.5 h-3.5 phx-click-loading:hidden" />
+          <.icon
+            name="hero-arrow-path"
+            class="hidden w-3.5 h-3.5 animate-spin phx-click-loading:inline-block"
+          />
+        </button>
+      </div>
     </div>
     """
   end
@@ -1616,7 +1720,9 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
           class="w-4 h-4 mt-0.5 shrink-0 text-amber-600 dark:text-amber-400"
         />
         <div class="min-w-0">
-          <p class="text-xs text-gray-500 dark:text-gray-400">Allow the assistant to</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400">
+            {if @card[:questions], do: "The assistant asks you to", else: "Allow the assistant to"}
+          </p>
           <p
             id="assistant-permission-title"
             class="text-sm font-medium text-gray-900 dark:text-gray-100 break-words"
@@ -1639,7 +1745,8 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         {@card.target}
       </div>
       <.permission_change change={@card.change} />
-      <div class="flex items-center gap-2">
+      <.question_form :if={@card[:questions]} card={@card} myself={@myself} />
+      <div :if={!@card[:questions]} class="flex items-center gap-2">
         <span class="text-xs text-gray-500 dark:text-gray-400">
           Denied automatically in
           <time
@@ -1689,6 +1796,139 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         </div>
       </div>
     </div>
+    """
+  end
+
+  # The submitted question form as the agent reads it: question text =>
+  # answer.
+  defp question_answers(questions, params) do
+    for {question, index} <- Enum.with_index(questions),
+        key = Integer.to_string(index),
+        picks = List.wrap(get_in(params, ["answers", key])),
+        other = String.trim(get_in(params, ["other", key]) || ""),
+        answer = Enum.join(picks ++ if(other == "", do: [], else: [other]), ", "),
+        answer != "",
+        into: %{},
+        do: {question.question, answer}
+  end
+
+  attr :card, :map, required: true
+  attr :myself, :any, required: true
+
+  # AskUserQuestion's questions: each one's options as radio buttons, or
+  # checkboxes when several may be picked, and an Other box for an answer
+  # of the user's own. Answer sends them; Deny leaves the question
+  # unanswered and the agent goes on without it.
+  #
+  # The form is a `to_form/2` form and the Other box an `<.input>`; the
+  # options are plain radio buttons and checkboxes, since `<.input>` has no
+  # radio type and its checkbox is a single on/off field, not one of a group
+  # (`answers[i][]`).
+  defp question_form(assigns) do
+    assigns = assign(assigns, :form, to_form(%{"req" => assigns.card.req_id}))
+
+    ~H"""
+    <.form
+      for={@form}
+      id="assistant-question-form"
+      phx-submit="permission_answer"
+      phx-target={@myself}
+      class="space-y-3"
+    >
+      <input type="hidden" name="req" value={@card.req_id} />
+      <%!-- The agent's call held nothing that reads as a question: there
+           is nothing to answer, so Deny alone is offered. --%>
+      <p
+        :if={@card.questions == []}
+        id="assistant-question-unreadable"
+        class="text-xs text-gray-500 dark:text-gray-400"
+      >
+        The question could not be read. Deny it, and the assistant goes on without an answer.
+      </p>
+      <fieldset
+        :for={{question, index} <- Enum.with_index(@card.questions)}
+        id={"assistant-question-#{index}"}
+        class="space-y-1.5"
+      >
+        <legend class="text-sm text-gray-900 dark:text-gray-100 break-words">
+          <.alternera_badge :if={question.header} color="indigo" class="mr-1">
+            {question.header}
+          </.alternera_badge>
+          {question.question}
+        </legend>
+        <label
+          :for={{option, option_index} <- Enum.with_index(question.options)}
+          for={"assistant-question-#{index}-#{option_index}"}
+          class="flex items-start gap-2 text-xs text-gray-800 dark:text-gray-200 cursor-pointer"
+        >
+          <input
+            id={"assistant-question-#{index}-#{option_index}"}
+            type={if question.multi_select?, do: "checkbox", else: "radio"}
+            name={
+              if question.multi_select?,
+                do: "answers[#{index}][]",
+                else: "answers[#{index}]"
+            }
+            value={option.label}
+            class={[
+              "mt-0.5 shrink-0",
+              if(question.multi_select?, do: "alternera-check", else: "alternera-radio")
+            ]}
+          />
+          <span class="min-w-0">
+            <span class="font-medium">{option.label}</span>
+            <span :if={option.description} class="block text-gray-500 dark:text-gray-400">
+              {option.description}
+            </span>
+          </span>
+        </label>
+        <.input
+          type="text"
+          id={"assistant-question-#{index}-other"}
+          name={"other[#{index}]"}
+          value=""
+          placeholder="Other: your own answer"
+          aria-label="Your own answer"
+          autocomplete="off"
+          control_size="xs"
+          class="w-full"
+        />
+      </fieldset>
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          Denied automatically in
+          <time
+            id={"assistant-countdown-#{@card.req_id}"}
+            phx-update="ignore"
+            datetime={DateTime.to_iso8601(@card.expires_at)}
+            data-countdown
+          >{countdown(@card.expires_at)}</time>
+        </span>
+        <div class="ml-auto flex flex-wrap justify-end gap-2">
+          <.alternera_button
+            type="button"
+            id="assistant-permission-deny"
+            variant="secondary"
+            size="sm"
+            phx-click="permission"
+            phx-value-req={@card.req_id}
+            phx-value-decision="deny"
+            phx-target={@myself}
+            title="Leave the question unanswered"
+          >
+            Deny
+          </.alternera_button>
+          <.alternera_button
+            :if={@card.questions != []}
+            type="submit"
+            id="assistant-question-answer"
+            size="sm"
+          >
+            Answer
+          </.alternera_button>
+        </div>
+      </div>
+    </.form>
     """
   end
 

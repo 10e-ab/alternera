@@ -24,7 +24,10 @@ defmodule AlterneraProxy.Assistant.Turn do
       has;
     - `{:no_result, exit_status, stderr_tail}` — the agent exited without
       a `result` line;
-    - `:ceiling` — the turn ran past `:ceiling_ms` (30 min) and was stopped;
+    - `:ceiling` — the agent wrote nothing for `:ceiling_ms` (30 min), or
+      the turn ran past `:max_ms` (4 h), and it was stopped. A turn that
+      keeps working is not cut off: a long task (a subagent in the
+      foreground, a test run) writes lines as it goes;
     - `{:spawn_failed, reason}`.
 
   `turn` is this process's pid. The process stops after the last message.
@@ -41,6 +44,19 @@ defmodule AlterneraProxy.Assistant.Turn do
   not exited by then: the Port reports an exit only once stdout closes, and
   a leftover child of the agent can keep it open. If the owner dies, the
   tree is killed the same way without the SIGINT.
+
+  A `result` line is not always the agent's last word. A subagent started
+  in the background (`{:task_started, %{backgrounded?: true}}`) keeps
+  working after it, and the agent goes on (another `result` line) once the
+  task ends (`{:task_ended, _}`); a resumed session first answers a task's
+  notification left from before, with a `result` line of its own, and only
+  then takes the user's message (that answer, the CLI's "No response
+  requested.", is skipped, `Parser`, and the `result` closing it arms
+  nothing). So the 10 s wait is armed only when no task is running, and
+  every line the agent writes after it starts the wait again: ending the agent 10 s after its first `result` lost the
+  user's message and killed its background work. The owner hears of tasks
+  as `{:turn_event, turn, {:task_started, task}}` and
+  `{:turn_event, turn, {:task_ended, ending}}`.
 
   ## stderr
 
@@ -59,6 +75,7 @@ defmodule AlterneraProxy.Assistant.Turn do
 
   @batch_ms 150
   @ceiling_ms 30 * 60_000
+  @max_ms 4 * 60 * 60_000
   @grace_ms 5_000
   # `--permission-mode manual` reports itself as "default" on the init line
   # (spike, 2.1.302).
@@ -107,8 +124,14 @@ defmodule AlterneraProxy.Assistant.Turn do
       result: nil,
       outcome: nil,
       stopping: nil,
+      tasks: %{},
+      exit_timer: nil,
+      notification_answer?: false,
       stderr_offset: file_size(spec.stderr_path),
-      started_at: System.monotonic_time(:millisecond)
+      started_at: System.monotonic_time(:millisecond),
+      last_activity: System.monotonic_time(:millisecond),
+      ceiling_ms: Keyword.get(opts, :ceiling_ms, @ceiling_ms),
+      max_ms: Keyword.get(opts, :max_ms, @max_ms)
     }
 
     Process.send_after(self(), :ceiling, Keyword.get(opts, :ceiling_ms, @ceiling_ms))
@@ -144,6 +167,7 @@ defmodule AlterneraProxy.Assistant.Turn do
 
   @impl true
   def handle_info({port, {:data, data}}, %{port: port} = state) do
+    state = Map.put(state, :last_activity, System.monotonic_time(:millisecond))
     {lines, rest} = split_lines(state.buffer <> data)
     state = Enum.reduce(lines, %{state | buffer: rest}, &handle_line/2)
 
@@ -171,9 +195,27 @@ defmodule AlterneraProxy.Assistant.Turn do
 
   def handle_info(:flush_text, state), do: {:noreply, flush_text(%{state | batch_timer: nil})}
 
+  # Silence, not age: the check comes again for what is left of the
+  # silence it allows while the agent writes, up to the hard cap.
   def handle_info(:ceiling, %{port: port} = state) when is_port(port) do
-    Logger.warning("Assistant #{state.label}: the agent did not finish in time; stopping it")
-    handle_cast(:stop, %{state | outcome: state.outcome || {:error, :ceiling}})
+    now = System.monotonic_time(:millisecond)
+    ceiling_ms = Map.get(state, :ceiling_ms, @ceiling_ms)
+    quiet = now - Map.get(state, :last_activity, state.started_at)
+    to_max = Map.get(state, :max_ms, @max_ms) - (now - state.started_at)
+
+    # A background task reports only when it ends: the agent is silent
+    # while it works, so silence counts only when none runs.
+    left =
+      if map_size(tasks_of(state)) > 0,
+        do: to_max,
+        else: min(ceiling_ms - quiet, to_max)
+
+    if left > 0 do
+      Process.send_after(self(), :ceiling, left)
+      {:noreply, state}
+    else
+      ceiling(state)
+    end
   end
 
   def handle_info(:ceiling, state), do: {:noreply, state}
@@ -186,6 +228,21 @@ defmodule AlterneraProxy.Assistant.Turn do
   end
 
   def handle_info({:escalate, _sig}, state), do: {:noreply, state}
+
+  # The agent wrote nothing for `exit_wait_ms` after a `result` line, with
+  # no task running, and has not exited: a leftover child keeps stdout open.
+  def handle_info({:exit_wait, ref}, %{exit_timer: ref, port: port} = state)
+      when is_port(port) do
+    Logger.warning(
+      "Assistant #{state.label}: the agent has not exited after its result; ending it"
+    )
+
+    kill_tree(state, "TERM")
+    Process.send_after(self(), {:escalate, "KILL"}, state.grace_ms)
+    {:noreply, Map.put(state, :exit_timer, nil)}
+  end
+
+  def handle_info({:exit_wait, _ref}, state), do: {:noreply, state}
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{owner_ref: ref} = state) do
     Logger.info(
@@ -202,6 +259,18 @@ defmodule AlterneraProxy.Assistant.Turn do
   def terminate(_reason, state) do
     Enum.each(state.spec.files, fn {path, _content} -> remove_private(path, state.label) end)
     :ok
+  end
+
+  defp ceiling(state) do
+    Logger.warning(
+      "Assistant #{state.label}: the agent wrote nothing for #{div(Map.get(state, :ceiling_ms, @ceiling_ms), 60_000)} min, " <>
+        "or ran past the turn's limit; stopping it"
+    )
+
+    # An answer that has arrived stays the turn's answer: the agent is
+    # stopped, not failed.
+    outcome = state.outcome || if(Map.get(state, :result), do: nil, else: {:error, :ceiling})
+    handle_cast(:stop, %{state | outcome: outcome})
   end
 
   # A leftover MCP config file would hold a live key: a failure to remove
@@ -283,6 +352,34 @@ defmodule AlterneraProxy.Assistant.Turn do
   defp handle_line("", state), do: state
 
   defp handle_line(line, state) do
+    line
+    |> handle_parsed(state)
+    |> still_working()
+  end
+
+  # Any line after a `result` means the agent is still at work: the exit
+  # wait starts again (see the moduledoc).
+  defp still_working(state) when not is_map_key(state, :exit_timer), do: state
+  defp still_working(%{exit_timer: nil} = state), do: state
+  defp still_working(state), do: arm_exit_wait(state)
+
+  # After a `result` line: wait for the agent to exit, unless a task still
+  # runs, in which case its end (or the next `result`) arms the wait.
+  defp arm_exit_wait(%{result: nil} = state), do: state
+
+  defp arm_exit_wait(state) do
+    if Map.get(state, :exit_timer), do: Process.cancel_timer(Map.get(state, :exit_timer))
+
+    if map_size(tasks_of(state)) == 0 do
+      ref = make_ref()
+      Process.send_after(self(), {:exit_wait, ref}, state.exit_wait_ms)
+      Map.put(state, :exit_timer, ref)
+    else
+      Map.put(state, :exit_timer, nil)
+    end
+  end
+
+  defp handle_parsed(line, state) do
     case Parser.parse_line(line) do
       {:text_delta, text} ->
         timer = state.batch_timer || Process.send_after(self(), :flush_text, state.batch_ms)
@@ -294,6 +391,12 @@ defmodule AlterneraProxy.Assistant.Turn do
         )
 
         state
+
+      # The CLI answered a task's notification by itself: the `result` line
+      # that closes that answer is not the end of the user's turn, which
+      # comes next (a model call can be silent for longer than the wait).
+      {:skip, :synthetic} ->
+        Map.put(state, :notification_answer?, true)
 
       {:skip, _reason} ->
         state
@@ -318,11 +421,58 @@ defmodule AlterneraProxy.Assistant.Turn do
           %{state | outcome: {:error, {:permission_mode, mode}}}
         end
 
+      # Not the end of the user's turn: the CLI answered a task's
+      # notification by itself (with or without its "No response
+      # requested."), which takes no model call (`num_turns` 0), or it still
+      # has turns queued. The user's message comes next, and its model call
+      # can be silent for longer than the exit wait.
+      {:result, %{queued_turns: queued, num_turns: turns} = result} = event
+      when (is_map_key(state, :notification_answer?) and
+              :erlang.map_get(:notification_answer?, state)) or queued > 0 or turns == 0 ->
+        state = flush_text(state)
+        send(state.owner, {:turn_event, self(), event})
+
+        Logger.info(
+          "Assistant #{state.label}: a result with more to come (#{turns || "?"} agent " <>
+            "turns, #{queued} queued); the turn goes on"
+        )
+
+        # Kept as the turn's result until a later one replaces it: an agent
+        # that exits after it (a session it no longer has, a Stop before the
+        # first model call) is judged on it. Only the exit wait is not armed.
+        Map.merge(state, %{notification_answer?: false, result: result})
+
       {:result, result} = event ->
         state = flush_text(state)
         send(state.owner, {:turn_event, self(), event})
-        Process.send_after(self(), {:escalate, "TERM"}, state.exit_wait_ms)
-        %{state | result: result}
+
+        if map_size(tasks_of(state)) > 0 do
+          Logger.info(
+            "Assistant #{state.label}: result with #{map_size(tasks_of(state))} task(s) still running; waiting for them"
+          )
+        end
+
+        arm_exit_wait(%{state | result: result})
+
+      # Only a task in the background outlives a `result` line: one in the
+      # foreground blocks its tool call, and its end comes as that call's
+      # result (no task_notification may follow), so it is not tracked.
+      {:task_started, %{backgrounded?: false}} = event ->
+        state = flush_text(state)
+        send(state.owner, {:turn_event, self(), event})
+        state
+
+      {:task_started, task} = event ->
+        state = flush_text(state)
+        send(state.owner, {:turn_event, self(), event})
+        tasks = Map.put(tasks_of(state), task.task_id, task)
+        if Map.get(state, :exit_timer), do: Process.cancel_timer(Map.get(state, :exit_timer))
+        Map.merge(state, %{tasks: tasks, exit_timer: nil})
+
+      {:task_ended, ending} = event ->
+        state = flush_text(state)
+        send(state.owner, {:turn_event, self(), event})
+        arm_exit_wait(Map.put(state, :tasks, Map.delete(tasks_of(state), ending.task_id)))
 
       event ->
         state = flush_text(state)
@@ -330,6 +480,10 @@ defmodule AlterneraProxy.Assistant.Turn do
         state
     end
   end
+
+  # A turn that started under older code (a code reload mid-turn, in
+  # development) has no task fields yet.
+  defp tasks_of(state), do: Map.get(state, :tasks, %{})
 
   defp flush_text(%{text: []} = state), do: state
 
