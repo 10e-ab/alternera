@@ -200,20 +200,29 @@ defmodule AlterneraProxy.Testing.StubStaleness do
   """
   @spec map_pipeline_ids(term(), (String.t() -> String.t())) :: term()
   def map_pipeline_ids(%{"headers" => %{} = headers} = setting, fun) do
+    # Two keys can land on one (`"owner/step"` and `"<owner id>/step"`):
+    # their names are merged, not one list dropped.
     moved =
-      Map.new(headers, fn
-        {"upstream", names} ->
-          {"upstream", names}
-
-        {key, names} ->
-          case String.split(key, "/", parts: 2) do
-            [pipeline, step] -> {"#{fun.(pipeline)}/#{step}", names}
-            _other -> {key, names}
-          end
+      Enum.reduce(headers, %{}, fn {key, names}, acc ->
+        Map.update(acc, moved_key(key, fun), names, &merge_names(&1, names))
       end)
 
     Map.put(setting, "headers", moved)
   end
 
   def map_pipeline_ids(setting, _fun), do: setting
+
+  defp moved_key("upstream", _fun), do: "upstream"
+
+  defp moved_key(key, fun) do
+    case String.split(key, "/", parts: 2) do
+      [pipeline, step] -> "#{fun.(pipeline)}/#{step}"
+      _other -> key
+    end
+  end
+
+  defp merge_names(kept, names) when is_list(kept) and is_list(names),
+    do: Enum.uniq(kept ++ names)
+
+  defp merge_names(_kept, names), do: names
 end
