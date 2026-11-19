@@ -85,6 +85,7 @@ defmodule AlterneraProxy.Testing.Assertions.RequestBodyAssertion do
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.RegexCache
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
+  alias AlterneraProxy.Testing.Assertions.SchemaReadiness
 
   @behaviour AlterneraProxy.Testing.Assertions.Assertion
 
@@ -105,6 +106,11 @@ defmodule AlterneraProxy.Testing.Assertions.RequestBodyAssertion do
 
       operator == "not_empty" ->
         evaluate_not_empty(actual_body)
+
+      # A schema that was not read is the assertion's own fault, whatever
+      # the request holds: said first, so a missing body does not hide it.
+      operator == "json_schema" and SchemaReadiness.problem(config) != nil ->
+        {:error, "Schema error: #{SchemaReadiness.problem(config)}"}
 
       actual_body == nil or actual_body == "" ->
         {:error, "Request body not available or empty"}

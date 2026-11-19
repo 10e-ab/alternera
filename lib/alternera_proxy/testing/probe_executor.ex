@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Testing.ProbeExecutor do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Proxy.InternalHttpClient
   alias AlterneraProxy.Testing.Assertions.Evaluator
+  alias AlterneraProxy.Testing.AssertionSchemas
   alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthTokenCache
   alias AlterneraProxy.Testing.Test
@@ -347,7 +348,10 @@ defmodule AlterneraProxy.Testing.ProbeExecutor do
     # Evaluate assertions if any (with variable substitution)
     # Probes assert like any other test, so the tenant's global ignore paths
     # apply here too.
-    case Evaluator.evaluate(test.assertions, %{}, response_map,
+    # Registry schemas as live traffic reads them (`AssertionSchemas`).
+    assertions = AssertionSchemas.resolve(test.assertions, tenant_id, :live)
+
+    case Evaluator.evaluate(assertions, %{}, response_map,
            variables: variables,
            global_ignore_fields: TestExecutor.tenant_assertion_ignore_patterns(tenant_id)
          ) do

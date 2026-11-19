@@ -238,13 +238,28 @@ definition has no releases says so, with a link to the definition, whose
 
 **Delete** on the definition's **Schemas** tab, or in the schema's Workbench tab, asks
 first. A schema that a step or a parameter of a stored
-pipeline, or another schema, refers to cannot be deleted: the refusal names what uses
-it, and the **Used by** column lists it all. Change those first. A
+pipeline, another schema, an API definition, a test or a pipeline test
+refers to cannot be deleted: the refusal names what uses it, and the
+**Used by** column lists it all. Change those first. A
 revision that a release pinned keeps working for that release after the
 schema is deleted.
 
 ## Test assertions
 
 A body assertion of the `json_schema` kind, in a test or a pipeline test,
-cannot refer to a stored schema yet: write the schema into the assertion
-itself.
+refers to a stored schema the way a step does: `{"$ref": "registry:orders/Order"}`
+as the assertion's schema, or inside it. A save that names a schema the
+registry does not hold is refused; a schema written into the assertion
+itself is saved as it is.
+
+Which revision an assertion checks against depends on what runs it:
+
+- A pipeline test, the test editor's live preview and the re-check of a
+  failed run read the newest revision, as the pipeline editor does.
+- A mock's request assertions, a spy and a probe check live traffic, and
+  read what live traffic reads: under release control, the revision the
+  active release pinned.
+
+An assertion whose schema cannot be read when it runs fails, and its
+message names the schema. A release file carries the schemas its frozen
+pipeline tests refer to, so the tests import with the release.

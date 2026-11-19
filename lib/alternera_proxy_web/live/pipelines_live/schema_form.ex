@@ -827,7 +827,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
   @doc """
   What refers to a schema (`SchemaRegistry.UsedBy.all/1`): steps and
   parameters of stored pipelines, each linked to its pipeline's flow, API
-  definitions and other schemas; `?` when the uses could not be read.
+  definitions, other schemas, tests (linked to their editor) and pipeline
+  tests (linked to their pipeline's flow); `?` when the uses could not be read.
   """
   def uses_list(assigns) do
     ~H"""
@@ -841,25 +842,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.SchemaForm do
       <% uses -> %>
         <ul class="space-y-0.5">
           <li :for={use <- uses} class="text-xs">
-            <%= if use.kind in [:step, :parameter] do %>
-              <.link
-                navigate={~p"/pipelines/#{use.pipeline_id}/flow"}
-                class="text-blue-700 dark:text-blue-300 hover:underline"
-              >
-                {use.pipeline_name}
-              </.link>
-              <span class="text-gray-500 dark:text-gray-300">
-                {if use.kind == :step,
-                  do: "step #{use.step}",
-                  else: "parameter #{use.parameter}"}
-              </span>
-            <% else %>
-              <span class="text-gray-500 dark:text-gray-300">
-                {if use.kind == :definition, do: "API definition", else: "schema"}
-              </span>
-              <span class="font-mono">
-                {if use.kind == :definition, do: use.definition_name, else: use.name}
-              </span>
+            <%= cond do %>
+              <% use.kind == :test -> %>
+                <span class="text-gray-500 dark:text-gray-300">test</span>
+                <.link
+                  navigate={~p"/tests/#{use.test_id}/edit"}
+                  class="text-blue-700 dark:text-blue-300 hover:underline"
+                >
+                  {use.test_name}
+                </.link>
+              <% use.kind == :pipeline_test -> %>
+                <.link
+                  navigate={~p"/pipelines/#{use.pipeline_id}/flow"}
+                  class="text-blue-700 dark:text-blue-300 hover:underline"
+                >
+                  {use.pipeline_name || "pipeline"}
+                </.link>
+                <span class="text-gray-500 dark:text-gray-300">test {use.test_name}</span>
+              <% use.kind in [:step, :parameter] -> %>
+                <.link
+                  navigate={~p"/pipelines/#{use.pipeline_id}/flow"}
+                  class="text-blue-700 dark:text-blue-300 hover:underline"
+                >
+                  {use.pipeline_name}
+                </.link>
+                <span class="text-gray-500 dark:text-gray-300">
+                  {if use.kind == :step,
+                    do: "step #{use.step}",
+                    else: "parameter #{use.parameter}"}
+                </span>
+              <% true -> %>
+                <span class="text-gray-500 dark:text-gray-300">
+                  {if use.kind == :definition, do: "API definition", else: "schema"}
+                </span>
+                <span class="font-mono">
+                  {if use.kind == :definition, do: use.definition_name, else: use.name}
+                </span>
             <% end %>
           </li>
         </ul>

@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Testing.TestExecutor do
   }
 
   alias AlterneraProxy.Testing.{
+    AssertionSchemas,
     ExecutionRedaction,
     MockCompressionCache,
     MockConcurrency,
@@ -745,11 +746,15 @@ defmodule AlterneraProxy.Testing.TestExecutor do
     # Compiled modules bake the paths that were current when they compiled
     # (`TestsCompiler.compile_time_global_ignore_paths/1`); this fold is a
     # union with them, so a newly added path applies without a recompile.
+    #
+    # A json_schema assertion's registry schemas are read here, per request,
+    # as live traffic reads them (`AssertionSchemas`): a compiled module
+    # bakes the assertion as written, so a schema saved since applies at
+    # once. A structure that names none is not walked twice.
     structure =
-      IgnoreFields.apply_global(
-        request_assertions_structure,
-        tenant_assertion_ignore_patterns(tenant_id)
-      )
+      request_assertions_structure
+      |> IgnoreFields.apply_global(tenant_assertion_ignore_patterns(tenant_id))
+      |> AssertionSchemas.resolve(tenant_id, :live)
 
     evaluated = evaluate_request_assertions(test, request, structure)
 
@@ -1176,7 +1181,10 @@ defmodule AlterneraProxy.Testing.TestExecutor do
     # Evaluate all assertions using the Evaluator (with variable substitution)
     {status, assertion_results} =
       Evaluator.evaluate(
-        merge_request_assertions(test.assertions),
+        # Registry schemas as live traffic reads them (`AssertionSchemas`).
+        test.assertions
+        |> merge_request_assertions()
+        |> AssertionSchemas.resolve(tenant_id, :live),
         request,
         response_with_body,
         variables: variables,

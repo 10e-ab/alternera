@@ -24,7 +24,7 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
     action :list_schemas, :map do
       description """
       List the tenant's stored JSON Schemas: name, description, labels, revision and
-      what refers to each (steps and other schemas). A step or schema refers
+      what refers to each (steps, parameters, other schemas, API definitions, tests and pipeline tests). A step or schema refers
       to one as {"$ref": "registry:<name>"}. Bodies are left out; get_schema
       reads one.
       """
@@ -294,4 +294,8 @@ defmodule AlterneraProxy.Mcp.SchemaTools do
   defp use_text(%{kind: :schema, name: name}), do: "schema #{name}"
 
   defp use_text(%{kind: :definition, definition_name: name}), do: "API definition #{name}"
+  defp use_text(%{kind: :test, test_name: name}), do: "test #{name}"
+
+  defp use_text(%{kind: :pipeline_test, test_name: name, pipeline_name: pipeline}),
+    do: "pipeline test #{name}" <> if(pipeline, do: " of pipeline #{pipeline}", else: "")
 end

@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   alias AlterneraProxy.Pipelines.TestRun.Compare
   alias AlterneraProxy.SystemActor
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
+  alias AlterneraProxy.Testing.AssertionSchemas
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTestResult
@@ -268,7 +269,10 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
   def stored_form(%{} = pipeline), do: pipeline
 
-  @doc "A stored test as `TestRun.run/3` takes it."
+  @doc """
+  A stored test as `TestRun.run/3` takes it, its `json_schema`
+  expectations' registry schemas embedded (`AssertionSchemas.resolve/3`).
+  """
   @spec test_input(PipelineTest.t(), String.t()) :: map()
   def test_input(%PipelineTest{} = test, tenant_id) do
     stubs = List.wrap(test.stubs)
@@ -282,7 +286,12 @@ defmodule AlterneraProxy.Testing.PipelineTests do
         |> Enum.filter(&(&1.kind == :call))
         |> Enum.map(&Map.update!(Map.from_struct(&1), :pipeline_id, fn id -> to_string(id) end)),
       seed: Enum.map(test.store_seed || [], &seed_entry/1),
-      expectations: drop_ignored_headers(test.expectations, ignored_headers(test)),
+      # A json_schema assertion's registry schemas read as the newest,
+      # as a pipeline test reads them (`AssertionSchemas`).
+      expectations:
+        test.expectations
+        |> drop_ignored_headers(ignored_headers(test))
+        |> AssertionSchemas.resolve(tenant_id, :newest),
       ignore_fields: ignore_fields(test, tenant_id)
     }
   end

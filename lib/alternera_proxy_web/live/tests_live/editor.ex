@@ -1299,7 +1299,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
 
     socket =
       socket
-      |> assign(:exchange_data, exchange_data)
+      |> assign(:exchange_data, with_tenant(exchange_data, socket))
       |> assign(:condition_match_status, condition_match_status)
       |> assign(:available_variables, available_variables)
       |> assign(:available_environments, available_environments)
@@ -4022,7 +4022,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
               socket =
                 socket
                 |> assign(:test, updated_test)
-                |> assign(:exchange_data, exchange_data)
+                |> assign(:exchange_data, with_tenant(exchange_data, socket))
                 |> assign(:exchange_id_input, "")
 
               {:noreply, socket}
@@ -4061,7 +4061,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     socket =
       socket
       |> assign(:test, updated_test)
-      |> assign(:exchange_data, exchange_data)
+      |> assign(:exchange_data, with_tenant(exchange_data, socket))
 
     {:noreply, socket}
   end
@@ -8859,4 +8859,12 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     do: Enum.any?(errors, &match?(%Ash.Error.Query.NotFound{}, &1))
 
   defp exchange_not_found?(_error), do: false
+
+  # The preview's tenant rides with its exchange, so a json_schema
+  # assertion's registry schemas are read for it (`AssertionBuilder`
+  # `evaluate_assertion_live/2`, `Testing.AssertionSchemas`).
+  defp with_tenant(exchange_data, socket) when is_map(exchange_data),
+    do: Map.put(exchange_data, :tenant_id, socket.assigns[:tenant_id])
+
+  defp with_tenant(exchange_data, _socket), do: exchange_data
 end

@@ -35,6 +35,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
   alias AlterneraProxy.Testing.AssertionHelpers
   alias AlterneraProxy.Testing.Assertions.Evaluator
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
+  alias AlterneraProxy.Testing.AssertionSchemas
   alias AlterneraProxy.Testing.Review
   alias AlterneraProxy.Testing.Review.Assertions, as: ReviewAssertions
   alias AlterneraProxy.Testing.Test
@@ -167,7 +168,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
           actual = item["actual"] || item[:actual]
 
           if id do
-            Map.put(acc, id, assertion_state(test.assertions, id, actual, globals))
+            Map.put(acc, id, assertion_state(test, id, actual, globals))
           else
             acc
           end
@@ -175,9 +176,14 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
     end
   end
 
-  defp assertion_state(assertions, id, actual, globals) do
-    with config when is_map(config) <- AssertionHelpers.find_assertion_by_id(assertions, id),
-         config = IgnoreFields.apply_global(config, globals),
+  # A json_schema assertion's registry schemas are read as they are now
+  # (`AssertionSchemas`), as the re-check asks whether it holds now.
+  defp assertion_state(test, id, actual, globals) do
+    with config when is_map(config) <- AssertionHelpers.find_assertion_by_id(test.assertions, id),
+         config =
+           config
+           |> IgnoreFields.apply_global(globals)
+           |> AssertionSchemas.resolve(Map.get(test, :tenant_id), :newest),
          {:ok, request, response} <- synthetic_exchange(config, actual) do
       case Evaluator.evaluate_single_assertion(config, request, response) do
         {:ok, _details} -> :passing
