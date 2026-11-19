@@ -6626,10 +6626,18 @@ newest bodies.
 
 `lookup/2` reads per name, as a single step's preparation needs. A whole
 list's preparation (`Engine`'s list and candidates, the compiler) reads
-ahead instead: `SchemaRegistry.snapshot/2` reads every stored body, or
-every pinned revision's, in one query and answers from that map, and
-`Runner.Prepare` takes it as `identity.schema_lookup` in place of a lookup
-per step.
+ahead instead, through `SchemaRegistry.with_snapshot/3`: on the first name
+any step, parameter or definition of the list asks for, it reads every
+stored body, or every pinned revision's, in one query, and answers from
+that. A list that names no schema reads none. What it read sits in an ETS
+table the caller owns, one row per name, so a lookup copies one body and
+the read runs in the caller's process (its transaction, and in tests its
+sandbox); the table is deleted when the list is prepared, and a lookup
+kept past that answers every name missing, with an error logged.
+`Runner.Prepare`
+takes the lookup as `identity.schema_lookup` in place of a lookup per
+step. `snapshot/2` is the same read made up front, for the callers that
+walk a definition's references (its releases, the drift report).
 
 Both wrap the stored lookup for references that carry a version
 (`Closure.split_version/1`: `registry:shop/Order@^1.4`). `@draft` reads the
@@ -6642,7 +6650,8 @@ jsonb path). The body's own unversioned references are rewritten to
 `<name>@<namespace>=<version>` (`SchemaRegistry.pin_references/2`, data
 keywords left alone), which `pick/4` reads as that exact release, so the
 closure of a versioned reference is the release's. `snapshot/2` reads the
-index once; `lookup/2` on the first versioned name of each call. A lookup
+index once, `with_snapshot/3` once on the first versioned name, and
+`lookup/2` on the first versioned name of each call. A lookup
 may answer `{:error, reason}`, which `Closure.resolve/2` reports with the
 name.
 

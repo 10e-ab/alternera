@@ -207,20 +207,22 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
     rows = Enum.map(pipelines, &{&1, candidate_row(&1)})
 
-    # The registry's bodies read once for the rows prepared again
-    # (`SchemaRegistry.snapshot/2`), and not at all when none is.
-    lookup =
-      if Enum.all?(rows, fn {_pipeline, row} -> Map.has_key?(known, row) end),
-        do: nil,
-        else: SchemaRegistry.snapshot(tenant_id, :newest)
-
-    entries =
+    prepare = fn lookup ->
       Enum.map(rows, fn {pipeline, row} ->
         case Map.fetch(known, row) do
           {:ok, prepared} -> {row, prepared, :known}
           :error -> {row, compile_pipeline(pipeline, :newest, lookup), :new}
         end
       end)
+    end
+
+    # The registry's bodies read once for the rows prepared again, and only
+    # when one of their steps names one (`SchemaRegistry.with_snapshot/3`);
+    # with none prepared again, nothing is set up to read them.
+    entries =
+      if Enum.all?(rows, fn {_pipeline, row} -> Map.has_key?(known, row) end),
+        do: prepare.(nil),
+        else: SchemaRegistry.with_snapshot(tenant_id, :newest, prepare)
 
     if Enum.any?(entries, &(elem(&1, 2) == :new)) or length(entries) != map_size(known) do
       :ets.insert(
@@ -746,9 +748,11 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
   defp read_now(tenant_id) do
     with {:ok, pipelines} <- fetch_pipelines_inline(tenant_id) do
-      # The registry's bodies read once for the whole list.
-      lookup = if pipelines != [], do: SchemaRegistry.snapshot(tenant_id, :live)
-      {:ok, Enum.map(pipelines, &compile_pipeline(&1, :live, lookup))}
+      # The registry's bodies read once for the whole list, and only when a
+      # step names one (`SchemaRegistry.with_snapshot/3`).
+      SchemaRegistry.with_snapshot(tenant_id, :live, fn lookup ->
+        {:ok, Enum.map(pipelines, &compile_pipeline(&1, :live, lookup))}
+      end)
     end
   end
 
@@ -1137,7 +1141,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # `schemas`: the registry bodies the steps read (`SchemaRegistry`):
   # `:live` for the list everyone gets, `:newest` for preview traffic.
   # `lookup`, when given, is those bodies read ahead for a whole list
-  # (`SchemaRegistry.snapshot/2`).
+  # (`SchemaRegistry.with_snapshot/3`).
   defp compile_pipeline(pipeline, schemas, lookup) do
     identity =
       %{

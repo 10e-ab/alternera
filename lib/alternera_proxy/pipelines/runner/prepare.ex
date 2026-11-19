@@ -1600,7 +1600,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   # The registry bodies the traffic it is prepared for reads: the one
   # lookup a whole list's preparation read ahead (`:schema_lookup`,
-  # `SchemaRegistry.snapshot/2`), else one for this step.
+  # `SchemaRegistry.with_snapshot/3`), else one for this step.
   defp schema_lookup(identity) do
     Map.get(identity, :schema_lookup) ||
       SchemaRegistry.lookup(Map.get(identity, :tenant_id), Map.get(identity, :schemas, :live))

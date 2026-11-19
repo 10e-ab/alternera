@@ -89,6 +89,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
       case mode do
         :eager -> constant(release_index(tenant_id, source))
         :lazy -> fn -> release_index(tenant_id, source) end
+        {:once, table} -> fn -> release_index_once(table, tenant_id, source) end
       end
 
     fn name ->
@@ -105,6 +106,18 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
   end
 
   defp constant(value), do: fn -> value end
+
+  defp release_index_once(table, tenant_id, source) do
+    case row(table, :releases) do
+      {:ok, index} ->
+        index
+
+      :error ->
+        index = release_index(tenant_id, source)
+        :ets.insert(table, {:releases, index})
+        index
+    end
+  end
 
   defp release_index(tenant_id, source) do
     with {:ok, entries} <- Versions.index(tenant_id),
@@ -176,29 +189,127 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
   @doc """
   `lookup/2` read ahead: every body a name may stand for, read at once (one
   query, and one for the active release's pins under release control), so
-  a lookup is a map read. For preparing a tenant's whole list, where a
-  lookup per step would read the release and each body again for every
-  step; `Runner.Prepare` takes it as the identity's `:schema_lookup`. A
-  failed read is logged and every name is missing, as in `lookup/2`.
+  a lookup is a map read, for a caller that walks many references. A
+  tenant's whole list is prepared with `with_snapshot/3`, which reads the
+  same only when a name is asked for. A failed read is logged and every
+  name is missing, as in `lookup/2`.
   """
   @spec snapshot(String.t() | nil, source()) :: Closure.lookup()
   def snapshot(nil, _source), do: fn _name -> :error end
 
-  def snapshot(tenant_id, source),
-    do: versioned(tenant_id, source, stored_snapshot(tenant_id, source), :eager)
+  def snapshot(tenant_id, source) do
+    base =
+      case stored_bodies(tenant_id, source) do
+        {:ok, bodies, pins} ->
+          read = {:read, pins != nil}
+          pins = pins || %{}
+          body = &Map.fetch(bodies, &1)
+          pin = &Map.fetch(pins, &1)
+          &stored_body(tenant_id, &1, read, body, pin)
 
-  defp stored_snapshot(tenant_id, :newest) do
-    case newest_bodies(tenant_id) do
-      {:ok, bodies} -> &Map.fetch(bodies, &1)
-      :error -> fn _name -> :error end
+        :error ->
+          fn _name -> :error end
+      end
+
+    versioned(tenant_id, source, base, :eager)
+  end
+
+  @doc """
+  `fun` given `snapshot/2`'s lookup, read on the first name it is asked
+  for rather than up front: a whole list prepared with it reads no schema
+  when none of its steps, parameters or definitions names one, and every
+  body once when any does. What it read is kept for the length of `fun` in
+  a table the caller owns, one row per name, so a lookup copies only the
+  body it asks for, and the read is the caller's (its transaction, its
+  sandbox). The table is deleted when `fun` returns; the lookup is not
+  meant to be kept, and one called after answers every name missing, with
+  an error logged. Returns what `fun` returns.
+  """
+  @spec with_snapshot(String.t() | nil, source(), (Closure.lookup() -> result)) :: result
+        when result: term()
+  def with_snapshot(nil, source, fun), do: fun.(snapshot(nil, source))
+
+  def with_snapshot(tenant_id, source, fun) do
+    table = :ets.new(__MODULE__, [:set, :public, read_concurrency: true])
+
+    base = fn name ->
+      stored_body(
+        tenant_id,
+        name,
+        read_once(table, tenant_id, source),
+        &row(table, {:body, &1}),
+        &row(table, {:pin, &1})
+      )
+    end
+
+    lookup = versioned(tenant_id, source, base, {:once, table})
+
+    try do
+      fun.(&kept_lookup(lookup, table, tenant_id, &1))
+    after
+      :ets.delete(table)
     end
   end
 
-  defp stored_snapshot(tenant_id, :live) do
+  # `lookup` of `name`, or missing (logged) once `with_snapshot/3`'s table
+  # is gone: the lookup was kept past the list it was made for.
+  defp kept_lookup(lookup, table, tenant_id, name) do
+    if :ets.info(table, :id) == :undefined do
+      Logger.error(
+        "A schema lookup of tenant #{tenant_id} was called after its list was prepared; " <>
+          "#{name} is missing"
+      )
+
+      :error
+    else
+      lookup.(name)
+    end
+  end
+
+  defp read_once(table, tenant_id, source) do
+    case :ets.lookup(table, :stored) do
+      [{:stored, read}] ->
+        read
+
+      [] ->
+        read =
+          case stored_bodies(tenant_id, source) do
+            {:ok, bodies, pins} ->
+              :ets.insert(table, Enum.map(bodies, fn {name, body} -> {{:body, name}, body} end))
+              :ets.insert(table, Enum.map(pins || %{}, fn {name, rev} -> {{:pin, name}, rev} end))
+              {:read, pins != nil}
+
+            :error ->
+              :error
+          end
+
+        :ets.insert(table, {:stored, read})
+        read
+    end
+  end
+
+  defp row(table, key) do
+    case :ets.lookup(table, key) do
+      [{^key, value}] -> {:ok, value}
+      [] -> :error
+    end
+  end
+
+  # The bodies `source` traffic reads, by name, and the release's pins
+  # under release control (nil without it): `{:ok, bodies, pins}`, or
+  # `:error` (logged) when a read fails.
+  defp stored_bodies(tenant_id, :newest) do
+    case newest_bodies(tenant_id) do
+      {:ok, bodies} -> {:ok, bodies, nil}
+      :error -> :error
+    end
+  end
+
+  defp stored_bodies(tenant_id, :live) do
     case pinned(tenant_id) do
-      {:ok, nil} -> stored_snapshot(tenant_id, :newest)
-      {:ok, pins} -> pinned_snapshot(tenant_id, pins)
-      :error -> fn _name -> :error end
+      {:ok, nil} -> stored_bodies(tenant_id, :newest)
+      {:ok, pins} -> pinned_bodies(tenant_id, pins)
+      :error -> :error
     end
   end
 
@@ -239,9 +350,9 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
     end
   end
 
-  defp pinned_snapshot(_tenant_id, pins) when map_size(pins) == 0, do: fn _name -> :error end
+  defp pinned_bodies(_tenant_id, pins) when map_size(pins) == 0, do: {:ok, %{}, pins}
 
-  defp pinned_snapshot(tenant_id, pins) do
+  defp pinned_bodies(tenant_id, pins) do
     {names, revisions} = pins |> Enum.to_list() |> Enum.unzip()
 
     case SQL.query(
@@ -258,8 +369,7 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
            [Ecto.UUID.dump!(tenant_id), names, revisions]
          ) do
       {:ok, %{rows: rows}} ->
-        bodies = Map.new(rows, fn [name, body] -> {name, body} end)
-        &pinned_from(tenant_id, pins, bodies, &1)
+        {:ok, Map.new(rows, fn [name, body] -> {name, body} end), pins}
 
       {:error, error} ->
         Logger.error(
@@ -267,16 +377,22 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
             inspect(error)
         )
 
-        fn _name -> :error end
+        :error
     end
   end
 
-  # A name the release did not pin is missing; one it pinned whose revision
-  # has no version is an error worth a log line.
-  defp pinned_from(tenant_id, pins, bodies, name) do
-    case {Map.fetch(bodies, name), Map.fetch(pins, name)} do
-      {{:ok, %{} = body}, _pinned} ->
-        {:ok, body}
+  # `name`'s body from what `snapshot/2` or `with_snapshot/3` read
+  # (`{:read, pinned?}`, or `:error` when the read failed): `body` and `pin`
+  # fetch one name. Without release control the stored row answers. Under
+  # it, a name the release did not pin is missing, and one it pinned whose
+  # revision has no version is an error worth a log line.
+  defp stored_body(_tenant_id, _name, :error, _body, _pin), do: :error
+  defp stored_body(_tenant_id, name, {:read, false}, body, _pin), do: body.(name)
+
+  defp stored_body(tenant_id, name, {:read, true}, body, pin) do
+    case {body.(name), pin.(name)} do
+      {{:ok, %{} = found}, _pinned} ->
+        {:ok, found}
 
       {_none, {:ok, revision}} ->
         Logger.error("No revision #{revision} of schema #{name} of tenant #{tenant_id}")

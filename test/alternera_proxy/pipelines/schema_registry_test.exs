@@ -9,7 +9,10 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.LogLevelHelpers
+  alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Declarations
+  alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Pipelines.Releases
@@ -306,6 +309,112 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
     end
   end
 
+  describe "a list's read-ahead" do
+    # The reads of the tenant's stored schema bodies, by whichever process
+    # makes them (`Engine` may read a list in a task).
+    defp counting_body_reads(ctx, fun) do
+      counter = :counters.new(1, [])
+      tenant = Ecto.UUID.dump!(ctx.tenant.id)
+      handler = "schema-body-reads-#{System.unique_integer()}"
+
+      :telemetry.attach(
+        handler,
+        [:alternera_proxy, :repo, :query],
+        fn _event, _measurements, metadata, _config ->
+          with query when is_binary(query) <- metadata[:query],
+               true <- query =~ "FROM pipeline_schemas WHERE",
+               [^tenant | _] <- metadata[:params] do
+            :counters.add(counter, 1, 1)
+          end
+        end,
+        nil
+      )
+
+      try do
+        result = fun.()
+        {result, :counters.get(counter, 1)}
+      after
+        :telemetry.detach(handler)
+      end
+    end
+
+    defp prepare_with_snapshot(ctx, steps) do
+      SchemaRegistry.with_snapshot(ctx.tenant.id, :newest, fn lookup ->
+        prepared_error(steps, %{tenant_id: ctx.tenant.id, schemas: :newest, schema_lookup: lookup})
+      end)
+    end
+
+    test "reads no schema for steps that name none", ctx do
+      {:ok, _order} = create(ctx, "shop/Order", @order)
+
+      {prepared, reads} =
+        counting_body_reads(ctx, fn -> prepare_with_snapshot(ctx, [validate_step(@order)]) end)
+
+      refute prepared =~ "no schema named"
+      assert reads == 0
+    end
+
+    test "reads every body once for all the names asked, as snapshot/2 answers", ctx do
+      {:ok, _order} = create(ctx, "shop/Order", @order)
+      {:ok, _line} = create(ctx, "shop/Line", %{"type" => "object"})
+
+      {answers, reads} =
+        counting_body_reads(ctx, fn ->
+          SchemaRegistry.with_snapshot(ctx.tenant.id, :newest, fn lookup ->
+            Enum.map(["shop/Order", "shop/Line", "shop/Nope", "shop/Order"], lookup)
+          end)
+        end)
+
+      snapshot = SchemaRegistry.snapshot(ctx.tenant.id, :newest)
+      assert answers == Enum.map(["shop/Order", "shop/Line", "shop/Nope", "shop/Order"], snapshot)
+      assert [{:ok, @order} | _] = answers
+      assert reads == 1
+    end
+
+    test "a step that names a schema reads it from the read-ahead", ctx do
+      {:ok, _order} = create(ctx, "shop/Order", @order)
+      steps = [validate_step(%{"$ref" => "registry:shop/Order"})]
+
+      {prepared, reads} = counting_body_reads(ctx, fn -> prepare_with_snapshot(ctx, steps) end)
+
+      refute prepared =~ "no schema named"
+      assert reads == 1
+    end
+
+    test "returns what the function returns; a lookup kept past it finds nothing", ctx do
+      {:ok, _order} = create(ctx, "shop/Order", @order)
+
+      {result, lookup} =
+        SchemaRegistry.with_snapshot(ctx.tenant.id, :newest, fn lookup -> {:done, lookup} end)
+
+      assert result == :done
+      LogLevelHelpers.raise_module_level(SchemaRegistry, :error)
+
+      assert ExUnit.CaptureLog.capture_log(fn ->
+               assert lookup.("shop/Order") == :error
+             end) =~ "called after its list was prepared"
+    end
+
+    test "the engine's list reads no schema unless a step names one", ctx do
+      Pipelines.Cache.clear(ctx.tenant.id)
+      on_exit(fn -> Engine.erase_pipelines(ctx.tenant.id) end)
+      {:ok, _order} = create(ctx, "shop/Order", @order)
+      plain = pipeline!(ctx, [validate_step(@order)])
+
+      assert {[_], 0} = counting_body_reads(ctx, fn -> Engine.tenant_pipelines(ctx.tenant.id) end)
+
+      Ash.destroy!(plain, tenant: ctx.tenant.id, authorize?: false)
+      pipeline!(ctx, [validate_step(%{"$ref" => "registry:shop/Order"})])
+      Pipelines.Cache.clear(ctx.tenant.id)
+
+      assert {[_], 1} = counting_body_reads(ctx, fn -> Engine.tenant_pipelines(ctx.tenant.id) end)
+    end
+
+    test "without a tenant every name is missing" do
+      assert SchemaRegistry.with_snapshot(nil, :live, & &1.("shop/Order")) == :error
+    end
+  end
+
   describe "with release control on" do
     defp release!(ctx, opts \\ []) do
       {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, opts)
@@ -313,11 +422,13 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistryTest do
       active
     end
 
-    # What `source` traffic reads for `name`, which the read-ahead lookup a
-    # whole list's preparation takes (`snapshot/2`) answers alike.
+    # What `source` traffic reads for `name`, which the read-ahead lookups
+    # a whole list's preparation takes (`snapshot/2`, `with_snapshot/3`)
+    # answer alike.
     defp read(ctx, source, name) do
       one = SchemaRegistry.lookup(ctx.tenant.id, source).(name)
       assert SchemaRegistry.snapshot(ctx.tenant.id, source).(name) == one
+      assert SchemaRegistry.with_snapshot(ctx.tenant.id, source, & &1.(name)) == one
       one
     end
 
