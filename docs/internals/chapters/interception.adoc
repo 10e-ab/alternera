@@ -1647,6 +1647,31 @@ of the execution summary, so the record says what of a step was not
 applied; the pipeline editor shows them under a stored step that is
 unchanged.
 
+[[pipeline-phases]]
+A pipeline runs in up to four phases, two per side: `:request` and
+`:request_body`, `:response` and `:response_body`. A side's head phase
+runs as soon as its head is parsed, and its body phase only once a body
+is held and decoded. The split follows from streaming: the head decides
+what cannot wait for a body the proxy may never hold (the URL, the
+upstream, an answer or a refusal), and a body no step needs is not held
+at all (<<streaming-steps>>). Which phases a step runs in is its prepared
+`needs`, from `Signature.requirements/1` for a plugin: its side's body
+phase when it reads or writes that side's own body, else its side's head
+phase. The request head runs in the cascade (`cascade_step/2`, through
+`run_request/2`); a door reaches the other three through
+`Interceptors.PipelineHook`: `run_response/3` from
+`Streaming.ResponsePipelineTransforms`, `run_body/6` from
+`Streaming.BodyRewrite`, each only when `needs_phase?/2` names that phase
+for the applied pipelines (or, for the response head, a response cache
+is the pivot). A side with head and body steps is therefore walked twice,
+the body steps marked `:skipped` in the first walk; every head step of a
+side runs before any of its body steps, whatever their order on screen,
+apart from the steps that move or run in both phases described below
+(`checks_head`, any-phase, `follows?`). On HTTP/2 the later phases run in
+a task the codec waits on without blocking (<<h2-pending-phase>>); a body
+the codec cannot hold still gets its body phase where a step must run
+(<<body-transformations>>).
+
 In each phase the runner walks the phase's side depth first: the
 request side in the request phases, the response side in the response
 phases (`section_nodes/2`). In a head phase every node of the side gets an outcome (a step
