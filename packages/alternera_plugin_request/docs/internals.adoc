@@ -120,8 +120,16 @@ each retry writes it again.
 The plugin turns a status outside `success_statuses` into `http_status`
 with the status as the error's, follows at most five same-origin
 redirects when `follow_redirects` is on, and retries per `retry`
-(`max_attempts` 1 to 5, `delay_ms` 0 to 10,000, `backoff`, `on`), each
-attempt and delay within the step's time. Its summary carries `calls`
+(`max_attempts` 1 to 5, `delay_ms` 0 to 10,000, `backoff`, `on`,
+`attempt_timeout_ms` 1 to 600,000), each attempt and delay within the
+step's time. `attempts/6` gives an attempt the step's deadline, or with
+`attempt_timeout_ms` the earlier of that and its own
+(`attempt_deadline/2`), which `follow/7` hands the call as `timeout_ms`
+and its redirects share. A `timeout` that comes back once the attempt's
+own deadline has passed is renamed "no complete response within the
+attempt's N ms" (`attempt_timed_out/3`); one that came back earlier, or
+at the step's deadline, keeps its message. Whether another attempt goes
+ahead is still measured against the step's deadline. Its summary carries `calls`
 (`exchange_id`, `method`, `url`, `status`, `time_ms`, `time_us`,
 `attempt`), `attempts` and `outbound_us`, the calls' `time_us` summed: the
 exchange's outbound pipeline time (xref:index.adoc#recording[Recording]). A failed step carries

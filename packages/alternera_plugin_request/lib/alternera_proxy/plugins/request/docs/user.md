@@ -274,7 +274,15 @@ followed, each a call of its own. A `303`, and a `301` or `302` after a
 (`none`, `linear`, `exponential`), on the outcomes **Retry on** lists
 (`5xx`, `4xx`, `connection`, `timeout`, `unavailable`, `tls`). Every
 attempt and every delay counts against the step's **Timeout**; the
-forward side does not retry the call again. A retry sends the call again
+forward side does not retry the call again. Without an **Attempt timeout
+(ms)** (`attempt_timeout_ms`, 1 to 600,000) an attempt may take all of the
+step's time that is left, so a service that holds the first call leaves
+none for a retry. With one, an attempt (its redirects included) that has
+no complete response after that long fails as `timeout` ("no complete
+response within the attempt's … ms"), and the next attempt goes ahead
+when **Retry on** lists `timeout`; the step's **Timeout** still ends them
+all. Give it room for the attempts you want: three attempts of 4,000 ms
+with their delays fit in a 15,000 ms step. A retry sends the call again
 as it was, body and method included, whatever the method: retry a `POST`
 only when the service tolerates receiving it twice (a `timeout` may mean
 the first one arrived). When a `429` or `503` asks for a pause with

@@ -68,8 +68,12 @@ defmodule AlterneraProxy.Plugins.Request do
   `retry` re-sends the call: at most `max_attempts` attempts, `delay_ms`
   between them growing by `backoff`, on the outcomes `on` lists (`5xx`,
   `4xx`, `connection`, `timeout`, `unavailable`, `tls`). Every attempt and
-  delay counts against the step's timeout (FR-046). The forward side does
-  not retry a call again (one level).
+  delay counts against the step's timeout (FR-046). `attempt_timeout_ms`,
+  when set, also ends each attempt (its redirects included) after that
+  long, as a `timeout`, so a call the service holds does not take the time
+  the next attempt needs; without it an attempt may take all the step's
+  time that is left. The forward side does not retry a call again (one
+  level).
 
   The summary carries `calls` (each call's exchange id, method, URL,
   status, time and attempt) and `attempts` (FR-050). A failed step keeps
@@ -180,6 +184,8 @@ defmodule AlterneraProxy.Plugins.Request do
   @retry_on ~w(5xx 4xx connection timeout unavailable tls)
   @max_attempts 5
   @max_delay_ms 10_000
+  # A step's own timeout is at most this long (`Pipelines.Step`).
+  @max_attempt_timeout_ms 600_000
   @max_redirects 5
   @redirect_statuses [301, 302, 303, 307, 308]
 
@@ -630,19 +636,28 @@ defmodule AlterneraProxy.Plugins.Request do
   defp retry(settings) do
     case Map.get(settings, "retry") do
       nil ->
-        {:ok, %{max_attempts: 1, delay_ms: 0, backoff: "none", on: []}}
+        {:ok, %{max_attempts: 1, delay_ms: 0, backoff: "none", on: [], attempt_timeout_ms: nil}}
 
       %{} = retry ->
         max = Map.get(retry, "max_attempts", 1)
         delay = Map.get(retry, "delay_ms", 0)
         backoff = Map.get(retry, "backoff", "none")
         on = Map.get(retry, "on", ["5xx", "connection", "timeout"])
+        attempt_timeout = Map.get(retry, "attempt_timeout_ms")
 
         with :ok <- check_max_attempts(max),
              :ok <- check_delay(delay),
              :ok <- check_backoff(backoff),
-             :ok <- check_retry_on(on) do
-          {:ok, %{max_attempts: max, delay_ms: delay, backoff: backoff, on: on}}
+             :ok <- check_retry_on(on),
+             :ok <- check_attempt_timeout(attempt_timeout) do
+          {:ok,
+           %{
+             max_attempts: max,
+             delay_ms: delay,
+             backoff: backoff,
+             on: on,
+             attempt_timeout_ms: attempt_timeout
+           }}
         end
 
       _ ->
@@ -655,6 +670,14 @@ defmodule AlterneraProxy.Plugins.Request do
 
   defp check_delay(delay) when is_integer(delay) and delay in 0..@max_delay_ms, do: :ok
   defp check_delay(_delay), do: {:error, "retry delay_ms is 0 to #{@max_delay_ms}"}
+
+  defp check_attempt_timeout(nil), do: :ok
+
+  defp check_attempt_timeout(ms) when is_integer(ms) and ms in 1..@max_attempt_timeout_ms,
+    do: :ok
+
+  defp check_attempt_timeout(_ms),
+    do: {:error, "retry attempt_timeout_ms is 1 to #{@max_attempt_timeout_ms}"}
 
   defp check_backoff(backoff) when backoff in @backoffs, do: :ok
 
@@ -1323,7 +1346,16 @@ defmodule AlterneraProxy.Plugins.Request do
   ## Attempts, statuses and redirects
 
   defp attempts(request, opts, context, deadline, attempt, calls) do
-    {result, calls} = follow(request, opts, context, deadline, attempt, 0, calls)
+    {result, calls} =
+      case attempt_deadline(opts.retry, deadline) do
+        ^deadline ->
+          follow(request, opts, context, deadline, attempt, 0, calls)
+
+        own ->
+          request
+          |> follow(opts, context, own, attempt, 0, calls)
+          |> attempt_timed_out(own, opts.retry.attempt_timeout_ms)
+      end
 
     if attempt < opts.retry.max_attempts and retry?(result, opts.retry.on) do
       delay = max(delay_ms(opts.retry, attempt), retry_after_ms(result))
@@ -1338,6 +1370,26 @@ defmodule AlterneraProxy.Plugins.Request do
       {result, calls}
     end
   end
+
+  # When an attempt has a time of its own (`attempt_timeout_ms`), it ends
+  # at that or at the step's, whichever comes first; the step's deadline
+  # itself when the step's comes first, so a timeout then is the step's.
+  defp attempt_deadline(%{attempt_timeout_ms: nil}, deadline), do: deadline
+
+  defp attempt_deadline(%{attempt_timeout_ms: ms}, deadline),
+    do: min(deadline, System.monotonic_time(:millisecond) + ms)
+
+  # A timeout of an attempt cut off by its own time says so: the step's
+  # time may be far from over, and the next attempt goes ahead. A timeout
+  # that came back before then (the service's own) keeps its message.
+  defp attempt_timed_out({{:error, "timeout", _message, status}, calls} = result, own, ms) do
+    if remaining(own) == 0,
+      do:
+        {{:error, "timeout", "no complete response within the attempt's #{ms} ms", status}, calls},
+      else: result
+  end
+
+  defp attempt_timed_out(result, _own, _ms), do: result
 
   # One attempt (`Outbound.call/3`), past the guards of the containers
   # around the step (`Pipelines.Guards`): what came back is reported to

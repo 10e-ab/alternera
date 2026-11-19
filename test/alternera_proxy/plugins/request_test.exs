@@ -44,6 +44,17 @@ defmodule AlterneraProxy.Plugins.RequestTest do
           Process.sleep(ms)
           {:ok, %{status: 200, headers: [], body: "late", exchange_id: "late"}}
 
+        # A service that holds the call `ms`, cut off at the call's time as
+        # the forward side does.
+        {:hold, ms} ->
+          if ms > call.timeout_ms do
+            Process.sleep(call.timeout_ms)
+            {:error, "timeout", "no complete response within the step's timeout"}
+          else
+            Process.sleep(ms)
+            {:ok, %{status: 200, headers: [], body: "held", exchange_id: "held"}}
+          end
+
         :crash ->
           raise "the stub crashed"
 
@@ -127,6 +138,13 @@ defmodule AlterneraProxy.Plugins.RequestTest do
   defp run(settings, request \\ @request, identity \\ %{}),
     do: Runner.run_request(pipeline(:on_receive, settings, identity), request)
 
+  # The step with `retry`, under a step timeout of `timeout_ms`.
+  defp run_within(retry, timeout_ms) do
+    pipeline(:on_receive, settings(%{"retry" => retry}))
+    |> put_in([:flow, :request, Access.at(0), :timeout_ms], timeout_ms)
+    |> Runner.run_request(@request)
+  end
+
   defp vars(%Result{exchange: exchange}), do: exchange.vars
 
   defp summary(%Result{outcomes: outcomes}) do
@@ -204,6 +222,16 @@ defmodule AlterneraProxy.Plugins.RequestTest do
 
       assert {:error, ["Request: retry on lists outcomes of" <> _]} =
                Request.init(settings(%{"retry" => %{"on" => ["sometimes"]}}))
+
+      assert {:ok, %{retry: %{attempt_timeout_ms: nil}}} = Request.init(settings())
+
+      assert {:ok, %{retry: %{attempt_timeout_ms: 2_000}}} =
+               Request.init(settings(%{"retry" => %{"attempt_timeout_ms" => 2_000}}))
+
+      for bad <- [0, 600_001, "2000", 1.5] do
+        assert {:error, ["Request: retry attempt_timeout_ms is 1 to 600000"]} =
+                 Request.init(settings(%{"retry" => %{"attempt_timeout_ms" => bad}}))
+      end
     end
 
     test "it is stopped by its timeout and runs in a task of its own" do
@@ -726,6 +754,47 @@ defmodule AlterneraProxy.Plugins.RequestTest do
 
       assert %Result{status: :error, error: %Error{type: "http_status"}} = result
       assert System.monotonic_time(:millisecond) - started < 1_000
+    end
+
+    test "an attempt held past attempt_timeout_ms is cut off and the next one goes" do
+      # F51: without a time of its own, the held attempt takes all the step's.
+      script([{:hold, 5_000}, {:ok, 200, ~s("ok")}])
+      retry = %{"max_attempts" => 3, "on" => ["timeout"]}
+
+      assert %Result{error: %Error{type: "timeout"}} = run_within(retry, 600)
+      assert_received {:called, _}
+      refute_received {:called, _}
+
+      script([{:hold, 5_000}, {:ok, 200, ~s("ok")}])
+      started = System.monotonic_time(:millisecond)
+      result = run_within(Map.put(retry, "attempt_timeout_ms", 200), 2_000)
+
+      assert result.status == :cont
+      assert System.monotonic_time(:millisecond) - started < 1_000
+
+      assert %{attempts: 2, calls: [%{attempt: 1, status: nil}, %{attempt: 2, status: 200}]} =
+               summary(result)
+    end
+
+    test "attempts all cut off fail as timeout, saying it was the attempt's time" do
+      script([{:hold, 5_000}, {:hold, 5_000}])
+      retry = %{"max_attempts" => 2, "on" => ["timeout"], "attempt_timeout_ms" => 150}
+
+      assert %Result{
+               error: %Error{
+                 type: "timeout",
+                 status: 504,
+                 message: "no complete response within the attempt's 150 ms"
+               }
+             } = run_within(retry, 2_000)
+    end
+
+    test "the step's timeout still ends an attempt whose own time is longer" do
+      script([{:hold, 5_000}])
+      retry = %{"max_attempts" => 2, "on" => ["timeout"], "attempt_timeout_ms" => 4_000}
+
+      assert %Result{error: %Error{type: "timeout", message: message}} = run_within(retry, 300)
+      refute message =~ "attempt's"
     end
 
     @tag :capture_log
