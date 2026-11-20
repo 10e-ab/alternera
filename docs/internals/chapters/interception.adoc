@@ -8083,11 +8083,15 @@ codec's claim for the held body stays, so a body is counted twice.
 
 A task under a heap limit has its peak measured
 (`Plugin.Provisional.HeapPeak`): a meter started in the exchange's
-process before the task traces the task's
-garbage collections in a trace session of its own (the task puts itself
-under it before anything else) and keeps the largest size any of them
-reports, as `max_heap_size` with `include_shared_binaries` counts it,
-and the task's size when it returns. The meter outlives a task killed
+process before the task has the task's garbage collections traced (the
+task puts itself under it before anything else) and keeps the largest
+size any of them reports, as `max_heap_size` with
+`include_shared_binaries` counts it, and the task's size when it
+returns. The collections of every metered process go to one process,
+`HeapPeak.Collector`, which the SDK's application starts
+(`AlterneraProxy.Plugin.Supervisor`) and which keeps one trace session
+for the node: a meter turns that session's trace on for its process and
+off again. The peak outlives a task killed
 at its limit, and the VM reports no collection for the one it kills at,
 so for a kill the runner notes the limit itself. The outcome of a step
 that ran under a heap limit gets `memory_peak_bytes` and
@@ -8098,7 +8102,7 @@ its time. A Script call that takes in more than the inline threshold
 spooled body are metered the same way, in their own processes, and their peak, noted in the process
 that waited for them (`HeapPeak.note/2`), reaches the step's outcome as
 a sandbox's reductions do; a step that holds both keeps the larger. A
-meter costs a process, a trace session and a message per collection (a
+meter costs three calls to the collector and a message per collection (a
 step that parses tens of megabytes collects a few hundred times), so a
 step on a small body, in the exchange's process or in a Request's task,
 is not metered. A claim the budget cannot take is tried again every
@@ -8137,7 +8141,11 @@ claims `min(Content-Length, cap)`, or the cap when the length is not
 declared, and a hold that spools claims no more than its spool
 threshold, the most it keeps in memory (`BodyRewrite.claim_hold/2`; the
 cap is `cap_bytes/1`'s, so a hold at the ceiling without a spool claims at
-most 16 MiB); a refused claim leaves the body not held for the reason
+most 16 MiB). A hold that spools a body of unknown length claims a first
+step instead and its spool grows the claim as the body comes; a step
+the budget refuses spills the spool to its file there and then, so the
+body is held on disk, under the disk budget, rather than given up. A
+refused claim leaves the body not held for the reason
 "held-bytes budget" (`Unheld.budget/0`): a bypassing pipeline's steps
 are skipped and the body goes on untouched, a refusing pipeline's fail
 `body_unavailable`, which a request answers 503 with `Retry-After: 2`

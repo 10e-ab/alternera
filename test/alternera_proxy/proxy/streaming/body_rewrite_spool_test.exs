@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
 
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
 
@@ -164,10 +165,23 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
 
     test "claims at most the spool threshold" do
       spooling = hold(1_000_000)
-      assert {:ok, claim} = BodyRewrite.claim_hold(spooling, 500_000)
+      assert {:ok, claim, _hold} = BodyRewrite.claim_hold(spooling, 500_000)
       HeldBytesBudget.release(claim)
 
-      assert {:ok, claim} = BodyRewrite.claim_hold(spooling, nil)
+      assert {:ok, claim, _hold} = BodyRewrite.claim_hold(spooling, nil)
+      HeldBytesBudget.release(claim)
+    end
+
+    test "with no length known claims a first step and hands the claim to the spool" do
+      threshold = 90_000
+      spooling = Map.update!(hold(1_000_000), :spool, &Keyword.put(&1, :threshold, threshold))
+      held = HeldBytesBudget.stats().held_bytes
+
+      assert {:ok, claim, hold} = BodyRewrite.claim_hold(spooling, nil)
+      first = BodySpool.first_memory_step(threshold)
+      assert first < threshold
+      assert HeldBytesBudget.stats().held_bytes - held == first
+      assert {^claim, ^first} = Keyword.fetch!(hold.spool, :memory_claim)
       HeldBytesBudget.release(claim)
     end
 

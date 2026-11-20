@@ -36,9 +36,9 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   and a string that Luerl doubles with `..` can grow in place, without a
   collection. So the process that asked, which waits for the result
   anyway, has the call process's heap and binaries read every 10 ms, by a
-  short-lived process that sends back their sum (the list of binaries is
-  copied into whoever reads it, and the process that asked is a
-  long-lived connection), and kills it when they pass the limit, and at
+  short-lived process that sends back their sum (`memory/1`; the process
+  that asked is a long-lived connection), and kills it when they pass the
+  limit, and at
   the wall-clock deadline too. It monitors rather than links, so a call killed for its memory
   cannot take the request process with it. When the process that asked
   goes away first (a closed connection), `Script.Reaper` kills the call
@@ -294,9 +294,8 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   end
 
   # The call process's memory is read by a process of its own, which sends
-  # back one number: `Process.info/2` copies a tuple per binary the call
-  # holds into whoever asks, and the process that asked is a long-lived
-  # connection. One reading at a time.
+  # back one number, so the long-lived connection that asked never waits
+  # on the reading. One reading at a time.
   defp measure(%{worker: worker, meter: meter} = call) do
     _ = spawn(fn -> send(meter, {meter, memory(worker)}) end)
     %{call | measuring?: true}
@@ -385,9 +384,10 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
 
   # ── record scripts (046 3c) ───────────────────────────────────────────
 
-  # A record worker resets its state every this many records, and goes when
-  # it has had no batch for this long (a stream its caller dropped).
-  @records_per_reset 1_000
+  # A record worker resets its state every this many records
+  # (`Lua.records_per_reset/0`, a held body's as well), and goes when it has
+  # had no batch for this long (a stream its caller dropped).
+  @records_per_reset Lua.records_per_reset()
   @records_idle_ms 120_000
 
   @typedoc "A running record worker (`start_records/4`)."
@@ -682,12 +682,16 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
 
   # The heap and the reference-counted binaries the worker holds, in
   # bytes: what `include_shared_binaries` counts, read without waiting for
-  # a garbage collection.
+  # a garbage collection. The binaries are the virtual binary heap, a
+  # counter the VM moves as each binary is made or grown, so a string
+  # doubled in place shows at once; it is the sum the `:binary` list gives,
+  # which the worker would build a tuple per binary for, every reading (a
+  # quarter of a call's time on a body of 64,000 records).
   defp memory(worker) do
-    case Process.info(worker, [:total_heap_size, :binary]) do
-      [total_heap_size: words, binary: binaries] ->
-        words * :erlang.system_info(:wordsize) +
-          Enum.reduce(binaries, 0, fn {_id, size, _refs}, sum -> sum + size end)
+    case Process.info(worker, [:total_heap_size, :garbage_collection_info]) do
+      [total_heap_size: words, garbage_collection_info: gc] ->
+        (words + gc[:bin_vheap_size] + gc[:bin_old_vheap_size]) *
+          :erlang.system_info(:wordsize)
 
       nil ->
         0

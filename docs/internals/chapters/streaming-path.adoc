@@ -1344,7 +1344,17 @@ caps alone no longer bound a burst (<<body-hold>>). A codec
 claims the bytes a hold may keep in memory before it holds the body
 (`BodyRewrite.claim_hold/2`): the declared length or the cap, and for a
 hold that spools no more than its spool threshold, since the rest of the
-body goes to a file; a claim that would pass the
+body goes to a file. With no length declared, a hold that spools claims
+only a first step, 64 KiB or its threshold when that is less
+(`BodySpool.first_memory_step/1`), and hands the claim to its spool
+(`:memory_claim`), which grows it (`grow/2`) before it keeps bytes past
+it: by as much again as it has, at least 64 KiB and at most 1 MiB a step,
+never past the threshold. A body of unknown length thus claims about
+what it holds, not the whole threshold. A step the budget refuses moves
+the body to its file at once (`BodyTee.spill_at/2`), so it goes on under
+the disk budget below; with that full too the spool fails as for any
+full disk budget and the body is not held. The claim stays the codec's
+to release. A claim that would pass the
 limit is refused and the pipelines record "held-bytes budget": a
 bypassing pipeline's body goes through untouched, a refusing pipeline's
 request is answered 503 with `Retry-After: 2` and its response 502;

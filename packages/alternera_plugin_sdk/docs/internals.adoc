@@ -1128,8 +1128,12 @@ callback `Plugin.Host` declares.
 * `Provisional.Reductions` and `StepHeap` are a step's work counter and the
   heap limit of a body step. `Provisional.HeapPeak` is the most memory a
   step's process reached: a meter (`start/0`, `watch/2`, `done/1`,
-  `stop/1`) traces the process's garbage collections in a trace session
-  of its own, and the waiting process notes the peak with its limit
+  `stop/1`) has the process's garbage collections traced on the one
+  trace session `HeapPeak.Collector` keeps for the node, and that process
+  keeps the largest size per meter. It is the SDK's only process, started
+  by the SDK's application (`AlterneraProxy.Plugin.Application`), so a
+  package's tests have it too; a trace session per meter took about
+  15 ms a step to take down. The waiting process notes the peak with its limit
   (`note/2`) for the runner to take (`take/0`) onto the step's outcome
   as `memory_peak_bytes` and `memory_limit_bytes`.
 * `memory_factor/1` (optional) is the bytes a step takes at its peak per

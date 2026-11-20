@@ -183,7 +183,9 @@ defmodule AlterneraProxy.Proxy.Streaming.HoldCapTest do
            }
 
     # A hold at the ceiling spools: it claims its threshold from the budget.
-    assert {:ok, claim} = BodyRewrite.claim_hold(Map.put(hold, :spool, threshold: 65_536), nil)
+    assert {:ok, claim, _hold} =
+             BodyRewrite.claim_hold(Map.put(hold, :spool, threshold: 65_536), nil)
+
     HeldBytesBudget.release(claim)
   end
 

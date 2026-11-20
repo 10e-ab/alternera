@@ -3117,12 +3117,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     case BodyRewrite.claim_hold(hold, declared) do
       # A declared length over a refusing hold: refused before the body is
       # held (`refused_or_open/6`).
-      {:ok, claim}
+      {:ok, claim, hold}
       when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
         HeldBytesBudget.release(claim)
         refused_or_open(state, sid, decoded, end_stream?, transformations, hold)
 
-      {:ok, claim} ->
+      {:ok, claim, hold} ->
         state
         |> defer_phase_b(sid, decoded, hold, :transform)
         |> put_held_claim(sid, :request_held_claim, claim)
@@ -5655,12 +5655,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     case BodyRewrite.claim_hold(hold, declared) do
       # A declared length over a refusing hold: refused before the body is
       # read; `handle_response_headers` answers the stop.
-      {:ok, claim}
+      {:ok, claim, hold}
       when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
         HeldBytesBudget.release(claim)
         {refused_response_body(state, sid, decoded, transformations, hold), []}
 
-      {:ok, claim} ->
+      {:ok, claim, hold} ->
         state =
           state
           |> put_held_claim(sid, :response_held_claim, claim)

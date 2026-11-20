@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.StoreConfig
   alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.ScriptStep
   alias AlterneraProxy.TestHelpers
 
@@ -312,6 +313,27 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
       assert {:ok, out, summary} =
                ScriptStep.run(~s([{"id":1}]), records_opts(source), context)
 
+      assert out =~ @secret
+      assert summary.secret_outputs
+      assert summary.header_outputs["body"] == StepVars.secret_mark()
+    end
+
+    test "held: a read in the first record still marks the body past a state reset",
+         %{tenant: t} do
+      # The state goes back to the one after setup every so many records
+      # (`Lua.records_per_reset/0`); what was read before it goes along.
+      source = """
+      function each(r)
+        if r.id == 1 then return obj("id", r.id, "token", store.get("tokens", "partner")) end
+        return obj("id", r.id)
+      end
+      """
+
+      count = Lua.records_per_reset() + 5
+      body = "[" <> Enum.map_join(1..count, ",", &~s({"id":#{&1}})) <> "]"
+      context = Map.put(@records_context, :tenant_id, t)
+
+      assert {:ok, out, summary} = ScriptStep.run(body, records_opts(source), context)
       assert out =~ @secret
       assert summary.secret_outputs
       assert summary.header_outputs["body"] == StepVars.secret_mark()

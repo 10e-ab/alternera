@@ -291,27 +291,42 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   means the codec does not hold the body: it goes through untouched and the
   pipelines record `budget_reason/0`. A hold that spools (`hold.spool`)
   keeps at most its spool threshold in memory, so it claims no more than
-  that. The claim is released with
-  `HeldBytesBudget.release/1` when the codec drops the buffer. The budget
-  logs a refusal itself, once a second, and emits one telemetry event per
-  refusal; the execution's reason is the per-exchange record.
+  that, and with no length known only a first step
+  (`BodySpool.first_memory_step/1`): the hold returned carries the claim
+  in its spool options (`:memory_claim`), and the spool grows it as the
+  body comes, spilling to its file when the budget refuses a step. The
+  claim is released with `HeldBytesBudget.release/1` when the codec drops
+  the buffer. The budget logs a refusal itself, once a second, and emits
+  one telemetry event per refusal; the execution's reason is the
+  per-exchange record.
   """
   @spec claim_hold(hold(), non_neg_integer() | nil) ::
-          {:ok, HeldBytesBudget.claim()} | {:error, :budget_exhausted}
+          {:ok, HeldBytesBudget.claim(), hold()} | {:error, :budget_exhausted}
   def claim_hold(hold, content_length) do
+    known? = is_integer(content_length) and content_length >= 0
     cap = cap_bytes(hold)
+    bytes = if known?, do: min(content_length, cap), else: cap
+    bytes = min(bytes, in_memory_bytes(hold, known?))
 
-    bytes =
-      if is_integer(content_length) and content_length >= 0,
-        do: min(content_length, cap),
-        else: cap
-
-    HeldBytesBudget.claim(min(bytes, in_memory_bytes(hold)))
+    case HeldBytesBudget.claim(bytes) do
+      {:ok, claim} -> {:ok, claim, with_memory_claim(hold, claim, bytes)}
+      {:error, :budget_exhausted} -> {:error, :budget_exhausted}
+    end
   end
 
   # An unlimited cap with no spool is bounded by `cap_bytes/1` already.
-  defp in_memory_bytes(%{spool: opts}) when is_list(opts), do: Keyword.fetch!(opts, :threshold)
-  defp in_memory_bytes(hold), do: cap_bytes(hold)
+  defp in_memory_bytes(%{spool: opts}, true) when is_list(opts),
+    do: Keyword.fetch!(opts, :threshold)
+
+  defp in_memory_bytes(%{spool: opts}, false) when is_list(opts),
+    do: opts |> Keyword.fetch!(:threshold) |> BodySpool.first_memory_step()
+
+  defp in_memory_bytes(hold, _known?), do: cap_bytes(hold)
+
+  defp with_memory_claim(%{spool: opts} = hold, claim, bytes) when is_list(opts),
+    do: %{hold | spool: Keyword.put(opts, :memory_claim, {claim, bytes})}
+
+  defp with_memory_claim(hold, _claim, _bytes), do: hold
 
   @doc """
   The `Content-Length` a header list declares, or nil when it declares none

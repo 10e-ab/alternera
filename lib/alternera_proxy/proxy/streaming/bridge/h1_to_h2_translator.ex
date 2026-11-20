@@ -2618,12 +2618,12 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     case BodyRewrite.claim_hold(hold, declared) do
       # A declared length over a refusing hold: refused before the body is
       # read; `handle_transformed_response_headers/4` answers the stop.
-      {:ok, claim}
+      {:ok, claim, hold}
       when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
         HeldBytesBudget.release(claim)
         refused_response(state, transformations, hold, h1_headers)
 
-      {:ok, claim} ->
+      {:ok, claim, hold} ->
         %{
           state
           | response_rewrite: transformations,

@@ -724,7 +724,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
     test "json.decode builds a table's level only when the script touches it" do
       {:ok, prepared} = Lua.prepare("return 1")
       markers = Lua.markers(prepared.state)
-      long = String.duplicate("x", 64)
+      long = String.duplicate("x", 1_024)
 
       text =
         ~s({"a": [3, 1, "#{long}"], "o": {"x": 1, "y": {"z": "#{long}"}}, "s": "t", "b": [1]})
@@ -733,12 +733,77 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
 
       assert map_size(:luerl.get_private(:json_lazy, st)) == 1
       assert {["t"], st} = Lua.lua_lazy_index([root, "s"], st)
-      # The root is built, and "b", under 64 bytes, with it; "a" and "o"
+      # The root is built, and "b", under 1,024 bytes, with it; "a" and "o"
       # are still text.
       assert map_size(:luerl.get_private(:json_lazy, st)) == 2
 
-      assert Lua.encode_lua(root, st, markers, 1_000) ==
+      assert Lua.encode_lua(root, st, markers, 10_000) ==
                ~s({"a":[3,1,"#{long}"],"o":{"x":1,"y":{"z":"#{long}"}},"s":"t","b":[1]})
+    end
+
+    test "an array of small records builds the records touched, then the rest at once" do
+      {:ok, prepared} = Lua.prepare("return 1")
+      markers = Lua.markers(prepared.state)
+      text = records_text(40)
+
+      {:ok, root, st} = Lua.decode_lazy(text, prepared.state, markers)
+      {[first], st} = Lua.lua_lazy_index([root, 1], st)
+      # The array's level is built with all 40 records still text.
+      assert map_size(:luerl.get_private(:json_lazy, st)) == 40
+      assert {[1], st} = Lua.lua_lazy_index([first, "id"], st)
+      assert map_size(:luerl.get_private(:json_lazy, st)) == 39
+
+      st =
+        Enum.reduce(2..15, st, fn i, st ->
+          record = :luerl_heap.raw_get_table_key(root, i, st)
+          {[^i], st} = Lua.lua_lazy_index([record, "id"], st)
+          st
+        end)
+
+      assert map_size(:luerl.get_private(:json_lazy, st)) == 25
+      record = :luerl_heap.raw_get_table_key(root, 16, st)
+      assert {[16], st} = Lua.lua_lazy_index([record, "id"], st)
+      # The sixteenth touch builds every record left.
+      assert :luerl.get_private(:json_lazy, st) == %{}
+      assert Lua.encode_lua(root, st, markers, 100_000) == text
+    end
+
+    test "records built at once keep the tables the script holds, its edits and key order" do
+      source = """
+      local t = json.decode(res.body)
+      local r20 = t[20]
+      t[2].name = "x"
+      local n = 0
+      for i = 1, 16 do n = n + t[i].id end
+      local same = r20 == t[20]
+      r20.id = 2000
+      return json.encode(arr(n, same, t[2], t[20], t[40]))
+      """
+
+      assert result(source, records_text(40)) ==
+               ~s([136,true,{"id":2,"name":"x","tags":["a"],"z":1,"a":2},) <>
+                 ~s({"id":2000,"name":"n 20","tags":["a"],"z":1,"a":2},) <>
+                 ~s({"id":40,"name":"n 40","tags":["a"],"z":1,"a":2}])
+    end
+
+    test "records built at once inside a pcall that fails keep its edits, as Lua does" do
+      source = """
+      local t = json.decode(res.body)
+      pcall(function()
+        for i = 1, 16 do t[i].id = 0 end
+        error("no")
+      end)
+      t[3].name = "y"
+      return json.encode(t)
+      """
+
+      expected =
+        Enum.reduce(1..16, records_text(40), fn i, text ->
+          String.replace(text, ~s({"id":#{i},), ~s({"id":0,))
+        end)
+
+      assert result(source, records_text(40)) ==
+               String.replace(expected, ~s("name":"n 3"), ~s("name":"y"))
     end
 
     test "json.decode with lazy = false builds every table at once, and reads the same" do
@@ -760,7 +825,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
     end
 
     test "a lazy table is read whole by os.time and as options, and counted as a built one" do
-      pad = String.duplicate(" ", 64)
+      pad = String.duplicate(" ", 1_024)
       date = ~s({"year": 2026, "month": 11, "day": 20, "hour": 0#{pad}})
       assert result("return tostring(os.time(json.decode(res.body)))", date) == "1795132800"
 
@@ -1266,5 +1331,16 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
   defp capture(fun) do
     {result, _log} = with_log(fun)
     result
+  end
+
+  # Records of a few fields, keys out of alphabetical order, the whole over
+  # 1,024 bytes so that json.decode leaves the array lazy.
+  defp records_text(count) do
+    records =
+      Enum.map_join(1..count, ",", fn i ->
+        ~s({"id":#{i},"name":"n #{i}","tags":["a"],"z":1,"a":2})
+      end)
+
+    "[" <> records <> "]"
   end
 end

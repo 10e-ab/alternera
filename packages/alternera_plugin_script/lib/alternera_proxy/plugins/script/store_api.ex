@@ -92,6 +92,17 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   @spec secret_read?(tuple()) :: boolean()
   def secret_read?(st), do: :luerl.get_private(@secret_read, st) == true
 
+  @doc """
+  `to` with what `from` read from secret stores (`secret_read?/1`,
+  `scrubbed/1`): a record script's state put back to the one after its
+  setup keeps them, so its result is still scrubbed of them.
+  """
+  @spec carry_secrets(tuple(), tuple()) :: tuple()
+  def carry_secrets(from, to) do
+    to = :luerl.put_private(@secret_read, secret_read?(from), to)
+    :luerl.put_private(@secret_texts, scrubbed(from), to)
+  end
+
   @doc "What a value from a secret store is shown as: `[secret store value]`."
   @spec secret_placeholder() :: String.t()
   def secret_placeholder, do: @secret_value

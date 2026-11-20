@@ -9,8 +9,9 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   the body steps it claims the bytes it will hold (`claim/2`); when the
   claim would take the sum past the limit, the codec does not hold the body
   and the body goes through untouched, recorded as skipped with
-  `"held-bytes budget"`. The hold is released when the codec drops the
-  buffer (`release/1`).
+  `"held-bytes budget"`. A held body of unknown length claims a first step
+  and grows the claim as it comes (`grow/2`, `Proxy.BodySpool`). The hold
+  is released when the codec drops the buffer (`release/1`).
 
   The limit is the `:held_memory_budget_bytes` proxy setting
   (`ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES`), by default a quarter of the
@@ -66,6 +67,27 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   rescue
     # The tables went with a budget process that crashed: uncounted.
     ArgumentError -> {:ok, nil}
+  end
+
+  @doc """
+  Adds `bytes` to a claim: a hold whose body's length is unknown claims a
+  step at a time as the body comes (`Proxy.BodySpool`). `{:error,
+  :budget_exhausted}` when the step would take the held bytes past the
+  limit; the claim then keeps what it had. A claim the budget does not
+  count (`nil`, or one released already) grows without counting.
+  """
+  @spec grow(claim(), non_neg_integer()) :: :ok | {:error, :budget_exhausted}
+  def grow(nil, _bytes), do: :ok
+  def grow(_claim, 0), do: :ok
+
+  def grow({budget, ref}, bytes) when is_integer(bytes) and bytes > 0 do
+    case tables(budget) do
+      nil -> :ok
+      %{limit: 0} -> :ok
+      tables -> grow_in(tables, ref, bytes)
+    end
+  rescue
+    ArgumentError -> :ok
   end
 
   @doc "Gives a claim back. A claim is given back once; a second release is a no-op."
@@ -209,7 +231,7 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
     if held > tables.limit do
       :atomics.sub(tables.held, 1, bytes)
       :ets.delete(tables.ledger, ref)
-      warn_exhausted(tables, bytes, held - bytes)
+      warn_exhausted(tables, bytes, held - bytes, :claim)
 
       :telemetry.execute(
         @exhausted_event,
@@ -224,21 +246,50 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
     end
   end
 
+  # The row first, as a claim's: a released claim has none, the update
+  # raises and the step goes uncounted (`grow/2`), rather than adding bytes
+  # no release would give back. The claimant alone grows and releases its
+  # claim, and the janitor takes the row only once it is dead, so nothing
+  # takes the row between the two adds.
+  defp grow_in(tables, ref, bytes) do
+    :ets.update_counter(tables.ledger, ref, {3, bytes})
+    held = :atomics.add_get(tables.held, 1, bytes)
+
+    if held > tables.limit do
+      :atomics.sub(tables.held, 1, bytes)
+      :ets.update_counter(tables.ledger, ref, {3, -bytes})
+      warn_exhausted(tables, bytes, held - bytes, :grow)
+
+      :telemetry.execute(
+        @exhausted_event,
+        %{requested_bytes: bytes, held_bytes: held - bytes, limit_bytes: tables.limit},
+        %{grow: true}
+      )
+
+      {:error, :budget_exhausted}
+    else
+      :ok
+    end
+  end
+
   # One line a second, whichever claimant gets there first: under the
   # overload that exhausts the budget every exchange is refused, and a line
   # per refusal would be the log. The telemetry event above fires for each.
-  defp warn_exhausted(tables, bytes, held) do
+  defp warn_exhausted(tables, bytes, held, what) do
     bucket = div(System.monotonic_time(:millisecond), 1_000)
 
     if :ets.insert_new(tables.counts, {{:warned, bucket}, true}) do
       :ets.delete(tables.counts, {:warned, bucket - 1})
 
       Logger.warning(
-        "[HeldBytesBudget] body not held for the pipelines' body steps: #{bytes} bytes " <>
+        "[HeldBytesBudget] #{refused(what)}: #{bytes} bytes " <>
           "asked with #{held} held of #{tables.limit}; further refusals this second are not logged"
       )
     end
   end
+
+  defp refused(:claim), do: "body not held for the pipelines' body steps"
+  defp refused(:grow), do: "a held body's next step does not fit in memory; it moves to disk"
 
   defp tables(budget) do
     :persistent_term.get({__MODULE__, budget}, nil)

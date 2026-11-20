@@ -120,6 +120,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   alias AlterneraProxy.Plugins.Script.XmlRecordStream
   alias Jason.OrderedObject
 
+  # A record script's state goes back to the one after its setup every
+  # this many records (`records_per_reset/0`).
+  @records_per_reset 1_000
+
   Record.defrecordp(:table, Record.extract(:table, from_lib: "luerl/include/luerl.hrl"))
 
   # The globals a script does not get: luerl_sandbox's list (io, file, os,
@@ -166,6 +170,9 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   @lazy :json_lazy
   @shared :json_shared
   @order :json_order
+  # The arrays of small records built a record at a time until they are
+  # touched often enough to build whole (`touch_batch/5`).
+  @batches :json_batches
   @pipeline_call :pipeline_call
   @encoded :encoded
   @own :own_message
@@ -352,6 +359,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@incoming, nil, &1))
       |> then(&:luerl.put_private(@tenant_vars, nil, &1))
       |> then(&:luerl.put_private(@lazy, %{}, &1))
+      |> then(&:luerl.put_private(@batches, %{parents: %{}, of: %{}}, &1))
       |> then(&:luerl.put_private(@shared, new_shared(), &1))
       |> StoreApi.install()
       |> Helpers.install()
@@ -718,8 +726,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   @doc """
   A record script on a whole held body: the body (the step's own message's,
-  `env.own`) decoded as a JSON array, the setup run without it, `each`
-  called on every element, the outputs joined into a JSON array.
+  `env.own`) split into its elements' texts, the setup run without it,
+  `each` called on every element as it is decoded, the state back to the
+  one after setup every `@records_per_reset` records, the outputs joined
+  into a JSON array.
   `{:ok, {:records, json, counts}, {:encoded, :json, incoming}}` (`counts`
   the summary's `records` and `dropped`, and `keys_after_left_out` when a
   script without `tail` left keys after its array out), so
@@ -760,10 +770,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   end
 
   defp run_json_records(prepared, env, max_string_bytes, own, message) do
-    with {:ok, body} <- held_array(Map.get(message, :body)),
+    with {:ok, texts} <- held_array(Map.get(message, :body)),
          env = Map.put(env, own, Map.put(message, :body, nil)),
          {:ok, records} <- setup_records(prepared, env, max_string_bytes),
-         {:ok, outputs, records} <- call_each(records, body) do
+         {:ok, outputs, records} <- each_held(records, texts) do
       kept = Enum.reject(outputs, &(&1 == :dropped))
       json = IO.iodata_to_binary(["[", Enum.intersperse(kept, ","), "]"])
 
@@ -786,7 +796,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
            hook_object(env, Map.get(env, :keep_head, false), :head_object, prefix, path),
          env = Map.put(env, own, Map.put(message, :body, nil)),
          {:ok, records} <- setup_records(prepared, env, max_string_bytes),
-         {:ok, outputs, records} <- call_each(records, elements),
+         {:ok, outputs, records} <- each_held(records, elements),
          kept = Enum.reject(outputs, &(&1 == :dropped)),
          stats = %{"records" => length(outputs), "dropped" => length(outputs) - length(kept)},
          {:ok, tail_out, st} <- held_tail(records, "tail" in hooks, tail, path, stats),
@@ -881,10 +891,9 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
          true <- at <= JsonPathSeek.max_head_bytes() || {:skip, :records_not_found},
          <<prefix::binary-size(^at), ?[, rest::binary>> = body,
          {:ok, texts, scan} <- JsonArrayStream.feed(array_scan(), rest),
-         true <- JsonArrayStream.closed?(scan) || {:skip, :not_json},
-         {:ok, elements} <- decode_elements(texts) do
+         true <- JsonArrayStream.closed?(scan) || {:skip, :not_json} do
       {tail, _scan} = JsonArrayStream.take_tail(scan)
-      {:ok, prefix, elements, tail}
+      {:ok, prefix, texts, tail}
     else
       {:more, _seek} -> {:skip, :records_not_found}
       :absent -> {:skip, :records_not_found}
@@ -897,18 +906,46 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   defp array_scan, do: JsonArrayStream.new(opened: true, trailing: :pass)
 
-  defp decode_elements(texts) do
-    Enum.reduce_while(texts, {:ok, []}, fn text, {:ok, acc} ->
-      case JsonPath.decode(text) do
-        {:ok, json} -> {:cont, {:ok, [json | acc]}}
-        {:error, _reason} -> {:halt, {:skip, :not_json}}
-      end
-    end)
-    |> then(fn
-      {:ok, acc} -> {:ok, Enum.reverse(acc)}
-      skip -> skip
-    end)
+  # `each` on a held body's elements, each decoded as its turn comes
+  # (`held_array/1` and `held_array_at/2` give their texts), so the body is
+  # never all Elixir terms at once; and, as the record worker does with a
+  # streamed body (`Sandbox.start_records/4`), the state put back to the one
+  # after setup every `@records_per_reset` records, so the tables each call
+  # leaves are let go. What the run read from secret stores goes over to the
+  # state put back (`StoreApi.carry_secrets/2`): the result is scrubbed of
+  # it at the end. An element that is not JSON skips the step, after `each`
+  # ran on the ones before it, as on a streamed body.
+  defp each_held(records, texts), do: each_held(records, records.st, texts, 0, [])
+
+  defp each_held(records, _snapshot, [], _count, outputs),
+    do: {:ok, Enum.reverse(outputs), records}
+
+  defp each_held(records, snapshot, [text | rest], count, outputs) do
+    with {:ok, element} <- element(text),
+         {:ok, [output], records} <- call_each(records, [element]) do
+      {records, count} =
+        if count + 1 >= @records_per_reset,
+          do: {%{records | st: StoreApi.carry_secrets(records.st, snapshot)}, 0},
+          else: {records, count + 1}
+
+      each_held(records, snapshot, rest, count, [output | outputs])
+    end
   end
+
+  defp element(text) do
+    case JsonPath.decode(text) do
+      {:ok, element} -> {:ok, element}
+      {:error, _reason} -> {:skip, :not_json}
+    end
+  end
+
+  @doc """
+  The records a record script's state goes back to the one after its
+  setup after, on a held body here and in the record worker on a streamed
+  one (`Script.Sandbox`).
+  """
+  @spec records_per_reset() :: pos_integer()
+  def records_per_reset, do: @records_per_reset
 
   # A held XML body split as a streamed one is (`XmlRecordStream`), so the
   # two give the same bytes: the records mapped, everything else as it came.
@@ -977,11 +1014,22 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     out
   end
 
+  # The texts of a held JSON array's elements, split as a streamed body's
+  # are (`JsonArrayStream`), none decoded yet (`each_held/2`); anything else
+  # decoded once to tell a body that is not an array from one that is not
+  # JSON.
   defp held_array(body) when is_binary(body) do
-    case JsonPath.decode(body) do
-      {:ok, list} when is_list(list) -> {:ok, list}
-      {:ok, _other} -> {:skip, :each_not_an_array}
-      {:error, _reason} -> {:skip, :not_json}
+    scan = JsonArrayStream.new(max_element_bytes: byte_size(body))
+
+    case JsonArrayStream.feed(scan, body) do
+      {:ok, texts, scan} ->
+        if JsonArrayStream.closed?(scan), do: {:ok, texts}, else: {:skip, :not_json}
+
+      _not_an_array ->
+        case JsonPath.decode(body) do
+          {:ok, _other} -> {:skip, :each_not_an_array}
+          {:error, _reason} -> {:skip, :not_json}
+        end
     end
   end
 
@@ -1688,11 +1736,14 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp lazy_scalar(:null, markers), do: markers.null
   defp lazy_scalar(value, _markers), do: value
 
-  # Below this many bytes an object or array is built at once: a lazy
-  # table's record and text cost about as much as building it, and leaving
-  # it lazy costs a later level scan and, if untouched, a re-encode of its
-  # own.
-  @lazy_min_bytes 64
+  # Below this many bytes an object or array is built at once, by `:json`
+  # (`decode_to_lua/3`): a lazy table's record, its level scan and the hook
+  # calls that build it cost more than building a record of a few fields,
+  # which a script that touches every record pays once per record. A
+  # larger value, a record with a long inner array, stays text until it is
+  # touched. The records of an array of small records are the exception:
+  # they stay text until touched (`batch?/1`).
+  @lazy_min_bytes 1_024
 
   # A value one level down: a scalar as it is, an object or array as a new
   # lazy table, collected in `added` to be recorded in one go (a small one
@@ -1703,21 +1754,20 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         {lazy_scalar(JsonLevel.scalar(text), markers), {st, added, shared}}
 
       byte_size(text) < @lazy_min_bytes ->
-        {tref, st} = :luerl_heap.alloc_table([], st)
-
-        {st, added, shared} =
-          build_level(tref, JsonLevel.level(text), {st, added, shared}, markers)
-
-        {tref, {st, added, shared}}
+        {:ok, value, st} = decode_to_lua(text, put_shared(st, shared), markers)
+        {value, {st, added, shared_of(st)}}
 
       true ->
-        meta =
-          if :binary.first(text) == ?{, do: markers.lazy_object_mt, else: markers.lazy_array_mt
-
-        {tref, st} = :luerl_heap.alloc_table([], st)
-        table = table(a: shared.empty_array, d: :ttdict.new(), meta: meta)
-        {tref, {:luerl_heap.set_table(tref, table, st), [{tref, text} | added], shared}}
+        lazy_table(text, {st, added, shared}, markers)
     end
+  end
+
+  # An object or array as a new lazy table over its text.
+  defp lazy_table(text, {st, added, shared}, markers) do
+    meta = if :binary.first(text) == ?{, do: markers.lazy_object_mt, else: markers.lazy_array_mt
+    {tref, st} = :luerl_heap.alloc_table([], st)
+    table = table(a: shared.empty_array, d: :ttdict.new(), meta: meta)
+    {tref, {:luerl_heap.set_table(tref, table, st), [{tref, text} | added], shared}}
   end
 
   defp add_lazy([], st), do: st
@@ -1728,15 +1778,19 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   end
 
   # Builds one level of a lazy table from its text; any other value is
-  # left as it is.
+  # left as it is. A record of an array of small records (`batch?/1`)
+  # counts as a touch of its array, which past `@batch_after` is built
+  # whole.
   defp materialise({:tref, _index} = tref, st) do
     case :luerl.get_private(@lazy, st) do
       %{^tref => text} = lazy ->
-        st = :luerl.put_private(@lazy, Map.delete(lazy, tref), st)
-        markers = :luerl.get_private(@markers, st)
-        level = JsonLevel.level(text)
-        {st, added, shared} = build_level(tref, level, {st, [], shared_of(st)}, markers)
-        add_lazy(added, put_shared(st, shared))
+        case :luerl.get_private(@batches, st) do
+          %{of: %{^tref => parent}} = batches ->
+            touch_batch(parent, tref, text, batches, st)
+
+          _batches ->
+            materialise_level(tref, text, lazy, st)
+        end
 
       _lazy ->
         st
@@ -1744,6 +1798,125 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   end
 
   defp materialise(_value, st), do: st
+
+  defp materialise_level(tref, text, lazy, st) do
+    st = :luerl.put_private(@lazy, Map.delete(lazy, tref), st)
+    markers = :luerl.get_private(@markers, st)
+
+    case JsonLevel.level(text) do
+      {:array, texts} = level ->
+        if batch?(texts) do
+          {st, added, shared} = build_records(tref, texts, {st, [], shared_of(st)}, markers)
+          st = add_lazy(added, put_shared(st, shared))
+          add_batch(tref, text, added, st)
+        else
+          {st, added, shared} = build_level(tref, level, {st, [], shared_of(st)}, markers)
+          add_lazy(added, put_shared(st, shared))
+        end
+
+      level ->
+        {st, added, shared} = build_level(tref, level, {st, [], shared_of(st)}, markers)
+        add_lazy(added, put_shared(st, shared))
+    end
+  end
+
+  # An array of small records, the body of records a script maps: its
+  # first elements all under `@lazy_min_bytes`, at least one an object or
+  # array. Its level is built with every record left as text, even a small
+  # one (`build_records/4`), so a script that reads one record pays for
+  # one; once `@batch_after` of them are touched, the rest are built by one
+  # `:json` pass (`build_batch/3`), which on a body of small records costs
+  # about what the level scan did, rather than a scan and a decode each.
+  @sampled_elements 8
+  @batch_after 16
+
+  defp batch?(texts) do
+    sample = Enum.take(texts, @sampled_elements)
+
+    Enum.all?(sample, &(byte_size(&1) < @lazy_min_bytes)) and
+      Enum.any?(sample, &JsonLevel.container?/1)
+  end
+
+  # An array's level with each object or array a lazy table, whatever its
+  # size.
+  defp build_records(tref, texts, acc, markers) do
+    {values, {st, added, shared}} =
+      Enum.map_reduce(texts, acc, fn text, {st, added, shared} = acc ->
+        if JsonLevel.container?(text),
+          do: lazy_table(text, acc, markers),
+          else: {lazy_scalar(JsonLevel.scalar(text), markers), {st, added, shared}}
+      end)
+
+    array = :array.from_list([nil | values], nil)
+    table = table(a: array, d: :ttdict.new(), meta: markers.array_mt)
+    {:luerl_heap.set_table(tref, table, st), added, shared}
+  end
+
+  # The array's text and its records in order, each record pointing back
+  # at the array.
+  defp add_batch(parent, text, added, st) do
+    %{parents: parents, of: of} = :luerl.get_private(@batches, st)
+    records = :lists.reverse(added) |> Enum.map(&elem(&1, 0))
+    table(a: array) = :luerl_heap.get_table(parent, st)
+    of = Enum.reduce(records, of, &Map.put(&2, &1, parent))
+
+    parents =
+      Map.put(parents, parent, %{text: text, elements: tl(:array.to_list(array)), touched: 0})
+
+    :luerl.put_private(@batches, %{parents: parents, of: of}, st)
+  end
+
+  defp touch_batch(parent, tref, text, %{parents: parents} = batches, st) do
+    %{touched: touched} = batch = Map.fetch!(parents, parent)
+
+    if touched + 1 >= @batch_after do
+      build_batch(parent, batch, st)
+    else
+      parents = Map.put(parents, parent, %{batch | touched: touched + 1})
+      st = :luerl.put_private(@batches, %{batches | parents: parents}, st)
+      materialise_level(tref, text, :luerl.get_private(@lazy, st), st)
+    end
+  end
+
+  # Every record of the array still untouched, built from one eager decode
+  # of the array's text into the table the script already has for it (a
+  # record held in a local is the same table as the array's); a record
+  # already built, and maybe edited, is kept. The decode's own tables for
+  # the records are freed.
+  defp build_batch(parent, %{text: text, elements: elements}, st) do
+    %{parents: parents, of: of} = :luerl.get_private(@batches, st)
+    {:ok, built, st} = decode_to_lua(text, st, :luerl.get_private(@markers, st))
+    table(a: array) = :luerl_heap.get_table(built, st)
+    st = :luerl_heap.free_table(built, st)
+
+    {lazy, orders, st} =
+      Enum.zip_reduce(
+        elements,
+        tl(:array.to_list(array)),
+        {:luerl.get_private(@lazy, st), :luerl.get_private(@order, st), st},
+        fn
+          {:tref, _} = record, {:tref, _} = made, {lazy, orders, st}
+          when is_map_key(lazy, record) ->
+            st = :luerl_heap.set_table(record, :luerl_heap.get_table(made, st), st)
+            {keys, orders} = Map.pop(orders, made)
+            orders = if keys, do: Map.put(orders, record, keys), else: orders
+            {Map.delete(lazy, record), orders, :luerl_heap.free_table(made, st)}
+
+          _record, made, {lazy, orders, st} ->
+            {lazy, Map.delete(orders, made), free_made(made, st)}
+        end
+      )
+
+    batches = %{parents: Map.delete(parents, parent), of: Map.drop(of, elements)}
+
+    st
+    |> then(&:luerl.put_private(@lazy, lazy, &1))
+    |> then(&:luerl.put_private(@order, orders, &1))
+    |> then(&:luerl.put_private(@batches, batches, &1))
+  end
+
+  defp free_made({:tref, _index} = made, st), do: :luerl_heap.free_table(made, st)
+  defp free_made(_value, st), do: st
 
   # One level built into `tref`, threading the state, the lazy tables it
   # made and the shared parts.
@@ -2419,32 +2592,51 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   @doc false
   def lua_obj(args, st) do
     markers = :luerl.get_private(@markers, st)
-
-    {entries, keys} =
-      args
-      |> pairs(st)
-      |> Enum.reduce({[], []}, fn {key, value}, {entries, keys} ->
-        key = helper_key(key, st)
-
-        cond do
-          value == markers.omit -> {entries, keys}
-          value == nil -> {[{key, markers.null} | entries], [key | keys]}
-          true -> {[{key, value} | entries], [key | keys]}
-        end
-      end)
+    {entries, keys} = obj_entries(args, markers, st, [], [])
 
     # Reversed entries again: a repeated key keeps its first value.
     {tref, st} = :luerl_heap.alloc_table(entries, st)
     st = :luerl_heap.set_metatable(tref, markers.object_mt, st)
+    # One key order per shape, as `json.decode` shares them: the keys as
+    # given, last first, find the order they make.
+    shared = shared_of(st)
+
+    {order, shared} =
+      case shared.shapes do
+        %{{:obj, ^keys} => order} ->
+          {order, shared}
+
+        shapes when map_size(shapes) >= @max_shared ->
+          {keys |> Enum.reverse() |> Enum.uniq(), shared}
+
+        shapes ->
+          order = keys |> Enum.reverse() |> Enum.uniq()
+          {order, %{shared | shapes: Map.put(shapes, {:obj, keys}, order)}}
+      end
+
     orders = :luerl.get_private(@order, st)
-    order = keys |> Enum.reverse() |> Enum.uniq()
+    st = put_shared(st, shared)
     {[tref], :luerl.put_private(@order, Map.put(orders, tref, order), st)}
   end
 
-  defp pairs([], _st), do: []
-  defp pairs([key, value | rest], st), do: [{key, value} | pairs(rest, st)]
+  defp obj_entries([], _markers, _st, entries, keys), do: {entries, keys}
 
-  defp pairs([_odd], st),
+  defp obj_entries([key, value | rest], markers, st, entries, keys) do
+    key = helper_key(key, st)
+
+    cond do
+      value == markers.omit ->
+        obj_entries(rest, markers, st, entries, keys)
+
+      value == nil ->
+        obj_entries(rest, markers, st, [{key, markers.null} | entries], [key | keys])
+
+      true ->
+        obj_entries(rest, markers, st, [{key, value} | entries], [key | keys])
+    end
+  end
+
+  defp obj_entries([_odd], _markers, st, _entries, _keys),
     do: lua_error("obj: keys and values must come in pairs (an odd number of arguments)", st)
 
   defp helper_key(key, _st) when is_binary(key), do: key

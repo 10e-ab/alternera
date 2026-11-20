@@ -83,21 +83,83 @@ defmodule AlterneraProxy.Plugin.Provisional.HeapPeakTest do
     assert HeapPeak.stop(meter) >= 20 * @mib
   end
 
-  test "a meter that watched nothing reads 0, and ends with the process that started it" do
+  test "a meter that watched nothing reads 0" do
     assert HeapPeak.stop(HeapPeak.start()) == 0
+  end
 
+  test "a meter ends with the process that started it: its process is no longer traced" do
     test = self()
 
-    owner =
-      spawn(fn ->
+    {owner, owner_ref} =
+      spawn_monitor(fn ->
         send(test, {:meter, HeapPeak.start()})
         receive do: (:go -> :ok)
       end)
 
     assert_receive {:meter, meter}
-    ref = Process.monitor(meter)
+
+    watched =
+      spawn(fn ->
+        HeapPeak.watch(meter, self())
+        list = allocate(200_000)
+        HeapPeak.done(meter)
+        send(test, {:length, length(list)})
+        receive do: (:go -> :ok)
+      end)
+
+    assert_receive {:length, 200_000}, 5_000
     send(owner, :go)
-    assert_receive {:DOWN, ^ref, :process, ^meter, _reason}
+    assert_receive {:DOWN, ^owner_ref, :process, ^owner, _reason}
+
+    # The collector hears of the owner's end on its own: until then the
+    # meter still reads the process's size.
+    assert Enum.any?(1..100, fn _ ->
+             HeapPeak.stop(meter) == 0 or (Process.sleep(10) && false)
+           end)
+
+    send(watched, :go)
+  end
+
+  test "two meters on one process each keep its peak" do
+    first = HeapPeak.start()
+    second = HeapPeak.start()
+    test = self()
+
+    spawn(fn ->
+      HeapPeak.watch(first, self())
+      HeapPeak.watch(second, self())
+      list = allocate(500_000)
+      HeapPeak.done(first)
+      HeapPeak.done(second)
+      send(test, {:length, length(list)})
+    end)
+
+    assert_receive {:length, 500_000}, 5_000
+    assert HeapPeak.stop(first) > 10 * @mib
+    assert HeapPeak.stop(second) > 10 * @mib
+  end
+
+  test "many processes metered at once keep their own peaks" do
+    test = self()
+
+    meters =
+      for size <- [100_000, 400_000, 1_600_000] do
+        meter = HeapPeak.start()
+
+        spawn(fn ->
+          HeapPeak.watch(meter, self())
+          list = allocate(size)
+          HeapPeak.done(meter)
+          send(test, {:length, size, length(list)})
+        end)
+
+        {size, meter}
+      end
+
+    for {size, _meter} <- meters, do: assert_receive({:length, ^size, ^size}, 10_000)
+    [small, middle, large] = for {_size, meter} <- meters, do: HeapPeak.stop(meter)
+    assert small < middle
+    assert middle < large
   end
 
   test "no meter started: watching, finishing and stopping do nothing" do

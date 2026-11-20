@@ -38,10 +38,14 @@ the chunk, never a `local` one or `M.each`); `Settings.init/1` records
 it as `records: true` and refuses one that also names `pipeline.call`
 (`Reads.calls_pipeline?/1`), which would run a pipeline per record. On a
 held body (`context.body_held?`) `Script.call/3` passes `records: true` in the env and the
-sandbox call runs `Lua.run_records/3`: the body decoded as a JSON array
-(`:not_json` or `:each_not_an_array` skip otherwise), the top-level code
-run once with the body hidden (`Lua.setup_records/3`), `each` called per
-element (`Lua.call_each/2`, nil dropping it), the results joined into an
+sandbox call runs `Lua.run_records/3`: the body split into its elements'
+texts by `JsonArrayStream` (`:not_json` or `:each_not_an_array` skip
+otherwise), the top-level code run once with the body hidden
+(`Lua.setup_records/3`), each element decoded only when its turn comes
+and `each` called on it (`Lua.call_each/2`, nil dropping it), the state
+going back to the one after setup every `@records_per_reset` (1 000)
+records as the streamed worker's does, with the marks of a secret read
+carried across (`StoreApi.carry_secrets/2`), and the results joined into an
 array marked as `json.encode` output, so the content type follows that
 rule; the summary adds `records` and `dropped`. A record script on its
 own whole body that reads no body as a whole streams (`stream_hold/1`
@@ -404,8 +408,18 @@ its text (a part of the body, not a copy) recorded in the state's private
 table meets builds its one level
 (`materialise/2`, `Script.JsonLevel.level/1`, a byte scan that does not
 read inside the values): scalars as values, each object or array under
-it as another lazy table, except one under 64 bytes, which is built at
-once since its record and text cost about as much as the table. A built
+it as another lazy table, except one under 1,024 bytes
+(`@lazy_min_bytes`), which is built at once by the eager decode, since a
+lazy table's record, scan and hook calls cost more than a record of a
+few fields. An array of small records, its first eight elements all
+under that size and one of them an object or array (`batch?/1`), is
+built with every record left as a lazy table, however small
+(`build_records/4`), so a script that reads one record builds one; the
+records point back at their array in the private `json_batches` map, and
+the sixteenth record touched (`@batch_after`) builds all the others by
+one eager decode of the array's text (`build_batch/3`), into the tables
+the script already has, so a record held in a local stays the array's,
+and a record already built, and maybe edited, is kept. A built
 level gets the marker metatable in place of the lazy one, so built
 tables, and the tables `obj`, `arr` and the eager decode make, carry no
 hooks. Functions that read a table's own entries or its metatable past
@@ -432,8 +446,12 @@ option that is itself a table is then an error. Measured
 on 9 MB of records, a script that returns the body after decoding it
 peaks at 1.0 times the body, one that reads a field at 3.3, a round trip
 at 4.1, one that edits a record at 4.6, and one that edits every record
-at 15 (19 eagerly) in about twice the eager time, since each record is
-scanned once to skip it and again to build it.
+at 15 (19 eagerly). On 10 MB of 64,000 records of about 150 bytes, a
+script that reads one field of the first record takes 0.2 seconds, and
+one that rebuilds every record about 1.4 times the eager time (4.4
+against 3.2 seconds); on records that also hold a 3 KB array the script
+leaves out, the rebuild takes about half the eager time (0.36 against
+0.64) and a fifth of its memory.
 
 `json.decode(s, {lazy = false})` and `merge` use the eager decode
 (`decode_to_lua/3`), which parses the text with Erlang's `:json` and
@@ -453,8 +471,10 @@ same order. At most 4,096 of each are shared, so a body whose keys are
 data does not grow the maps without end; a key past the cap is still
 copied out of the text. The shared parts are kept in the Lua state's
 private `json_shared` map, for both decodes and every level the lazy one
-builds, and go with the call's state. On 5,000 records of ten fields
-the tables went from 13.3 times the text to 6.5. An object becomes a table of `{key, value}` entries,
+builds, and go with the call's state; `obj` shares its key orders in the
+same map, keyed by the keys as it was given them, so a script that
+builds a record per element keeps one order per shape too. On 5,000
+records of ten fields the tables went from 13.3 times the text to 6.5. An object becomes a table of `{key, value}` entries,
 an array one of `{1, v1}, {2, v2}, …`, null the `json.null` sentinel
 table. Each table gets a marker metatable (`json.object` or `json.array`)
 so `{}` and `[]` survive, and since Lua tables do not keep key order,
@@ -581,10 +601,16 @@ place without a collection: measured, a doubling string sometimes ran
 past the limit into gigabytes, and the kill then waited for a copy of
 several seconds to finish. So the request process that started the call
 process, which waits for its result anyway, polls the call's heap and its
-binaries (`Process.info/2` `:total_heap_size` and `:binary`) every 10 ms
-(`Sandbox.await/2`), killing it past the limit, and kills it at the
+binaries every 10 ms (`Sandbox.await/2`), killing it past the limit, and kills it at the
 wall-clock deadline (`@timeout_ms`, 10 s, unless the step passes its
-time left). It monitors rather than links, so a call killed for its
+time left). The binaries are the process's virtual binary heap
+(`Process.info/2` `:garbage_collection_info`, `bin_vheap_size` plus
+`bin_old_vheap_size`), a counter the VM keeps up as binaries are made
+and that a doubled, appended or `string.rep` string moves without a
+collection, the same total the list of binaries (`:binary`) sums. That
+list is built by the call process itself, a tuple per binary, and on a
+body of 64,000 records (73,000 binaries) reading it every 10 ms took a
+quarter of a call's time. It monitors rather than links, so a call killed for its
 memory cannot take the request process with it, and the call process
 sends its result straight to it. A watchdog process per call did this
 before; its spawn, and the result's hop through it, made every call wait

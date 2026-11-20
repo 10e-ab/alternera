@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
+  alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.ScriptStep
 
   @context %{
@@ -106,6 +107,28 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
              ]
 
       assert %{records: 3, dropped: 1} = summary
+    end
+
+    test "the state goes back to the one after setup every records_per_reset records" do
+      # As the record worker does on a streamed body: the tables a call
+      # leaves are let go, so a large held body's records do not pile up.
+      source = """
+      local calls = 0
+      function each(record)
+        calls = calls + 1
+        return calls
+      end
+      """
+
+      every = Lua.records_per_reset()
+      body = "[" <> Enum.map_join(1..(every + 2), ",", fn _ -> "{}" end) <> "]"
+      assert {:ok, out, %{records: records}} = ScriptStep.run(body, init!(source), @context)
+      assert records == every + 2
+      assert Enum.take(Jason.decode!(out), -3) == [every, 1, 2]
+    end
+
+    test "an element that is not JSON skips the step" do
+      assert {:skip, :not_json} = ScriptStep.run(~s([{"Id":1},{"Id":]), init!(@each), @context)
     end
 
     test "an empty array maps to an empty array" do

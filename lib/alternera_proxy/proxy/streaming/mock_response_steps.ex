@@ -348,7 +348,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
     # does (`BodyRewrite.claim_hold/2`): with the spool, at most its
     # threshold. A refused claim leaves the body not held, as there.
     case BodyRewrite.claim_hold(hold, body_size(body)) do
-      {:ok, claim} ->
+      {:ok, claim, hold} ->
         try do
           rewrite_held(meta, pipelines, headers, body, hold, opts)
         after

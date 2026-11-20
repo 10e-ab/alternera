@@ -31,6 +31,31 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudgetTest do
     assert {:ok, _} = HeldBytesBudget.claim(100, budget)
   end
 
+  test "grow/2 adds to a claim, refuses past the limit and release gives all back" do
+    budget = start_budget(100)
+    {:ok, claim} = HeldBytesBudget.claim(30, budget)
+
+    assert :ok = HeldBytesBudget.grow(claim, 40)
+    assert %{held_bytes: 70, claims: 1} = HeldBytesBudget.stats(budget)
+
+    # A step past the limit is refused and the claim keeps what it had.
+    assert {:error, :budget_exhausted} = HeldBytesBudget.grow(claim, 31)
+    assert %{held_bytes: 70} = HeldBytesBudget.stats(budget)
+
+    assert :ok = HeldBytesBudget.release(claim)
+    assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats(budget)
+  end
+
+  test "grow/2 on a released or uncounted claim counts nothing" do
+    budget = start_budget(100)
+    {:ok, claim} = HeldBytesBudget.claim(30, budget)
+    :ok = HeldBytesBudget.release(claim)
+
+    assert :ok = HeldBytesBudget.grow(claim, 50)
+    assert :ok = HeldBytesBudget.grow(nil, 500)
+    assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats(budget)
+  end
+
   test "claimants/1 names each process holding a claim once" do
     budget = start_budget(100)
     {:ok, _} = HeldBytesBudget.claim(10, budget)
