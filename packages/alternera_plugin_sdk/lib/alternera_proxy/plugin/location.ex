@@ -134,6 +134,7 @@ defmodule AlterneraProxy.Plugin.Location do
   alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Input
   alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Provisional.HeapPeak
   alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.ValueType
@@ -814,7 +815,7 @@ defmodule AlterneraProxy.Plugin.Location do
   into a body that is not JSON). A JSON path into a spooled body, which
   only a step that takes handles sees, is `{:error, {:claim_refused, kind,
   message}}` when the application has no room to read it
-  (`Host.claim_held_bytes/1`; `Host.claim_refusal/2` is the step error it
+  (`Host.claim_held_bytes/2`; `Host.claim_refusal/2` is the step error it
   makes).
   """
   @spec read(t(), view()) ::
@@ -1459,7 +1460,8 @@ defmodule AlterneraProxy.Plugin.Location do
   # A spooled body read whole for a path: no larger than the exchange's
   # body limit (`view.limits.body_bytes`, put there by the runner; a view
   # without one has none), with room claimed in the application's memory
-  # first (`Host.claim_held_bytes/1`), and parsed in a process of its own
+  # first (`Host.claim_held_bytes/2`, at `@json_read_factor`), and parsed
+  # in a process of its own, its peak metered (`Provisional.HeapPeak`),
   # under the step heap limit for its size (`Provisional.StepHeap`), so
   # only the value the path picks comes back. A parse past the limit is
   # stopped there and fails the read. Should the step's own process be
@@ -1476,8 +1478,13 @@ defmodule AlterneraProxy.Plugin.Location do
     end
   end
 
+  # The bytes a JSON path read takes per byte of the body: a parse that
+  # keeps one value, measured at 12 times on 8 MB of JSON objects
+  # (`Provisional.HeapPeak`), rounded up.
+  @json_read_factor 14
+
   defp claim_read(size) do
-    case Host.claim_held_bytes(size) do
+    case Host.claim_held_bytes(size, @json_read_factor) do
       {:ok, claim} -> {:ok, claim}
       {:error, kind, message} -> {:error, {:claim_refused, kind, message}}
     end
@@ -1501,9 +1508,12 @@ defmodule AlterneraProxy.Plugin.Location do
     parent = self()
     ref = make_ref()
     words = StepHeap.max_words(size)
+    meter = HeapPeak.start()
 
     {pid, monitor} =
       spawn_monitor(fn ->
+        HeapPeak.watch(meter, self())
+
         Process.flag(:max_heap_size, %{
           size: words,
           kill: true,
@@ -1511,16 +1521,27 @@ defmodule AlterneraProxy.Plugin.Location do
           include_shared_binaries: true
         })
 
-        send(parent, {ref, read_path(Body.read(body), path)})
+        result = read_path(Body.read(body), path)
+        HeapPeak.done(meter)
+        send(parent, {ref, result})
       end)
 
+    awaited = await_read(ref, pid, monitor, size, words)
+    HeapPeak.note(HeapPeak.stop(meter), words * :erlang.system_info(:wordsize))
+    awaited
+  end
+
+  defp await_read(ref, pid, monitor, size, words) do
     receive do
       {^ref, result} ->
         Process.demonitor(monitor, [:flush])
         result
 
       {:DOWN, ^monitor, :process, ^pid, :killed} ->
-        mib = div(words * :erlang.system_info(:wordsize), 1_048_576)
+        bytes = words * :erlang.system_info(:wordsize)
+        mib = div(bytes, 1_048_576)
+        # Killed past its limit: the trace ends a collection before.
+        HeapPeak.note(bytes, bytes)
 
         Logger.warning(
           "A JSON path read of a #{size}-byte body passed its memory limit of #{mib} MiB"
@@ -1963,7 +1984,7 @@ defmodule AlterneraProxy.Plugin.Location do
   defp text(value), do: encode(value)
 
   defp encode(value) do
-    case Jason.encode(value) do
+    case JsonPath.encode(value) do
       {:ok, text} -> {:ok, text}
       {:error, error} -> {:error, "the value is not JSON (#{Exception.message(error)})"}
     end

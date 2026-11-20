@@ -113,7 +113,7 @@ chunk at a time with its size as `content-length`, so the body never
 enters the step's memory. A `source` with a JSON path reads the file
 whole, in a process of its own under a heap limit, when the handle says
 it is within the exchange's body limit and the application has room for
-it (`Plugin.Location.read/2`, `Plugin.Host.claim_held_bytes/1`). Over
+it (`Plugin.Location.read/2`, `Plugin.Host.claim_held_bytes/2`). Over
 the limit it is `invalid_source` without opening the file; with no room
 `outgoing_body/2` answers the refusal as the application answers its
 own (`Plugin.Host.claim_refusal/2` for the step's phase, which `call/3`

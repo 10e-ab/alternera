@@ -484,9 +484,10 @@ at compile time), kept in `__call__/0`'s `traits` when true
   whole body answers the handle (`Location.read/2`); a read by a JSON
   path reads the file whole, only within the exchange's body limit the
   view carries (`limits.body_bytes`), with a claim through
-  `Host.claim_held_bytes/1` (refused: `{:error, {:claim_refused, kind,
-  message}}`), and in a process of its own under
-  `Provisional.StepHeap.max_words/1`, which hands back only the value;
+  `Host.claim_held_bytes/2` at 14 times the body (refused: `{:error,
+  {:claim_refused, kind, message}}`), and in a process of its own under
+  `Provisional.StepHeap.max_words/1`, metered by `Provisional.HeapPeak`,
+  which hands back only the value;
 * `exchange: true` (`exchange?`): the step reads the exchange as a whole,
   beyond what its signature names, so it gets the view and counts as
   using the exchange (Authorize; a Rate limit keyed on the client
@@ -934,7 +935,8 @@ limits a step reads (`in_memory_hold_max_bytes/0`, `read_timeout_ms/1`,
 `script_cache_max_entries/1`, `saved_body_max_bytes/0`,
 `max_header_size_bytes/0`), the claim on the application's memory for
 work on a body loaded whole, a JSON path read of a spooled body or a
-Script call (`claim_held_bytes/1`, sized by the application,
+Script call (`claim_held_bytes/2`, the bytes and the caller's memory
+factor, nil for the application's default, sized by the application,
 `{:error, :busy | :size, message}` when refused;
 `release_held_bytes/1`; `claim_refusal/2`, the step error a refusal is
 in a phase, so a plugin answers it as the application answers its own),
@@ -1124,7 +1126,18 @@ callback `Plugin.Host` declares.
 * `Provisional.Calls` runs a pipeline of the tenant from inside a step
   (xref:index.adoc#pipeline-calls[Pipeline calls]).
 * `Provisional.Reductions` and `StepHeap` are a step's work counter and the
-  heap limit of a body step.
+  heap limit of a body step. `Provisional.HeapPeak` is the most memory a
+  step's process reached: a meter (`start/0`, `watch/2`, `done/1`,
+  `stop/1`) traces the process's garbage collections in a trace session
+  of its own, and the waiting process notes the peak with its limit
+  (`note/2`) for the runner to take (`take/0`) onto the step's outcome
+  as `memory_peak_bytes` and `memory_limit_bytes`.
+* `memory_factor/1` (optional) is the bytes a step takes at its peak per
+  byte of the bodies it loads, for the stored settings, which the runner
+  claims from the application's held-bytes budget before the step runs;
+  without it the application's default (10) is claimed. It reads only
+  fields a Configuration step cannot set, since the runner reads it once
+  from the stored settings.
 * `Provisional.JsonSchema` is the JSON Schema check of Validate JSON and the
   proxy's `json_schema` test assertions. `$schema` names the dialect, and a
   schema without one is draft 7: 2020-12 and draft 7 are read by `JSV`,

@@ -393,8 +393,68 @@ immutable term. Every call runs on the prepared one and drops what it
 leaves, so a global one call sets is not there for the next, and one
 tenant's data is never in another's state.
 
-`json.decode` (`Script.Lua.lua_json_decode/2`) converts the decoded JSON
-straight into Luerl tables, with no intermediate maps: an object becomes a table of `{key, value}` entries,
+`json.decode` (`Script.Lua.lua_json_decode/2`, `decode_lazy/3`) builds
+the tables as the script touches them. `:json` reads the whole text first
+with decoders that keep nothing, so a malformed body is refused at the
+call as before. An object or array then comes back as an empty table with
+a lazy metatable, named `json.object` or `json.array` like the marker,
+its text (a part of the body, not a copy) recorded in the state's private
+`json_lazy` map by table reference. The lazy metatables carry `__index`,
+`__newindex`, `__len`, `__pairs` and `__ipairs`; the first of them a lazy
+table meets builds its one level
+(`materialise/2`, `Script.JsonLevel.level/1`, a byte scan that does not
+read inside the values): scalars as values, each object or array under
+it as another lazy table, except one under 64 bytes, which is built at
+once since its record and text cost about as much as the table. A built
+level gets the marker metatable in place of the lazy one, so built
+tables, and the tables `obj`, `arr` and the eager decode make, carry no
+hooks. Functions that read a table's own entries or its metatable past
+the metamethods are wrapped when the state is prepared
+(`wrap_raw_functions/1`): `next`, `rawget`, `rawset`, `rawlen`,
+`unpack`, `setmetatable`, `getmetatable` (which so always answers with
+the marker), `map`, `os.time` (which reads its table with
+`:luerl.decode/2`) and `table.*` build the level of their first argument
+first, and `merge`,
+which reads through to the bottom, has every lazy table among its
+arguments built whole by the eager decode. The text is kept in the Luerl
+state rather than the process dictionary, so a `pcall` that rolls the
+state back rolls it back with the tables. `json.encode` and `from_lua/4`
+read an untouched table from its text: `encode_lua/4` writes it through
+`:json` with decoders that append each value to the text so far
+(`lazy_text/2`: compact, Jason's escapes and numbers, the first of a
+repeated key, so the output is the bytes the built tables would give),
+and `from_lua/4` decodes it to the JSON term (`lazy_term/1`); both count
+the bytes of its strings and keys against the string budget, as they are
+counted in tables, so spacing and numbers in the text cost nothing. An
+options table (`json.encode`'s, `json.decode`'s, `xml.encode`'s) that is
+still lazy is read from its level built in a copy of the state, and an
+option that is itself a table is then an error. Measured
+on 9 MB of records, a script that returns the body after decoding it
+peaks at 1.0 times the body, one that reads a field at 3.3, a round trip
+at 4.1, one that edits a record at 4.6, and one that edits every record
+at 15 (19 eagerly) in about twice the eager time, since each record is
+scanned once to skip it and again to build it.
+
+`json.decode(s, {lazy = false})` and `merge` use the eager decode
+(`decode_to_lua/3`), which parses the text with Erlang's `:json` and
+builds each Luerl table in the parser's callbacks as its object or array closes, so the decoded value
+never exists as an Elixir term beside its tables (decoded first with
+Jason and converted, the term was about six times the text and stayed
+alive while the tables, about fourteen, were built). `:json` threads no
+state through its callbacks but the containers' own, so the Lua state
+they allocate in is kept in the process dictionary for the length of the
+call and taken back out whether the text parses or not. Text after the
+value is an error, as Jason made it. What a body of records repeats is
+shared rather than copied per table: the empty array part of an object's
+table (Luerl's `alloc_table/2` gives each a fresh one, 27 words; the
+table is written with `:luerl_heap.set_table/3` instead), each key name,
+and each key order, one list for all objects with the same keys in the
+same order. At most 4,096 of each are shared, so a body whose keys are
+data does not grow the maps without end; a key past the cap is still
+copied out of the text. The shared parts are kept in the Lua state's
+private `json_shared` map, for both decodes and every level the lazy one
+builds, and go with the call's state. On 5,000 records of ten fields
+the tables went from 13.3 times the text to 6.5. An object becomes a table of `{key, value}` entries,
 an array one of `{1, v1}, {2, v2}, …`, null the `json.null` sentinel
 table. Each table gets a marker metatable (`json.object` or `json.array`)
 so `{}` and `[]` survive, and since Lua tables do not keep key order,
@@ -407,7 +467,15 @@ with keys exactly 1..n, is an array; anything else is an object, its
 recorded keys first and keys the script added after; `json.null` is
 null. A function, userdata or a boolean key cannot be JSON and is a Lua
 error in `json.encode`; a table nested deeper than 512 levels is taken
-to contain itself. Runtime errors come back as `:lua_error`, and the message gets
+to contain itself. It writes the text straight from the tables
+(`Script.Lua.encode_lua/4`), appending to one binary, so neither a JSON
+term rebuilt from them (about six times the text) nor Jason's iodata
+(about twelve) is built beside them; the output is byte for byte what
+encoding the rebuilt term would give. Strings and numbers are written
+by `:json` (`Plugin.JsonPath.scalar_text/1`), whose text for them is
+Jason's. With `omit_nulls` or `omit_empty`
+it still rebuilds the term (`from_lua/4`), prunes it (`Script.Omit`) and
+writes it with `Plugin.JsonPath.encode!/1`. Runtime errors come back as `:lua_error`, and the message gets
 the line of the innermost Lua frame of `:luerl.get_stacktrace/1`. A call
 of what is not a function (`{:undefined_function, value}`) puts a frame
 of its own on top, named after the value and always at line 1, so that
@@ -423,8 +491,8 @@ of "undefined function nil".
 with an event function and builds the element tree from the events: an
 element is a `Jason.OrderedObject` of `name`, `attrs` (an ordered object)
 and `children` (a list of elements and strings), the shape
-`json.decode` hands `to_lua/3`, which turns it into marked, ordered Lua
-tables the same way. `:xmerl_scan` is not used: it makes every name an
+`to_lua/3` turns into marked, ordered Lua tables as `json.decode` builds
+them. `:xmerl_scan` is not used: it makes every name an
 atom, and atoms are never collected. The SAX parser hands names and
 text over as character lists, which become UTF-8 binaries, so a
 document creates no atom whatever it holds. As in `AlterneraProxy.SafeXml`
@@ -452,10 +520,23 @@ match and both return the tables themselves.
 Before a call starts, `Script.Sandbox.run_with_calls/5` claims room in
 the application's memory for what the call takes in
 (`Sandbox.input_bytes/1`: its bodies, variables, step outputs, `input`
-and `context`) through `Plugin.Host.claim_held_bytes/1`, in the request
-process, and gives it back when the call ends; the proxy sizes it as it
-sizes a loading step's (`Pipelines.BodyClaim`: ten times the bytes, at
-least 8 MiB, nothing within the inline threshold) and waits for room
+and `context`) through `Plugin.Host.claim_held_bytes/2`, in the request
+process, and gives it back when the call ends, at the Script's own
+memory factor (`Script.memory_factor/1`, passed as the `:claim_factor`
+limit), measured with `Plugin.Provisional.HeapPeak` in the sandbox on
+9.6 MB of JSON records: 6 times the bytes for a source that hands the
+body on as a string, slices, finds, matches or rewrites it with `gsub`
+and a string (1 to 5); 22 for one that decodes it (`json.decode`, the
+`xml` table) or a call whose body reaches it as Lua values (1 to 5 to
+read or edit a few records of a lazily decoded body, 15 to 20 to decode,
+edit every record and encode it again); and 52 for one that calls `upper`,
+`lower` or `reverse`, or `gsub` with a function on the same line, which
+Luerl runs on a list of characters (27 to 51). The heaviest thing the
+source names decides; the factor is read from the source text, so a
+script that builds a call's name at run time is not seen. The
+proxy sizes the claim as it sizes a loading step's
+(`Pipelines.BodyClaim`: nothing within the inline threshold, no floor)
+and waits for room
 what is left of the wait the runner gave the step's task (at most a
 second and half the step's time). The runner claims nothing for a Script step itself
 (`StepAnalysis.own_heap?/1`). A refused claim runs nothing:
@@ -480,10 +561,19 @@ with:
   strings: one over 64 bytes is a reference-counted binary off the
   process heap, and without the flag `s = s .. s` grows without the
   limit ever seeing it.
-* `min_heap_size` of two words per body byte, at least 4,096 words and at
-  most half the limit. A fresh process otherwise starts small and
-  collects garbage repeatedly while the decoded JSON and the Lua tables
-  grow; sized up front, decoding alone takes about 40% less time.
+* `min_heap_size` of a word per four body bytes, at least 4,096 words
+  and at most half the limit, for a call that builds the whole body as
+  Lua values up front (the `:presize_heap` limit, which `Plugins.Script`
+  sets for a source that calls the `xml` table or
+  `json.decode(s, {lazy = false})`, and for a call whose body reaches it
+  as values); any other call, a lazy `json.decode` included, gets the
+  floor. A fresh process
+  otherwise starts small and collects garbage again and again while the
+  Lua tables grow, and the size is memory the process holds from the
+  start: on 9.6 MB of JSON decoded and encoded again, a word per byte
+  peaked at 24 times the body in 0.6 s, a word per four bytes at 17 in
+  1.0 s, none at 16 in 1.4 s. At two words per byte a call that only
+  returned the body peaked at 19 times it.
 
 The VM checks `max_heap_size` only when the process collects garbage,
 and Luerl's `..` is `<<S1/binary, S2/binary>>`, which the VM can grow in

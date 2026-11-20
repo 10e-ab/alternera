@@ -402,6 +402,51 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
     end
   end
 
+  describe "each step's peak memory" do
+    test "a body phase shows the most its process reached against its limit, live or from JSONB" do
+      doc =
+        render_steps([
+          %{
+            plugin: "transform",
+            phase: :request,
+            outcome: :applied,
+            summary: %{},
+            request_body: %{
+              outcome: :applied,
+              summary: %{},
+              memory_peak_bytes: 41 * 1_048_576,
+              memory_limit_bytes: 128 * 1_048_576
+            }
+          },
+          %{
+            "plugin" => "request",
+            "phase" => "request",
+            "outcome" => "applied",
+            "summary" => %{},
+            "memory_peak_bytes" => 3 * 1_048_576
+          }
+        ])
+
+      assert String.trim(text(doc, "#steps-1-request-body [data-step-memory]")) ==
+               "41.0 MB of 128.0 MB"
+
+      assert [title] =
+               doc
+               |> LazyHTML.query("#steps-1-request-body [data-step-memory]")
+               |> LazyHTML.attribute("title")
+
+      assert title =~ "on the request body, 32% of its limit"
+
+      # A step with no heap limit (a Request) shows its peak alone.
+      assert String.trim(text(doc, "#steps-2 [data-step-memory]")) == "3.0 MB"
+    end
+
+    test "a step that ran in the exchange's process shows none" do
+      doc = render_steps([%{plugin: "rewrite", outcome: :applied, summary: %{}, time_us: 3}])
+      assert doc |> LazyHTML.query("[data-step-memory]") |> Enum.count() == 0
+    end
+  end
+
   describe "each step's reductions" do
     test "a head-phase entry and its later phases show theirs, live or from JSONB" do
       doc =

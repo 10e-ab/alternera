@@ -67,9 +67,12 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   @impl true
   def in_memory_hold_max_bytes, do: 16_777_216
 
+  @impl true
+  def inline_threshold_bytes, do: 65_536
+
   # No budget: every claim finds room.
   @impl true
-  def claim_held_bytes(_input_bytes), do: {:ok, nil}
+  def claim_held_bytes(_input_bytes, _factor), do: {:ok, nil}
 
   @impl true
   def release_held_bytes(_claim), do: :ok

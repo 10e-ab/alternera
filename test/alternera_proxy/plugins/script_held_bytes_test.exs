@@ -1,9 +1,11 @@
 defmodule AlterneraProxy.Plugins.ScriptHeldBytesTest do
   @moduledoc """
   A Script call claims room for all it takes in (`Script.Sandbox.input_bytes/1`)
-  through the plugin host before it runs (`Plugin.Host.claim_held_bytes/1`),
-  as a step that loads its bodies does: ten times the bytes, at least
-  8 MiB, nothing within the inline threshold. With no room now it fails as
+  through the plugin host before it runs (`Plugin.Host.claim_held_bytes/2`),
+  at its own memory factor (`Script.memory_factor/1`): 6 times the bytes
+  for a script that hands the body on as a string, 22 for one that decodes
+  it, 52 for one that runs it through a string function built on a list of
+  characters, nothing within the inline threshold. With no room now it fails as
   `memory_limit` (503 with a `Retry-After` for a request, 502 for a
   response); with a claim that could never fit, as `body_too_large`.
   """
@@ -12,6 +14,9 @@ defmodule AlterneraProxy.Plugins.ScriptHeldBytesTest do
 
   import ExUnit.CaptureLog
 
+  alias AlterneraProxy.Plugin.Provisional.HeapPeak
+  alias AlterneraProxy.Plugin.Provisional.StepHeap
+  alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.ScriptStep
 
@@ -23,7 +28,9 @@ defmodule AlterneraProxy.Plugins.ScriptHeldBytesTest do
     content_type: "text/plain"
   }
 
-  @large :binary.copy("x", 1_000_000)
+  # Built at run time: a literal binary sits in the module's literal area
+  # and counts toward no process's memory.
+  defp large, do: :binary.copy("x", 1_000_000)
 
   setup do
     before = HeldBytesBudget.set_limit(200_000_000)
@@ -31,18 +38,18 @@ defmodule AlterneraProxy.Plugins.ScriptHeldBytesTest do
     :ok
   end
 
-  defp run(direction, body, phase) do
+  defp run(direction, body, phase, source \\ nil) do
     {:ok, opts} =
       ScriptStep.init(%{
         "direction" => direction,
         "language" => "lua",
-        "source" => "return #{if direction == "request", do: "req", else: "res"}.body"
+        "source" => source || "return #{if direction == "request", do: "req", else: "res"}.body"
       })
 
     ScriptStep.run(body, opts, Map.put(@context, :phase, phase), [])
   end
 
-  test "a call claims ten times what it takes in while it runs" do
+  test "a call claims six times what it takes in while it runs" do
     test = self()
     base = HeldBytesBudget.stats().held_bytes
 
@@ -55,37 +62,37 @@ defmodule AlterneraProxy.Plugins.ScriptHeldBytesTest do
 
     on_exit(fn -> :telemetry.detach("script-held-bytes-#{inspect(test)}") end)
 
-    # Room for one claim of ~10 MB on top of what is held: a second one
+    # Room for one claim of 6 MB on top of what is held: a second one
     # made while the first runs would be refused, so a pass shows it was
     # claimed and given back.
-    HeldBytesBudget.set_limit(base + 15_000_000)
-    assert {:ok, _writes, _summary} = run("response", @large, :response_body)
-    assert {:ok, _writes, _summary} = run("response", @large, :response_body)
+    HeldBytesBudget.set_limit(base + 9_000_000)
+    assert {:ok, _writes, _summary} = run("response", large(), :response_body)
+    assert {:ok, _writes, _summary} = run("response", large(), :response_body)
     assert HeldBytesBudget.stats().held_bytes == base
     refute_received :exhausted
   end
 
   test "with no room now a request's call fails at 503 with a Retry-After" do
-    HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + 15_000_000)
-    {:ok, taken} = HeldBytesBudget.claim(10_000_000)
+    HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + 9_000_000)
+    {:ok, taken} = HeldBytesBudget.claim(5_000_000)
     on_exit(fn -> HeldBytesBudget.release(taken) end)
 
     capture_log(fn ->
       assert {:error, "memory_limit", message, %{status: 503, retry_after_ms: 2_000}} =
-               run("request", @large, :request_body)
+               run("request", large(), :request_body)
 
       assert message =~ "held-bytes budget could not take"
     end)
   end
 
   test "with no room now a response's call fails at 502" do
-    HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + 15_000_000)
-    {:ok, taken} = HeldBytesBudget.claim(10_000_000)
+    HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + 9_000_000)
+    {:ok, taken} = HeldBytesBudget.claim(5_000_000)
     on_exit(fn -> HeldBytesBudget.release(taken) end)
 
     capture_log(fn ->
       assert {:error, "memory_limit", _message, %{status: 502}} =
-               run("response", @large, :response_body)
+               run("response", large(), :response_body)
     end)
   end
 
@@ -94,10 +101,58 @@ defmodule AlterneraProxy.Plugins.ScriptHeldBytesTest do
 
     capture_log(fn ->
       assert {:error, "body_too_large", message, %{status: 413}} =
-               run("request", @large, :request_body)
+               run("request", large(), :request_body)
 
       assert message =~ "whole held-bytes budget"
     end)
+  end
+
+  test "a script that decodes the body claims its decoding factor" do
+    # 22 MB for a decoding script, past a budget that takes a string one.
+    HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + 15_000_000)
+    body = Jason.encode!(%{"pad" => :binary.copy("x", 1_000_000)})
+
+    assert {:ok, _writes, _summary} = run("response", body, :response_body)
+
+    capture_log(fn ->
+      assert {:error, "body_too_large", _message, %{status: 502}} =
+               run("response", body, :response_body, "return json.encode(json.decode(res.body))")
+    end)
+  end
+
+  test "the factor follows the source" do
+    factor = &Script.memory_factor(%{"source" => &1})
+
+    assert factor.("return res.body") == 6
+    assert factor.("return (res.body:gsub('a', 'b'))") == 6
+    assert factor.("local t = json.decode(res.body)") == 22
+    assert factor.("local doc = xml.decode(res.body)") == 22
+    assert factor.("return res.body:upper()") == 52
+    assert factor.("return string.lower(res.body)") == 52
+    assert factor.("return string.reverse(res.body)") == 52
+
+    assert factor.("return (res.body:gsub('%d', function(d) return d end))") == 52
+    assert factor.("local t = json.decode(res.body) return t.name:upper()") == 52
+  end
+
+  test "a call that keeps the body a string gets no heap sized for it" do
+    _ = HeapPeak.take()
+    assert {:ok, _writes, _summary} = run("response", large(), :response_body)
+    assert %{peak_bytes: peak} = HeapPeak.take()
+    # The body and little more: a heap sized up front would be eight
+    # times it.
+    assert peak < 3 * byte_size(large())
+  end
+
+  test "a call over the inline threshold notes its peak and limit, a small one nothing" do
+    _ = HeapPeak.take()
+    assert {:ok, _writes, _summary} = run("response", "small", :response_body)
+    assert HeapPeak.take() == nil
+
+    assert {:ok, _writes, _summary} = run("response", large(), :response_body)
+    assert %{peak_bytes: peak, limit_bytes: limit} = HeapPeak.take()
+    assert peak >= byte_size(large())
+    assert limit == StepHeap.max_words(byte_size(large())) * 8
   end
 
   test "a small call claims nothing" do

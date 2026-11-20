@@ -111,6 +111,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   alias AlterneraProxy.Plugin.Provisional.Reads
   alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.Helpers
+  alias AlterneraProxy.Plugins.Script.JsonLevel
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Limits
   alias AlterneraProxy.Plugins.Script.Omit
@@ -162,6 +163,8 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   ]
 
   @markers :json_markers
+  @lazy :json_lazy
+  @shared :json_shared
   @order :json_order
   @pipeline_call :pipeline_call
   @encoded :encoded
@@ -177,7 +180,14 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   @typedoc "A script ready to run: plain Erlang terms, safe to keep in ETS."
   @type prepared :: %{state: tuple(), chunk: term(), markers: markers()}
 
-  @type markers :: %{null: tuple(), omit: tuple(), object_mt: tuple(), array_mt: tuple()}
+  @type markers :: %{
+          null: tuple(),
+          omit: tuple(),
+          object_mt: tuple(),
+          array_mt: tuple(),
+          lazy_object_mt: tuple(),
+          lazy_array_mt: tuple()
+        }
 
   @typedoc """
   A message a script reads: headers and query parameters by name (strings),
@@ -271,10 +281,23 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     st = :luerl_heap.set_metatable(null, null_mt, st)
     {object_mt, st} = :luerl_heap.alloc_table([{"__name", "json.object"}], st)
     {array_mt, st} = :luerl_heap.alloc_table([{"__name", "json.array"}], st)
+    # What a lazily decoded table has until it is built (`decode_lazy/3`):
+    # the marker's name and the hooks that build it.
+    {hooks, st} = lazy_hooks(st)
+    {lazy_object_mt, st} = :luerl_heap.alloc_table([{"__name", "json.object"} | hooks], st)
+    {lazy_array_mt, st} = :luerl_heap.alloc_table([{"__name", "json.array"} | hooks], st)
     # What `omit_blank` returns for a blank value: `obj` and `arr` leave it
     # out, and reading it anywhere else is an error (`decode/4`).
     {omit, st} = :luerl_heap.alloc_table([{"__name", "omit_blank"}], st)
-    markers = %{null: null, omit: omit, object_mt: object_mt, array_mt: array_mt}
+
+    markers = %{
+      null: null,
+      omit: omit,
+      object_mt: object_mt,
+      array_mt: array_mt,
+      lazy_object_mt: lazy_object_mt,
+      lazy_array_mt: lazy_array_mt
+    }
 
     {decode, st} = :luerl.encode(&__MODULE__.lua_json_decode/2, st)
     {encode, st} = :luerl.encode(&__MODULE__.lua_json_encode/2, st)
@@ -328,8 +351,11 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@own, nil, &1))
       |> then(&:luerl.put_private(@incoming, nil, &1))
       |> then(&:luerl.put_private(@tenant_vars, nil, &1))
+      |> then(&:luerl.put_private(@lazy, %{}, &1))
+      |> then(&:luerl.put_private(@shared, new_shared(), &1))
       |> StoreApi.install()
       |> Helpers.install()
+      |> wrap_raw_functions()
 
     case compile(source) do
       {:ok, compiled} ->
@@ -1065,7 +1091,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
     if Omit.drop_element?(json, omit),
       do: :dropped,
-      else: json |> Jason.encode_to_iodata!() |> IO.iodata_to_binary()
+      else: JsonPath.encode!(json)
   end
 
   defp encode_record(:xml, value, _st, _markers, _max, _omit) when is_binary(value), do: value
@@ -1440,6 +1466,562 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     {value, :luerl.put_private(@order, orders, st)}
   end
 
+  @decoding {__MODULE__, :decoding}
+
+  # Distinct key names and key orders a decode shares at most: a body
+  # whose keys are data (an object keyed by ids) would only grow the maps.
+  @max_shared 4_096
+
+  @doc false
+  # `json.decode`: the text parsed by Erlang's `:json` straight into Luerl
+  # tables, each built as its object or array closes, so the decoded value
+  # never exists as an Elixir term beside its tables (`to_lua/3` on
+  # `JsonPath.decode/1`'s result held both, the term about six times the
+  # text). The tables read as `to_lua/3` builds them: an object's first
+  # value of a key that appears twice is the one stored, and its key order
+  # is recorded. Three things a body of records repeats are shared rather
+  # than copied per table, which on 5,000 records of ten fields took the
+  # tables from 13.3 times the text to 6.5:
+  #
+  #   * the empty array part of an object's table (Luerl's
+  #     `alloc_table/2` gives every table a fresh one, 27 words);
+  #   * each key name, one binary for every object that has it;
+  #   * each key order, one list for every object of the same keys in the
+  #     same order (they were a list per object, about 3 times the text).
+  #
+  # A table is still the record `luerl_heap` keeps (`{:table, array, dict,
+  # meta}`), written with `:luerl_heap.set_table/3` over an empty one, so a
+  # script edits it as any other. `:json` threads no state through its
+  # callbacks but the containers' own, so the Lua state they allocate in
+  # rides in the process dictionary for the length of the call, and is
+  # taken back out whether the text parses or not.
+  @spec decode_to_lua(binary(), tuple(), markers()) ::
+          {:ok, term(), tuple()} | {:error, String.t()}
+  def decode_to_lua(text, st, markers) do
+    Process.put(
+      @decoding,
+      Map.merge(shared_of(st), %{st: st, orders: :luerl.get_private(@order, st), markers: markers})
+    )
+
+    decoders = %{
+      null: markers.null,
+      array_start: fn _parent -> [] end,
+      array_push: fn value, values -> [value | values] end,
+      array_finish: fn values, parent -> {decoded_array(values), parent} end,
+      object_start: fn _parent -> [] end,
+      object_push: fn key, value, entries -> [{shared_key(key), value} | entries] end,
+      object_finish: fn entries, parent -> {decoded_object(entries), parent} end
+    }
+
+    try do
+      with {:ok, value} <- parse_json(text, decoders) do
+        %{st: st, orders: orders} = decoding = Process.get(@decoding)
+        st = :luerl.put_private(@shared, Map.take(decoding, [:keys, :shapes, :empty_array]), st)
+        {:ok, value, :luerl.put_private(@order, orders, st)}
+      end
+    after
+      Process.delete(@decoding)
+    end
+  end
+
+  # The text through `:json` with `decoders`: `{:ok, value}`, or the error
+  # `json.decode` reports. Text after the value is an error, as Jason made
+  # it.
+  defp parse_json(text, decoders) do
+    {value, :ok, rest} = :json.decode(text, :ok, decoders)
+
+    with :ok <- trailing(rest), do: {:ok, value}
+  rescue
+    # A number the VM cannot hold (`1e400`).
+    error in ArgumentError -> {:error, "invalid number (#{Exception.message(error)})"}
+  catch
+    # `:json`'s own errors only: any other is a fault here and is raised.
+    :error, reason
+    when reason == :unexpected_end or
+           (is_tuple(reason) and elem(reason, 0) in [:invalid_byte, :unexpected_sequence]) ->
+      {:error, decode_error(reason)}
+  end
+
+  # What decodes share across a call (`shared/3`): one empty array part,
+  # and one copy of each key name and key order, kept in the Lua state so
+  # it goes when the call's state does.
+  defp new_shared, do: %{keys: %{}, shapes: %{}, empty_array: :array.new(default: nil)}
+
+  defp shared_of(st), do: :luerl.get_private(@shared, st) || new_shared()
+
+  # An array's values, newest first, as a table of 1..n; index 0, which Lua
+  # never uses, holds the default.
+  defp decoded_array(values) do
+    decoding = Process.get(@decoding)
+    array = :array.from_list([nil | :lists.reverse(values)], nil)
+    store_table(decoding, array, :ttdict.new(), decoding.markers.array_mt, nil)
+  end
+
+  # An object's entries, newest first: stored in that order, the first of a
+  # repeated key is stored last and kept. The order recorded is the keys'
+  # first appearances.
+  defp decoded_object(entries) do
+    decoding = Process.get(@decoding)
+
+    dict =
+      :lists.foldl(
+        fn {key, value}, dict -> :ttdict.store(key, value, dict) end,
+        :ttdict.new(),
+        entries
+      )
+
+    keys = :lists.foldl(fn {key, _value}, keys -> [key | keys] end, [], entries) |> Enum.uniq()
+    {keys, decoding} = shared(decoding, :shapes, keys)
+    store_table(decoding, decoding.empty_array, dict, decoding.markers.object_mt, keys)
+  end
+
+  defp store_table(decoding, array, dict, metatable, keys) do
+    {tref, st} = :luerl_heap.alloc_table([], decoding.st)
+    st = :luerl_heap.set_table(tref, {:table, array, dict, metatable}, st)
+    orders = if keys, do: Map.put(decoding.orders, tref, keys), else: decoding.orders
+    Process.put(@decoding, %{decoding | st: st, orders: orders})
+    tref
+  end
+
+  # The one binary for a key name: a copy of its own, not a part of the
+  # text, which a key held in the shared map would otherwise keep (and,
+  # past the cap, a copy anyway, so a key never holds the text).
+  defp shared_key(key) do
+    {key, decoding} = shared(Process.get(@decoding), :keys, key)
+    Process.put(@decoding, decoding)
+    key
+  end
+
+  defp shared(decoding, kind, term) do
+    seen = Map.fetch!(decoding, kind)
+
+    case seen do
+      %{^term => kept} ->
+        {kept, decoding}
+
+      _new when map_size(seen) >= @max_shared ->
+        {if(is_binary(term), do: :binary.copy(term), else: term), decoding}
+
+      _new ->
+        kept = if is_binary(term), do: :binary.copy(term), else: term
+        {kept, Map.put(decoding, kind, Map.put(seen, kept, kept))}
+    end
+  end
+
+  defp trailing(<<c, rest::binary>>) when c in [?\s, ?\t, ?\n, ?\r], do: trailing(rest)
+  defp trailing(<<>>), do: :ok
+
+  defp trailing(<<c, _rest::binary>>),
+    do: {:error, "unexpected byte #{inspect(<<c>>)} after the value"}
+
+  defp decode_error(:unexpected_end), do: "unexpected end of input"
+
+  defp decode_error({:invalid_byte, byte}),
+    do: "unexpected byte #{inspect(<<byte>>)}"
+
+  defp decode_error({:unexpected_sequence, bytes}),
+    do: "unexpected sequence #{inspect(bytes)}"
+
+  defp decode_error(other), do: "invalid JSON (#{inspect(other)})"
+
+  ## Lazy json.decode
+
+  @doc false
+  # `json.decode` without building the tables up front: the text is checked
+  # by `:json` (nothing kept but the verdict), and an object or array comes
+  # back as an empty table with a lazy metatable (named `json.object` or
+  # `json.array`, with the hooks), and its text recorded in the state's
+  # `@lazy` map. The
+  # first time the script touches the table (`t.key`, `t[i]`, `#t`,
+  # `pairs`, `ipairs`, a new key, or one of the raw functions
+  # `wrap_raw_functions/1` wraps), `materialise/2` builds that one level
+  # from the text (`Script.JsonLevel`): its scalars as values, each object
+  # or array under it as another such table. A script that reads a few
+  # fields of a large body never builds the rest; one that walks it all
+  # builds what the eager decode does, level by level.
+  #
+  # `json.encode`, and everything that reads a table back as JSON
+  # (`from_lua/4`, so a result, a stored value or a call's inputs), take an
+  # untouched table's text as it is, so an unread part of the body goes
+  # back out without ever having been tables.
+  #
+  # The hooks are the metamethods `__index`, `__newindex`, `__len`,
+  # `__pairs` and `__ipairs` of the lazy metatables; building a level gives
+  # the table the marker metatable instead, so a built table, and every
+  # table `obj`, `arr` and the eager decode make, has no hooks to pay for.
+  # `getmetatable` builds the level first, so it always answers with the
+  # marker. The text lives in the Lua state, not the process dictionary,
+  # so a `pcall` that rolls the state back rolls the record back with the
+  # tables.
+  @spec decode_lazy(binary(), tuple(), markers()) ::
+          {:ok, term(), tuple()} | {:error, String.t()}
+  def decode_lazy(text, st, markers) do
+    with :ok <- validate(text) do
+      text = JsonLevel.trim(text)
+
+      if JsonLevel.container?(text) do
+        {tref, {st, added, shared}} = lazy_value(text, {st, [], shared_of(st)}, markers)
+        {:ok, tref, add_lazy(added, put_shared(st, shared))}
+      else
+        {:ok, lazy_scalar(JsonLevel.scalar(text), markers), st}
+      end
+    end
+  end
+
+  # `:json` reads the whole text and keeps nothing: the decoders drop
+  # every value as it is handed over.
+  defp validate(text) do
+    decoders = %{
+      array_start: fn _parent -> :ok end,
+      array_push: fn _value, acc -> acc end,
+      array_finish: fn _acc, parent -> {nil, parent} end,
+      object_start: fn _parent -> :ok end,
+      object_push: fn _key, _value, acc -> acc end,
+      object_finish: fn _acc, parent -> {nil, parent} end
+    }
+
+    with {:ok, _nothing} <- parse_json(text, decoders), do: :ok
+  end
+
+  defp put_shared(st, shared), do: :luerl.put_private(@shared, shared, st)
+
+  defp lazy_scalar(:null, markers), do: markers.null
+  defp lazy_scalar(value, _markers), do: value
+
+  # Below this many bytes an object or array is built at once: a lazy
+  # table's record and text cost about as much as building it, and leaving
+  # it lazy costs a later level scan and, if untouched, a re-encode of its
+  # own.
+  @lazy_min_bytes 64
+
+  # A value one level down: a scalar as it is, an object or array as a new
+  # lazy table, collected in `added` to be recorded in one go (a small one
+  # built at once).
+  defp lazy_value(text, {st, added, shared}, markers) do
+    cond do
+      not JsonLevel.container?(text) ->
+        {lazy_scalar(JsonLevel.scalar(text), markers), {st, added, shared}}
+
+      byte_size(text) < @lazy_min_bytes ->
+        {tref, st} = :luerl_heap.alloc_table([], st)
+
+        {st, added, shared} =
+          build_level(tref, JsonLevel.level(text), {st, added, shared}, markers)
+
+        {tref, {st, added, shared}}
+
+      true ->
+        meta =
+          if :binary.first(text) == ?{, do: markers.lazy_object_mt, else: markers.lazy_array_mt
+
+        {tref, st} = :luerl_heap.alloc_table([], st)
+        table = table(a: shared.empty_array, d: :ttdict.new(), meta: meta)
+        {tref, {:luerl_heap.set_table(tref, table, st), [{tref, text} | added], shared}}
+    end
+  end
+
+  defp add_lazy([], st), do: st
+
+  defp add_lazy(added, st) do
+    lazy = :luerl.get_private(@lazy, st)
+    :luerl.put_private(@lazy, Enum.into(added, lazy), st)
+  end
+
+  # Builds one level of a lazy table from its text; any other value is
+  # left as it is.
+  defp materialise({:tref, _index} = tref, st) do
+    case :luerl.get_private(@lazy, st) do
+      %{^tref => text} = lazy ->
+        st = :luerl.put_private(@lazy, Map.delete(lazy, tref), st)
+        markers = :luerl.get_private(@markers, st)
+        level = JsonLevel.level(text)
+        {st, added, shared} = build_level(tref, level, {st, [], shared_of(st)}, markers)
+        add_lazy(added, put_shared(st, shared))
+
+      _lazy ->
+        st
+    end
+  end
+
+  defp materialise(_value, st), do: st
+
+  # One level built into `tref`, threading the state, the lazy tables it
+  # made and the shared parts.
+  defp build_level(tref, {:array, texts}, acc, markers) do
+    {values, {st, added, shared}} = Enum.map_reduce(texts, acc, &lazy_value(&1, &2, markers))
+    array = :array.from_list([nil | values], nil)
+    table = table(a: array, d: :ttdict.new(), meta: markers.array_mt)
+    {:luerl_heap.set_table(tref, table, st), added, shared}
+  end
+
+  defp build_level(tref, {:object, members}, acc, markers) do
+    {entries, {st, added, shared}} =
+      Enum.map_reduce(members, acc, fn {key, text}, acc ->
+        {value, {st, added, shared}} = lazy_value(text, acc, markers)
+        {key, shared} = shared(shared, :keys, JsonLevel.key(key))
+        {{key, value}, {st, added, shared}}
+      end)
+
+    # Stored last to first, so the first of a repeated key is the one kept.
+    dict =
+      :lists.foldl(
+        fn {key, value}, dict -> :ttdict.store(key, value, dict) end,
+        :ttdict.new(),
+        :lists.reverse(entries)
+      )
+
+    {keys, shared} = shared(shared, :shapes, entries |> Enum.map(&elem(&1, 0)) |> Enum.uniq())
+    table = table(a: shared.empty_array, d: dict, meta: markers.object_mt)
+    st = :luerl_heap.set_table(tref, table, st)
+    orders = :luerl.get_private(@order, st)
+    {:luerl.put_private(@order, Map.put(orders, tref, keys), st), added, shared}
+  end
+
+  # A lazy table built whole, every level, by the eager decode: for the
+  # helpers that read tables through to the bottom (`merge`).
+  defp materialise_all({:tref, _index} = tref, st) do
+    case :luerl.get_private(@lazy, st) do
+      %{^tref => text} = lazy ->
+        st = :luerl.put_private(@lazy, Map.delete(lazy, tref), st)
+        {:ok, built, st} = decode_to_lua(text, st, :luerl.get_private(@markers, st))
+        st = :luerl_heap.set_table(tref, :luerl_heap.get_table(built, st), st)
+
+        orders =
+          case Map.pop(:luerl.get_private(@order, st), built) do
+            {nil, orders} -> orders
+            {keys, orders} -> Map.put(orders, tref, keys)
+          end
+
+        {:built, :luerl.put_private(@order, orders, st)}
+
+      _lazy ->
+        {:kept, st}
+    end
+  end
+
+  defp lazy_hooks(st) do
+    Enum.map_reduce(
+      [
+        {"__index", &__MODULE__.lua_lazy_index/2},
+        {"__newindex", &__MODULE__.lua_lazy_newindex/2},
+        {"__len", &__MODULE__.lua_lazy_len/2},
+        {"__pairs", &__MODULE__.lua_lazy_pairs/2},
+        {"__ipairs", &__MODULE__.lua_lazy_ipairs/2}
+      ],
+      st,
+      fn {name, fun}, st ->
+        {fun, st} = :luerl.encode(fun, st)
+        {{name, fun}, st}
+      end
+    )
+  end
+
+  @doc false
+  def lua_lazy_index([{:tref, _index} = tref, key | _rest], st) do
+    if lazy?(tref, st) do
+      st = materialise(tref, st)
+      {[:luerl_heap.raw_get_table_key(tref, key, st)], st}
+    else
+      {[nil], st}
+    end
+  end
+
+  def lua_lazy_index(_args, st), do: {[nil], st}
+
+  @doc false
+  def lua_lazy_newindex([{:tref, _index}, nil | _rest], st),
+    do: lua_error("table index is nil", st)
+
+  def lua_lazy_newindex([{:tref, _index} = tref, key, value | _rest], st) do
+    st = materialise(tref, st)
+    {[], :luerl_heap.raw_set_table_key(tref, key, value, st)}
+  end
+
+  def lua_lazy_newindex(_args, st), do: {[], st}
+
+  @doc false
+  def lua_lazy_len([{:tref, _index} = tref | _rest], st) do
+    st = materialise(tref, st)
+    {[:luerl_lib_table.raw_length(tref, st)], st}
+  end
+
+  @doc false
+  def lua_lazy_pairs([{:tref, _index} = tref | _rest], st),
+    do: {[{:erl_mfa, :luerl_lib_basic, :next, :undefined}, tref, nil], materialise(tref, st)}
+
+  @doc false
+  def lua_lazy_ipairs([{:tref, _index} = tref | _rest], st),
+    do: {[{:erl_mfa, :luerl_lib_basic, :ipairs_next, :undefined}, tref, 0], materialise(tref, st)}
+
+  defp lazy?(tref, st), do: is_map_key(:luerl.get_private(@lazy, st), tref)
+
+  # The functions that read a table's own entries or its metatable without
+  # the hooks build the level of a lazy first argument before they run
+  # (`os.time` reads its table with `:luerl.decode/2`); `merge`
+  # reads its tables through to the bottom, so it gets them built whole.
+  @shallow [
+    ["next"],
+    ["rawget"],
+    ["rawset"],
+    ["rawlen"],
+    ["unpack"],
+    ["setmetatable"],
+    ["getmetatable"],
+    ["map"],
+    ["os", "time"],
+    ["table", "insert"],
+    ["table", "remove"],
+    ["table", "sort"],
+    ["table", "concat"],
+    ["table", "unpack"]
+  ]
+
+  @deep [["merge"]]
+
+  defp wrap_raw_functions(st) do
+    st = Enum.reduce(@shallow, st, &wrap_function(&1, :lua_lazy_shallow, &2))
+    Enum.reduce(@deep, st, &wrap_function(&1, :lua_lazy_deep, &2))
+  end
+
+  defp wrap_function(path, wrapper, st) do
+    case :luerl.get_table_keys(path, st) do
+      {:ok, nil, st} ->
+        st
+
+      {:ok, original, st} ->
+        {:ok, st} = :luerl.set_table_keys(path, {:erl_mfa, __MODULE__, wrapper, original}, st)
+        st
+    end
+  end
+
+  @doc false
+  def lua_lazy_shallow(original, [first | _rest] = args, st),
+    do: call_original(original, args, materialise(first, st))
+
+  def lua_lazy_shallow(original, args, st), do: call_original(original, args, st)
+
+  @doc false
+  def lua_lazy_deep(original, args, st) do
+    st =
+      if map_size(:luerl.get_private(@lazy, st)) == 0 do
+        st
+      else
+        {st, _seen} = Enum.reduce(args, {st, MapSet.new()}, &materialise_deep/2)
+        st
+      end
+
+    call_original(original, args, st)
+  end
+
+  defp materialise_deep({:tref, _index} = tref, {st, seen}) do
+    if MapSet.member?(seen, tref) do
+      {st, seen}
+    else
+      seen = MapSet.put(seen, tref)
+
+      case materialise_all(tref, st) do
+        {:built, st} ->
+          {st, seen}
+
+        {:kept, st} ->
+          table(a: array, d: dict) = :luerl_heap.get_table(tref, st)
+          values = :array.sparse_to_list(array) ++ Enum.map(:ttdict.to_list(dict), &elem(&1, 1))
+          Enum.reduce(values, {st, seen}, &materialise_deep/2)
+      end
+    end
+  end
+
+  defp materialise_deep(_value, acc), do: acc
+
+  defp call_original({:erl_mfa, module, function, arg}, args, st),
+    do: apply(module, function, [arg, args, st])
+
+  defp call_original({:erl_func, fun}, args, st), do: fun.(args, st)
+
+  # An untouched table's text as the JSON term `from_lua/4` reads from
+  # tables: objects keep the first of a repeated key, as a table does.
+  defp lazy_term(text) do
+    decoders = %{
+      null: nil,
+      object_start: fn _parent -> [] end,
+      object_push: fn key, value, entries -> [{key, value} | entries] end,
+      object_finish: fn entries, parent ->
+        {%OrderedObject{values: first_keys(:lists.reverse(entries))}, parent}
+      end
+    }
+
+    {json, :ok, _rest} = :json.decode(text, :ok, decoders)
+    json
+  end
+
+  # The bytes of the strings and keys in a JSON term: what the budget of
+  # `from_lua/4` counts for the tables the term would have been.
+  defp text_bytes(value, n) when is_binary(value), do: n + byte_size(value)
+  defp text_bytes(list, n) when is_list(list), do: Enum.reduce(list, n, &text_bytes/2)
+
+  defp text_bytes(%OrderedObject{values: values}, n),
+    do: Enum.reduce(values, n, fn {key, value}, n -> text_bytes(value, n + byte_size(key)) end)
+
+  defp text_bytes(_scalar, n), do: n
+
+  defp first_keys(entries) do
+    {kept, _seen} =
+      Enum.flat_map_reduce(entries, %{}, fn {key, _value} = entry, seen ->
+        if is_map_key(seen, key), do: {[], seen}, else: {[entry], Map.put(seen, key, true)}
+      end)
+
+    kept
+  end
+
+  # An untouched table's text appended to `acc` as `encode_lua/4` writes
+  # the tables it would have become, byte for byte (no spacing, Jason's
+  # escapes and numbers, the first of a repeated key), without building
+  # them: `:json` hands each value to the container it is in, and a
+  # container's value is the text it wrote, so what exists at once is the
+  # text so far and the open containers' parts. Returns the text with the
+  # bytes of its strings and keys, which the budget counts as it counts
+  # them in tables.
+  defp lazy_text(text, acc) do
+    decoders = %{
+      null: nil,
+      array_start: fn _parent -> {:array, <<>>, 0} end,
+      array_push: fn value, {:array, written, bytes} ->
+        {:array, <<written::binary, separator(written)::binary, written(value)::binary>>,
+         bytes + value_bytes(value)}
+      end,
+      array_finish: fn {:array, written, bytes}, parent ->
+        {{:written, <<?[, written::binary, ?]>>, bytes}, parent}
+      end,
+      object_start: fn _parent -> {:object, <<>>, %{}, 0} end,
+      object_push: fn key, value, {:object, written, seen, bytes} = object ->
+        if is_map_key(seen, key) do
+          object
+        else
+          entry = <<written(key)::binary, ?:, written(value)::binary>>
+
+          {:object, <<written::binary, separator(written)::binary, entry::binary>>,
+           Map.put(seen, :binary.copy(key), true), bytes + byte_size(key) + value_bytes(value)}
+        end
+      end,
+      object_finish: fn {:object, written, _seen, bytes}, parent ->
+        {{:written, <<?{, written::binary, ?}>>, bytes}, parent}
+      end
+    }
+
+    {{:written, json, bytes}, :ok, _rest} = :json.decode(text, :ok, decoders)
+    {<<acc::binary, json::binary>>, bytes}
+  end
+
+  defp value_bytes({:written, _json, bytes}), do: bytes
+  defp value_bytes(value) when is_binary(value), do: byte_size(value)
+  defp value_bytes(_scalar), do: 0
+
+  defp separator(<<>>), do: <<>>
+  defp separator(_written), do: ","
+
+  defp written({:written, json, _bytes}), do: json
+  defp written(value), do: JsonPath.scalar_text(value)
+
   defp encode(%OrderedObject{values: values}, st, orders, markers) do
     {entries, keys, st, orders} =
       Enum.reduce(values, {[], [], st, orders}, fn {key, value}, {entries, keys, st, orders} ->
@@ -1483,9 +2065,19 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # writing it out would cost that many bytes and the time to escape them.
   @spec from_lua(term(), tuple(), markers(), non_neg_integer()) :: term()
   def from_lua(value, st, markers, budget) do
-    ctx = %{st: st, markers: markers, orders: :luerl.get_private(@order, st), budget: budget}
+    ctx = context(st, markers, budget)
     {json, _left} = decode(value, ctx, 0, budget)
     json
+  end
+
+  defp context(st, markers, budget) do
+    %{
+      st: st,
+      markers: markers,
+      orders: :luerl.get_private(@order, st),
+      lazy: :luerl.get_private(@lazy, st) || %{},
+      budget: budget
+    }
   end
 
   defp decode(_value, _ctx, depth, _budget) when depth > @max_depth,
@@ -1512,14 +2104,28 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
               "omit_blank(...) leaves a value out of obj(...) or arr(...) only; " <>
                 "elsewhere test it with blank(v)"
 
-      true ->
-        table(a: array, d: dict, meta: meta) = :luerl_heap.get_table(tref, ctx.st)
-        indexed = :array.sparse_to_orddict(array)
-        keyed = :ttdict.to_list(dict)
+      is_map_key(ctx.lazy, tref) ->
+        json = lazy_term(Map.fetch!(ctx.lazy, tref))
+        {json, spend(budget, text_bytes(json, 0), ctx)}
 
-        if array?(meta, indexed, keyed, markers),
-          do: decode_array(indexed, keyed, ctx, depth, budget),
-          else: decode_object(tref, indexed, keyed, dict, ctx, depth, budget)
+      true ->
+        case table_entries(tref, ctx) do
+          {:array, values} ->
+            Enum.map_reduce(values, budget, &decode(&1, ctx, depth + 1, &2))
+
+          {:object, entries} ->
+            {values, budget} =
+              Enum.map_reduce(entries, budget, fn {key, value}, budget ->
+                key = object_key(key)
+
+                {value, budget} =
+                  decode(value, ctx, depth + 1, spend(budget, byte_size(key), ctx))
+
+                {{key, value}, budget}
+              end)
+
+            {%OrderedObject{values: values}, budget}
+        end
     end
   end
 
@@ -1532,6 +2138,18 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       end
 
     raise ArgumentError, "#{kind} cannot be written as JSON"
+  end
+
+  # A table as JSON reads it: an array's values, 1..n, or an object's
+  # entries in their recorded order and then the keys the script added.
+  defp table_entries(tref, ctx) do
+    table(a: array, d: dict, meta: meta) = :luerl_heap.get_table(tref, ctx.st)
+    indexed = :array.sparse_to_orddict(array)
+    keyed = :ttdict.to_list(dict)
+
+    if array?(meta, indexed, keyed, ctx.markers),
+      do: {:array, array_values(indexed, keyed)},
+      else: {:object, object_entries(tref, indexed, keyed, dict, ctx)}
   end
 
   defp spend(budget, bytes, ctx) when bytes > budget, do: throw({:too_large, ctx.budget})
@@ -1549,28 +2167,25 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp index_key?({key, _value}), do: is_integer(key) and key >= 1
 
   # 1..n, the largest index naming n; an index without a value is null.
-  defp decode_array(indexed, keyed, ctx, depth, budget) do
+  defp array_values(indexed, keyed) do
     entries = if keyed == [], do: indexed, else: Enum.sort(indexed ++ keyed)
 
-    values =
-      case List.last(entries) do
-        nil ->
-          []
+    case List.last(entries) do
+      nil ->
+        []
 
-        {n, _value} when n == length(entries) ->
-          Enum.map(entries, &elem(&1, 1))
+      {n, _value} when n == length(entries) ->
+        Enum.map(entries, &elem(&1, 1))
 
-        {n, _value} ->
-          present = Map.new(entries)
-          Enum.map(1..n, &Map.get(present, &1))
-      end
-
-    Enum.map_reduce(values, budget, &decode(&1, ctx, depth + 1, &2))
+      {n, _value} ->
+        present = Map.new(entries)
+        Enum.map(1..n, &Map.get(present, &1))
+    end
   end
 
   # The recorded key order first (the keys still there), then the keys the
   # script added.
-  defp decode_object(tref, indexed, keyed, dict, ctx, depth, budget) do
+  defp object_entries(tref, indexed, keyed, dict, ctx) do
     order = Map.get(ctx.orders, tref, [])
 
     ordered =
@@ -1581,23 +2196,104 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         end
       end)
 
-    added =
-      if length(ordered) == length(indexed) + length(keyed) do
-        []
-      else
-        known = MapSet.new(order)
-        Enum.reject(indexed ++ keyed, fn {key, _value} -> MapSet.member?(known, key) end)
-      end
-
-    {values, budget} =
-      Enum.map_reduce(ordered ++ added, budget, fn {key, value}, budget ->
-        key = object_key(key)
-        {value, budget} = decode(value, ctx, depth + 1, spend(budget, byte_size(key), ctx))
-        {{key, value}, budget}
-      end)
-
-    {%OrderedObject{values: values}, budget}
+    if length(ordered) == length(indexed) + length(keyed) do
+      ordered
+    else
+      known = MapSet.new(order)
+      ordered ++ Enum.reject(indexed ++ keyed, fn {key, _value} -> MapSet.member?(known, key) end)
+    end
   end
+
+  @doc false
+  # `json.encode`'s text straight from the Lua value, as `from_lua/4` and
+  # `Plugin.JsonPath.encode!/1` would write it, byte for byte, with the same
+  # errors and the same `budget`: appended to one binary as the tables are
+  # read, so neither the JSON term nor its iodata is ever built beside the
+  # tables (the term was about six times the text, the iodata twelve).
+  @spec encode_lua(term(), tuple(), markers(), non_neg_integer()) :: binary()
+  def encode_lua(value, st, markers, budget) do
+    ctx = context(st, markers, budget)
+    {text, _left} = write_lua(value, ctx, 0, budget, <<>>)
+    text
+  end
+
+  defp write_lua(_value, _ctx, depth, _budget, _acc) when depth > @max_depth,
+    do:
+      raise(
+        ArgumentError,
+        "nesting deeper than #{@max_depth} levels (a table that contains itself?)"
+      )
+
+  defp write_lua(value, ctx, _depth, budget, acc) when is_binary(value),
+    do: {write_scalar(value, acc), spend(budget, byte_size(value), ctx)}
+
+  defp write_lua(value, _ctx, _depth, budget, acc)
+       when is_number(value) or is_boolean(value) or is_nil(value),
+       do: {write_scalar(value, acc), budget}
+
+  defp write_lua({:tref, _index} = tref, %{markers: markers} = ctx, depth, budget, acc) do
+    cond do
+      tref == markers.null ->
+        {<<acc::binary, "null">>, budget}
+
+      tref == markers.omit ->
+        raise ArgumentError,
+              "omit_blank(...) leaves a value out of obj(...) or arr(...) only; " <>
+                "elsewhere test it with blank(v)"
+
+      # An untouched table's text, written again as the tables would be.
+      is_map_key(ctx.lazy, tref) ->
+        {acc, bytes} = lazy_text(Map.fetch!(ctx.lazy, tref), acc)
+        {acc, spend(budget, bytes, ctx)}
+
+      true ->
+        case table_entries(tref, ctx) do
+          {:array, values} ->
+            write_values(values, ctx, depth + 1, budget, <<acc::binary, ?[>>)
+
+          {:object, entries} ->
+            write_entries(entries, ctx, depth + 1, budget, <<acc::binary, ?{>>)
+        end
+    end
+  end
+
+  defp write_lua(value, ctx, depth, budget, _acc), do: decode(value, ctx, depth, budget)
+
+  defp write_values([], _ctx, _depth, budget, acc), do: {<<acc::binary, ?]>>, budget}
+
+  defp write_values([value | rest], ctx, depth, budget, acc) do
+    {acc, budget} = write_lua(value, ctx, depth, budget, acc)
+    write_more_values(rest, ctx, depth, budget, acc)
+  end
+
+  defp write_more_values([], _ctx, _depth, budget, acc), do: {<<acc::binary, ?]>>, budget}
+
+  defp write_more_values([value | rest], ctx, depth, budget, acc) do
+    {acc, budget} = write_lua(value, ctx, depth, budget, <<acc::binary, ?,>>)
+    write_more_values(rest, ctx, depth, budget, acc)
+  end
+
+  defp write_entries([], _ctx, _depth, budget, acc), do: {<<acc::binary, ?}>>, budget}
+
+  defp write_entries([entry | rest], ctx, depth, budget, acc) do
+    {acc, budget} = write_entry(entry, ctx, depth, budget, acc)
+    write_more_entries(rest, ctx, depth, budget, acc)
+  end
+
+  defp write_more_entries([], _ctx, _depth, budget, acc), do: {<<acc::binary, ?}>>, budget}
+
+  defp write_more_entries([entry | rest], ctx, depth, budget, acc) do
+    {acc, budget} = write_entry(entry, ctx, depth, budget, <<acc::binary, ?,>>)
+    write_more_entries(rest, ctx, depth, budget, acc)
+  end
+
+  defp write_entry({key, value}, ctx, depth, budget, acc) do
+    key = object_key(key)
+    budget = spend(budget, byte_size(key), ctx)
+    write_lua(value, ctx, depth, budget, <<write_scalar(key, acc)::binary, ?:>>)
+  end
+
+  defp write_scalar(value, acc), do: <<acc::binary, JsonPath.scalar_text(value)::binary>>
 
   defp object_key(key) when is_binary(key), do: key
   defp object_key(key) when is_integer(key), do: Integer.to_string(key)
@@ -1904,14 +2600,21 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   end
 
   @doc false
-  def lua_json_decode([text | _rest], st) when is_binary(text) do
-    case JsonPath.decode(text) do
-      {:ok, json} ->
-        {value, st} = to_lua(json, st, :luerl.get_private(@markers, st))
-        {[value], st}
+  # `json.decode(s)` builds a table when the script first touches it
+  # (`decode_lazy/3`); `json.decode(s, {lazy = false})` builds them all at
+  # once (`decode_to_lua/3`), for a script that reads all of the body and
+  # would rather not pay for the level scans.
+  def lua_json_decode([text | rest], st) when is_binary(text) do
+    decode =
+      case option(rest, "lazy", "json.decode", st) do
+        lazy when lazy in [nil, true] -> &decode_lazy/3
+        false -> &decode_to_lua/3
+        _other -> lua_error("json.decode: lazy must be true or false", st)
+      end
 
-      {:error, error} ->
-        lua_error("json.decode: #{Exception.message(error)}", st)
+    case decode.(text, st, :luerl.get_private(@markers, st)) do
+      {:ok, value, st} -> {[value], st}
+      {:error, message} -> lua_error("json.decode: " <> message, st)
     end
   end
 
@@ -1932,15 +2635,17 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         {:error, message} -> lua_error("json.encode: " <> message, st)
       end
 
-    iodata =
-      value
-      |> from_lua(st, markers, Limits.cap(st))
-      |> Omit.prune(omit)
-      |> Jason.encode_to_iodata!()
+    string =
+      case omit do
+        %{nulls: nil, empty: false} ->
+          encode_lua(value, st, markers, Limits.cap(st))
 
-    case Limits.check(:erlang.iolist_size(iodata), st) do
+        omit ->
+          value |> from_lua(st, markers, Limits.cap(st)) |> Omit.prune(omit) |> JsonPath.encode!()
+      end
+
+    case Limits.check(byte_size(string), st) do
       :ok ->
-        string = IO.iodata_to_binary(iodata)
         {[string], put_encoded(st, :json, string)}
 
       {:error, message} ->
@@ -2159,8 +2864,19 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp option([], _key, _name, _st), do: nil
   defp option([nil | _rest], _key, _name, _st), do: nil
 
-  defp option([{:tref, _index} = opts | _rest], key, _name, st),
-    do: :luerl_heap.raw_get_table_key(opts, key, st)
+  defp option([{:tref, _index} = opts | _rest], key, name, st) do
+    if lazy?(opts, st) do
+      # Options from a decoded table the script has not touched: its level
+      # is built in a copy of the state to read them, so an option that is
+      # a table would name one only that copy holds.
+      case :luerl_heap.raw_get_table_key(opts, key, materialise(opts, st)) do
+        {:tref, _index} -> lua_error("#{name}: the option #{key} cannot be a table", st)
+        value -> value
+      end
+    else
+      :luerl_heap.raw_get_table_key(opts, key, st)
+    end
+  end
 
   defp option(_rest, _key, name, st), do: lua_error("#{name}: options must be a table", st)
 

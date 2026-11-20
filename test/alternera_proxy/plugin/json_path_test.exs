@@ -79,4 +79,63 @@ defmodule AlterneraProxy.Plugins.JsonPathTest do
     assert JsonPath.put(%{"a" => 5}, ["a", "b"], 1) ==
              {:error, "b is not inside an object or array"}
   end
+
+  describe "encode/1" do
+    @samples [
+      nil,
+      true,
+      false,
+      0,
+      -12,
+      123_456_789_012_345_678_901_234_567_890,
+      1.5,
+      -0.0,
+      1.0e-300,
+      "",
+      "plain",
+      "quote \" backslash \\ slash /",
+      "controls \n\r\t\b\f \u0001 \u001f",
+      "unicode é ✓ 𝄞 \u2028",
+      [],
+      %{},
+      [1, "two", [3, [4, %{}]], nil],
+      %{"b" => 1, "a" => [true, %{"c" => "d"}], :atom => 2, 3 => "int key"},
+      %OrderedObject{values: [{"z", 1}, {"a", 2}, {"z", 3}, {"e", %OrderedObject{values: []}}]},
+      [
+        %OrderedObject{
+          values: [{"id", 1}, {"tags", ["a", "b"]}, {"at", ~U[2026-11-19 10:00:00Z]}]
+        }
+      ],
+      %{"when" => ~D[2026-11-19], "price" => Decimal.new("12.50")}
+    ]
+
+    test "writes what Jason writes, byte for byte" do
+      for sample <- @samples do
+        assert JsonPath.encode(sample) == Jason.encode(sample), inspect(sample)
+        assert JsonPath.encode!(sample) == Jason.encode!(sample)
+      end
+    end
+
+    test "writes a decoded body back as Jason does" do
+      text =
+        Jason.encode!(
+          for i <- 1..500,
+              do: %{"id" => i, "name" => "n#{i}", "nested" => %{"x" => [i, i * 1.5, nil]}}
+        )
+
+      {:ok, json} = JsonPath.decode(text)
+      assert JsonPath.encode!(json) == Jason.encode!(json)
+      assert JsonPath.encode!(json) == text
+    end
+
+    test "fails as Jason fails" do
+      assert {:error, %Jason.EncodeError{}} = JsonPath.encode(<<0xFF>>)
+      assert {:error, %Jason.EncodeError{}} = JsonPath.encode(%{"a" => [<<0xFF>>]})
+      # A character cut short, as a body cut at a size limit leaves it.
+      assert {:error, %Jason.EncodeError{}} = JsonPath.encode(<<"ab", 0xE2, 0x80>>)
+      assert {:error, %Jason.EncodeError{}} = JsonPath.encode(%{"a" => <<0xC3>>})
+      assert {:error, %Protocol.UndefinedError{}} = JsonPath.encode(%{"a" => {1, 2}})
+      assert_raise Protocol.UndefinedError, fn -> JsonPath.encode!(self()) end
+    end
+  end
 end

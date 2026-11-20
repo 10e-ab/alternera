@@ -2318,6 +2318,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           >
             {FormatHelpers.format_reductions(row.reductions)} red
           </span>
+          <.step_memory memory={row.memory} phase={row.phase} />
           <span
             :if={row.note}
             id={"#{@id}-#{row.position}-note"}
@@ -2500,6 +2501,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           >
             {FormatHelpers.format_reductions(row.response.reductions)} red
           </span>
+          <.step_memory memory={row.response.memory} phase="response" class="ml-1" />
           <p :if={row.response.error} class="mt-1 text-red-700 dark:text-red-400 break-all">
             {row.response.error}
           </p>
@@ -2530,6 +2532,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           >
             {FormatHelpers.format_reductions(body.reductions)} red
           </span>
+          <.step_memory memory={body.memory} phase={"#{body.side}_body"} class="ml-1" />
           <span :if={body.reason} class="ml-1 text-gray-500 dark:text-gray-300">
             ({body.reason})
           </span>
@@ -2691,6 +2694,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       calls: calls,
       time: step_row_time(time_us, calls),
       reductions: step_row_reductions(step_reductions(step), calls),
+      memory: step_memory_of(step),
       phase: detail(step, :phase),
       step_id: step_id(detail(step, :id)),
       description: step_description(assigns.descriptions, detail(step, :id)),
@@ -2785,6 +2789,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         outcome
         |> Map.put(:time, phase_time(response))
         |> Map.put(:reductions, step_reductions(response))
+        |> Map.put(:memory, step_memory_of(response))
     end
   end
 
@@ -3587,9 +3592,27 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       reason: reason && to_string(reason),
       entries: entries,
       time: phase_time(recorded),
-      reductions: step_reductions(recorded)
+      reductions: step_reductions(recorded),
+      memory: step_memory_of(recorded)
     }
   end
+
+  # The most memory the step's own process reached and the limit it ran
+  # under (`memory_peak_bytes`, `memory_limit_bytes`, from
+  # `Plugin.Provisional.HeapPeak`), or nil for a step that ran in the
+  # exchange's process.
+  defp step_memory_of(%{} = entry) do
+    case detail(entry, :memory_peak_bytes) do
+      peak when is_integer(peak) and peak > 0 ->
+        limit = detail(entry, :memory_limit_bytes)
+        %{peak: peak, limit: if(is_integer(limit) and limit > 0, do: limit)}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp step_memory_of(_entry), do: nil
 
   # A step entry's own time (`time_us`, `Pipelines.StepOutcomes`), or nil
   # for an entry recorded before steps were timed (or a container).
@@ -3637,6 +3660,44 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       "response_body" -> "This step's own time on the response body"
       _ -> "This step's own time"
     end
+  end
+
+  attr :memory, :map, default: nil, doc: "`step_memory_of/1`'s peak and limit, or nil"
+  attr :phase, :string, default: nil
+  attr :class, :string, default: nil
+
+  # A step's peak memory beside its time: `41 MiB of 128 MiB`, the share
+  # of its limit in the title.
+  defp step_memory(assigns) do
+    ~H"""
+    <span
+      :if={@memory}
+      data-step-memory
+      title={step_memory_title(@phase, @memory)}
+      class={["font-mono text-xs text-gray-500 dark:text-gray-300", @class]}
+    >
+      {FormatHelpers.format_bytes(@memory.peak)}{if @memory.limit,
+        do: " of #{FormatHelpers.format_bytes(@memory.limit)}"}
+    </span>
+    """
+  end
+
+  defp step_memory_title(phase, %{peak: peak, limit: limit}) do
+    where =
+      case to_string(phase || "") do
+        "request" -> " on the request head"
+        "request_body" -> " on the request body"
+        "response" -> " on the response head"
+        "response_body" -> " on the response body"
+        _ -> ""
+      end
+
+    "The most memory this step's own process reached#{where}" <>
+      if(limit,
+        do:
+          ", #{round(peak * 100 / limit)}% of its limit; past the limit the step is stopped (memory_limit)",
+        else: ""
+      )
   end
 
   defp step_reductions_title(phase, reductions) do

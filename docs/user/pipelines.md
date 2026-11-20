@@ -2207,9 +2207,16 @@ works on a body larger than 64 KiB, or on one written to disk, runs in a
 process of its own, which reads the body there, with sixteen machine
 words per byte of the body (for a response step that reads the request
 body too, of both bodies), at least 128 MiB; past that it is stopped and
-fails with `memory_limit`. Such a step first reserves ten times the
-size of the bodies it reads, at least 8 MiB, against the bound on memory
-below. When the proxy has no room for it, the step waits up to a second
+fails with `memory_limit`. Such a step first reserves what it is
+expected to take against the bound on memory below: a multiple of the
+size of the bodies it reads, by plugin and by what the step does with
+them: 6 times for a **Script** that keeps the body text, 8 for a
+**Transform** that edits the text, 22 for a **Script** that decodes the
+body as JSON or XML, 52 for one that runs it through `upper`, `lower`,
+`reverse` or a `gsub` with a function, and 10 for a plugin that names
+none. The step's line in an
+execution shows the most memory it reached and its limit, `41 MB of
+128 MB`, so you can see how close a step runs to being stopped. When the proxy has no room for it, the step waits up to a second
 and then fails with `memory_limit`: 503 with a `Retry-After` of 2 seconds
 for a request, 502 for a response. A step that could never fit, its
 reservation larger than the whole bound, fails at once with

@@ -68,6 +68,7 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
           AlterneraProxy.Plugin.Provisional.Analysis,
           AlterneraProxy.Plugin.Provisional.Calls,
           AlterneraProxy.Plugin.Provisional.Editing,
+          AlterneraProxy.Plugin.Provisional.HeapPeak,
           AlterneraProxy.Plugin.Provisional.Reads,
           AlterneraProxy.Plugin.Provisional.Reductions,
           AlterneraProxy.Plugin.Provisional.StepHeap,

@@ -261,7 +261,7 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   defp decode_ordered(text), do: JsonPath.decode(text)
 
   defp encode_json(json) do
-    case Jason.encode(json) do
+    case JsonPath.encode(json) do
       {:ok, encoded} -> {:ok, encoded}
       {:error, error} -> {:skip, "result is not encodable as JSON (#{Exception.message(error)})"}
     end

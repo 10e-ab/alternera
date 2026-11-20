@@ -1439,6 +1439,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # The statuses its plugin declares for its error types, which
             # the error answer keeps (`Runner`'s `plugin_error/5`).
             declared_statuses: declared_statuses(module, settings, label(path, step_id, id)),
+            # The bytes it takes per byte of the bodies it loads, which the
+            # runner claims before it runs (`Pipelines.BodyClaim`); nil for
+            # the default.
+            memory_factor: memory_factor(module, settings, label(path, step_id, id)),
             # The construct the step is (`Pipelines.Constructs`), which the
             # runner runs itself (`Runner`'s `call_step/3`), or nil.
             construct: construct
@@ -1679,6 +1683,18 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   # What `CallAdapter.declared_statuses/2` gives; a plugin whose
   # `raises/1` fails declares none, so its errors answer 502.
+  defp memory_factor(module, settings, label) do
+    CallAdapter.memory_factor(module, settings)
+  rescue
+    exception ->
+      Logger.error(
+        "[Runner] #{label}: could not read its plugin's memory factor, " <>
+          "claiming the default: " <> Exception.message(exception)
+      )
+
+      nil
+  end
+
   defp declared_statuses(module, settings, label) do
     CallAdapter.declared_statuses(module, settings)
   rescue

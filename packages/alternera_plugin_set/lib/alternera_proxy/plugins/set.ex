@@ -83,6 +83,12 @@ defmodule AlterneraProxy.Plugins.Set do
   @row_keys ~w(to from value default)
   @max_rows 64
   @max_value_bytes 65_536
+  # Measured with `Plugin.Provisional.HeapPeak` on 8 MB of JSON objects: a
+  # row on a body path parses the body, at 12 times it. The runner claims
+  # this much before the step runs (`Plugin.memory_factor/1`).
+  @impl true
+  def memory_factor(_settings), do: 14
+
   @impl true
   def init(settings) when is_map(settings) do
     with :ok <- known_keys(settings),

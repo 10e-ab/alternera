@@ -383,6 +383,15 @@ order through `json.encode`; keys the script adds come after the
 original ones. A table a script builds itself is an array when its keys
 are exactly 1..n and an object otherwise, and an empty one is an object.
 
+`json.decode` builds the tables a part at a time, as the script reads
+them: an object or array stays as its text until the script first
+touches it, and one it never touches goes back out through
+`json.encode` as it came, written again in compact form. A script that
+reads a few fields of a large body uses little more memory than the body
+itself; one that reads every record builds them all, as it must. For
+such a script `json.decode(s, {lazy = false})` builds every table at
+once, which takes less time when all of them are read anyway.
+
 `tonumber` returns an integer for integer text (`tonumber("42")` is `42`,
 and `json.encode` writes `42`), as Lua 5.3 does; decimal and exponent
 text stays a float.
@@ -410,6 +419,7 @@ gets helpers:
 | `random.seed(v)` | Seeds the random helpers, `uuid()` included, from `v` (text or a number) for the rest of the run: the same `v` gives the same values, so `random.seed(req.path)` is random but stable per path |
 | `json.null` | JSON null |
 | `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
+| `json.decode(s, { lazy = false })` | The same, every table built at once instead of when the script first reads it |
 | `json.encode(v, { omit_nulls = "objects", omit_empty = true })` | The same, leaving things out. `omit_nulls` says where a null is dropped: `"none"` (as when left out) keeps every null, `"objects"` drops an object key whose value is null, `"arrays"` a null element of an array, `"all"` both. `omit_empty = true` then also drops an object or array left empty (or empty to begin with), innermost first, so `{"status": "UP", "error": {"type": null}}` with both becomes `{"status": "UP"}`. The value itself always stays, `{}` at worst. A starter writes both options with their defaults, so they are in view |
 
 A mapping that turns each element of the `resultSet1` array into an

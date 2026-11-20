@@ -106,6 +106,7 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
 
   test "the limits are the proxy's defaults" do
     assert Host.in_memory_hold_max_bytes() == Defaults.in_memory_hold_max_bytes()
+    assert Host.inline_threshold_bytes() == Defaults.body_inline_threshold_bytes()
     assert Host.read_timeout_ms(nil) == Defaults.pool_defaults()[:read_timeout_ms]
     assert Host.script_cache_max_entries(nil) == Defaults.script_cache_max_entries()
   end

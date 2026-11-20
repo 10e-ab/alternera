@@ -7729,7 +7729,7 @@ streaming it, so each one is measured. A Request step whose
 the runner puts in the step's view (`view.limits.body_bytes`,
 `Runner.with_body_limit/2`), judged from the handle's size before the
 file is opened; with room claimed first through the plugin host as a
-loading step claims it (`Plugin.Host.claim_held_bytes/1`,
+loading step claims it (`Plugin.Host.claim_held_bytes/2`,
 `Pipelines.BodyClaim`, waiting what is left of the wait the runner
 gave the step's task, `BodyClaim.put_wait/1`); and parsed in a
 process of its own under the step heap limit for the body's size
@@ -8058,13 +8058,50 @@ sized without being read. The bodies are read inside the task
 (`run_materialized/3`), the step's own body and the bodies of its view,
 the step's own only once. Before it reads them the task claims from the
 held-bytes budget below what the step will hold (`run_claimed/4`):
-`@claim_factor` (10) times the bytes of every body it loads, each once,
-inline or spooled, and at least `@claim_floor_bytes` (8 MiB); bodies
-within the inline threshold claim nothing, and a step that takes
-handles claims nothing here. The claim is an estimate of what parsing
-and rebuilding the body takes, not a bound (the heap limit is the
-bound), and the codec's claim for the held body stays, so a body is
-counted twice. A claim the budget cannot take is tried again every
+the step's memory factor times the bytes of every body it loads, each
+once, inline or spooled, with no floor (`Pipelines.BodyClaim`). The
+factor is the plugin's `memory_factor/1` for the step's settings, which
+`Runner.Prepare` keeps as the step's `memory_factor`, and
+`BodyClaim.default_factor/0` (10, the factor before plugins declared
+one) for a plugin that declares none: Transform 8 for actions on the
+bytes and 16 with a JSON action, Set and Validate JSON 14, Map 16,
+Script 6, 22 for a source that decodes the body and 52 for one that
+runs it through a Luerl string function built on a character list
+(`Plugins.Script.memory_factor/1`). Each was measured as below on 8 to
+10 MB of JSON and rounded up. A step that writes into a JSON body
+encodes it with `Plugin.JsonPath.encode!/1`, which appends to one
+binary, its strings and numbers written by `:json`
+(`Plugin.JsonPath.scalar_text/1`): Jason's iodata, about twelve times
+the text, took a `json_set` from 14 to 25 times the body and a Set write
+to 29. The factor is read from
+the stored settings, so it depends only on fields a Configuration step
+cannot set.
+Bodies within the inline threshold claim nothing, and a step that takes
+handles claims nothing here. The claim is an estimate of what the step
+takes at its peak, not a bound (the heap limit is the bound), and the
+codec's claim for the held body stays, so a body is counted twice.
+
+A task under a heap limit has its peak measured
+(`Plugin.Provisional.HeapPeak`): a meter started in the exchange's
+process before the task traces the task's
+garbage collections in a trace session of its own (the task puts itself
+under it before anything else) and keeps the largest size any of them
+reports, as `max_heap_size` with `include_shared_binaries` counts it,
+and the task's size when it returns. The meter outlives a task killed
+at its limit, and the VM reports no collection for the one it kills at,
+so for a kill the runner notes the limit itself. The outcome of a step
+that ran under a heap limit gets `memory_peak_bytes` and
+`memory_limit_bytes`, kept on the
+recorded step entry (`StepOutcomes`) and shown on the step's line beside
+its time. A Script call that takes in more than the inline threshold
+(`Plugin.Host.inline_threshold_bytes/0`) and a JSON path read of a
+spooled body are metered the same way, in their own processes, and their peak, noted in the process
+that waited for them (`HeapPeak.note/2`), reaches the step's outcome as
+a sandbox's reductions do; a step that holds both keeps the larger. A
+meter costs a process, a trace session and a message per collection (a
+step that parses tens of megabytes collects a few hundred times), so a
+step on a small body, in the exchange's process or in a Request's task,
+is not metered. A claim the budget cannot take is tried again every
 `@claim_retry_ms` (25 ms) for up to `@claim_wait_ms` (1 s), at most half
 the step's time left, and then fails the step as `memory_limit`: 503
 with the budget's `Retry-After` (`Unheld.retry_after_ms/2`, 2 s) in a
@@ -8627,10 +8664,12 @@ Script has a chapter of its own, xref:plugins.adoc#script-plugin[the Script
 plugin], in the plugins guide.
 
 Both run in a body phase on the decoded body the codec holds within
-`body_inspect_max_bytes` (<<body-transformations>>). Map decodes it, and
-a Script's `json.decode` decodes what the script hands it, with
-`Jason.decode(body, objects: :ordered_objects)` (Map skips a body that
-does not decode; `json.decode` raises a Lua error): objects stay
+`body_inspect_max_bytes` (<<body-transformations>>). Map decodes it
+with `Jason.decode(body, objects: :ordered_objects)` and skips a body
+that does not decode; a Script's `json.decode` parses what the script
+hands it with Erlang's `:json` straight into Lua tables, built as the
+script touches them, and raises a Lua error on text that is not JSON
+(xref:plugins.adoc#script-plugin[the Script plugin]). Map's objects stay
 `Jason.OrderedObject`, which keeps key order and a key that appears twice,
 and decoding into ordered objects is faster than
 into maps. `Plugin.JsonPath` holds what they share with Transform: a

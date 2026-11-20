@@ -681,14 +681,15 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       before = HeldBytesBudget.set_limit(5 * 1_048_576)
       on_exit(fn -> HeldBytesBudget.set_limit(before) end)
       by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
-      body = held(dir, ~s({"id":"o-3","pad":"#{:binary.copy("p", 100_000)}"}))
+      # 14 times the body's 500 KB claimed: past the whole 5 MiB.
+      body = held(dir, ~s({"id":"o-3","pad":"#{:binary.copy("p", 500_000)}"}))
 
       assert %Result{
                status: :error,
                error: %Error{type: "body_too_large", status: 413, message: message}
              } = run_held(settings(by_path), body)
 
-      assert message =~ "the step would hold about 8.0 MiB"
+      assert message =~ "the step would hold about 6.7 MiB"
       refute_received {:called, _}
     end
 
@@ -696,7 +697,7 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       before = HeldBytesBudget.set_limit(20 * 1_048_576)
       on_exit(fn -> HeldBytesBudget.set_limit(before) end)
       by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
-      body = held(dir, ~s({"id":"o-4","pad":"#{:binary.copy("p", 100_000)}"}))
+      body = held(dir, ~s({"id":"o-4","pad":"#{:binary.copy("p", 500_000)}"}))
 
       # Another exchange holds most of the budget for longer than the read waits.
       holder =

@@ -1,8 +1,10 @@
 defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
   @moduledoc """
-  A step that loads bodies over the inline threshold claims ten times
-  their bytes, at least 8 MiB, from the instance's held-bytes budget in
-  its task before it reads them, inline or spooled. A claim the budget
+  A step that loads bodies over the inline threshold claims its plugin's
+  memory factor times their bytes (`Plugin.memory_factor/1`;
+  `BodyClaim.default_factor/0` for the probes here, which declare none),
+  with no floor, from the instance's held-bytes budget in its task before
+  it reads them, inline or spooled. A claim the budget
   cannot take is tried for up to a second, then fails the step as
   `memory_limit` (503 with a `Retry-After` on the request side, 502 on
   the response side); one larger than the whole budget fails at once as
@@ -15,6 +17,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Proxy.HeldBytesBudget
 
@@ -80,9 +83,8 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
     def describe(_settings), do: "budget response probe"
   end
 
-  # Ten times it is past the claim's 8 MiB floor.
   @large :binary.copy("x", 1_000_000)
-  @floor 8 * 1_048_576
+  @factor BodyClaim.default_factor()
 
   setup do
     dir = Path.join(System.tmp_dir!(), "runner_body_budget_#{System.unique_integer([:positive])}")
@@ -140,7 +142,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
     end
   end
 
-  test "a step claims ten times the bytes it reads while it runs, and gives them back",
+  test "a step claims its factor times the bytes it reads while it runs, and gives them back",
        %{dir: dir} do
     base = held_bytes()
     body = file_body(dir, @large)
@@ -149,7 +151,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
 
     assert result.body == {:inline, @large <> "!"}
     assert_received {:ran, held}
-    assert held >= base + 10 * byte_size(@large)
+    assert held >= base + @factor * byte_size(@large)
     assert_held_back_to(base)
   end
 
@@ -161,17 +163,89 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
 
     assert result.body == {:inline, @large <> "!"}
     assert_received {:ran, held}
-    assert held >= base + 10 * byte_size(@large)
+    assert held >= base + @factor * byte_size(@large)
   end
 
-  test "a small body claims the floor, and one within the inline threshold nothing", %{dir: dir} do
+  test "a step on a held body records the most memory its process reached and its limit",
+       %{dir: dir} do
+    result =
+      Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, file_body(dir, @large))
+
+    assert [[outcome]] = result.outcomes
+    # The body read, and the step's copy of it with "!".
+    assert outcome.memory_peak_bytes >= 2 * byte_size(@large)
+    assert outcome.memory_limit_bytes == StepHeap.max_words(byte_size(@large)) * 8
+    assert outcome.memory_peak_bytes < outcome.memory_limit_bytes
+  end
+
+  test "a step in a task without a heap limit (a Request's) is not metered" do
+    step = Map.put(probe(), :run_in_task?, true)
+
+    result =
+      Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, {:inline, "small"})
+
+    assert [[outcome]] = result.outcomes
+    refute Map.has_key?(outcome, :memory_peak_bytes)
+  end
+
+  test "a step on a small inline body runs in the exchange's process and records no memory" do
+    result =
+      Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, {:inline, "small"})
+
+    assert [[outcome]] = result.outcomes
+    refute Map.has_key?(outcome, :memory_peak_bytes)
+  end
+
+  test "Prepare keeps the memory factor a step's plugin declares, nil for none" do
+    factor = fn step ->
+      %{flow: %{request: [prepared]}} = Runner.prepare(%{on_receive: [step]})
+      prepared.memory_factor
+    end
+
+    transform = fn actions ->
+      %{"plugin" => "transform", "settings" => %{"actions" => actions}}
+    end
+
+    assert factor.(transform.([%{"action" => "append", "value" => "!"}])) == 8
+
+    assert factor.(
+             transform.([
+               %{"action" => "append", "value" => "!"},
+               %{"action" => "json_remove", "field" => "a"}
+             ])
+           ) == 16
+
+    assert factor.(%{"plugin" => "validate", "settings" => %{"schema" => %{"type" => "object"}}}) ==
+             14
+
+    assert factor.(%{
+             "plugin" => "map",
+             "settings" => %{"fields" => [%{"to" => "a", "from" => "b"}]}
+           }) == 16
+
+    assert factor.(%{"plugin" => "fail", "settings" => %{}}) == nil
+  end
+
+  test "a step whose plugin declares a memory factor claims that factor", %{dir: dir} do
+    base = held_bytes()
+    step = Map.put(probe(), :memory_factor, 2)
+
+    Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, file_body(dir, @large))
+
+    assert_received {:ran, held}
+    assert held >= base + 2 * byte_size(@large)
+    assert held < base + @factor * byte_size(@large)
+  end
+
+  test "a small body claims its factor times its bytes with no floor, one within the inline threshold nothing",
+       %{dir: dir} do
     base = held_bytes()
     small = :binary.copy("x", 70_000)
 
     Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, file_body(dir, small))
     assert_received {:ran, held}
-    assert held >= base + @floor
-    assert held < base + 10 * byte_size(@large)
+    assert held >= base + @factor * byte_size(small)
+    assert held < base + 8 * 1_048_576
 
     HeldBytesBudget.set_limit(1)
     tiny = {:inline, "tiny"}
@@ -183,8 +257,8 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
   end
 
   test "a claim the budget cannot take fails the request step at 503 after a wait", %{dir: dir} do
-    HeldBytesBudget.set_limit(held_bytes() + 15 * 1_048_576)
-    {:ok, taken} = HeldBytesBudget.claim(10 * 1_048_576)
+    HeldBytesBudget.set_limit(held_bytes() + 25 * 1_048_576)
+    {:ok, taken} = HeldBytesBudget.claim(20 * 1_048_576)
     on_exit(fn -> HeldBytesBudget.release(taken) end)
     body = file_body(dir, @large)
 
@@ -204,8 +278,8 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
 
   test "on the response side a claim the budget cannot take fails at 502, with no Retry-After",
        %{dir: dir} do
-    HeldBytesBudget.set_limit(held_bytes() + 15 * 1_048_576)
-    {:ok, taken} = HeldBytesBudget.claim(10 * 1_048_576)
+    HeldBytesBudget.set_limit(held_bytes() + 25 * 1_048_576)
+    {:ok, taken} = HeldBytesBudget.claim(20 * 1_048_576)
     on_exit(fn -> HeldBytesBudget.release(taken) end)
 
     result =
@@ -224,12 +298,12 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
   end
 
   test "a claim the budget takes while the step waits runs the step", %{dir: dir} do
-    HeldBytesBudget.set_limit(held_bytes() + 15 * 1_048_576)
+    HeldBytesBudget.set_limit(held_bytes() + 25 * 1_048_576)
     test = self()
 
     holder =
       spawn(fn ->
-        {:ok, taken} = HeldBytesBudget.claim(10 * 1_048_576)
+        {:ok, taken} = HeldBytesBudget.claim(20 * 1_048_576)
         send(test, :taken)
 
         receive do
@@ -308,8 +382,8 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
 
       assert result.status == :cont
       assert_received {:ran, held, 1_200_000, nil}
-      assert held >= base + 12_000_000
-      assert held < base + 12_000_000 + 10 * byte_size(@large)
+      assert held >= base + @factor * 1_200_000
+      assert held < base + @factor * (1_200_000 + byte_size(@large))
       assert_held_back_to(base)
     end
 
@@ -322,7 +396,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
 
       assert result.status == :cont
       assert_received {:ran, held, 1_200_000, 1_000_000}
-      assert held >= base + 12_000_000 + 10 * byte_size(@large)
+      assert held >= base + @factor * (1_200_000 + byte_size(@large))
       assert_held_back_to(base)
     end
 

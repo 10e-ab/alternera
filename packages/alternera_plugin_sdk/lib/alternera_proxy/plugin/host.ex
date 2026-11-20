@@ -33,7 +33,8 @@ defmodule AlterneraProxy.Plugin.Host do
               String.t()
   @callback allowed_methods(map()) :: String.t()
   @callback in_memory_hold_max_bytes() :: pos_integer()
-  @callback claim_held_bytes(non_neg_integer()) ::
+  @callback inline_threshold_bytes() :: non_neg_integer()
+  @callback claim_held_bytes(non_neg_integer(), pos_integer() | nil) ::
               {:ok, term()} | {:error, :busy | :size, String.t()}
   @callback release_held_bytes(term()) :: :ok
   @callback claim_refusal(:busy | :size, atom()) :: %{
@@ -138,24 +139,34 @@ defmodule AlterneraProxy.Plugin.Host do
   def in_memory_hold_max_bytes, do: impl().in_memory_hold_max_bytes()
 
   @doc """
+  The size over which the application holds a body on disk rather than in
+  memory, and over which a step on it runs in a process of its own under
+  a heap limit and is metered (`Provisional.HeapPeak`).
+  """
+  @spec inline_threshold_bytes() :: non_neg_integer()
+  def inline_threshold_bytes, do: impl().inline_threshold_bytes()
+
+  @doc """
   Claims room in the application's memory, in the calling process, for
   work on `input_bytes` of bodies and values loaded whole: a JSON path
   read of a spooled body (`Plugin.Location.read/2`), a plugin that runs in
-  a heap of its own (the Script sandbox). The application sizes the claim
-  from the bytes and waits a moment for room. `{:error, :busy, message}`
+  a heap of its own (the Script sandbox). The application claims `factor`
+  bytes per byte (`Plugin.memory_factor/1`; nil for its default) and waits
+  a moment for room. `{:error, :busy, message}`
   when it has none now, `{:error, :size, message}` when the claim could
   never fit; the claim goes back with `release_held_bytes/1`.
   """
-  @spec claim_held_bytes(non_neg_integer()) ::
+  @spec claim_held_bytes(non_neg_integer(), pos_integer() | nil) ::
           {:ok, term()} | {:error, :busy | :size, String.t()}
-  def claim_held_bytes(input_bytes), do: impl().claim_held_bytes(input_bytes)
+  def claim_held_bytes(input_bytes, factor \\ nil),
+    do: impl().claim_held_bytes(input_bytes, factor)
 
-  @doc "Gives back a claim of `claim_held_bytes/1`."
+  @doc "Gives back a claim of `claim_held_bytes/2`."
   @spec release_held_bytes(term()) :: :ok
   def release_held_bytes(claim), do: impl().release_held_bytes(claim)
 
   @doc """
-  The step error a refused claim of `kind` (`claim_held_bytes/1`) is in
+  The step error a refused claim of `kind` (`claim_held_bytes/2`) is in
   `phase`, as the application answers its own refusals: its `type`
   (`memory_limit` for the application's load, `body_too_large` for a
   claim that could never fit), its `status` and, for a request the

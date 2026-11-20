@@ -181,6 +181,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.HeapPeak
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.StepHeap
@@ -5026,11 +5027,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # written what it meant to.
     frame = note_secret_parts(frame, step, context)
 
+    # A peak a step before this one left unread is not this step's.
+    _ = HeapPeak.take()
     reductions = Reductions.now()
     started = System.monotonic_time(:microsecond)
     {outcome, called} = step |> call_step(context, frame) |> pop_called()
     elapsed_us = System.monotonic_time(:microsecond) - started
     reductions = Reductions.now() - reductions
+    memory = HeapPeak.take()
 
     # A call step's callee charged its own steps to the same budget, and
     # so did the pipelines a script called (`pipeline.call`). Their
@@ -5041,7 +5045,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         else: {elapsed_us - called.us, max(reductions - called.reductions, 0)}
 
     frame = charge(frame, charged_us)
-    spent = %{us: charged_us, reductions: own_reductions}
+    spent = %{us: charged_us, reductions: own_reductions, memory: memory}
 
     outcome
     |> refresh_upstream_url()
@@ -5096,8 +5100,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp charge_outcome({:failed, error, frame}, spent),
     do: {:failed, error, charge(frame, spent.us)}
 
-  defp put_spent(out, %{us: us, reductions: reductions}),
-    do: out |> Map.put(:time_us, us) |> Map.put(:reductions, reductions)
+  defp put_spent(out, %{us: us, reductions: reductions} = spent),
+    do: out |> Map.put(:time_us, us) |> Map.put(:reductions, reductions) |> put_memory(spent)
+
+  # The most memory the step's process reached and the limit it ran
+  # under (`Plugin.Provisional.HeapPeak`), for a step that ran in a
+  # process of its own: one on a body over the inline threshold, a
+  # Request, a Script call.
+  defp put_memory(out, %{memory: %{peak_bytes: peak, limit_bytes: limit}}) do
+    out
+    |> Map.put(:memory_peak_bytes, peak)
+    |> then(&if(limit, do: Map.put(&1, :memory_limit_bytes, limit), else: &1))
+  end
+
+  defp put_memory(out, _spent), do: out
 
   # A step that ran past its time has its result discarded: `timeout` when
   # its own timeout was the limit, `deadline` when the pipeline's budget was.
@@ -5459,30 +5475,48 @@ defmodule AlterneraProxy.Pipelines.Runner do
     wait = Map.get(context, :time_left_ms, @default_timeout_ms)
     pdict = SettingsCache.instance_pdict_entries()
 
+    # The task's peak is metered from here, so a task killed at its limit
+    # still leaves it (`Plugin.Provisional.HeapPeak`): only under a heap
+    # limit, a step on a body over the inline threshold. A Request's task
+    # on a small exchange is not; a Script's sandbox meters itself.
+    meter = if heap, do: HeapPeak.start()
+
     task =
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
+        HeapPeak.watch(meter, self())
         Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
         if heap, do: limit_heap(heap)
         BodyClaim.put_wait(min(@claim_wait_ms, div(wait, 2)))
         outcome = run_claimed(step, phase, args)
+        HeapPeak.done(meter)
         # The step's reductions were spent here, and a Script's sandbox
-        # reported its own to this process, not to the one measuring.
-        {Reductions.now(), outcome}
+        # reported its own to this process, not to the one measuring; so
+        # did its peak.
+        {Reductions.now(), HeapPeak.take(), outcome}
       end)
 
-    case Task.yield(task, wait) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {reductions, {:raised, kind, reason, stacktrace}}} ->
+    yielded = Task.yield(task, wait) || Task.shutdown(task, :brutal_kill)
+    HeapPeak.note(HeapPeak.stop(meter), heap && heap * :erlang.system_info(:wordsize))
+
+    case yielded do
+      {:ok, {reductions, noted, {:raised, kind, reason, stacktrace}}} ->
         # Raised, thrown or exited in the task: re-raised here, so the
         # caller reports it as it reports an inline step's.
         Reductions.add_elsewhere(reductions)
+        HeapPeak.note(noted)
         :erlang.raise(kind, reason, stacktrace)
 
-      {:ok, {reductions, {:returned, result}}} ->
+      {:ok, {reductions, noted, {:returned, result}}} ->
         Reductions.add_elsewhere(reductions)
+        HeapPeak.note(noted)
         result
 
       {:exit, :killed} when heap != nil ->
-        mib = div(heap * :erlang.system_info(:wordsize), 1_048_576)
+        bytes = heap * :erlang.system_info(:wordsize)
+        mib = div(bytes, 1_048_576)
+        # The VM killed it past its limit: the trace ends a collection
+        # before (`Plugin.Provisional.HeapPeak`).
+        HeapPeak.note(bytes, bytes)
 
         Logger.error(
           "Pipeline step #{inspect(Map.get(step, :id))} (#{step.plugin}) passed its " <>
@@ -5506,11 +5540,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # A step that loads bodies (`run_materialized/3`) claims what it will
   # hold from the instance's held-bytes budget first, here in the task
-  # that will hold them (`Pipelines.BodyClaim`): ten times the bytes of
-  # every body it loads, inline or spooled, at least 8 MiB. A step that
+  # that will hold them (`Pipelines.BodyClaim`): its plugin's memory
+  # factor (`Plugin.memory_factor/1`, `step.memory_factor`, the default
+  # without one) times the bytes of every body it loads, inline or
+  # spooled. A step that
   # takes handles (`body_handles: true`) reads what it needs itself and
   # claims through the plugin host when it reads a path
-  # (`Plugin.Host.claim_held_bytes/1`).
+  # (`Plugin.Host.claim_held_bytes/2`).
   #
   # A claim the budget cannot take is tried again for up to
   # `@claim_wait_ms` of the step's time (at most half of it, set on the
@@ -5527,7 +5563,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: run_caught(step, phase, args)
 
   # A plugin with a heap of its own (the Script sandbox) claims for all it
-  # takes in itself (`Plugin.Host.claim_held_bytes/1`).
+  # takes in itself (`Plugin.Host.claim_held_bytes/2`).
   defp run_claimed(%{module: module} = step, phase, args)
        when is_atom(module) and not is_nil(module) do
     if StepAnalysis.own_heap?(module),
@@ -5538,7 +5574,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp run_claimed(step, phase, args), do: run_loading_claimed(step, phase, args)
 
   defp run_loading_claimed(step, phase, args) do
-    case BodyClaim.claim(loaded_bytes(loaded(step, phase, args)), BodyClaim.wait_left()) do
+    loaded = loaded_bytes(loaded(step, phase, args))
+
+    case BodyClaim.claim(loaded, BodyClaim.wait_left(), Map.get(step, :memory_factor)) do
       {:ok, nil} ->
         run_caught(step, phase, args)
 

@@ -1310,6 +1310,19 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   its type.
   """
   @spec declared_statuses(module(), map()) :: %{String.t() => [200..599]}
+  def memory_factor(module, settings) do
+    if function_exported?(module, :memory_factor, 1) do
+      case module.memory_factor(settings) do
+        factor when is_integer(factor) and factor > 0 ->
+          factor
+
+        other ->
+          raise ArgumentError,
+                "memory_factor/1 must answer a positive integer, not #{inspect(other)}"
+      end
+    end
+  end
+
   def declared_statuses(module, settings) do
     refuses =
       if function_exported?(module, :__call__, 0), do: module.__call__().refuses, else: %{}

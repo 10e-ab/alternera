@@ -62,13 +62,16 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   @impl true
   defdelegate in_memory_hold_max_bytes, to: Defaults
 
+  @impl true
+  defdelegate inline_threshold_bytes, to: AlterneraProxy.BodyStorage, as: :inline_threshold
+
   # A JSON path read of a spooled body, and a Script call, claim as a step
   # that loads its bodies does (`Pipelines.BodyClaim`), waiting for room
   # what is left of the wait the runner gave the step's task
   # (`BodyClaim.wait_left/0`).
   @impl true
-  def claim_held_bytes(input_bytes) do
-    case BodyClaim.claim(input_bytes, BodyClaim.wait_left()) do
+  def claim_held_bytes(input_bytes, factor) do
+    case BodyClaim.claim(input_bytes, BodyClaim.wait_left(), factor) do
       {:ok, claim} -> {:ok, claim}
       {:error, refusal} -> {:error, refusal.kind, BodyClaim.message(refusal, "the step")}
     end
