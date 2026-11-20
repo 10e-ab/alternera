@@ -121,10 +121,22 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   alias Jason.OrderedObject
 
   # A record script's state goes back to the one after its setup every
-  # this many records (`records_per_reset/0`).
-  @records_per_reset 1_000
+  # this many records (`records_per_reset/0`): few enough that the store
+  # of tables Luerl never frees stays small for the collector to copy,
+  # many enough that the reset, a map swap, costs nothing beside them.
+  @records_per_reset 50
+
+  # A Full body script run per record (`Script.AutoStream`) runs whole
+  # instead when the elements in the first `@auto_sample_bytes` of its
+  # body average more than this many bytes: on large records a lazy
+  # `json.decode` builds only the parts the script reads, which a record
+  # handed to `each` whole does not.
+  @auto_max_record_bytes 1_024
+  @auto_sample_bytes 64 * 1024
 
   Record.defrecordp(:table, Record.extract(:table, from_lib: "luerl/include/luerl.hrl"))
+  Record.defrecordp(:luerl, Record.extract(:luerl, from_lib: "luerl/include/luerl.hrl"))
+  Record.defrecordp(:tstruct, Record.extract(:tstruct, from_lib: "luerl/include/luerl.hrl"))
 
   # The globals a script does not get: luerl_sandbox's list (io, file, os,
   # package, require, load, loadfile, loadstring, dofile) plus what can
@@ -247,6 +259,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
           optional(:hooks) => [String.t()],
           optional(:keep_head) => boolean(),
           optional(:records_as) => nil | String.t() | :root,
+          optional(:auto) => boolean(),
           optional(:head_object) => OrderedObject.t()
         }
 
@@ -755,6 +768,11 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     end
   end
 
+  # A Full body script run per record (`Script.AutoStream`) maps a JSON
+  # array only: anything else runs the script as written.
+  defp run_root_records(prepared, %{auto: true} = env, max_string_bytes, own, message),
+    do: run_json_records(prepared, env, max_string_bytes, own, message)
+
   defp run_root_records(prepared, env, max_string_bytes, own, message) do
     case held_xml(Map.get(message, :body)) do
       {:ok, pieces} ->
@@ -770,9 +788,11 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   end
 
   defp run_json_records(prepared, env, max_string_bytes, own, message) do
-    with {:ok, texts} <- held_array(Map.get(message, :body)),
+    with :ok <- small_records(env, Map.get(message, :body)),
+         {:ok, texts} <- held_array(Map.get(message, :body)),
          env = Map.put(env, own, Map.put(message, :body, nil)),
          {:ok, records} <- setup_records(prepared, env, max_string_bytes),
+         records = guarded(records, Map.get(env, :auto, false)),
          {:ok, outputs, records} <- each_held(records, texts) do
       kept = Enum.reject(outputs, &(&1 == :dropped))
       json = IO.iodata_to_binary(["[", Enum.intersperse(kept, ","), "]"])
@@ -783,6 +803,61 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       |> with_secret_read(records.st)
     end
   end
+
+  # Whether a body for a script run per record (`Script.AutoStream`) is
+  # an array of small records, judged by the elements whole in its first
+  # `@auto_sample_bytes` before the whole body is split: none whole there
+  # is one large record. Anything but an array skips at once, the script
+  # as written telling a body that is no JSON from one that is no array.
+  defp small_records(%{auto: true}, body) when is_binary(body) do
+    sample = binary_part(body, 0, min(byte_size(body), @auto_sample_bytes))
+    scan = JsonArrayStream.new(max_element_bytes: byte_size(body))
+
+    case JsonArrayStream.feed(scan, sample) do
+      {:ok, [], scan} ->
+        if JsonArrayStream.closed?(scan), do: :ok, else: {:skip, :large_records}
+
+      {:ok, texts, _scan} ->
+        bytes = Enum.reduce(texts, 0, &(byte_size(&1) + &2))
+
+        if bytes > @auto_max_record_bytes * length(texts),
+          do: {:skip, :large_records},
+          else: :ok
+
+      _not_an_array ->
+        {:skip, :not_json}
+    end
+  end
+
+  defp small_records(_env, _body), do: :ok
+
+  # A script run per record (`Script.AutoStream`) has its result only if
+  # no record leaves anything for a later one: the state goes back to the
+  # one after setup every `@records_per_reset` records, which a script run
+  # once never does. Its walk refuses globals and upvalues, but a record
+  # can still write into a table every record shares (`json.null`, a field
+  # of `string`, a metatable), so before each reset every table and
+  # function environment that existed after setup is compared with what
+  # it is now (`changed_since_setup?/2`); a change runs the script as
+  # written. Tables a record made are new and not compared.
+  defp guarded(records, false), do: records
+
+  defp guarded(records, true) do
+    luerl(tabs: tabs, envs: envs) = records.st
+    Map.put(records, :setup_shape, {tstruct(tabs, :data), tstruct(envs, :data)})
+  end
+
+  defp changed_since_setup?(%{setup_shape: {tabs, envs}, st: st}) do
+    luerl(tabs: now_tabs, envs: now_envs) = st
+    changed?(tabs, tstruct(now_tabs, :data)) or changed?(envs, tstruct(now_envs, :data))
+  end
+
+  defp changed_since_setup?(_records), do: false
+
+  defp changed?(setup, now) when is_map(setup) and is_map(now),
+    do: Enum.any?(setup, fn {key, value} -> Map.get(now, key) !== value end)
+
+  defp changed?(setup, now), do: setup !== now
 
   # The same steps as a streamed body (`Plugins.Script`): `head` on the
   # keys before the array in the setup, `each` on its elements, `tail` on
@@ -922,15 +997,24 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   defp each_held(records, snapshot, [text | rest], count, outputs) do
     with {:ok, element} <- element(text),
-         {:ok, [output], records} <- call_each(records, [element]) do
-      {records, count} =
-        if count + 1 >= @records_per_reset,
-          do: {%{records | st: StoreApi.carry_secrets(records.st, snapshot)}, 0},
-          else: {records, count + 1}
-
+         {:ok, [output], records} <- call_each(records, [element]),
+         {:ok, records, count} <- after_record(records, snapshot, count, rest) do
       each_held(records, snapshot, rest, count, [output | outputs])
     end
   end
+
+  # The state put back every `@records_per_reset` records, unless the
+  # records ran out (nothing to reset for) or one changed what setup left
+  # (`guarded/2`).
+  defp after_record(records, _snapshot, count, []), do: {:ok, records, count + 1}
+
+  defp after_record(records, snapshot, count, _rest) when count + 1 >= @records_per_reset do
+    if changed_since_setup?(records),
+      do: {:skip, :shared_state},
+      else: {:ok, %{records | st: StoreApi.carry_secrets(records.st, snapshot)}, 0}
+  end
+
+  defp after_record(records, _snapshot, count, _rest), do: {:ok, records, count + 1}
 
   defp element(text) do
     case JsonPath.decode(text) do

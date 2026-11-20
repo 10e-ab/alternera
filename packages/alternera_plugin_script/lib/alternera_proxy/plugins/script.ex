@@ -106,6 +106,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.DeclaredOutputs
   alias AlterneraProxy.Plugins.Script.Filter
+  alias AlterneraProxy.Plugins.Script.Omit
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Rename
   alias AlterneraProxy.Plugins.Script.Sandbox
@@ -388,7 +389,7 @@ defmodule AlterneraProxy.Plugins.Script do
   defp placed(derived, settings, source, direction, access, target) do
     reads = Reads.analyse(source)
     own = %{in: Settings.own_body(direction), path: nil}
-    base = base(direction)
+    base = Settings.base(direction)
 
     body_reads =
       [own]
@@ -471,7 +472,7 @@ defmodule AlterneraProxy.Plugins.Script do
   # reads anything else, or reaches its message or the step outputs in a
   # way `Script.Reads` cannot follow.
   defp reads_any?(reads, target, direction) do
-    own_fields = ["#{base(direction)}.body", "#{base(direction)}.content_type"]
+    own_fields = ["#{Settings.base(direction)}.body", "#{Settings.base(direction)}.content_type"]
 
     not (target == %{in: Settings.own_body(direction), path: nil} and not reads.unknown and
            not Map.get(reads, :steps_unknown, false) and
@@ -562,7 +563,9 @@ defmodule AlterneraProxy.Plugins.Script do
 
     calls = calls(context, opts, env.mode)
     started = System.monotonic_time(:microsecond)
-    {result, calls} = Sandbox.run_with_calls(source, hash, env, limits, calls)
+    # Set only for a Full body script, never a record script.
+    auto = if whole_body? and is_binary(body), do: Map.get(opts, :auto_stream)
+    {result, calls} = run_source({source, hash}, auto, env, limits, calls)
     elapsed = System.monotonic_time(:microsecond) - started
 
     {secret_read?, result} = split_secret_read(result)
@@ -577,6 +580,53 @@ defmodule AlterneraProxy.Plugins.Script do
     |> mark_secret(secret_read?, target, opts)
     |> after_calls(calls)
   end
+
+  # A Full body script that only maps its body's records runs per record
+  # (`Script.AutoStream`), with the same result and no record counts; a
+  # body that is no JSON array, whose records are large, or on which a
+  # record changed what every record shares (`Script.Lua`), runs the
+  # script as written, in the time the attempt left.
+  defp run_source({source, hash}, nil, env, limits, calls),
+    do: Sandbox.run_with_calls(source, hash, env, limits, calls)
+
+  defp run_source(original, %{source: source, hash: hash}, env, limits, calls) do
+    records_env =
+      Map.merge(env, %{
+        records: true,
+        records_at: [],
+        hooks: [],
+        keep_head: false,
+        records_as: nil,
+        omit: Omit.none(),
+        auto: true
+      })
+
+    started = System.monotonic_time(:millisecond)
+    auto_limits = Keyword.put(limits, :presize_heap, false)
+
+    case Sandbox.run_with_calls(source, hash, records_env, auto_limits, calls) do
+      {{:skip, _reason}, calls} ->
+        spent = System.monotonic_time(:millisecond) - started
+        run_source(original, nil, env, less_time(limits, spent), calls)
+
+      {result, calls} ->
+        {without_counts(result), calls}
+    end
+  end
+
+  defp less_time(limits, spent) do
+    case Keyword.fetch(limits, :timeout_ms) do
+      {:ok, ms} -> Keyword.put(limits, :timeout_ms, max(ms - spent, 1))
+      :error -> limits
+    end
+  end
+
+  defp without_counts({:secret_read, result}), do: {:secret_read, without_counts(result)}
+
+  defp without_counts({:ok, {:records, json, _counts}, content_type}),
+    do: {:ok, json, content_type}
+
+  defp without_counts(result), do: result
 
   # Whether the script read a value from a store marked secret
   # (`Script.StoreApi`), beside its result.
@@ -896,9 +946,6 @@ defmodule AlterneraProxy.Plugins.Script do
       :error -> %{in: Settings.own_body(direction), path: nil}
     end
   end
-
-  defp base(:request), do: "req"
-  defp base(:response), do: "res"
 
   @impl true
   def editor, do: AlterneraProxy.Plugins.Script.Editor

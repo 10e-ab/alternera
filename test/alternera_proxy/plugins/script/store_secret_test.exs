@@ -339,6 +339,32 @@ defmodule AlterneraProxy.Plugins.Script.StoreSecretTest do
       assert summary.header_outputs["body"] == StepVars.secret_mark()
     end
 
+    test "a Full body map run per record marks a read as the script run whole does",
+         %{tenant: t} do
+      # `Script.AutoStream`: the read in the first record still marks the
+      # body after the state resets, and the step's record is the same.
+      source = """
+      return json.encode(map(json.decode(res.body), function(r)
+        if r.id == 1 then return obj("id", r.id, "token", store.get("tokens", "partner")) end
+        return obj("id", r.id)
+      end))
+      """
+
+      opts = records_opts(source)
+      assert opts.auto_stream
+      count = Lua.records_per_reset() + 5
+      body = "[" <> Enum.map_join(1..count, ",", &~s({"id":#{&1}})) <> "]"
+      context = Map.put(@records_context, :tenant_id, t)
+
+      assert {:ok, out, summary} = ScriptStep.run(body, opts, context)
+      assert out =~ @secret
+      assert summary.secret_outputs
+      assert summary.header_outputs["body"] == StepVars.secret_mark()
+
+      assert {:ok, ^out, whole} = ScriptStep.run(body, %{opts | auto_stream: nil}, context)
+      assert Map.delete(whole, :time_us) == Map.delete(summary, :time_us)
+    end
+
     test "held: a read in tail is seen too", %{tenant: t} do
       source = """
       stream { from = "items" }

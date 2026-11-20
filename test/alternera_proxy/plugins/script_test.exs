@@ -84,7 +84,8 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
                omit: %{nulls: nil, empty: false},
                hooks: [],
                keep_head: false,
-               mode: :full_body
+               mode: :full_body,
+               auto_stream: nil
              }
 
       assert ScriptStep.requirements(opts) == [:request_body]

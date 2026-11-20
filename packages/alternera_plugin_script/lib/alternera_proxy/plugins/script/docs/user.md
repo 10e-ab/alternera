@@ -29,6 +29,9 @@ A Script step has a **mode**, chosen at the top of its configuration:
 
 - **Full body**: the whole body is read first, up to the tenant's limit,
   and the script runs once on `res.body` (`req.body` on the request).
+  A script that only maps the records of its own JSON array, as the
+  starter writes it, runs per record instead, with the same result
+  ([Full body scripts that map records](#full-body-scripts-that-map-records)).
 - **Stream**: the body is never held whole. The script defines
   `each(item)`, called for every element of a JSON array as it arrives
   ([a script per record](#a-script-per-record)), and may define `head`
@@ -674,7 +677,7 @@ gets.
   ends for a script with `tail`, again at most 16 MiB; the array itself
   still streams. `head` runs after the code outside the functions,
   before the first record, and what it sets survives the reset every
-  1,000 records below. Both need an array inside the body; a script
+  50 records below. Both need an array inside the body; a script
   that defines one without it is refused, and with `as = "$"` `tail` is
   refused and `head` may only set locals (it must return `nil`). The
   starter writes them for the keys of its sample. Which keys each gets
@@ -684,7 +687,7 @@ gets.
   to `head` in the first and to `tail` in the second.
 - A body that is neither a JSON array nor XML goes on unchanged, and the
   step is recorded as skipped.
-- Every 1,000 records the script goes back to the state it had just
+- Every 50 records the script goes back to the state it had just
   after its top-level code (and `head`) ran: what they set stays,
   changes `each` made are lost. Do not count or collect across records in
   globals; `tail` gets the counts in `stats`.
@@ -702,6 +705,38 @@ gets.
   reset. The execution records the step failed with its type
   (`script_error`, `timeout`), as described in
   [Streaming the body](pipelines.md#streaming-the-body).
+
+### Full body scripts that map records
+
+A Full body script of this shape, the one the starter writes for an
+array body, runs per record on its own, as a record script does:
+
+```lua
+local input = json.decode(res.body)
+local output = map(input, function(r)
+  return obj("id", r.Id, "price", r.Price)
+end)
+return json.encode(output)
+```
+
+It may also return `json.encode(map(input, …))` directly, or decode
+inside the `map`. The body is still held whole, but its records are
+decoded one at a time and the script's memory goes back to where it was
+every 50 records, which on a large body is faster and takes far less
+memory. The result is the one the script gives run once: the same
+bytes, the same errors and lines, no record counts.
+
+It only happens when nothing can differ: the step writes its own body
+and has no **To** rows, the script does nothing else at its top level
+and calls no pipeline, and the function takes one parameter (no index)
+and uses only its own locals, the helpers and the standard libraries.
+A function that reads `input`, `res`, `vars` or a variable of the
+script's outside it, or sets a global, runs the script as written. So
+does a body that is not a JSON array, and one whose records average
+more than 1 KiB, where decoding only what the script reads is cheaper.
+A record that changes something every record shares (a field of
+`string`, or of a `null` value in its record) is noticed at the next
+reset, and the script then runs as written too.
 
 ## Limits and failures
 

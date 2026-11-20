@@ -32,6 +32,49 @@ values**, as copies to a variable, an outer pipeline parameter, context
 or the response status; the default place is stored as no key. `Reads.output_names/1` lists the
 `outputs.<name> =` names a source assigns, for the editor's suggestions.
 
+A Full body script that does nothing but map the records of its own
+whole body runs on the same held path (`Script.AutoStream`).
+`Settings.init/1` recognises it by its parse tree: `local input =
+json.decode(res.body)` (any options table), a `map(input, function(r)
+… end)` into a `local output` or straight into the encode, and `return
+json.encode(…)`, or the decode inlined into the `map`, with nothing else
+at the top level (`;` aside) and no `pipeline.call`, on a step whose
+target is its own whole body and that has no To rows. The function takes
+exactly one parameter and is walked with its scopes: it names only its
+own locals and the helpers and libraries in `@free_names`, and assigns
+only to its own locals or to fields of them, so it reads neither the body
+nor the exchange and keeps nothing from one record to the next; a global
+`function`, a `goto` or a node the walk does not know refuses it. The
+settings then carry `auto_stream: %{source, hash}`, a source that runs
+the original inside a local function with `map` and `json` standing in
+(the decode gives an empty table, `map` keeps its function, the encode
+gives an empty string) and then sets that function as `each`; the
+stand-ins and the wrapper sit on the source's first line, so an error
+names the line the user wrote. `Script.run/3` runs it with `records:
+true` and `auto: true` on a binary whole body and no presized heap.
+`Lua.run_root_records/5` with `auto` skips the XML check, and
+`run_json_records/5` first splits only the body's first
+`@auto_sample_bytes` (64 KiB): `{:skip, :large_records}` when the
+elements whole there average more than `@auto_max_record_bytes`
+(1 024), or none is whole there, since on large records a lazy
+`json.decode` builds only what the script reads, which a record handed
+to `each` whole does not; `{:skip, :not_json}` for anything but an
+array. The walk cannot see every write a record makes to what all
+records share: a decoded null is the one `json.null` table, and a field
+of a local that holds `string` is a field of `string`. So the setup's
+tables and function environments (`#luerl.tabs` and `envs`) are kept
+(`guarded/2`), and before each reset every one of them is compared with
+what it is now (`changed_since_setup?/1`): a change answers `{:skip,
+:shared_state}`, since the reset would lose it where the script run
+once keeps it. Tables a record made are new and not compared, and no
+reset follows the last record. A skip of any kind runs the original
+source as written, with the time the attempt took off its
+`timeout_ms` (`less_time/2`), so a body `each` would not take gives the
+error or result the script gives; otherwise the counts are dropped
+(`without_counts/1`), and the step's result, summary and errors are the
+ones the original gives. `map` drops a nil result as `call_each` does,
+and both encode with `json.encode`'s rules, so the bytes agree.
+
 A record script defines a top-level global `each`
 (`Script.Reads.each?/1`: `function each(r)` or `each = function(r)` in
 the chunk, never a `local` one or `M.each`); `Settings.init/1` records
@@ -43,7 +86,7 @@ texts by `JsonArrayStream` (`:not_json` or `:each_not_an_array` skip
 otherwise), the top-level code run once with the body hidden
 (`Lua.setup_records/3`), each element decoded only when its turn comes
 and `each` called on it (`Lua.call_each/2`, nil dropping it), the state
-going back to the one after setup every `@records_per_reset` (1 000)
+going back to the one after setup every `@records_per_reset` (50)
 records as the streamed worker's does, with the marks of a secret read
 carried across (`StoreApi.carry_secrets/2`), and the results joined into an
 array marked as `json.encode` output, so the content type follows that
@@ -60,7 +103,7 @@ body, not per call),
 monitors its caller, exits after `:idle_ms` without a batch (the
 stream's total, the tenant's `read_timeout_ms`, as `Script` starts it;
 `@records_idle_ms`, 120 s, otherwise), and goes back to the state just after setup at the end of the
-batch that reaches every `@records_per_reset` (1 000) records. A batch
+batch that reaches every `@records_per_reset` (50) records. A batch
 has the step's time left; the stream as a whole the tenant's
 `read_timeout_ms`. An aborted stream (the client gone, a later step
 failed) stops the worker (`Script.Filter.abort/2`). A failure after records went out is the filter's
@@ -145,7 +188,7 @@ with. `Lua.setup_records/3` calls `head` (only when `hooks` names it
 and the global is a function, so a variable of that name is never
 called) after the top-level code,
 inside the setup, so what it sets is in the state the worker goes back
-to every 1 000 records; the handle's `head_out` is what it returned. The
+to every 50 records; the handle's `head_out` is what it returned. The
 setup keeps the object for `Lua.call_tail/3`, which passes it as
 `tail`'s third argument. With `tail` the filter sends `]` when the array
 closes but holds what follows, to the end of the body (same cap);
