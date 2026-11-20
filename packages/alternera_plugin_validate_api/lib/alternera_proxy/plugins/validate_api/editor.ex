@@ -48,10 +48,11 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
     {"path", "Path parameters"},
     {"query", "Query parameters"},
     {"headers", "Headers"},
+    {"cookies", "Cookies"},
     {"body", "Body"}
   ]
   @response_checks [{"status", "Status"}, {"headers", "Headers"}, {"body", "Body"}]
-  @check_keys ~w(path query headers body status)
+  @check_keys ~w(path query headers cookies body status)
 
   @on_invalid [{"Fail the step", "fail"}, {"Continue", "continue"}]
 

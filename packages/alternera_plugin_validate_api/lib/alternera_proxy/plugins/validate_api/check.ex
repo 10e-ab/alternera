@@ -283,21 +283,25 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
 
   @doc """
   The errors of a request to `operation`: `checks` says which parts are
-  checked (`"path"`, `"query"`, `"headers"`, `"body"`), `request` holds
-  what was read (`path_params`, `query` the raw query string or nil,
-  `headers` lower-cased names to values, `body` the body or nil, and
+  checked (`"path"`, `"query"`, `"headers"`, `"cookies"`, `"body"`),
+  `request` holds what was read (`path_params`, `query` the raw query
+  string or nil, `headers` lower-cased names to values, the `Cookie`
+  header among them, `body` the body or nil, and
   `body_declared?`, false when the head declares no body).
   """
   @spec request_errors(map(), MapSet.t(), map()) :: [error()]
   def request_errors(operation, checks, request) do
-    query = query_values(request.query)
-
     places = checked_places(checks)
+
+    read = %{
+      query: if("query" in places, do: query_values(request.query), else: %{}),
+      cookies: if("cookie" in places, do: cookie_values(request.headers), else: %{})
+    }
 
     parameter_errors =
       for parameter <- operation.parameters,
           parameter["in"] in places,
-          error <- parameter_errors(parameter, values(parameter, request, query)),
+          error <- parameter_errors(parameter, values(parameter, request, read)),
           do: error
 
     body_errors =
@@ -329,31 +333,88 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   defp request_media_type_errors(_request_body, _headers), do: []
 
   defp checked_places(checks) do
-    for {check, place} <- [{"path", "path"}, {"query", "query"}, {"headers", "header"}],
+    for {check, place} <- [
+          {"path", "path"},
+          {"query", "query"},
+          {"headers", "header"},
+          {"cookies", "cookie"}
+        ],
         MapSet.member?(checks, check),
         do: place
   end
 
-  defp values(%{"in" => "path", "name" => name}, request, _query),
+  defp values(%{"in" => "path", "name" => name}, request, _read),
     do: List.wrap(Map.get(request.path_params, name))
 
-  defp values(%{"in" => "query", "name" => name}, _request, query), do: Map.get(query, name, [])
+  defp values(%{"in" => "query", "name" => name}, _request, read),
+    do: Map.get(read.query, name, [])
 
-  defp values(%{"in" => "header", "name" => name}, request, _query),
+  defp values(%{"in" => "header", "name" => name}, request, _read),
     do: header_values(request.headers, name)
 
+  defp values(%{"in" => "cookie", "name" => name}, _request, read),
+    do: Map.get(read.cookies, name, [])
+
+  # The query's pairs by decoded name, each value as sent: it is decoded
+  # after a list is split on its separator (`decode/2`), so an encoded
+  # `,` inside an item stays in it. A pair without `=` has an empty value;
+  # an empty piece (`a=1&&b=2`) is none.
   defp query_values(nil), do: %{}
   defp query_values(""), do: %{}
 
   defp query_values(query) do
     query
-    |> URI.query_decoder()
-    |> Enum.reduce(%{}, fn {name, value}, acc ->
-      Map.update(acc, name, [value], &(&1 ++ [value]))
+    |> String.split("&")
+    |> Enum.reduce(%{}, fn piece, acc ->
+      case String.split(piece, "=", parts: 2) do
+        [""] -> acc
+        [name] -> add_value(acc, decode("query", name), "")
+        [name, value] -> add_value(acc, decode("query", name), value)
+      end
     end)
-  rescue
-    ArgumentError -> %{}
   end
+
+  # The `Cookie` header's pairs (`name=value`, split on `;`, every `Cookie`
+  # header a request sent, as HTTP/2 may split them), by name, case kept,
+  # in the order sent, each value as sent but for the double quotes RFC
+  # 6265 lets one stand in (`decode/2` decodes it after any split). A pair
+  # without `=` is no cookie.
+  defp cookie_values(headers) do
+    headers
+    |> header_values("cookie")
+    |> Enum.flat_map(&String.split(&1, ";"))
+    |> Enum.reduce(%{}, fn pair, acc ->
+      case String.split(String.trim(pair), "=", parts: 2) do
+        [name, value] when name != "" -> add_value(acc, name, unquote_cookie(value))
+        _no_pair -> acc
+      end
+    end)
+  end
+
+  defp add_value(values, name, value), do: Map.update(values, name, [value], &(&1 ++ [value]))
+
+  defp unquote_cookie(<<?", rest::binary>> = value) when byte_size(rest) > 0 do
+    if String.ends_with?(rest, "\""), do: binary_part(rest, 0, byte_size(rest) - 1), else: value
+  end
+
+  defp unquote_cookie(value), do: value
+
+  # A query or cookie value's text as its place encodes it: a query's as a
+  # form (`+` a space), a cookie's percent-encoded; one that does not
+  # decode stays as sent. Path and header values arrive decoded already.
+  defp decode("query", text) do
+    URI.decode_www_form(text)
+  rescue
+    ArgumentError -> text
+  end
+
+  defp decode("cookie", text) do
+    URI.decode(text)
+  rescue
+    ArgumentError -> text
+  end
+
+  defp decode(_place, text), do: text
 
   defp header_values(headers, name) do
     case Map.get(headers, String.downcase(name)) do
@@ -389,7 +450,9 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   defp read(schema, raw, parameter) do
     case type(schema, schema) do
       "array" ->
-        Enum.map(split(raw, parameter), &scalar(type(schema["items"] || %{}, schema), &1))
+        item_type = type(schema["items"] || %{}, schema)
+
+        Enum.map(split(raw, parameter), &scalar(item_type, decode(parameter["in"], &1)))
 
       "object" ->
         :unchecked
@@ -398,7 +461,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
         :unchecked
 
       type ->
-        scalar(type, hd(raw))
+        scalar(type, decode(parameter["in"], hd(raw)))
     end
   end
 
@@ -420,18 +483,23 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
 
   defp unescape(segment), do: segment |> String.replace("~1", "/") |> String.replace("~0", "~")
 
-  defp split(raw, %{"in" => "query", "style" => "form", "explode" => true}), do: raw
+  defp split(raw, %{"in" => place, "style" => "form", "explode" => true})
+       when place in ["query", "cookie"],
+       do: raw
 
+  # A list's items, cut at its separator as the text arrives: a query's is
+  # still encoded, so a space is `%20` or `+` and a pipe may be `%7C`; a
+  # comma is one only when literal, so an encoded `,` stays in its item.
   defp split(raw, parameter) do
-    separator =
-      case parameter["style"] do
-        "pipeDelimited" -> "|"
-        "spaceDelimited" -> " "
-        _form_or_simple -> ","
-      end
-
-    raw |> Enum.join(separator) |> String.split(separator)
+    separators = separators(parameter["style"], parameter["in"])
+    raw |> Enum.join(hd(separators)) |> String.split(separators)
   end
+
+  defp separators("spaceDelimited", "query"), do: [" ", "%20", "+"]
+  defp separators("spaceDelimited", _place), do: [" "]
+  defp separators("pipeDelimited", "query"), do: ["|", "%7C", "%7c"]
+  defp separators("pipeDelimited", _place), do: ["|"]
+  defp separators(_form_or_simple, _place), do: [","]
 
   defp scalar("integer", text) do
     case Integer.parse(text) do

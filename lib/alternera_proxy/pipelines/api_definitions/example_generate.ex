@@ -11,8 +11,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
     * **Parameters**: every path parameter and each required query,
       header and cookie parameter, valued as Try falls back
       (`ExampleRequest`): the parameter's `example`, then a value from its
-      schema (a cookie's from the document, which the compiled operation
-      drops, and `"string"` when that schema refers elsewhere);
+      schema;
     * **Body**: the request body's first media type (JSON first, then
       one a value can be written under, then by name) with a value from
       its schema, when it has one and the media type is JSON, a form or
@@ -118,7 +117,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
         |> put_parameters(op["parameters"], own, "path", "path")
         |> put_parameters(op["parameters"], own, "query", "query")
         |> put_parameters(op["parameters"], own, "header", "headers")
-        |> put_parameters(cookies(document_parameters), own, "cookie", "cookies")
+        |> put_parameters(op["parameters"], own, "cookie", "cookies")
         |> put_body(op["request_body"])
 
       body =
@@ -135,7 +134,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
   def scenario(_compiled, _document, _operation, _summary), do: :error
 
   # The operation's parameters as the document has them: the compiled
-  # operation keeps only their schemas, and no cookie at all.
+  # operation keeps only their schemas, not their own examples.
   defp document_parameters(document, operation) do
     case Examples.operation(document || %{}, operation) do
       {:ok, %{parameters: parameters}} -> parameters
@@ -150,23 +149,6 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
         into: %{},
         do: {{in_, key_name(in_, name)}, parameter["example"]}
   end
-
-  # The cookie parameters, whose schema is used only when it stands alone
-  # (a document's may refer to its components, which only the compiled
-  # form resolves); `"string"` otherwise.
-  defp cookies(parameters) do
-    for %{"in" => "cookie"} = parameter <- parameters do
-      if standalone?(parameter["schema"]), do: parameter, else: Map.delete(parameter, "schema")
-    end
-  end
-
-  defp standalone?(%{} = schema), do: not refers?(schema)
-  defp standalone?(_schema), do: false
-
-  defp refers?(%{"$ref" => _}), do: true
-  defp refers?(%{} = map), do: Enum.any?(map, fn {_key, value} -> refers?(value) end)
-  defp refers?(list) when is_list(list), do: Enum.any?(list, &refers?/1)
-  defp refers?(_other), do: false
 
   defp key_name("header", name), do: String.downcase(name)
   defp key_name(_in, name), do: name

@@ -23,10 +23,11 @@ references (`SchemaRegistry.resolve_settings/3`): the name is read
 does not pin fails the preparation) or the stored row without release
 control, and compiled by `ApiDefinitions.Compile.compile/2` with the
 step's schema lookup. The compiled form is `%{"name", "revision",
-"version", "base_path", "operations"}`, the operations carrying their path, query and
-header parameters (the path item's merged under the operation's by `in`
-and name, OpenAPI's ignored headers left out, `style` and `explode`
-defaulted), the request body and each response's content and headers.
+"version", "base_path", "operations"}`, the operations carrying their path, query,
+header and cookie parameters (the path item's merged under the
+operation's by `in` and name, OpenAPI's ignored headers left out, `style`
+and `explode` defaulted: `form` with explode for a query or a cookie),
+the request body and each response's content and headers.
 Each schema is made self-contained: the `#/components/schemas/<name>` it
 reaches, transitively, are embedded under the root's `$defs` as
 `openapi:<name>` and its references rewritten to them, `$schema` is set to
@@ -64,8 +65,18 @@ replace logs an error and fails with `validation`.
 URL's query (request, when `query` is on), the response status
 (response), the head's headers as a whole (`%{in: :request_headers |
 :response_headers, name: nil}`, not a part entry, so no `reads_any`) when
-headers or the body are checked, and the side's own
+headers, cookies (request) or the body are checked, and the side's own
 body when `body` is on, which puts the step in that side's body phase.
+Cookie parameters are read from that whole read's `cookie` entry, which
+`Plugin.Location.headers/1` joins with `"; "` when the request sent
+several (`Check` splits it on `;`, a piece without `=` dropped, a
+value's enclosing double quotes removed). A query or cookie value is kept
+as sent until `Check` has split a list on its separator, and each item is
+decoded then (`URI.decode_www_form/1` for a query, `URI.decode/1` for a
+cookie, one that does not decode kept as sent), so an encoded `,` stays
+inside its item. A query's `spaceDelimited` list splits at a space, `%20`
+or `+`, and its `pipeDelimited` list at `|` or `%7C`, the forms a
+separator arrives in.
 The plugin says `checks_head: true`, so such a step runs in its side's
 head phase too, first (`CallAdapter.requirements/3`).
 
@@ -74,8 +85,8 @@ head phase too, first (`CallAdapter.requirements/3`).
 
 A step that checks the body is walked twice. The head run
 (`context.phase` `:request` or `:response`) finds the operation and runs
-the checks without `body`: the path, query and header parameters on a
-request, the status and the declared headers on a response, and the
+the checks without `body`: the path, query, header and cookie parameters
+on a request, the status and the declared headers on a response, and the
 media type. `init/1` adds `media_type` to the checks whenever `body` is
 among them (no setting of its own): with `body` out of a run's checks,
 `Check.request_errors/3` and `Check.response_errors/3` refuse a

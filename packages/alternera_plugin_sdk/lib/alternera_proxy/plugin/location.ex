@@ -885,7 +885,7 @@ defmodule AlterneraProxy.Plugin.Location do
   def read(%{in: kind, name: name}, view) when kind in [:request_headers, :response_headers] do
     case head(view, kind) do
       nil -> {:error, "the #{side_word(kind)} is not available"}
-      head -> head |> header_values(name) |> joined()
+      head -> head |> header_values(name) |> joined(separator(lower(name)))
     end
   end
 
@@ -1062,7 +1062,8 @@ defmodule AlterneraProxy.Plugin.Location do
   @doc """
   A head's headers as one map: names in lower case, a header sent more
   than once (or under several spellings) as its values joined with `", "`,
-  as `read/2` reads one.
+  or `"; "` for `Cookie` (RFC 9113 8.2.3: a comma may sit inside a cookie
+  value), as `read/2` reads one.
   """
   @spec headers(map() | nil) :: %{String.t() => String.t()}
   def headers(nil), do: %{}
@@ -1077,7 +1078,9 @@ defmodule AlterneraProxy.Plugin.Location do
         &(&1 ++ List.wrap(value))
       )
     end)
-    |> Map.new(fn {name, values} -> {name, Enum.map_join(values, ", ", &to_string/1)} end)
+    |> Map.new(fn {name, values} ->
+      {name, Enum.map_join(values, separator(name), &to_string/1)}
+    end)
   end
 
   @doc """
@@ -1100,8 +1103,14 @@ defmodule AlterneraProxy.Plugin.Location do
   defp sorted_object(map),
     do: %Jason.OrderedObject{values: map |> Enum.sort_by(&elem(&1, 0)) |> Enum.to_list()}
 
-  defp joined([]), do: :missing
-  defp joined(values), do: {:ok, Enum.join(values, ", ")}
+  defp joined(values, separator \\ ", ")
+  defp joined([], _separator), do: :missing
+  defp joined(values, separator), do: {:ok, Enum.join(values, separator)}
+
+  # How a header sent more than once reads as one value: `", "`, except
+  # `Cookie`, whose crumbs join with `"; "` (RFC 9113 8.2.3).
+  defp separator("cookie"), do: "; "
+  defp separator(_name), do: ", "
 
   defp header_values(head, name) do
     case Map.fetch(Map.get(head, :headers) || %{}, key_of(head, lower(name))) do
@@ -1175,8 +1184,8 @@ defmodule AlterneraProxy.Plugin.Location do
     * `{:append, value}` adds `value` to a named header or query parameter
       beside what is there: one more value of a header (one more line of a
       header the head keeps as a list, `Set-Cookie` among them, else
-      joined with `", "`, RFC 9110 §5.3), one more `name=value` at the end
-      of the query.
+      joined with `", "`, RFC 9110 §5.3, or `"; "` for `Cookie`, RFC 9113
+      §8.2.3), one more `name=value` at the end of the query.
 
   An operation anywhere else is refused.
 
@@ -1644,7 +1653,8 @@ defmodule AlterneraProxy.Plugin.Location do
   # One more value of a header that is there: one more line where the head
   # keeps the header as a list (a Response's headers, or a header sent
   # more than once), else joined to the value with ", " (RFC 9110 §5.3),
-  # except `Set-Cookie`, which is never joined (RFC 6265 §3).
+  # or "; " for `Cookie` (RFC 9113 §8.2.3), except `Set-Cookie`, which is
+  # never joined (RFC 6265 §3).
   defp append_header(head, name, text) do
     headers = head.headers || %{}
     wanted = lower(name)
@@ -1654,7 +1664,7 @@ defmodule AlterneraProxy.Plugin.Location do
       case Map.fetch!(headers, key) do
         values when is_list(values) -> values ++ [text]
         value when wanted == "set-cookie" -> [value, text]
-        value -> value <> ", " <> text
+        value -> value <> separator(wanted) <> text
       end
 
     %{head | headers: Map.put(headers, key, value)}

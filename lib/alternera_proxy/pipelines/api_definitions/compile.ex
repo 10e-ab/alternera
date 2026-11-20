@@ -10,11 +10,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
   path item):
 
     * `parameters`: the path item's and the operation's (the operation's
-      win by `in` and `name`), `path`, `query` and `header` only (a cookie
-      parameter is not checked); a header named `Accept`, `Content-Type` or
-      `Authorization` is left out, as OpenAPI says it is ignored. `style`
-      and `explode` take OpenAPI's defaults (`simple` for a path or a
-      header, `form` and explode for a query). A parameter that gives its
+      win by `in` and `name`), in `path`, `query`, `header` or `cookie`; a
+      header named `Accept`, `Content-Type` or `Authorization` is left
+      out, as OpenAPI says it is ignored. `style` and `explode` take
+      OpenAPI's defaults (`simple` for a path or a header, `form` and
+      explode for a query or a cookie). A parameter that gives its
       schema under `content` instead of `schema` takes that media type's;
     * `request_body`: nil, or whether it is required and its `content`,
       media type to schema;
@@ -142,7 +142,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
   end
 
   defp checked_parameter?(%{"in" => place, "name" => name})
-       when place in ["path", "query"] and is_binary(name),
+       when place in ["path", "query", "cookie"] and is_binary(name),
        do: true
 
   defp checked_parameter?(%{"in" => "header", "name" => name}) when is_binary(name),
@@ -166,7 +166,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
 
   defp parameter_schema(_document, _parameter, _lookup), do: {:ok, nil}
 
-  defp default_style("query"), do: "form"
+  defp default_style(place) when place in ["query", "cookie"], do: "form"
   defp default_style(_place), do: "simple"
 
   defp explode(%{"explode" => explode}) when is_boolean(explode), do: explode
