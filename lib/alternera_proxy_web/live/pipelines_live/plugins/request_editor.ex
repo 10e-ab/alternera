@@ -47,7 +47,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
       be sent and a header row names `traceparent` or `tracestate`, a note
       says the proxy replaces them (`<prefix>-trace-context-header-note`).
     * **Retry**, behind its own toggle (`Editor.StepFields.disclosure/1`): max
-      attempts, delay, backoff and the outcomes retried.
+      attempts, delay, backoff, each attempt's own timeout and the outcomes
+      retried.
 
   Every field a Configuration step may set says so while empty
   (`Plugin.Editor.ByMatch`): a "From Configuration" placeholder, a first
@@ -327,6 +328,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   defp field_change(socket, settings, "retry-backoff", value),
     do: put_retry(socket, settings, "backoff", value)
 
+  # Empty is no time of its own: the attempt may take the step's.
+  defp field_change(socket, settings, "retry-attempt-timeout", value) do
+    case number(value, nil) do
+      nil ->
+        put_retry_map(socket, settings, Map.delete(retry(settings), "attempt_timeout_ms"))
+
+      ms ->
+        put_retry(socket, settings, "attempt_timeout_ms", ms)
+    end
+  end
+
   defp field_change(socket, settings, "retry-on-" <> kind, value) when kind in @retry_on_kinds do
     on = retry(settings)["on"]
     on = if value == "true", do: Enum.uniq(on ++ [kind]), else: List.delete(on, kind)
@@ -370,7 +382,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   end
 
   defp put_retry(socket, settings, key, value),
-    do: put_settings(socket, Map.put(settings, "retry", Map.put(retry(settings), key, value)))
+    do: put_retry_map(socket, settings, Map.put(retry(settings), key, value))
+
+  # A step with no retry runs one attempt, as the defaults do, so a retry put
+  # back to the defaults is dropped: the draft then matches a step that never
+  # had one instead of counting a change.
+  # Compared, not matched: a map pattern also matches a map with more keys.
+  defp put_retry_map(socket, settings, retry) when retry == @default_retry,
+    do: put_settings(socket, Map.delete(settings, "retry"))
+
+  defp put_retry_map(socket, settings, retry),
+    do: put_settings(socket, Map.put(settings, "retry", retry))
 
   defp retry(settings) do
     case Map.get(settings, "retry") do
@@ -857,7 +879,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         </div>
 
         <StepFields.disclosure id={"#{@prefix}-retry"} label="Retry">
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-3 gap-y-2">
+          <div class="grid grid-cols-1 sm:grid-cols-4 items-end gap-x-3 gap-y-2">
             <div>
               <label for={"#{@prefix}-retry-max"} class={label_class()}>Max attempts</label>
               <input
@@ -900,6 +922,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
                 {Phoenix.HTML.Form.options_for_select(@backoffs, @retry["backoff"])}
               </select>
             </div>
+            <div>
+              <label for={"#{@prefix}-retry-attempt-timeout"} class={label_class()}>
+                Attempt timeout (ms)
+              </label>
+              <input
+                type="number"
+                id={"#{@prefix}-retry-attempt-timeout"}
+                name={"#{@prefix}-retry-attempt-timeout"}
+                value={text(@retry["attempt_timeout_ms"])}
+                min="1"
+                max="600000"
+                placeholder="The step's"
+                phx-change="change"
+                phx-debounce="300"
+                phx-target={@myself}
+                class={@input_class}
+              />
+            </div>
           </div>
           <div id={"#{@prefix}-retry-on"} class="mt-2">
             <span class={label_class()}>Retry on</span>
@@ -914,7 +954,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
             </div>
           </div>
           <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
-            Every attempt and delay counts against the step's timeout (Advanced).
+            Every attempt and delay counts against the step's timeout (Advanced). An attempt
+            timeout cuts off a call the service holds, leaving time for the next attempt.
           </p>
         </StepFields.disclosure>
       </div>

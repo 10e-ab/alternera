@@ -157,6 +157,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
     assert has_element?(view, "##{@card}-retry-max[value='1']")
     assert has_element?(view, "##{@card}-retry-delay")
     assert has_element?(view, "##{@card}-retry-backoff option[value='exponential']")
+    # Empty: the attempt may take the step's whole timeout.
+    assert has_element?(view, "##{@card}-retry-attempt-timeout[value='']")
 
     for kind <- ~w(5xx 4xx connection timeout unavailable tls),
         do: assert(has_element?(view, "##{@card}-retry-on-#{kind}"))
@@ -247,6 +249,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
     type_into(view, "#{@card}-retry-backoff", "exponential")
     type_into(view, "#{@card}-retry-on-tls", "true")
     type_into(view, "#{@card}-retry-on-timeout", "false")
+    # Cleared, the key goes; typed again, it is kept.
+    type_into(view, "#{@card}-retry-attempt-timeout", "4000")
+    type_into(view, "#{@card}-retry-attempt-timeout", "")
+    refute has_element?(view, "##{@card}-retry-attempt-timeout[value='4000']")
+    type_into(view, "#{@card}-retry-attempt-timeout", "2500")
 
     save(view, pipeline)
 
@@ -268,9 +275,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
                "max_attempts" => 3,
                "delay_ms" => 200,
                "backoff" => "exponential",
-               "on" => ["5xx", "connection", "tls"]
+               "on" => ["5xx", "connection", "tls"],
+               "attempt_timeout_ms" => 2_500
              }
            }
+  end
+
+  # One attempt is what a step with no retry runs, so Retry fields put back to
+  # their defaults leave no retry behind for the draft to count as a change.
+  test "Retry fields put back to their defaults store no retry", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    granted(tenant, "Retry bot")
+    view = trace_step(conn, pipeline)
+
+    type_into(view, "#{@card}-retry-attempt-timeout", "4000")
+    type_into(view, "#{@card}-retry-attempt-timeout", "")
+    type_into(view, "#{@card}-retry-delay", "200")
+    type_into(view, "#{@card}-retry-delay", "0")
+    type_into(view, "#{@card}-retry-on-tls", "true")
+    type_into(view, "#{@card}-retry-on-tls", "false")
+
+    refute Map.has_key?(saved_settings(view, pipeline, tenant), "retry")
+
+    # An attempt timeout alone, with every other field at its default, stays.
+    type_into(view, "#{@card}-retry-attempt-timeout", "4000")
+
+    assert saved_settings(view, pipeline, tenant)["retry"] ==
+             %{
+               "max_attempts" => 1,
+               "delay_ms" => 0,
+               "backoff" => "none",
+               "on" => ["5xx", "connection", "timeout"],
+               "attempt_timeout_ms" => 4_000
+             }
   end
 
   describe "Authorize with the auth profile for this URL" do

@@ -656,7 +656,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
                "authorize": false,
                "retry": {"max_attempts": 1..5, "delay_ms": 0..10000,
                          "backoff": "none|linear|exponential",
-                         "on": ["5xx", "4xx", "connection", "timeout", "unavailable", "tls"]}}
+                         "on": ["5xx", "4xx", "connection", "timeout", "unavailable", "tls"],
+                         "attempt_timeout_ms": 1..600000 (optional)}}
     Calls an HTTP(S) service through the forward side as the proxy user
     and writes what it returned where its "targets" rows say (the To
     list; describe_pipelines lists each plugin's outputs): "body" (as it
@@ -685,10 +686,12 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     is recorded with its credentials redacted. Errors: http_status (a status
     not in success_statuses; error.status is it), blocked, connection,
     tls, timeout, unavailable, forward_pipeline_failed, not_found (grant
-    removed), depth_exceeded, invalid_request, auth_failed. The call is an exchange of
-    its own; search_http_proxy_logs takes parent_exchange_id to list a
-    call's, and trace_id for every exchange of the chain (the client's and
-    its calls at any depth share one). A whole-body source held on disk is sent from the file; a
+    removed), depth_exceeded, invalid_request, auth_failed. Attempts share
+    the step's timeout_ms; attempt_timeout_ms cuts a held one off for a
+    retry. The call is an exchange of its own; search_http_proxy_logs
+    takes parent_exchange_id to list a call's, and trace_id for every
+    exchange of the chain (the client's and its calls at any depth share
+    one). A whole-body source held on disk is sent from the file; a
     source with a JSON path reads at most #{div(Defaults.in_memory_hold_max_bytes(), 1_048_576)} MiB (else invalid_source).
     """
   }
