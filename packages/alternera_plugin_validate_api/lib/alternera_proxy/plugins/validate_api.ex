@@ -9,9 +9,9 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   In Before (or an Implementation of own steps) it checks the request: the
   operation its method and path reach under the definition's base path,
-  then that operation's path, query and header parameters and its request
-  body, each check on unless its setting is `false` (`path`, `query`,
-  `headers`, `body`). In After it checks the response of the request's
+  then that operation's path, query, header and cookie parameters and its
+  request body, each check on unless its setting is `false` (`path`,
+  `query`, `headers`, `cookies`, `body`). In After it checks the response of the request's
   operation: that the definition gives its status (`status`), its declared
   headers (`headers`) and its body (`body`). `AlterneraProxy.Plugins.ValidateApi.Check`
   says how.
@@ -20,9 +20,9 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   A step that checks the body runs twice (`checks_head: true`): in its
   side's head phase, at its place among the head steps, it finds the
-  operation and checks what the head holds (the path, query and header
-  parameters on a request; the status and the declared headers on a
-  response), and in the body phase it checks the body. So a request whose
+  operation and checks what the head holds (the path, query, header and
+  cookie parameters on a request; the status and the declared headers on
+  a response), and in the body phase it checks the body. So a request whose
   head does not match fails before the head steps after it run, as its
   place says, although the body arrives later. The head run hands the
   body run the operation it found and the errors it kept (`carry`, read
@@ -109,7 +109,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.ValidateApi.Check
 
-  @request_checks ~w(path query headers body)
+  @request_checks ~w(path query headers cookies body)
   @response_checks ~w(status headers body)
   @keys ~w(direction api_definition api_definition_version on_invalid targets) ++
           ~w(request_check response_check) ++
@@ -297,7 +297,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
     reads =
       [%{in: :method}, %{in: :url, name: "path"}] ++
         side_reads(side, on?) ++
-        if(on?.("headers") or on?.("body"),
+        if(on?.("headers") or on?.("body") or (side == :request and on?.("cookies")),
           do: [%{in: headers_kind(side), name: nil}],
           else: []
         ) ++
@@ -668,7 +668,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   end
 
   defp headers(inputs, opts, kind) do
-    if MapSet.disjoint?(opts.checks, MapSet.new(~w(headers body media_type))) do
+    if MapSet.disjoint?(opts.checks, MapSet.new(~w(headers cookies body media_type))) do
       %{}
     else
       case Inputs.read(inputs, %{in: kind, name: nil}) do
@@ -793,6 +793,10 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
       check(
         "headers",
         "The operation's header parameters on a request, the response's declared headers on a response."
+      ),
+      check(
+        "cookies",
+        "On a request: the operation's cookie parameters, read from the Cookie header."
       ),
       check(
         "body",

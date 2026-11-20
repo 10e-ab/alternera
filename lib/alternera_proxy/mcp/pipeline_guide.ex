@@ -561,15 +561,15 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     one of the tenant's API definitions (list_api_definitions); a save
     refuses a name the tenant has none of. In Before: the operation the
     method and path reach under the definition's base path (none: status
-    404, the path there but not the method: 405), then its path, query and
-    header parameters, its Content-Type (on the head) and its body. In After: that the
+    404, the path there but not the method: 405), then its path, query,
+    header and cookie parameters, its Content-Type (on the head) and its body. In After: that the
     definition gives a response for the status (exact, then 2XX, then
     default), its declared headers and its body; a response to a request
     the definition does not describe is not checked, and neither is a body
     the response's definition gives no content for (the execution summary
     says body_unchecked): add content to the definition to check it. A
     request sent without a body counts as an empty one. Each part is checked
-    unless set to false: "path", "query", "headers", "body" on a request,
+    unless set to false: "path", "query", "headers", "cookies", "body" on a request,
     "status", "headers", "body" on a response. It fails with type
     validation (error.status 400 on a request, 404/405 as above, 502 on a
     response). A definition a step names cannot be deleted or renamed.

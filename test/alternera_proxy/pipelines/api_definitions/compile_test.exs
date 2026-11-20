@@ -65,11 +65,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.CompileTest do
     assert operation["path"] == "/orders/{id}"
 
     by_name = Map.new(operation["parameters"], &{&1["name"], &1})
-    assert Map.keys(by_name) |> Enum.sort() == ["id", "page", "trace"]
+    assert Map.keys(by_name) |> Enum.sort() == ["id", "page", "session", "trace"]
     assert by_name["id"]["schema"]["type"] == "integer"
     assert by_name["id"]["required"] == true
     assert %{"style" => "form", "explode" => true, "required" => false} = by_name["page"]
     assert %{"style" => "simple", "explode" => false} = by_name["trace"]
+    assert %{"in" => "cookie", "style" => "form", "explode" => true} = by_name["session"]
   end
 
   test "component schemas are embedded and referred to inside the schema" do

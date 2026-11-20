@@ -46,7 +46,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit do
   def check(_compiled, _example), do: []
 
   defp parameter_misfits(op, request) do
-    for {section, in_} <- [{"path", "path"}, {"query", "query"}, {"headers", "header"}],
+    for {section, in_} <- [
+          {"path", "path"},
+          {"query", "query"},
+          {"headers", "header"},
+          {"cookies", "cookie"}
+        ],
         {name, value} <- Enum.sort(map_or_empty(request[section])),
         %{"schema" => %{} = schema} <- [declared(op["parameters"], in_, name)],
         {:ok, value} <- [value(value, :short)],

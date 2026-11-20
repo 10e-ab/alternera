@@ -532,6 +532,22 @@ defmodule AlterneraProxy.Plugin.LocationTest do
                "x-env" => "old, new"
              }
     end
+
+    test "Cookie joins with \"; \" when read, read whole, and appended to" do
+      cookies = %{Location.empty_view() | request: %{headers: %{"cookie" => ["a=1", "b=2,3"]}}}
+
+      assert Location.read(parse!(%{"in" => "request_headers", "name" => "Cookie"}), cookies) ==
+               {:ok, "a=1; b=2,3"}
+
+      assert Location.headers(%{headers: %{"Cookie" => "a=1", "cookie" => "b=2", "X-A" => "1"}})
+             |> Map.take(["cookie"]) == %{"cookie" => "a=1; b=2"}
+
+      v =
+        %{Location.empty_view() | request: %{headers: %{"Cookie" => "a=1"}}}
+        |> write!(%{"in" => "request_headers", "name" => "cookie"}, {:append, "b=2"})
+
+      assert v.request.headers == %{"Cookie" => "a=1; b=2"}
+    end
   end
 
   describe "write/3 to the URL" do

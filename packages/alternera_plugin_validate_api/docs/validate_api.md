@@ -17,7 +17,7 @@ is changed. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
 The step checks the message's head where it stands among the steps,
 and its body once the body is in. In Before it finds the operation and
-checks the path, query and header parameters before the steps after it
+checks the path, query, header and cookie parameters before the steps after it
 that read only the head (a Request that looks something up, a Set);
 then, once the request body has arrived, it checks the body against
 that same operation. In After it checks the status and the declared
@@ -105,6 +105,7 @@ request is refused).
 | Path parameters (`path`) | each path parameter against its schema |
 | Query parameters (`query`) | each query parameter: present when required, and against its schema |
 | Headers (`headers`) | each header parameter, the same way |
+| Cookies (`cookies`) | each cookie parameter, read from the `Cookie` header, the same way |
 | Body (`body`) | the body against the request body the operation gives for its `Content-Type` |
 
 | On a response | What it checks |
@@ -117,11 +118,15 @@ A box turned off is stored as `false`. A parameter is text in the request,
 so it is read as its schema's `type` says before the schema checks it: an
 `integer`, `number` or `boolean` parses, and an `array` splits as its
 `style` does (a query parameter sent more than once, the default; commas;
-`|` for `pipeDelimited`; spaces for `spaceDelimited`). A parameter whose
-schema is an object, or has no single type (a `oneOf`), is only checked
-for being there. Cookie parameters are not checked, and neither are
-`Accept`, `Content-Type` and `Authorization` header parameters, which
-OpenAPI says to ignore.
+`|` for `pipeDelimited`; spaces for `spaceDelimited`; a cookie sent more
+than once, or commas with explode off). A query or cookie value is
+percent-decoded after that split, so an encoded comma (`%2C`) stays
+inside its item; in a query a space may be sent as `%20` or `+`, and a
+pipe as `%7C`. A cookie value in double quotes (`session="abc"`) is
+read without them, and every `Cookie` header the request sent is read. A parameter whose schema is an object, or has no single type (a
+`oneOf`), is only checked for being there. `Accept`, `Content-Type` and
+`Authorization` header parameters are not checked, as OpenAPI says to
+ignore them.
 
 A property the schema marks `readOnly` need not be in a request body even
 when `required` names it, and one marked `writeOnly` need not be in a

@@ -1964,8 +1964,8 @@ condition is refused on save and never holds here), plus `var`,
 (`Matcher.node_condition_types/0`). A `header` or `headers` condition
 therefore reads the request in every section; `response_header` reads
 the response's headers through `Plugin.Location.headers/1` (names
-lower-cased, repeats joined with `", "`) and never holds without a
-response. The
+lower-cased, repeats joined with `", "`, `Cookie` with `"; "`) and never
+holds without a response. The
 branch is decided the first time the choice is reached and kept in the
 exchange's `decisions`, keyed by the pipeline's scope and the choice's id
 or path, so the body phase of the section follows the branch the head
@@ -4000,8 +4000,9 @@ side of the error): a request step reads and writes the request's
 locations and `:vars`; a response step reads every location and writes
 the response's and `:vars`. `read/2` and `write/3` work on a view, `%{request, response,
 request_body, response_body, vars}`: a header reads case-insensitively
-with repeated values (a list, or several spellings) joined with `", "`,
-a query parameter likewise from `:query_string` (or the URL's query);
+with repeated values (a list, or several spellings) joined with `", "`
+(`"; "` for `Cookie`, whose values may hold a comma, RFC 9113 8.2.3), a
+query parameter likewise from `:query_string` (or the URL's query);
 a body path decodes the body (`JsonPath.decode/1`) and reads with
 `JsonPath.fetch/2`. A `:vars` location may carry a `path` too, kept only
 when it has segments (`%{in: :vars, name: n, path: segments}`), so every

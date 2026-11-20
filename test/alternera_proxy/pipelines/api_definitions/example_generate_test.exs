@@ -352,4 +352,42 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerateTest do
     assert body["request"]["body"] == %{"mediaType" => "text/plain", "value" => "string"}
     assert ExampleFit.check(compiled, %{operation: "POST /notes", body: body}) == []
   end
+
+  test "a cookie's schema from the components is read, and an example's cookie is fitted" do
+    document = %{
+      "openapi" => "3.1.0",
+      "info" => %{"title" => "Jar", "version" => "1"},
+      "paths" => %{
+        "/notes" => %{
+          "get" => %{
+            "parameters" => [
+              %{
+                "name" => "count",
+                "in" => "cookie",
+                "required" => true,
+                "schema" => %{"$ref" => "#/components/schemas/Count"}
+              }
+            ],
+            "responses" => %{"204" => %{"description" => "ok"}}
+          }
+        }
+      },
+      "components" => %{"schemas" => %{"Count" => %{"type" => "integer", "minimum" => 3}}}
+    }
+
+    {:ok, compiled} =
+      Compile.compile(
+        %{name: "Jar", revision: 1, base_path: nil, document: document},
+        fn _name -> :error end
+      )
+
+    assert {:ok, body} = ExampleGenerate.scenario(compiled, document, "GET /notes")
+    assert body["request"]["cookies"] == %{"count" => 3}
+    assert ExampleFit.check(compiled, %{operation: "GET /notes", body: body}) == []
+
+    bad = put_in(body, ["request", "cookies", "count"], 1)
+
+    assert [%{at: "cookie parameter count"}] =
+             ExampleFit.check(compiled, %{operation: "GET /notes", body: bad})
+  end
 end

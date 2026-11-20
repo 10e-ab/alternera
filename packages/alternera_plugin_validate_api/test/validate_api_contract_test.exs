@@ -44,6 +44,20 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
             "schema" => %{"type" => "array", "items" => %{"type" => "string", "enum" => ["lines"]}},
             "style" => "form",
             "explode" => true
+          },
+          %{
+            "name" => "ids",
+            "in" => "query",
+            "schema" => %{"type" => "array", "items" => %{"type" => "integer"}},
+            "style" => "spaceDelimited",
+            "explode" => false
+          },
+          %{
+            "name" => "tags",
+            "in" => "query",
+            "schema" => %{"type" => "array", "items" => %{"type" => "string", "enum" => ["a", "b"]}},
+            "style" => "pipeDelimited",
+            "explode" => false
           }
         ],
         "request_body" => nil,
@@ -73,6 +87,38 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
           }
         ],
         "request_body" => %{"required" => true, "content" => %{"application/json" => @order}},
+        "responses" => %{}
+      },
+      %{
+        "method" => "GET",
+        "path" => "/baskets",
+        "parameters" => [
+          %{
+            "name" => "session",
+            "in" => "cookie",
+            "required" => true,
+            "schema" => %{"type" => "string", "enum" => ["abc", "a b"]},
+            "style" => "form",
+            "explode" => true
+          },
+          %{
+            "name" => "count",
+            "in" => "cookie",
+            "required" => false,
+            "schema" => %{"type" => "integer"},
+            "style" => "form",
+            "explode" => true
+          },
+          %{
+            "name" => "lines",
+            "in" => "cookie",
+            "required" => false,
+            "schema" => %{"type" => "array", "items" => %{"type" => "integer"}},
+            "style" => "form",
+            "explode" => false
+          }
+        ],
+        "request_body" => nil,
         "responses" => %{}
       },
       %{
@@ -152,6 +198,34 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
              run(settings, request("GET", "/v1/orders/1", query: "expand=lines&expand=nope"))
 
     assert message =~ "query expand[1]: is not one of the allowed values"
+  end
+
+  test "a query name and value are decoded as a form, an empty piece is none" do
+    settings = %{"direction" => "request", "body" => false}
+
+    assert %{validated: true} =
+             summary(run(settings, request("GET", "/v1/orders/1", query: "ex%70and=li%6Ees&&")))
+
+    assert {:error, "validation", message, _} =
+             run(settings, request("GET", "/v1/orders/1", query: "expand=lines+x"))
+
+    assert message =~ "query expand[0]:"
+  end
+
+  test "a delimited list splits at its separator as sent, encoded or not" do
+    settings = %{"direction" => "request", "body" => false}
+
+    for query <- ["ids=1%202+3&tags=a|b", "ids=1 2&tags=a%7Cb", "tags=a%7cb"] do
+      assert %{validated: true} =
+               summary(run(settings, request("GET", "/v1/orders/1", query: query))),
+             query
+    end
+
+    assert {:error, "validation", message, _} =
+             run(settings, request("GET", "/v1/orders/1", query: "ids=1%202x&tags=a%7Cc"))
+
+    assert message =~ "query ids[1]:"
+    assert message =~ "query tags[1]:"
   end
 
   test "a concrete path wins over a templated one" do
@@ -333,10 +407,79 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
         "api_definition" => @definition,
         "query" => false,
         "headers" => false,
+        "cookies" => false,
         "body" => false
       }).adapter.signature.reads
 
     refute Enum.any?(reads, &(&1.location.in == :request_headers))
+  end
+
+  describe "cookie parameters" do
+    defp baskets(cookies), do: request("GET", "/v1/baskets") |> Map.put(:headers, cookies)
+
+    @head_only %{"direction" => "request", "body" => false}
+
+    test "are read from the Cookie header, each typed as its schema says" do
+      assert %{validated: true} =
+               summary(run(@head_only, baskets([{"Cookie", "session=abc; count=3; lines=1,2"}])))
+
+      assert {:error, "validation", message, %{status: 400}} =
+               run(@head_only, baskets([{"Cookie", "session=abc; count=x; lines=1,y"}]))
+
+      assert message =~ "cookie count:"
+      assert message =~ "cookie lines[1]:"
+    end
+
+    test "a required cookie that is missing fails, whatever other cookies are sent" do
+      assert {:error, "validation", message, %{status: 400}} =
+               run(@head_only, baskets([{"Cookie", "other=1; count=2"}]))
+
+      assert message =~ "cookie session: is required and missing"
+      assert {:error, "validation", _, _} = run(@head_only, baskets([]))
+    end
+
+    test "a value is percent-decoded, and every Cookie header is read" do
+      assert %{validated: true} = summary(run(@head_only, baskets([{"Cookie", "session=a%20b"}])))
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, baskets([{"cookie", "session=abc"}, {"cookie", "count=x"}]))
+
+      assert message =~ "cookie count:"
+    end
+
+    test "a quoted value is read without its quotes" do
+      assert %{validated: true} =
+               summary(run(@head_only, baskets([{"Cookie", ~s(session="abc"; count="3")}])))
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, baskets([{"Cookie", ~s(session="abc; count=")}]))
+
+      assert message =~ "cookie session:"
+    end
+
+    test "a list splits before its items are decoded, so an encoded comma stays in its item" do
+      assert {:error, "validation", message, _} =
+               run(@head_only, baskets([{"Cookie", "session=abc; lines=1%2C2,3"}]))
+
+      assert message =~ "cookie lines[0]:"
+      refute message =~ "cookie lines[1]:"
+    end
+
+    test "cookies false leaves them unchecked; alone, the check still reads the headers" do
+      assert %{validated: true} =
+               summary(run(Map.put(@head_only, "cookies", false), baskets([])))
+
+      reads =
+        PluginTest.step!(ValidateApi, %{
+          "direction" => "request",
+          "api_definition" => @definition,
+          "query" => false,
+          "headers" => false,
+          "body" => false
+        }).adapter.signature.reads
+
+      assert Enum.any?(reads, &(&1.location.in == :request_headers))
+    end
   end
 
   test "init/1 refuses a check of the other side and a definition that is not one" do

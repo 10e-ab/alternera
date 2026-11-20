@@ -289,8 +289,9 @@ any case instead.
   the message already has it, so it never adds one;
 * `{:append, value}` adds a value beside the ones there: a header that
   holds a list of lines gets another line (a `Set-Cookie` held as text
-  becomes a list), any other header is joined with `", "`, a query
-  parameter gets another `name=value` pair.
+  becomes a list), `Cookie` is joined with `"; "` (RFC 9113 8.2.3), any
+  other header with `", "`, a query parameter gets another `name=value`
+  pair.
 
 The URL (`%{in: :url, name: part}`, the part `scheme`, `host`, `port`,
 `path` or `query`, or nil for the whole URL) is writable on the request
