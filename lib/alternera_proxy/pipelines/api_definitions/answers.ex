@@ -58,6 +58,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
 
   alias AlterneraProxy.Pipelines.ApiDefinitions.Compile
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ReadWriteOnly
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
@@ -645,10 +646,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Answers do
     end
   end
 
+  # Made whole and as a response sees it: a required `writeOnly` property
+  # is not expected (`ReadWriteOnly`), as in every other body check.
   defp self_contained(document, schema, lookup) do
     case Compile.schema(document, schema, lookup) do
       {:ok, schema} ->
-        {:ok, schema}
+        {:ok, ReadWriteOnly.for_direction(schema, :response)}
 
       {:error, reason} ->
         Logger.warning("#{@log} a response schema could not be made whole: #{reason}")

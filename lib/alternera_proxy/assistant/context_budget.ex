@@ -85,9 +85,11 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # generate_api_example, the text a new example's tab starts from (made
     # from the operation's schemas), so an agent writes an example that
     # fits rather than reading every schema the operation refers to; about
-    # 300 bytes.
+    # 300 bytes. masked 200,100 on 2026-11-19: the staleness argument of
+    # update_pipeline_test (#785) and generate_api_example (#786) were each
+    # measured without the other and merged together 50 bytes over.
     config_only: %{tools: 162_500, count: 212},
-    masked: %{tools: 200_050, count: 252},
+    masked: %{tools: 200_100, count: 252},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

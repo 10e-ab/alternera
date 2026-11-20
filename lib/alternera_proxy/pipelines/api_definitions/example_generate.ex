@@ -36,11 +36,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
       `multipleOf`, 1 (1.5 for a number) when nothing bounds it;
     * an array of `minItems` items (one when unbounded, three at most),
       from `prefixItems` then `items`;
-    * an object with every property it declares, but an optional
-      `readOnly` one in a request and an optional `writeOnly` one in a
-      response (a required one stays, since every check holds `required`
-      in both directions; a required one it does not describe is
-      `"string"`).
+    * an object with every property it declares, but a `readOnly` one
+      in a request and a `writeOnly` one in a response unless `required`
+      names it (a compiled schema's does not: `ReadWriteOnly`), and a
+      required one it does not describe is `"string"`.
       A `$ref` the walk is already inside is a cycle: the second time
       only the required properties are kept, and a third time the
       property is left out (an array is empty there, and a required one
@@ -658,8 +657,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
 
   # The properties a request does not send (`readOnly`) or a response does
   # not carry (`writeOnly`), as marked where the property is declared. A
-  # required one stays: every check here (the fit, Validate API, drift)
-  # holds `required` in both directions, as JSON Schema does.
+  # property `required` names is kept all the same; in a compiled schema
+  # `required` no longer names such a property (`ReadWriteOnly`), so
+  # there it is left out.
   defp hidden(properties, :request), do: marked(properties, "readOnly")
   defp hidden(properties, :response), do: marked(properties, "writeOnly")
   defp hidden(_properties, nil), do: []

@@ -712,6 +712,34 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
                "Not checked, its body is computed: the pipeline's Respond step templated"
     end
 
+    test "a Respond's body need not carry a required writeOnly property", ctx do
+      answering!(ctx, [
+        respond("no-secret", %{
+          "status" => 200,
+          "content_type" => "application/json",
+          "body" => ~s({"id": "o1"})
+        })
+      ])
+
+      schema = %{
+        "type" => "object",
+        "required" => ["id", "secret"],
+        "properties" => %{
+          "id" => %{"type" => "string"},
+          "secret" => %{"type" => "string", "writeOnly" => true}
+        }
+      }
+
+      response = %{
+        "description" => "ok",
+        "content" => %{"application/json" => %{"schema" => schema}}
+      }
+
+      {_row, answers} = answers(ctx, get_order(%{"200" => response}))
+
+      assert answers.status == :same
+    end
+
     test "a Fail's status counts, but not inside a try that catches it", ctx do
       fail = fn id, status ->
         %{"id" => id, "plugin" => "fail", "settings" => %{"type" => "gone", "status" => status}}
