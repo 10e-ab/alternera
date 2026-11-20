@@ -105,6 +105,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.Assistant.Agent.Claude
+  alias AlterneraProxy.Assistant.Attachments
   alias AlterneraProxy.Assistant.AutoApprove
   alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Assistant.Backends
@@ -167,10 +168,15 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   while a turn runs or a held queue waits. `{:error, :not_available}` when
   the assistant is off.
   """
-  @spec send_message(pid(), String.t(), struct(), PageContext.t() | nil) ::
+  @spec send_message(pid(), String.t(), struct(), PageContext.t() | nil, [Attachments.t()]) ::
           :ok | {:ok, :queued} | {:error, term()}
-  def send_message(server, text, user, page_context \\ nil),
-    do: GenServer.call(server, {:send_message, text, user.id, page_context}, 15_000)
+  def send_message(server, text, user, page_context \\ nil, attachments \\ []),
+    do:
+      GenServer.call(
+        server,
+        {:send_message, {text, attachments}, user.id, page_context},
+        15_000
+      )
 
   @doc """
   Queues the message whether a turn runs or not. The sidebar calls it when
@@ -178,10 +184,15 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   the queue moves it, while `send_message/4` would start in the old tenant
   had that turn just ended.
   """
-  @spec queue_message(pid(), String.t(), struct(), PageContext.t() | nil) ::
+  @spec queue_message(pid(), String.t(), struct(), PageContext.t() | nil, [Attachments.t()]) ::
           {:ok, :queued} | {:error, term()}
-  def queue_message(server, text, user, page_context \\ nil),
-    do: GenServer.call(server, {:queue_message, text, user.id, page_context}, 15_000)
+  def queue_message(server, text, user, page_context \\ nil, attachments \\ []),
+    do:
+      GenServer.call(
+        server,
+        {:queue_message, {text, attachments}, user.id, page_context},
+        15_000
+      )
 
   @doc "Takes a message out of the queue. `{:error, :not_found}` once it has started."
   @spec remove_queued(pid(), struct(), String.t()) :: :ok | {:error, term()}
@@ -189,10 +200,12 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     do: GenServer.call(server, {:remove_queued, id, user.id})
 
   @doc """
-  Takes the queued message out and returns its text, for the user to edit
-  and send again. `{:error, :not_found}` once it has started.
+  Takes the queued message out and returns its text and attachments, for
+  the user to edit and send again. `{:error, :not_found}` once it has
+  started.
   """
-  @spec take_queued(pid(), struct(), String.t()) :: {:ok, String.t()} | {:error, term()}
+  @spec take_queued(pid(), struct(), String.t()) ::
+          {:ok, String.t(), [Attachments.t()]} | {:error, term()}
   def take_queued(server, user, id),
     do: GenServer.call(server, {:take_queued, id, user.id})
 
@@ -397,17 +410,17 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     {:reply, {:error, :not_owner}, state}
   end
 
-  def handle_call({:send_message, text, _user_id, ctx}, _from, %{turn: %{}} = state),
-    do: enqueue(state, text, ctx)
+  def handle_call({:send_message, message, _user_id, ctx}, _from, %{turn: %{}} = state),
+    do: enqueue(state, message, ctx)
 
-  def handle_call({:send_message, text, _user_id, ctx}, _from, %{queue: [_ | _]} = state),
-    do: enqueue(state, text, ctx)
+  def handle_call({:send_message, message, _user_id, ctx}, _from, %{queue: [_ | _]} = state),
+    do: enqueue(state, message, ctx)
 
-  def handle_call({:send_message, text, _user_id, page_context}, _from, state) do
+  def handle_call({:send_message, {text, attachments}, _user_id, page_context}, _from, state) do
     text = String.trim(text)
 
     cond do
-      text == "" ->
+      text == "" and attachments == [] ->
         {:reply, {:error, :empty}, state}
 
       not Access.installation_on?() ->
@@ -418,7 +431,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         {:reply, {:error, :not_available}, state}
 
       true ->
-        case start_turn(state, text, page_context) do
+        case start_turn(state, text, page_context, attachments) do
           {:ok, state} ->
             {:reply, :ok, cancel_idle(state)}
 
@@ -428,9 +441,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     end
   end
 
-  def handle_call({:queue_message, text, user_id, ctx}, _from, state) do
+  def handle_call({:queue_message, message, user_id, ctx}, _from, state) do
     if user_id == state.conversation.user_id do
-      enqueue(state, text, ctx)
+      enqueue(state, message, ctx)
     else
       Logger.error(
         "Assistant conversation #{state.conversation.id}: message from user #{user_id}, not its owner"
@@ -474,7 +487,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         {:reply, {:error, :not_found}, state}
 
       {[item], queue} ->
-        {:reply, {:ok, item.text}, put_queue(state, queue, state.queue_held? and queue != [])}
+        {:reply, {:ok, item.text, item.attachments},
+         put_queue(state, queue, state.queue_held? and queue != [])}
     end
   end
 
@@ -489,6 +503,16 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   def handle_call({:resume_queue, _user_id}, _from, %{turn: %{}} = state),
     do: {:reply, :ok, state}
+
+  # A held message whose image or PDF the model does not read would only
+  # be refused again, with another error row: the user hears why, and it
+  # stays held until edited or the model changed.
+  def handle_call({:resume_queue, _user_id}, _from, %{queue: [item | _]} = state) do
+    case attachments_read(state, item.attachments) do
+      :ok -> {:reply, :ok, run_next(state)}
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
 
   def handle_call({:resume_queue, _user_id}, _from, state),
     do: {:reply, :ok, run_next(state)}
@@ -845,11 +869,12 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   # --- Turns ---------------------------------------------------------------
 
-  defp start_turn(state, text, page_context) do
+  defp start_turn(state, text, page_context, attachments) do
     with {:ok, state} <- reload_user(state),
          :ok <- may_use(state),
+         :ok <- attachments_read(state, attachments),
          {:ok, state} <- ensure_key(state),
-         {:ok, state} <- ensure_title(state, text),
+         {:ok, state} <- ensure_title(state, title_text(text, attachments)),
          {:ok, conversation} <- touch(state.conversation) do
       state = %{state | conversation: conversation}
       turn_id = Ecto.UUID.generate()
@@ -860,12 +885,21 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
           _other -> nil
         end
 
-      user_row = append(state, %{turn_id: turn_id, kind: :user, text: text, place: place})
+      attachments = Attachments.store(attachments, conversation.id, SystemActor.new())
+
+      user_row =
+        append(state, %{
+          turn_id: turn_id,
+          kind: :user,
+          text: text,
+          place: place,
+          attachments: Attachments.row_metadata(attachments)
+        })
 
       resume? = is_binary(conversation.agent_session_id)
       session_id = conversation.agent_session_id || Ecto.UUID.generate()
 
-      case spawn_turn(state, turn_id, text, page_context, session_id, resume?) do
+      case spawn_turn(state, turn_id, {text, attachments}, page_context, session_id, resume?) do
         {:ok, pid} ->
           turn = %{
             id: turn_id,
@@ -910,12 +944,20 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   # --- The queue -----------------------------------------------------------
 
-  defp enqueue(state, text, page_context) do
+  defp enqueue(state, {text, attachments}, page_context) do
     text = String.trim(text)
+    # Whether the model reads them is checked when the message's turn
+    # starts: the conversation's model may change while it waits.
+    fits =
+      Attachments.check(queued_attachments(state.queue) ++ attachments, [:image, :pdf, :text])
 
     cond do
-      text == "" ->
+      text == "" and attachments == [] ->
         {:reply, {:error, :empty}, state}
+
+      match?({:error, _}, fits) ->
+        {:error, reason} = fits
+        {:reply, {:error, {:attachments, reason}}, state}
 
       queued_length(state.queue) + String.length(text) > @max_queued_chars ->
         Logger.warning(
@@ -926,7 +968,13 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         {:reply, {:error, :queue_full}, state}
 
       true ->
-        state = put_queue(state, join_queued(state.queue, text, page_context), state.queue_held?)
+        state =
+          put_queue(
+            state,
+            join_queued(state.queue, text, attachments, page_context),
+            state.queue_held?
+          )
+
         {:reply, {:ok, :queued}, if(state.turn, do: state, else: run_next(state))}
     end
   end
@@ -934,13 +982,35 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   defp queued_length([%{text: text}]), do: String.length(text)
   defp queued_length(_none), do: 0
 
-  # The queue holds one message: a new one joins the end of what waits.
-  defp join_queued([], text, page_context),
-    do: [%{id: Ecto.UUID.generate(), text: text, page_context: page_context}]
+  defp queued_attachments([%{attachments: attachments}]), do: attachments
+  defp queued_attachments(_none), do: []
 
-  defp join_queued([item], text, page_context) do
-    [%{item | text: item.text <> "\n\n" <> text, page_context: page_context || item.page_context}]
+  # The queue holds one message: a new one joins the end of what waits,
+  # its attachments after the ones already there.
+  defp join_queued([], text, attachments, page_context),
+    do: [
+      %{
+        id: Ecto.UUID.generate(),
+        text: text,
+        attachments: attachments,
+        page_context: page_context
+      }
+    ]
+
+  defp join_queued([item], text, attachments, page_context) do
+    [
+      %{
+        item
+        | text: join_text(item.text, text),
+          attachments: item.attachments ++ attachments,
+          page_context: page_context || item.page_context
+      }
+    ]
   end
+
+  defp join_text("", text), do: text
+  defp join_text(waiting, ""), do: waiting
+  defp join_text(waiting, text), do: waiting <> "\n\n" <> text
 
   defp run_next(%{queue: []} = state), do: state
 
@@ -969,7 +1039,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   defp start_queued(state, item) do
     if Access.installation_on?() do
       with {:ok, state} <- follow_tenant(state, item.page_context) do
-        start_turn(state, item.text, item.page_context)
+        start_turn(state, item.text, item.page_context, item.attachments)
       end
     else
       {:error, :not_available, state}
@@ -988,9 +1058,15 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     state
   end
 
-  # What a sidebar shows: the page context stays here.
+  # What a sidebar shows: the page context and the attachments' bytes stay
+  # here.
   defp queue_view(state) do
-    %{items: Enum.map(state.queue, &Map.take(&1, [:id, :text])), held?: state.queue_held?}
+    items =
+      Enum.map(state.queue, fn item ->
+        %{id: item.id, text: item.text, attachments: Enum.map(item.attachments, & &1.name)}
+      end)
+
+    %{items: items, held?: state.queue_held?}
   end
 
   defp queued_failure(:not_available),
@@ -1002,6 +1078,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   defp queued_failure({:backend_unusable, backend, problem}),
     do:
       "The queued message was not sent: #{Backends.label(backend)} cannot run there (#{backend_problem(problem)})."
+
+  defp queued_failure({:attachments, reason}),
+    do: "The queued message was not sent: " <> Attachments.error_text(reason)
 
   defp queued_failure(reason), do: "The queued message was not sent: #{inspect(reason)}"
 
@@ -1026,7 +1105,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     Access.settings_source(state.user, state.conversation.tenant_id, state.conversation.backend)
   end
 
-  defp spawn_turn(state, turn_id, text, page_context, session_id, resume?) do
+  defp spawn_turn(state, turn_id, {text, attachments}, page_context, session_id, resume?) do
     backend = state.conversation.backend
     # Never a pointer at one of the assistant's own recorded model calls.
     page_context = PageContext.without_assistant_traffic(page_context)
@@ -1034,9 +1113,11 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
     case Access.problem(state.user, tenant_id, backend) do
       nil ->
+        message = {text, attachments}
+
         if Backends.kind(backend) == :cli,
-          do: spawn_cli_turn(state, turn_id, text, page_context, session_id, resume?),
-          else: spawn_api_turn(state, backend, text, page_context, session_id, resume?)
+          do: spawn_cli_turn(state, turn_id, message, page_context, session_id, resume?),
+          else: spawn_api_turn(state, backend, message, page_context, session_id, resume?)
 
       problem ->
         Logger.warning(
@@ -1061,7 +1142,16 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     end
   end
 
-  defp do_spawn_api_turn(state, backend, source, config, text, page_context, session_id, resume?) do
+  defp do_spawn_api_turn(
+         state,
+         backend,
+         source,
+         config,
+         {text, attachments},
+         page_context,
+         session_id,
+         resume?
+       ) do
     user = state.user
     tenant_id = state.conversation.tenant_id
 
@@ -1077,7 +1167,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     # Where the user is rides on the message, not the system prompt, so the
     # prompt prefix (system prompt, then tools) is the same on every turn.
     page_context = page_context || PageContext.new(tenant_id: tenant_id)
-    message = PageContext.api_message(page_context, text, opts)
+
+    message =
+      PageContext.api_message(page_context, Attachments.message_text(text, attachments), opts)
 
     spec = %{
       adapter: Backends.adapter(backend),
@@ -1098,6 +1190,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       history_path: Paths.history_path(state.conversation.id, session_id),
       system_prompt: ContextOverrides.system_prompt(tenant_id, opts),
       message: message,
+      attachments: attachments,
       # The page's area adds its tools to the compact profile's core,
       # unless the tenant turned that area off.
       area: page_area(tenant_id, page_context)
@@ -1135,7 +1228,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   defp put_effort(config, nil), do: config
   defp put_effort(config, effort), do: Map.put(config, :effort, effort)
 
-  defp spawn_cli_turn(state, turn_id, text, page_context, session_id, resume?) do
+  defp spawn_cli_turn(state, turn_id, {text, attachments}, page_context, session_id, resume?) do
     user = state.user
     tenant_id = state.conversation.tenant_id
     # The installation's folders give the agent its file and command tools
@@ -1156,7 +1249,11 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     # session keeps the system prompt it started with, so a "where" line in
     # `--append-system-prompt` would name the first turn's page every turn.
     message =
-      PageContext.api_message(page_context || PageContext.new(tenant_id: tenant_id), text, opts)
+      PageContext.api_message(
+        page_context || PageContext.new(tenant_id: tenant_id),
+        Attachments.message_text(text, attachments),
+        opts
+      )
 
     input = %{
       executable: Availability.executable(),
@@ -1165,6 +1262,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       mcp_url: Paths.mcp_url(),
       key: state.plaintext,
       message: message,
+      attachments: attachments,
       cwd: working_dir || Paths.scratch_dir(),
       stdin_path: Paths.stdin_path(turn_id),
       stderr_path: Paths.stderr_path(state.conversation.id),
@@ -1899,6 +1997,31 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   end
 
   defp ensure_title(state, _text), do: {:ok, state}
+
+  # A message of attachments alone is titled by their names.
+  defp title_text("", [_ | _] = attachments), do: Enum.map_join(attachments, ", ", & &1.name)
+  defp title_text(text, _attachments), do: text
+
+  # The model the turn runs with must read each image and PDF: the
+  # backend's setting, per model (`Backends.attachment_kinds/3`).
+  defp attachments_read(_state, []), do: :ok
+
+  defp attachments_read(state, attachments) do
+    %{backend: backend, model: model} = state.conversation
+    kinds = Backends.attachment_kinds(backend, model, settings_source(state))
+
+    case Attachments.check(attachments, kinds) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: attachments refused: #{inspect(reason)}"
+        )
+
+        {:error, {:attachments, reason}}
+    end
+  end
 
   defp touch(conversation) do
     case Conversation.touch(conversation, actor: SystemActor.new()) do

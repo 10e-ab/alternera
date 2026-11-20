@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Assistant.Agent.OpenaiApi do
   require Logger
 
   alias AlterneraProxy.Assistant.Agent.Sse
+  alias AlterneraProxy.Assistant.Attachments
 
   @default_base_url "https://api.openai.com/v1"
 
@@ -30,6 +31,9 @@ defmodule AlterneraProxy.Assistant.Agent.OpenaiApi do
 
   @impl true
   def user_message(text), do: %{"role" => "user", "content" => text}
+
+  @impl true
+  def attachment_block(attachment), do: Attachments.openai_block(attachment)
 
   @impl true
   def tool_results_messages(results) do

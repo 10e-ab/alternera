@@ -63,6 +63,13 @@ defmodule AlterneraProxy.Assistant.Agent.Api do
   @doc "The history entry for the user's message."
   @callback user_message(String.t()) :: map()
 
+  @doc """
+  An image or a PDF (`Assistant.Attachments`) as the provider's own
+  content block, its bytes inline; a request carries it in place of the
+  history's reference block (`Attachments.expand/2`).
+  """
+  @callback attachment_block(AlterneraProxy.Assistant.Attachments.t()) :: map()
+
   @doc "The history entries that carry tool results back to the model."
   @callback tool_results_messages([tool_result()]) :: [map()]
 

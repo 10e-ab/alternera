@@ -38,6 +38,7 @@ shows; nothing that decides for a user asks it.
 
 | `Assistant.Availability` | Detection of the coding agent: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :alternera_proxy, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`, with whether the proxy runs in a container (`in_container?/0`: `/.dockerenv` or `/run/.containerenv` exists). A path a super admin stored on the Admin Assistant page (`backends["claude_code"]["executable"]`) cannot be read before the Repo starts, so a one-shot task right after the Repo (`apply_stored_path/0`) detects again with it; the configuration's path wins over it. `redetect/0` detects again on demand (the Admin Assistant page's **Detect again**, and a saved path, which the page first checks with `detect/1`: it must be absolute and answer `--version`).
 | `Assistant.Conversation`, `Assistant.Message` | Ash resources of the `AlterneraProxy.Assistant` domain, tables `assistant_conversations` and `assistant_messages`. A conversation belongs to a user and works in one tenant; its messages are the transcript, one row per event, ordered by a per-conversation `seq` that `Changes.AssignSeq` assigns as the highest stored plus one (a unique index backs it).
+| `Assistant.Attachment`, `Assistant.Attachments` | A file a user's message carried (table `assistant_attachments`, its bytes apart from the transcript) and everything about attachments: the kind from the bytes, the limits, what each backend is sent, and how a history with pictures is measured (<<assistant-attachments>>).
 | `Assistant.Conversations` | Start, list, delete; lookup-or-start of a conversation's server; the retention sweep.
 | `Assistant.ConversationServer` | One process per active conversation: runs its turns one at a time, writes the rows, holds the open permission card, broadcasts to the sidebars.
 | `Assistant.Backends` | The three backends, which can run on the installation, whether the installation shares each with its tenants, and each backend's settings from the installation or from a tenant (a `source`).
@@ -80,8 +81,10 @@ stops ten minutes after its last turn when no sidebar is attached
 (<<assistant-queue>>) and refuses one when the assistant is not available
 and from anyone but the conversation's user. Otherwise it makes sure the key
 exists and has more than half its 24-hour lifetime left (renewing or
-minting it), sets the title from the first message, touches
-`last_used_at`, writes the `:user` row and starts a `Turn`.
+minting it), sets the title from the first message (from the attachments'
+names when it has no text), touches `last_used_at`, checks and stores the
+message's attachments (<<assistant-attachments>>), writes the `:user` row
+and starts a `Turn`.
 
 ifdef::env-github[]
 image::images/assistant-turn.svg[assistant turn]
@@ -358,13 +361,17 @@ the CLI as a file on stdin, so a running agent takes no more.
 A message sent while a turn runs waits in the server's state with the page
 context it was sent from; it gets its `:user` row only when its turn
 starts. The queue holds one message: another sent while it waits joins its
-end after a blank line (`join_queued/3`) and replaces its page context, so
+end after a blank line (`join_queued/4`), its attachments after the ones
+waiting (ten in all, checked as it joins), and replaces its page context, so
 the message carries the newest place the user wrote from. `remove_queued/3`
-takes it out, `take_queued/3` takes it out and returns its text (the
-sidebar's Edit puts that back in the message box, ahead of the draft, with
-the `assistant:edit` push event, so it cannot start while it is edited),
+takes it out, `take_queued/3` takes it out and returns its text and
+attachments (the sidebar's Edit puts the text back in the message box,
+ahead of the draft, with the `assistant:edit` push event, and keeps the
+files itself as `:held_attachments`, so it cannot start while it is
+edited),
 and every change goes to the sidebars as `{:queue_changed, %{items,
-held?}}`, whose `items` has one entry at most. Each turn that ends well
+held?}}`, whose `items` has one entry at most, with its attachments by name
+only. Each turn that ends well
 starts the queued message, after moving the conversation to its tenant
 when they differ. That move is why the sidebar calls `queue_message/4` when a
 running turn refuses a tenant switch: `send_message/4` could start in the
@@ -379,6 +386,75 @@ start has its rows in the transcript already and leaves the queue. The
 queue lives in the process, so a server that stops loses it: a crash, or
 the idle stop with a held queue and no sidebar attached, which logs a
 warning.
+
+[[assistant-attachments]]
+=== Attachments
+
+A message may carry files, which the sidebar's message box takes pasted,
+dropped or picked (<<assistant-sidebar-attachments>>).
+`Assistant.Attachments` decides the kind from the bytes, never from the
+name or the browser's type: an image by its PNG, JPEG, GIF or WebP
+signature, a PDF by `%PDF-`, and text when the whole file is valid UTF-8
+with no NUL byte; anything else is `{:error, :unsupported}`. The limits are
+10 files a message, 5 MB an image, 10 MB a PDF, 256 KB a text file and
+20 MB in all.
+
+Whether a model reads images and PDFs is the backend's setting, per model:
+`backends[id]["image_models"]` and `"pdf_models"`, lists of model ids where
+`*` is any run of characters (`Backends.attachment_models/3`, from the
+installation or a tenant's own backend). With nothing stored, the coding
+agent and the Anthropic API read both (`["*"]`) and an OpenAI-compatible
+backend neither (`[]`). `Backends.attachment_kinds/3` matches the model a
+turn runs with: the conversation's pick while the backend lists it, else
+the backend's `model` setting or default; the coding agent's default model
+has no name, so only `*` matches it. Text is read by every model.
+`start_turn/4` checks the attachments against it and refuses the message
+with `{:error, {:attachments, reason}}` before anything is written; a
+queued message is checked when its turn starts, since the model may change
+while it waits. Refused then, it stays held with one error row; a resume
+(`resume_queue/2`) checks the held message first and answers the same
+error to the sidebar, with no further row, until it is edited or the
+model changes.
+
+Each attachment is then stored as an `Assistant.Attachment` (system
+actor), and the `:user` row lists them in its `attachments` metadata (id,
+kind, media type, name, size), never the bytes, so reading a transcript
+never loads them. One that fails to store is logged and still sent, with
+no id. `AlterneraProxyWeb.AssistantAttachmentController` serves one at
+`/assistant/attachments/:id` to the conversation's user alone (the read
+policy), with the stored media type, `nosniff` and a sandboxing
+Content-Security-Policy: an image inline, a PDF or text file as a download.
+
+What the model is sent:
+
+* A text file goes into the message text, after what the user wrote, in
+  `<attachment name="…">` tags (`message_text/2`), so every backend reads it
+  and the page-context line still comes first.
+* The coding agent's stdin line takes the Messages API's `image` and
+  `document` blocks, base64, before a `text` block (`anthropic_content/2`).
+  An API backend takes its adapter's `attachment_block/1`: the same blocks
+  on the Anthropic API (`anthropic_block/1`), an `image_url` data URL and a
+  `file` part with `file_data` on the OpenAI-compatible one
+  (`openai_block/1`). With no image or PDF the content stays a plain
+  string, as before.
+
+On an API backend the user message stays in the history, so the model
+reads a picture again with every later request until the history is
+compacted. The history holds no bytes: each image or PDF is a reference
+block, `{"type": "alternera_attachment", "ref", "kind", "name"}` plus a
+PDF's `pages` counted once from its `/Type /Page` objects
+(`history_content/2`), where `ref` is the stored attachment's id. At the
+start of a turn `Turn.Api` loads the attachments its history refers to
+(`Attachments.load/2`, only the conversation's own) and builds each
+provider block once; every request, the compaction note's included, gets
+them in place of the references (`expand/2`). A reference whose
+attachment is gone becomes a text block saying so. The history file,
+rewritten after every step, thus stays small whatever is attached.
+`Attachments.measure/1` is what `Turn.ContextClearing` and
+`Turn.Compaction` size a history with: its JSON with each image reference
+counted as 6,400 bytes (some 1,600 tokens, a 1568-pixel picture) and each
+PDF page as 12,000 (some 3,000 tokens). Counting the base64 would make one
+screenshot pass the compaction size of a 200,000-token window.
 
 [[assistant-backends]]
 === Backends
@@ -948,7 +1024,8 @@ The history is the provider's own message format, kept per agent session
 in `<assistant_dir>/history/<conversation_id>/<session_id>.json`, rewritten
 after every step and appended to, with one exception: before a request
 whose system prompt, tools and messages together pass
-`ContextClearing.at_bytes/1` (160,000 bytes of JSON by default, some
+`ContextClearing.at_bytes/1` (160,000 bytes of JSON by default, an image or
+a PDF counted by `Attachments.measure/1` rather than by its base64, some
 40,000 tokens; 60% of the model's window in bytes when it is known, the
 backend's `context_window` or else `ContextWindow.size/1`, so on a Claude
 model some 2.4 MB and clearing is rare there, since each clearing ends the
@@ -1468,6 +1545,32 @@ LiveView does both:
   worded in the sidebar rather than logged only.
   The toggle event persists `assistant_sidebar_open` and replaces
   `@current_user`, so the layout re-renders open or closed.
+* [[assistant-sidebar-attachments]]Attachments are a LiveView upload of
+  the component's own, `:assistant_attachments` (`auto_upload`, ten
+  entries, 10 MB each), in a hidden form of its own with `phx-target` on the
+  component, since the message form goes to the LiveView. Its writer,
+  `AlterneraProxyWeb.Assistant.AttachmentWriter`, keeps the bytes in memory,
+  stops a file past its kind's size from the first chunk's signature (one
+  past a text file's size that is not UTF-8 text is refused as
+  unsupported, not as too large), and
+  at the end makes it an attachment with `Attachments.from_upload/2`; a
+  refusal is the entry's `{:writer_failure, reason}` error, shown under the
+  strip above the box. The `AssistantInput` hook feeds the upload with
+  `this.upload/2`: a paste (`pastedFiles` in `assets/js/assistant_attachments.js`
+  takes files from the clipboard, unless every file is a picture beside
+  text that is more than their names, as a spreadsheet's copy is), a drop
+  on the form, or a picker of the hook's own behind the paperclip button. A
+  PNG, JPEG or WebP past 1568 pixels on its long side, or past 5 MB, is
+  drawn smaller on a canvas first (a PNG still too large becomes a JPEG),
+  and a pasted screenshot named `image.png` is named by the time. At send
+  the component reads the finished entries with `{:postpone, attachment}`,
+  so a refused message keeps them, and drops them once the server accepts
+  it; an entry with an error, or one still uploading, holds the message
+  back with a notice. Entries do not survive a page change, unlike the
+  text. A queued message taken back with Edit keeps its attachments in
+  the component (`:held_attachments`), shown as chips before the entries
+  and sent ahead of them, rather than pushing their bytes back to the
+  browser.
 
 The URL's path comes from the same hook, as `:assistant_path`, and
 reaches the prompt as `path /pipelines/<id>/flow`. `page` is derived from
@@ -1634,5 +1737,6 @@ conversation last used before the cutoff has its server stopped, its key
 revoked and its row destroyed, its messages with it. A traffic tool's
 result is stored only as the card's 2048-character preview and its size,
 so a conversation never keeps a full copy of a body past the tenant's own
-traffic retention. The agent keeps its own transcript on the machine,
+traffic retention. A conversation's attachments go with its row
+(`on_delete: :delete`). The agent keeps its own transcript on the machine,
 outside the proxy.

@@ -17,7 +17,8 @@ defmodule AlterneraProxy.Assistant.Turn.Compaction do
   history as it was, and the turn goes on with clearing alone.
 
   The size counts the system prompt, the tools, the history and the new
-  message as JSON. It is 70% of the model's context window (four bytes a
+  message as JSON, an image or a PDF by what it costs the model
+  (`Assistant.Attachments.measure/1`). It is 70% of the model's context window (four bytes a
   token): the backend's setting, or the window a model id is known to
   have (`Assistant.ContextWindow.size/1`). What the note is written from,
   and the room the note's answer needs, must fit. With no window known
@@ -26,6 +27,8 @@ defmodule AlterneraProxy.Assistant.Turn.Compaction do
   the application env sets the size whatever the window (tests and the
   eval).
   """
+
+  alias AlterneraProxy.Assistant.Attachments
 
   @request """
   Before we go on: the earlier messages of this conversation are about to \
@@ -68,7 +71,7 @@ defmodule AlterneraProxy.Assistant.Turn.Compaction do
   def due?(_history, _messages, _prefix_bytes, nil), do: false
 
   def due?(_history, messages, prefix_bytes, at_bytes),
-    do: prefix_bytes + byte_size(Jason.encode!(messages)) > at_bytes
+    do: prefix_bytes + Attachments.measure(messages) > at_bytes
 
   @doc "The user message that asks for the note."
   @spec request() :: String.t()

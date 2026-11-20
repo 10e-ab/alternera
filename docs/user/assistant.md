@@ -161,8 +161,9 @@ counts the changes, with **Save** and **Discard**.
   every member who may use the assistant can run on.
 - **This tenant's own API backends**: the **Anthropic API** and the
   **OpenAI-compatible API**, each with its own switch, API key, model,
-  **Models members may pick**, default reasoning level and **Tools**
-  list, as on the Admin Assistant page. A tenant's own backend is used instead of the
+  **Models members may pick**, **Models that read images** and **PDFs**,
+  default reasoning level and **Tools** list, as on the Admin Assistant
+  page. A tenant's own backend is used instead of the
   installation's of the same kind, and its usage is billed to the
   tenant's key. A key is stored encrypted and never shown again;
   **Remove the stored key** removes it. **Fetch models** reads the
@@ -574,6 +575,40 @@ machine, which the proxy does not manage.
 A conversation works in the tenant that was current when it started.
 When you switch tenants, the conversation switches with you between
 answers, and says so.
+
+## Attachments
+
+A message can carry files: paste a screenshot or a copied file into the
+message box, drop files on it, or pick them with the paperclip beside
+**Send**. Each shows above the box while it uploads, a picture as a
+thumbnail; **×** takes one out. A message may be files alone, with no
+text. Up to 10 files go with one message, 20 MB in all:
+
+- **Images** (PNG, JPEG, GIF, WebP), up to 5 MB. A picture larger than
+  1568 pixels on its long side is scaled down to that before it uploads:
+  the model reads no finer detail, and a smaller picture costs fewer
+  tokens.
+- **PDFs**, up to 10 MB.
+- **Text files** (JSON, YAML, an exported HAR, a log, CSV, code), up to
+  256 KB each. They are put into the message as text, after what you
+  wrote, so every model reads them.
+
+What a file is comes from its content, not its name: anything else is
+refused, with the reason under it, and the message waits until it is
+taken out. A paste of text stays text, even when the program you copied
+from puts a picture of the selection beside it, as a spreadsheet does.
+
+Images and PDFs go only to a model that reads them, which the backend's
+**Models that read images** and **Models that read PDFs** settings say;
+a message carrying one to any other model is refused and stays in the
+box. The sent message shows its files: a picture opens whole in a new
+tab, any other file downloads. They are kept with the conversation, are
+open to you alone, and go when it is deleted. On an API backend the
+model reads a picture again with every later message of the
+conversation, until the history is summarised; a picture counts as about
+1,600 tokens, a PDF about 3,000 a page. Files you have attached but not
+sent stay behind when you move to another page; a queued message keeps
+its files, and the pencil brings them back with its text.
 
 ## What the agent may read
 

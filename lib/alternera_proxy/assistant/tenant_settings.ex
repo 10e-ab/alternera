@@ -236,7 +236,7 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       default %{}
       public? true
 
-      description "The tenant's own API backends keyed by backend id (anthropic_api, openai_api), each with string keys enabled, model, models, effort, tools (compact for the compact tool list, all for every tool, none for compact on a local or private-network address and every tool elsewhere) prompt_caching for anthropic_api (false leaves out the cache fields; on by default) and, for openai_api, base_url and context_window (the model's context in tokens, from 2048 to 10000000; it sets when old tool results are cleared and how large one result may be). Their keys are stored apart and never returned."
+      description "The tenant's own API backends keyed by backend id (anthropic_api, openai_api), each with string keys enabled, model, models, image_models, pdf_models, effort, tools (compact for the compact tool list, all for every tool, none for compact on a local or private-network address and every tool elsewhere) prompt_caching for anthropic_api (false leaves out the cache fields; on by default) and, for openai_api, base_url and context_window (the model's context in tokens, from 2048 to 10000000; it sets when old tool results are cleared and how large one result may be). Their keys are stored apart and never returned."
     end
 
     attribute :default_backend, :string do

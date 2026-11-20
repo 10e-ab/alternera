@@ -19,6 +19,7 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Accounts.User
+  alias AlterneraProxy.Assistant.Attachment
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
@@ -233,6 +234,121 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       eventually(view, "#assistant-transcript [data-kind='result'][data-outcome='success']")
       eventually(view, "#assistant-context", "Context")
       refute has_element?(view, "#assistant-working")
+    end
+
+    test "a pasted picture uploads, shows above the box and goes with the message", ctx do
+      log = Path.join(System.tmp_dir!(), "sidebar_argv_#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm(log) end)
+      {_conversation, _server} = conversation_with_server(ctx, "simple_text", argv_log: log)
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      png = <<0x89, "PNG\r\n", 0x1A, "\n", 0::64>>
+
+      input =
+        file_input(view, "#assistant-attachments-form", :assistant_attachments, [
+          %{name: "pasted-120000.png", content: png, type: "image/png"},
+          %{name: "notes.txt", content: "a note", type: "text/plain"}
+        ])
+
+      render_upload(input, "pasted-120000.png")
+      render_upload(input, "notes.txt")
+      assert has_element?(view, "#assistant-attachments [data-attachment-entry]", "notes.txt")
+
+      send_message(view, "what is this?")
+      assert %{kind: :result} = await_turn()
+
+      eventually(view, "#assistant-transcript [data-kind='user'] ul img[alt='pasted-120000.png']")
+      assert has_element?(view, "#assistant-transcript [data-kind='user'] ul a", "notes.txt")
+      # Sent: the box has none left.
+      refute has_element?(view, "#assistant-attachments")
+
+      stdin = File.read!(log)
+      assert stdin =~ ~s("type":"image")
+      assert stdin =~ ~s(<attachment name=\\"notes.txt\\">\\na note\\n</attachment>)
+    end
+
+    test "a file that is no image, PDF or text is refused, and holds the message back", ctx do
+      {_conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      input =
+        file_input(view, "#assistant-attachments-form", :assistant_attachments, [
+          %{name: "tool.bin", content: <<0, 1, 2, 255>>, type: "application/octet-stream"}
+        ])
+
+      render_upload(input, "tool.bin")
+
+      assert has_element?(
+               view,
+               "#assistant-attachments [data-attachment-entry][data-error='true']",
+               "tool.bin"
+             )
+
+      assert has_element?(view, "#assistant-attachments", "Only images (PNG, JPEG, GIF, WebP)")
+
+      send_message(view, "hello")
+      assert has_element?(view, "#assistant-error-notice", "Remove the files")
+      refute has_element?(view, "#assistant-transcript [data-kind='user']")
+
+      view
+      |> element("#assistant-attachments button[aria-label='Remove tool.bin']")
+      |> render_click()
+
+      refute has_element?(view, "#assistant-attachments")
+    end
+
+    test "a large file that is not text is refused as unsupported, not as too large", ctx do
+      {_conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      zip = "PK" <> :binary.copy(<<0, 1, 2, 255>>, 100_000)
+
+      input =
+        file_input(view, "#assistant-attachments-form", :assistant_attachments, [
+          %{name: "big.zip", content: zip, type: "application/zip"}
+        ])
+
+      render_upload(input, "big.zip")
+      assert has_element?(view, "#assistant-attachments", "Only images (PNG, JPEG, GIF, WebP)")
+      refute has_element?(view, "#assistant-attachments", "can be at most")
+    end
+
+    test "an attachment opens for its user only", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+
+      {:ok, attachment} =
+        Attachment.store(
+          %{
+            conversation_id: conversation.id,
+            kind: :image,
+            media_type: "image/png",
+            name: "shot.png",
+            data: <<0x89, "PNG">>
+          },
+          authorize?: false
+        )
+
+      conn = get(ctx.conn, ~p"/assistant/attachments/#{attachment.id}")
+      assert response(conn, 200) == <<0x89, "PNG">>
+      assert get_resp_header(conn, "content-type") == ["image/png"]
+      assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+      assert [disposition] = get_resp_header(conn, "content-disposition")
+      assert disposition =~ ~s(filename="shot.png")
+
+      other = create_user(%{current_tenant_id: ctx.tenant.id})
+
+      conn =
+        build_conn() |> log_in_user(other) |> get(~p"/assistant/attachments/#{attachment.id}")
+
+      assert response(conn, 404)
+
+      assert build_conn()
+             |> log_in_user(ctx.admin)
+             |> get(~p"/assistant/attachments/not-a-uuid")
+             |> response(404)
     end
 
     test "the conversation heading names its backend", ctx do
@@ -522,6 +638,38 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert_push_event(view, "assistant:edit", %{text: "second\n\nthird"})
       Process.sleep(100)
       refute has_element?(view, "#assistant-queue")
+    end
+
+    test "Edit keeps a queued message's attachments here, beside the box", ctx do
+      log = Path.join(System.tmp_dir!(), "sidebar_argv_#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm(log) end)
+      conversation_with_server(ctx, "simple_text", sleep_before_result: 2, argv_log: log)
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      send_message(view, "first")
+      assert_receive {:assistant, _, {:turn_started, _, _}}, 5_000
+
+      input =
+        file_input(view, "#assistant-attachments-form", :assistant_attachments, [
+          %{name: "notes.txt", content: "a note", type: "text/plain"}
+        ])
+
+      render_upload(input, "notes.txt")
+      send_message(view, "")
+      eventually(view, "#assistant-queue", "notes.txt")
+
+      view |> element("#assistant-queue [id^='assistant-queued-edit-']") |> render_click()
+      assert_push_event(view, "assistant:edit", payload)
+      assert payload == %{text: ""}
+      assert has_element?(view, "#assistant-held-attachment-0", "notes.txt")
+
+      # Sent again once the turn is over: the held file goes with it.
+      assert %{kind: :result} = await_turn(15_000)
+      send_message(view, "now")
+      assert %{kind: :result} = await_turn()
+      refute has_element?(view, "#assistant-attachments")
+      assert File.read!(log) =~ ~s(now\\n\\n<attachment name=\\"notes.txt\\">)
     end
 
     test "Stop ends the turn with a stopped result", ctx do

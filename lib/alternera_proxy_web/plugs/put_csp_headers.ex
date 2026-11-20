@@ -14,6 +14,11 @@ defmodule AlterneraProxyWeb.Plugs.PutCspHeaders do
   `'unsafe-inline'`: templates set `style=` attributes, and a nonce in
   `style-src` would make browsers ignore `'unsafe-inline'`.
 
+  `img-src` takes `blob:` for the preview of an image the page itself holds
+  before it uploads it (`<.live_img_preview>`, the assistant's pasted
+  pictures): a `blob:` URL is made only by a script of the page, and only
+  for the page's own origin.
+
   `connect-src 'self'` covers LiveView's socket: CSP Level 3 matches `ws:`
   and `wss:` on the page's own host to `'self'`.
   """
@@ -33,7 +38,7 @@ defmodule AlterneraProxyWeb.Plugs.PutCspHeaders do
       "default-src 'self'; " <>
         "script-src 'self' 'nonce-#{nonce}'; " <>
         "style-src 'self' 'unsafe-inline'; " <>
-        "img-src 'self' data: https:; " <>
+        "img-src 'self' data: blob: https:; " <>
         "font-src 'self' data:; " <>
         "connect-src 'self'; " <>
         "frame-ancestors 'none'; " <>

@@ -5,7 +5,8 @@ defmodule AlterneraProxy.Assistant do
   through the proxy's own MCP tools with the user's role in the tenant.
 
   This domain holds what is persisted: `Assistant.Conversation` (one per chat,
-  personal to its user), `Assistant.Message` (one row per transcript event)
+  personal to its user), `Assistant.Message` (one row per transcript event),
+  `Assistant.Attachment` (a file a user's message carried)
   `Assistant.TenantSettings` (a tenant's switch, who may use it, and its
   own API backends and notes; every save is kept as a
   `TenantSettings.Version`) and `Assistant.ContextOverride` (a tenant's own
@@ -35,6 +36,7 @@ defmodule AlterneraProxy.Assistant do
   resources do
     resource AlterneraProxy.Assistant.Conversation
     resource AlterneraProxy.Assistant.Message
+    resource AlterneraProxy.Assistant.Attachment
     resource AlterneraProxy.Assistant.TenantSettings
     resource AlterneraProxy.Assistant.ContextOverride
     resource AlterneraProxy.Assistant.ContextSwitch

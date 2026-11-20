@@ -611,6 +611,27 @@ defmodule AlterneraProxyWeb.AdminAssistantPageTest do
       assert has_element?(view, "#system-assistant-claude_code-models[value='opus, sonnet']")
     end
 
+    test "which models read images and PDFs is saved per backend; every Claude model by default",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      # Unset: the coding agent and the Anthropic API read both, an
+      # OpenAI-compatible model neither.
+      assert has_element?(view, "#system-assistant-anthropic_api-image-models[value='*']")
+      assert has_element?(view, "#system-assistant-openai_api-pdf-models[value='']")
+
+      submit(view, %{
+        "anthropic_api_pdf_models" => "",
+        "openai_api_image_models" => "llava*, gpt-4o"
+      })
+
+      assert_push_event(view, "notification", %{type: "success"})
+      assert Backends.attachment_models("anthropic_api", :image) == ["*"]
+      assert Backends.attachment_models("anthropic_api", :pdf) == []
+      assert Backends.attachment_models("openai_api", :image) == ["llava*", "gpt-4o"]
+      assert Backends.attachment_kinds("anthropic_api", nil) == [:image, :text]
+    end
+
     test "Fetch models fills a backend's list from its provider, unsaved", %{conn: conn} do
       fake = AlterneraProxy.FakeModelApi.start([])
       put_env_keys(anthropic: "sk-ant-test")

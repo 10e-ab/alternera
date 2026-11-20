@@ -67,6 +67,7 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
                     {:get, "/api/certificates/tenant/:tenant_id/domain/:domain"},
                     {:get, "/api/certificates/tenant/:tenant_id/cert/:cert_id/bundle"},
                     {:get, "/tests/:id/response-body"},
+                    {:get, "/assistant/attachments/:id"},
                     {:post, "/switch-tenant/:tenant_id"},
                     # Moved page: redirects to its new address (MovedPageController)
                     {:get, "/stores"},

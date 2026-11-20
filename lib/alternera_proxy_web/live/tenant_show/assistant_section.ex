@@ -433,6 +433,14 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
       "openai_api_base_url" => string_value(openai["base_url"]),
       "openai_api_model" => string_value(openai["model"]),
       "openai_api_models" => Enum.join(model_values(openai["models"]), ", "),
+      "anthropic_api_image_models" =>
+        Backends.attachment_models_text("anthropic_api", :image, {:tenant, tenant.id}),
+      "anthropic_api_pdf_models" =>
+        Backends.attachment_models_text("anthropic_api", :pdf, {:tenant, tenant.id}),
+      "openai_api_image_models" =>
+        Backends.attachment_models_text("openai_api", :image, {:tenant, tenant.id}),
+      "openai_api_pdf_models" =>
+        Backends.attachment_models_text("openai_api", :pdf, {:tenant, tenant.id}),
       "openai_api_effort" => string_value(openai["effort"]),
       "openai_api_tools" => string_value(openai["tools"]),
       "openai_api_context_window" => context_window_value(openai["context_window"]),
@@ -605,19 +613,24 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
             "effort" => trimmed(params["anthropic_api_effort"]),
             "tools" => trimmed(params["anthropic_api_tools"]),
             "models" => model_list(params["anthropic_api_models"])
-          },
+          }
+          |> Map.merge(Backends.attachment_params(params, "anthropic_api")),
           prompt_caching(params["anthropic_api_prompt_caching"])
         )
       )
-      |> put_backend("openai_api", %{
-        "enabled" => params["openai_api_enabled"] == "true",
-        "base_url" => trimmed(params["openai_api_base_url"]),
-        "model" => trimmed(params["openai_api_model"]),
-        "effort" => trimmed(params["openai_api_effort"]),
-        "tools" => trimmed(params["openai_api_tools"]),
-        "context_window" => context_window(params["openai_api_context_window"]),
-        "models" => model_list(params["openai_api_models"])
-      })
+      |> put_backend(
+        "openai_api",
+        %{
+          "enabled" => params["openai_api_enabled"] == "true",
+          "base_url" => trimmed(params["openai_api_base_url"]),
+          "model" => trimmed(params["openai_api_model"]),
+          "effort" => trimmed(params["openai_api_effort"]),
+          "tools" => trimmed(params["openai_api_tools"]),
+          "context_window" => context_window(params["openai_api_context_window"]),
+          "models" => model_list(params["openai_api_models"])
+        }
+        |> Map.merge(Backends.attachment_params(params, "openai_api"))
+      )
 
     base = %{
       enabled: params["enabled"] == "true",
