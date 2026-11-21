@@ -27,6 +27,8 @@ defmodule AlterneraProxy.Plugins.PluginFiles do
 
     with {:ok, user} <- uploader(Keyword.get(opts, :uploaded_by)),
          :ok <- may_store(user, tenant_id) do
+      # A lookup outside the lock, so a file stored before takes no lock;
+      # `create/7` looks again under it.
       case find(tenant_id, plugin_id, digest, :info) do
         {:ok, _file} -> {:ok, %{digest: digest, size: byte_size(bytes), new?: false}}
         :not_found -> create(tenant_id, plugin_id, digest, bytes, meta, user, opts)
