@@ -88,6 +88,14 @@ defmodule AlterneraProxy.Pipelines.RunnerSettleBodyTest do
 
   defp scans(fun), do: calls({JsonIndex, :finish, 1}, fun)
 
+  defp suspend_openers do
+    receive do
+      {:trace, pid, :call, {BodySpool, :open, _args}} ->
+        :erlang.suspend_process(pid)
+        suspend_openers()
+    end
+  end
+
   # How often `mfa` was called, in any process, while `fun` ran.
   defp calls({module, name, _arity} = mfa, fun) do
     :erlang.trace_pattern(mfa, true, [:local])
@@ -952,6 +960,98 @@ defmodule AlterneraProxy.Pipelines.RunnerSettleBodyTest do
       assert held_files(scratch) == []
     end
 
+    # Without spool options an edited file is read into memory under a
+    # claim for its size: with no room the step fails as a refused read
+    # does, and the client's file goes on as it was.
+    test "an edit read into memory with no room for it is refused",
+         %{scratch: scratch, input: input} do
+      file = file_of(input, body())
+
+      result =
+        with_budget_limit(1, fn -> run(file, [write_step("w", "50.id", "c")], []) end)
+
+      assert [[%{outcome: :failed, error_type: "body_too_large"}]] = result.outcomes
+      assert result.body == file
+      assert held_files(scratch) == []
+    end
+
+    # A step whose `body` output is its result reads the edited document's
+    # text under a claim (`output_body/1`): with no room the output is left
+    # out and said in the log, and the edit itself goes on.
+    test "a body output with no room for the edit's text is left out, the edit goes on",
+         %{budget: budget, input: input} do
+      text = body()
+      step = Map.put(write_step("w", "50.id", "c"), :result?, true)
+
+      Logger.put_module_level(Runner, :warning)
+      on_exit(fn -> Logger.delete_module_level(Runner) end)
+
+      {result, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          with_budget_limit(1, fn ->
+            run(file_of(input, text), [step], spool: spool_opts(budget))
+          end)
+        end)
+
+      assert result.status == :cont
+      assert {:file, path, _size} = result.body
+      assert File.read!(path) == edited(text, 50, "c")
+      assert log =~ "A step's body output was left out"
+      BodySpool.release_body(result.body, budget)
+    end
+
+    # The request body a response step sees (`view_handed?/3`) is handed
+    # as its file when the step reads it at paths alone: never read whole.
+    test "a response step reads the request body's file at a path, never whole",
+         %{input: input} do
+      file = file_of(input, body())
+
+      step =
+        Runner.prepare_with(
+          AlterneraProxy.Plugins.Set,
+          %{
+            "direction" => "response",
+            "values" => [
+              %{
+                "to" => %{"in" => "vars", "name" => "seen"},
+                "from" => %{"in" => "request_body", "path" => "1500.id"}
+              },
+              # A write to its own body runs it in the response body phase.
+              %{"to" => %{"in" => "response_body", "path" => "ok"}, "value" => "yes"}
+            ]
+          },
+          "on_send/r",
+          %{pipeline_name: "Settle"}
+        )
+
+      pipeline = %{
+        id: "00000000-0000-0000-0000-0000000000se",
+        name: "Settle",
+        tenant_id: nil,
+        on_send: [%{step | id: "r"}]
+      }
+
+      exchange = %{Runner.exchange(nil) | request_body: file}
+
+      {result, reads} =
+        calls({Body, :read, 1}, fn ->
+          Runner.run_body(
+            [pipeline],
+            :response_body,
+            ~s({"ok":true}),
+            "application/json",
+            exchange,
+            []
+          )
+        end)
+
+      assert result.status == :cont
+      assert result.exchange.vars["seen"] == 1500
+      assert result.body == ~s({"ok":"yes"})
+      assert reads == 0
+      assert result.exchange.request_body == file
+    end
+
     test "without spool options the edit is read into memory",
          %{scratch: scratch, input: input} do
       text = body()
@@ -959,6 +1059,34 @@ defmodule AlterneraProxy.Pipelines.RunnerSettleBodyTest do
       assert result.body == {:inline, edited(text, 50, "c")}
       assert held_files(scratch) == []
     end
+  end
+
+  # The write runs in a task stopped at the step's time left: a step that
+  # used all of it fails `timeout`, and the partial file and its claim go.
+  test "a write past the step's time left fails the step and leaves no file",
+       %{scratch: scratch, budget: budget} do
+    step = Map.put(write_step("w", "50.id", "changed"), :timeout_ms, 300)
+
+    # The write's task is held still as it opens its spool, so the step's
+    # time left runs out while it writes.
+    holder = spawn_link(fn -> suspend_openers() end)
+    :erlang.trace_pattern({BodySpool, :open, 1}, true, [:global])
+    :erlang.trace(:new_processes, true, [:call, {:tracer, holder}])
+
+    result =
+      try do
+        run(Body.wrap(body()), [step], spool: spool_opts(budget))
+      after
+        :erlang.trace(:new_processes, false, [:call])
+        :erlang.trace_pattern({BodySpool, :open, 1}, false, [:global])
+      end
+
+    assert [[outcome]] = result.outcomes
+    assert outcome.outcome == :failed
+    assert outcome.error_type == "timeout"
+    assert outcome.error =~ "writing the request body it left to disk"
+    assert held_files(scratch) == []
+    assert HeldDiskBudget.stats(budget).held_bytes == 0
   end
 
   test "a full disk budget fails the step and leaves the body as it was",

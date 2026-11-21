@@ -1404,7 +1404,14 @@ callback `Plugin.Host` declares.
   `minItems` and `maxItems` (and keywords of other types) is checked as
   its length (the `minItems` or `maxItems` error written as `JSV` words
   it, a whole float limit as the integer, so no list as long as the array
-  is built), then each element against `items`. Any other piece is decoded
+  is built), then each element against `items`. A piece of at most
+  `:small_piece_bytes` (4 KiB by default, `@small_piece_bytes`, never more
+  than `:max_piece_bytes`), the whole document included, that its
+  schema does not pass outright is decoded and checked whole too: walking
+  a small record costs a check per member, more than the decode it saves
+  (on 64,000 records of 139 bytes, 10 MiB, the walk took 390 ms against
+  187 ms for reading, decoding and checking the body whole; with the
+  cutoff, 117 ms). Any other piece is decoded
   and checked whole, its errors' paths put under the piece's; a piece over
   `:max_piece_bytes` (1 MiB by default, `@max_piece_bytes`) is not decoded
   unclaimed, and the answer is `:whole`. Each piece

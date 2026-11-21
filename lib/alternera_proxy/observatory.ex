@@ -104,7 +104,7 @@ defmodule AlterneraProxy.Observatory do
   @pipeline_profiles ~w(none headers transform:stream transform:full script:stream script:full
                         branching request_step secrets secrets:body large_body:request
                         json_path:auto json_path:off json_path:always json_write:auto
-                        json_write:off)
+                        json_write:off validate:split validate:whole)
 
   # The protocols the reverse door takes (`load_test.exs` exits 2 on others).
   @reverse_door_protocols ~w(http https http2)
@@ -139,7 +139,8 @@ defmodule AlterneraProxy.Observatory do
   #   pipeline-full-reverse  9 profiles x 3 protocols = 27 runs, ~25 min
   #   pipeline-large         5 profiles x 2 doors x 2 protocols = 20 large runs, ~35 min
   #   json-index             4 profiles x 2 protocols x 2 payloads = 16 runs, ~30 min
-  #   json-write             3 profiles x 2 protocols x 2 payloads = 12 runs, ~25 min
+  #   json-write             3 profiles x 2 protocols x 2 payloads = 12 runs, ~8 min
+  #   json-validate          3 profiles x 2 protocols x 2 payloads = 12 runs, ~8 min
   @presets %{
     "pipeline-smoke" => %{
       "pipeline_profiles" => ~w(none headers transform:full),
@@ -194,6 +195,17 @@ defmodule AlterneraProxy.Observatory do
     # alone.
     "json-write" => %{
       "pipeline_profiles" => ~w(json_path:auto json_write:auto json_write:off),
+      "doors" => ~w(forward),
+      "modes" => ~w(interpreted),
+      "protocols" => ~w(http http2),
+      "payloads" => ~w(medium large),
+      "methods" => ~w(get post)
+    },
+    # Validate JSON on held bodies: a schema checked one record at a time
+    # through the body's document, against the same schema decoded whole,
+    # against no pipelines.
+    "json-validate" => %{
+      "pipeline_profiles" => ~w(none validate:split validate:whole),
       "doors" => ~w(forward),
       "modes" => ~w(interpreted),
       "protocols" => ~w(http http2),

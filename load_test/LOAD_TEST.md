@@ -280,7 +280,7 @@ tenant for the run:
 
 | Option | Values |
 |---|---|
-| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_path:auto`, `json_path:off`, `json_path:always`, `json_write:auto`, `json_write:off` |
+| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_path:auto`, `json_path:off`, `json_path:always`, `json_write:auto`, `json_write:off`, `validate:split`, `validate:whole` |
 | `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
 | `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
 
@@ -332,6 +332,8 @@ are tried first and never match: 12 on the same host under
 | `json_path:always` | The same with both set to `always`: the index is built before the first Set step |
 | `json_write:auto` | `json_path:auto` with one more Set step first on each side, writing `"lt"` and `"lu"` into record 0 of the body; the four reads go through the edited document |
 | `json_write:off` | `json_path:off` with the same write first: the write and every read scan the body |
+| `validate:split` | a Validate JSON step on each side (`on_invalid: continue`) whose schema (`items` of objects with an integer `id`) is checked one record at a time through the body's document |
+| `validate:whole` | the same schema with `not: {type: null}` beside it, which does not split: the body is decoded whole for the check |
 
 With `-P large`, the body profiles use tables of their own under the
 usual five scenario names, so scenario numbers stay comparable. A GET

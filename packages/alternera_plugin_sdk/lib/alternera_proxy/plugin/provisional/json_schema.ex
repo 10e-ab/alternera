@@ -87,6 +87,10 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
   # larger one that does not split makes the whole body the caller's.
   @max_piece_bytes 1_048_576
 
+  # A piece this small is decoded and checked in one call: walking it
+  # costs a check per member, more than the decode it saves.
+  @small_piece_bytes 4096
+
   # The schemas `validate_doc/2` built for its pieces, kept for one walk.
   @piece_memo {__MODULE__, :piece_memo}
 
@@ -226,7 +230,10 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
   `properties` entry or `additionalProperties`, the same way. An array
   whose schema holds only `type`, `items` (one schema), `minItems`,
   `maxItems` and the like is checked as its length, then each element
-  against `items`. Any other value, or one whose schema holds any other
+  against `items`. A piece of at most `:small_piece_bytes` (4 KiB by
+  default, never more than `:max_piece_bytes`), the whole document
+  included, is decoded and checked in one call instead of walked. Any other
+  value, or one whose schema holds any other
   keyword (`enum`, `allOf`, `$ref`, `patternProperties`, `uniqueItems`,
   an unknown one), is decoded and checked whole, so peak memory is the
   largest such piece; one over `:max_piece_bytes` (1 MiB by default) makes
@@ -251,15 +258,20 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
         with true <- splittable?(schema),
              {kind, _plan} = plan when kind in [:object, :array] <-
                plan(schema, JsonDoc.kind(doc, start)) do
+          max = Keyword.get(opts, :max_piece_bytes, @max_piece_bytes)
+
           piece = %{
             doc: doc,
             extras: Map.take(schema, ~w($schema $defs definitions)),
-            max: Keyword.get(opts, :max_piece_bytes, @max_piece_bytes)
+            max: max,
+            small: min(Keyword.get(opts, :small_piece_bytes, @small_piece_bytes), max)
           }
+
+          plan = if length <= piece.small, do: :whole, else: plan
 
           try do
             doc
-            |> JsonDoc.reading(fn -> check_plan(piece, plan, {start, length}, []) end)
+            |> JsonDoc.reading(fn -> check_plan(piece, plan, {start, length}, [], schema) end)
             |> case do
               [] -> :ok
               errors -> {:error, sorted(errors)}
@@ -326,13 +338,18 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
   defp check_at(_piece, false, _span, path),
     do: [%{path: path_text(path), message: jsv_message(:boolean_schema, [])}]
 
+  # A piece of at most `small` bytes that needs checking is decoded and
+  # checked in one call (`@small_piece_bytes`).
   defp check_at(piece, schema, span, path) do
-    {start, _length} = span
+    {start, length} = span
     kind = if is_map(schema), do: JsonDoc.kind(piece.doc, start), else: :scalar
-    check_plan(piece, plan(schema, kind), span, path, schema)
-  end
 
-  defp check_plan(piece, plan, span, path, schema \\ nil)
+    case plan(schema, kind) do
+      :pass -> []
+      _plan when length <= piece.small -> check_plan(piece, :whole, span, path, schema)
+      plan -> check_plan(piece, plan, span, path, schema)
+    end
+  end
 
   defp check_plan(_piece, :pass, _span, _path, _schema), do: []
 

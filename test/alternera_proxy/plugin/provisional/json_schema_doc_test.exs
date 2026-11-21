@@ -12,15 +12,20 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchemaDocTest do
   alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
 
+  @walks [[], [small_piece_bytes: 0]]
+
   defp both(schema, text, tmp_dir) do
     whole = JsonSchema.validate(schema, Jason.decode!(text))
     {:ok, inline} = JsonDoc.open(text)
-    assert JsonSchema.validate_doc(schema, inline) == whole
 
     path = Path.join(tmp_dir, "body-#{System.unique_integer([:positive])}.json")
     File.write!(path, text)
     {:ok, filed} = JsonDoc.open({:file, path, byte_size(text)})
-    assert JsonSchema.validate_doc(schema, filed) == whole
+
+    # As small pieces are checked (whole), and walked down to every value.
+    for doc <- [inline, filed], opts <- @walks do
+      assert JsonSchema.validate_doc(schema, doc, opts) == whole
+    end
 
     whole
   end
@@ -148,19 +153,15 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchemaDocTest do
         text = Jason.encode!(value, pretty: true)
         whole = JsonSchema.validate(schema, value)
         {:ok, doc} = JsonDoc.open(text)
-
-        case JsonSchema.validate_doc(schema, doc) do
-          :whole -> :ok
-          split -> assert split == whole, "schema #{inspect(schema)} on #{text}"
-        end
-
         path = Path.join(dir, "gen.json")
         File.write!(path, text)
         {:ok, filed} = JsonDoc.open({:file, path, byte_size(text)})
 
-        case JsonSchema.validate_doc(schema, filed) do
-          :whole -> :ok
-          split -> assert split == whole
+        for doc <- [doc, filed], opts <- @walks do
+          case JsonSchema.validate_doc(schema, doc, opts) do
+            :whole -> :ok
+            split -> assert split == whole, "schema #{inspect(schema)} on #{text}"
+          end
         end
       end
     end
@@ -226,6 +227,18 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchemaDocTest do
       schema = %{"type" => "object", "properties" => %{"a" => %{"uniqueItems" => true}}}
 
       assert JsonSchema.validate_doc(schema, doc, max_piece_bytes: 8) == :whole
+      assert JsonSchema.validate_doc(schema, doc, max_piece_bytes: 64) == :ok
+    end
+
+    test "never for a piece the walk can take, whatever the small-piece size" do
+      record = ~s({"id": 1, "name": "#{String.duplicate("n", 80)}"})
+      {:ok, doc} = JsonDoc.open("[" <> Enum.join(List.duplicate(record, 3), ",") <> "]")
+
+      schema = %{
+        "type" => "array",
+        "items" => %{"type" => "object", "properties" => %{"id" => %{"type" => "integer"}}}
+      }
+
       assert JsonSchema.validate_doc(schema, doc, max_piece_bytes: 64) == :ok
     end
 

@@ -325,4 +325,55 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
       )
     ]
   end
+
+  # A body held in a file that the steps edit only at JSON paths (a
+  # Transform of JSON actions) is edited over the file, never read whole,
+  # and goes on in the runner's file, which the entity sent is as well.
+  test "a JSON edit of a file body is made over the file and goes on in the runner's file",
+       %{scratch: scratch} do
+    items = for i <- 0..200, do: %{"id" => i, "pad" => String.duplicate("p", 40)}
+    json = ~s({"meta":{"n":1},"items":) <> Jason.encode!(items) <> "}"
+    entity = file_body(scratch, json)
+    set_id = [%{"action" => "json_set", "field" => "meta.n", "value" => "2"}]
+
+    {result, reads} =
+      read_calls(fn ->
+        BodyRewrite.rewrite(entity, nil, hold(100_000), pipelines(set_id), :request)
+      end)
+
+    assert {:ok, {:file, path, size} = sent, sent, _outcomes, nil} = result
+    expected = String.replace(json, ~s({"meta":{"n":1}), ~s({"meta":{"n":2}), global: false)
+    assert File.read!(path) == expected
+    assert size == byte_size(expected)
+    assert Path.basename(path) =~ "-held-request-edited-"
+    assert reads == 0
+    assert File.read!(elem(entity, 1)) == json
+
+    BodySpool.release_body(sent)
+    assert edited_files() == []
+  end
+
+  # How often `Body.read/1` ran, in any process, while `fun` ran.
+  defp read_calls(fun) do
+    mfa = {AlterneraProxy.Plugin.Body, :read, 1}
+    :erlang.trace_pattern(mfa, true, [:local])
+    :erlang.trace(:all, true, [:call, {:tracer, self()}])
+
+    try do
+      result = fun.()
+      :erlang.trace(:all, false, [:call])
+      {result, count_reads(0)}
+    after
+      :erlang.trace(:all, false, [:call])
+      :erlang.trace_pattern(mfa, false, [:local])
+    end
+  end
+
+  defp count_reads(n) do
+    receive do
+      {:trace, _pid, :call, {AlterneraProxy.Plugin.Body, :read, _}} -> count_reads(n + 1)
+    after
+      200 -> n
+    end
+  end
 end
