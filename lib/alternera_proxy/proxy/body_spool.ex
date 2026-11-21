@@ -457,7 +457,7 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   options (`opts`, the runner's `body_spool`, `Streaming.BodyRewrite.run_opts/2`)
   with the side `<side>-edited-<name>`, which `BodyStorage.held_file?/1`
   sweeps and `BodyStorage.edited_file?/1` tells the runner a step made
-  (`Pipelines.Runner`'s `note_made/2`). The held body's own claim on the
+  (`Pipelines.Runner`'s `note_made/3`). The held body's own claim on the
   held-bytes budget, its length and its recording cap are its, not the
   step's: the new spool claims its disk as it grows, and keeps at most
   64 KiB in memory (the held body's threshold if
@@ -553,28 +553,37 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   def remove_edited(_opts, _name), do: :ok
 
   @doc """
-  Feeds `bytes` and closes the file: the body (`to_body/1`), or
-  `{:error, cause}` (`:spool_failed`, `:disk_budget`) with the spool given
-  up, its partial file and its disk claim gone. For a body whose bytes
-  are all in hand, as the runner's copy of a body a step left is.
+  Feeds `bytes` (a binary, or an enumerable of binaries fed one at a
+  time) and closes the file: the body (`to_body/1`), or `{:error, cause}`
+  (`:spool_failed`, `:disk_budget`) with the spool given up, its partial
+  file and its disk claim gone. For a body whose bytes are all in hand, or
+  streamed from where they are, as the runner's copy of a body a step left
+  is.
   """
-  @spec write_all(t(), iodata()) :: {:ok, Body.t()} | {:error, :spool_failed | :disk_budget}
-  def write_all(%__MODULE__{} = spool, bytes) do
-    case feed(spool, bytes) do
-      {:ok, spool} ->
-        case to_body(spool) do
-          {:ok, body} ->
-            {:ok, body}
+  @spec write_all(t(), binary() | Enumerable.t()) ::
+          {:ok, Body.t()} | {:error, :spool_failed | :disk_budget}
+  def write_all(%__MODULE__{} = spool, bytes) when is_binary(bytes), do: write_all(spool, [bytes])
 
-          {:error, :spool_failed} ->
-            Logger.error("Body spool #{spool.record_id} could not be closed; it is given up")
-            discard(spool)
-            {:error, :spool_failed}
+  def write_all(%__MODULE__{} = spool, chunks) do
+    fed =
+      Enum.reduce_while(chunks, {:ok, spool}, fn chunk, {:ok, spool} ->
+        case feed(spool, chunk) do
+          {:ok, spool} -> {:cont, {:ok, spool}}
+          # `feed/2` removed the partial file and gave its claim back.
+          {:error, cause, _recovered} -> {:halt, {:error, cause}}
         end
+      end)
 
-      # `feed/2` removed the partial file and gave its claim back.
-      {:error, cause, _recovered} ->
-        {:error, cause}
+    with {:ok, spool} <- fed do
+      case to_body(spool) do
+        {:ok, body} ->
+          {:ok, body}
+
+        {:error, :spool_failed} ->
+          Logger.error("Body spool #{spool.record_id} could not be closed; it is given up")
+          discard(spool)
+          {:error, :spool_failed}
+      end
     end
   end
 

@@ -918,15 +918,19 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   # A body held in a file is in a view only for a step that takes handles
-  # (`body_handles: true`, the Request step): whole, it is handed back as it
-  # is, for the step to send from the file; by a path it is read through a
-  # `JsonDoc` built over the file, and only the value is loaded
-  # (`read_file_path/4`).
+  # (`body_handles: true`, the Request step), or one that reads and writes
+  # it only at paths: whole, it is handed back as it is, for the step to
+  # send from the file; by a path it is read through a `JsonDoc` built over
+  # the file, and only the value is loaded (`read_file_path/4`). A body
+  # such a step edited is its document over the file (`JsonDoc.body/1`):
+  # read by a path the same way, whole as its text.
   def read(%{in: kind, path: path} = location, view) when kind in @bodies do
     case Map.get(view, kind) do
       nil -> {:error, "the #{describe(%{location | path: nil})} is not held"}
       {:file, _path, _size} = body when path == nil -> {:ok, body}
       {:file, _path, _size} = body -> read_file_path(body, path, kind, view)
+      %JsonDoc{} = doc when path == nil -> read_doc_whole(doc, kind, view)
+      %JsonDoc{} = doc -> read_doc_path(doc, path, kind, view)
       body when path == nil -> {:ok, as_binary(body)}
       body -> read_path(as_binary(body), path, kind, view)
     end
@@ -1555,9 +1559,11 @@ defmodule AlterneraProxy.Plugin.Location do
   defp body_value({:file, _path, _size} = body), do: {:ok, body}
   defp body_value(value), do: text(value)
 
-  # A body in a view is a binary, or a `Plugin.Body` handle where the
-  # runner has not read it for the step (`Pipelines.Runner`).
+  # A body in a view is a binary, a `Plugin.Body` handle where the runner
+  # has not read it for the step (`Pipelines.Runner`), or a document a
+  # step edited over its file (`JsonDoc.body/1`).
   defp as_binary(body) when is_binary(body), do: body
+  defp as_binary(%JsonDoc{} = doc), do: JsonDoc.to_binary(doc)
   defp as_binary(body), do: Body.read(body)
 
   # A spooled body read for a path: no larger than the exchange's body
@@ -1575,8 +1581,36 @@ defmodule AlterneraProxy.Plugin.Location do
   # goes nowhere.
   defp read_file_path({:file, _path, size} = body, path, kind, view) do
     with :ok <- within_body_limit(size, kind, view),
-         {:ok, {doc, start, length}} <- locate_in_file(body, path, kind, view),
-         {:ok, claim} <- claim_read(length) do
+         {:ok, located} <- locate_in_file(body, path, kind, view),
+         do: read_located(located)
+  end
+
+  # A path of a document a step edited over its file: located through its
+  # pieces, and its value read as a file's is.
+  defp read_doc_path(doc, path, kind, view) do
+    with :ok <- within_body_limit(JsonDoc.size(doc), kind, view),
+         {:ok, located} <- located(doc, path),
+         do: read_located(located)
+  end
+
+  # The whole text of a document a step edited over its file: within the
+  # exchange's body limit, its size claimed while it is read, in a process
+  # under the heap limit for that size.
+  defp read_doc_whole(doc, kind, view) do
+    size = JsonDoc.size(doc)
+
+    with :ok <- within_body_limit(size, kind, view),
+         {:ok, claim} <- claim_read(size) do
+      try do
+        bounded(size, fn -> {:ok, JsonDoc.to_binary(doc)} end)
+      after
+        Host.release_held_bytes(claim)
+      end
+    end
+  end
+
+  defp read_located({doc, start, length}) do
+    with {:ok, claim} <- claim_read(length) do
       try do
         bounded(length, fn -> doc |> JsonDoc.bytes(start, length) |> decode_value() end)
       after
@@ -1704,15 +1738,37 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   @doc """
-  The document of the body `kind` to edit, its text in memory: the one
-  the view carries for this very body, or one built here (noted as
-  `read/2` notes it, a body that is not JSON as such). An empty body is
-  an empty object, so a field written to it is the first key of a new
-  one. A plugin that edits a body through `JsonDoc` itself starts here,
-  and hands the result to `edited/3`.
+  The document of the body `kind` to edit: the one the view carries for
+  this very body, or one built here (noted as `read/2` notes it, a body
+  that is not JSON as such). An empty body is an empty object, so a field
+  written to it is the first key of a new one. A body in memory is edited
+  there; a body held in a file is edited over it and never read whole
+  (`JsonDoc`'s pieces), its document built, when the view carries none,
+  in a process of its own under the heap limit for the file's size, as a
+  path read builds it; a document a step already edited (the view's body,
+  `JsonDoc.body/1`) is edited on. A plugin that edits a body through
+  `JsonDoc` itself starts here, and hands the result to `edited/3`.
   """
   @spec doc_to_edit(view(), :request_body | :response_body, term()) ::
           {:ok, JsonDoc.t()} | {:error, String.t()}
+  def doc_to_edit(_view, _kind, %JsonDoc{} = doc), do: {:ok, doc}
+
+  def doc_to_edit(view, kind, {:file, _path, size} = body) do
+    case doc_for(view, kind, body) do
+      %JsonDoc{} = doc ->
+        {:ok, doc}
+
+      {:not_json, _source} ->
+        not_json()
+
+      nil when size == 0 ->
+        JsonDoc.open("{}")
+
+      nil ->
+        build_doc(view, kind, body, fn -> bounded(size, fn -> JsonDoc.open(body) end) end)
+    end
+  end
+
   def doc_to_edit(view, kind, body) do
     text = as_binary(body)
 
@@ -1763,7 +1819,9 @@ defmodule AlterneraProxy.Plugin.Location do
   def note_doc(view, kind, doc), do: note_built(view, kind, doc)
 
   @doc """
-  The view with the body `kind` set to an edited document's text, the
+  The view with the body `kind` set to an edited document's body
+  (`JsonDoc.body/1`: its text, or for a body edited over its file the
+  document itself, which the host writes out after the step), the
   document beside it for the step's next read and noted for the host to
   keep with the new body; where the pipeline turned the body's index off,
   no document is kept for it at all.
@@ -1771,7 +1829,7 @@ defmodule AlterneraProxy.Plugin.Location do
   @spec edited(view(), :request_body | :response_body, JsonDoc.t()) :: view()
   def edited(view, kind, %JsonDoc{} = doc) do
     note_built(view, kind, doc)
-    view = Map.put(view, kind, JsonDoc.text(doc))
+    view = Map.put(view, kind, JsonDoc.body(doc))
 
     case view do
       %{json_index: %{^kind => :off}} -> Map.put(view, :json_docs, Map.delete(docs(view), kind))

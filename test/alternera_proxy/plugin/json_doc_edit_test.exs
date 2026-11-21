@@ -4,7 +4,9 @@ defmodule AlterneraProxy.Plugin.JsonDocEditTest do
   stand in for: the edited text decodes to what `JsonPath.put/3` (and
   Transform's remove, rename and merge, restated here) make of the decoded
   text, its index is the one `JsonIndex.build/2` makes of it from scratch,
-  and the bytes the edit did not touch are the ones that were there.
+  and the bytes the edit did not touch are the ones that were there. A
+  document over a file is edited over it, into a piece table, and gives
+  the in-memory edit's text and index.
   """
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -272,9 +274,109 @@ defmodule AlterneraProxy.Plugin.JsonDocEditTest do
     assert JsonDoc.rename(doc, ["x"], ["y"]) == {:error, :not_found}
   end
 
-  test "an edit is made in memory" do
-    {:ok, doc} = JsonDoc.open(~s({"a": 1}))
-    file = %{doc | source: {:file, "/nowhere", 8}}
-    assert_raise ArgumentError, fn -> JsonDoc.put(file, ["a"], 2) end
+  ## Over a file
+
+  property "an edit over a file gives the in-memory edit's text and index" do
+    dir = scratch_dir()
+
+    check all(
+            tree <- tree(),
+            ws <- ws(),
+            min <- integer(1..48),
+            every <- integer(1..3),
+            edits <- list_of(edit(), min_length: 1, max_length: 5),
+            max_runs: 500
+          ) do
+      text = text(tree, ws)
+      opts = [min_entry_bytes: min, checkpoint_every: every]
+      {:ok, inline} = JsonDoc.open(text, opts)
+      {:ok, on_file} = JsonDoc.open(file_of(dir, text), opts)
+
+      Enum.reduce_while(edits, {inline, on_file}, fn edit, {inline, on_file} ->
+        case {through(inline, edit), through(on_file, edit)} do
+          {{:ok, inline}, {:ok, on_file}} ->
+            assert JsonDoc.to_binary(on_file) == JsonDoc.text(inline),
+                   "#{inspect(edit)} over the file of #{inspect(text)}"
+
+            assert on_file.index == inline.index
+            assert JsonDoc.size(on_file) == byte_size(JsonDoc.text(inline))
+            {:cont, {inline, on_file}}
+
+          {same, same} ->
+            {:halt, :ok}
+
+          {ours, theirs} ->
+            flunk(
+              "#{inspect(edit)}: #{inspect(ours)} in memory, #{inspect(theirs)} over the file"
+            )
+        end
+      end)
+    end
+  end
+
+  test "an edit over a file reads it by blocks and keeps it as it was" do
+    dir = scratch_dir()
+    # Past one 64 KiB block either side of the edits.
+    items = Enum.map(1..20_000, &%{"id" => &1, "tag" => "t#{&1}"})
+    text = Jason.encode!(%{"head" => 1, "items" => items, "tail" => "end"})
+    file = file_of(dir, text)
+    {:ok, doc} = JsonDoc.open(file)
+
+    {:ok, doc} = JsonDoc.put(doc, ["items", "15000", "tag"], "changed")
+    {:ok, doc} = JsonDoc.put(doc, ["head"], %{"n" => 2})
+    {:ok, doc} = JsonDoc.remove(doc, ["items", "3"])
+    {:ok, doc} = JsonDoc.rename(doc, ["tail"], ["last"])
+
+    assert JsonDoc.pieces?(doc)
+    assert JsonDoc.body(doc) == doc
+    assert JsonDoc.fetch(doc, ["items", "14999", "tag"]) == {:ok, "changed"}
+    assert JsonDoc.fetch(doc, ["head", "n"]) == {:ok, 2}
+    assert JsonDoc.fetch(doc, ["last"]) == {:ok, "end"}
+
+    {:ok, expected} = JsonDoc.open(text)
+    {:ok, expected} = JsonDoc.put(expected, ["items", "15000", "tag"], "changed")
+    {:ok, expected} = JsonDoc.put(expected, ["head"], %{"n" => 2})
+    {:ok, expected} = JsonDoc.remove(expected, ["items", "3"])
+    {:ok, expected} = JsonDoc.rename(expected, ["tail"], ["last"])
+
+    streamed = doc |> JsonDoc.stream() |> Enum.to_list()
+    assert IO.iodata_to_binary(streamed) == JsonDoc.text(expected)
+    assert Enum.all?(streamed, &(byte_size(&1) <= 65_536))
+    assert doc.index == expected.index
+    # The file is the one the edits were made over, unchanged.
+    assert File.read!(elem(file, 1)) == text
+
+    # Written out, the document reads its new file.
+    out = file_of(dir, JsonDoc.to_binary(doc))
+    {:ok, written} = JsonDoc.written(doc, out)
+    assert written.source == out
+    assert JsonDoc.fetch(written, ["items", "14999", "tag"]) == {:ok, "changed"}
+    # config/test.exs silences the logger; this line is the contract.
+    Logger.put_module_level(JsonDoc, :error)
+    on_exit(fn -> Logger.delete_module_level(JsonDoc) end)
+
+    assert {{:error, :size}, log} =
+             ExUnit.CaptureLog.with_log(fn -> JsonDoc.written(doc, {:file, elem(out, 1), 1}) end)
+
+    assert log =~ "is not put on it"
+  end
+
+  test "an empty file edited" do
+    {:ok, doc} = JsonDoc.open(file_of(scratch_dir(), "{}"))
+    assert {:ok, doc} = JsonDoc.put(doc, ["a"], 1)
+    assert JsonDoc.to_binary(doc) == ~s({"a":1})
+  end
+
+  defp scratch_dir do
+    dir = Path.join(System.tmp_dir!(), "json_doc_edit_#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf(dir) end)
+    dir
+  end
+
+  defp file_of(dir, text) do
+    path = Path.join(dir, "body-#{System.unique_integer([:positive])}")
+    File.write!(path, text)
+    {:file, path, byte_size(text)}
   end
 end

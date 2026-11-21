@@ -5463,11 +5463,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp call_step(step, context, frame) when not is_map_key(step, :construct),
     do: call_step(with_construct(step), context, frame)
 
-  defp call_step(%{construct: :call} = step, context, frame),
-    do: call_pipeline(step, context, frame)
+  defp call_step(%{construct: :call} = step, context, frame) do
+    deadline = step_deadline(context)
+    step |> call_pipeline(context, frame) |> settle_written(step, frame, deadline)
+  end
 
-  defp call_step(%{construct: :for_each} = step, context, frame),
-    do: for_each(step, context, frame)
+  defp call_step(%{construct: :for_each} = step, context, frame) do
+    deadline = step_deadline(context)
+    step |> for_each(context, frame) |> settle_written(step, frame, deadline)
+  end
 
   defp call_step(%{construct: :async} = step, context, frame),
     do: async_start(step, context, frame)
@@ -5482,6 +5486,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: call_head(step, context, frame)
 
   defp call_step(step, context, frame), do: call_body(step, context, frame)
+
+  # A Call or For each whose To rows wrote a path of a body held in a file
+  # left the edit's document (`body_after/4`): written out as a body step's
+  # is (`settle_body/4`), by the deadline its time left set as it started.
+  defp settle_written({:applied, %{body: %JsonDoc{}}, _out} = result, step, frame, deadline),
+    do: settle_body(result, step, frame, deadline)
+
+  defp settle_written(result, _step, _frame, _deadline), do: result
+
+  defp step_deadline(context),
+    do: System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, @default_timeout_ms)
 
   # ── head phases ────────────────────────────────────────────────────────
 
@@ -5651,10 +5666,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  # A spooled body the step reads only at paths and never writes
-  # (`Prepare`'s `path_read_bodies`): it gets the handle, and each path
-  # read claims only the value it reads.
+  # A spooled body the step reads and writes only at paths (`Prepare`'s
+  # `path_only_bodies`): it gets the handle, each path read claims only
+  # the value it reads, and a path write edits the body over its file
+  # (`Plugin.Location.write/3`), which `settle_body/4` writes out after it.
+  #
+  # Another phase's body in the step's view (`view_handed?/3`: the request
+  # body a response step reads, the response an Implementation builds) is
+  # handed only when the step reads it alone, at paths: what a step leaves
+  # there is not settled (`settle_body/4` writes its own phase's body), so
+  # an edit's document must never be left in it.
   defp handed?(step, key, body),
+    do: key in Map.get(step, :path_only_bodies, []) and Body.file?(body)
+
+  defp view_handed?(step, key, body),
     do: key in Map.get(step, :path_read_bodies, []) and Body.file?(body)
 
   # The arguments as the step will hold them: its phase's body only when it
@@ -5662,21 +5687,26 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # bodies it is handed (`handed?/3`).
   defp loaded(step, phase, [body | rest]) when phase in [:request_body, :response_body] do
     own = if reads_own_body?(step, phase) and not handed?(step, phase, body), do: body
-    [own | Enum.map(rest, &unhanded(&1, step))]
+    [own | Enum.map(rest, &unhanded(&1, step, phase))]
   end
 
-  defp loaded(step, _phase, args), do: Enum.map(args, &unhanded(&1, step))
+  defp loaded(step, phase, args), do: Enum.map(args, &unhanded(&1, step, phase))
 
-  defp unhanded(%{view: %{} = view} = context, step) do
+  defp unhanded(%{view: %{} = view} = context, step, phase) do
     view =
       Enum.reduce([:request_body, :response_body], view, fn key, view ->
-        if handed?(step, key, Map.get(view, key)), do: Map.put(view, key, nil), else: view
+        held = Map.get(view, key)
+
+        handed =
+          if key == phase, do: handed?(step, key, held), else: view_handed?(step, key, held)
+
+        if handed, do: Map.put(view, key, nil), else: view
       end)
 
     %{context | view: view}
   end
 
-  defp unhanded(other, _step), do: other
+  defp unhanded(other, _step, _phase), do: other
 
   # The step's plugin through its adapter (`Plugin.CallAdapter`): its own
   # opts, and beside them the adapter's data Prepare kept (`step.adapter`).
@@ -5700,7 +5730,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp materialize_context(other, _step, _body, _read), do: other
 
   # The view's bodies read too, but for those the step is handed
-  # (`handed?/3`); the step's own body, which the view carries as well,
+  # (`view_handed?/3`); the step's own body, which the view carries as well,
   # only once.
   defp materialize_view(view, step, body, read) do
     Enum.reduce([:request_body, :response_body], view, fn key, view ->
@@ -5712,7 +5742,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           Map.put(view, key, read)
 
         held when is_tuple(held) ->
-          if handed?(step, key, held), do: view, else: materialize_held(view, key, held)
+          if view_handed?(step, key, held), do: view, else: materialize_held(view, key, held)
 
         _ ->
           view
@@ -6037,7 +6067,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp kept_request_bytes(step, :response_body, [_opts, %{view: %{request_body: body}}])
        when Body.is_body(body) do
-    if handed?(step, :request_body, body), do: 0, else: Body.size(Body.wrap(body))
+    if view_handed?(step, :request_body, body), do: 0, else: Body.size(Body.wrap(body))
   end
 
   defp kept_request_bytes(_step, _phase, _rest), do: 0
@@ -7187,7 +7217,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # exchange, but not what it did outside (a call it made).
   defp within_cap({:applied, %{body: body} = after_step, out} = result, step, %{cap: cap} = frame)
        when is_integer(cap) do
-    size = if body != frame.body, do: Body.size(body), else: 0
+    size = if body != frame.body, do: body_size(body), else: 0
     side = phase_side_word(frame.phase)
 
     cond do
@@ -7249,8 +7279,38 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # answer a hold that cannot spool gives (`Unheld.spool/1`). A failed step
   # leaves the frame as it was before it; a full budget never falls back
   # to memory.
+  #
+  # A body a step edited over its file (`JsonDoc`'s pieces, `body_after/4`)
+  # is written out the same way, streamed from the file's ranges and the
+  # bytes the edit put in, never read whole, and its document goes on the
+  # new file (`JsonDoc.written/2`) with the index it has. In an exchange
+  # whose `secrets` name a part the write searches the text for the marks
+  # as it passes (`WireSecrets.scan_stamp/2`) and gives up at the first.
+  # Where it is not written (no spool, no list of made files, at or under
+  # the threshold, over the instance's ceiling for one body, a mark) it is
+  # read into memory and goes on as the bytes,
+  # as a step that read the body whole left it, its size claimed from the
+  # held-bytes budget as the step's read would claim it
+  # (`settle_in_memory/3`).
   defp settle_body(
-         {:applied, %{body: {:inline, bytes}, spool: [_ | _] = opts} = after_step, out} = result,
+         {:applied, %{body: %JsonDoc{} = doc} = after_step, _out} = result,
+         step,
+         frame,
+         deadline
+       ) do
+    with [_ | _] = opts <- Map.get(after_step, :spool),
+         size = JsonDoc.size(doc),
+         true <- size > Keyword.fetch!(opts, :threshold),
+         true <- size <= HeldDiskBudget.body_max_bytes(),
+         made when is_list(made) <- Process.get(@made_key) do
+      write_settled(doc, opts, made, result, step, frame, deadline)
+    else
+      _in_memory -> settle_in_memory(result, step, frame)
+    end
+  end
+
+  defp settle_body(
+         {:applied, %{body: {:inline, bytes}, spool: [_ | _] = opts} = after_step, _out} = result,
          step,
          frame,
          deadline
@@ -7260,41 +7320,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
          true <- goes_on?(frame, byte_size(bytes)),
          made when is_list(made) <- Process.get(@made_key),
          false <- stamp_held?(after_step.ex, bytes) do
-      left_ms = max(deadline - System.monotonic_time(:millisecond), 0)
-
-      case write_out(bytes, opts, left_ms) do
-        {:ok, {:file, _path, _size} = file} ->
-          budget = Keyword.get(opts, :disk_budget, HeldDiskBudget)
-          made = release_superseded(made, frame, after_step)
-          Process.put(@made_key, [{file, budget, frame.scope} | made])
-          rehome_on_file(bytes, file)
-          {:applied, %{after_step | body: file}, out}
-
-        {:error, :timeout} ->
-          {:failed,
-           step_error(
-             step,
-             frame,
-             "timeout",
-             "the step was stopped after its time left, writing the " <>
-               "#{phase_side_word(frame.phase)} body it left to disk"
-           ), frame}
-
-        {:error, cause} ->
-          unheld = Unheld.spool(cause)
-          side = phase_side(frame.phase)
-
-          {:failed,
-           step_error(
-             step,
-             frame,
-             Unheld.error_type(unheld),
-             "the #{phase_side_word(frame.phase)} body this step left could not be " <>
-               "written to disk: #{unheld.message}",
-             Unheld.status(unheld, side),
-             retry_after_ms: Unheld.retry_after_ms(unheld, side)
-           ), frame}
-      end
+      write_settled(bytes, opts, made, result, step, frame, deadline)
     else
       _stays -> result
     end
@@ -7313,32 +7339,138 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp stamp_held?(ex, bytes),
     do: Map.get(ex, :secrets, []) != [] and WireSecrets.may_hold_stamp?(bytes)
 
+  # An edited file's document read into memory, under a claim for its
+  # size (`BodyClaim`) while it is read: refused, the step fails as a step
+  # whose read is refused does (`claim_refused/3`), a body over the whole
+  # budget as its size. A file that cannot be read fails it as a body that
+  # cannot be held.
+  defp settle_in_memory({:applied, %{body: %JsonDoc{} = doc} = after_step, out}, step, frame) do
+    case BodyClaim.claim(JsonDoc.size(doc), BodyClaim.wait_left()) do
+      {:ok, claim} ->
+        try do
+          text = JsonDoc.to_binary(doc)
+
+          rehome(fn built ->
+            if built == doc, do: %{doc | source: {:inline, text}}, else: built
+          end)
+
+          {:applied, %{after_step | body: {:inline, text}}, out}
+        rescue
+          error in File.Error ->
+            Logger.error("Reading the body a step edited failed: #{Exception.message(error)}")
+            settle_failed(step, frame, :spool_failed)
+        after
+          if claim, do: BodyClaim.release(claim)
+        end
+
+      {:error, refusal} ->
+        {:failed, claim_refused(step, frame, refusal), frame}
+    end
+  end
+
+  # `content` (the bytes, or an edited file's document) written to a file
+  # of the runner's own, which the frame goes on with.
+  defp write_settled(content, opts, made, {:applied, after_step, out}, step, frame, deadline) do
+    left_ms = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    stamped? = Map.get(after_step.ex, :secrets, []) != []
+
+    case write_out(content, opts, left_ms, stamped?) do
+      {:ok, {:file, _path, _size} = file} ->
+        budget = Keyword.get(opts, :disk_budget, HeldDiskBudget)
+        made = release_superseded(made, frame, after_step)
+        Process.put(@made_key, [{file, budget, frame.scope} | made])
+        rehome_on_file(content, file)
+        {:applied, %{after_step | body: file}, out}
+
+      {:error, :timeout} ->
+        {:failed,
+         step_error(
+           step,
+           frame,
+           "timeout",
+           "the step was stopped after its time left, writing the " <>
+             "#{phase_side_word(frame.phase)} body it left to disk"
+         ), frame}
+
+      {:error, :stamped} ->
+        settle_in_memory({:applied, after_step, out}, step, frame)
+
+      {:error, cause} ->
+        settle_failed(step, frame, cause)
+    end
+  end
+
+  defp settle_failed(step, frame, cause) do
+    unheld = Unheld.spool(cause)
+    side = phase_side(frame.phase)
+
+    {:failed,
+     step_error(
+       step,
+       frame,
+       Unheld.error_type(unheld),
+       "the #{phase_side_word(frame.phase)} body this step left could not be " <>
+         "written to disk: #{unheld.message}",
+       Unheld.status(unheld, side),
+       retry_after_ms: Unheld.retry_after_ms(unheld, side)
+     ), frame}
+  end
+
   # The new file claims its whole size from the disk budget at once
   # (`declared:`); the hold's recording-only options do not apply to it.
   # Written in a task stopped after `left_ms`: a stopped write's partial
   # file and its claim go here, found by the record id the spool names it
   # by (`BodyStorage.generate_file_path/4`).
-  defp write_out(bytes, opts, left_ms) do
+  # An edited file's document is streamed (`JsonDoc.stream/1`) in the
+  # task, which opens the file it reads; with `stamped?` its chunks are
+  # searched for the marks as they pass, and the first gives the write up
+  # (`{:error, :stamped}`), its partial file removed.
+  defp write_out(content, opts, left_ms, stamped?) do
     side = "#{Keyword.fetch!(opts, :side)}-edited-#{System.unique_integer([:positive])}"
+
+    {size, chunks} =
+      case content do
+        %JsonDoc{} = doc when stamped? -> {JsonDoc.size(doc), fn -> unstamped(doc) end}
+        %JsonDoc{} = doc -> {JsonDoc.size(doc), fn -> JsonDoc.stream(doc) end}
+        bytes -> {byte_size(bytes), fn -> bytes end}
+      end
 
     opts =
       opts
       |> Keyword.drop([:max_size, :recording])
       |> Keyword.put(:side, side)
-      |> Keyword.put(:declared, byte_size(bytes))
+      |> Keyword.put(:declared, size)
 
     task =
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
-        opts |> BodySpool.open() |> BodySpool.write_all(bytes)
+        try do
+          opts |> BodySpool.open() |> BodySpool.write_all(chunks.())
+        catch
+          :throw, {__MODULE__, :stamped} -> {:error, :stamped}
+        end
       end)
 
     case Task.yield(task, left_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:error, :stamped}} ->
+        remove_partial(opts)
+        {:error, :stamped}
+
       {:ok, result} ->
         result
 
-      other ->
+      {:exit, reason} ->
         Logger.error(
-          "Writing the body a step left to disk was stopped (#{inspect(other, limit: 5)}); " <>
+          "Writing the body a step left to disk failed (#{inspect(reason, limit: 10)}); " <>
+            "its partial file is removed"
+        )
+
+        remove_partial(opts)
+        {:error, :spool_failed}
+
+      nil ->
+        Logger.error(
+          "Writing the body a step left to disk was stopped at the step's time left; " <>
             "its partial file is removed"
         )
 
@@ -7365,12 +7497,38 @@ defmodule AlterneraProxy.Pipelines.Runner do
     :ok
   end
 
+  defp unstamped(doc) do
+    Stream.transform(JsonDoc.stream(doc), <<>>, fn chunk, carry ->
+      case WireSecrets.scan_stamp(carry, chunk) do
+        :marked -> throw({__MODULE__, :stamped})
+        {:clean, carry} -> {[chunk], carry}
+      end
+    end)
+  end
+
   # The documents the step built (noted in this process by now,
-  # `invoke_in_task/5`) over the bytes it left read the file from here on.
-  defp rehome_on_file(bytes, file) do
-    for {kind, doc} <- JsonDoc.take_built() do
-      JsonDoc.note_built(kind, JsonDoc.on_handle(doc, [{bytes, file}]))
-    end
+  # `invoke_in_task/5`) over the bytes it left, or the edited document
+  # itself, read the file from here on.
+  defp rehome_on_file(%JsonDoc{} = doc, file) do
+    rehome(fn
+      ^doc ->
+        case JsonDoc.written(doc, file) do
+          {:ok, written} -> written
+          {:error, :size} -> nil
+        end
+
+      built ->
+        built
+    end)
+  end
+
+  defp rehome_on_file(bytes, file), do: rehome(&JsonDoc.on_handle(&1, [{bytes, file}]))
+
+  defp rehome(fun) do
+    for {kind, doc} <- JsonDoc.take_built(),
+        kept = fun.(doc),
+        kept != nil,
+        do: JsonDoc.note_built(kind, kept)
 
     :ok
   end
@@ -7976,11 +8134,22 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # the step handed back holds the body as read for the step, so taking it
   # would load a spooled body the step did not touch into memory for every
   # step after, and drop its JSON document (`keep_built_docs/3`).
+  #
+  # A body a write edited over its file is the document of the edit
+  # (`JsonDoc.body/1`), which stays one until the step's end, where
+  # `settle_body/4` writes it out.
   defp body_after(view, phase, new_body, writes) do
     if Enum.any?(writes, &match?({%{in: ^phase}, _value}, &1)),
-      do: view |> Map.fetch!(body_key(phase)) |> Body.wrap(),
+      do: view |> Map.fetch!(body_key(phase)) |> wrap_body(),
       else: if(is_nil(new_body), do: new_body, else: Body.wrap(new_body))
   end
+
+  defp wrap_body(%JsonDoc{} = doc), do: doc
+  defp wrap_body(body), do: Body.wrap(body)
+
+  # A body's size, an edited file's document (`body_after/4`) included.
+  defp body_size(%JsonDoc{} = doc), do: JsonDoc.size(doc)
+  defp body_size(body), do: Body.size(body)
 
   # ── answers and errors from a step ─────────────────────────────────────
 
@@ -9488,8 +9657,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp write_or_adopt(%{scratch: {view, log}}, _writes, frame, step, _view_fun),
     do: adopt_all(view, log, frame, step)
 
+  # The view carries the exchange's documents (`with_json_docs/2`), so a
+  # path write edits through the one kept for the body, a file's over the
+  # file (`Plugin.Location.write/3`), and notes the edit's.
   defp write_or_adopt(_extras, writes, frame, step, view_fun),
-    do: write_all(with_limits(view_fun.(), frame), writes, frame, step)
+    do:
+      view_fun.()
+      |> with_limits(frame)
+      |> with_json_docs(frame)
+      |> write_all(writes, frame, step)
 
   # The scratch is the exchange only when no pipeline call moved it on
   # under the step (`adopt_calls/2`): the step's writes then go on top of
@@ -9680,6 +9856,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     case Map.get(view, kind) do
       nil -> nil
       body when is_binary(body) -> %{"bytes" => byte_size(body)}
+      %JsonDoc{} = doc -> %{"bytes" => JsonDoc.size(doc)}
       body -> %{"bytes" => Body.size(Body.wrap(body))}
     end
   end

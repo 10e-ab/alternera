@@ -1004,8 +1004,28 @@ and each container around the edit gains an entry when it reaches
 `JsonIndex.parts/1` and `assemble/1` take the index apart and put it
 together. `test/alternera_proxy/plugin/json_doc_edit_test.exs` holds the
 edits to the decode, edit and encode they replace, and the index after
-each to the one `JsonIndex.build/2` makes of the new text. Each edit copies the whole text once (a merge once per object); a
-step's several writes copy it once each.
+each to the one `JsonIndex.build/2` makes of the new text. An edit of a
+document whose text is in memory copies the whole text once (a merge
+once per object); a step's several writes copy it once each. An edit of
+a document over a file never reads the file whole and never changes it:
+the document becomes a piece table (`{:pieces, file, chunks, size}`,
+private to `JsonDoc`), the ranges of the file and the bytes the edits
+put in, in order, in chunks of at most 128 pieces, each chunk with its
+start in the edited text and its pieces' starts relative to it. Reads
+and further edits go through it, a chunk and then a piece found by
+bisection; an edit takes apart only the chunks it falls in, splits their
+pieces and inserts its bytes, puts them back as even chunks
+(`chunked/1`), and moves the starts of the chunks after them, so its
+cost follows the number of chunks, not the body's size. While a public edit runs
+(`put/3`, `remove/2`, `rename/3`, `merge/2`) the file is held open in
+the process (`with_reader/2`, in the process dictionary, with a 64 KiB
+block cache), opened once however many values the edit reads.
+`JsonDoc.stream/1` gives the edited text as chunks of at most 64 KiB, the
+file read range by range; `to_binary/1` reads it whole; `written/2` puts
+the document on the file its text was written to, keeping its index, or
+answers `{:error, :size}` (logged) when the file is another size; `body/1` is what a view holds for the body: the text,
+the handle, or the document itself for a piece table. The tests hold an
+edit over a file to the same edit in memory, text and index alike.
 
 [[plugin-sdk-json-index-location]]
 `Location.read/2` of a body by a path goes through a document: the one
@@ -1023,8 +1043,9 @@ in place of a document, on the same terms (`JsonDoc.not_json/1`, a
 `JsonDoc.verdict/0`), and a read of a body whose verdict the view
 carries answers `{:error, "the body is not JSON"}` without a scan. A
 body held in a file (a step with `body_handles: true`, or one whose
-signature reads that body only at paths and never writes it,
-`Signature.path_read_bodies/1`) is read through a document always
+signature reads and writes that body only at paths,
+`Signature.path_only_bodies/1`), or the document of an edit over one,
+is read through a document always
 (`read_file_path/4`, private), within the exchange's body limit the view
 carries (`limits.body_bytes`), judged from the handle's size before the
 file is opened, in two processes of its own. The first, under
@@ -1040,10 +1061,17 @@ never loaded, and a value within the inline threshold claims nothing.
 `Location.write/3` of a body by a path edits the body's document
 (`JsonDoc.put/3`, <<plugin-sdk-json-doc-edits>>) at any size:
 `doc_to_edit/3` takes the view's document for those very bytes (moved
-into memory with `JsonDoc.in_memory/2`, the body read whole when it is a
-handle), or builds one (an empty body is `{}`; a body that is not JSON
-noted as such and refused), and `edited/3` puts the new text in the
-view, the new document beside it (`:json_docs`; where the view's
+into memory with `JsonDoc.in_memory/2` for a body in memory), or builds
+one (an empty body is `{}`; a body that is not JSON noted as such and
+refused). A body held in a file is edited over the file: the view's
+document for the handle, or one built on `read/2`'s terms (in a process
+under the step heap limit for the file's size), and a body the view
+holds as an edit's document is edited further, and read whole only
+within the exchange's body limit, its size claimed while it is read in
+a process under the heap limit for it. `edited/3` puts the
+result in the view (`JsonDoc.body/1`: the new text, or for an edit over
+a file the document itself, which the host writes out when the step
+ends), the new document beside it (`:json_docs`; where the view's
 `:json_index` says `:off` for the body, no document is kept for it at
 all, the old one dropped) for the step's next read or write, and notes it on `read/2`'s terms for the host to keep with the
 new body. Both are public, for a plugin that edits a body through `JsonDoc`

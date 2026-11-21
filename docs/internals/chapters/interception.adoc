@@ -4142,7 +4142,10 @@ it. `write_or_adopt/5` then takes that view as the exchange after the
 step (`adopt_all/4`) instead of writing the writes a second time,
 checking each logged write's URL flag, phase and direction as
 `write_all/4` does, and making the Changes record from the views before
-and after each write. A step that called pipelines (`adopt_calls/2`)
+and after each write. The view `write_all/4` writes into carries the
+exchange's JSON documents (`with_json_docs/2`), so a path write of a body
+edits through the kept document, over the file for a body held in one
+(<<body-json-index>>). A step that called pipelines (`adopt_calls/2`)
 has its writes written on top of what the calls left, since its scratch
 is not that exchange (`adoptable/2`). The first refusal or failed write
 fails the step and undoes its whole result, body and content type
@@ -8203,6 +8206,34 @@ that cannot be resolved, `release_dropped/3`), and `rewrite/7` given a
 binary reads it back and releases it. A preview and a pipeline test run
 pass no `spool`, so their bodies stay binaries.
 
+[[body-spool-edited]]
+A step that edited a body held in a file at its paths
+(<<body-json-index>>) leaves the edit's `JsonDoc`, a piece table over
+the file. `settle_body/4` writes it out the same way, under the same
+side, claim, task and deadline, streamed in the task
+(`JsonDoc.stream/1`, chunks of at most 64 KiB read range by range, so
+neither the file nor the edited text is read whole), and the document
+goes on the new file with its index (`JsonDoc.written/2`), the file the
+step was given left as it was. It is written whenever it is larger than
+the spool threshold and within `HeldDiskBudget.body_max_bytes/0`, a body
+over the phase's cap in a bypassing pipeline included, which the codec
+then drops and releases (`release_dropped/3`). In an exchange whose
+`secrets` name a part, the write task searches the text for the marks as
+it streams (`WireSecrets.scan_stamp/2`, a carry of the longest mark less
+one byte between chunks) and gives the write up at the first, its partial
+file removed. Where it is not written (no `spool`, no list of made files,
+at or under the threshold, over the ceiling for one body, or a mark) the
+text is read into memory and goes on as the bytes
+(`settle_in_memory/3`), under a `BodyClaim` for its size while it is
+read, as a step's read of the body is claimed: a refused claim fails the
+step as a refused step read does (`claim_refused/3`; a body over the
+whole budget as its size, `body_too_large`), and a file that cannot be
+read fails it `body_unavailable`. A Call or a For each whose To rows
+wrote such a body (`settle_written/4`) is settled the same way, by the
+deadline its time left set as it started. When the new file's size is
+not the document's (`JsonDoc.written/2` answers `{:error, :size}` and
+logs it), the document is not kept.
+
 A file the runner makes never holds a stamped secret reference, so a
 door sends a file body to the upstream as it is (`wire_body/2`) and to
 the client without unstamping (`client_body/2`). In an exchange whose
@@ -8491,14 +8522,22 @@ response step that does not read the request body is handed `nil` there,
 even when another step had the exchange keep it. An Implementation's
 steps keep the response body they make, which the runner takes back from
 their view (`building_from_view/2`); a step prepared without a signature
-gets every body. A body held in a file that a step reads only at JSON
-paths and never writes (`Signature.path_read_bodies/1`, kept on the
-prepared step as `path_read_bodies`) goes to it as its handle, its own
-and its view's alike (`handed?/3` in `run_materialized/3` and
-`materialize_view/4`): each path read is made from the file
+gets every body. A body held in a file that a step reads and writes
+only at JSON paths (`Signature.path_only_bodies/1`, kept on the prepared
+step as `path_only_bodies`) goes to it as its handle, its own and its
+view's alike (`handed?/3` in `run_materialized/3` and
+`materialize_view/4`): each path read is made from the file and each
+path write edits the body over the file
 (xref:plugins.adoc#plugin-sdk-json-index-location[Reading JSON through an index]),
 so the runner neither reads that body nor claims or counts it against
-the heap for the step (`loaded/3`, `heap_limit_words/3`).
+the heap for the step (`loaded/3`, `heap_limit_words/3`). A write leaves
+the edit's `JsonDoc` as the body (`body_after/4`), which the step's end
+writes to a file (<<body-spool-edited>>). Only the step's own phase body
+is settled that way, so another body in its view (the request body a
+response step reads, the response an Implementation builds) is handed
+only when the step reads it alone at paths and never writes it
+(`Signature.path_read_bodies/1`, `path_read_bodies`, `view_handed?/3`);
+otherwise it is read for the step as before.
 
 [[body-json-index]]
 A body is parsed for JSON paths once per exchange. The first read of a
@@ -8521,6 +8560,9 @@ step built is kept only when `JsonDoc.reads?/2` holds for the body the
 step left (the same file, or the same bytes). A step that writes a field
 of the body through `Location.write/3` (Set) notes the edited document,
 which reads the new body, so the step after it finds the body indexed;
+the writes the runner makes itself (`write_or_adopt/5`) go into a view
+that carries the exchange's documents (`with_json_docs/2`), so they edit
+through the kept one too, and a body held in a file is edited over it;
 a Transform step with JSON actions does the same with the document it
 leaves (`Transform.Filter`, given the step's inputs, takes the kept
 document and notes its own at `finish/1`, which runs in the step's call

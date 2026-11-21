@@ -1408,8 +1408,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # (`Runner`'s `with_view/4`): those its signature reads or
             # writes, or `:all`.
             view_bodies: view_bodies(adapter),
-            # The bodies it reads only at a path (`Runner`'s
+            # The bodies it reads and writes only at a path (`Runner`'s
             # `run_materialized/3`): a spooled one is not read for it.
+            path_only_bodies: path_only_bodies(adapter),
+            # Those of them it never writes: another phase's body in its
+            # view is handed only then, since what the step leaves there is
+            # not taken back.
             path_read_bodies: path_read_bodies(adapter),
             any_phase?: any_phase?,
             neutral?: neutral?,
@@ -1576,6 +1580,11 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp view_bodies(%{signature: %Signature{} = signature}), do: Signature.bodies(signature)
 
   defp view_bodies(_adapter), do: :all
+
+  defp path_only_bodies(%{signature: %Signature{} = signature}),
+    do: Signature.path_only_bodies(signature)
+
+  defp path_only_bodies(_adapter), do: []
 
   defp path_read_bodies(%{signature: %Signature{} = signature}),
     do: Signature.path_read_bodies(signature)
