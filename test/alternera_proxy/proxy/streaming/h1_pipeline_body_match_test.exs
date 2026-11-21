@@ -211,6 +211,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PipelineBodyMatchTest do
     request
   end
 
+  test "two Cookie headers reach the pipelines joined with a semicolon", %{tenant: tenant} do
+    cookie = %{
+      "type" => "header",
+      "field" => "cookie",
+      "operator" => "equals",
+      "value" => "a=1; b=2"
+    }
+
+    create_pipeline(tenant, [path_condition("/orders"), cookie], "x-cookie")
+
+    request(
+      tenant,
+      "GET /orders HTTP/1.1\r\nHost: {upstream}\r\nCookie: a=1\r\nCookie: b=2\r\n" <>
+        "Connection: close\r\n\r\n"
+    )
+
+    assert upstream_request() =~ "x-cookie: yes"
+  end
+
   describe "body matching off (the default)" do
     test "a pipeline's body condition does not hold and the body is not read", %{tenant: tenant} do
       create_pipeline(tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")

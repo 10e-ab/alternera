@@ -137,6 +137,24 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PipelineBodyMatchTest do
 
   defp marked?(hit, header), do: {header, "yes"} in hit.headers
 
+  test "split cookie fields reach the pipelines joined with a semicolon", ctx do
+    cookie = %{
+      "type" => "header",
+      "field" => "cookie",
+      "operator" => "equals",
+      "value" => "a=1; b=2"
+    }
+
+    create_pipeline(ctx.tenant, [path_condition("/orders"), cookie], "x-cookie")
+
+    conn = connect(ctx.tenant.id)
+    headers = post_headers(ctx.authority, "/orders") ++ [{"cookie", "a=1"}, {"cookie", "b=2"}]
+    conn = send_request(conn, 1, headers, "{}")
+    {_conn, "200", "upstream", _} = read_response(conn, 1)
+
+    assert marked?(upstream_hit(), "x-cookie")
+  end
+
   test "body matching off: a pipeline's body condition does not hold, nothing is held", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], "x-needle")
 

@@ -115,11 +115,14 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
   end
 
   # A check box: on is the default and stored as nothing.
+  # The new state rides in `turn_on`, not `value`: a click on a checkbox
+  # sends the input's own `value` ("on") under that key, over any
+  # `phx-value-value`, so a box ticked back on read as turned off.
   def handle_event("check", %{"check" => key} = params, socket) when key in @check_keys do
     settings = settings(socket.assigns.settings)
 
     settings =
-      if params["value"] == "true",
+      if params["turn_on"] == "true",
         do: Map.delete(settings, key),
         else: Map.put(settings, key, false)
 
@@ -357,7 +360,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
                 checked={Map.get(@settings_now, key) != false}
                 phx-click="check"
                 phx-value-check={key}
-                phx-value-value={to_string(Map.get(@settings_now, key) == false)}
+                phx-value-turn_on={to_string(Map.get(@settings_now, key) == false)}
                 phx-target={@myself}
                 disabled={@read_only}
                 class="alternera-check"

@@ -65,6 +65,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder
   alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
+  alias AlterneraProxy.Proxy.Streaming.HeaderFold
   alias AlterneraProxy.Proxy.Streaming.Recording
   alias AlterneraProxy.Proxy.Streaming.SpyInjection
   alias AlterneraProxy.Proxy.Streaming.Termination
@@ -1756,7 +1757,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
 
       case ci_existing_key(acc, lower) do
         nil -> Map.put(acc, k, v)
-        existing -> Map.update!(acc, existing, fn cur -> cur <> ", " <> v end)
+        existing -> Map.update!(acc, existing, &HeaderFold.join(lower, &1, v))
       end
     end)
   end

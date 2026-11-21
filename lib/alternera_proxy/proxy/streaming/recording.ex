@@ -89,6 +89,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   alias AlterneraProxy.Proxy.Response
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
   alias AlterneraProxy.Proxy.Streaming.ExchangeHeads
+  alias AlterneraProxy.Proxy.Streaming.HeaderFold
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.RateLimiting.RateLimitChecker
@@ -1966,7 +1967,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
             {acc, Map.put_new(index, lower, key)}
 
           existing_key ->
-            {Map.update!(acc, existing_key, fn existing -> existing <> ", " <> v end), index}
+            {Map.update!(acc, existing_key, &HeaderFold.join(lower, &1, v)), index}
 
           true ->
             {Map.put(acc, k, v), Map.put(index, lower, k)}

@@ -73,6 +73,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRateFloor
+  alias AlterneraProxy.Proxy.Streaming.HeaderFold
   alias AlterneraProxy.Proxy.Streaming.PhaseTask
   alias AlterneraProxy.Proxy.Streaming.RetryPolicy
   alias AlterneraProxy.Proxy.Streaming.Termination
@@ -3179,7 +3180,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     Enum.reduce(headers, %{}, fn {key, v}, acc ->
       case Map.get(acc, key) do
         nil -> Map.put(acc, key, v)
-        existing -> Map.put(acc, key, existing <> ", " <> v)
+        existing -> Map.put(acc, key, HeaderFold.join(key, existing, v))
       end
     end)
   end

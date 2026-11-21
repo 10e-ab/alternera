@@ -209,6 +209,16 @@ field two hops read differently) and forward everything else untouched.
 The conformance findings register records every case and its decision
 (<<testing-and-observatory>>).
 
+The pipelines, the test match and the recording read the head as a map,
+one value per lower-cased name, and every codec builds it the same way:
+a name that repeats folds into one value with `Streaming.HeaderFold`,
+which joins with `", "` (RFC 9110 5.3) except `Cookie`, joined with
+`"; "` (RFC 6265 5.4; RFC 9113 8.2.3 for the split `cookie` fields of an
+HTTP/2 request), since a comma join would run one cookie's value into the
+next one's name. `Set-Cookie` is not folded: the recording keeps it a
+list. The forwarded head is the list, not the map, so the upstream still
+sees the fields as they were sent.
+
 The outbound protocol is decided by two facts: the upstream scheme, and
 whether this exchange bridges. Bridging is on when the tenant sets
 `streaming_bridge_h1_to_h2` to `:force_on`, when its

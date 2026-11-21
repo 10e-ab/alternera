@@ -66,6 +66,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.ReverseSignIn
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
+  alias AlterneraProxy.Proxy.Streaming.HeaderFold
 
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.ExchangeBuffer
@@ -6942,7 +6943,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
       case Map.get(acc, key) do
         nil -> Map.put(acc, key, v)
-        existing -> Map.put(acc, key, existing <> ", " <> v)
+        existing -> Map.put(acc, key, HeaderFold.join(key, existing, v))
       end
     end)
   end

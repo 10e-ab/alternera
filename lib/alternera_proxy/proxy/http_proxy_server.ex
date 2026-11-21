@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
   alias AlterneraProxy.Proxy.Streaming.{
     Forwarder,
     H1PoolForwarder,
+    HeaderFold,
     Http1Head,
     PathSelector
   }
@@ -2427,7 +2428,7 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
                 # Combine them with comma separator per RFC 7230 Section 3.2.2
                 case Map.get(acc, key) do
                   nil -> Map.put(acc, key, value)
-                  existing -> Map.put(acc, key, existing <> ", " <> value)
+                  existing -> Map.put(acc, key, HeaderFold.join(key, existing, value))
                 end
 
               _ ->
