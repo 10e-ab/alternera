@@ -1,8 +1,6 @@
 defmodule AlterneraProxy.Editing.DraftDiffTest do
   use ExUnit.Case, async: true
 
-  require Logger
-
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Editing.Draft
   alias AlterneraProxy.Editing.DraftDiff
