@@ -7166,6 +7166,35 @@ the confirmed plan that still has none, through the resource's create,
 collecting a refusal per operation rather than stopping. Both take the
 definition compiled from the tab, which keeps it per revision.
 
+`ApiExamples.FromTraffic` is the sub-tab's **From traffic**. `plan/3`
+reads the exchanges the traffic check reads without their bodies
+(`Traffic.heads/3`: the same query as `Traffic.samples/4`, with `whole`
+false when a side is `*_is_truncated`, `:capture_failed` or recorded
+larger than `Settings.get_body_inspect_max_bytes/1`), over the Drift
+sub-tab's time range, and groups them by operation (`BasePath.strip/2`,
+`TrafficDrift.find/2`; a `HEAD` matched to a `GET` is not taken, nor an
+exchange with no status) and the key `traffic-<status>`. A group whose
+key the operation has is counted in `have`; the first
+`FromTraffic.max_examples/0` (50) of the rest, sorted, are planned and
+the others counted in `more`. For each, the newest
+`FromTraffic.candidates/0` (3) whole exchanges are read in full as the
+user (`Ash.get/3` on `Proxy.HttpExchange`) and made into scenarios through
+`SaveAs.scenario/4`, so the tenant's masking applies as in Save as
+example; a scenario the save would refuse (`Examples.missing/2` against
+the stored document) is passed over. The first that fits
+(`ExampleFit.check/2` empty) with nothing in `left_out` is taken at
+once; otherwise the best by fit, then by an empty `left_out`, the newer
+winning a tie. A group with no usable exchange lands in `unmade` with
+the newest one's reason. The plan keeps exchange ids, not bodies:
+`run/3` reads each chosen exchange again, skips a key taken since the
+plan, and creates through the resource's create, collecting a refusal
+per example. The item runs both in a task (`start_async`,
+`:traffic_examples_plan` and `:traffic_examples_run`), keeping which one
+runs on the component (`traffic_examples`) and the plan with the time
+range's phrase in the tab's state (`traffic_example_plan`); a result for
+a definition the tab no longer shows, or for a revision before a save
+since, is dropped.
+
 `ApiDefinitions.ExampleExpect` is the **Expected** panel beside a
 **Try**'s response, pure. `expected/2` runs when the Try opens
 (`PipelinesLive.ReplayRequest.from_example`) and keeps the example's
@@ -7180,8 +7209,11 @@ three named), is information only.
 
 **Save as example** goes the other way. `ApiExamples.SaveAs.find/3`
 takes a request and its response (a Replay's as sent, or a recorded
-exchange's through `Components.SaveAsExample`, which drops a body marked
-`*_is_truncated` or `:capture_failed`), masks its query and both bodies
+exchange's through `SaveAs.request_of/1`, which drops a body marked
+`*_is_truncated` or `:capture_failed` and reads a stored file through
+`BodyStorage`, unless `File.stat/1` finds it larger than
+`Settings.get_body_inspect_max_bytes/1`: the recorded size is not
+always filled in), masks its query and both bodies
 with the tenant's settings (`DataMasker.mask_url_query/2`,
 `mask_body/2`) whatever the viewer's access, since an example is text
 Serve API may publish, and reads the definitions as the user. A
@@ -7192,7 +7224,12 @@ with none the first one's reason is the answer. `scenario/3` finds the
 operation as the traffic check does (`BasePath.strip/2`,
 `TrafficDrift.find/2`) and takes the declared path, query and header
 parameters, the request body and the response's status, media type, body
-and declared headers. `Authorization`, `Proxy-Authorization`, `Cookie`,
+and declared headers. A body is taken only under a media type the
+operation lists for it (the request body's `content`, or the content of
+the response that describes the status, `ExampleFit.response_for/2`), and
+the status is written as the document keys that response: the status,
+its range or `default`, so the save's check (`Examples.missing/2`, which
+matches statuses exactly) takes it. `Authorization`, `Proxy-Authorization`, `Cookie`,
 `Set-Cookie` and the tenant's masked headers (`Settings.get_mask_headers/1`)
 are never taken, so no cookie parameter is; a masked value
 (`DataMasker.mask_value/0`, a `MaskToken`, `[REDACTED]`) is dropped by

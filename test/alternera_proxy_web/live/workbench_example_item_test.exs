@@ -517,6 +517,63 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
       refute has_element?(view, plan)
     end
 
+    test "From traffic plans from the recorded traffic, then makes the examples", ctx do
+      {:ok, %{definition: definition}} =
+        Import.run(
+          ctx.tenant.id,
+          ctx.user,
+          @text <> @without_examples,
+          {:new, %{name: "Shop", namespace: "shop", hosts: ["shop.example.test"]}}
+        )
+
+      exchange =
+        create_http_exchange(ctx.tenant, %{
+          url: "https://shop.example.test/customers",
+          response_headers: %{"content-type" => "application/json"},
+          response_text_body: ~s([{"name":"Ada"}]),
+          response_storage_type: :inline_text,
+          response_body_size: 16
+        })
+
+      # Under no operation.
+      create_http_exchange(ctx.tenant, %{url: "https://shop.example.test/nowhere"})
+
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, definition.id))
+
+      view
+      |> element("#p0-api-definition-tabs button[phx-value-tab=examples]")
+      |> render_click()
+
+      view |> element("#p0-api-definition-examples-traffic") |> render_click()
+      render_async(view)
+
+      plan = "#p0-api-definition-examples-traffic-plan"
+      assert has_element?(view, plan <> "-read", "2 requests recorded")
+      assert has_element?(view, plan <> "-read", "1 under no operation")
+      assert has_element?(view, plan <> "-" <> exchange.id, "GET /customers")
+      assert has_element?(view, plan <> "-" <> exchange.id, "traffic-200")
+      assert has_element?(view, plan <> "-" <> exchange.id, "fits its schemas")
+
+      view |> element("#p0-api-definition-examples-traffic-confirm") |> render_click()
+      render_async(view)
+
+      refute has_element?(view, plan)
+
+      assert [%{key: "traffic-200", body: %{"responses" => [%{"value" => [%{"name" => "Ada"}]}]}}] =
+               ctx.tenant
+               |> examples(definition)
+               |> Enum.filter(&(&1.operation == "GET /customers"))
+
+      # Again: the key is taken, so nothing is left to make.
+      view |> element("#p0-api-definition-examples-traffic") |> render_click()
+      render_async(view)
+      assert has_element?(view, plan <> "-none")
+      assert has_element?(view, plan, "1 operation status has its example already")
+
+      view |> element("#p0-api-definition-examples-traffic-cancel") |> render_click()
+      refute has_element?(view, plan)
+    end
+
     defp examples_view(conn, ctx) do
       view = mount_workbench(conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
 

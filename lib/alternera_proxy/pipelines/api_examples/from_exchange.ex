@@ -11,8 +11,13 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
 
   What is taken is what the operation declares: its path, query and header
   parameters, its request body, and for the response its status, its
-  content type, its body and the response headers it declares. Anything
-  else of the request is listed, not kept. An example is plain text that
+  content type, its body and the response headers it declares. A body is
+  taken only under a media type the operation lists for it (the request
+  body's, or the content of the response that describes the status), and
+  the status is written as the document keys that response: the status,
+  its range (`4XX`) or `default`, as the save's check matches them
+  (`ApiDefinitions.Examples.missing/2`). Anything else of the request is
+  listed, not kept. An example is plain text that
   Serve API may publish, so:
 
     * the caller hands the exchange in as the viewer may read it (masked
@@ -197,19 +202,17 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
        when is_binary(body) and body != "" do
     media_type = content_type(exchange.headers)
 
-    case value(media_type, body, "the request body") do
+    listed = Enum.find(Map.keys(content), &(base(&1) == media_type))
+
+    case listed && value(media_type, body, "the request body") do
+      nil when is_nil(media_type) ->
+        {nil, ["the request body (the request names no content type)"]}
+
+      nil ->
+        {nil, ["the request body (the operation takes none as #{media_type})"]}
+
       {:ok, value, left} ->
-        listed = Enum.any?(Map.keys(content), &(base(&1) == media_type))
-
-        note =
-          if listed,
-            do: [],
-            else: [
-              "the request body's type #{media_type || "(none)"} (the operation lists none such)"
-            ]
-
-        {%{"mediaType" => media_type} |> Map.merge(example_value(value)) |> drop_nil(),
-         left ++ note}
+        {%{"mediaType" => listed} |> Map.merge(example_value(value)), left}
 
       {:left_out, why} ->
         {nil, ["the request body (#{why})"]}
@@ -227,14 +230,16 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
 
   defp responses(op, response, never) do
     status = to_string(response.status)
-    described = ExampleFit.response_for(op["responses"] || %{}, status) || %{}
+    responses = op["responses"] || %{}
+    described = ExampleFit.response_for(responses, status) || %{}
     media_type = content_type(response.headers)
+    listed = Enum.find(Map.keys(described["content"] || %{}), &(base(&1) == media_type))
 
-    {body, body_left} = response_body(media_type, response.body)
+    {body, body_left} = response_body(listed, media_type, status, response.body)
     {headers, headers_left} = response_headers(described, response.headers, never)
 
     entry =
-      %{"status" => status, "mediaType" => if(body != %{}, do: media_type)}
+      %{"status" => status_key(responses, status), "mediaType" => if(body != %{}, do: listed)}
       |> Map.merge(body)
       |> put_unless_empty("headers", headers)
       |> drop_nil()
@@ -242,14 +247,31 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
     {[entry], body_left ++ headers_left}
   end
 
-  defp response_body(media_type, body) when is_binary(body) and body != "" do
+  # The status as the document keys the response that describes it: the
+  # status itself, its range (`4XX`, as written) or `default`; the status
+  # when none describes it.
+  defp status_key(responses, status) do
+    range = String.slice(status, 0, 1) <> "XX"
+
+    Enum.find([status, range, String.downcase(range), "default"], status, fn key ->
+      Map.has_key?(responses, key)
+    end)
+  end
+
+  defp response_body(_listed, _media_type, _status, body) when body in [nil, ""], do: {%{}, []}
+
+  defp response_body(nil, nil, _status, _body),
+    do: {%{}, ["the response body (the response names no content type)"]}
+
+  defp response_body(nil, media_type, status, _body),
+    do: {%{}, ["the response body (response #{status} has no content as #{media_type})"]}
+
+  defp response_body(_listed, media_type, _status, body) do
     case value(media_type, body, "the response body") do
       {:ok, value, left} -> {example_value(value), left}
       {:left_out, why} -> {%{}, ["the response body (#{why})"]}
     end
   end
-
-  defp response_body(_media_type, _body), do: {%{}, []}
 
   # The response headers the status declares, kept or listed when masked.
   defp response_headers(described, headers, never) do

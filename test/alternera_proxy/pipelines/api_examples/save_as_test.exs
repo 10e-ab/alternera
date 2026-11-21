@@ -66,4 +66,43 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.SaveAsTest do
     assert {:error, "No API definition covers other.example.com"} =
              find(ctx, "https://other.example.com/orders")
   end
+
+  describe "request_of/1" do
+    test "a stored body file larger than the tenant inspects is not read", %{tenant: tenant} do
+      max = AlterneraProxy.Settings.get_body_inspect_max_bytes(tenant.id)
+      # Inside the storage root, which `BodyStorage` reads from.
+      dir =
+        Path.join([AlterneraProxy.BodyStorage.storage_root(), "tenants", tenant.id, "save-as"])
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf(dir) end)
+      large = Path.join(dir, "large.body")
+      small = Path.join(dir, "small.body")
+      File.write!(large, :binary.copy("x", max + 1))
+      File.write!(small, "[]")
+
+      exchange = fn path ->
+        %{
+          tenant_id: tenant.id,
+          method: "GET",
+          url: "https://admin.example.com/orders",
+          request_headers: %{},
+          response_headers: %{"content-type" => ["application/json"]},
+          status_code: 200,
+          request_text_body: nil,
+          request_binary_body: nil,
+          request_body_file_path: nil,
+          response_text_body: nil,
+          response_binary_body: nil,
+          # Recorded without its size, as a spilled file can be.
+          response_body_size: 0,
+          response_storage_type: :file,
+          response_body_file_path: path
+        }
+      end
+
+      assert %{response: %{body: nil}} = SaveAs.request_of(exchange.(large))
+      assert %{response: %{body: "[]"}} = SaveAs.request_of(exchange.(small))
+    end
+  end
 end

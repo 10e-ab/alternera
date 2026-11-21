@@ -285,9 +285,10 @@ no operation of one, is refused with the reason.
 
 A new example's tab of that operation opens, unsaved, with the scenario
 filled in: the path, query and header parameters the operation declares,
-the request body, and the response's status, media type, body and the
-response headers the operation declares. A box above the text lists what
-was left out:
+the request body, and the response's status (as the definition lists it,
+so a `409` under a `4XX` response is written `4XX`), media type, body and
+the response headers the operation declares. A box above the text lists
+what was left out:
 
 - `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` and the
   tenant's masked headers, which are never taken;
@@ -296,12 +297,43 @@ was left out:
   rather than written as a stand-in, since Serve API may publish the
   example; the tenant's masking applies even for a viewer who sees the
   values;
-- a body that is not text, or JSON that does not parse.
+- a body that is not text, or JSON that does not parse;
+- a body whose media type the operation does not list for the request,
+  or for the response's status.
 
 Path parameters are taken as the request wrote them: the tenant's
 masking covers headers, the query and bodies, not the URL path, so check
 a path that carries a token or an id you would not publish before you
 save.
+
+### From traffic
+
+**From traffic**, on the **Examples** tab for tenant admins, makes
+examples from many recorded requests at once: one for each operation
+and response status the traffic shows, named `traffic-` and the status
+(`traffic-200`, `traffic-404`). It reads the requests the
+[**Drift**](#recorded-traffic) tab's traffic check reads, over the time range that
+tab shows (the last 7 days unless you picked another), the newest 2,000,
+and takes each one as **Save as example** would, with the same masking
+and the same things left out.
+
+It first shows a plan: how many requests it read and how many were under
+no operation, then each example it will make with the request it chose
+(a link that opens it), whether that request fits the operation's
+schemas, and what it leaves out. For each operation and status it reads
+the newest three requests the recording kept whole and chooses, in
+order, one that fits and leaves nothing out, one that fits, or the
+newest. A status that already has its `traffic-` example is left alone,
+so a second run adds only the statuses that are new, and an operation's
+other examples are kept. The plan also names what it cannot make, with
+the reason: no request recorded whole (a body cut by the recording, or
+larger than the tenant inspects), or a status the definition does not
+list. It makes at most 50 examples at once and says how many are left for
+a next run.
+
+**Make** saves them, each through the same checks as any example; one
+refused is named above the list and the rest are still made. Rename or
+rewrite them as you would any other example.
 
 A body the recording cut short is not taken. The summary names the
 request it came from; rewrite it and pick a name before **Save**. An open

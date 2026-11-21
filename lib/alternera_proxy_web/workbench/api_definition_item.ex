@@ -92,7 +92,14 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       and how many it leaves alone) and, confirmed, makes one from the
       schemas for each still without one under the key `generated`
       (`Generate.run/2`),
-      naming any it could not make above the list.
+      naming any it could not make above the list. **From traffic** reads
+      the recorded traffic of the Drift sub-tab's time range in a task
+      (`ApiExamples.FromTraffic.plan/3`) and shows its plan: an example
+      per operation and status seen, under `traffic-<status>`, with the
+      exchange it chose, whether it fits and what it leaves out, and what
+      it cannot make; confirmed, it makes them in a task
+      (`FromTraffic.run/3`). A plan read before a save of the definition
+      is dropped.
     * **Releases**: the definition's releases
       (`ApiDefinitions.Versions.list_for_definition/3`), highest version
       first: version, the revision it was made from, who released it (an
@@ -158,6 +165,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.ApiExample
   alias AlterneraProxy.Pipelines.ApiExamples
+  alias AlterneraProxy.Pipelines.ApiExamples.FromTraffic
   alias AlterneraProxy.Pipelines.ApiExamples.Generate, as: GenerateExamples
   alias AlterneraProxy.Pipelines.ApiExamples.Listing
   alias AlterneraProxy.Pipelines.Pipeline
@@ -597,6 +605,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       # asks to go ahead: nil otherwise, and after any read of the
       # definition, so a plan never outlives the document it was made from.
       generate_plan: nil,
+      # From traffic's plan (`ApiExamples.FromTraffic.plan/3`) with the
+      # time range it read, `%{plan: plan, phrase: phrase}`, while it asks
+      # to go ahead; dropped as Generate's is.
+      traffic_example_plan: nil,
       # The Releases sub-tab's list and preview: nil until the sub-tab is
       # shown; its form's text, kept across a save.
       releases: nil,
@@ -853,6 +865,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
      # pipeline's id, or "METHOD path" of a traffic group), in a task
      # (`add_from_traffic`): kept on the component, as `traffic_checking`.
      |> assign(:adding, nil)
+     # From traffic on the Examples sub-tab while its plan (`:plan`) or
+     # its run (`:run`) reads the traffic in a task: kept on the
+     # component, as `traffic_checking`.
+     |> assign(:traffic_examples, nil)
      |> allow_upload(:openapi,
        # Any file: the import reads JSON or YAML and says when it is
        # neither (`.yaml` has no MIME type the accept filter knows).
@@ -1117,7 +1133,12 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                  compiled: examples_compiled(state)
                ) do
             {:ok, plan} ->
-              push_state(socket, %{state | generate_plan: plan, examples_error: nil})
+              push_state(socket, %{
+                state
+                | generate_plan: plan,
+                  traffic_example_plan: nil,
+                  examples_error: nil
+              })
 
             {:error, reason} ->
               Logger.warning(
@@ -1182,6 +1203,79 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       end
     end)
   end
+
+  # From traffic, first step: the plan, read from the traffic of the
+  # tab's time range (the Drift sub-tab's) in a task, shown to confirm.
+  def handle_event("traffic_examples_plan", _params, socket) do
+    %{state: state, current_user: user} = socket.assigns
+
+    with_write(socket, "make examples from traffic", fn socket ->
+      state = with_examples(%{state | generate_plan: nil, traffic_example_plan: nil}, user)
+
+      case state.examples do
+        :error ->
+          Logger.warning(
+            "#{@log} no examples of #{state.definition.id} read to plan from traffic"
+          )
+
+          push_state(socket, %{state | examples_error: "The examples could not be read."})
+
+        rows ->
+          definition = state.definition
+          examples = Enum.map(rows, & &1.example)
+          compiled = examples_compiled(state)
+          window = traffic_read(state, socket.assigns.timezone)
+          tenant_id = state.tenant_id
+
+          socket
+          |> assign(:traffic_examples, :plan)
+          |> start_async(:traffic_examples_plan, fn ->
+            {{definition.id, definition.revision},
+             FromTraffic.plan(definition, examples,
+               actor: user,
+               tenant: tenant_id,
+               compiled: compiled,
+               traffic: window.opts
+             ), window.phrase}
+          end)
+          |> push_state(%{state | examples_error: nil})
+      end
+    end)
+  end
+
+  # From traffic, confirmed: the plan's examples, made in a task. With no
+  # plan (a read of the definition dropped it), no run.
+  def handle_event(
+        "traffic_examples",
+        _params,
+        %{assigns: %{state: %{traffic_example_plan: nil}}} = socket
+      ),
+      do: push_state(socket, socket.assigns.state)
+
+  def handle_event("traffic_examples", _params, socket) do
+    %{state: %{traffic_example_plan: %{plan: plan}} = state, current_user: user} = socket.assigns
+
+    with_write(socket, "make examples from traffic", fn socket ->
+      definition = state.definition
+      compiled = examples_compiled(state)
+      tenant_id = state.tenant_id
+
+      socket
+      |> assign(:traffic_examples, :run)
+      |> start_async(:traffic_examples_run, fn ->
+        {definition.id,
+         FromTraffic.run(definition, plan.items,
+           actor: user,
+           tenant: tenant_id,
+           compiled: compiled
+         )}
+      end)
+      |> push_state(%{state | traffic_example_plan: nil})
+    end)
+  end
+
+  def handle_event("traffic_examples_cancel", _params, socket),
+    do: push_state(socket, %{socket.assigns.state | traffic_example_plan: nil})
 
   def handle_event("generate_examples_cancel", _params, socket),
     do: push_state(socket, %{socket.assigns.state | generate_plan: nil})
@@ -1686,6 +1780,105 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     socket
     |> assign(:adding, nil)
     |> push_state(%{state | error: "Nothing was added: reading the traffic stopped."})
+  end
+
+  # From traffic's plan, for the definition and revision it was read
+  # for; one read before a save since (which drops every plan) or for a
+  # definition the tab no longer shows is dropped.
+  def handle_async(:traffic_examples_plan, {:ok, {{id, revision}, result, phrase}}, socket) do
+    socket = assign(socket, :traffic_examples, nil)
+    state = socket.assigns.state
+
+    case result do
+      _result when {id, revision} != {state.definition.id, state.definition.revision} ->
+        Logger.info("#{@log} From traffic's plan for #{id} revision #{revision} dropped: stale")
+        {:noreply, socket}
+
+      {:ok, plan} ->
+        push_state(socket, %{
+          state
+          | traffic_example_plan: %{plan: plan, phrase: phrase},
+            generate_plan: nil
+        })
+
+      {:error, reason} ->
+        Logger.warning("#{@log} no examples of #{id} to make from traffic: #{reason}")
+        push_state(socket, %{state | examples_error: reason})
+    end
+  end
+
+  def handle_async(:traffic_examples_plan, {:exit, reason}, socket) do
+    state = socket.assigns.state
+
+    Logger.error(
+      "#{@log} From traffic's plan for API definition #{state.definition.id} stopped: " <>
+        inspect(reason)
+    )
+
+    socket
+    |> assign(:traffic_examples, nil)
+    |> push_state(%{state | examples_error: "Reading the traffic stopped before it finished."})
+  end
+
+  def handle_async(:traffic_examples_run, {:ok, {id, result}}, socket) do
+    socket = assign(socket, :traffic_examples, nil)
+    %{state: state, current_user: user} = socket.assigns
+
+    case result do
+      _result when id != state.definition.id ->
+        {:noreply, socket}
+
+      {:ok, %{created: created, skipped: skipped, failed: failed}} ->
+        Enum.each(failed, fn %{operation: operation, key: key, reason: reason} ->
+          Logger.warning(
+            "#{@log} no example #{key} made from traffic for #{operation} of #{id}: #{reason}"
+          )
+        end)
+
+        error =
+          if failed != [],
+            do:
+              "Not made: " <>
+                Enum.map_join(failed, "; ", &"#{&1.operation} #{&1.key}: #{&1.reason}")
+
+        count = length(created)
+
+        notice =
+          "#{count} #{plural(count, "example")} made from traffic" <>
+            if(skipped != [],
+              do:
+                "; #{length(skipped)} skipped, made elsewhere since: #{Enum.join(skipped, ", ")}",
+              else: ""
+            )
+
+        push_state(socket, with_examples(%{state | examples_error: error}, user), [
+          {:notify, :success, notice}
+        ])
+
+      {:error, reason} ->
+        Logger.error(
+          "#{@log} examples of #{id} of tenant #{state.tenant_id} not made from traffic: " <>
+            reason
+        )
+
+        push_state(socket, %{with_examples(state, user) | examples_error: reason})
+    end
+  end
+
+  def handle_async(:traffic_examples_run, {:exit, reason}, socket) do
+    %{state: state, current_user: user} = socket.assigns
+
+    Logger.error(
+      "#{@log} making examples of API definition #{state.definition.id} from traffic " <>
+        "stopped: #{inspect(reason)}"
+    )
+
+    socket
+    |> assign(:traffic_examples, nil)
+    |> push_state(%{
+      with_examples(state, user)
+      | examples_error: "Making the examples stopped before it finished."
+    })
   end
 
   def handle_async(:traffic_check, {:exit, reason}, socket) do
@@ -2469,6 +2662,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp plural(1, word), do: word
   defp plural(_count, "body"), do: "bodies"
+  defp plural(_count, "operation status"), do: "operation statuses"
   defp plural(_count, word), do: word <> "s"
 
   # ---- Template helpers --------------------------------------------------------
@@ -2834,6 +3028,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       <.examples
         :if={@state.view == "examples"}
         state={@state}
+        traffic_examples={@traffic_examples}
+        timezone={@timezone}
         dom_prefix={@dom_prefix}
         myself={@myself}
       />
@@ -3055,6 +3251,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # ---- Examples ----
 
   attr :state, :map, required: true
+  attr :traffic_examples, :atom, default: nil, doc: "From traffic's task: `:plan`, `:run` or nil"
+  attr :timezone, :string, default: "UTC"
   attr :dom_prefix, :string, required: true
   attr :myself, :any, required: true
 
@@ -3115,6 +3313,22 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         >
           <.icon name="hero-sparkles" class="w-3.5 h-3.5 mr-1" /> Generate examples
         </.alternera_button>
+        <.alternera_button
+          :if={@state.can_write? and @operations != []}
+          id={@dom_prefix <> "api-definition-examples-traffic"}
+          variant="secondary"
+          size="xs"
+          phx-click="traffic_examples_plan"
+          phx-target={@myself}
+          disabled={@traffic_examples != nil}
+          title="Make an example from the recorded traffic for every operation and status seen"
+        >
+          <.icon
+            name={if(@traffic_examples, do: "hero-arrow-path", else: "hero-signal")}
+            class={["w-3.5 h-3.5 mr-1", @traffic_examples && "animate-spin"]}
+          />
+          {if(@traffic_examples == :run, do: "Making examples…", else: "From traffic")}
+        </.alternera_button>
       </div>
       <p class="text-xs text-gray-500 dark:text-gray-300">
         Scenarios of the operations: a request to Try and the responses it expects. Download and
@@ -3125,6 +3339,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         :if={@state.generate_plan}
         id={@dom_prefix <> "api-definition-examples-generate"}
         plan={@state.generate_plan}
+        myself={@myself}
+      />
+
+      <.traffic_example_plan
+        :if={@state.traffic_example_plan}
+        id={@dom_prefix <> "api-definition-examples-traffic"}
+        plan={@state.traffic_example_plan.plan}
+        phrase={@state.traffic_example_plan.phrase}
+        timezone={@timezone}
         myself={@myself}
       />
 
@@ -3258,6 +3481,94 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             Dismiss
           </.alternera_button>
         <% end %>
+      </div>
+    </.callout>
+    """
+  end
+
+  attr :id, :string, required: true, doc: "the From traffic button's id, the plan's prefix"
+  attr :plan, :map, required: true, doc: "`ApiExamples.FromTraffic.plan/3`'s plan"
+  attr :phrase, :string, required: true, doc: "the time range the plan read, in words"
+  attr :timezone, :string, required: true
+  attr :myself, :any, required: true
+
+  # From traffic's plan, asking to go ahead: each example it would make
+  # with the exchange it chose (opening its tab), whether that fits the
+  # schemas and what it leaves out; what it leaves alone and why.
+  defp traffic_example_plan(assigns) do
+    assigns = assign(assigns, :count, length(assigns.plan.items))
+
+    ~H"""
+    <.callout kind={:info} size={:sm} id={@id <> "-plan"}>
+      <div class="space-y-2">
+        <p id={@id <> "-plan-read"}>
+          {@plan.requests} {plural(@plan.requests, "request")} recorded {@phrase}<span :if={
+            @plan.unmatched > 0
+          }>, {@plan.unmatched} under no operation</span>.
+        </p>
+        <%= if @count > 0 do %>
+          <p>
+            Make {@count} {plural(@count, "example")} from them, one for each operation and status:
+          </p>
+          <ul id={@id <> "-plan-items"} class="space-y-1 text-xs">
+            <li :for={item <- @plan.items} id={@id <> "-plan-" <> item.exchange_id}>
+              <span class="font-mono">{item.operation}</span>
+              <code class="font-mono">{item.key}</code>
+              <span class="text-gray-600 dark:text-gray-300">
+                from <.link
+                  navigate={"/search?exchange_id=#{item.exchange_id}"}
+                  data-workbench-open={"exchange:#{item.exchange_id}"}
+                  data-place={"exchange:#{item.exchange_id}"}
+                  title="Open the exchange"
+                  class="text-blue-700 underline decoration-dotted underline-offset-2 hover:decoration-solid dark:text-blue-300"
+                >{exchange_time(item.requested_at, @timezone)}</.link>, {if(item.fits,
+                  do: "fits its schemas",
+                  else: "does not fit its schemas"
+                )}<span :if={item.left_out != []}>; leaves out {Enum.join(item.left_out, ", ")}</span>
+              </span>
+            </li>
+          </ul>
+        <% else %>
+          <p id={@id <> "-plan-none"}>Nothing to make from them.</p>
+        <% end %>
+        <p :if={@plan.more > 0} id={@id <> "-plan-more"}>
+          {@plan.more} more {plural(@plan.more, "operation status")} are left for a next run (at most {FromTraffic.max_examples()} at once).
+        </p>
+        <p :if={@plan.have > 0} id={@id <> "-plan-have"}>
+          {@plan.have} {if(@plan.have == 1,
+            do: "operation status has its example already and is",
+            else: "operation statuses have their example already and are"
+          )} left alone.
+        </p>
+        <div :if={@plan.unmade != []} id={@id <> "-plan-unmade"}>
+          <p>Not made:</p>
+          <ul class="space-y-0.5 text-xs">
+            <li :for={%{group: group, reason: reason} <- @plan.unmade}>
+              <span class="font-mono">{group}</span>: {reason}
+            </li>
+          </ul>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <.alternera_button
+            :if={@count > 0}
+            id={@id <> "-confirm"}
+            variant="primary"
+            size="xs"
+            phx-click="traffic_examples"
+            phx-target={@myself}
+          >
+            Make {@count} {plural(@count, "example")}
+          </.alternera_button>
+          <.alternera_button
+            id={@id <> "-cancel"}
+            variant="secondary"
+            size="xs"
+            phx-click="traffic_examples_cancel"
+            phx-target={@myself}
+          >
+            {if(@count > 0, do: "Cancel", else: "Dismiss")}
+          </.alternera_button>
+        </div>
       </div>
     </.callout>
     """
