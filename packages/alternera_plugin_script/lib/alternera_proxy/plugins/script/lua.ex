@@ -102,6 +102,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   handed to `Jason` unchanged.
   """
 
+  require Logger
   require Record
 
   alias AlterneraProxy.Plugin.Error, as: PluginError
@@ -347,11 +348,38 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # with "attempt to call a nil value". Lua defines it as `local f; f =
   # function() … end`, so the parse tree is rewritten to that before the
   # rest of the compiler sees it (`local_functions/1`).
+  #
+  # Luerl parses `goto` and `::label::` but its normaliser has no clause for
+  # them and raises, so a source holding either is refused with its line
+  # before it gets there (`goto_line/1`). Any other raise in the compiler
+  # is a refusal too, logged, never a crash of the step's save.
   defp compile(source) do
     with {:ok, parsed} <- :luerl_comp.string(source, [:to_parse, :return]) do
-      :luerl_comp.chunk(local_functions(parsed), [:return])
+      case goto_line(parsed) do
+        nil -> compile_tree(parsed)
+        line -> {:error, [{line, __MODULE__, :goto}], []}
+      end
     end
   end
+
+  defp compile_tree(parsed) do
+    :luerl_comp.chunk(local_functions(parsed), [:return])
+  rescue
+    error ->
+      Logger.warning("Script: Luerl could not compile a script: #{Exception.message(error)}")
+      {:error, [{1, __MODULE__, :compiler}], []}
+  end
+
+  # The line of the first `goto` or label in the parse tree, or nil.
+  defp goto_line({kind, line, {:NAME, _, _}}) when kind in [:goto, :label], do: line
+  defp goto_line(nodes) when is_list(nodes), do: Enum.find_value(nodes, &goto_line/1)
+  defp goto_line(node) when is_tuple(node), do: node |> Tuple.to_list() |> goto_line()
+  defp goto_line(_leaf), do: nil
+
+  @doc false
+  # The text of the compile errors `compile/1` adds (`compile_message/1`).
+  def format_error(:goto), do: "goto and labels are not supported"
+  def format_error(:compiler), do: "the script could not be compiled"
 
   defp local_functions(nodes) when is_list(nodes) do
     Enum.flat_map(nodes, fn

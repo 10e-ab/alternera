@@ -678,6 +678,24 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
   end
 
   describe "errors" do
+    test "goto and labels are refused at save with their line, never a crash" do
+      for source <- [
+            "local i = 0\n::top:: i = i + 1\nif i < 3 then goto top end",
+            "for i = 1, 2 do\n  goto continue\n  ::continue::\nend"
+          ] do
+        assert {:error, [message]} =
+                 Script.init(%{
+                   "direction" => "response",
+                   "language" => "lua",
+                   "source" => source
+                 })
+
+        assert message =~ "line 2: goto and labels are not supported"
+      end
+
+      assert Lua.check("local goto_count = 1") == :ok
+    end
+
     test "a runtime error skips with its line" do
       assert {:error, :script_error, "line 3: " <> message} =
                capture(fn -> run("local a = 1\nlocal t = nil\nreturn t.field") end)
