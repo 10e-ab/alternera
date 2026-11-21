@@ -44,6 +44,12 @@ defmodule AlterneraProxy.PluginWasmFramework.HostCalls do
   the step's own body from then on (what `body_read` gives). Its failure
   is an error of the callee's type, scrubbed of what the run read.
 
+  A module uploaded into a step (`uses` set) names its own parameters in
+  the first argument of a store, `pipeline.call`, `tenant.var` or
+  `tenant.secret` call; `Uses.translate/3` turns them into the names its
+  step binds and refuses what the module did not declare (`not_declared`)
+  or the step did not bind (`not_bound`), before anything is read.
+
   `log` writes the message, scrubbed of what the run read from secret
   stores and cut to 1024 bytes, to the proxy's log at info with the
   tenant, pipeline and step; at most 50 lines a run, the rest are
@@ -58,6 +64,7 @@ defmodule AlterneraProxy.PluginWasmFramework.HostCalls do
   alias AlterneraProxy.Plugin.Provisional.Reads
   alias AlterneraProxy.Plugin.Provisional.SecretReads
   alias AlterneraProxy.Plugin.Provisional.Store
+  alias AlterneraProxy.PluginWasmFramework.Uses
 
   @max_log_bytes 1024
   @max_log_lines 50
@@ -77,7 +84,8 @@ defmodule AlterneraProxy.PluginWasmFramework.HostCalls do
             context: %{},
             logged: 0,
             dropped_logs: 0,
-            files: %{}
+            files: %{},
+            uses: nil
 
   @typedoc """
   A run's host state: what it may reach (`access`, the store tenant and
@@ -101,12 +109,20 @@ defmodule AlterneraProxy.PluginWasmFramework.HostCalls do
   def call(op, arg, state) do
     case Jason.decode(arg) do
       {:ok, args} when is_list(args) ->
-        op |> serve(args, state) |> answer(state)
+        case translate(op, args, state.uses) do
+          {:ok, args} -> op |> serve(args, state) |> answer(state)
+          {:error, type, message} -> {{:error, type, message}, state}
+        end
 
       _other ->
         {{:error, "invalid_argument", "#{op}: the argument is not a JSON array"}, state}
     end
   end
+
+  # A module uploaded into a step reaches only what it declares, by its
+  # own parameter names, which its step's bindings turn into real ones.
+  defp translate(_op, args, nil), do: {:ok, args}
+  defp translate(op, args, uses), do: Uses.translate(op, args, uses)
 
   defp answer({:ok, values, state}, _state) do
     case Jason.encode_to_iodata(values) do

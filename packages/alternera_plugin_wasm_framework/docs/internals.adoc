@@ -47,11 +47,16 @@ call runs in a worker process of its own, in a fresh store and instance
 that are never reused, so nothing a script leaves in its memory or
 globals reaches the next call, and the worker's exit frees them at once.
 The store has a WASI context with no arguments, environment, files or
-standard streams (what the guest writes to them is discarded) and a store
-memory limit of `memory_bytes`. The worker calls `_initialize` when the
+standard streams (what the guest writes to them is discarded) and store
+limits: `memory_bytes` of memory, one memory, one instance, at most 4
+tables and 1,000,000 table elements, so a module cannot take memory
+through tables the memory limit does not see. The worker calls `_initialize` when the
 module exports it, writes the input through the guest's `alternera_alloc`
 and calls the export. An allocator that cannot get even the input's room
-answers 0, and the call ends as `:memory_limit` there.
+answers 0, and the call ends as `:memory_limit` there. A guest whose
+language aborts on a refused allocation (Rust's does) traps instead;
+when it exports `alternera_allocation_refused` and that answers 1 after
+the trap, the call ends as `:memory_limit` too.
 
 The worker relays each host call (`alternera.host_call`,
 `alternera.body_read`) to the process that called `call/5`, which serves
@@ -74,7 +79,11 @@ application, therefore lets one guest fewer run than there are threads
 (the processors the node may use, held to a container's CPU quota; the
 package's `max_running_calls` env replaces the number, and it is at
 least one).
-A call takes a slot for its worker before the worker starts, waiting
+Slots are shared fairly between tenants (the `tenant` of the call's
+limits, `nil` for none): a freed slot goes to the waiting tenant that
+holds the fewest, and among equals to the one that has waited longest.
+There is no setting and no cap; a lone tenant may take every slot. A
+call takes a slot for its worker before the worker starts, waiting
 within its deadline (waiting counts against its time, and a call that
 gets none is a time-out); the slot goes back when the worker exits, so a
 killed worker leaks none. The calling process gives the slot back while
@@ -104,7 +113,7 @@ a store memory error when the guest grows is `:memory_limit`.
 
 The interface is version 0, `c_src/alternera_guest.h` for guest
 authors; a module that lacks `alternera_abi`, `alternera_alloc`,
-`alternera_run` or `memory`, or whose `alternera_abi` does not answer 0,
+`alternera_run`, `alternera_check` or `memory`, or whose `alternera_abi` does not answer 0,
 is refused when it is prepared.
 
 The guest exports `alternera_alloc(len) -> ptr`, `alternera_run(ptr,
@@ -149,6 +158,15 @@ it is refused, and `alternera_reply` answers status 4 whatever the script
 did with the failure, so a script that catches its out-of-memory error
 and returns still ends as `memory_limit`. `alternera_check` answers a
 JSON array of `{"line", "message"}`, empty when the source compiles.
+
+A module may declare what it uses in a custom section named
+`alternera.uses` (<<wasm-framework-uploads>>); the header's
+`ALTERNERA_USES(json)` writes it, and `alternera_no_problems()` is a
+`check` that accepts any configuration. A Rust crate,
+`guest/rust/alternera-guest/`, gives the same interface to Rust guests:
+`export!(run, check)` (check optional), `uses!`/`uses_json!` for the
+section, an allocator that sets the refusal flag, and the host calls as
+functions. It is not published.
 
 The package's test guest (`test/guest/test_guest.c`) is no interpreter:
 its source picks one fixed behaviour (return a text, read a body in
@@ -233,6 +251,13 @@ with `store_value_too_large` before it is copied in. A `pipeline.call`
 runs within the call's deadline with the runner's handle; a body the
 callee changed is the step's own body from then on, and the callee's
 failure is an error of its type.
+
+A step whose module declares its parameters (<<wasm-framework-uploads>>)
+gives `HostCalls` the declaration and the step's bindings (`uses`): every
+operation but `log` then goes through `Uses.translate/3`, which swaps the
+parameter name in the first argument for the bound name, or refuses the
+call with `not_declared` (a name or a store operation the section does
+not declare) or `not_bound`.
 
 A read from a store the tenant marked secret is noted by the SDK's
 `Provisional.SecretReads` (<<plugin-sdk-secret-reads>>), as Script's
@@ -328,8 +353,115 @@ each line (`"[]"` clears the marks).
 
 The editor sends the pipeline editor only the framework's keys
 (`direction`, `source`, `target` or `targets`, `reads_body`,
-`memory_limit`), and only when they changed. A read-only editor refuses
-every event and logs it.
+`memory_limit`, and a step module's `module` and `bindings`), and only
+when they changed. A read-only editor refuses every event and logs it.
+
+For a language with `step_module?: true` (<<wasm-framework-uploads>>)
+the editor draws a Module block above the Configuration toggle, and its
+LiveComponent's `mount/1` calls `StepEditor.mount/2`, which allows one
+upload, `:module` (`.wasm`, at most the plugin's
+`upload_settings().max_bytes`, `auto_upload`); for any other language
+`mount/2` leaves the socket as it is. The step editor renders inside the
+pipeline editor's form and forms cannot nest, so the upload's empty form
+(`module_upload_validate`) is teleported to the page's `body`
+(`Phoenix.Component.portal/1`) and the file input names it through its
+`form` attribute. Without a module the block is a drop zone with a
+picker; with one it is the module's card: its name, its size, who
+uploaded it and when (`Files.info/3`, read in `update` once per digest
+and kept), the short digest with a copy button, and Replace, which opens
+the picker. A digest the tenant does not store gets a warning. A
+finished upload is read (`consume_uploaded_entry/3`) and handed to
+`Upload.accept/5` off the LiveView (`start_async(:accept_module, ...)`),
+the block saying Checking meanwhile; an accepted module is written as
+`module` with the bindings of the parameters it still declares
+(`StepEditor.kept_bindings/2`), a refusal is shown in its own words and
+leaves the settings alone. Under the card, one row per declared
+parameter (`Uses.params/1`, from the compiled module when this node has
+it, else from the declaration stored in the file's `meta`) carries a
+picker of the tenant's stores (`store_names`), pipelines (`pipelines`),
+variables or secrets (`Plugin.Secret.names/1`, read once), reported as
+`bind` and written to `bindings`; a save's refusal naming a parameter
+stands under its row. The source is labelled Configuration text, and is
+checked with the step's module (`Language.check_with/3`) when this node
+has it compiled; otherwise only the save checks it.
+
+[[wasm-framework-uploads]]
+=== Modules uploaded into a step
+
+A `%Language{}` with `step_module?: true` has no `.wasm` of its own: the
+user uploads one into each step. Its settings hold the module as
+`module: {digest: "sha256:<hex>", name}` and the parameters' bindings
+under `bindings`, by kind (`stores`, `pipelines`, `variables`,
+`secrets`, each a map of parameter name to real name); the module's
+size is not kept, and the source is the module's configuration, checked
+on save by the module's `alternera_check` (blank is passed as `""`).
+`describe/1` gives "Request: WebAssembly module, transform.wasm,
+sha256:9f2c1a07…" and nothing else of the file.
+
+`PluginWasmFramework.Upload.accept/5` takes the file the editor
+uploads. It reads the module's outline with `ModuleFile` (sections,
+imports, exports, memories, start function, custom sections; no
+compile) and refuses, each with a text of its own that names no engine:
+uploads turned off on the node, an upload with no signed-in user, a file over the size cap, a file that is
+not a core module (a component, another version), an import other than
+`alternera.host_call`, `alternera.body_read` and WASI preview 1
+functions, a start function, no memory or more than one, a shared or
+64-bit memory, a minimum memory over the node's ceiling, a missing
+export of the interface, and a malformed `alternera.uses` section. A
+file the tenant stored before is taken without compiling. A new one
+counts against the tenant's compiles a minute on this node (an ETS
+sliding window), compiles, must answer interface version 0 within 5 s,
+and is stored with `Plugin.Provisional.Files.put/5` (the host keeps
+files by tenant, plugin and SHA-256, and refuses a file past the
+tenant's quota). The plugin gives the guards through `upload_settings/0`.
+
+A start function is refused because it runs while the module is
+instantiated, before the epoch deadline is armed: a start function
+that loops kept a processor busy after its prepare had timed out, for
+good. Shared memory and multi-memory are refused because the engine's
+defaults (Wasmtime 47's; wasmex sets only `memory64` off and the
+component model on) accept them, and the memory limit counts one
+32-bit memory.
+
+`Uses` reads the `alternera.uses` section: a JSON object of at most
+16 KiB, at most one such section, with `stores` (each name mapped to the
+operations used on it: `get`, `put`, `update`, `delete`, `list`),
+`pipelines`, `variables` and `secrets` (lists of names), each name
+`[A-Za-z0-9_.-]{1,64}`. A save refuses a declared parameter the step
+does not bind and a binding the module does not declare, each problem
+naming the parameter. A module with no section may only log, and the
+refusal of any other call says a strip step may have removed the
+section. The step's signature carries each bound variable as `{{NAME}}`
+and each bound secret as `{{secret.NAME}}` at `["bindings", kind]`, so
+the release manifest lists them, and `pipelines_called/1` answers the
+bound pipelines. A renamed pipeline is not renamed in the bindings: the
+binding then names a pipeline that no longer exists until the step is
+bound again. `stores/1` answers every bound store as both read and
+written, since the operations are in the module and not the settings,
+and `rename/4` rewrites a store binding that names the old store and
+answers `:unknown` for any other kind.
+
+`UploadedModules` keeps the node's compiled uploads in an ETS table by
+digest, bounded by the size of their files (`:uploaded_cache_bytes` in
+the framework's env, 256 MiB), dropping the least recently used when a
+new one does not fit. It compiles one module at a time per node, uploads
+and cache misses alike, in its GenServer; a step waits at most its time
+left less 200 ms, and never more than 30,000 ms, and then fails with
+`module_not_ready`, while the compile finishes for the next call. The
+wait comes out of the step's time: the run's limits are computed from
+what is left after it. Each compile is logged with its
+tenant and emitted as `[:alternera_proxy, :wasm_module, :compile]`
+(`duration_ms`, `bytes`; `tenant_id`, `reason` `:upload` or `:miss`).
+There is no disk cache.
+
+The compiled module is shared by digest, so a run first checks that its
+tenant stored the file: a node-local set of `{tenant, digest}` pairs,
+filled from `Files.info/3` on the first run of each pair; a tenant that
+did not store it fails with `module_not_found`. When a step is checked on
+save no tenant is known, so `init/2` reads the bytes by digest alone
+(`Files.any_bytes/2`) to run the check, and the host refuses, on save and
+on import, a step whose digest its tenant has not stored
+(`Plugin.Provisional.Files`'s `pinned_files/1`).
 
 [[wasm-framework-kit]]
 === The kit

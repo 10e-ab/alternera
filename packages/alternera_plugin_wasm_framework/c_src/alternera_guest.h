@@ -12,8 +12,9 @@
  *
  * Use it as a single-header library: include it anywhere, and in exactly
  * one C file define ALTERNERA_GUEST_IMPLEMENTATION before including it.
- * That file then defines the exports `alternera_abi` and `alternera_alloc`;
- * the guest defines `alternera_run` and `alternera_check` itself.
+ * That file then defines the exports `alternera_abi`, `alternera_alloc`
+ * and `alternera_allocation_refused`; the guest defines `alternera_run`
+ * and `alternera_check` itself.
  *
  * Exports the proxy calls:
  *
@@ -24,7 +25,13 @@
  *       (reply_ptr << 32) | reply_len of the reply frame
  *   int64_t alternera_check(int32_t ptr, int32_t len)
  *       compile only; ptr/len is the source, the result points at a JSON
- *       array of {"line": n, "message": "..."} (empty when it compiles)
+ *       array of {"line": n, "message": "..."} (empty when it compiles;
+ *       line is null for a problem of the whole source). A guest with
+ *       nothing to check answers alternera_no_problems().
+ *   int32_t alternera_allocation_refused(void)  optional: after a trap the
+ *       proxy calls it, and 1 (an allocation was refused during the call)
+ *       makes the call end as memory_limit instead of a trap. For a guest
+ *       whose language aborts on a refused allocation.
  *   memory, and _initialize (a reactor's, unless the module is
  *   pre-initialised)
  *
@@ -81,6 +88,32 @@
  * a flag on a refusal; alternera_reply then answers
  * ALTERNERA_ALLOCATION_REFUSED whatever the script did after, and the
  * proxy fails the step with memory_limit.
+ *
+ * Named parameters, the custom section `alternera.uses`. A module a user
+ * uploads into a step declares the host resources it reaches as named
+ * parameters, which the step binds to the tenant's stores, pipelines,
+ * variables and secrets. The section's content is UTF-8 JSON, every key
+ * optional:
+ *
+ *   {"stores": {"sessions": ["get", "put"]}, "pipelines": ["enrich"],
+ *    "variables": ["region"], "secrets": ["api_key"]}
+ *
+ * `stores` maps a parameter to the operations it is used for, from get,
+ * put, update, delete and list; the others list parameter names. A name
+ * is 1 to 64 characters of A-Z a-z 0-9 _ . - and a module carries at most
+ * one such section. The guest passes its own parameter name as the first
+ * argument of a host call (`store.get` with ["sessions", key],
+ * `pipeline.call` with ["enrich", inputs], `tenant.var` with ["region"],
+ * `tenant.secret` with ["api_key"]); the host translates it through the
+ * step's bindings and refuses a name or an operation the section does not
+ * declare. `log` is always allowed, and is the only host call a module
+ * without the section may make. Write the section with ALTERNERA_USES, in
+ * one C file:
+ *
+ *   ALTERNERA_USES("{\"stores\":{\"sessions\":[\"get\",\"put\"]}}");
+ *
+ * A language plugin's interpreter does not carry the section: its step
+ * reaches what the script names.
  */
 #ifndef ALTERNERA_GUEST_H
 #define ALTERNERA_GUEST_H
@@ -109,6 +142,24 @@
 #define ALTERNERA_HOST_REFUSED (-1)
 
 #define ALTERNERA_EXPORT(name) __attribute__((export_name(name)))
+
+/*
+ * Writes the custom section `alternera.uses` from one JSON string literal,
+ * at file scope, without its terminating NUL. Use it once in a module:
+ * the linker joins sections of one name from several files into one,
+ * which would no longer be JSON.
+ *
+ * It is assembler, not a variable: clang puts a variable given
+ * __attribute__((section(".custom_section.NAME"))) in a data segment, not
+ * in a custom section. Stringifying the literal escapes its quotes and
+ * backslashes for the assembler's .ascii, so the section holds the
+ * literal's text as C reads it.
+ */
+#define ALTERNERA_STRINGIFY_(x) #x
+#define ALTERNERA_USES(json)                                    \
+  __asm__(".section .custom_section.alternera.uses,\"\",@\n"    \
+          ".ascii " ALTERNERA_STRINGIFY_(json) "\n"             \
+          ".text\n")
 
 __attribute__((import_module("alternera"), import_name("host_call"))) int64_t
 alternera_host_call(const char *op, int32_t op_len, const char *arg, int32_t arg_len);
@@ -165,6 +216,12 @@ int64_t alternera_reply(int status, int flags, alternera_bytes a, alternera_byte
 /* A buffer as the value alternera_check returns, 0 when refused. */
 int64_t alternera_pack(const char *ptr, size_t len);
 
+/* What alternera_check returns when the source has no problem: []. */
+int64_t alternera_no_problems(void);
+
+/* The export: 1 when an allocation was refused during this call. */
+int32_t alternera_allocation_refused(void);
+
 #ifdef ALTERNERA_GUEST_IMPLEMENTATION
 
 #include <stdlib.h>
@@ -199,6 +256,10 @@ void *alternera_mem_realloc(void *ptr, size_t len) {
 void alternera_mem_free(void *ptr) { free(ptr); }
 
 ALTERNERA_EXPORT("alternera_abi") int32_t alternera_abi(void) { return ALTERNERA_ABI; }
+
+ALTERNERA_EXPORT("alternera_allocation_refused") int32_t alternera_allocation_refused(void) {
+  return alternera_refused_flag;
+}
 
 ALTERNERA_EXPORT("alternera_alloc") int32_t alternera_alloc(int32_t len) {
   return (int32_t)(uintptr_t)alternera_mem_alloc(len > 0 ? (size_t)len : 1);
@@ -273,6 +334,12 @@ static char alternera_refused_reply[2 + 4 * 4] = {ALTERNERA_ALLOCATION_REFUSED, 
 
 int64_t alternera_pack(const char *ptr, size_t len) {
   return (int64_t)(((uint64_t)(uint32_t)(uintptr_t)ptr << 32) | (uint64_t)(uint32_t)len);
+}
+
+static const char alternera_no_problems_json[2] = {'[', ']'};
+
+int64_t alternera_no_problems(void) {
+  return alternera_pack(alternera_no_problems_json, sizeof(alternera_no_problems_json));
 }
 
 int64_t alternera_reply(int status, int flags, alternera_bytes a, alternera_bytes b,

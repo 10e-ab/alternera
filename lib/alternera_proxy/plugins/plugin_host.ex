@@ -180,6 +180,16 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   defdelegate error_map(error), to: Error, as: :to_map
 
   @impl true
+  defdelegate plugin_file_put(tenant_id, plugin_id, bytes, meta, opts),
+    to: AlterneraProxy.Plugins.PluginFiles,
+    as: :put
+
+  @impl true
+  defdelegate plugin_file_get(tenant_id, plugin_id, digest, what),
+    to: AlterneraProxy.Plugins.PluginFiles,
+    as: :get
+
+  @impl true
   defdelegate store_get(tenant, name, key), to: PluginStore, as: :get
 
   @impl true

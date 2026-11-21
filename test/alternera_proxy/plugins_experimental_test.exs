@@ -46,11 +46,12 @@ defmodule AlterneraProxy.PluginsExperimentalTest do
     assert :error = PluginRegistry.fetch("command")
   end
 
-  test "with the flag on Map, Command and JavaScript are installed after the shipped plugins" do
+  test "with the flag on Map, Command, JavaScript and WebAssembly module are installed after the shipped plugins" do
     Application.put_env(:alternera_proxy, :experimental_plugins, true)
 
     assert PluginRegistry.all() ==
-             PluginRegistry.shipped() ++ [Plugins.Map, Plugins.Command, Plugins.Javascript]
+             PluginRegistry.shipped() ++
+               [Plugins.Map, Plugins.Command, Plugins.Javascript, Plugins.WasmModule]
 
     assert {:ok, Plugins.Map} = PluginRegistry.fetch("map")
   end

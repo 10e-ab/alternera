@@ -36,7 +36,10 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   the request's method and URL, whatever its key says, looks up GET and HEAD
   only, and keeps what `AlterneraProxy.Plugin.Test.ResponseCacheFill`
   observed in the calling process; a dry run reads and never fills, and a
-  response is kept when its status is one the cache keeps.
+  response is kept when its status is one the cache keeps. Stored files
+  (`Plugin.Provisional.Files`) live in the calling process, or in the
+  process it was started from (`$callers`), so a task a test starts sees
+  them; the uploader is the user id given.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -549,5 +552,69 @@ defmodule AlterneraProxy.Plugin.Test.Host do
       {:ok, text} -> {:ok, text <> "\n"}
       {:error, error} -> {:error, Exception.message(error)}
     end
+  end
+
+  @files {__MODULE__, :files}
+
+  @impl true
+  def plugin_file_put(tenant_id, plugin_id, bytes, meta, opts) do
+    files = files()
+    digest = :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
+    key = {tenant_id, plugin_id, digest}
+
+    used =
+      for {{^tenant_id, ^plugin_id, _d}, file} <- files, reduce: 0, do: (sum -> sum + file.size)
+
+    limit = Keyword.get(opts, :max_tenant_bytes)
+
+    cond do
+      Map.has_key?(files, key) ->
+        {:ok, %{digest: digest, size: byte_size(bytes), new?: false}}
+
+      is_integer(limit) and used + byte_size(bytes) > limit ->
+        {:error, :quota, %{used: used, limit: limit}}
+
+      true ->
+        file = %{
+          digest: digest,
+          size: byte_size(bytes),
+          meta: meta,
+          bytes: bytes,
+          uploaded_by: Keyword.get(opts, :uploaded_by),
+          inserted_at: DateTime.utc_now()
+        }
+
+        Process.put(@files, Map.put(files, key, file))
+        {:ok, %{digest: digest, size: byte_size(bytes), new?: true}}
+    end
+  end
+
+  @impl true
+  def plugin_file_get(tenant_id, plugin_id, digest, what) do
+    found =
+      Enum.find_value(files(), fn
+        {{tenant, ^plugin_id, ^digest}, file} when tenant_id in [nil, tenant] -> file
+        _other -> nil
+      end)
+
+    case {found, what} do
+      {nil, _what} -> :not_found
+      {file, :bytes} -> {:ok, file.bytes}
+      {file, :info} -> {:ok, Map.delete(file, :bytes)}
+    end
+  end
+
+  defp files do
+    [self() | Process.get(:"$callers", [])]
+    |> Enum.find_value(%{}, fn pid ->
+      if pid == self() do
+        Process.get(@files)
+      else
+        case Process.info(pid, :dictionary) do
+          {:dictionary, dict} -> List.keyfind(dict, @files, 0) |> then(&(&1 && elem(&1, 1)))
+          nil -> nil
+        end
+      end
+    end)
   end
 end

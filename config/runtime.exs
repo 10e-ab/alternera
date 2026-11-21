@@ -268,6 +268,32 @@ if env = System.get_env("PIPELINE_EXECUTION_BUFFER_ENABLED") do
   config :alternera_proxy, pipeline_execution_buffer_enabled: env == "true"
 end
 
+# The WebAssembly module plugin's guards on uploads (defaults in
+# AlterneraProxy.Plugins.WasmModule.upload_settings/0): uploads on, 8 MiB a
+# module, 10 new modules a tenant compiles a minute on a node, 256 MiB of a
+# tenant's stored modules. The framework keeps up to 256 MiB of compiled
+# uploaded modules per node (UploadedModules). Not applied under test.
+if config_env() != :test do
+  wasm_module =
+    [
+      if(env = System.get_env("ALTERNERA_WASM_MODULE_UPLOADS_ENABLED"),
+        do: {:uploads_enabled, env != "false"}
+      ),
+      if(val = env_int.("ALTERNERA_WASM_MODULE_MAX_BYTES"), do: {:max_module_bytes, val}),
+      if(val = env_int.("ALTERNERA_WASM_MODULE_UPLOADS_PER_MINUTE"),
+        do: {:uploads_per_minute, val}
+      ),
+      if(val = env_int.("ALTERNERA_WASM_MODULE_TENANT_BYTES"), do: {:max_tenant_bytes, val})
+    ]
+    |> Enum.reject(&is_nil/1)
+
+  if wasm_module != [], do: config(:alternera_plugin_wasm_module, wasm_module)
+
+  if val = env_int.("ALTERNERA_WASM_UPLOADED_CACHE_BYTES") do
+    config :alternera_plugin_wasm_framework, uploaded_cache_bytes: val
+  end
+end
+
 # Web sign-in throttle (Accounts.SignInThrottle; on by default). "false" turns
 # off both the per-address and per-account limits, for installations that
 # rate-limit sign-in in front of the app. Not applied under test, where

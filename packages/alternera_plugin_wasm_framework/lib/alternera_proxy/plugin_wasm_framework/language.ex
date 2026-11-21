@@ -125,6 +125,38 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   as Script does. The guest's memory at the end of the call is the
   step's summary `memory` ("3 of 4 MiB").
 
+  ## A module uploaded into the step
+
+  A language with `step_module?: true` runs no shipped interpreter: the
+  user uploads a compiled module into the step (`PluginWasmFramework.Upload`,
+  stored through `Plugin.Provisional.Files`), and the step's settings pin
+  it by digest:
+
+    * `module`: `%{"digest" => "sha256:<hex>", "name" => "transform.wasm"}`;
+      the digest alone decides which file runs, the name is the step's
+      label for it;
+    * `bindings`: for each kind (`stores`, `pipelines`, `variables`,
+      `secrets`), the module's declared parameter names to the tenant's
+      real names (`PluginWasmFramework.Uses`); a save refuses a declared
+      parameter left unbound;
+    * `source` is the step's configuration text, handed to the module as
+      the request frame's source and checked on save by its
+      `alternera_check`; empty is an empty text, not "do nothing".
+
+  A run checks first that the step's tenant stored the file
+  (`Files.info/3`, remembered per node), so a step never runs a digest
+  only another tenant uploaded, though the compiled module is shared by
+  digest (`UploadedModules`). On a miss the module compiles before the
+  call, one compile at a time on the node, waiting at most
+  the step's time left less a margin, and at most
+  `UploadedModules.compile_wait_ms/0` (then `module_not_ready`); the
+  wait comes out of the time the run then has. Host calls go through the
+  module's declaration and the step's bindings (`Uses.translate/3`).
+  `init/1` has no tenant: it checks the configuration and the bindings
+  against the file found by digest alone (`Files.any_bytes/2`); that the
+  tenant stored it is checked by the application when the pipeline is
+  saved (`pinned_files/1`).
+
   ## Memory and the held-bytes budget
 
   Before the call the step claims what it brings into the call against
@@ -146,6 +178,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Analysis
   alias AlterneraProxy.Plugin.Provisional.Calls
+  alias AlterneraProxy.Plugin.Provisional.Files
   alias AlterneraProxy.Plugin.Provisional.Reads
   alias AlterneraProxy.Plugin.Provisional.SecretReads
   alias AlterneraProxy.Plugin.Provisional.Store
@@ -157,15 +190,18 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   alias AlterneraProxy.PluginWasmFramework.MemoryLimit
   alias AlterneraProxy.PluginWasmFramework.Modules
   alias AlterneraProxy.PluginWasmFramework.Runtime
+  alias AlterneraProxy.PluginWasmFramework.UploadedModules
+  alias AlterneraProxy.PluginWasmFramework.Uses
 
-  @enforce_keys [:plugin, :name, :module_path, :editor_mode, :starter, :editor]
+  @enforce_keys [:plugin, :name, :editor_mode, :starter, :editor]
   defstruct [
     :plugin,
     :name,
-    :module_path,
     :editor_mode,
     :starter,
     :editor,
+    module_path: nil,
+    step_module?: false,
     help: nil,
     format_worker: nil,
     body_factor: 8
@@ -187,6 +223,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
     * `format_worker`: the static path of the Web Worker the Format
       button formats the source with (`"/assets/js/js_format_worker.js"`);
       nil, no Format button;
+    * `step_module?`: true for a step whose module the user uploads into
+      the step (`module_path` nil): see "A module uploaded into the step";
     * `body_factor`: the multiple of the body a Body × memory limit
       starts at, and takes when a setting names none: about what the
       interpreter needs for a JSON body it decodes and encodes again
@@ -195,7 +233,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   @type t :: %__MODULE__{
           plugin: module(),
           name: String.t(),
-          module_path: Path.t(),
+          module_path: Path.t() | nil,
+          step_module?: boolean(),
           editor_mode: String.t(),
           starter: %{request: String.t(), response: String.t()},
           editor: AlterneraProxy.Plugin.editor(),
@@ -205,6 +244,9 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
         }
 
   @keys ~w(direction source target targets reads_body memory_limit)
+  @step_module_keys ~w(module bindings)
+  @digest ~r/\Asha256:([0-9a-f]{64})\z/
+  @max_name_bytes 255
   @max_source_bytes 64 * 1024
   # The runtime's deadline is the step's time left less this: wasmex
   # answers nothing at a timeout, so the call ends a little after its
@@ -223,7 +265,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   request does not wait 150 to 500 ms for it.
   """
   @spec load(t()) :: {:ok, Modules.t()} | {:error, String.t()}
-  def load(%__MODULE__{module_path: path}), do: Modules.load(path)
+  def load(%__MODULE__{module_path: path}) when is_binary(path), do: Modules.load(path)
 
   ## Settings
 
@@ -276,6 +318,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
     settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
 
     with :ok <- known_keys(lang, settings),
+         {:ok, step_module} <- step_module(lang, settings, check?),
          {:ok, direction, access} <- direction(lang, settings["direction"]),
          {:ok, reads_body?} <- reads_body(lang, settings["reads_body"]),
          {:ok, memory} <-
@@ -284,9 +327,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
              lang
            ),
          {:ok, target, rows} <- targets(lang, settings, direction, access),
-         {:ok, source} <- source(lang, settings["source"], check?) do
+         {:ok, source} <- source(lang, settings["source"], check?, step_module) do
       {:ok,
        %{
+         step_module: step_module,
          direction: direction,
          answer?: access == :answer,
          source: source,
@@ -308,7 +352,9 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
     do: {:error, ["#{name} settings must be an object"]}
 
   defp known_keys(lang, settings) do
-    case Map.keys(settings) -- @keys do
+    keys = if lang.step_module?, do: @keys ++ @step_module_keys, else: @keys
+
+    case Map.keys(settings) -- keys do
       [] ->
         :ok
 
@@ -382,11 +428,92 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
 
   defp whole_body(_lang, _target), do: :ok
 
-  defp source(_lang, nil, _check?), do: {:ok, nil}
+  # The uploaded module a step pins and its bindings. With `check?` the
+  # module is found by digest (compiled when this node has not yet) and
+  # the bindings checked against what it declares; a load checks the
+  # shape only, and the run checks the rest.
+  defp step_module(%__MODULE__{step_module?: false}, _settings, _check?), do: {:ok, nil}
 
-  defp source(lang, source, check?) when is_binary(source) do
+  defp step_module(lang, settings, check?) do
+    with {:ok, digest, name} <- module_setting(lang, settings["module"]),
+         {:ok, bindings} <- prefixed_bindings(lang, settings["bindings"]),
+         {:ok, entry} <- if(check?, do: any_entry(lang, digest), else: {:ok, nil}),
+         :ok <- if(entry, do: bound(lang, entry.uses, bindings), else: :ok) do
+      {:ok, %{digest: digest, name: name, bindings: bindings, entry: entry}}
+    end
+  end
+
+  defp module_setting(lang, nil),
+    do: {:error, "#{lang.name} needs a module: upload a compiled .wasm file into the step"}
+
+  defp module_setting(lang, %{} = module) do
+    module = Map.new(module, fn {key, value} -> {to_string(key), value} end)
+
+    with [] <- Map.keys(module) -- ~w(digest name),
+         digest when is_binary(digest) <- module["digest"],
+         [_all, hex] <- Regex.run(@digest, digest),
+         name when is_binary(name) and name != "" and byte_size(name) <= @max_name_bytes <-
+           module["name"] do
+      {:ok, hex, name}
+    else
+      [_ | _] = unknown ->
+        {:error, "#{lang.name} module: unknown key(s) #{Enum.join(Enum.sort(unknown), ", ")}"}
+
+      _other ->
+        {:error,
+         ~s(#{lang.name} module must be {"digest": "sha256:<64 hex digits>", "name": "file.wasm"})}
+    end
+  end
+
+  defp module_setting(lang, _other), do: module_setting(lang, :bad)
+
+  defp prefixed_bindings(lang, bindings) do
+    case Uses.bindings(bindings) do
+      {:ok, bindings} -> {:ok, bindings}
+      {:error, message} -> {:error, "#{lang.name} " <> message}
+    end
+  end
+
+  defp bound(lang, uses, bindings) do
+    case Uses.check_bindings(uses, bindings) do
+      [] -> :ok
+      problems -> {:error, Enum.map(problems, &"#{lang.name}: #{&1}")}
+    end
+  end
+
+  # The module by digest alone, whichever tenant stored it: a save has no
+  # tenant here (see the moduledoc).
+  defp any_entry(lang, digest) do
+    plugin_id = lang.plugin.__plugin__().id
+
+    case UploadedModules.fetch(digest, fn -> any_bytes(plugin_id, digest) end) do
+      {:ok, entry} ->
+        {:ok, entry}
+
+      :not_ready ->
+        {:error,
+         "#{lang.name}: the module is still being compiled on this node; save again shortly"}
+
+      {:error, message} ->
+        {:error, "#{lang.name} module sha256:#{digest}: #{message}"}
+    end
+  end
+
+  defp any_bytes(plugin_id, digest) do
+    case Files.any_bytes(plugin_id, digest) do
+      {:ok, bytes} -> {:ok, bytes}
+      :not_found -> {:error, "no such module is stored"}
+      {:error, message} -> {:error, "it could not be read (#{message})"}
+    end
+  end
+
+  # A module's configuration is checked by the module, empty or not.
+  defp source(lang, nil, check?, %{} = step_module), do: source(lang, "", check?, step_module)
+  defp source(_lang, nil, _check?, nil), do: {:ok, nil}
+
+  defp source(lang, source, check?, step_module) when is_binary(source) do
     cond do
-      String.trim(source) == "" ->
+      step_module == nil and String.trim(source) == "" ->
         {:ok, nil}
 
       byte_size(source) > @max_source_bytes ->
@@ -400,18 +527,31 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
         {:ok, source}
 
       true ->
-        case check(lang, source) do
-          :ok ->
-            {:ok, source}
-
-          {:error, problems} ->
-            {:error, Enum.map(problems, &"#{lang.name} does not compile: #{&1}")}
-        end
+        checked(lang, source, step_module)
     end
   end
 
-  defp source(lang, other, _check?),
+  defp source(lang, other, _check?, _step_module),
     do: {:error, "#{lang.name} source must be text, got #{inspect(other, limit: 3)}"}
+
+  # A module's configuration is checked by the module, a source by the
+  # language's.
+  defp checked(lang, source, nil) do
+    case check(lang, source) do
+      :ok -> {:ok, source}
+      {:error, problems} -> {:error, Enum.map(problems, &"#{lang.name} does not compile: #{&1}")}
+    end
+  end
+
+  defp checked(lang, source, step_module) do
+    case check_with(lang, step_module.entry.module, source) do
+      :ok ->
+        {:ok, source}
+
+      {:error, problems} ->
+        {:error, Enum.map(problems, &"#{lang.name} configuration is refused: #{&1}")}
+    end
+  end
 
   @doc """
   Compiles `source` without running it (the module's `alternera_check`):
@@ -419,19 +559,27 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   """
   @spec check(t(), String.t()) :: :ok | {:error, [String.t()]}
   def check(%__MODULE__{} = lang, source) do
+    case load(lang) do
+      {:ok, module} -> check_with(lang, module, source)
+      {:error, message} -> {:error, ["the language module is not available: #{message}"]}
+    end
+  end
+
+  @doc """
+  As `check/2`, with the module given: a module uploaded into a step
+  (`UploadedModules`) checks its configuration this way.
+  """
+  @spec check_with(t(), Modules.t(), String.t()) :: :ok | {:error, [String.t()]}
+  def check_with(%__MODULE__{}, module, source) do
     limits = %{timeout_ms: @check_time_ms, memory_bytes: MemoryLimit.ceiling_mib() * 1_048_576}
 
-    with {:ok, module} <- load(lang),
-         {{:ok, json}, _stats, _state} <-
+    with {{:ok, json}, _stats, _state} <-
            module.runtime.call(module.prepared, "alternera_check", source, limits, no_host()),
          :ok <- Frame.decode_check(json) do
       :ok
     else
       {:error, problems} when is_list(problems) ->
         {:error, Enum.map(problems, fn {line, message} -> at_line(line, message) end)}
-
-      {:error, message} when is_binary(message) ->
-        {:error, ["the language module is not available: #{message}"]}
 
       {other, _stats, _state} ->
         {:error, ["the source could not be checked: #{failure_text(other)}"]}
@@ -445,7 +593,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
 
   @doc "`Response: JavaScript, 12 lines`."
   @spec describe(t(), term()) :: String.t()
-  def describe(%__MODULE__{name: name}, settings) when is_map(settings) do
+  def describe(%__MODULE__{name: name} = lang, settings) when is_map(settings) do
     settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
 
     direction =
@@ -465,15 +613,34 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
           "no source"
       end
 
-    "#{direction}: #{name}, #{lines}"
+    if lang.step_module?,
+      do: "#{direction}: #{name}, #{module_label(settings["module"])}",
+      else: "#{direction}: #{name}, #{lines}"
   end
 
   def describe(%__MODULE__{name: name}, _settings), do: "#{name}: none"
+
+  defp module_label(%{"digest" => "sha256:" <> hex, "name" => file}) when is_binary(file),
+    do: "#{file}, sha256:#{String.slice(hex, 0, 8)}…"
+
+  defp module_label(_none), do: "no module"
 
   @doc "The settings a new step starts with on `side`: the language's starter."
   @spec initial_settings(t(), :request | :response) :: map()
   def initial_settings(%__MODULE__{starter: starter}, side),
     do: %{"source" => Map.fetch!(starter, side), "reads_body" => true}
+
+  @doc """
+  The digests of the stored files a step's settings pin
+  (`Plugin.Provisional.Files.pinned_files/1`): its module's.
+  """
+  @spec pinned_files(map()) :: [String.t()]
+  def pinned_files(settings) do
+    case settings["module"] || settings[:module] do
+      %{"digest" => "sha256:" <> hex} -> [hex]
+      _none -> []
+    end
+  end
 
   @doc "The settings schema (`AlterneraProxy.Plugin.settings_schema/0`)."
   @spec settings_schema(t()) :: [AlterneraProxy.Plugin.schema_field()]
@@ -529,6 +696,20 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   `fail` names cannot be read from a source the proxy does not parse.
   """
   @spec raises(t(), map()) :: [String.t() | :others]
+  def raises(%__MODULE__{step_module?: true}, _settings),
+    do: [
+      "script_error",
+      "timeout",
+      "memory_limit",
+      "invalid_result",
+      "body_too_large",
+      "module_not_found",
+      "module_not_ready",
+      "not_declared",
+      "not_bound",
+      :others
+    ]
+
   def raises(_lang, _settings),
     do: ["script_error", "timeout", "memory_limit", "invalid_result", "body_too_large", :others]
 
@@ -555,6 +736,81 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   @spec pipelines_called(map()) :: [String.t()]
   def pipelines_called(_settings), do: []
 
+  @doc """
+  For a module uploaded into the step: the pipelines its bindings name,
+  the only ones it can call, so the flow draws them and a cycle check
+  sees them. A renamed pipeline is not renamed in the bindings: the
+  binding then names a pipeline that no longer exists, and the call
+  answers `not_found` until the step is bound again.
+  """
+  @spec bound_pipelines(map()) :: [String.t()]
+  def bound_pipelines(settings), do: settings |> bound_names("pipelines") |> Enum.sort()
+
+  @doc """
+  For a module uploaded into the step: the named stores its bindings
+  name, as `{reads, writes}` (`Plugin.Provisional.Analysis.stores/1`).
+  The operations a module declares on a store are in the module, not in
+  the settings, so every bound store counts as read and written.
+  """
+  @spec bound_stores(map()) :: {[String.t()], [String.t()]}
+  def bound_stores(settings) do
+    names = settings |> bound_names("stores") |> Enum.sort()
+    {names, names}
+  end
+
+  @doc """
+  For a module uploaded into the step: `settings` with every store
+  binding that names `old` naming `new` (`Plugin.Provisional.Analysis.rename/4`).
+  A store is the only name of the proxy's the bindings hold that
+  `stores/1` reports, so any other kind is `:unknown`.
+  """
+  @spec rename_bound(map(), atom() | tuple(), String.t(), String.t()) :: {:ok, map()} | :unknown
+  def rename_bound(settings, :store, old, new) do
+    key = if Map.has_key?(settings, :bindings), do: :bindings, else: "bindings"
+
+    case Map.get(settings, key) do
+      %{} = bindings ->
+        {:ok, Map.put(settings, key, rename_in_kind(bindings, "stores", old, new))}
+
+      _none ->
+        {:ok, settings}
+    end
+  end
+
+  def rename_bound(_settings, _kind, _old, _new), do: :unknown
+
+  defp rename_in_kind(bindings, kind, old, new) do
+    key =
+      if Map.has_key?(bindings, String.to_existing_atom(kind)),
+        do: String.to_existing_atom(kind),
+        else: kind
+
+    case Map.get(bindings, key) do
+      %{} = names ->
+        Map.put(
+          bindings,
+          key,
+          Map.new(names, fn {param, name} -> {param, if(name == old, do: new, else: name)} end)
+        )
+
+      _none ->
+        bindings
+    end
+  end
+
+  defp bound_names(settings, kind) do
+    case settings["bindings"] || settings[:bindings] do
+      %{} = bindings ->
+        case Map.get(bindings, kind) || Map.get(bindings, String.to_existing_atom(kind)) do
+          %{} = names -> names |> Map.values() |> Enum.filter(&is_binary/1) |> Enum.uniq()
+          _none -> []
+        end
+
+      _none ->
+        []
+    end
+  end
+
   @doc "True: a script may read a tenant variable by a name built at run time."
   @spec tenant_vars_unseen?(map()) :: boolean()
   def tenant_vars_unseen?(settings), do: source_of(settings) != nil
@@ -578,10 +834,44 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   `Content-Type`.
   """
   @spec signature(map(), Signature.t()) :: Signature.t()
-  def signature(settings, derived) do
+  def signature(settings, derived), do: signature(nil, settings, derived)
+
+  @doc """
+  As `signature/2`, for `lang`: a module uploaded into the step reads the
+  tenant variables and secrets its bindings name and no others, so they
+  are its templates (a save checks them, a release lists them), and it
+  reads the tenant's variables only when it binds one.
+  """
+  @spec signature(t() | nil, map(), Signature.t()) :: Signature.t()
+  def signature(%__MODULE__{step_module?: true}, settings, derived) do
+    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+    variables = bound_names(settings, "variables")
+    secrets = bound_names(settings, "secrets")
+
+    templates =
+      Enum.map(variables, &template("{{#{&1}}}", "variables")) ++
+        Enum.map(secrets, &template("{{secret.#{&1}}}", "secrets"))
+
+    derived = %{
+      derived
+      | templates: derived.templates ++ templates,
+        tenant_vars: variables != [] or secrets != [],
+        secret_references: secrets != []
+    }
+
+    signature_of(settings, %{derived | reads_any: true})
+  end
+
+  def signature(_lang, settings, derived) do
     settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
     derived = %{derived | reads_any: true, tenant_vars: true, secret_references: true}
+    signature_of(settings, derived)
+  end
 
+  defp template(text, kind),
+    do: %{text: text, at: ["bindings", kind], secrecy: :secret, label: nil}
+
+  defp signature_of(settings, derived) do
     case place(settings) do
       {direction, access, target} ->
         own = own_location(direction)
@@ -612,7 +902,6 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
     lang = %__MODULE__{
       plugin: nil,
       name: "",
-      module_path: "",
       editor_mode: "",
       starter: %{},
       editor: nil
@@ -699,15 +988,20 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
     whole_body? = target == own_location(opts.direction)
     mode = if string_target?(target), do: :string, else: :value
     body_bytes = if body, do: Body.size(Body.wrap(body)), else: 0
-    limits = limits(opts, context, body_bytes)
 
-    with {:ok, module} <- module(lang),
+    # A wait for an uploaded module compiled on a miss comes out of the
+    # step's time left, so compile and run together answer in time.
+    waited_from = System.monotonic_time(:millisecond)
+
+    with {:ok, module, uses} <- module(lang, opts, context),
+         context = less_time(context, System.monotonic_time(:millisecond) - waited_from),
+         limits = limits(opts, context, body_bytes),
          {:ok, frame} <- frame(opts, context, view, body, mode) do
       case Host.claim_held_bytes(IO.iodata_length(frame) + body_bytes, 1) do
         {:ok, claim} ->
           try do
             started = System.monotonic_time(:microsecond)
-            host = host(opts, context, body, limits, mode)
+            host = host(opts, context, body, limits, mode, uses)
 
             {result, stats, state} =
               module.runtime.call(module.prepared, "alternera_run", frame, limits, host)
@@ -735,18 +1029,97 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
           claim_refused(kind, message, context)
       end
     else
+      {:failure, failure} ->
+        failure
+
       {:error, message} when is_binary(message) ->
         warn(lang, context, "could not run: #{message}")
         {:error, :script_error, "the #{lang.name} module could not run the script: #{message}"}
     end
   end
 
-  defp module(lang) do
+  defp module(%__MODULE__{step_module?: true} = lang, %{step_module: step_module}, context) do
+    tenant_id = Map.get(context, :tenant_id)
+    plugin_id = lang.plugin.__plugin__().id
+    digest = step_module.digest
+    read = fn -> tenant_bytes(tenant_id, plugin_id, digest) end
+
+    wait = compile_wait(context)
+
+    with :ok <- owned(lang, tenant_id, plugin_id, digest, context) do
+      case UploadedModules.fetch(digest, read, %{tenant_id: tenant_id, wait_ms: wait}) do
+        {:ok, entry} ->
+          {:ok, entry.module, {entry.uses, step_module.bindings}}
+
+        :not_ready ->
+          warn(lang, context, "module sha256:#{digest} was not compiled in time")
+
+          {:failure,
+           {:error, :module_not_ready,
+            "the module was still being compiled after #{wait} ms; " <>
+              "the next request runs it once it is ready"}}
+
+        {:error, message} ->
+          {:error, "the uploaded module sha256:#{digest} is not available (#{message})"}
+      end
+    end
+  end
+
+  defp module(lang, _opts, _context) do
     case load(lang) do
-      {:ok, module} -> {:ok, module}
+      {:ok, module} -> {:ok, module, nil}
       {:error, message} -> {:error, "the language module is not available (#{message})"}
     end
   end
+
+  # Whether the step's tenant stored the file: asked once per node and
+  # remembered, never answered by the compiled cache, which is shared.
+  defp owned(lang, tenant_id, plugin_id, digest, context) do
+    if UploadedModules.owned?(tenant_id, digest) do
+      :ok
+    else
+      case is_binary(tenant_id) && Files.info(tenant_id, plugin_id, digest) do
+        {:ok, _info} ->
+          UploadedModules.own(tenant_id, digest)
+
+        error ->
+          if match?({:error, _message}, error),
+            do: Logger.error("Could not look up module sha256:#{digest}: #{inspect(error)}")
+
+          warn(lang, context, "module sha256:#{digest} is not stored for this tenant")
+
+          {:failure,
+           {:error, :module_not_found,
+            "the module sha256:#{digest} is not stored for this tenant; upload it into the step again"}}
+      end
+    end
+  end
+
+  defp tenant_bytes(tenant_id, plugin_id, digest) do
+    case Files.bytes(tenant_id, plugin_id, digest) do
+      {:ok, bytes} -> {:ok, bytes}
+      :not_found -> {:error, "no such module is stored"}
+      {:error, message} -> {:error, "it could not be read (#{message})"}
+    end
+  end
+
+  # How long a step waits for its module to compile: the step's time
+  # left less the margin, so the step still answers in time, at most
+  # `UploadedModules.compile_wait_ms/0`.
+  defp compile_wait(context) do
+    case Map.get(context, :time_left_ms) do
+      ms when is_integer(ms) ->
+        ms |> Kernel.-(@deadline_margin_ms) |> max(1) |> min(UploadedModules.compile_wait_ms())
+
+      _none ->
+        UploadedModules.compile_wait_ms()
+    end
+  end
+
+  defp less_time(%{time_left_ms: ms} = context, spent) when is_integer(ms) and spent > 0,
+    do: %{context | time_left_ms: max(ms - spent, 1)}
+
+  defp less_time(context, _spent), do: context
 
   defp side(:request), do: :request
   defp side(:response), do: :response
@@ -762,7 +1135,11 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
         else: max(div(time_left, 2), 1)
 
     Map.merge(
-      %{timeout_ms: timeout, memory_bytes: MemoryLimit.bytes(opts.memory, body_bytes)},
+      %{
+        timeout_ms: timeout,
+        memory_bytes: MemoryLimit.bytes(opts.memory, body_bytes),
+        tenant: Map.get(context, :tenant_id)
+      },
       Map.get(context, :runtime_limits) || %{}
     )
   end
@@ -771,7 +1148,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
     Frame.request(opts.source, env(opts, context, view, body, mode))
   end
 
-  defp host(opts, context, body, limits, mode) do
+  defp host(opts, context, body, limits, mode, uses) do
     own = side(opts.direction)
 
     state =
@@ -784,7 +1161,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
         own: own,
         max_value_bytes: limits.memory_bytes,
         deadline: System.monotonic_time(:millisecond) + limits.timeout_ms,
-        context: context
+        context: context,
+        uses: uses
       )
 
     %{state: state, call: &HostCalls.call/3, body: &HostCalls.body/4}

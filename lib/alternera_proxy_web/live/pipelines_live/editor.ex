@@ -1590,6 +1590,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       call_targets={@call_targets}
                       granted_proxy_users={@granted_proxy_users}
                       store_names={assigns[:store_names] || []}
+                      current_user_id={assigns[:current_user] && @current_user.id}
                       api_definitions={assigns[:api_definitions] || []}
                       shared_names={assigns[:shared_names] || %{}}
                       configured_by={assigns[:configured_by] || %{}}

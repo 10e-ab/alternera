@@ -68,8 +68,14 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
   @settle_ms 5_000
 
   @engine_key {__MODULE__, :engine}
-  @required_exports ~w(alternera_abi alternera_alloc alternera_run memory)
+  @required_exports ~w(alternera_abi alternera_alloc alternera_run alternera_check memory)
   @abi 0
+
+  # What a store may hold besides its memory: a module may declare a table
+  # with millions of elements or more than one memory, which the memory
+  # limit does not count. One instance, one memory, a few tables.
+  @max_tables 4
+  @max_table_elements 1_000_000
 
   @enforce_keys [:module, :initialize?]
   defstruct [:module, :initialize?]
@@ -118,8 +124,13 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
 
   defp compile(store, wasm) do
     case Module.compile(store, wasm) do
-      {:ok, module} -> {:ok, module}
-      {:error, reason} -> {:error, "the module does not compile: #{reason}"}
+      {:ok, module} ->
+        {:ok, module}
+
+      {:error, reason} ->
+        # The runtime's reason names its own internals: logged, not shown.
+        Logger.warning("A WebAssembly module did not compile: #{reason}")
+        {:error, "the module does not compile"}
     end
   end
 
@@ -173,7 +184,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
     call = %{ref: ref, worker: worker, monitor: monitor, host: host, deadline: deadline}
 
     # The slot is the worker's: it goes back when the worker exits.
-    case Slots.acquire(worker, deadline) do
+    tenant = Map.get(limits, :tenant)
+    call = Map.put(call, :tenant, tenant)
+
+    case Slots.acquire(worker, tenant, deadline) do
       {:ok, slot} ->
         send(worker, {ref, :go})
         serve(Map.put(call, :slot, slot), deadline + @caller_slack_ms)
@@ -194,7 +208,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
         {reply, state} = host_reply(call.host, request)
         call = %{call | host: %{call.host | state: state}}
 
-        case Slots.acquire(worker, call.deadline) do
+        case Slots.acquire(worker, call.tenant, call.deadline) do
           {:ok, slot} ->
             send(worker, {ref, :host_reply, reply})
             serve(%{call | slot: slot}, deadline)
@@ -263,7 +277,13 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
   # The outcome, and the store and memory of a guest that may still be
   # unwinding from its interrupt.
   defp work(prepared, export, input, limits, link, deadline) do
-    store_limits = %StoreLimits{memory_size: limits.memory_bytes}
+    store_limits = %StoreLimits{
+      memory_size: limits.memory_bytes,
+      memories: 1,
+      instances: 1,
+      tables: @max_tables,
+      table_elements: @max_table_elements
+    }
 
     with {:ok, store} <- Store.new_wasi(%WasiOptions{}, store_limits, engine()),
          {:ok, instance} <- instantiate(store, prepared.module),
@@ -275,10 +295,28 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
         # The store may still be unwinding the interrupted guest: its size
         # is not asked for.
         :timeout -> {{:timeout, no_stats()}, {store, memory}}
-        outcome -> {{outcome, %{memory_bytes: Memory.size(store, memory)}}, nil}
+        {:error, {:trap, _}} = trap -> {{refused(call, trap), stats(store, memory)}, nil}
+        outcome -> {{outcome, stats(store, memory)}, nil}
       end
     else
       {:error, _reason} = error -> {{runtime_error(error), no_stats()}, nil}
+    end
+  end
+
+  defp stats(store, memory), do: %{memory_bytes: Memory.size(store, memory)}
+
+  # A trap after a refused allocation is the memory limit, when the guest
+  # says so: a language that aborts on a refused allocation cannot answer
+  # it in its reply.
+  defp refused(call, trap) do
+    case Instance.function_export_exists(
+           call.store,
+           call.instance,
+           "alternera_allocation_refused"
+         ) &&
+           invoke(call, "alternera_allocation_refused", []) do
+      {:ok, [1]} -> :memory_limit
+      _other -> trap
     end
   end
 

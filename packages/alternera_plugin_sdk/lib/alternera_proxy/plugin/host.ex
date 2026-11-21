@@ -17,7 +17,8 @@ defmodule AlterneraProxy.Plugin.Host do
   upstream is told of (`Plugin.Provisional.Identity`) are the
   application's. A step's settings checked against the
   flow (`Plugin.Provisional.Checks`) are checked with the application's own
-  conditions and cache vocabulary. A map is written as YAML
+  conditions and cache vocabulary. A file a user uploads into a step
+  (`Plugin.Provisional.Files`) is kept in the application's storage. A map is written as YAML
   (`write_yaml/1`) by the application's writer. The SDK asks
   through this behaviour, so it names no module of the application. The
   application names the implementation under `:host`:
@@ -123,6 +124,12 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback response_cache_give_up(term()) :: :ok
   @callback sign_caller(map(), map()) :: {:ok, String.t()} | {:error, String.t()}
   @callback write_yaml(map()) :: {:ok, String.t()} | {:error, String.t()}
+  @callback plugin_file_put(String.t(), String.t(), binary(), map(), keyword()) ::
+              {:ok, %{digest: String.t(), size: non_neg_integer(), new?: boolean()}}
+              | {:error, :quota, %{used: non_neg_integer(), limit: non_neg_integer()}}
+              | {:error, String.t()}
+  @callback plugin_file_get(String.t() | nil, String.t(), String.t(), :info | :bytes) ::
+              {:ok, map() | binary()} | :not_found | {:error, String.t()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()

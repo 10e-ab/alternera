@@ -474,6 +474,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 step_id={@node.step_id}
                 cache_ids={[]}
                 store_names={@store_names || []}
+                current_user_id={@current_user && @current_user.id}
                 api_definitions={@api_definitions || []}
                 shared_names={shared_names(@shared_names, @flow, @node)}
                 configured={
