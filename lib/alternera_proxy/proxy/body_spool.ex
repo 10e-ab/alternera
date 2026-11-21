@@ -552,6 +552,32 @@ defmodule AlterneraProxy.Proxy.BodySpool do
 
   def remove_edited(_opts, _name), do: :ok
 
+  @doc """
+  Feeds `bytes` and closes the file: the body (`to_body/1`), or
+  `{:error, cause}` (`:spool_failed`, `:disk_budget`) with the spool given
+  up, its partial file and its disk claim gone. For a body whose bytes
+  are all in hand, as the runner's copy of a body a step left is.
+  """
+  @spec write_all(t(), iodata()) :: {:ok, Body.t()} | {:error, :spool_failed | :disk_budget}
+  def write_all(%__MODULE__{} = spool, bytes) do
+    case feed(spool, bytes) do
+      {:ok, spool} ->
+        case to_body(spool) do
+          {:ok, body} ->
+            {:ok, body}
+
+          {:error, :spool_failed} ->
+            Logger.error("Body spool #{spool.record_id} could not be closed; it is given up")
+            discard(spool)
+            {:error, :spool_failed}
+        end
+
+      # `feed/2` removed the partial file and gave its claim back.
+      {:error, cause, _recovered} ->
+        {:error, cause}
+    end
+  end
+
   @doc "Gives the spool up: closes and removes its file, if it has one, and its disk claim."
   @spec discard(t()) :: :ok
   def discard(%__MODULE__{tee: tee} = spool) do

@@ -701,7 +701,9 @@ defmodule AlterneraProxy.BodyStorage do
 
   # `<exchange>-held-<side>` and the suffixes the codecs add to a side
   # (`-raw`, `-decoded`, `-entity`), or a step wrote a body to
-  # (`-edited-N`, `Plugin.Host.open_body_spool/2`), or a streamed rewrite's
+  # (`-edited-N`, `Plugin.Host.open_body_spool/2`) or the runner wrote the
+  # body a step left in memory out to (`-edited-N`, `Pipelines.Runner`'s
+  # `settle_body/4`), `N` unique per file, or a streamed rewrite's
   # `streamed-request` / `streamed-response` side (the H1 and H2 codecs'
   # body-as-sent copy of a Transform filter), then `generate_file_path/4`'s `_`
   # before the URL's endpoint. The record id has no `_`, so a recorded
@@ -715,7 +717,8 @@ defmodule AlterneraProxy.BodyStorage do
 
   @doc """
   Whether `path` names a file a step wrote the body it leaves to
-  (`Plugin.Host.open_body_spool/2`, side `<side>-edited-N`).
+  (`Plugin.Host.open_body_spool/2`) or the runner wrote it out to
+  (`Pipelines.Runner`'s `settle_body/4`), side `<side>-edited-N`.
   """
   @spec edited_file?(Path.t()) :: boolean()
   def edited_file?(path), do: Regex.match?(@edited_file, Path.basename(path))

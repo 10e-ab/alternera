@@ -2,7 +2,10 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
   @moduledoc """
   A compressed body held as a file is decoded into a spool of its own
   (`hold.spool`), never read whole into memory; the decoded file is
-  released unless the result carries it.
+  released unless the result carries it. A body the steps leave over the
+  threshold goes on in a file the runner wrote it out to, released here
+  when the result does not carry it, and read whole to be compressed
+  again only under a held-bytes claim.
   """
   # async: false: the storage directory is the global :storage_paths config.
   use ExUnit.Case, async: false
@@ -74,6 +77,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
   defp decoded_files,
     do: Path.wildcard(Path.join(BodyStorage.date_dir(@tenant_id, Date.utc_today()), "*-decoded*"))
 
+  defp edited_files,
+    do: Path.wildcard(Path.join(BodyStorage.date_dir(@tenant_id, Date.utc_today()), "*-edited*"))
+
   test "a gzip file over the threshold decodes into a spooled file", %{scratch: scratch} do
     plain = :binary.copy("abcdefgh", 1_000)
     entity = file_body(scratch, :zlib.gzip(plain))
@@ -96,16 +102,100 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
     assert Path.basename(path) =~ "-held-request-decoded"
   end
 
-  test "a changed body comes back inline and the decoded file is gone", %{scratch: scratch} do
+  test "a changed body over the threshold goes on in the runner's file, the decoded file gone",
+       %{scratch: scratch} do
     plain = :binary.copy("a", 8_000)
     entity = file_body(scratch, :zlib.gzip(plain))
 
-    assert {:ok, {:inline, encoded}, {:inline, decoded}, _, nil} =
+    # The steps' body is written out (`Runner`'s `settle_body/3`) and read
+    # back whole, under a claim, only to be compressed again.
+    assert {:ok, {:inline, encoded}, {:file, path, _size} = decoded, _, nil} =
              BodyRewrite.rewrite(entity, "gzip", hold(100_000), pipelines(@append), :request)
 
-    assert decoded == plain <> "!"
+    assert File.read!(path) == plain <> "!"
+    assert Path.basename(path) =~ "-held-request-edited-"
     assert :zlib.gunzip(encoded) == plain <> "!"
     assert decoded_files() == []
+    assert HeldBytesBudget.stats().held_bytes == 0
+
+    BodySpool.release_body(decoded)
+    assert edited_files() == []
+  end
+
+  test "a file the runner made is released when a step answers after the edit",
+       %{scratch: scratch} do
+    entity = file_body(scratch, :binary.copy("a", 8_000))
+
+    answering = [
+      Map.merge(
+        %{id: Ecto.UUID.generate()},
+        Runner.prepare(%{
+          on_receive: [
+            %{"plugin" => "transform", "settings" => %{"actions" => @append}},
+            %{"plugin" => "respond", "settings" => %{"status" => 201, "body" => "answered"}}
+          ]
+        })
+      )
+    ]
+
+    assert {:unchanged, _outcomes, %{stop: %{status: :respond}}} =
+             BodyRewrite.rewrite(
+               entity,
+               nil,
+               hold(100_000),
+               answering,
+               :request,
+               "text/plain",
+               Runner.exchange(nil)
+             )
+
+    assert edited_files() == []
+  end
+
+  describe "a file body compressed again" do
+    setup do
+      before = HeldBytesBudget.set_limit(10_000)
+      on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+    end
+
+    test "is claimed at twice its size; a refusal sends the original and drops the file",
+         %{scratch: scratch} do
+      entity = file_body(scratch, :zlib.gzip(:binary.copy("a", 8_000)))
+
+      # As a hold the budget refuses: not held, the original goes on.
+      assert {:skip, "held-bytes budget"} =
+               BodyRewrite.rewrite(
+                 entity,
+                 "gzip",
+                 hold(100_000),
+                 bypassing(pipelines(@append)),
+                 :request
+               )
+
+      assert edited_files() == []
+      assert decoded_files() == []
+    end
+
+    test "a refusing pipeline's step fails as the budget's load: 503 with Retry-After",
+         %{scratch: scratch} do
+      entity = file_body(scratch, :zlib.gzip(:binary.copy("a", 8_000)))
+
+      assert {:unchanged, [[outcome]], %{stop: stop}} =
+               BodyRewrite.rewrite(
+                 entity,
+                 "gzip",
+                 hold(100_000),
+                 pipelines(@append),
+                 :request,
+                 "text/plain",
+                 Runner.exchange(nil)
+               )
+
+      assert outcome.error_type == "body_unavailable"
+      assert stop.error.status == 503
+      assert stop.error.retry_after_ms == 2_000
+      assert edited_files() == []
+    end
   end
 
   test "an unchanged body leaves no decoded file", %{scratch: scratch} do

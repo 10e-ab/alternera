@@ -8107,7 +8107,9 @@ and `{:file, path, size}` over it. The file is
 `BodyStorage.generate_file_path/4`'s, in the tenant's date directory,
 under the record id `"<exchange>-held-<side>"` (`request`, `response`,
 `request-entity` for an H1 chunked body unwrapped, `request-decoded` and
-`response-decoded` for a coded body decoded, `call-raw` and `call` for a
+`response-decoded` for a coded body decoded, `request-edited-N` and
+`response-edited-N` for a body a step left that the runner wrote out,
+below, `call-raw` and `call` for a
 Request step's response), so partition and tenant cleanup take it with
 the recorded bodies and it never collides with the recorder's
 `-rewritten-` copies. It is written as it is fed, without a cipher,
@@ -8138,27 +8140,83 @@ from its file. A step whose plugin says `body_handles: true` (Request,
 reads what it needs itself. A step whose plugin says
 `own_body_handle: true` (Script) gets its own body unread when it is a
 file (`own_handle?/2`), and the rest of its view read for it. A step's
-result is mostly a binary: a rewritten body is in memory, in the step's
-task and then in the codec until it is written, up to the hold's cap,
-and the spool bounds the held input, not the output. The exception is a
-step that writes its result to a file of its own: the runner passes the
-hold's spool options down (`run_body/6`'s `spool:`, which
-`BodyRewrite` gives from `hold.spool`) as the step context's
+result is mostly a binary: a rewritten body is in memory in the step's
+task. A step may write its result to a file of its own: the runner
+passes the hold's spool options down (`run_body/6`'s `spool:`, which
+`BodyRewrite.run_opts/2` gives from `hold.spool`) as the step context's
 `body_spool`, and `Plugin.Host.open_body_spool/2` opens
 `BodySpool.open_edited/2` on them, the record id
 `"<exchange>-held-<side>-edited-<n>"` with the phase's threshold capped
 at 64 KiB (a step's own claim counts what it keeps in memory, the hold's
-does not), no memory claim, no recording and no size cap, its bytes counted against the disk budget as
-any spool's are (Script's per-record run on a file,
-xref:plugins.adoc#script-plugin[Script]). `run_body/6` notes each such
-file a step returns or writes as its body (`note_made/2`,
-`BodyStorage.edited_file?/1`) and, when the phase ends or raises,
-releases every one the phase's result does not carry and the exchange
-does not keep as its request body (`release_made/1`), so a file a later
-step replaced goes then, not when it was replaced. A file the result
-carries is the caller's, released with the hold's other files.
+does not), no memory claim, no recording and no size cap, its bytes
+counted against the disk budget as any spool's are (Script's per-record
+run on a file, xref:plugins.adoc#script-plugin[Script]). `run_body/6`
+notes each such file a step returns or writes as its body
+(`note_made/3`, `BodyStorage.edited_file?/1`) with the frame scope it
+was made in, and releases it by the rules below.
 `BodySpool.remove_edited/2` takes away what a failed step's process
 wrote and could not discard.
+
+When the phase spools, the runner also writes a body a step left in
+memory that is larger than the spool threshold out to a file of its own
+as the step ends (`settle_body/4`, after the step's writes and
+`within_cap/3`),
+under the side `<side>-edited-N` (`N` from `System.unique_integer/1`, so
+each edit has its own file), claiming its whole size from the disk
+budget at once (`:declared`). It does so only for a body that goes on
+as the step left it (`goes_on?/2`): within the phase's cap, or past it
+in a pipeline that warns, and within `HeldDiskBudget.body_max_bytes/0`;
+a body past the cap that a bypassing or refusing pipeline drops stays in
+memory and is never written. The steps after it, the encoding and the
+send take the handle, and a document the step built over the bytes is
+put on the file (`JsonDoc.on_handle/2`), so nothing scans it again.
+
+The bytes are written in a task of their own under
+`AlterneraProxy.TaskSupervisor`, stopped at the step's time left as it
+started (`held_step/4`'s deadline): a stopped write fails the step
+`timeout` and its partial file and claim go (`remove_partial/1`, by the
+record id). A refused claim or a failed write fails the step with the
+answer a hold that cannot spool gives (`Unheld.spool/1`:
+`body_unavailable`, 503 with `Retry-After: 2` on the request side, 502
+on the response side), the frame as it was before the step; it never
+falls back to memory. Only `run_body/6` keeps the list of files it made
+(in its process dictionary, each with the frame scope it was made in): a
+pipeline a Script calls runs in the step's task, and its body stays in
+memory.
+
+A file goes once nothing can name it. When the runner writes a step's
+body out and the step's input was a file made in its own frame's scope,
+or in a call nested in it whose body came back, that input is released
+at once (`release_superseded/3`), unless it is the value a called
+pipeline hands back (`last_value`); so a run of edits holds about two
+copies on disk, not one per edit. A replaced file the runner does not
+write over waits for the end of the phase. A file made in an
+outer scope than the step's waits, since the caller's frame, put back
+when a call fails, may still hold it. When a For each iteration ends
+(`item_done/4`), the files made in its scope go (`release_scope/2`),
+except the outer frame's body. Whatever is left is released when the
+phase ends, except the result's body and the request body the exchange
+keeps. The result's file is the codec's, as a decoded spool is:
+`BodyRewrite` releases it where it drops the result (a step answered or
+failed, a body over the cap, one that cannot be encoded again, a secret
+that cannot be resolved, `release_dropped/3`), and `rewrite/7` given a
+binary reads it back and releases it. A preview and a pipeline test run
+pass no `spool`, so their bodies stay binaries.
+
+A file the runner makes never holds a stamped secret reference, so a
+door sends a file body to the upstream as it is (`wire_body/2`) and to
+the client without unstamping (`client_body/2`). In an exchange whose
+`secrets` name no part nothing is searched; in one that names any, the
+bytes are searched once for the marks (`WireSecrets.may_hold_stamp?/1`,
+a raw or percent-encoded `{{secret.`), and bytes with one stay in memory,
+where the codec resolves or unstamps them as before. A coded body in a
+file is read whole to be compressed again (`Compression` has no
+streaming compress), under a claim on the held-bytes budget of twice its
+size, taken without waiting since the codec process runs it. A refused
+claim is the budget's load, as a hold the budget refuses
+(`not_claimed/5`): a bypassing pipeline sends the original
+(`{:skip, "held-bytes budget"}`), and a refusing pipeline's changing step
+fails `body_unavailable`, 503 with `Retry-After` on the request side.
 
 Where a hold cannot spool, its body stays in memory and
 `BodyRewrite.cap_bytes/1` bounds it: a hold at the ceiling holds up to

@@ -249,9 +249,11 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   @doc """
   The options `Runner.run_body/6` runs a body held under `hold` with, as
   the codecs run it (`rewrite/7`): `cap:`, the exchange's number that
-  bounds what the steps leave, and for a hold raised past it the
-  `number:` refusal every pipeline but an all-handle one meets. A preview
-  and a pipeline test run use them, so they run the steps as traffic does.
+  bounds what the steps leave, for a hold raised past it the `number:`
+  refusal every pipeline but an all-handle one meets, and for a hold that
+  spools (`hold.spool`) the `spool:` options the runner writes a body a
+  step left in memory out with. A preview and a pipeline test run use
+  them, so they run the steps as traffic does; their holds do not spool.
   """
   @spec run_opts(hold(), :request | :response) :: keyword()
   def run_opts(hold, side),
@@ -414,7 +416,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   `entity` is a binary or a `Plugin.Body` handle, and the encoded and
   decoded results come back in the form given. A file-backed entity the
   steps left as it was comes back as the same handle, unread here; a body
-  a step changed comes back inline.
+  a step changed comes back inline, or in the file the runner wrote it out
+  to when the hold spools and it is over the threshold (`run_opts/2`),
+  which the caller releases as it releases a decoded spool.
   """
   @spec rewrite(
           binary() | Body.t(),
@@ -486,8 +490,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
            exchange
          ) do
       {:ok, encoded, decoded, outcomes, new_type, new_exchange} ->
-        {:ok, read_back(encoded, new_exchange), read_back(decoded, new_exchange), outcomes,
-         new_type, new_exchange}
+        {encoded, decoded} = read_back(encoded, decoded, new_exchange)
+        {:ok, encoded, decoded, outcomes, new_type, new_exchange}
 
       other ->
         other
@@ -504,12 +508,20 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   end
 
   # A binary given, a binary back: a result in a file (a decoded spool the
-  # result carries) is read and released here, since nobody else holds
-  # its handle, unless the exchange keeps it as its request body.
-  defp read_back(body, exchange) do
-    bytes = Body.read(body)
-    if Body.file?(body) and not kept?(exchange, body), do: BodySpool.release_body(body)
-    bytes
+  # result carries, or the file the runner wrote a step's body out to,
+  # which is both the encoded and the decoded body of an identity coding)
+  # is read and released here, since nobody else holds its handle, unless
+  # the exchange keeps it as its request body. Both are read before either
+  # is released.
+  defp read_back(encoded, decoded, exchange) do
+    encoded_bytes = Body.read(encoded)
+    decoded_bytes = if decoded == encoded, do: encoded_bytes, else: Body.read(decoded)
+
+    for body <- Enum.uniq([encoded, decoded]),
+        Body.file?(body) and not kept?(exchange, body),
+        do: BodySpool.release_body(body)
+
+    {encoded_bytes, decoded_bytes}
   end
 
   # What the phase cost the door, decoding, the steps and encoding, goes
@@ -580,6 +592,19 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
       {:error, reason} ->
         {:unchanged, result.outcomes, secret_failure(result.exchange, reason, content_type)}
     end
+    |> release_dropped(result.body, held)
+  end
+
+  # A file the runner wrote the steps' body out to (`Runner.run_body/6`'s
+  # `spool:`) is the result's, so this codec's: released here when the
+  # result does not carry it on (a step answered or failed, a body over
+  # the cap, one that cannot be encoded again, a secret that cannot be
+  # resolved), as `release_decoded/3` releases a decoded spool.
+  defp release_dropped(outcome, body, %{entity: entity, decoded: decoded}) do
+    if Body.file?(body) and body != entity and body != decoded and not carries?(outcome, body),
+      do: BodySpool.release_body(body)
+
+    outcome
   end
 
   defp finite_cap(cap) when is_integer(cap), do: cap
@@ -632,6 +657,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
           {:skip, reason} ->
             not_encoded(pipelines, outcomes, reason, new_exchange, content_type)
+
+          :budget ->
+            not_claimed(pipelines, outcomes, side, new_exchange, content_type)
         end
     end
   end
@@ -703,6 +731,32 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     end
   end
 
+  # What the steps left is in a file and the held-bytes budget cannot take
+  # it to be compressed again (`encode/2`): as a hold the budget refuses
+  # (`Unheld.budget/0`), the original goes on for a bypassing pipeline,
+  # and a refusing pipeline's step fails `body_unavailable`, 503 with
+  # `Retry-After` on the request side, the instance's load.
+  defp not_claimed(pipelines, outcomes, side, new_exchange, content_type) do
+    unheld = Unheld.budget()
+
+    case refusing_changer(pipelines, outcomes) do
+      nil ->
+        {:skip, unheld.reason}
+
+      changer ->
+        fail_after_steps(
+          {Unheld.error_type(unheld),
+           "the body the steps left cannot be compressed again: #{unheld.message}",
+           Unheld.status(unheld, side)},
+          outcomes,
+          changer,
+          new_exchange,
+          content_type,
+          retry_after_ms: Unheld.retry_after_ms(unheld, side)
+        )
+    end
+  end
+
   # The step whose change cannot be sent, when its pipeline refuses that:
   # the last step that changed the body, in the last pipeline one changed
   # it in. `{pipeline, outcome}`, or nil when no refusing pipeline's step
@@ -742,13 +796,15 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
          outcomes,
          {pipeline, failed},
          exchange,
-         content_type
+         content_type,
+         opts \\ []
        ) do
     error =
       PipelineHook.new_error(type, message,
         status: status,
         step_id: Map.get(failed, :id),
-        pipeline_id: PipelineHook.key(pipeline)
+        pipeline_id: PipelineHook.key(pipeline),
+        retry_after_ms: Keyword.get(opts, :retry_after_ms)
       )
 
     Logger.warning(
@@ -810,11 +866,12 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # steps left it, its references already unstamped (`Runner.run_body/6`),
   # and a body after a step answered or failed goes nowhere.
   # A body still in a file goes as it is, unresolved: it is one no step
-  # changed, or one a Script run per record wrote to a file of its own
+  # changed; one a Script run per record wrote to a file of its own
   # (`Plugins.Script`'s `file_run?/4`), which that run takes only for a
-  # script that reads no tenant variable. Neither holds a reference a
-  # step stamped; a step that could stamp one into a file body would
-  # need this to resolve it. A
+  # script that reads no tenant variable; or one the runner wrote a step's
+  # body out to, which it does only for bytes without a mark
+  # (`WireSecrets.may_hold_stamp?/1`, `Runner`'s `settle_body/4`). None
+  # holds a reference a step stamped. A
   # Request step's call may carry its caller's in it: the forward door
   # resolves those after the steps (`H1PoolForwarder`'s
   # `resolve_after_body_steps/3`).
@@ -1553,10 +1610,31 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
   defp encode(body, "identity"), do: {:ok, body}
 
+  # A body in a file (one the runner wrote a step's body out to) is read
+  # whole to be compressed, under a claim on the held-bytes budget for it
+  # and its output (twice its size): `Compression` has no streaming
+  # compress. A refused claim is `:budget` (`not_claimed/5`); it does not
+  # wait, as `claim_hold/2` does not: this runs in the codec's process,
+  # which an HTTP/2 connection's streams share.
   defp encode(body, coding) do
-    case Compression.compress(Body.read(Body.wrap(body)), coding, brotli_quality: @brotli_quality) do
-      {:ok, encoded} -> {:ok, {:inline, encoded}}
-      {:error, reason} -> {:skip, "body cannot be encoded again (#{inspect(reason)})"}
+    case claim_encoding(body) do
+      {:ok, claim} ->
+        try do
+          case Compression.compress(Body.read(Body.wrap(body)), coding,
+                 brotli_quality: @brotli_quality
+               ) do
+            {:ok, encoded} -> {:ok, {:inline, encoded}}
+            {:error, reason} -> {:skip, "body cannot be encoded again (#{inspect(reason)})"}
+          end
+        after
+          HeldBytesBudget.release(claim)
+        end
+
+      {:error, :budget_exhausted} ->
+        :budget
     end
   end
+
+  defp claim_encoding({:file, _path, size}), do: HeldBytesBudget.claim(2 * size)
+  defp claim_encoding(_body), do: {:ok, nil}
 end

@@ -250,6 +250,17 @@ defmodule AlterneraProxy.Pipelines.WireSecrets do
   defp unstamp_list([]), do: []
   defp unstamp_list(tail), do: unstamp_in(tail)
 
+  @doc """
+  Whether `text` may hold a stamped reference: a secret reference as
+  written or percent-encoded, stamped or not, the test `unstamp/1` makes
+  before it searches. One `:binary.match/2` over `text`. The runner writes
+  a body a step left out to a file only when this is false
+  (`Pipelines.Runner`'s `settle_body/3`), so a file it made never holds a
+  stamp and goes to the upstream and to the client as it is.
+  """
+  @spec may_hold_stamp?(binary()) :: boolean()
+  def may_hold_stamp?(text) when is_binary(text), do: marked?(text)
+
   @doc "Whether `text` holds a secret reference as written."
   @spec references?(term()) :: boolean()
   def references?(text) when is_binary(text), do: :binary.match(text, @raw_mark) != :nomatch

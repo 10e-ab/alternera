@@ -222,9 +222,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # How much of a spooled body a preview's step trace keeps (`traced/1`).
   @trace_body_bytes 262_144
 
-  # The files steps wrote a body of their own to in the body phase running
-  # in this process (`Plugin.Host.open_body_spool/2`, `note_made/2`),
-  # released when `run_body/6` ends unless its result carries one.
+  # The files made in the body phase running in this process: the ones the
+  # runner wrote a body a step left out to (`settle_body/4`) and the ones
+  # steps wrote a body of their own to (`Plugin.Host.open_body_spool/2`,
+  # `note_made/3`), each as `{file, disk budget, scope}`, released when
+  # `run_body/6` ends unless its result carries one.
   @made_key {__MODULE__, :made_files}
 
   # The prepared form, and the phases, are `Runner.Prepare`'s; the runner's
@@ -1723,6 +1725,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   body read: in a pipeline that refuses (`refuses_unheld?/1`) a step that
   leaves a larger body fails `body_too_large`.
 
+  `spool: opts` (`Proxy.BodySpool.open/1` options, the hold's
+  `hold.spool`, `Streaming.BodyRewrite.run_opts/2`) writes a body a step
+  leaves in memory over the spool threshold out to a file of the runner's
+  own (`settle_body/3`), so it is not held for the steps after. A file
+  the runner made and the result does not carry is released when the
+  phase ends; the result's is the caller's, as a decoded spool is.
+
   `body` is a binary or a `Plugin.Body` handle, and the result's `body`
   (and the request body kept for the response) comes back in the form
   given. A file-backed body is read in the step's own process, never in
@@ -1758,8 +1767,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       release_made([result.body, Map.get(result.exchange, :request_body)])
       result
     after
-      # Raised: every file the phase's steps made goes, since nothing
-      # carries one.
+      # Raised: every file the phase made goes, since nothing carries one.
       release_made([])
       if previous, do: Process.put(@made_key, previous), else: Process.delete(@made_key)
     end
@@ -1816,8 +1824,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # A response body goes to the client: a secret reference a step stamped
   # into it goes as the setting writes it, without the exchange's token
   # (`Pipelines.WireSecrets`); the codec sends this body and records it. A
-  # body still in a file is one no step changed. A request body keeps its
-  # stamps, which the upstream write resolves.
+  # body in a file holds no stamp: it is one no step changed, or one
+  # `settle_body/3` wrote out, which it does only for bytes without a mark.
+  # A request body keeps its stamps, which the upstream write resolves.
   defp client_body({:inline, body}, :response_body), do: {:inline, WireSecrets.unstamp(body)}
   defp client_body(body, :response_body) when is_binary(body), do: WireSecrets.unstamp(body)
   defp client_body(body, _phase), do: body
@@ -6974,7 +6983,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     case over_number(frame) do
       nil ->
-        step |> call_held_body(context, frame) |> within_cap(step, frame)
+        held_step(step, context, frame)
 
       over ->
         if warns_over_limit?(frame.pipeline),
@@ -7000,13 +7009,24 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       # The note goes on first, so that `within_cap/3` adds its own after
       # it when the step also leaves a body over the limit.
-      step
-      |> call_held_body(context, frame)
-      |> put_over_note(note)
-      |> within_cap(step, frame)
+      held_step(step, context, frame, &put_over_note(&1, note))
     else
-      step |> call_held_body(context, frame) |> within_cap(step, frame)
+      held_step(step, context, frame)
     end
+  end
+
+  # A body step run on the body the codec held: the step, what it left
+  # held to the cap (`within_cap/3`), and a body it left in memory written
+  # out within the step's time left (`settle_body/4`).
+  defp held_step(step, context, frame, noted \\ & &1) do
+    deadline =
+      System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, @default_timeout_ms)
+
+    step
+    |> call_held_body(context, frame)
+    |> noted.()
+    |> within_cap(step, frame)
+    |> settle_body(step, frame, deadline)
   end
 
   # Traffic counts towards the notice; a preview (its dry-run steps and the
@@ -7197,6 +7217,224 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp within_cap(result, _step, _frame), do: result
+
+  # ── a body a step left in memory, written out ──────────────────────────
+
+  # A step that left its phase's body in memory, larger than the spool
+  # threshold, in a phase that spools (`run_body/6`'s `spool:`): the bytes
+  # go to a file of the runner's own (`<exchange>-held-<side>-edited-N`,
+  # which `BodyStorage.held_file?/1` sweeps), so the steps after it, the
+  # encoding and the send take the handle and the step's copy is not held
+  # for the rest of the exchange. The document the step built over the
+  # bytes moves to the file (`JsonDoc.on_handle/2`), so nothing scans it
+  # again. After the step's writes and the cap (`within_cap/3`): one copy,
+  # of a body that goes on. A body over the cap that goes on only because
+  # its pipeline bypasses is not written: the codec sends the original
+  # (`Streaming.BodyRewrite`), so a copy would be work, and a full disk
+  # budget would fail a step the bypass lets through.
+  #
+  # A file the runner makes never holds a stamped secret reference: the
+  # door sends a file body to the upstream unresolved and to the client
+  # unstamped (`Streaming.BodyRewrite`'s `wire_body/2`, `client_body/2`).
+  # In an exchange that holds no stamp (`secrets`, `note_secret_parts/3`)
+  # nothing is searched; in one that holds any, bytes with a mark
+  # (`WireSecrets.may_hold_stamp?/1`) stay in memory, as every body did.
+  #
+  # Only where `run_body/6` keeps the list of files it made: a pipeline a
+  # Script calls runs in the step's own process, and leaves its body in
+  # memory as before. The bytes are written in a task of their own, which
+  # is stopped at the step's `deadline` (its time left when it started):
+  # the step then fails `timeout` and the partial file goes. A disk budget
+  # that refuses the file, or a write that fails, fails the step with the
+  # answer a hold that cannot spool gives (`Unheld.spool/1`). A failed step
+  # leaves the frame as it was before it; a full budget never falls back
+  # to memory.
+  defp settle_body(
+         {:applied, %{body: {:inline, bytes}, spool: [_ | _] = opts} = after_step, out} = result,
+         step,
+         frame,
+         deadline
+       ) do
+    with true <- after_step.body !== frame.body,
+         true <- byte_size(bytes) > Keyword.fetch!(opts, :threshold),
+         true <- goes_on?(frame, byte_size(bytes)),
+         made when is_list(made) <- Process.get(@made_key),
+         false <- stamp_held?(after_step.ex, bytes) do
+      left_ms = max(deadline - System.monotonic_time(:millisecond), 0)
+
+      case write_out(bytes, opts, left_ms) do
+        {:ok, {:file, _path, _size} = file} ->
+          budget = Keyword.get(opts, :disk_budget, HeldDiskBudget)
+          made = release_superseded(made, frame, after_step)
+          Process.put(@made_key, [{file, budget, frame.scope} | made])
+          rehome_on_file(bytes, file)
+          {:applied, %{after_step | body: file}, out}
+
+        {:error, :timeout} ->
+          {:failed,
+           step_error(
+             step,
+             frame,
+             "timeout",
+             "the step was stopped after its time left, writing the " <>
+               "#{phase_side_word(frame.phase)} body it left to disk"
+           ), frame}
+
+        {:error, cause} ->
+          unheld = Unheld.spool(cause)
+          side = phase_side(frame.phase)
+
+          {:failed,
+           step_error(
+             step,
+             frame,
+             Unheld.error_type(unheld),
+             "the #{phase_side_word(frame.phase)} body this step left could not be " <>
+               "written to disk: #{unheld.message}",
+             Unheld.status(unheld, side),
+             retry_after_ms: Unheld.retry_after_ms(unheld, side)
+           ), frame}
+      end
+    else
+      _stays -> result
+    end
+  end
+
+  defp settle_body(result, _step, _frame, _deadline), do: result
+
+  # Whether a body of `size` bytes goes on to the codec as the step left
+  # it: within the phase's cap, or past it in a pipeline that warns
+  # (`within_cap/3`), and within the instance's ceiling for one body.
+  defp goes_on?(%{cap: cap} = frame, size) when is_integer(cap) and size > cap,
+    do: warns_on_write?(frame) and size <= HeldDiskBudget.body_max_bytes()
+
+  defp goes_on?(_frame, size), do: size <= HeldDiskBudget.body_max_bytes()
+
+  defp stamp_held?(ex, bytes),
+    do: Map.get(ex, :secrets, []) != [] and WireSecrets.may_hold_stamp?(bytes)
+
+  # The new file claims its whole size from the disk budget at once
+  # (`declared:`); the hold's recording-only options do not apply to it.
+  # Written in a task stopped after `left_ms`: a stopped write's partial
+  # file and its claim go here, found by the record id the spool names it
+  # by (`BodyStorage.generate_file_path/4`).
+  defp write_out(bytes, opts, left_ms) do
+    side = "#{Keyword.fetch!(opts, :side)}-edited-#{System.unique_integer([:positive])}"
+
+    opts =
+      opts
+      |> Keyword.drop([:max_size, :recording])
+      |> Keyword.put(:side, side)
+      |> Keyword.put(:declared, byte_size(bytes))
+
+    task =
+      Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
+        opts |> BodySpool.open() |> BodySpool.write_all(bytes)
+      end)
+
+    case Task.yield(task, left_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} ->
+        result
+
+      other ->
+        Logger.error(
+          "Writing the body a step left to disk was stopped (#{inspect(other, limit: 5)}); " <>
+            "its partial file is removed"
+        )
+
+        remove_partial(opts)
+        {:error, :timeout}
+    end
+  end
+
+  defp remove_partial(opts) do
+    record_id = "#{Keyword.fetch!(opts, :exchange_id)}-held-#{Keyword.fetch!(opts, :side)}"
+    budget = Keyword.get(opts, :disk_budget, HeldDiskBudget)
+    dir = BodyStorage.date_dir(Keyword.get(opts, :tenant_id), Date.utc_today())
+
+    for path <- Path.wildcard(Path.join(dir, record_id <> "_*")) do
+      case File.rm(path) do
+        :ok -> :ok
+        {:error, :enoent} -> :ok
+        {:error, reason} -> Logger.error("Removing #{path} failed: #{inspect(reason)}")
+      end
+
+      HeldDiskBudget.release(path, budget)
+    end
+
+    :ok
+  end
+
+  # The documents the step built (noted in this process by now,
+  # `invoke_in_task/5`) over the bytes it left read the file from here on.
+  defp rehome_on_file(bytes, file) do
+    for {kind, doc} <- JsonDoc.take_built() do
+      JsonDoc.note_built(kind, JsonDoc.on_handle(doc, [{bytes, file}]))
+    end
+
+    :ok
+  end
+
+  # A file this step's input body was, made in this frame's scope or in a
+  # call nested in it whose body came back to it: nothing but the frame
+  # names it once the step has replaced it, so it goes now, unless it is
+  # the result a called pipeline hands back (`last_value`). A file made
+  # in an outer scope stays until the phase ends: the caller's frame, put
+  # back when a call fails, may still hold it.
+  defp release_superseded(made, %{body: {:file, _, _} = input} = frame, after_step) do
+    if input in [Map.get(frame, :last_value), Map.get(after_step, :last_value)] do
+      made
+    else
+      {gone, kept} =
+        Enum.split_with(made, fn {file, _budget, scope} ->
+          file == input and within_scope?(scope, frame.scope)
+        end)
+
+      for {file, budget, _scope} <- gone, do: BodySpool.release_body(file, budget)
+      kept
+    end
+  end
+
+  defp release_superseded(made, _frame, _after_step), do: made
+
+  defp within_scope?(scope, outer), do: scope == outer or String.starts_with?(scope, outer <> ">")
+
+  # A For each iteration's files (made under `scope` or a call nested in
+  # it): its frame is dropped (`item_done/4`), so nothing names them,
+  # except the outer frame's own body.
+  defp release_scope(scope, outer_body) do
+    case Process.get(@made_key) do
+      [_ | _] = made ->
+        {gone, kept} =
+          Enum.split_with(made, fn {file, _budget, made_in} ->
+            file != outer_body and within_scope?(made_in, scope)
+          end)
+
+        for {file, budget, _scope} <- gone, do: BodySpool.release_body(file, budget)
+        Process.put(@made_key, kept)
+
+      _none ->
+        :ok
+    end
+  end
+
+  # Releases the files this phase made (`settle_body/4`, `note_made/3`)
+  # except those in `kept`: the result's body and the request body the
+  # exchange keeps, which are the caller's. A file a later step replaced in an outer scope
+  # than the one it was made in waits for this (`release_superseded/3`).
+  defp release_made(kept) do
+    case Process.get(@made_key) do
+      [_ | _] = made ->
+        for {file, budget, _scope} <- made,
+            file not in kept,
+            do: BodySpool.release_body(file, budget)
+
+        Process.put(@made_key, [])
+
+      _none ->
+        :ok
+    end
+  end
 
   # A pipeline that warns lets a larger body a step leaves go on, but not
   # in a trigger's message run, where a body past the limit is refused.
@@ -7561,7 +7799,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> invoke(frame.phase, [body, step.opts, context], context)
       |> outside(step, context)
       |> skip_keeping()
-      |> note_made(body)
+      |> note_made(body, frame.scope)
 
     case result do
       {:ok, new_body, %{} = summary} when Body.is_body(new_body) ->
@@ -7598,13 +7836,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # replaced by a later step, nothing else releases it. Only where
   # `run_body/6` keeps the list: a pipeline a Script calls runs in the
   # step's own process.
-  defp note_made(result, given) do
+  defp note_made(result, given, scope) do
     case Process.get(@made_key) do
       made when is_list(made) ->
+        listed = for {file, _budget, _scope} <- made, do: file
+
         files =
-          for {:file, path, _size} = file <- made_bodies(result),
-              file != given and BodyStorage.edited_file?(path),
-              do: file
+          for {:file, path, _size} = file <- Enum.uniq(made_bodies(result)),
+              file != given and file not in listed and BodyStorage.edited_file?(path),
+              do: {file, HeldDiskBudget, scope}
 
         if files != [], do: Process.put(@made_key, files ++ made)
 
@@ -7621,20 +7861,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: [body | for({_at, value} <- Map.get(extras, :writes, []), do: value)]
 
   defp made_bodies(_result), do: []
-
-  # Releases the files the phase's steps made (`note_made/2`) except those
-  # in `kept`: the result's body and the request body the exchange keeps,
-  # which are the caller's.
-  defp release_made(kept) do
-    case Process.get(@made_key) do
-      [_ | _] = made ->
-        for file <- Enum.uniq(made), file not in kept, do: BodySpool.release_body(file)
-        Process.put(@made_key, [])
-
-      _none ->
-        :ok
-    end
-  end
 
   # A skip keeps nothing, or (a streaming step's skip at its finish after
   # its start set the content type) the content type: it stays, as it does
@@ -8725,6 +8951,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # to `ForEach.max_items/0` of them would stay until the exchange ends.
   defp item_done(frame, sub, step, index) do
     scope = "#{frame.scope}>#{Map.get(step, :path)}#item-#{index}"
+    release_scope(scope, frame.body)
     ex = fresh_scope(%{frame | ex: sub.ex, scope: scope}, true).ex
 
     var_scopes =
