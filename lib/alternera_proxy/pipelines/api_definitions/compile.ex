@@ -15,11 +15,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
       out, as OpenAPI says it is ignored. `style` and `explode` take
       OpenAPI's defaults (`simple` for a path or a header, `form` and
       explode for a query or a cookie). A parameter that gives its
-      schema under `content` instead of `schema` takes that media type's;
+      schema under `content` instead of `schema` takes that media type's,
+      and names the media type as its `content`;
     * `request_body`: nil, or whether it is required and its `content`,
       media type to schema;
     * `responses`: each status as the document keys it, with its `content`
-      and its `headers` (name, required, schema; `Content-Type` left out).
+      and its `headers` (name, required, schema, `explode`, and `content`
+      as a parameter's; `Content-Type` left out).
 
   A body's schema is as its direction sees it (`ReadWriteOnly`): a
   request body's `required` names no `readOnly` property, a response's
@@ -127,7 +129,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
     |> Enum.uniq_by(&{&1["in"], key_name(&1)})
     |> Enum.reverse()
     |> collect(fn parameter ->
-      with {:ok, schema} <- parameter_schema(document, parameter, lookup) do
+      with {:ok, schema, media_type} <- parameter_schema(document, parameter, lookup) do
         {:ok,
          %{
            "name" => parameter["name"],
@@ -136,7 +138,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
            "schema" => schema,
            "style" => parameter["style"] || default_style(parameter["in"]),
            "explode" => explode(parameter)
-         }}
+         }
+         |> put_content_type(media_type)}
       end
     end)
   end
@@ -154,17 +157,30 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
   defp key_name(%{"in" => "header", "name" => name}), do: String.downcase(name)
   defp key_name(%{"name" => name}), do: name
 
-  defp parameter_schema(document, %{"schema" => %{} = schema}, lookup),
-    do: schema(document, schema, lookup)
+  # `{:ok, schema, media_type}`: a parameter's or a header's schema, and
+  # the media type it came from when it gives it under `content` (nil
+  # under `schema`, or with none).
+  defp parameter_schema(document, %{"schema" => %{} = schema}, lookup) do
+    with {:ok, compiled} <- schema(document, schema, lookup), do: {:ok, compiled, nil}
+  end
 
   defp parameter_schema(document, %{"content" => %{} = content}, lookup) do
     case Enum.find(Enum.sort(content), fn {_type, media} -> is_map(media["schema"]) end) do
-      {_type, media} -> schema(document, media["schema"], lookup)
-      nil -> {:ok, nil}
+      {type, media} ->
+        with {:ok, compiled} <- schema(document, media["schema"], lookup),
+             do: {:ok, compiled, type}
+
+      nil ->
+        {:ok, nil, nil}
     end
   end
 
-  defp parameter_schema(_document, _parameter, _lookup), do: {:ok, nil}
+  defp parameter_schema(_document, _parameter, _lookup), do: {:ok, nil, nil}
+
+  # A parameter or header given by `content` names the media type its
+  # schema came from: its value is that media type's text, not a style's.
+  defp put_content_type(compiled, nil), do: compiled
+  defp put_content_type(compiled, media_type), do: Map.put(compiled, "content", media_type)
 
   defp default_style(place) when place in ["query", "cookie"], do: "form"
   defp default_style(_place), do: "simple"
@@ -236,13 +252,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Compile do
     |> collect(fn {name, header} ->
       header = follow(document, header) || %{}
 
-      with {:ok, schema} <- parameter_schema(document, header, lookup) do
+      with {:ok, schema, media_type} <- parameter_schema(document, header, lookup) do
         {:ok,
          %{
            "name" => to_string(name),
            "required" => header["required"] == true,
-           "schema" => schema
-         }}
+           "schema" => schema,
+           "explode" => header["explode"] == true
+         }
+         |> put_content_type(media_type)}
       end
     end)
   end

@@ -73,6 +73,43 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.CompileTest do
     assert %{"in" => "cookie", "style" => "form", "explode" => true} = by_name["session"]
   end
 
+  test "a parameter or header given by content names its media type; one by schema does not" do
+    json = %{"application/json" => %{"schema" => %{"type" => "object"}}}
+
+    %{"operations" => [operation]} =
+      compile!(
+        %{
+          "/orders" => %{
+            "get" => %{
+              "parameters" => [
+                %{"name" => "where", "in" => "query", "content" => json},
+                %{"name" => "page", "in" => "query", "schema" => %{"type" => "integer"}}
+              ],
+              "responses" => %{
+                "200" => %{
+                  "description" => "ok",
+                  "headers" => %{
+                    "X-Dims" => %{"schema" => %{"type" => "object"}, "explode" => true},
+                    "X-Meta" => %{"content" => json}
+                  }
+                }
+              }
+            }
+          }
+        },
+        %{}
+      )
+
+    by_name = Map.new(operation["parameters"], &{&1["name"], &1})
+    assert by_name["where"]["content"] == "application/json"
+    refute Map.has_key?(by_name["page"], "content")
+
+    headers = Map.new(operation["responses"]["200"]["headers"], &{&1["name"], &1})
+    assert %{"explode" => true} = headers["X-Dims"]
+    refute Map.has_key?(headers["X-Dims"], "content")
+    assert %{"explode" => false, "content" => "application/json"} = headers["X-Meta"]
+  end
+
   test "component schemas are embedded and referred to inside the schema" do
     compiled =
       compile!(

@@ -123,8 +123,29 @@ than once, or commas with explode off). A query or cookie value is
 percent-decoded after that split, so an encoded comma (`%2C`) stays
 inside its item; in a query a space may be sent as `%20` or `+`, and a
 pipe as `%7C`. A cookie value in double quotes (`session="abc"`) is
-read without them, and every `Cookie` header the request sent is read. A parameter whose schema is an object, or has no single type (a
-`oneOf`), is only checked for being there. `Accept`, `Content-Type` and
+read without them, and every `Cookie` header the request sent is read.
+
+An object parameter is read into its properties as its `style` writes
+it, each typed by its property's schema, and then checked as a whole:
+
+| Style | Sent as |
+|-------|---------|
+| `deepObject` (a query) | `filter[size]=3&filter[color]=red` |
+| `form`, the default for a query or a cookie | `size=3&color=red`: a pair for each property the schema names |
+| `form` with `explode: false` | `filter=size,3,color,red` |
+| `simple` (a path or a header) | `size,3,color,red`, or `size=3,color=red` with `explode: true` |
+
+A `deepObject` parameter is read as an object whatever its schema's
+`type` says, and a nested key (`filter[a][b]`) is read as the property
+`a[b]`. An empty value (`point=`) is the empty object. An exploded `form`
+object whose schema names no properties is not checked, as its pairs
+cannot be told from the rest of the query. A property sent more than once
+is a list, which an `array` property takes and any other refuses. A
+property the schema does not name takes its `additionalProperties`
+schema, if it gives one. A parameter given by
+`content` rather than `schema` is decoded as JSON when that media type is
+JSON, and not checked when it is another. A parameter whose schema has
+no single type (a `oneOf`) is only checked for being there. `Accept`, `Content-Type` and
 `Authorization` header parameters are not checked, as OpenAPI says to
 ignore them.
 
