@@ -27,8 +27,10 @@
 // Because the hook is on the patched textarea, updated() runs on every
 // patch and re-reads data-read-only, data-fields (the step input's JSON
 // paths, names only) and data-error-line/data-error-message (the error
-// marker). The textarea's `hidden` attribute is set by the hook and kept
-// out of patches with ignoreAttributes.
+// marker), or, when the textarea has it, data-diagnostics (a JSON list of
+// {line, message}, every line marked; a language step's check). The
+// textarea's `hidden` attribute is set by the hook and kept out of
+// patches with ignoreAttributes.
 //
 // Editing together (the EditingFocus hook on the pipeline form): the
 // editor's caret goes out as the DOM event "editing:caret" {offset} on the
@@ -94,6 +96,16 @@ function parseFields(el) {
     return fields && typeof fields === "object" ? fields : [];
   } catch (err) {
     console.error("LuaEditor: data-fields is not JSON", err);
+    return [];
+  }
+}
+
+function parseDiagnostics(el) {
+  try {
+    const list = JSON.parse(el.dataset.diagnostics || "[]");
+    return Array.isArray(list) ? list : [];
+  } catch (err) {
+    console.error("LuaEditor: data-diagnostics is not JSON", err);
     return [];
   }
 }
@@ -257,7 +269,15 @@ export default {
     this.syncError();
   },
 
+  // The server's marks: data-diagnostics, a JSON list of {line, message}
+  // (a language step's check, every line it names), or else the one
+  // data-error-line/data-error-message marker. Read on every patch, so the
+  // marks shown are always the ones the server last rendered.
   syncError() {
+    if (this.el.dataset.diagnostics !== undefined) {
+      this.editor.setDiagnosticsList(parseDiagnostics(this.el));
+      return;
+    }
     const line = parseInt(this.el.dataset.errorLine || "", 10);
     this.editor.setError(Number.isNaN(line) ? null : line, this.el.dataset.errorMessage || null);
   },

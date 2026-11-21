@@ -3424,6 +3424,41 @@ line `data-format-failed` names instead. The hook keeps those lines'
 debounced change re-renders the component, and the next edit hides
 them.
 
+A plugin brings a language of its own to the editor by registering it
+(`assets/js/lua_editor/registered_modes.js`): at the top level of a
+colocated hook in its package, so that it runs on every page before an
+editor opens, it sets `window.AlterneraProxyEditorModes[name]` to
+`{parser, formatSyntax}`. `parser` is a CodeMirror stream parser, a
+plain object with a `token` function, which the plugin ships in its own package: a hook
+cannot import the proxy's npm packages (esbuild's `NODE_PATH` for
+`app.js` is `deps` and `_build`, not `assets/node_modules`), and a
+plugin depends on nothing of the proxy. CodeMirror's legacy modes are
+such objects and import nothing, so one copied into a package, its MIT
+notice kept, works as it is and brings no CodeMirror into `app.js`. The language steps on the WebAssembly framework register
+theirs this way (`"javascript"`, `"lua54"`) and put the name in
+`data-language`. `registeredMode/2` checks a registration (one without a
+`token` function is logged and ignored). `languageExtensions` looks at
+the editor's own languages first, so a registration cannot change
+Script's editor or any other, then at the registered ones, which get
+their colouring only: Script's completion and hover name `req`, `res`
+and its helper tables, which those steps do not have. A language that is
+neither is plain text, never Script's Lua, and Format does nothing for
+it.
+
+Format for a registered language goes to the worker its step editor
+names in `data-format-worker-src`, told the registration's
+`formatSyntax` (`"default"` without one); without a worker URL it does
+nothing. The editor's own Lua is `WORKER_FORMATTED`: `lua` and
+`lua_mock` go to the StyLua worker as `"lua53"`. The StyLua worker takes
+`"lua54"` too (its `LuaVersion.Lua54`, which reads `<const>`, `goto` and
+`//`). `assets/js/js_format_worker.js` (the `:js_format_worker` esbuild
+profile, about 130 KB gzipped) formats JavaScript with Prettier's
+standalone build and its acorn parser, which accepts a step's top-level
+`return`, at Prettier's defaults; it ignores the syntax. A parse error,
+which carries a `loc`, answers `"invalid"`, anything else `"failed"`,
+with the same notes as for Lua. `formatInWorker/3` keeps one worker per
+URL for the page.
+
 The YAML texts of a stored schema (`PipelinesLive.SchemaForm`, in the
 `json_schema_yaml` language) and of an API definition's document (`yaml`)
 have a Format button too (`SchemaForm.format_button/1`), sending the same

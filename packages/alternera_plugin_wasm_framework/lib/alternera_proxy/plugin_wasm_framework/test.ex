@@ -5,11 +5,11 @@ defmodule AlterneraProxy.PluginWasmFramework.Test do
   language, the source for each named scenario; the kit runs each through
   the step with the SDK's test host (`Plugin.Test`) and checks the result.
 
-      defmodule AlterneraProxy.Plugins.JavaScriptContractTest do
+      defmodule AlterneraProxy.Plugins.JavascriptContractTest do
         use ExUnit.Case, async: true
         use AlterneraProxy.PluginWasmFramework.Test
 
-        language_contract(AlterneraProxy.Plugins.JavaScript,
+        language_contract(AlterneraProxy.Plugins.Javascript,
           sources: %{
             body_unchanged: "return req.body.read()",
             ...

@@ -12,8 +12,8 @@ Command delegate theirs to `PluginHosts.Step` (<<plugin-hosts>>). The
 package depends on the SDK and the editor package alone, and calls the
 proxy only through them.
 
-The step editor is not built yet: a language plugin names its own
-(`editor/0`), and the package's test plugin names `{:builtin, ...}`.
+The step editor is shared too (<<wasm-framework-editor>>): each language
+plugin's editor is a thin LiveComponent over `PluginWasmFramework.StepEditor`.
 
 [[wasm-framework-runtime]]
 === The runtime
@@ -117,7 +117,11 @@ reply's `(ptr << 32) | len`. It imports two functions from the module
   of the reply is 0 for an answer (the rest is a JSON array of return
   values) or 1 for an error (the rest is two length-prefixed fields, its
   type and message). 0 for the whole answer means the call was refused:
-  past the deadline, or with no room for the reply.
+  past the deadline, or with no room for the reply. The header's
+  `alternera_host` keeps the reply buffer until the guest calls
+  `alternera_host_release()`, which frees the last one; a guest that
+  copies the reply out frees it at once, so many host calls in one run do
+  not each hold their reply until the run ends.
 * `body_read(which, offset, ptr, len) -> i32`: copies a range of the
   request (0) or response (1) body the step holds, answering the bytes
   copied, or -1 when the step holds no such body.
@@ -160,9 +164,14 @@ suite checks the fixture against its checksum.
 
 `PluginWasmFramework.Language` holds what every language step shares: a
 `%Language{}` names the plugin, the language as users see it, the path of
-its `.wasm`, its editor's highlighting mode, its starters and its editor.
+its `.wasm`, its starters, and for the step editor its code editor
+mode, its help, its format worker and its editor module
+(<<wasm-framework-editor>>).
 The plugin declares `directional: true, stoppable: true, run_in_task:
-true, body_handles: true`.
+true, body_handles: true`, and implements `Plugin.Provisional.Editing`:
+`initial_settings/1` from `Language.initial_settings/2`, the starter of
+the side, which the pipeline editor gives a step just added, and
+`configuration_toggle?/0` true.
 
 The settings are close to Script's: `direction`, `source` (at most
 65,536 bytes of UTF-8, checked on save by `alternera_check` in `init/2`,
@@ -192,7 +201,7 @@ error on purpose, a script error is `script_error` with `line N:`, a trap
 is `script_error`, a time-out `timeout`, status 4 or a runtime memory
 error `memory_limit` naming the setting that applied, and a host error
 the script did not handle fails with its type. The summary carries
-`memory` ("21 of 32 MiB") and `time_us`.
+`memory` ("3 of 4 MiB") and `time_us`.
 
 The signature reads the whole exchange (`reads_any`), the variables and
 step outputs as parts, any tenant variable, and may write a secret's
@@ -235,9 +244,14 @@ error's message whole.
 === The memory limit
 
 Guest memory is outside every BEAM limit, so the step says how much a
-call may take (`PluginWasmFramework.MemoryLimit`): Flat, 32 MiB by
-default, or Body ×, a multiple of the body the step holds, 8 when
-someone picks it, from 1 to 1,000, and never under 8 MiB. Body × needs
+call may take (`PluginWasmFramework.MemoryLimit`): Flat, 4 MiB by
+default, or Body ×, a multiple of the body the step holds, the
+language's `body_factor` when someone picks it, from 1 to 1,000, and
+never under 8 MiB. A field-for-field JSON transform measured about
+2 MiB on a 100 KB body and 6 MiB on a 500 KB one, so the default holds
+bodies up to about 300 KB, and a Flat limit's `memory_limit` failure
+says to raise it or pick Body ×. The floor under Body × is 8 MiB, above
+the Flat default. Body × needs
 `reads_body`. Over both sits the node's ceiling per call,
 `max_memory_mib` in the package's env (default 128): a Flat limit over
 it is refused on save, naming the key, and a Body × limit is held to it.
@@ -250,6 +264,72 @@ refusals do (`Plugin.Host.claim_refusal/2`). The guest's own memory is
 not claimed: the limit and the ceiling bound it per call, and claiming
 the whole limit for every call would refuse steps under load that use a
 fraction of it.
+
+[[wasm-framework-editor]]
+=== The step editor
+
+`PluginWasmFramework.StepEditor` is the editor of every language step,
+laid out as Script's (<<script-plugin>>) so that what a user knows of it
+carries over, without depending on Script's modules. It is not a
+component itself: a language plugin's `editor/0` names a LiveComponent
+of its own whose `update/2`, `handle_event/3`, `handle_async/3` and
+`render/1` each call the function of the same name with the plugin's
+`%Language{}` first, as Camel's editor calls `PluginHosts.StepEditor`
+(<<plugin-hosts>>). The package's test plugin has one,
+`TestLanguage.Editor` under `test/support/`.
+
+Three fields of `%Language{}` are the editor's. `editor_mode` is the
+`data-language` of the source's textarea: a language the plugin
+registers in the proxy's code editor, plain text when the code editor
+does not know it. `help` is a function component (`&Mod.help/1`) drawn
+inside the Help disclosure (`Plugin.Editor.disclosure/1`, remembered as
+`pipelineEditor.help.<plugin id>`) with the assigns `direction` and
+`prefix`; nil draws no Help. `format_worker` is the static path of the
+Web Worker the Format button sends the source to
+(`data-format-worker-src`); nil draws no Format button, and a read-only
+editor has none either.
+
+Under the Configuration toggle (`Plugin.Editor.section_toggle/1`) come,
+in order:
+
+* *Body*, Full body or Head only, the `reads_body` setting, stored only
+  as `false`;
+* *Memory limit*, Flat or Body × with its number beside it (MiB, or a
+  multiple of the body), the `memory_limit` setting, dropped while it is
+  Flat 4 MiB (`MemoryLimit.default/0`). Body × starts at the
+  language's `body_factor` (8, `MemoryLimit.default_factor/0`, unless the
+  language names another; JavaScript's is 12), which is also the multiple
+  of a stored Body × that names none. It is disabled while Head only, and goes
+  back to Flat when Head only is picked, in the same change. A number
+  that is no whole number is stored as typed
+  (`Plugin.Editor.put_number/3`), so the save refuses it by name; a
+  message about the memory limit stands under the control;
+* the language's name;
+* *To*, Script's Returned value and Named values over the To list's
+  events (`TargetList`, `LocationPicker`), with no declared named values;
+* *Source*, the textarea under the proxy's code editor (the `LuaEditor`
+  hook, `/assets/js/lua_editor.js`), reported as typed (`change`,
+  debounced 500 ms), with the check's other messages under it while the
+  save has refused nothing.
+
+Every change of the settings is checked at once with
+`Language.load_step/2`, which checks everything but compiles nothing.
+A changed source is also compiled off the LiveView
+(`start_async(:check_source, ...)` with `Language.check/2`, the guest's
+`alternera_check`), as are the source a step opens with and a source
+the pipeline editor replaces, which also reaches the code editor as the
+`lua_editor:set` event; a result is tagged with the source it was made
+for and dropped when that is no longer the current one, and a crashed
+check logs an error and says the source could not be checked. The
+messages that name a line (`line N: ...`), from the save's `errors` when
+there are any and from both checks otherwise, go to the textarea as
+`data-diagnostics`, a JSON list of `{line, message}`, and the hook marks
+each line (`"[]"` clears the marks).
+
+The editor sends the pipeline editor only the framework's keys
+(`direction`, `source`, `target` or `targets`, `reads_body`,
+`memory_limit`), and only when they changed. A read-only editor refuses
+every event and logs it.
 
 [[wasm-framework-kit]]
 === The kit

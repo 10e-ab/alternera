@@ -151,6 +151,13 @@ int alternera_parse_request(const char *ptr, size_t len, alternera_request *out)
 int alternera_host(const char *op, size_t op_len, const char *arg, size_t arg_len,
                    alternera_bytes *answer, alternera_bytes *type, alternera_bytes *message);
 
+/*
+ * Frees the reply buffer of the last alternera_host call, which *answer,
+ * *type and *message point into; copy what is needed first. A guest that
+ * never calls it keeps every reply until the call ends.
+ */
+void alternera_host_release(void);
+
 /* The reply frame for alternera_run, as the value it returns. */
 int64_t alternera_reply(int status, int flags, alternera_bytes a, alternera_bytes b,
                         alternera_bytes c, alternera_bytes outputs);
@@ -166,6 +173,7 @@ int64_t alternera_pack(const char *ptr, size_t len);
 const alternera_bytes alternera_none = {0, 0};
 
 static int alternera_refused_flag = 0;
+static char *alternera_last_reply = 0;
 
 alternera_bytes alternera_str(const char *text) {
   alternera_bytes bytes = {text, text ? strlen(text) : 0};
@@ -231,6 +239,7 @@ int alternera_host(const char *op, size_t op_len, const char *arg, size_t arg_le
     alternera_refused_flag = 1;
     return ALTERNERA_HOST_REFUSED;
   }
+  alternera_last_reply = (char *)reply;
   if (reply[0] == ALTERNERA_HOST_OK) {
     answer->ptr = reply + 1;
     answer->len = reply_len - 1;
@@ -252,6 +261,11 @@ int alternera_host(const char *op, size_t op_len, const char *arg, size_t arg_le
     }
   }
   return ALTERNERA_HOST_FAILED;
+}
+
+void alternera_host_release(void) {
+  free(alternera_last_reply);
+  alternera_last_reply = 0;
 }
 
 /* The reply sent when even the reply could not be allocated. */

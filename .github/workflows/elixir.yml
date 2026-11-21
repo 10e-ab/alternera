@@ -68,7 +68,7 @@ jobs:
         PACKAGES: >-
           sdk map throttle circuit_breaker response_cache validate validate_api
           serve_api anypoint_mq sqs set rewrite transform script request
-          hosts camel command wasm_framework
+          hosts camel command wasm_framework javascript
       run: |
         build=true packages="$PACKAGES" plugins_file=true
         case "$EVENT" in
@@ -78,7 +78,11 @@ jobs:
             if ! changed '^(packages/alternera_plugin_(sdk|editor)/|\.github/workflows/elixir\.yml$)'; then
               selected=""
               for name in $PACKAGES; do
-                case "$name" in camel | command) own="$name|hosts" ;; *) own="$name" ;; esac
+                case "$name" in
+                  camel | command) own="$name|hosts" ;;
+                  javascript) own="$name|wasm_framework" ;;
+                  *) own="$name" ;;
+                esac
                 if changed "^packages/alternera_plugin_($own)/"; then
                   selected="$selected $name"
                 fi
