@@ -34,7 +34,9 @@ resource's policy (a tenant admin, as for a pipeline, or a super admin
 where the licence allows the bypass) decides, and refuses a write with no
 user; it reads as the system. The quota check and the write run in one
 transaction under a Postgres advisory lock on the tenant and plugin, so
-two uploads at once cannot both fit under the quota; a quota that cannot
+two uploads at once cannot both fit under the quota, and the file is
+looked for again under the lock, so the second of two uploads of one new
+file at once is told it was stored before; a quota that cannot
 be counted refuses the upload. Anyone who may
 edit the tenant's pipelines may upload: the module runs in the same
 sandbox as a JavaScript step, with the same memory and time limits, and

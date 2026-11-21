@@ -47,8 +47,13 @@ defmodule AlterneraProxy.Plugins.PluginFiles do
 
       # A refusal is the transaction's value, not a rollback: the caller
       # gets `{:error, :quota, used}` as it is, through `{:ok, result}`.
-      case within_quota(tenant_id, plugin_id, byte_size(bytes), limit) do
-        :ok -> insert(tenant_id, plugin_id, digest, bytes, meta, user)
+      # The file is looked for again under the lock, so a second upload
+      # of the same file at once is told it was stored before.
+      with :not_found <- find(tenant_id, plugin_id, digest, :info),
+           :ok <- within_quota(tenant_id, plugin_id, byte_size(bytes), limit) do
+        insert(tenant_id, plugin_id, digest, bytes, meta, user)
+      else
+        {:ok, _file} -> {:ok, %{digest: digest, size: byte_size(bytes), new?: false}}
         refused -> refused
       end
     end)
