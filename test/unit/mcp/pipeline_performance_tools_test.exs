@@ -100,7 +100,8 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceToolsTest do
               "time_us" => 5,
               "memory_factor" => 22,
               "memory_claim_bytes" => 22_000,
-              "memory_claim_wait_ms" => 300
+              "memory_claim_wait_ms" => 300,
+              "largest_record_bytes" => 900
             }
           },
           %{"id" => "set", "plugin" => "set", "outcome" => "applied", "time_us" => 1}
@@ -114,7 +115,8 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceToolsTest do
                limit_bytes: 16_000,
                factor: 22,
                reserved_bytes: 22_000,
-               waited_ms: 500
+               waited_ms: 500,
+               largest_record_bytes: 900
              }
 
       refute Map.has_key?(set, :memory)

@@ -8078,10 +8078,29 @@ process never holds a spooled body; a step that returns the very bytes
 it was given hands back the handle, and a body no step changed goes on
 from its file. A step whose plugin says `body_handles: true` (Request,
 <<request-steps>>) is the exception: it gets the handles unread and
-reads what it needs itself. A step's result is a binary, since plugins return
-binaries: a rewritten body is in memory, in the step's task and then in
-the codec until it is written, up to the hold's cap. The spool bounds
-the held input, not the output.
+reads what it needs itself. A step whose plugin says
+`own_body_handle: true` (Script) gets its own body unread when it is a
+file (`own_handle?/2`), and the rest of its view read for it. A step's
+result is mostly a binary: a rewritten body is in memory, in the step's
+task and then in the codec until it is written, up to the hold's cap,
+and the spool bounds the held input, not the output. The exception is a
+step that writes its result to a file of its own: the runner passes the
+hold's spool options down (`run_body/6`'s `spool:`, which
+`BodyRewrite` gives from `hold.spool`) as the step context's
+`body_spool`, and `Plugin.Host.open_body_spool/2` opens
+`BodySpool.open_edited/2` on them, the record id
+`"<exchange>-held-<side>-edited-<n>"` with the phase's threshold, no
+recording and no size cap, its bytes counted against the disk budget as
+any spool's are (Script's per-record run on a file,
+xref:plugins.adoc#script-plugin[Script]). `run_body/6` notes each such
+file a step returns or writes as its body (`note_made/2`,
+`BodyStorage.edited_file?/1`) and, when the phase ends or raises,
+releases every one the phase's result does not carry and the exchange
+does not keep as its request body (`release_made/1`), so a file a later
+step replaced goes then, not when it was replaced. A file the result
+carries is the caller's, released with the hold's other files.
+`BodySpool.remove_edited/2` takes away what a failed step's process
+wrote and could not discard.
 
 Where a hold cannot spool, its body stays in memory and
 `BodyRewrite.cap_bytes/1` bounds it: a hold at the ceiling holds up to
@@ -8325,7 +8344,12 @@ is, and handed back from a step's task): the step's outcome gets
 `memory_factor`, `memory_claim_bytes` and, when it waited,
 `memory_claim_wait_ms`, the largest of its claims and their waits added
 up, shown on the step's line and in MCP `explain_exchange_performance`
-(`Explore.StepCosts`). Refused, it is answered 503
+(`Explore.StepCosts`). A Script run per record from a file claims a
+fixed working set rather than a factor of the body
+(`Script.file_claim_bytes/1`, noted at factor 1), and its summary's
+`largest_record_bytes`, the longest record text it met, is moved onto
+the outcome beside them (`put_largest_record/1`); the step's line then
+shows the claim as an amount and the largest record after it. Refused, it is answered 503
 with the budget's `Retry-After` (`Unheld.retry_after_ms/2`, 2 s) in a
 request phase, 502 in a response phase, since it is the instance's load.
 A claim larger than the budget's whole limit never fits and fails at

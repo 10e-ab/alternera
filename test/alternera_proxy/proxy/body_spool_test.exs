@@ -125,7 +125,8 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
             "ex1-held-request-entity_api.bin",
             "ex1-held-streamed-request_api.bin",
             "ex1-held-streamed-response_api.json",
-            "ex1-held-response_api.bin.link-42"
+            "ex1-held-response_api.bin.link-42",
+            "ex1-held-response-edited-7_api.json"
           ] do
         assert BodyStorage.held_file?("/storage/tenants/t/2026/10/11/" <> name), name
       end
@@ -140,6 +141,14 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
           ] do
         refute BodyStorage.held_file?(name), name
       end
+    end
+
+    test "edited_file?/1 names only a step's own result file" do
+      assert BodyStorage.edited_file?("/s/t/2026/10/11/ex1-held-response-edited-7_api.json")
+      assert BodyStorage.edited_file?("ex1-held-request-edited-12_api.bin")
+      refute BodyStorage.edited_file?("ex1-held-response_api.json")
+      refute BodyStorage.edited_file?("ex1-held-response-decoded_api.json")
+      refute BodyStorage.edited_file?("ex1-held-response-edited-x_api.json")
     end
   end
 

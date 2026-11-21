@@ -105,7 +105,9 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   require Logger
   require Record
 
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Error, as: PluginError
+  alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
@@ -127,6 +129,12 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # many enough that the reset, a map swap, costs nothing beside them.
   @records_per_reset 50
 
+  # ... or once this much record text has gone through it since the last
+  # reset (`reset_bytes/0`), whichever comes first: a record's tables, and
+  # the garbage its run leaves, are some multiple of its text, so a count
+  # alone lets fifty large records pile up fifty times what one costs.
+  @reset_bytes 64 * 1024
+
   # A Full body script run per record (`Script.AutoStream`) runs whole
   # instead when the elements in the first `@auto_sample_bytes` of its
   # body average more than this many bytes: on large records a lazy
@@ -134,6 +142,22 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # handed to `each` whole does not.
   @auto_max_record_bytes 1_024
   @auto_sample_bytes 64 * 1024
+
+  # A body held in a file is read in chunks of this size by a script run
+  # per record (`run_file_records/5`), and a record over the ceiling runs
+  # the script as written (`Plugins.Script`'s claim covers the records up
+  # to it, `record_ceiling_bytes/0`).
+  @file_chunk_bytes 64 * 1024
+  @record_ceiling_bytes 256 * 1024
+
+  # What one record's run costs, at most, in times its text: measured with
+  # `Plugin.Provisional.HeapPeak` on 64 KB records, nested objects a
+  # script reads all of came to 70 (eager or lazy alike), wide flat ones
+  # to 47, one mostly a single string to 6. A record over the allowance
+  # claims its own run at this factor beside the step's fixed claim
+  # (`Plugins.Script`'s `file_claim_bytes/1`), and gives it back after.
+  @record_worst_factor 70
+  @record_allowance_bytes 64 * 1024
 
   Record.defrecordp(:table, Record.extract(:table, from_lib: "luerl/include/luerl.hrl"))
   Record.defrecordp(:luerl, Record.extract(:luerl, from_lib: "luerl/include/luerl.hrl"))
@@ -769,7 +793,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   A record script on a whole held body: the body (the step's own message's,
   `env.own`) split into its elements' texts, the setup run without it,
   `each` called on every element as it is decoded, the state back to the
-  one after setup every `@records_per_reset` records, the outputs joined
+  one after setup as `reset?/2` says, the outputs joined
   into a JSON array.
   `{:ok, {:records, json, counts}, {:encoded, :json, incoming}}` (`counts`
   the summary's `records` and `dropped`, and `keys_after_left_out` when a
@@ -797,7 +821,18 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   end
 
   # A Full body script run per record (`Script.AutoStream`) maps a JSON
-  # array only: anything else runs the script as written.
+  # array only: anything else runs the script as written. A body held in
+  # a file (`env.body_file`) is read from it and the result written to a
+  # file of the step's own (`run_file_records/5`).
+  defp run_root_records(
+         prepared,
+         %{auto: true, body_file: {:file, _, _}} = env,
+         max,
+         own,
+         message
+       ),
+       do: run_file_records(prepared, env, max, own, message)
+
   defp run_root_records(prepared, %{auto: true} = env, max_string_bytes, own, message),
     do: run_json_records(prepared, env, max_string_bytes, own, message)
 
@@ -832,6 +867,241 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     end
   end
 
+  # A Full body script run per record (`Script.AutoStream`) on a body held
+  # in a file (`env.body_file`, the runner's handle, `Plugin.Body`): the
+  # file read in chunks of `@file_chunk_bytes` through `JsonArrayStream`,
+  # never whole, each record mapped as it completes, and the outputs of a
+  # chunk written to a spool of the step's own as they come
+  # (`Plugin.Host.open_body_spool/2`, `env.body_spool`), never joined in
+  # memory: the step's result is that spool's body, a file over the spool
+  # threshold. So what the run holds is a chunk, the records of one reset
+  # window as tables, and the outputs of one chunk, whatever the body's
+  # size. The same skips as a body in memory (no array, not JSON, records
+  # that average over `@auto_max_record_bytes` in the first
+  # `@auto_sample_bytes`, a record that changed what every record shares),
+  # and one more: a record over `@record_ceiling_bytes` (`:large_records`);
+  # the spool is given up on any of them. A spool the disk budget has no
+  # room for fails the run as the instance's load (`{:claim_refused, :busy,
+  # message}`), never in memory.
+  defp run_file_records(prepared, env, max_string_bytes, own, message) do
+    file = env.body_file
+    {spool_opts, name} = env.body_spool
+
+    with :ok <- small_records(env, Body.read_prefix(file, @auto_sample_bytes)),
+         env = Map.put(env, own, Map.put(message, :body, nil)),
+         {:ok, records} <- setup_records(prepared, env, max_string_bytes),
+         records = guarded(records, true),
+         {:ok, spool} <- open_spool(spool_opts, name) do
+      case each_file(records, file, spool) do
+        {:ok, spool, counts, records} ->
+          case Host.close_body_spool(spool) do
+            {:ok, body} ->
+              {:ok, {:records, file_result(body), Map.delete(counts, :largest)},
+               {:encoded, :json, Map.get(message, :content_type)}}
+              |> with_secret_read(records.st)
+              |> with_largest(counts.largest)
+
+            {:error, _cause, message} ->
+              {:claim_refused, :busy, message}
+          end
+
+        other ->
+          other
+      end
+    end
+  end
+
+  # A spool the host cannot open (no body phase that spools) runs the
+  # script as written.
+  defp open_spool(opts, name) do
+    case Host.open_body_spool(opts, name) do
+      {:ok, spool} ->
+        {:ok, spool}
+
+      {:error, message} ->
+        Logger.warning(
+          "Script per-record run: no spool for its result (#{message}); runs as written"
+        )
+
+        {:skip, :no_spool}
+    end
+  end
+
+  defp file_result({:inline, bytes}), do: bytes
+  defp file_result({:file, _path, _size} = file), do: file
+
+  # The largest record's text, beside a result (`Plugins.Script`'s
+  # `largest_record_bytes`).
+  defp with_largest({:secret_read, result}, largest),
+    do: {:secret_read, with_largest(result, largest)}
+
+  defp with_largest({:ok, {:records, json, counts}, type}, largest),
+    do: {:ok, {:records, json, Map.put(counts, :largest_record_bytes, largest)}, type}
+
+  defp with_largest(result, _largest), do: result
+
+  # The file's chunks through the scanner, each chunk's records mapped
+  # and its outputs written; `{:ok, spool, counts, records}`, or a skip or
+  # an error with the spool given up.
+  defp each_file(records, file, spool) do
+    scan = JsonArrayStream.new(max_element_bytes: @record_ceiling_bytes)
+
+    acc = %{
+      records: records,
+      snapshot: records.st,
+      since: {0, 0},
+      spool: spool,
+      first?: true,
+      counts: %{records: 0, dropped: 0, largest: 0},
+      scan: scan
+    }
+
+    result =
+      file
+      |> Body.stream(@file_chunk_bytes)
+      |> Enum.reduce_while({:ok, acc}, fn chunk, {:ok, acc} ->
+        case file_chunk(acc, chunk) do
+          {:ok, acc} -> {:cont, {:ok, acc}}
+          other -> {:halt, other}
+        end
+      end)
+
+    with {:ok, acc} <- result,
+         true <- JsonArrayStream.closed?(acc.scan) || {:skip, :not_json},
+         {:ok, spool} <- write_spool(acc.spool, if(acc.first?, do: "[]", else: "]")) do
+      {:ok, spool, acc.counts, acc.records}
+    else
+      other ->
+        give_up(acc_spool(result, spool), whole_or_skip(other, file))
+    end
+  end
+
+  # A record's error stands only for a body the run would have taken
+  # whole: in memory the body is split before any record runs, so a body
+  # that turns out not to be an array, or to hold a record over the
+  # ceiling, runs the script as written instead. The rest of the file is
+  # scanned for that, without the script.
+  defp whole_or_skip({:failed, spool, {:error, _} = error}, file),
+    do: {:failed, spool, whole_or_skip(error, file)}
+
+  defp whole_or_skip({:error, _} = error, file) do
+    scan = JsonArrayStream.new(max_element_bytes: @record_ceiling_bytes)
+
+    file
+    |> Body.stream(@file_chunk_bytes)
+    |> Enum.reduce_while(scan, fn chunk, scan ->
+      case JsonArrayStream.feed(scan, chunk) do
+        {:ok, _texts, scan} -> {:cont, scan}
+        _other -> {:halt, nil}
+      end
+    end)
+    |> case do
+      nil -> {:skip, :not_json}
+      scan -> if JsonArrayStream.closed?(scan), do: error, else: {:skip, :not_json}
+    end
+  end
+
+  defp whole_or_skip(other, _file), do: other
+
+  defp acc_spool({:ok, acc}, _spool), do: acc.spool
+  defp acc_spool({:failed, spool, _other}, _spool), do: spool
+  defp acc_spool(_other, spool), do: spool
+
+  # A write that failed spent the spool already.
+  defp give_up(_spool, {:claim_refused, _kind, _message} = refused), do: refused
+  defp give_up(spool, {:failed, _spool, other}), do: give_up(spool, other)
+
+  defp give_up(spool, other) do
+    Host.discard_body_spool(spool)
+    other
+  end
+
+  defp file_chunk(acc, chunk) do
+    case JsonArrayStream.feed(acc.scan, chunk) do
+      {:ok, texts, scan} ->
+        with {:ok, outputs, acc} <- file_texts(%{acc | scan: scan}, texts, []) do
+          write_outputs(acc, outputs)
+        end
+
+      {:not_array, _bytes} ->
+        {:failed, acc.spool, {:skip, :not_json}}
+
+      {:error, :element_too_large} ->
+        {:failed, acc.spool, {:skip, :large_records}}
+
+      {:error, _reason} ->
+        {:failed, acc.spool, {:skip, :not_json}}
+    end
+  end
+
+  # Each record of a chunk mapped, the state reset as `reset?/2` says
+  # (the last record of the body is not known here, so a reset may come
+  # after it: harmless).
+  defp file_texts(acc, [], outputs), do: {:ok, Enum.reverse(outputs), acc}
+
+  defp file_texts(acc, [text | rest], outputs) do
+    size = byte_size(text)
+
+    with {:ok, [output], records} <- outlier_each(acc.records, text, size),
+         {:ok, records, since} <- after_record(records, acc.snapshot, acc.since, size, true) do
+      counts = acc.counts
+
+      counts = %{
+        counts
+        | records: counts.records + 1,
+          dropped: counts.dropped + if(output == :dropped, do: 1, else: 0),
+          largest: max(counts.largest, size)
+      }
+
+      file_texts(%{acc | records: records, since: since, counts: counts}, rest, [output | outputs])
+    else
+      other -> {:failed, acc.spool, other}
+    end
+  end
+
+  # A record over the allowance claims its own run (`record_worst_factor/0`
+  # times its text) and gives it back after; one the budget has no room
+  # for fails the run as the instance's load.
+  defp outlier_each(records, text, size) when size <= @record_allowance_bytes,
+    do: call_each(records, [{:text, text}])
+
+  defp outlier_each(records, text, size) do
+    case Host.claim_held_bytes(size, @record_worst_factor) do
+      {:ok, claim} ->
+        try do
+          call_each(records, [{:text, text}])
+        after
+          Host.release_held_bytes(claim)
+        end
+
+      {:error, kind, message} ->
+        {:claim_refused, kind, message}
+    end
+  end
+
+  defp write_outputs(acc, outputs) do
+    {iodata, first?} =
+      Enum.reduce(outputs, {[], acc.first?}, fn
+        :dropped, state -> state
+        output, {iodata, true} -> {[iodata, "[", output], false}
+        output, {iodata, false} -> {[iodata, ",", output], false}
+      end)
+
+    case write_spool(acc.spool, iodata) do
+      {:ok, spool} -> {:ok, %{acc | spool: spool, first?: first?}}
+      refused -> {:failed, acc.spool, refused}
+    end
+  end
+
+  defp write_spool(spool, []), do: {:ok, spool}
+
+  defp write_spool(spool, iodata) do
+    case Host.write_body_spool(spool, iodata) do
+      {:ok, spool} -> {:ok, spool}
+      {:error, _cause, message} -> {:claim_refused, :busy, message}
+    end
+  end
+
   # Whether a body for a script run per record (`Script.AutoStream`) is
   # an array of small records, judged by the elements whole in its first
   # `@auto_sample_bytes` before the whole body is split: none whole there
@@ -861,7 +1131,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   # A script run per record (`Script.AutoStream`) has its result only if
   # no record leaves anything for a later one: the state goes back to the
-  # one after setup every `@records_per_reset` records, which a script run
+  # one after setup every few records (`reset?/2`), which a script run
   # once never does. Its walk refuses globals and upvalues, but a record
   # can still write into a table every record shares (`json.null`, a field
   # of `string`, a metatable), so before each reset every table and
@@ -1010,46 +1280,91 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp array_scan, do: JsonArrayStream.new(opened: true, trailing: :pass)
 
   # `each` on a held body's elements, each decoded as its turn comes
-  # (`held_array/1` and `held_array_at/2` give their texts), so the body is
-  # never all Elixir terms at once; and, as the record worker does with a
-  # streamed body (`Sandbox.start_records/4`), the state put back to the one
-  # after setup every `@records_per_reset` records, so the tables each call
-  # leaves are let go. What the run read from secret stores goes over to the
+  # (`held_array/1` and `held_array_at/2` give their texts, `call_each/2`
+  # decodes one lazily), so the body is never all Lua tables at once; and,
+  # as the record worker does with a streamed body
+  # (`Sandbox.start_records/4`), the state put back to the one after setup
+  # every `@records_per_reset` records or `@reset_bytes` of their text
+  # (`reset?/2`), so the tables each call leaves are let go. What the run read from secret stores goes over to the
   # state put back (`StoreApi.carry_secrets/2`): the result is scrubbed of
   # it at the end. An element that is not JSON skips the step, after `each`
   # ran on the ones before it, as on a streamed body.
-  defp each_held(records, texts), do: each_held(records, records.st, texts, 0, [])
+  defp each_held(records, texts), do: each_held(records, records.st, texts, {0, 0}, [])
 
-  defp each_held(records, _snapshot, [], _count, outputs),
+  defp each_held(records, _snapshot, [], _since, outputs),
     do: {:ok, Enum.reverse(outputs), records}
 
-  defp each_held(records, snapshot, [text | rest], count, outputs) do
-    with {:ok, element} <- element(text),
-         {:ok, [output], records} <- call_each(records, [element]),
-         {:ok, records, count} <- after_record(records, snapshot, count, rest) do
-      each_held(records, snapshot, rest, count, [output | outputs])
+  defp each_held(records, snapshot, [text | rest], since, outputs) do
+    with {:ok, [output], records} <- call_each(records, [{:text, text}]),
+         {:ok, records, since} <-
+           after_record(records, snapshot, since, byte_size(text), rest != []) do
+      each_held(records, snapshot, rest, since, [output | outputs])
     end
   end
 
-  # The state put back every `@records_per_reset` records, unless the
-  # records ran out (nothing to reset for) or one changed what setup left
-  # (`guarded/2`).
-  defp after_record(records, _snapshot, count, []), do: {:ok, records, count + 1}
+  @doc false
+  # The state put back after a record once `@records_per_reset` records or
+  # `@reset_bytes` of their text went through it since the last reset
+  # (`since`, `{records, bytes}`), unless the records ran out (`more?`
+  # false: nothing to reset for) or one changed what setup left
+  # (`guarded/2`): `{:ok, records, since}` or `{:skip, :shared_state}`.
+  @spec after_record(
+          records(),
+          tuple(),
+          {non_neg_integer(), non_neg_integer()},
+          non_neg_integer(),
+          boolean()
+        ) ::
+          {:ok, records(), {non_neg_integer(), non_neg_integer()}} | {:skip, :shared_state}
+  def after_record(records, _snapshot, {count, bytes}, size, false),
+    do: {:ok, records, {count + 1, bytes + size}}
 
-  defp after_record(records, snapshot, count, _rest) when count + 1 >= @records_per_reset do
-    if changed_since_setup?(records),
-      do: {:skip, :shared_state},
-      else: {:ok, %{records | st: StoreApi.carry_secrets(records.st, snapshot)}, 0}
-  end
-
-  defp after_record(records, _snapshot, count, _rest), do: {:ok, records, count + 1}
-
-  defp element(text) do
-    case JsonPath.decode(text) do
-      {:ok, element} -> {:ok, element}
-      {:error, _reason} -> {:skip, :not_json}
+  def after_record(records, snapshot, {count, bytes}, size, true) do
+    if reset?(count + 1, bytes + size) do
+      if changed_since_setup?(records),
+        do: {:skip, :shared_state},
+        else: {:ok, %{records | st: StoreApi.carry_secrets(records.st, snapshot)}, {0, 0}}
+    else
+      {:ok, records, {count + 1, bytes + size}}
     end
   end
+
+  @doc """
+  Whether a record script's state goes back to the one after setup, after
+  `count` records and `bytes` of their text since the last reset: at
+  `@records_per_reset` records or `@reset_bytes` bytes, whichever comes
+  first. The held run and the record worker (`Script.Sandbox`) both ask.
+  """
+  @spec reset?(non_neg_integer(), non_neg_integer()) :: boolean()
+  def reset?(count, bytes), do: count >= @records_per_reset or bytes >= @reset_bytes
+
+  @doc """
+  The largest record a Full body script run per record on a body held in
+  a file maps (`run_file_records/5`); a larger one runs the script as
+  written.
+  """
+  @spec record_ceiling_bytes() :: pos_integer()
+  def record_ceiling_bytes, do: @record_ceiling_bytes
+
+  @doc """
+  The record text a Full body script run per record on a body held in a
+  file maps within the step's fixed claim; a larger one claims its own
+  run (`record_worst_factor/0` times its text) while it runs.
+  """
+  @spec record_allowance_bytes() :: pos_integer()
+  def record_allowance_bytes, do: @record_allowance_bytes
+
+  @doc "The most one record's run costs, in times its text (`record_allowance_bytes/0`)."
+  @spec record_worst_factor() :: pos_integer()
+  def record_worst_factor, do: @record_worst_factor
+
+  @doc "The chunk a Full body script run per record reads a body held in a file in."
+  @spec file_chunk_bytes() :: pos_integer()
+  def file_chunk_bytes, do: @file_chunk_bytes
+
+  @doc "The record text after which a record script's state is reset (`reset?/2`)."
+  @spec reset_bytes() :: pos_integer()
+  def reset_bytes, do: @reset_bytes
 
   @doc """
   The records a record script's state goes back to the one after its
@@ -1148,25 +1463,42 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp held_array(_body), do: {:skip, :not_json}
 
   @doc """
-  `each` called on each decoded element in order: `{:ok, outputs,
-  records}`, each output the JSON text of what `each` returned or
-  `:dropped` for nil (or nothing). An error in a record stops the batch.
+  `each` called on each element in order: `{:ok, outputs, records}`, each
+  output the JSON text of what `each` returned or `:dropped` for nil (or
+  nothing). An error in a record stops the batch. An element is a decoded
+  JSON term, or `{:text, text}`, a JSON record's text as `JsonArrayStream`
+  cut it, which reaches `each` as `json.decode` would give it
+  (`decode_lazy/3`): a record under `@lazy_min_bytes` built at once,
+  straight into tables, a larger one level by level as `each` touches it,
+  its untouched parts written back as their text. Such a text that is not
+  JSON is `{:skip, :not_json}`, after `each` ran on the ones before it.
   """
-  @spec call_each(records(), [term()]) ::
+  @spec call_each(records(), [term() | {:text, binary()}]) ::
           {:ok, [binary() | :dropped], records()}
           | {:error, {:lua | :result, String.t()}}
+          | {:skip, :not_json}
           | :memory_limit
   def call_each(records, elements), do: call_each(records, elements, [])
 
   defp call_each(records, [], outputs), do: {:ok, Enum.reverse(outputs), records}
 
-  defp call_each(
-         %{st: st, each: each, markers: markers} = records,
-         [element | rest],
-         outputs
-       ) do
-    {arg, st} = to_lua(element, st, markers)
+  defp call_each(%{st: st, markers: markers} = records, [{:text, text} | rest], outputs) do
+    case decode_lazy(text, st, markers) do
+      {:ok, arg, st} -> call_record(%{records | st: st}, arg, rest, outputs)
+      {:error, _message} -> {:skip, :not_json}
+    end
+  catch
+    {:too_large, _cap} -> :memory_limit
+  end
 
+  defp call_each(%{st: st, markers: markers} = records, [element | rest], outputs) do
+    {arg, st} = to_lua(element, st, markers)
+    call_record(%{records | st: st}, arg, rest, outputs)
+  catch
+    {:too_large, _cap} -> :memory_limit
+  end
+
+  defp call_record(%{st: st, each: each} = records, arg, rest, outputs) do
     case :luerl.call_function(each, [arg], st) do
       {:ok, [], st} ->
         call_each(%{records | st: st}, rest, [:dropped | outputs])
@@ -1246,6 +1578,12 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # What the stream line omits (`Script.Omit`) is left out of the
   # element; an element left a null or empty that it would drop as an
   # array element is dropped.
+  # Nothing omitted: the text is written straight from the tables
+  # (`encode_lua/4`, the same bytes), so the record never exists as JSON
+  # terms beside them, and an untouched lazy part is copied as its text.
+  defp encode_record(:json, value, st, markers, max, %{nulls: nil, empty: false}),
+    do: encode_lua(value, st, markers, max)
+
   defp encode_record(:json, value, st, markers, max, omit) do
     json = value |> from_lua(st, markers, max) |> Omit.prune(omit)
 

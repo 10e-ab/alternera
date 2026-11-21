@@ -1422,6 +1422,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # `runs_bodiless: true` trait, with `body_required`).
             runs_bodiless?: optional_flag.(:runs_bodiless?),
             body_handles?: optional_flag.(:body_handles?),
+            # Its own body, held in a file, comes to it unread (the
+            # `own_body_handle: true` trait, Script).
+            own_body_handle?: optional_flag.(:own_body_handle?),
             # `true`, or `{:holds, reason}`: whether the step can filter its
             # body as it passes (`plan_body/3`).
             streams?: StepKinds.streams(module, opts),

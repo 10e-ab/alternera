@@ -33,7 +33,8 @@ defmodule AlterneraProxy.Plugin do
   no body by the protocol too: a 204, a 304, the response to a HEAD),
   `stoppable:` (it stops itself in time, so no watchdog is armed),
   `run_in_task:` (it runs in a task the runner can kill), `body_handles:`
-  (a body held in a file reaches it as a handle), `exchange:` (it reads
+  (a body held in a file reaches it as a handle), `own_body_handle:` (its
+  own body held in a file reaches it as a handle), `exchange:` (it reads
   the exchange as a whole, beyond its signature) and `writes_url:` (it may
   write the request's URL, `url` and its parts; without it such a write
   fails the step `invalid_result`) and `tenant_vars:` (it reads the
@@ -99,7 +100,7 @@ defmodule AlterneraProxy.Plugin do
       defaults to what plugins did before it existed (`directional:`,
       `refuses:`, `previews:`, `streams:` and the trait options
       `any_phase:`, `body_required:`, `runs_bodiless:`, `stoppable:`,
-      `run_in_task:`, `body_handles:`, `exchange:`, `writes_url:`,
+      `run_in_task:`, `body_handles:`, `own_body_handle:`, `exchange:`, `writes_url:`,
       `tenant_vars:` and `checks_head:` today, each `false` by default;
       `previews:` is `:skip` for a holding plugin and `:enter` for any
       other);
@@ -284,7 +285,12 @@ defmodule AlterneraProxy.Plugin do
   `Plugin.Location.read/2` hands back a whole body held in a file as it
   is; the step may write back the handle it got, unchanged. The Request
   step says it, so a large source is sent from its file and never read
-  into the step's memory). The signature answers `neutral?` (the step
+  into the step's memory) and `own_body_handle:` (as `body_handles:` for
+  the step's own body in a body phase alone: held in a file, it reaches
+  the step as the handle, which the step reads itself, in chunks or whole,
+  while the rest of its view is read for it; the Script step says it, so
+  a script run per record reads a spooled body from its file). The
+  signature answers `neutral?` (the step
   reads no body and writes only the exchange's variables, so it can run in
   either phase of its side: in a choice that waits for the body it runs in
   the body phase, in a catch or On error in the phase of the error, in a
@@ -1089,6 +1095,7 @@ defmodule AlterneraProxy.Plugin do
     stoppable: :stoppable?,
     run_in_task: :run_in_task?,
     body_handles: :body_handles?,
+    own_body_handle: :own_body_handle?,
     exchange: :exchange?,
     writes_url: :writes_url?,
     tenant_vars: :tenant_vars?,

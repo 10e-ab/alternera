@@ -3652,7 +3652,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         limit: peak && positive(detail(entry, :memory_limit_bytes)),
         factor: factor,
         claim: factor && positive(detail(entry, :memory_claim_bytes)),
-        wait_ms: factor && positive(detail(entry, :memory_claim_wait_ms))
+        wait_ms: factor && positive(detail(entry, :memory_claim_wait_ms)),
+        largest_record: factor && positive(detail(entry, :largest_record_bytes))
       }
     end
   end
@@ -3734,11 +3735,29 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       title={step_reserved_title(@memory)}
       class={["font-mono text-xs text-gray-500 dark:text-gray-300", @class]}
     >
-      reserved {@memory.factor}×{if @memory.claim,
-        do: " #{FormatHelpers.format_bytes(@memory.claim)}"}{if @memory.wait_ms,
+      reserved {reserved_amount(@memory)}{if @memory.largest_record,
+        do: ", largest record #{FormatHelpers.format_bytes(@memory.largest_record)}"}{if @memory.wait_ms,
         do: ", waited #{FormatHelpers.format_wait_ms(@memory.wait_ms)}"}
     </span>
     """
+  end
+
+  # A Script run per record from a file reserves a fixed amount, beside
+  # the largest record it met; any other step a factor of its bodies.
+  defp reserved_amount(%{largest_record: n, claim: claim}) when is_integer(n),
+    do: FormatHelpers.format_bytes(claim)
+
+  defp reserved_amount(memory),
+    do:
+      "#{memory.factor}×" <>
+        if(memory.claim, do: " #{FormatHelpers.format_bytes(memory.claim)}", else: "")
+
+  defp step_reserved_title(%{largest_record: n} = memory) when is_integer(n) do
+    "The proxy reserved a fixed amount from its memory for pipelines: the script ran " <>
+      "record by record, reading the body from its file, so it needs room for a few " <>
+      "records at a time whatever the body's size; a much larger record reserves its " <>
+      "own room while it runs" <>
+      if(memory.wait_ms, do: "; it waited in line for that memory", else: "")
   end
 
   defp step_reserved_title(memory) do

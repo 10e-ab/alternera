@@ -446,6 +446,103 @@ defmodule AlterneraProxy.Proxy.BodySpool do
     end
   end
 
+  @doc """
+  A spool for a body a step writes a piece at a time
+  (`Plugin.Host.open_body_spool/2`): opened from the held body's spool
+  options (`opts`, the runner's `body_spool`, `Streaming.BodyRewrite.run_opts/2`)
+  with the side `<side>-edited-<name>`, which `BodyStorage.held_file?/1`
+  sweeps and `BodyStorage.edited_file?/1` tells the runner a step made
+  (`Pipelines.Runner`'s `note_made/2`). The held body's own claim on the
+  held-bytes budget, its length and its recording cap are its, not the
+  step's: the new spool claims its disk as it grows, in memory up to the
+  same threshold. `{:error, message}` without options (no body phase that
+  spools) or with a name the sweep could not match.
+  """
+  @spec open_edited(keyword() | nil, String.t()) :: {:ok, t()} | {:error, String.t()}
+  def open_edited(opts, name) when is_list(opts) and is_binary(name) do
+    if Regex.match?(~r/\A\d+\z/, name) do
+      {:ok,
+       opts
+       |> Keyword.drop([:max_size, :recording, :declared, :memory_claim])
+       |> Keyword.put(:side, "#{Keyword.fetch!(opts, :side)}-edited-#{name}")
+       |> open()}
+    else
+      {:error, "a step's spool name is digits, not #{inspect(name)}"}
+    end
+  end
+
+  def open_edited(_opts, _name), do: {:error, "no body spool outside a body phase that spools"}
+
+  @doc """
+  `feed/2` for a spool of `open_edited/2`, its failure as
+  `Plugin.Host.write_body_spool/2` gives one: the spool is spent, its file
+  gone, and the bytes it held are not given back.
+  """
+  @spec write_edited(t(), iodata()) ::
+          {:ok, t()} | {:error, :disk_budget | :spool_failed, String.t()}
+  def write_edited(spool, bytes) do
+    case feed(spool, bytes) do
+      {:ok, spool} ->
+        {:ok, spool}
+
+      {:error, :disk_budget, _recovered} ->
+        {:error, :disk_budget, "the disk budget for held bodies has no room for the body"}
+
+      {:error, :spool_failed, _recovered} ->
+        {:error, :spool_failed, "the body could not be written to the body storage directory"}
+    end
+  end
+
+  @doc "`to_body/1` for a spool of `open_edited/2`, its failure with a message."
+  @spec close_edited(t()) :: {:ok, Body.t()} | {:error, :spool_failed, String.t()}
+  def close_edited(spool) do
+    case to_body(spool) do
+      {:ok, body} ->
+        {:ok, body}
+
+      {:error, :spool_failed} ->
+        Logger.error("Body spool #{spool.record_id} could not be closed; the body is lost")
+        {:error, :spool_failed, "the body could not be written to the body storage directory"}
+    end
+  end
+
+  @doc """
+  Removes the file a spool `open_edited(opts, name)` opened left behind,
+  with its disk claim: the spool's process ended before it closed or
+  discarded it. The file is found by its record id in the tenant's date
+  directory (`BodyStorage.generate_file_path/4`); none there is fine.
+  """
+  @spec remove_edited(keyword() | nil, String.t()) :: :ok
+  def remove_edited(opts, name) when is_list(opts) and is_binary(name) do
+    record_id =
+      "#{Keyword.fetch!(opts, :exchange_id)}-held-#{Keyword.fetch!(opts, :side)}-edited-#{name}"
+
+    budget = Keyword.get(opts, :disk_budget, HeldDiskBudget)
+    today = Date.utc_today()
+
+    # The file is dated when it spilled: today, or yesterday past midnight.
+    for date <- [today, Date.add(today, -1)],
+        path <-
+          Path.wildcard(
+            Path.join(
+              BodyStorage.date_dir(Keyword.get(opts, :tenant_id), date),
+              record_id <> "_*"
+            )
+          ) do
+      case File.rm(path) do
+        :ok -> :ok
+        {:error, :enoent} -> :ok
+        {:error, reason} -> Logger.error("Removing #{path} failed: #{inspect(reason)}")
+      end
+
+      HeldDiskBudget.release(path, budget)
+    end
+
+    :ok
+  end
+
+  def remove_edited(_opts, _name), do: :ok
+
   @doc "Gives the spool up: closes and removes its file, if it has one, and its disk claim."
   @spec discard(t()) :: :ok
   def discard(%__MODULE__{tee: tee} = spool) do

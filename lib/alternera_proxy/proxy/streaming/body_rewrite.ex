@@ -255,7 +255,12 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   """
   @spec run_opts(hold(), :request | :response) :: keyword()
   def run_opts(hold, side),
-    do: [cap: finite_cap(written_cap(hold))] ++ number_opts(hold, side)
+    do: [cap: finite_cap(written_cap(hold))] ++ number_opts(hold, side) ++ spool_opts(hold)
+
+  # The hold's spool options, for a step that writes a body of its own to
+  # a file (`Pipelines.Runner`'s `body_spool`, `Plugin.Host.open_body_spool/2`).
+  defp spool_opts(%{spool: opts}) when is_list(opts), do: [spool: opts]
+  defp spool_opts(_hold), do: []
 
   # The runner's `number:` for a hold raised past the exchange's number:
   # the refusal a body over it is, for every pipeline but an all-handle one.

@@ -28,6 +28,8 @@ defmodule AlterneraProxy.Plugin.Host do
   plugin's own tests run on.
   """
 
+  alias AlterneraProxy.Plugin.Body
+
   @callback tenant_var_references?(String.t()) :: boolean()
   @callback resolve_tenant_vars!(String.t(), map() | nil, keyword(), (String.t() -> String.t())) ::
               String.t()
@@ -37,6 +39,12 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback claim_held_bytes(non_neg_integer(), pos_integer() | nil) ::
               {:ok, term()} | {:error, :busy | :size, String.t()}
   @callback release_held_bytes(term()) :: :ok
+  @callback open_body_spool(term(), String.t()) :: {:ok, term()} | {:error, String.t()}
+  @callback write_body_spool(term(), iodata()) ::
+              {:ok, term()} | {:error, :disk_budget | :spool_failed, String.t()}
+  @callback close_body_spool(term()) :: {:ok, Body.t()} | {:error, :spool_failed, String.t()}
+  @callback discard_body_spool(term()) :: :ok
+  @callback remove_body_spool(term(), String.t()) :: :ok
   @callback claim_refusal(:busy | :size, atom()) :: %{
               required(:type) => String.t(),
               required(:status) => pos_integer(),
@@ -164,6 +172,49 @@ defmodule AlterneraProxy.Plugin.Host do
   @doc "Gives back a claim of `claim_held_bytes/2`."
   @spec release_held_bytes(term()) :: :ok
   def release_held_bytes(claim), do: impl().release_held_bytes(claim)
+
+  @doc """
+  A new spool for a body step that writes the body it leaves a piece at a
+  time (the Script step run per record), in the calling process: in
+  memory up to the exchange's spool threshold, past it in a file of the
+  step's own beside the held body's, which the application's disk budget
+  for held bodies claims as it grows. `spool` is the step's
+  `context.body_spool` (nil outside a body phase that spools: there is
+  none to open, `{:error, message}`), `name` a tag unique to the step's
+  run, which `remove_body_spool/2` takes too. The spool is written
+  (`write_body_spool/2`) and closed (`close_body_spool/1`) in the process
+  that opened it; the body the close gives is the step's to return as
+  its body, and the application releases it once the exchange no longer
+  needs it. A spool given up is `discard_body_spool/1`ed.
+  """
+  @spec open_body_spool(term(), String.t()) :: {:ok, term()} | {:error, String.t()}
+  def open_body_spool(spool, name), do: impl().open_body_spool(spool, name)
+
+  @doc """
+  Appends `bytes` to a spool of `open_body_spool/2`: `{:error, :disk_budget,
+  message}` when the disk budget has no room for them, `{:error,
+  :spool_failed, message}` when the file could not be written; either way
+  the spool is spent and its file gone.
+  """
+  @spec write_body_spool(term(), iodata()) ::
+          {:ok, term()} | {:error, :disk_budget | :spool_failed, String.t()}
+  def write_body_spool(spool, bytes), do: impl().write_body_spool(spool, bytes)
+
+  @doc "The body a spool of `open_body_spool/2` holds, its file closed: inline or a file."
+  @spec close_body_spool(term()) :: {:ok, Body.t()} | {:error, :spool_failed, String.t()}
+  def close_body_spool(spool), do: impl().close_body_spool(spool)
+
+  @doc "Gives a spool of `open_body_spool/2` up: its file and its disk claim go."
+  @spec discard_body_spool(term()) :: :ok
+  def discard_body_spool(spool), do: impl().discard_body_spool(spool)
+
+  @doc """
+  Removes what is left of a spool `open_body_spool(spool, name)` opened in
+  a process that ended before it closed or discarded it (a call killed at
+  its time or memory limit), with its disk claim.
+  """
+  @spec remove_body_spool(term(), String.t()) :: :ok
+  def remove_body_spool(spool, name), do: impl().remove_body_spool(spool, name)
 
   @doc """
   The step error a refused claim of `kind` (`claim_held_bytes/2`) is in

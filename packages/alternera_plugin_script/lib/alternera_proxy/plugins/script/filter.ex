@@ -341,7 +341,8 @@ defmodule AlterneraProxy.Plugins.Script.Filter do
   # bytes around them.
   defp xml_records(pieces, state) do
     with {:ok, elements} <- xml_elements(pieces),
-         {:ok, outputs, state} <- run_batch(elements, state) do
+         size = for({:record, text} <- pieces, reduce: 0, do: (n -> n + byte_size(text))),
+         {:ok, outputs, state} <- run_batch(elements, state, size) do
       {:ok, Lua.splice_records(pieces, outputs), state}
     else
       {:error, _reason} = error ->
@@ -357,12 +358,12 @@ defmodule AlterneraProxy.Plugins.Script.Filter do
     end
   end
 
-  defp run_batch([], state), do: {:ok, [], state}
+  defp run_batch([], state, _size), do: {:ok, [], state}
 
-  defp run_batch(elements, state) do
+  defp run_batch(elements, state, size) do
     with :ok <- within_stream_time(state),
          {:ok, state} <- ensure_worker(state) do
-      case Sandbox.records(state.worker, elements) do
+      case Sandbox.records(state.worker, elements, size) do
         {:ok, outputs} ->
           {:ok, outputs, counted(outputs, state)}
 
@@ -422,8 +423,10 @@ defmodule AlterneraProxy.Plugins.Script.Filter do
   defp each_records([], state), do: {:ok, [], state}
 
   defp each_records(elements, state) do
+    size = Enum.reduce(elements, 0, &(byte_size(&1) + &2))
+
     with {:ok, decoded} <- decode_records(elements),
-         {:ok, outputs, next} <- run_batch(decoded, state) do
+         {:ok, outputs, next} <- run_batch(decoded, state, size) do
       {:ok, encode_outputs(outputs, state), next}
     end
   end

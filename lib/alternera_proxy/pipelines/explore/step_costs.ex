@@ -18,7 +18,9 @@ defmodule AlterneraProxy.Pipelines.Explore.StepCosts do
   is the most its own process reached and its limit (`peak_bytes`,
   `limit_bytes`) and what it reserved on the held-bytes budget, the
   largest of its runs (`factor`, `reserved_bytes`, with `waited_ms` the
-  time all its runs waited in line for memory); absent when it has none.
+  time all its runs waited in line for memory, and `largest_record_bytes`
+  the largest record a Script step run per record from a file met, whose
+  claim is a fixed working set, a factor of 1); absent when it has none.
 
   Keys may be strings (read back from the database) or atoms (built in
   memory); both are read.
@@ -91,7 +93,17 @@ defmodule AlterneraProxy.Pipelines.Explore.StepCosts do
     )
     |> put_if(:reserved_bytes, positive_int(field(claim, "memory_claim_bytes")))
     |> put_if(:waited_ms, positive(sum(runs, &field(&1, "memory_claim_wait_ms"))))
+    |> put_if(:largest_record_bytes, largest_record(runs))
     |> then(&if(&1 == %{}, do: nil, else: &1))
+  end
+
+  # A Script run per record from a file claims a fixed working set: the
+  # largest record it met says how near a record came to its allowance.
+  defp largest_record(runs) do
+    runs
+    |> Enum.map(&positive_int(field(&1, "largest_record_bytes")))
+    |> Enum.reject(&is_nil/1)
+    |> Enum.max(fn -> nil end)
   end
 
   defp positive_int(n) when is_integer(n) and n > 0, do: n

@@ -154,6 +154,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     :stoppable?,
     :run_in_task?,
     :body_handles?,
+    :own_body_handle?,
     :writes_url?,
     :tenant_vars?,
     :checks_head?
@@ -307,7 +308,7 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
   answers `neutral?`, `follows?` and `keeps_request_body?`, which a plugin
   cannot override; its trait options answer `any_phase?`, `body_required?`,
   `runs_bodiless?`, `stoppable?`, `run_in_task?`, `body_handles?`,
-  `writes_url?` and `tenant_vars?` (`use AlterneraProxy.Plugin, stoppable:
+  `own_body_handle?`, `writes_url?` and `tenant_vars?` (`use AlterneraProxy.Plugin, stoppable:
   true`); and `exchange?` is the signature's or the `exchange: true` option.
   Any other name is false.
   """
