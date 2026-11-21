@@ -76,12 +76,15 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
 
   # Map (declarative JSON-to-JSON mapping) and Command (operations of any
   # plugin host other than a Camel one) need more work before they ship;
-  # they live in `packages/alternera_plugin_map` and
-  # `packages/alternera_plugin_command` and are installed only with
-  # `:experimental_plugins` set (the test suite sets it).
+  # JavaScript (a language step on the WebAssembly framework) waits for the
+  # choice of its runtime binding. They live in `packages/alternera_plugin_map`,
+  # `packages/alternera_plugin_command` and `packages/alternera_plugin_javascript`
+  # and are installed only with `:experimental_plugins` set (the test suite
+  # sets it).
   @experimental [
     AlterneraProxy.Plugins.Map,
-    AlterneraProxy.Plugins.Command
+    AlterneraProxy.Plugins.Command,
+    AlterneraProxy.Plugins.Javascript
   ]
 
   @configured Application.compile_env(:alternera_proxy, :plugins, [])

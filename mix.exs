@@ -205,6 +205,7 @@ defmodule AlterneraProxy.MixProject do
       {:alternera_plugin_camel, path: "packages/alternera_plugin_camel"},
       {:alternera_plugin_command, path: "packages/alternera_plugin_command"},
       {:alternera_plugin_wasm_framework, path: "packages/alternera_plugin_wasm_framework"},
+      {:alternera_plugin_javascript, path: "packages/alternera_plugin_javascript"},
       {:yaml_elixir, "~> 2.9"},
       {:brotli, "~> 0.3"},
       {:ezstd, "~> 1.0"},

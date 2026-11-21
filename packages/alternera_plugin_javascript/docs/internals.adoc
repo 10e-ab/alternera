@@ -1,0 +1,124 @@
+[[javascript-plugin]]
+=== JavaScript
+
+`Plugins.Javascript` (`javascript`, experimental, no feature) is a
+language step on the framework (<<wasm-framework>>): every callback is
+`PluginWasmFramework.Language`'s with the plugin's `language/0`, the
+editor is `PluginWasmFramework.StepEditor` behind
+`Javascript.Editor`, and a step just added gets the language's starter
+through `initial_settings/1` (`Plugin.Provisional.Editing`). What is the
+plugin's own is the module, its API and the editor's colouring.
+
+`language/0` builds the `%Language{}` on each call rather than holding
+it in a module attribute: `module_path/0` is
+`Application.app_dir(:alternera_plugin_javascript, "priv/javascript.wasm")`,
+the installation's path, which an attribute would fix at the build
+machine's. `Javascript.Application` loads the module when the package
+starts (`Modules.load/2`, about 0.5 s on a laptop), so the first step
+does not compile it, but only when `:alternera_proxy, :experimental_plugins`
+is set then: a node that does not install the plugin compiles nothing, and
+where the flag comes later the first call compiles it. A module that does
+not load is logged and fails each step, and the application starts
+regardless.
+
+[[javascript-plugin-module]]
+==== The module
+
+`priv/javascript.wasm` is QuickJS (the quickjs-ng sources, 0.18.0) and
+the glue `guest/javascript_guest.c` on `alternera_guest.h`, built by
+`guest/build.sh` with wasi-sdk 34.0 as a WASI reactor and pre-initialised
+with Wizer 10.0.0. The script refuses other versions of either and
+checks the QuickJS tarball's SHA-256. The built file is committed with
+`priv/javascript.wasm.sha256`; a build of the proxy, CI and the image use
+it as it is. Two builds on the same machine give the same bytes.
+
+The glue includes `quickjs.c` into its own translation unit rather than
+linking it, to reach two private fields of the context: its random state
+and hash seed, which QuickJS seeds from the clock when the context is
+created. Left alone, the snapshot would hold the build's time (no two
+builds alike) and every call would replay one `Math.random` sequence.
+`alt_setup` sets both to constants before the snapshot and `alt_begin`
+reseeds them from WASI `random_get` at the start of each call. The hash
+seed may change there because no `Map` or `Set` exists before the script
+runs. The context is built with `JS_NewContextRaw` and the intrinsics one
+by one, leaving out the performance timer, whose origin would be the
+build's time.
+
+Pre-initialisation runs `alternera_preinit`: the runtime with its
+allocator routed through `alternera_mem_alloc` (so a refused allocation
+is `memory_limit` whatever the script does with the error), the context,
+and the prelude. Wizer links the module's two `alternera` imports to
+`guest/host_stub.wat`, functions that trap, which the init function never
+calls; the snapshot still imports the real ones. Wizer drops the
+reactor's `_initialize` export from the snapshot, so the runtime does not
+call it (`Runtime.Wasmex`), and `alternera_preinit` with it.
+
+Limits inside the module, under the runtime's: a 1 MiB shadow stack
+placed first in memory (`--stack-first`), so overrunning it traps rather
+than overwriting data, and the engine's own stack limit at 256 KiB
+(`ALT_MAX_STACK`), so deep recursion is a `RangeError` the script sees.
+The engine's limit has to sit under the native stack the runtime gives
+the module's frames: at 512 KiB the runtime ran out first and the call
+ended as "call stack exhausted"; a recursion through builtins, with more
+native frames per call, can still end that way. No engine memory limit
+is set: the call's limit varies per step and is not in the request
+frame, so the instance's limit and the allocator's refusal flag are the
+one bound.
+
+[[javascript-plugin-api]]
+==== The script's API
+
+`guest/prelude.js`, compiled into the module with `#embed`, is one
+function the glue calls once with its natives (`host`, `body`,
+`forget`); it answers `run`, `failure` and `problems`, and nothing of it
+is global until `run` installs the script's globals. It takes every
+builtin it relies on (`JSON.stringify`, `Object.keys`, …) when it is
+evaluated, so a script that replaces one changes only its own results.
+
+A call: the glue compiles `(function () {` + source + `\n})` under the
+file name `script`, the opening on the source's own first line so line
+numbers are the script's, and passes the function and the env to `run`.
+`run` installs `req`, `res` (`body_size` taken out, `body` a getter that
+reads the side's whole body through `body_read` on first use, `null`
+when the step holds none; the glue reads into a buffer of the body's size
+plus one spare byte, so the read holds the body once, not the doubled
+buffer of a growing loop), `vars`, `steps`, `input`, `context`, `err`,
+`outputs` and the functions, calls the script and turns its result or
+exception into a descriptor `[status, flags, a, b, c, outputs]`, which
+the glue writes as the reply frame. A string result that is the very
+string the own body getter gave becomes `a = -1 - side`, and the glue
+sends the bytes `body_read` gave instead of re-encoding the string, so a
+body that is not valid UTF-8 returned unchanged stays unchanged (the
+framework then writes nothing).
+
+`fail` throws an `Error` carrying a private symbol with the type, message
+and status; a host call's failure throws an `Error` whose `type` is the
+host's type and that carries another symbol. `failure` reads them back:
+`FAILED`, `HOST_ERROR`, otherwise `SCRIPT_ERROR` with the line from the
+error's stack (`script:N`), none for a thrown value that is no `Error`.
+`pipeline.call` rebuilds `req`, `res` and `vars` from the exchange the
+host answers and calls `forget`, so the bodies are read again: a body the
+callee changed is the step's own from then on.
+
+`alternera_check` compiles the same wrapper with
+`JS_EVAL_FLAG_COMPILE_ONLY`; `problems` answers the error's line and
+text as the check's JSON.
+
+[[javascript-plugin-editor]]
+==== Colouring
+
+`Javascript.EditorMode` is a colocated hook whose module code registers
+`"javascript"` in `window.AlterneraProxyEditorModes` when app.js loads;
+no element uses the hook. Its parser is CodeMirror's legacy JavaScript
+mode (`@codemirror/legacy-modes` 6.5.4), copied into the module with its
+MIT notice, because a package's hooks cannot import the proxy's npm
+packages. The Format button uses the proxy's
+`/assets/js/js_format_worker.js` (<<web-application>>).
+
+[[javascript-plugin-tests]]
+==== Tests
+
+The package's `test/` runs the SDK's plugin contract, the framework's
+language contract (every scenario, none skipped) and
+`javascript_api_test.exs`, the API as cases: results, bodies, errors,
+the store, globals, randomness and time.

@@ -195,6 +195,7 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       # Their input templates take plain variables only.
       "camel" => %{},
       "command" => %{},
+      "javascript" => %{"source" => ~s[return tenant.secret("TOKEN")]},
       "return" => %{"value" => "{{secret.TOKEN}}"},
       # Refuses a secret in its templates (`Plugins.Store`).
       "store" => %{
