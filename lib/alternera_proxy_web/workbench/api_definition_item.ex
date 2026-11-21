@@ -29,6 +29,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       drifts (with how many facts differ), each a pill that says it in
       words in colours safe for red-green colour blindness (sky for
       agreement, orange for a difference, as `ObservatoryLive.StatusColours`).
+      The pills, the fact table and an example's fit are drawn by
+      `PipelinesLive.ApiDefinitionComponents`, which the APIs tab's read
+      view of a definition shares.
       The line opens and closes its details, closed until opened: the chain of pipelines, each opening its editor; the reasons
       a link only covers it; and the facts that differ, with their status,
       values and notes (a note keeps its lines: the Answers and Parameters
@@ -80,7 +83,11 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       other on Drift.
     * **Examples**: the definition's examples (`ApiExamples.Listing`),
       with their fit and Try; writers get New example for a picked
-      operation and Delete. **Generate examples** first shows its plan
+      operation, Delete, and an up and a down arrow on each row that
+      shares its operation with another (`ApiExamples.reorder/5`: the
+      order set by hand, written at once, the one every list of an
+      operation's examples follows; the Drift tab's rows have the arrows
+      too). **Generate examples** first shows its plan
       (`ApiExamples.Generate.plan/3`: the operations without an example,
       and how many it leaves alone) and, confirmed, makes one from the
       schemas for each still without one under the key `generated`
@@ -129,6 +136,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   use AlterneraProxyWeb, :live_component
 
+  import AlterneraProxyWeb.PipelinesLive.ApiDefinitionComponents
+
   @behaviour AlterneraProxyWeb.Workbench.Item
 
   require Ash.Query
@@ -148,13 +157,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.ApiExample
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.ApiExamples.Generate, as: GenerateExamples
   alias AlterneraProxy.Pipelines.ApiExamples.Listing
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
   alias AlterneraProxy.Pipelines.Semver
-  alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.Components.AskAssistant
   alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
@@ -1037,6 +1046,55 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     end)
   end
 
+  # An arrow of an example's row: it changes places with the row above or
+  # below it in its group, at once (the order is no part of the draft).
+  def handle_event("move_example", %{"id" => id, "direction" => direction}, socket)
+      when direction in ["up", "down"] do
+    %{state: state, current_user: user} = socket.assigns
+    direction = if direction == "up", do: :up, else: :down
+
+    with_write(socket, "move an example", fn socket ->
+      # Read again first: the order shown may be older than the stored one.
+      state = with_examples(state, user)
+
+      row =
+        is_list(state.examples) && Enum.find(state.examples, &(to_string(&1.example.id) == id))
+
+      case row && moved_order(state.examples, row, direction) do
+        order when order in [nil, false] ->
+          Logger.warning(
+            "#{@log} example #{inspect(id)} of #{state.definition.id} not moved #{direction}: " <>
+              "it is not listed, or stands at that edge"
+          )
+
+          push_state(socket, state)
+
+        order ->
+          case ApiExamples.reorder(
+                 state.tenant_id,
+                 state.definition.id,
+                 row.example.operation,
+                 order,
+                 actor: user
+               ) do
+            {:ok, _moved} ->
+              push_state(socket, with_examples(%{state | examples_error: nil}, user))
+
+            {:error, error} ->
+              Logger.error(
+                "#{@log} example #{row.example.id} of tenant #{state.tenant_id} not moved: " <>
+                  inspect(error)
+              )
+
+              push_state(socket, %{
+                with_examples(state, user)
+                | examples_error: move_error(error)
+              })
+          end
+      end
+    end)
+  end
+
   # Generate examples, first step: what a run would make, shown to confirm.
   def handle_event("generate_examples_plan", _params, socket) do
     %{state: state, current_user: user} = socket.assigns
@@ -1859,6 +1917,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp find_operation(_report, _key), do: nil
 
+  defp move_error(:forbidden), do: "You may not change the order of this definition's examples."
+  defp move_error(_error), do: "The example could not be moved."
+
   defp find_example(%{examples: [_ | _] = rows}, id),
     do: Enum.find_value(rows, &(to_string(&1.example.id) == id and &1.example))
 
@@ -2412,44 +2473,6 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   # ---- Template helpers --------------------------------------------------------
 
-  defp kind_label(:one_to_one), do: "One-to-one"
-  defp kind_label(:covered), do: "Covered"
-  defp kind_label(:not_implemented), do: "Not implemented"
-
-  # Colour-blind safe, as `ObservatoryLive.StatusColours`: sky where the
-  # two agree, orange where they do not; the words say which.
-  defp kind_colour(:one_to_one), do: "sky"
-  defp kind_colour(:covered), do: "yellow"
-  defp kind_colour(:not_implemented), do: "orange"
-
-  defp kind_title(:one_to_one), do: "A pipeline matches this operation and nothing else"
-
-  defp kind_title(:covered),
-    do: "The pipeline that answers it matches more than this operation"
-
-  defp kind_title(:not_implemented), do: "No pipeline answers this operation"
-
-  @doc false
-  def status_label(:same), do: "Same"
-  def status_label(:differs), do: "Differs"
-  def status_label(:definition_only), do: "Only in the definition"
-  def status_label(:pipeline_only), do: "Only in the pipeline"
-
-  # Sky for agreement, orange for any drift (a missing side is drift too),
-  # as the operation's Drift pill: safe for red-green colour blindness; the
-  # label says which kind.
-  @doc false
-  def status_colour(:same), do: "sky"
-  def status_colour(_drift), do: "orange"
-
-  @doc false
-  def method_colour("GET"), do: "sky"
-  def method_colour("POST"), do: "emerald"
-  def method_colour("PUT"), do: "indigo"
-  def method_colour("PATCH"), do: "indigo"
-  def method_colour("DELETE"), do: "fuchsia"
-  def method_colour(_method), do: "gray"
-
   defp drift_count(report), do: Enum.count(report.operations, & &1.drift?)
 
   # Fix drifts: for writers, on the saved side, when a drifting fact has a
@@ -2659,39 +2682,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   defp all_facts?(state, row),
     do: MapSet.member?(Map.get(state, :all_facts, MapSet.new()), row.operation.key)
 
-  defp drift_label(%{drift?: false}, _differ), do: "In step"
-  defp drift_label(%{link: %{kind: :not_implemented}}, _differ), do: "Drift"
-  defp drift_label(_row, 1), do: "Drift · 1 fact"
-  defp drift_label(_row, differ), do: "Drift · #{differ} facts"
-
   defp operation_dom_id(dom_prefix, index), do: dom_prefix <> "api-definition-op-#{index}"
-
-  # A fact's value: nothing, words, a list of words, or YAML.
-  defp short_value(nil), do: nil
-  defp short_value(value) when is_binary(value), do: value
-
-  defp short_value(values) when is_list(values) do
-    if Enum.all?(values, &is_binary/1), do: Enum.join(values, ", "), else: nil
-  end
-
-  defp short_value(_value), do: nil
-
-  # A value that is neither words nor a list of words, as YAML: a map as
-  # the document writes it, a list of anything else as a list.
-  defp yaml_value(value) when is_map(value), do: YamlSource.write(value)
-
-  defp yaml_value(values) when is_list(values) do
-    case Ymlr.document(values) do
-      {:ok, yaml} ->
-        String.replace_prefix(yaml, "---\n", "")
-
-      {:error, reason} ->
-        Logger.error("#{@log} a fact's list not written as YAML: #{inspect(reason)}")
-        inspect(values)
-    end
-  end
-
-  defp yaml_value(value), do: to_string(value)
 
   # The document's errors as text: on the text (`source`, YAML that does
   # not read) or on the map read from it (`document`).
@@ -3185,6 +3176,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
               tenant_id={@state.tenant_id}
               operation?={true}
               can_write?={@state.can_write?}
+              can_move?={@state.can_write?}
               myself={@myself}
             />
           </div>
@@ -3219,7 +3211,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       <div class="space-y-2">
         <%= if @count > 0 do %>
           <p>
-            Generate an example, key <code class="font-mono">{GenerateExamples.key()}</code>, for {@count} {plural(
+            Generate an example, named <code class="font-mono">{GenerateExamples.key()}</code>, for {@count} {plural(
               @count,
               "operation"
             )}:
@@ -3276,67 +3268,94 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   attr :tenant_id, :string, required: true
   attr :operation?, :boolean, required: true, doc: "an Operation column (the Examples sub-tab)"
   attr :can_write?, :boolean, required: true
+  attr :can_move?, :boolean, default: false, doc: "the arrows that move a row in its group"
   attr :myself, :any, required: true
 
   # Examples as a table: key (opening the example's tab), summary,
-  # statuses, revision, fit in words, and Try; Delete for writers.
+  # statuses, revision, fit in words, and Try; Delete for writers. With
+  # `can_move?`, a row that shares its group (`example_group/1`) has an up
+  # and a down arrow, off at the group's edges.
   defp example_rows(assigns) do
+    rows = with_moves(assigns.rows)
+
+    assigns =
+      assign(assigns,
+        rows: rows,
+        movable?: assigns.can_move? and Enum.any?(rows, fn {_row, moves} -> moves != nil end)
+      )
+
     ~H"""
     <table id={@id} class="alternera-table alternera-table-compact text-xs">
       <thead>
         <tr>
+          <th :if={@movable?}><span class="sr-only">Order</span></th>
           <th :if={@operation?}>Operation</th>
-          <th>Key</th>
-          <th>Summary</th>
+          <th>Name</th>
+          <%!-- Summary and Revision wait for a wide window: in a narrow tab
+               they pushed the Schemas pill and the actions out of sight.
+               The summary stays in the name's tooltip. --%>
+          <th class="hidden xl:table-cell">Summary</th>
           <th>Responses</th>
-          <th class="text-right">Revision</th>
-          <th>Fit</th>
+          <th class="hidden xl:table-cell text-right">Revision</th>
+          <th>Schemas</th>
           <th><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
-        <tr :for={row <- @rows} id={@id <> "-#{row.example.id}"}>
+        <tr :for={{row, moves} <- @rows} id={@id <> "-#{row.example.id}"}>
+          <%!-- First, not among the actions: the table scrolls sideways in
+               a narrow tab, and the last column is the part it hides. --%>
+          <td :if={@movable?} class="whitespace-nowrap">
+            <span :if={@can_move? and moves != nil} class="inline-flex items-center">
+              <button
+                :for={
+                  {direction, icon, enabled?} <- [
+                    {"up", "hero-chevron-up", moves.up?},
+                    {"down", "hero-chevron-down", moves.down?}
+                  ]
+                }
+                type="button"
+                id={@id <> "-move-#{direction}-#{row.example.id}"}
+                phx-click="move_example"
+                phx-value-id={row.example.id}
+                phx-value-direction={direction}
+                phx-target={@myself}
+                disabled={not enabled?}
+                aria-label={"Move #{row.example.key} #{direction}"}
+                title={"Move #{row.example.key} #{direction}"}
+                class="alternera-icon-btn"
+              >
+                <.icon name={icon} class="h-4 w-4" />
+              </button>
+            </span>
+          </td>
           <td :if={@operation?} class="whitespace-nowrap font-mono">{row.example.operation}</td>
           <td class="whitespace-nowrap">
             <button
               type="button"
               id={@id <> "-open-#{row.example.id}"}
               data-workbench-open={ExampleItem.key(@tenant_id, row.example.id)}
-              title={"Open #{row.example.key}"}
+              title={
+                if(row.summary in [nil, ""],
+                  do: "Open #{row.example.key}",
+                  else: "Open #{row.example.key}: #{row.summary}"
+                )
+              }
               class="font-mono text-blue-700 dark:text-blue-300 hover:underline"
             >
               {row.example.key}
             </button>
           </td>
-          <td class="min-w-[10rem] text-gray-700 dark:text-gray-200">{row.summary}</td>
+          <td class="hidden xl:table-cell min-w-[10rem] text-gray-700 dark:text-gray-200">
+            {row.summary}
+          </td>
           <td class="whitespace-nowrap font-mono">{Enum.join(row.statuses, ", ")}</td>
-          <td class="text-right tabular-nums">{row.example.revision}</td>
+          <td class="hidden xl:table-cell text-right tabular-nums">{row.example.revision}</td>
           <td id={@id <> "-fit-#{row.example.id}"} class="whitespace-nowrap">
-            <%= cond do %>
-              <% row.missing != [] -> %>
-                <.alternera_badge color="orange" title={Enum.join(row.missing, "; ")}>
-                  Detached
-                </.alternera_badge>
-              <% row.misfits != [] -> %>
-                <.alternera_badge
-                  color="orange"
-                  title={Enum.map_join(row.misfits, "; ", &"#{&1.at}: #{&1.message}")}
-                >
-                  {length(row.misfits)} {if(length(row.misfits) == 1, do: "misfit", else: "misfits")}
-                </.alternera_badge>
-              <% true -> %>
-                <.alternera_badge color="sky">Fits</.alternera_badge>
-            <% end %>
-            <.alternera_badge
-              :if={row.gaps != []}
-              color="gray"
-              title={"Try leaves to fill in: " <> Enum.join(row.gaps, "; ")}
-            >
-              {length(row.gaps)} to fill in
-            </.alternera_badge>
+            <.example_fit row={row} />
           </td>
           <td class="whitespace-nowrap text-right">
-            <div class="flex justify-end gap-2">
+            <div class="flex items-center justify-end gap-2">
               <button
                 :if={row.missing == []}
                 type="button"
@@ -3364,6 +3383,50 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       </tbody>
     </table>
     """
+  end
+
+  # The rows that stand together in the list and move among themselves:
+  # an operation's examples, its detached ones apart (the list puts those
+  # first, `ApiExamples.Listing`).
+  defp example_group(row), do: {row.missing == [], row.example.operation}
+
+  # Each row with whether it may move up and down in its group, nil for a
+  # row alone in its group (no arrows).
+  defp with_moves(rows) do
+    groups = Enum.group_by(rows, &example_group/1, & &1.example.id)
+
+    Enum.map(rows, fn row ->
+      case Map.fetch!(groups, example_group(row)) do
+        [_alone] ->
+          {row, nil}
+
+        ids ->
+          {row, %{up?: hd(ids) != row.example.id, down?: List.last(ids) != row.example.id}}
+      end
+    end)
+  end
+
+  # The ids of `row`'s operation in the order the list would show after
+  # `row` moved one place in its group; nil at the group's edge.
+  defp moved_order(rows, row, direction) do
+    step = if direction == :up, do: -1, else: 1
+    group = for other <- rows, example_group(other) == example_group(row), do: other.example.id
+    at = Enum.find_index(group, &(&1 == row.example.id))
+    to = at + step
+
+    if to >= 0 and to < length(group) do
+      neighbour = Enum.at(group, to)
+
+      rows
+      |> Enum.filter(&(&1.example.operation == row.example.operation))
+      |> Enum.map(fn other ->
+        cond do
+          other.example.id == row.example.id -> neighbour
+          other.example.id == neighbour -> row.example.id
+          true -> other.example.id
+        end
+      end)
+    end
   end
 
   defp uses_of(:unknown, _name), do: :unknown
@@ -4323,12 +4386,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         class="flex min-w-0 flex-1 items-center gap-2 text-left"
       >
         <.disclosure_chevron open={@open} size={:sm} spin={false} class="shrink-0 text-gray-400" />
-        <.alternera_badge
-          color={method_colour(@row.operation.method)}
-          class="font-mono w-16 justify-center shrink-0"
-        >
-          {@row.operation.method}
-        </.alternera_badge>
+        <.method_pill method={@row.operation.method} />
         <span class="font-mono text-gray-900 dark:text-white truncate">
           {@row.operation.path}
         </span>
@@ -4350,30 +4408,14 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       >
         <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Create pipeline
       </button>
-      <.alternera_badge
-        id={@id <> "-kind"}
-        color={kind_colour(@row.link.kind)}
-        title={kind_title(@row.link.kind)}
-        class="shrink-0"
-      >
-        {kind_label(@row.link.kind)}
-      </.alternera_badge>
-      <.alternera_badge
+      <.kind_pill id={@id <> "-kind"} kind={@row.link.kind} />
+      <.examples_pill
         :if={@examples != []}
         id={@id <> "-examples"}
-        color="gray"
+        count={length(@examples)}
         title="Its examples: open the line to Try them"
-        class="shrink-0"
-      >
-        {length(@examples)} {if(length(@examples) == 1, do: "example", else: "examples")}
-      </.alternera_badge>
-      <.alternera_badge
-        id={@id <> "-drift"}
-        color={if(@row.drift?, do: "orange", else: "sky")}
-        class="shrink-0"
-      >
-        {drift_label(@row, length(@differ))}
-      </.alternera_badge>
+      />
+      <.drift_pill id={@id <> "-drift"} row={@row} />
     </div>
 
     <div :if={@open} id={@id <> "-details"} class="space-y-2 px-3 pb-3 pl-9">
@@ -4419,43 +4461,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           tenant_id={@tenant_id}
           operation?={false}
           can_write?={false}
+          can_move?={@can_write?}
           myself={@myself}
         />
       </div>
 
       <div :if={@facts != []} class="overflow-x-auto">
-        <table id={@id <> "-facts"} class="alternera-table alternera-table-compact text-xs">
-          <thead>
-            <tr>
-              <th class="w-32">Fact</th>
-              <th class="w-28">Status</th>
-              <th>Definition</th>
-              <th>Pipeline</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr :for={fact <- @facts} data-fact={fact.fact}>
-              <td class="whitespace-nowrap align-top">{fact.label}</td>
-              <td class="align-top">
-                <.alternera_badge color={status_colour(fact.status)} class="whitespace-nowrap">
-                  {status_label(fact.status)}
-                </.alternera_badge>
-              </td>
-              <%= if fact.status == :same do %>
-                <td colspan="2" class="align-top">
-                  <.fact_value value={fact.definition} />
-                  <.fact_note note={fact.note} />
-                </td>
-              <% else %>
-                <td class="align-top"><.fact_value value={fact.definition} /></td>
-                <td class="align-top">
-                  <.fact_value value={fact.pipeline} />
-                  <.fact_note note={fact.note} />
-                </td>
-              <% end %>
-            </tr>
-          </tbody>
-        </table>
+        <.fact_table id={@id <> "-facts"} facts={@facts} />
       </div>
 
       <p :if={@row.facts != [] and @differ == []} class="text-xs text-gray-600 dark:text-gray-300">
@@ -4476,46 +4488,6 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           else: "Show the #{length(@same)} facts that agree"}
       </button>
     </div>
-    """
-  end
-
-  attr :note, :string, default: nil
-
-  # A note, one paragraph per line: the Answers and Parameters facts write
-  # one line per finding.
-  @doc false
-  def fact_note(assigns) do
-    ~H"""
-    <div :if={@note} class="mt-1 space-y-0.5 text-gray-500 dark:text-gray-300">
-      <p :for={line <- String.split(@note, "\n")}>{line}</p>
-    </div>
-    """
-  end
-
-  attr :value, :any, required: true
-
-  @doc false
-  def fact_value(assigns) do
-    # An empty list says nothing either: no path parameters.
-    value = if assigns.value == [], do: nil, else: assigns.value
-    assigns = assign(assigns, value: value, short: short_value(value))
-
-    ~H"""
-    <%= cond do %>
-      <% is_nil(@value) -> %>
-        <span class="text-gray-400 dark:text-gray-500">none</span>
-      <% @short -> %>
-        <%!-- Cut to one line; a click shows it whole (and cuts it again). --%>
-        <div
-          class="max-w-md font-mono break-all line-clamp-1 cursor-pointer"
-          title="Click to show it whole"
-          phx-click={JS.toggle_class("line-clamp-1")}
-        >
-          {@short}
-        </div>
-      <% true -> %>
-        <pre class="max-h-40 overflow-auto font-mono text-[11px] whitespace-pre-wrap break-all">{yaml_value(@value)}</pre>
-    <% end %>
     """
   end
 

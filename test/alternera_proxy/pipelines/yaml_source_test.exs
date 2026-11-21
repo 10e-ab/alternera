@@ -100,6 +100,30 @@ defmodule AlterneraProxy.Pipelines.YamlSourceTest do
              """
   end
 
+  test "write/1 keeps the order of an ordered object and ranks its values" do
+    yaml =
+      YamlSource.write(%{
+        "examples" =>
+          Jason.OrderedObject.new([
+            {"OK", %{"value" => 1, "summary" => "fine"}},
+            {"Down", %{"value" => 2}}
+          ]),
+        "schema" => %{"type" => "integer"}
+      })
+
+    assert yaml ==
+             """
+             schema:
+               type: integer
+             examples:
+               OK:
+                 summary: fine
+                 value: 1
+               Down:
+                 value: 2
+             """
+  end
+
   describe "a save" do
     setup do
       %{tenant: TestHelpers.create_tenant()}

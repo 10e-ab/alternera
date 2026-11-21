@@ -2611,6 +2611,34 @@ numbers it. Restore needs `PipelineWriteAccess`; readers get the list
 without it. An open editor tab of the schema keeps what it read until
 Discard.
 
+The APIs tab's list (`PipelinesLive.ApiDefinitionsTab`) is read without
+its Drift and Version cells. Once the definitions are read, a task
+(`:releases`) reads the tenant's releases in one query that selects no
+pinned document, the highest version of each definition going in the
+Version cell, and another (`:drifts`) makes the drift reports
+(`ApiDefinitions.Drift.report/2`, the saved side), keeping of each only
+its counts and, per operation, whether it drifts, its link kind and the
+facts that differ. `PipelinesLive.ApiDefinitionDrifts` holds each drift
+with its basis (the definition's `revision` and `updated_at`, its site's
+hostnames, and an epoch that a pipeline or schema write moves on), and
+only a definition whose basis changed is reported again: an example
+saved or moved reads the list again and makes no report. A failed report
+is never fresh, and a result whose basis no longer stands is dropped.
+`PipelinesLive.Index` tells the tab of a pipeline write while the tab is
+shown (`pipelines_changed: true`; the tab waits half a second, so a
+burst is read once, and reads drift alone) and of a schema write
+(`reload: true, drift: :stale`). The cells show the old values until a
+task answers. An opened row is drawn by
+`PipelinesLive.ApiDefinitionDetails` and writes nothing: its examples
+are read by a task of its own (`{:details, id}`,
+`ApiExamples.Listing.list/3`) when the row opens, dropped when it
+closes, and read again for the open rows when the list is. Which
+operations of a row are unfolded (`open_operations`) and which example
+of an operation is shown (`selected_examples`) are assigns of the tab.
+The method, link, drift and example pills and the fact table are
+`PipelinesLive.ApiDefinitionComponents`, which the definition editor and
+its Fix drifts wizard draw with too.
+
 An API definition (`Workbench.ApiDefinitionItem`) is edited under
 `api-definition:<tenant id>:<definition id>`, opened with `tenant: :key`
 by the Pipelines page's APIs tab (`PipelinesLive.ApiDefinitionsTab`):

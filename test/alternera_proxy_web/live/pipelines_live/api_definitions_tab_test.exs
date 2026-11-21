@@ -2,10 +2,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
   @moduledoc """
   The APIs tab of the Pipelines page (`/pipelines?pipelines_tab=apis`,
   `PipelinesLive.ApiDefinitionsTab`): the list with each definition's
-  hosts, operations, examples and revision; New, Import (an uploaded OpenAPI file)
-  and Generate (from the pipelines) in the dialog; a refused save shown
-  under its field; Delete; a reader's list without the writing buttons;
-  and a write elsewhere reaching the list.
+  hosts, its counts (operations, examples, schemas), its drift and its
+  version, the last two arriving after the list; an opened row as the
+  definition to read (its operations, each unfolding its examples'
+  requests and expectations and its drift), for a reader too; New, Import
+  (an uploaded OpenAPI file) and Generate (from the pipelines) in the
+  dialog; a refused save shown under its field; Delete; a reader's list
+  without the writing buttons; and a write elsewhere reaching the list.
   """
   use AlterneraProxyWeb.ConnCase, async: true
 
@@ -14,11 +17,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
   import AlterneraProxy.ReverseProxyTestHelpers, only: [create_reverse_site!: 2]
 
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.ApiExample
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
+  alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
+  alias AlterneraProxyWeb.Workbench.ExampleItem
   alias AlterneraProxyWeb.WorkbenchLive
 
   @tab_path "/pipelines?pipelines_tab=apis"
@@ -136,6 +143,573 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     assert has_element?(view, "#pipelines-api-operations-#{definition.id}", "2")
     assert has_element?(view, "#pipelines-api-revision-#{definition.id}", "1")
     assert has_element?(view, "#pipelines-api-labels-#{definition.id}", "shop")
+  end
+
+  test "the name cell says the counts in words, singular and plural", ctx do
+    shop = definition!(ctx)
+
+    one =
+      definition!(ctx, %{
+        name: "One",
+        namespace: "one",
+        hosts: ["one.example.com"],
+        document: %{
+          "openapi" => "3.1.0",
+          "info" => %{"title" => "One", "version" => "1"},
+          "paths" => %{"/ping" => %{"get" => %{"responses" => %{}}}}
+        }
+      })
+
+    example!(ctx, one, "GET /ping", "up")
+    schema!(ctx, "one/Ping")
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+    assert has_element?(view, "#pipelines-api-operations-#{shop.id}", "2 operations")
+    assert has_element?(view, "#pipelines-api-examples-#{shop.id}", "0 examples")
+    assert has_element?(view, "#pipelines-api-schemas-#{shop.id}", "0 schemas")
+    assert has_element?(view, "#pipelines-api-operations-#{one.id}", "1 operation")
+    refute has_element?(view, "#pipelines-api-operations-#{one.id}", "operations")
+    assert has_element?(view, "#pipelines-api-examples-#{one.id}", "1 example")
+    refute has_element?(view, "#pipelines-api-examples-#{one.id}", "examples")
+    assert has_element?(view, "#pipelines-api-schemas-#{one.id}", "1 schema")
+    refute has_element?(view, "#pipelines-api-schemas-#{one.id}", "schemas")
+  end
+
+  test "the Drift and Version cells arrive after the list", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+    # No pipeline answers either operation: both drift.
+    assert render_async(view) =~ "Drift in 2 of 2"
+    assert has_element?(view, "#pipelines-api-drift-#{definition.id}", "Drift in 2 of 2")
+    assert has_element?(view, "#pipelines-api-revision-#{definition.id}", "rev 1")
+    refute has_element?(view, "#pipelines-api-revision-#{definition.id}-release")
+  end
+
+  defp get_orders_pipeline!(ctx) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: ctx.tenant.id,
+        name: "List orders",
+        host_pattern: @host,
+        priority: 100,
+        conditions: [
+          %{"type" => "method", "operator" => "equals", "value" => "GET"},
+          %{"type" => "path", "operator" => "template", "pattern" => "/orders"}
+        ],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}]
+      },
+      tenant: ctx.tenant.id,
+      actor: ctx.user
+    )
+    |> Ash.create!(tenant: ctx.tenant.id)
+  end
+
+  # The tab's own state (`:sys`, the LiveView's components): what no
+  # message from outside can bring about, a drift read that failed.
+  defp update_tab_assigns(view, fun) do
+    :sys.replace_state(view.pid, fn %{components: {by_cid, ids, uuids}} = state ->
+      by_cid =
+        Map.new(by_cid, fn
+          {cid, {ApiDefinitionsTab, id, assigns, private, prints}} ->
+            {cid, {ApiDefinitionsTab, id, fun.(assigns), private, prints}}
+
+          other ->
+            other
+        end)
+
+      %{state | components: {by_cid, ids, uuids}}
+    end)
+  end
+
+  defp tab_assigns(view) do
+    %{components: {by_cid, _ids, _uuids}} = :sys.get_state(view.pid)
+
+    Enum.find_value(by_cid, fn
+      {_cid, {ApiDefinitionsTab, _id, assigns, _private, _prints}} -> assigns
+      _other -> nil
+    end)
+  end
+
+  test "the Drift cell follows a pipeline written in the tenant", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open_row(view, definition)
+    assert has_element?(view, "#pipelines-api-drift-#{definition.id}", "Drift in 2 of 2")
+    assert has_element?(view, "#pipelines-api-op-#{definition.id}-0-drift", "Not implemented")
+
+    # The page hears the pipeline's own broadcast and tells the tab, which
+    # reads the drift again half a second later: the list's cell and the
+    # opened row's operation both follow, the definitions as they were.
+    get_orders_pipeline!(ctx)
+    _state = :sys.get_state(view.pid)
+    assert tab_assigns(view).drift_refresh == :scheduled
+
+    Process.sleep(600)
+    _state = :sys.get_state(view.pid)
+    render_async(view)
+
+    assert has_element?(view, "#pipelines-api-drift-#{definition.id}", "Drift in 1 of 2")
+    refute has_element?(view, "#pipelines-api-op-#{definition.id}-0-drift", "Not implemented")
+    assert has_element?(view, "#pipelines-api-op-#{definition.id}-1-drift", "Not implemented")
+    assert tab_assigns(view).drift_refresh == nil
+  end
+
+  test "a list read again after an example was saved makes no drift report", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    render_async(view)
+    assert has_element?(view, "#pipelines-api-drift-#{definition.id}", "Drift in 2 of 2")
+
+    # A value no report would give: it stays while nothing a report reads
+    # has changed, so it shows whether one was made.
+    marked = {:ok, %{total: 9, drifting: 7, rows: %{}}}
+
+    update_tab_assigns(view, fn assigns ->
+      put_in(assigns.drifts.values[definition.id], marked)
+    end)
+
+    example!(ctx, definition, "GET /orders", "one")
+    send(view.pid, {:api_definitions_changed, ctx.tenant.id})
+    _state = :sys.get_state(view.pid)
+    render_async(view)
+
+    assert has_element?(view, "#pipelines-api-examples-#{definition.id}", "1 example")
+    assert has_element?(view, "#pipelines-api-drift-#{definition.id}", "Drift in 7 of 9")
+
+    # A save of the definition itself is read for.
+    {:ok, _saved} =
+      ApiDefinition.update(definition, %{description: "Changed"},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    _state = :sys.get_state(view.pid)
+    render_async(view)
+    assert has_element?(view, "#pipelines-api-drift-#{definition.id}", "Drift in 2 of 2")
+  end
+
+  test "opening a row whose drift could not be read reads it again", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    render_async(view)
+
+    update_tab_assigns(view, fn assigns ->
+      put_in(assigns.drifts.values[definition.id], :error)
+    end)
+
+    open_row(view, definition)
+
+    assert {:ok, %{total: 2, drifting: 2}} = tab_assigns(view).drifts.values[definition.id]
+    assert has_element?(view, "#pipelines-api-drift-#{definition.id}", "Drift in 2 of 2")
+  end
+
+  test "the examples of a row closed before they arrive are dropped", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    render_async(view)
+
+    row = element(view, ~s(#row-#{definition.id} .main-row-content))
+    render_click(row)
+    render_click(row)
+    render_async(view)
+    _state = :sys.get_state(view.pid)
+
+    assert tab_assigns(view).details == %{}
+    refute has_element?(view, "#pipelines-api-details-#{definition.id}")
+  end
+
+  test "what is kept of a definition goes when the definition does", ctx do
+    definition = definition!(ctx)
+    kept = definition!(ctx, %{name: "Other", namespace: "other", hosts: ["other.example.com"]})
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open_row(view, definition)
+    view |> element("#pipelines-api-op-#{definition.id}-0-toggle") |> render_click()
+
+    :ok = ApiDefinition.destroy(definition, actor: ctx.user, tenant: ctx.tenant.id)
+    _state = :sys.get_state(view.pid)
+    render_async(view)
+
+    assigns = tab_assigns(view)
+    assert Map.keys(assigns.drifts.values) == [kept.id]
+    assert Map.keys(assigns.drifts.bases) == [kept.id]
+    assert Map.keys(assigns.releases) == [kept.id]
+    assert assigns.details == %{}
+    assert assigns.open_operations == %{}
+    assert MapSet.size(assigns.expanded_ids) == 0
+  end
+
+  test "a select_example without its operation or example is ignored", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+    for params <- [
+          %{"definition_id" => definition.id},
+          %{"definition_id" => definition.id, "operation" => "GET /orders"},
+          %{"id" => definition.id}
+        ] do
+      view |> with_target("#pipelines-apis-tab") |> render_hook("select_example", params)
+    end
+
+    assert Process.alive?(view.pid)
+    assert tab_assigns(view).selected_examples == %{}
+    assert has_element?(view, "#pipelines-api-#{definition.id}")
+  end
+
+  test "the Version cell says the highest release; the opened row who made it", ctx do
+    definition = definition!(ctx)
+
+    for version <- ["1.0.0", "1.10.0", "1.2.0"] do
+      {:ok, _release} =
+        Versions.release(ctx.tenant.id, definition.id, version, actor: ctx.user)
+    end
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    render_async(view)
+
+    assert has_element?(view, "#pipelines-api-revision-#{definition.id}-release", "1.10.0")
+    assert has_element?(view, "#pipelines-api-revision-#{definition.id}", "rev 1")
+
+    open_row(view, definition)
+
+    assert has_element?(view, "#pipelines-api-details-released-#{definition.id}", "1.10.0")
+
+    assert has_element?(
+             view,
+             "#pipelines-api-details-released-#{definition.id}",
+             to_string(ctx.user.email)
+           )
+  end
+
+  test "a schema library has no drift to say and only its schemas counted", ctx do
+    library =
+      definition!(ctx, %{
+        name: "Common",
+        namespace: "common",
+        hosts: [],
+        document: %{
+          "openapi" => "3.1.0",
+          "info" => %{"title" => "Common", "version" => "1"},
+          "paths" => %{}
+        }
+      })
+
+    schema = schema!(ctx, "common/Money")
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    render_async(view)
+
+    assert has_element?(view, "#pipelines-api-drift-#{library.id}", "-")
+    assert has_element?(view, "#pipelines-api-schemas-#{library.id}", "1 schema")
+    refute has_element?(view, "#pipelines-api-operations-#{library.id}")
+    refute has_element?(view, "#pipelines-api-examples-#{library.id}")
+
+    # Opened, it lists the schemas it owns and no operations. Without the
+    # Workbench a schema is a name, not a link.
+    open_row(view, library)
+    assert has_element?(view, "#pipelines-api-details-schemas-#{library.id}", "common/Money")
+    refute has_element?(view, "#pipelines-api-schema-open-#{schema.id}")
+    refute has_element?(view, "#pipelines-api-details-operations-#{library.id}")
+  end
+
+  describe "an opened row" do
+    setup ctx do
+      definition =
+        definition!(ctx, %{
+          document: %{
+            "openapi" => "3.1.0",
+            "info" => %{"title" => "Shop", "version" => "1"},
+            "paths" => %{
+              "/orders" => %{
+                "get" => %{
+                  "summary" => "List the orders",
+                  "description" => "Every order of the caller, newest first.",
+                  "parameters" => [
+                    %{"name" => "status", "in" => "query", "schema" => %{"type" => "string"}},
+                    %{
+                      "name" => "Accept-Language",
+                      "in" => "header",
+                      "schema" => %{"type" => "string"}
+                    }
+                  ],
+                  "responses" => %{
+                    "200" => %{
+                      "description" => "The orders",
+                      "content" => %{
+                        "application/json" => %{"schema" => %{"type" => "array"}}
+                      }
+                    },
+                    "404" => %{"description" => "No such caller"}
+                  }
+                },
+                "post" => %{"responses" => %{}}
+              }
+            }
+          }
+        })
+
+      open =
+        example!(ctx, definition, "GET /orders", "open", """
+        summary: The open orders
+        request:
+          query:
+            status: open
+          headers:
+            Accept-Language: en
+        responses:
+          - status: "200"
+            mediaType: application/json
+            value:
+              - id: ord_1
+        """)
+
+      shipped =
+        example!(ctx, definition, "GET /orders", "shipped", """
+        summary: The shipped orders
+        request:
+          query:
+            status: shipped
+        responses:
+          - status: "200"
+            mediaType: application/json
+            value:
+              - id: ord_2
+          - status: "404"
+        """)
+
+      {:ok, definition: definition, open: open, shipped: shipped}
+    end
+
+    test "lists the operations, each with its examples and its drift", ctx do
+      %{definition: definition} = ctx
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_row(view, definition)
+
+      get = "#pipelines-api-op-#{definition.id}-0"
+      post = "#pipelines-api-op-#{definition.id}-1"
+
+      assert has_element?(view, "#pipelines-api-details-operations-#{definition.id}")
+      assert has_element?(view, get <> "-toggle", "/orders")
+      assert has_element?(view, get <> "-toggle", "GET")
+      assert has_element?(view, post <> "-toggle", "POST")
+      # A line carries no count of its examples.
+      refute has_element?(view, get <> "-examples")
+      # No pipeline answers them.
+      assert has_element?(view, get <> "-drift", "Not implemented")
+      assert has_element?(view, post <> "-drift", "Not implemented")
+      # Folded until opened.
+      refute has_element?(view, get <> "-details")
+    end
+
+    test "an unfolded operation shows an example's request beside what it expects", ctx do
+      %{definition: definition, open: open, shipped: shipped} = ctx
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_row(view, definition)
+
+      get = "#pipelines-api-op-#{definition.id}-0"
+      view |> element(get <> "-toggle") |> render_click()
+
+      assert has_element?(view, get <> "-details", "Every order of the caller, newest first.")
+      assert has_element?(view, get <> ~s(-toggle[aria-expanded="true"]))
+      # The first example is the one shown.
+      assert has_element?(view, ~s(#pipelines-api-example-#{open.id}[aria-checked="true"]))
+      assert has_element?(view, ~s(#pipelines-api-example-#{shipped.id}[aria-checked="false"]))
+      assert has_element?(view, get <> ~s(-example[data-example="#{open.id}"]))
+      assert has_element?(view, get <> "-example-request-path", "/orders?status=open")
+      assert has_element?(view, get <> "-example-request", "Accept-Language")
+      assert has_element?(view, get <> "-example-response-0", "200")
+      assert has_element?(view, get <> "-example-response-body-0-code", "ord_1")
+      assert has_element?(view, get <> "-example-fit", "Valid")
+      assert has_element?(view, get <> "-drift-facts", "No pipeline answers it.")
+      # Nothing to open or try without the Workbench.
+      refute has_element?(view, get <> "-example-open")
+      refute has_element?(view, get <> "-example-try")
+
+      # The line folds it again.
+      view |> element(get <> "-toggle") |> render_click()
+      refute has_element?(view, get <> "-details")
+    end
+
+    test "choosing another example shows that one", ctx do
+      %{definition: definition, open: open, shipped: shipped} = ctx
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_row(view, definition)
+
+      get = "#pipelines-api-op-#{definition.id}-0"
+      view |> element(get <> "-toggle") |> render_click()
+      view |> element("#pipelines-api-example-#{shipped.id}") |> render_click()
+
+      assert has_element?(view, ~s(#pipelines-api-example-#{shipped.id}[aria-checked="true"]))
+      assert has_element?(view, ~s(#pipelines-api-example-#{open.id}[aria-checked="false"]))
+      assert has_element?(view, get <> ~s(-example[data-example="#{shipped.id}"]))
+      assert has_element?(view, get <> "-example-request-path", "/orders?status=shipped")
+      assert has_element?(view, get <> "-example-response-body-0-code", "ord_2")
+      assert has_element?(view, get <> "-example-response-1", "404")
+    end
+
+    test "an operation without examples says so", ctx do
+      %{definition: definition} = ctx
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_row(view, definition)
+
+      post = "#pipelines-api-op-#{definition.id}-1"
+      view |> element(post <> "-toggle") |> render_click()
+
+      assert has_element?(view, post <> "-examples-none")
+      refute has_element?(view, post <> "-example-picker")
+    end
+
+    test "the examples come in the order set by hand, the first one shown", ctx do
+      %{definition: definition} = ctx
+      placed = example!(ctx, definition, "POST /orders", "placed")
+      # "generated" sorts before "placed" by key; a new example lands last.
+      generated = example!(ctx, definition, "POST /orders", "generated")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_row(view, definition)
+      post = "#pipelines-api-op-#{definition.id}-1"
+      view |> element(post <> "-toggle") |> render_click()
+
+      first = fn example ->
+        ~s(#{post}-example-picker button:first-child#pipelines-api-example-#{example.id}[aria-checked="true"])
+      end
+
+      assert has_element?(view, first.(placed))
+      assert has_element?(view, ~s(#pipelines-api-example-#{generated.id}[aria-checked="false"]))
+
+      # Moved elsewhere (the editor's arrows): the open row hears the move's
+      # own broadcast and reads the order again.
+      assert {:ok, :moved} = ApiExamples.move(generated, :up, actor: ctx.user)
+      _state = :sys.get_state(view.pid)
+      render_async(view)
+
+      assert has_element?(view, first.(generated))
+      assert has_element?(view, ~s(#pipelines-api-example-#{placed.id}[aria-checked="false"]))
+    end
+
+    test "more than four examples are picked from a select", ctx do
+      %{definition: definition} = ctx
+
+      [first | _rest] =
+        examples =
+        for key <- ~w(a b c d e), do: example!(ctx, definition, "POST /orders", key)
+
+      last = List.last(examples)
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_row(view, definition)
+      post = "#pipelines-api-op-#{definition.id}-1"
+      view |> element(post <> "-toggle") |> render_click()
+
+      refute has_element?(view, post <> "-example-picker")
+      assert has_element?(view, ~s(#pipelines-api-example-#{first.id}[selected]))
+
+      view
+      |> form(post <> "-example-select-form", %{"example" => last.id})
+      |> render_change()
+
+      assert has_element?(view, ~s(#pipelines-api-example-#{last.id}[selected]))
+      refute has_element?(view, ~s(#pipelines-api-example-#{first.id}[selected]))
+      assert has_element?(view, post <> "-example", "e")
+    end
+
+    test "an example added elsewhere reaches the opened row", ctx do
+      %{definition: definition} = ctx
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_row(view, definition)
+
+      post = "#pipelines-api-op-#{definition.id}-1"
+      view |> element(post <> "-toggle") |> render_click()
+      assert has_element?(view, post <> "-examples-none")
+
+      added = example!(ctx, definition, "POST /orders", "new")
+      send(view.pid, {:api_definitions_changed, ctx.tenant.id})
+      _state = :sys.get_state(view.pid)
+      render_async(view)
+
+      # A lone example is named in plain text, with no picker around it.
+      assert has_element?(view, "#pipelines-api-example-#{added.id}", "new")
+      refute has_element?(view, post <> "-example-picker")
+    end
+
+    test "an example renamed elsewhere shows its new key in the opened row", ctx do
+      %{definition: definition, open: open} = ctx
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_row(view, definition)
+
+      get = "#pipelines-api-op-#{definition.id}-0"
+      view |> element(get <> "-toggle") |> render_click()
+      assert has_element?(view, "#pipelines-api-example-#{open.id}", "open")
+
+      # The save's own broadcast (`ApiExample.saved/3`), not one sent here.
+      {:ok, _renamed} =
+        ApiExample.update(open, %{key: "still-open"}, actor: ctx.user, tenant: ctx.tenant.id)
+
+      _state = :sys.get_state(view.pid)
+      render_async(view)
+
+      assert has_element?(view, "#pipelines-api-example-#{open.id}", "still-open")
+    end
+
+    test "with the Workbench an example opens in its editor and in Try", ctx do
+      %{definition: definition, open: open} = ctx
+      set_feature_flag(:workbench_enabled, true)
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open_row(view, definition)
+
+      get = "#pipelines-api-op-#{definition.id}-0"
+      view |> element(get <> "-toggle") |> render_click()
+
+      assert has_element?(
+               view,
+               get <>
+                 ~s(-example-open[data-workbench-open="#{ExampleItem.key(ctx.tenant.id, open.id)}"])
+             )
+
+      assert has_element?(
+               view,
+               get <> ~s(-example-try[data-workbench-open="replay:example:#{open.id}"])
+             )
+    end
+  end
+
+  # A row's line opens the definition to read; its examples and (when the
+  # list's has not arrived) its drift are read in a task.
+  defp open_row(view, definition) do
+    view |> element(~s(#row-#{definition.id} .main-row-content)) |> render_click()
+    render_async(view)
+    assert has_element?(view, "#pipelines-api-details-#{definition.id}")
+  end
+
+  defp example!(ctx, definition, operation, key, source \\ nil) do
+    {:ok, example} =
+      ApiExample.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          api_definition_id: definition.id,
+          operation: operation,
+          key: key,
+          source: source || "summary: #{key}\n"
+        },
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    example
+  end
+
+  defp schema!(ctx, name) do
+    {:ok, schema} =
+      Schema.create(
+        %{tenant_id: ctx.tenant.id, name: name, body: %{"type" => "object"}},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    schema
   end
 
   test "counts each definition's examples; one added elsewhere reaches the count", ctx do
@@ -429,9 +1003,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     refute has_element?(view, "#pipelines-api-delete-#{definition.id}")
     refute has_element?(view, "#pipelines-api-edit-#{definition.id}")
 
-    # Opened, the details still offer nothing that writes.
-    view |> element(~s(#row-#{definition.id} .main-row-content)) |> render_click()
-    assert has_element?(view, "#pipelines-api-details-#{definition.id}")
+    # Opened, a reader reads the whole definition, and nothing there writes.
+    example!(ctx, definition, "GET /orders", "all")
+    open_row(view, definition)
+    get = "#pipelines-api-op-#{definition.id}-0"
+
+    assert has_element?(view, "#pipelines-api-details-operations-#{definition.id}")
+    assert has_element?(view, "#pipelines-api-details-facts-#{definition.id}", "shop")
+    assert has_element?(view, get <> "-drift", "Not implemented")
+
+    view |> element(get <> "-toggle") |> render_click()
+    assert has_element?(view, get <> "-example-request-path", "/orders")
+
     refute has_element?(view, "#pipelines-api-delete-#{definition.id}")
     refute has_element?(view, "#pipelines-api-details-edit-#{definition.id}")
   end

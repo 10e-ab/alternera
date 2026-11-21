@@ -71,6 +71,38 @@ defmodule AlterneraProxy.Plugins.ServeApiContractTest do
     assert Jason.decode!(answer.body) == @document
   end
 
+  test "it writes the named examples in the order the host hands them in" do
+    # As the host hands them: an ordered object where the order was set.
+    examples =
+      Jason.OrderedObject.new([
+        {"OK", %{"value" => 1}},
+        {"Down", %{"value" => 2}},
+        {"Also", %{"value" => 3}}
+      ])
+
+    with_examples = fn examples ->
+      put_in(@document, ["paths", "/orders", "get", "parameters"], [
+        %{"name" => "status", "in" => "query", "examples" => examples}
+      ])
+    end
+
+    definition = Map.put(@definition, "document", with_examples.(examples))
+
+    for format <- ~w(json yaml) do
+      assert {:respond, answer, _result} =
+               run(%{"api_definition" => definition, "format" => format})
+
+      assert Jason.decode!(answer.body) == with_examples.(Map.new(examples.values))
+
+      assert %Jason.OrderedObject{values: [{"OK", _}, {"Down", _}, {"Also", _}]} =
+               answer.body
+               |> Jason.decode!(objects: :ordered_objects)
+               |> get_in(["paths", "/orders", "get", "parameters"])
+               |> hd()
+               |> Access.get("examples")
+    end
+  end
+
   test "a name the host did not read fails with 502" do
     assert {:error, "api_definition_unread", message, %{status: 502}} =
              run(%{"api_definition" => "Orders"})

@@ -498,20 +498,34 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   # does not is kept: an import never deletes, as `ApiDefinitions.Import`.
   defp with_examples({:ok, definition}, examples, here, tenant_id, opts) do
     # An example comes as the other tenant had it, detached or not.
-    opts = Keyword.put(opts, :context, %{keep_detached: true})
+    context = %{keep_detached: true}
+    # A new example is placed here, after the operation's stored ones in
+    # the file's order: `ApiExamples.LandLast` then reads nothing.
+    next = ApiExamples.next_positions(Map.values(here))
 
-    Enum.reduce_while(examples, {:ok, definition}, fn example, ok ->
-      case write_example(
-             definition,
-             example,
-             Map.get(here, {example.operation, example.key}),
-             tenant_id,
-             opts
-           ) do
-        :ok -> {:cont, ok}
+    examples
+    |> Enum.reduce_while({:ok, next}, fn example, {:ok, next} ->
+      row = Map.get(here, {example.operation, example.key})
+
+      {context, next} =
+        if row do
+          {context, next}
+        else
+          {position, next} = ApiExamples.place(next, example.operation)
+          {Map.put(context, :example_position, position), next}
+        end
+
+      opts = Keyword.put(opts, :context, context)
+
+      case write_example(definition, example, row, tenant_id, opts) do
+        :ok -> {:cont, {:ok, next}}
         {:error, error} -> {:halt, {:error, error}}
       end
     end)
+    |> case do
+      {:ok, _next} -> {:ok, definition}
+      error -> error
+    end
   end
 
   defp with_examples(error, _examples, _here, _tenant_id, _opts), do: error

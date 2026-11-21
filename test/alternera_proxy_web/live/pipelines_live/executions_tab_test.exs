@@ -186,7 +186,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
     assert caller =~ "Gold partners"
   end
 
-  test "triggered runs have a sub-tab of their own, kept out of Traffic", %{
+  test "triggered runs are listed under Started by Trigger, kept out of Traffic", %{
     conn: conn,
     tenant: tenant
   } do
@@ -217,18 +217,55 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
 
     row = &"#pipeline-executions-stream [data-row-id='#{&1.id}']"
 
+    # All, the default, lists traffic and runs together.
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
+    assert has_element?(view, "#pipeline-executions-source option[value='all'][selected]")
+    assert has_element?(view, row.(traffic))
+    assert has_element?(view, row.(triggered))
+    assert has_element?(view, row.(before_rename))
+
+    view
+    |> form("#pipeline-executions-filter-form", %{"pipelines_filters" => %{"source" => "traffic"}})
+    |> render_change()
+
+    assert assert_patch(view) =~ "pipelines_source=traffic"
     assert has_element?(view, row.(traffic))
     refute has_element?(view, row.(triggered))
     refute has_element?(view, row.(before_rename))
 
     view
-    |> element("#pipeline-executions-source button[phx-value-tab='triggered']")
-    |> render_click()
+    |> form("#pipeline-executions-filter-form", %{
+      "pipelines_filters" => %{"source" => "triggered"}
+    })
+    |> render_change()
 
     assert assert_patch(view) =~ "pipelines_source=triggered"
     assert has_element?(view, row.(triggered))
     refute has_element?(view, row.(traffic))
+
+    # Clear resets Started by to All along with the other filters.
+    view
+    |> form("#pipeline-executions-filter-form", %{
+      "pipelines_filters" => %{"source" => "triggered", "host" => "triggers"}
+    })
+    |> render_change()
+
+    view
+    |> element("#pipeline-executions-filter-form button[phx-click='clear_executions_filters']")
+    |> render_click()
+
+    assert has_element?(
+             view,
+             "#pipeline-executions-source option[value='all'][selected]"
+           )
+
+    assert has_element?(
+             view,
+             "#pipeline-executions-filter-form input[name='pipelines_filters[host]'][value='']"
+           )
+
+    assert has_element?(view, row.(traffic))
+    assert has_element?(view, row.(triggered))
 
     {:ok, view, _html} =
       live(conn, "/pipelines?pipelines_tab=executions&pipelines_source=triggered")
@@ -238,10 +275,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
     refute has_element?(view, row.(traffic))
   end
 
-  test "Async runs have a sub-tab of their own, kept out of Traffic, a scope's run marked", %{
-    conn: conn,
-    tenant: tenant
-  } do
+  test "Async runs are listed under Started by Async step, kept out of Traffic, a scope's run marked",
+       %{
+         conn: conn,
+         tenant: tenant
+       } do
     pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Holder", host_pattern: "q.test"})
     starting = Ecto.UUID.generate()
 
@@ -271,13 +309,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
 
     row = &"#pipeline-executions-stream [data-row-id='#{&1.id}']"
 
-    {:ok, view, _html} = live(conn, "/pipelines?pipelines_tab=executions")
+    {:ok, view, _html} =
+      live(conn, "/pipelines?pipelines_tab=executions&pipelines_source=traffic")
+
     assert has_element?(view, row.(traffic))
     refute has_element?(view, row.(run))
 
     view
-    |> element("#pipeline-executions-source button[phx-value-tab='async']")
-    |> render_click()
+    |> form("#pipeline-executions-filter-form", %{"pipelines_filters" => %{"source" => "async"}})
+    |> render_change()
 
     assert assert_patch(view) =~ "pipelines_source=async"
     assert has_element?(view, row.(run))
@@ -355,7 +395,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTabTest do
     end
   end
 
-  test "an exchange ID lists that exchange's executions on either sub-tab", %{
+  test "an exchange ID lists that exchange's executions whatever started them", %{
     conn: conn,
     tenant: tenant
   } do

@@ -5,6 +5,14 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.Validate do
     * an operation as the `Operations` key writes one (`GET /orders`: a
       method OpenAPI has, in capitals, a space, a path starting with `/`)
       and a key that is not blank;
+    * on a rename, a key no other example of the definition's operation
+      has, read here and refused under `key`. A create is not read for:
+      the `unique_scenario` identity refuses a taken key when the row is
+      written, under `key` and in the same words
+      (`ApiExample.key_taken_message/0`), as it does a rename that races
+      past this read. Inside a caller's transaction that refusal leaves
+      the transaction failed, so a caller that goes on after a refused
+      create looks the key up first (the importers do);
     * labels as a schema's (`SchemaRegistry.Validate.check_labels/1`);
     * a body that is a scenario (`ApiDefinitions.Examples.check_body/1`),
       within `ApiExample.max_body_bytes/0` as JSON;
@@ -41,6 +49,7 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.Validate do
 
     with :ok <- operation(get.(:operation)),
          :ok <- key(get.(:key)),
+         :ok <- free_key(changeset, get),
          :ok <- SchemaValidate.check_labels(get.(:labels)),
          :ok <- body(get.(:body)) do
       if (changeset.action_type == :create or
@@ -81,6 +90,40 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.Validate do
   end
 
   defp key(_key), do: {:error, field: :key, message: "is required"}
+
+  # A rename only: a create is left to the identity (the moduledoc).
+  defp free_key(changeset, get) do
+    if changeset.action_type == :update and Ash.Changeset.changing_attribute?(changeset, :key),
+      do: free_key(changeset.data.id, get.(:tenant_id), get),
+      else: :ok
+  end
+
+  defp free_key(_id, nil, _get), do: :ok
+
+  defp free_key(id, tenant_id, get) do
+    {definition_id, operation, key} = {get.(:api_definition_id), get.(:operation), get.(:key)}
+
+    ApiExample
+    |> Ash.Query.filter(
+      api_definition_id == ^definition_id and operation == ^operation and key == ^key
+    )
+    |> Ash.Query.select([:id])
+    |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, rows} ->
+        if Enum.all?(rows, &(&1.id == id)),
+          do: :ok,
+          else: {:error, field: :key, message: ApiExample.key_taken_message()}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read the examples keyed #{inspect(key)} of #{inspect(operation)} in " <>
+            "tenant #{inspect(tenant_id)} for an example's save check: #{inspect(error)}"
+        )
+
+        {:error, field: :key, message: "could not be checked against the other examples"}
+    end
+  end
 
   defp body(body) do
     with :ok <- size(body) do

@@ -10,7 +10,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
       operations and groups them into scenarios, one per operation and key,
       and gives back the document without them;
     * `expand/2` is the way back: each scenario written as Example Objects
-      under its key at their positions, inline;
+      under its key at their positions, inline; `order/2` is the order a
+      writer gives the keys of each `examples` map it wrote, the examples'
+      own, and `in_order/2` the document with those maps in it;
     * `check_body/1` is a scenario's save check, and `missing/2` what of
       it the document no longer has (a detached example).
 
@@ -515,6 +517,113 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Examples do
       end
     end)
   end
+
+  @typedoc """
+  The order of the keys of one `examples` map: `%{"path" => path, "keys" =>
+  keys}`, `path` the map's place in the document from the top (a key, or a
+  list index as an integer). Plain data, as a step's settings carry it.
+  """
+  @type order :: [%{String.t() => [String.t() | non_neg_integer()]}]
+
+  @doc """
+  The order to write the named examples of `document` in (`expand/2`'s,
+  with the same `examples`): for each `examples` map of an operation that
+  holds two or more of the operation's keys, where it is and those keys in
+  the order `examples` lists them (`ApiExamples.stored/2` lists an
+  operation's by position, then key). A map is plain, so `expand/2`'s
+  document has no order of its own; a writer takes it from here
+  (`in_order/2`, `SourceText.put_examples/4`).
+
+  Only what `expand/2` writes is read: an operation's own parameters,
+  request body media types, responses' media types and headers, inline
+  (`expand/2` copies a shared one into the operation). An operation's
+  order is its own: the same keys under another operation follow that
+  operation's examples. A path item two paths share by `$ref` takes the
+  order of the last path that has one.
+  """
+  @spec order(map(), [example()]) :: order()
+  def order(%{} = document, examples) do
+    by_operation = Enum.group_by(examples, & &1.operation, & &1.key)
+
+    for {path, _item} <- Enum.sort(map_or_empty(document["paths"])),
+        {:ok, where, item} <- [path_item(document, path)],
+        method <- @methods,
+        %{} = op <- [item[method]],
+        keys = Map.get(by_operation, String.upcase(method) <> " " <> path),
+        keys != nil,
+        {at, %{} = named} <- examples_maps(op),
+        present = Enum.filter(keys, &Map.has_key?(named, &1)),
+        match?([_one, _two | _more], present),
+        do: %{"path" => item_path(where) ++ [method | at], "keys" => present}
+  end
+
+  defp item_path({:path, path}), do: ["paths", path]
+  defp item_path({:component, name}), do: ["components", "pathItems", name]
+
+  # Each `examples` value of the operation at a place `expand/2` writes,
+  # with its path under the operation.
+  defp examples_maps(op) do
+    params =
+      for {%{"examples" => named}, index} <- Enum.with_index(List.wrap(op["parameters"])),
+          do: {["parameters", index, "examples"], named}
+
+    body =
+      for {media_type, %{"examples" => named}} <- map_or_empty(at(op, ["requestBody", "content"])),
+          do: {["requestBody", "content", media_type, "examples"], named}
+
+    responses =
+      for {status, %{} = response} <- map_or_empty(op["responses"]),
+          {section, name, named} <- response_examples(response),
+          do: {["responses", status, section, name, "examples"], named}
+
+    params ++ body ++ responses
+  end
+
+  defp response_examples(response) do
+    for section <- ~w(content headers),
+        {name, %{"examples" => named}} <- map_or_empty(response[section]),
+        do: {section, name, named}
+  end
+
+  @doc """
+  `document` with the map at each path of `order` (`order/2`) as a
+  `Jason.OrderedObject`, its keys as `keyed/2` puts them: what a writer
+  that keeps such an object's order (`Jason`, `YamlSource.write/1`) is
+  given (`SourceText.put_examples/4`, and a Serve API step through
+  `StepSettings.document/3`). It reads back as `document`; it is for
+  writing only, as nothing else expects the struct in a document. A path
+  that names no map is passed over.
+  """
+  @spec in_order(map(), order()) :: map()
+  def in_order(%{} = document, order) do
+    Enum.reduce(order, document, fn %{"path" => path, "keys" => keys}, document ->
+      update_at(document, path, &keyed(&1, keys))
+    end)
+  end
+
+  @doc """
+  `map` as a `Jason.OrderedObject`: the keys `keys` names that it has
+  first, in that order, then its others alphabetically.
+  """
+  @spec keyed(map(), [String.t()]) :: Jason.OrderedObject.t()
+  def keyed(%{} = map, keys) do
+    first = for key <- keys, is_map_key(map, key), do: {key, Map.fetch!(map, key)}
+    Jason.OrderedObject.new(first ++ Enum.sort(Map.drop(map, keys)))
+  end
+
+  defp update_at(%{} = map, [], fun) when not is_struct(map), do: fun.(map)
+
+  defp update_at(%{} = map, [key | rest], fun) when not is_struct(map) do
+    case map do
+      %{^key => value} -> Map.put(map, key, update_at(value, rest, fun))
+      _missing -> map
+    end
+  end
+
+  defp update_at(list, [index | rest], fun) when is_list(list) and is_integer(index),
+    do: List.update_at(list, index, &update_at(&1, rest, fun))
+
+  defp update_at(value, _path, _fun), do: value
 
   @example_object_fields ~w(summary description value dataValue serializedValue externalValue)
 

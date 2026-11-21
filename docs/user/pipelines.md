@@ -4546,16 +4546,18 @@ Interpreted, every match is recorded, in the background after the
 request has gone on; a compiled version records them only when compiled
 with **Record pipeline executions**.
 
-**Traffic** lists the executions of requests and calls; **Triggered**
-lists those of [trigger](pipeline-triggers.md) runs, which are
-recorded under `http://triggers.alternera/<trigger name>`; **Async
-runs** lists those of [Async](plugin-async.md) steps' runs, recorded
-under `http://async.alternera/<pipeline>/<step>`. A run of an Async
-step's own steps is one row of the pipeline that holds the step,
-marked **async run**; expanded, its **Starting exchange** opens the
-exchange whose step started it. The filters apply to the sub-tab shown,
-and **Clear** leaves the sub-tab as it is. An exchange ID filter is the
-exception: it lists that exchange's executions on any sub-tab.
+The **Started by** filter chooses which executions the list holds.
+**All**, the default, lists every execution; **Traffic** lists those of
+requests and calls; **Trigger** lists those of
+[trigger](pipeline-triggers.md) runs, which are recorded under
+`http://triggers.alternera/<trigger name>`; **Async step** lists those
+of [Async](plugin-async.md) steps' runs, recorded under
+`http://async.alternera/<pipeline>/<step>`. A run of an Async step's own
+steps is one row of the pipeline that holds the step, marked **async
+run**; expanded, its **Starting exchange** opens the exchange whose step
+started it. The other filters narrow the choice shown, and **Clear**
+resets them all, **Started by** to **All**. An exchange ID filter lists
+that exchange's executions whatever **Started by** says.
 
 ### Checking that a pipeline fired
 

@@ -41,7 +41,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
   alias AlterneraProxyWeb.Components.AskAssistant
   alias AlterneraProxyWeb.Components.VersionDiff
   alias AlterneraProxyWeb.DiffHelper
-  alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
+  alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionComponents
 
   @skip "skip"
 
@@ -455,12 +455,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
     ~H"""
     <div id={@id <> "-step"} data-operation={@step.operation} class="space-y-2">
       <div class="flex flex-wrap items-center gap-2">
-        <.alternera_badge
-          color={ApiDefinitionItem.method_colour(@step.method)}
-          class="font-mono w-16 justify-center shrink-0"
-        >
-          {@step.method}
-        </.alternera_badge>
+        <ApiDefinitionComponents.method_pill method={@step.method} />
         <span class="font-mono text-gray-900 dark:text-white">{@step.path}</span>
         <span class="text-xs text-gray-500 dark:text-gray-300">
           pipeline
@@ -487,21 +482,21 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionFixWizard do
           <span class="text-sm font-medium text-gray-900 dark:text-white">{item.label}</span>
           <.alternera_badge
             :if={item.status}
-            color={ApiDefinitionItem.status_colour(item.status)}
+            color={ApiDefinitionComponents.status_colour(item.status)}
             class="whitespace-nowrap"
           >
-            {ApiDefinitionItem.status_label(item.status)}
+            {ApiDefinitionComponents.status_label(item.status)}
           </.alternera_badge>
         </div>
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="min-w-0">
             <div class="text-gray-500 dark:text-gray-300">Definition</div>
-            <ApiDefinitionItem.fact_value value={item.definition} />
+            <ApiDefinitionComponents.fact_value value={item.definition} />
           </div>
           <div class="min-w-0">
             <div class="text-gray-500 dark:text-gray-300">Pipeline</div>
-            <ApiDefinitionItem.fact_value value={item.pipeline} />
-            <ApiDefinitionItem.fact_note note={item.note} />
+            <ApiDefinitionComponents.fact_value value={item.pipeline} />
+            <ApiDefinitionComponents.fact_note note={item.note} />
           </div>
         </div>
 

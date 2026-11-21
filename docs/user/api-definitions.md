@@ -17,19 +17,48 @@ handle it and where the two disagree. The tenant's definitions are on the
 
 ## The APIs tab
 
-The tab lists the tenant's definitions by name, each with its namespace
-and description, its hosts (a reverse site's name, or the hosts it lists;
-**schemas only** for a definition with no operations and no hosts), how
-many operations its document has, how many schemas it holds, its
-revision, its labels and when it was last saved, in a table like the
-[**Tests**](app:/tests) one: a click on a column's header sorts by it
-(name, operations, schemas, revision, updated), the pencil at a row's end
-opens the definition in the Workbench, and a click on the row opens its
-details in place: **Edit**, **History** and **Delete**, its hosts, its
-operations, its labels, its id and when it was made and saved. Below the
-list, **Schemas not in a definition** lists any
-schema saved without a namespace before every schema needed one. Tenant
-admins add a definition in one of four ways:
+The tab lists the tenant's definitions by name, in a table like the
+[**Tests**](app:/tests) one. Under the name are the definition's
+namespace and description, a line of counts (its operations, its
+[examples](#examples) and the schemas it holds) and its labels.
+**Hosts** is a reverse site's name, or the hosts the definition lists,
+with its base path; **schemas only** for a definition with no operations
+and no hosts. **Drift** says whether the definition and the pipelines
+under its hosts agree: **In step**, or **Drift in 2 of 4** when two of
+its four operations differ (see [Drift](#drift)); a library has none.
+**Version** is the newest [release](#releases) and the revision, or the
+revision alone before a release. Drift and Version are filled in a
+moment after the list shows, and Drift follows a pipeline or a schema
+saved while the tab is open. On a narrow window the hosts move under the
+name and Version is left out; **Updated**, when the definition was last
+saved, shows on a wide one. A click on **Name** or **Updated** sorts by
+it.
+
+A click on a row opens the definition to read, in place, without opening
+its editor. The opened row is the same for everyone who may see the
+definition. It shows the namespace, the libraries the document depends
+on and who made the newest release and when, then one line for each
+operation: its method, path and summary, and whether it is **In step**,
+drifts (with how many facts differ) or is **Not implemented** by any
+pipeline. A click on an operation's line opens it: its summary and
+description, its examples, and the facts that differ between the
+definition and the pipelines. An example shows the request it makes
+beside the responses it expects, and whether it is still valid against
+the document;
+an operation with several examples names them in a row of buttons, or
+in a list to pick from when there are more than four, in the order set
+on the definition's [Examples](#examples) tab, and shows the first until
+you pick another. With the Workbench on, **Open** opens the example
+to edit it and **Try** sends it, as in the editor's
+[Examples](#examples) tab. Under the operations are any examples of
+operations the document no longer has, and the schemas the definition
+holds, each opening in the Workbench.
+
+To change a definition, use **Edit** in the opened row or the pencil at
+the row's end: both open it in the Workbench. **History** and **Delete**
+are in the opened row too. Below the list, **Schemas not in a
+definition** lists any schema saved without a namespace before every
+schema needed one. Tenant admins add a definition in one of four ways:
 
 - **New** → **API** makes a definition with an empty document, titled
   with its name, for you to write in.
@@ -155,32 +184,51 @@ for the schema editor.
 ## Examples
 
 An example is a scenario of one operation: a use case, the request it
-sends and the responses it expects, under a key such as `open-orders`.
+sends and the responses it expects, under a name such as `open-orders`.
 The definition keeps its examples apart from the document, one per
-operation and key: an import reads the file's named examples into them
+operation and name: an import reads the file's named examples into them
 (see [The APIs tab](#the-apis-tab)), and **Download** and a
 [Serve API definition](plugin-serve_api.md) step write them back into the
-document as named examples under their key.
+document as named examples under their name.
 
-The definition's **Examples** tab lists them, detached ones first, with
-the operation, the key, the summary, the response statuses, the revision,
-and in words whether its values fit: **Fits**, a count of **misfits**
-(values its operation's schemas refuse, the paths in the pill's tooltip),
-or **Detached**. A count of the parts **Try** has to leave for you to
-fill in follows. A click on the key opens the example in the Workbench;
+The definition's **Examples** tab lists them, the ones out of date
+first, with the operation, the name, the response statuses, and in words
+whether it is valid against its operation's schemas: **Valid**,
+**Invalid** with how many values the schemas refuse (the paths in the
+pill's tooltip), or **Out of date**. A wide window adds the summary and
+the revision; on a narrow one the summary is in the name's tooltip. A
+count of the parts **Try** has to leave for you to
+fill in follows. A click on the name opens the example in the Workbench;
 tenant admins pick an operation and press **New example**, or **Delete**
 an example. The [**APIs**](app:/pipelines?pipelines_tab=apis) tab counts
 each definition's examples.
 
+An operation's examples are listed in an order you set: for tenant
+admins, each row of an operation with more than one example has an up
+and a down arrow, here and in the operation's rows on the **Drift** tab,
+and a press moves the example at once. A new example lands last, however
+it was made. The order is the one the APIs tab shows an operation's
+examples in, the first being the one it opens on, the one an export and
+a new release list them in, and the one **Download** and a Serve API
+definition step write an operation's named examples in, in YAML and in
+JSON. An imported file's examples come in by name, not in the file's
+order. Moving an example takes no new revision.
+
 **Generate examples**, for tenant admins, makes an example from the
-schemas for every operation that has none, under the key `generated`. It
+schemas for every operation that has none, under the name `generated`. It
 first lists the operations it will make one for and how many already
 have examples, which it leaves alone; **Generate** makes them, and an
 operation it could not make one for is named above the list. Rename or
 rewrite them as you would any example.
 
 The example's tab shows its operation, a link to the definition, the
-key, and the saved summary and description, then the scenario as YAML:
+name, and the saved summary and description, then the scenario as YAML.
+For tenant admins the name is a field: type another and **Save** renames
+the example, which takes a new revision as a change to its text does. A
+name another example of the same operation has is refused. A release
+made before the rename keeps the name the example had then, and a file
+or export that still has the old name brings it back as a second example
+when imported:
 
 ```yaml
 summary: A customer's open orders
@@ -206,15 +254,16 @@ its limits (a `date` format gets a date, a `minimum` is kept). A
 `pattern` is not followed, so such a value shows as a misfit to correct.
 When the definition does not compile, the parameters start empty
 instead; an empty path value is one **Try** leaves for you to fill in.
-Its key is
-letters, digits, dots, dashes and underscores. A save is refused when the
+A name you type, for a new example or a rename, is
+letters, digits, dots, dashes and underscores; a name an imported
+document gave is kept as it is until you change it. A save is refused when the
 example names a parameter, status or media type its operation does not
 have. A value that does not fit its schema is a warning under the text,
 never a refusal. The checks follow a save of the definition or of a
 schema at once, also one made in another tab.
 
 When the document changes under an example (a path renamed, a parameter
-dropped), the example is kept and marked **Detached**, with what the
+dropped), the example is kept and marked **Out of date**, with what the
 definition no longer has. **Download** and Serve API leave it out until
 it fits again.
 
@@ -255,12 +304,12 @@ a path that carries a token or an id you would not publish before you
 save.
 
 A body the recording cut short is not taken. The summary names the
-request it came from; rewrite it and pick a key before **Save**. An open
+request it came from; rewrite it and pick a name before **Save**. An open
 tab with unsaved text is not overwritten.
 
 The [assistant](assistant.md) can list, read, write and delete examples
 too, make an example's text from the schemas as a new example starts,
-and reads an operation's example keys with its definition.
+and reads an operation's example names with its definition.
 
 ## Drift
 

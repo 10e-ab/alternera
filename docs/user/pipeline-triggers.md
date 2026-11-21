@@ -77,11 +77,11 @@ warns under **Pipeline** when the pipeline picked is not served, a
 disabled one or one never released, since every run of it fails until
 it is.
 
-A run's pipeline executions are on the
-[**Triggered**](app:/pipelines?pipelines_tab=executions&pipelines_source=triggered)
-sub-tab of the Executions tab, apart from those of traffic: one row per
-run, the pipeline's, and a second when its On error ran, showing the
-error handling.
+A run's pipeline executions are on the Executions tab, among those of
+traffic; with **Started by** set to
+[**Trigger**](app:/pipelines?pipelines_tab=executions&pipelines_source=triggered)
+the tab lists the runs alone: one row per run, the pipeline's, and a
+second when its On error ran, showing the error handling.
 
 ## Triggers in the flow
 
@@ -304,9 +304,9 @@ and what it received, acked, retried and rejected. Received counts
 deliveries, not distinct messages: a message that comes back after a
 retry is counted each time it arrives. Expanded, the row also shows how
 many polls the consumer made, how many came back empty, and when it last
-polled. On the
-[**Triggered**](app:/pipelines?pipelines_tab=executions&pipelines_source=triggered)
-sub-tab of Executions each recorded run of a message is marked
+polled. On the Executions tab with **Started by** set to
+[**Trigger**](app:/pipelines?pipelines_tab=executions&pipelines_source=triggered)
+each recorded run of a message is marked
 **message**, with the message's id and delivery count in its tooltip.
 Expanded, the row shows them and the verdict its recorded status gives:
 **Acked**, **Retried** or **Rejected**. The pipeline's own executions

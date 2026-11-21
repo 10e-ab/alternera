@@ -124,7 +124,7 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
   The tab-selecting parameter(s) of each LiveView, as `{param, source}`. A
   page with more than one selector (Search: the traffic type strip and the
   Simple/Advanced mode; Pipelines: its tabs and the Executions tab's
-  Traffic | Triggered) lists them all.
+  Started by filter) lists them all.
   """
   @spec tab_params() :: %{module() => {String.t(), term()} | [{String.t(), term()}]}
   def tab_params do
@@ -135,8 +135,8 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
       TestsLive => {"tests_tab", {:template, "tests_live.html.heex"}},
       PipelinesLive.Index => [
         {"pipelines_tab", {:template, "pipelines_live/index.html.heex"}},
-        # The Executions tab's Traffic | Triggered | Async runs sub-tab.
-        {"pipelines_source", {:ids, ~w(traffic triggered async)}}
+        # The Executions tab's Started by filter (a select, not a tab bar).
+        {"pipelines_source", {:ids, ~w(traffic triggered async all)}}
       ],
       SettingsLive => {"settings_tab", {:template, "settings_live.html.heex"}},
       SearchLive => [

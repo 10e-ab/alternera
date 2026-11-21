@@ -17,7 +17,9 @@ defmodule AlterneraProxy.Plugins.ServeApi do
   with every registry schema it reaches under `components.schemas` and
   its base path as `servers`. A pipeline release refuses a draft link.
   `init/1` writes the answer's body then, once: JSON here, YAML by the
-  host's writer (`Plugin.Host.write_yaml/1`). Where no tenant is at
+  host's writer (`Plugin.Host.write_yaml/1`). The host hands an
+  operation's named examples as a `Jason.OrderedObject` in the order set
+  for them, which both writers keep. Where no tenant is at
   hand (a save's checks, the editor) `init/1` sees the name and checks
   the rest.
 

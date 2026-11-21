@@ -26,13 +26,18 @@ writes in the definition's examples (`ApiExamples.for_traffic/3` for the
 traffic's source, the release's `examples` for a release). A name the
 lookup lacks fails the preparation.
 The settings then hold `%{"name", "revision", "version", "base_path",
-"document"}`, `version` nil on a draft.
+"document"}`, `version` nil on a draft. An `examples` map whose keys
+have an order set by hand is a `Jason.OrderedObject` in the document,
+put there by the host: the document is for writing, not for walking
+with `Map`.
 
 `init/1` writes the body once and keeps it in the opts: for `json`
 `Jason.encode/2`, pretty-printed, with OpenAPI's top-level keys in the
 specification's order; for `yaml` `Plugin.Host.write_yaml/1`, the
 proxy's `Pipelines.YamlSource.write/1`, so that a JSON step never
-writes YAML. Where no
+writes YAML. Both writers keep the order of an ordered object, so an
+operation's named examples are served in the order set for them.
+Where no
 tenant is at hand the field still holds the name and `init/1` keeps
 `{:name, name}`; a step that runs with it (no host read it) fails
 `api_definition_unread` with status 502 and logs.

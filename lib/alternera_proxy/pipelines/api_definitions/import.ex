@@ -53,6 +53,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.SourceText
   alias AlterneraProxy.Pipelines.ApiExample
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Repo
@@ -323,26 +324,34 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Import do
   # named (an import never deletes), as for schemas.
   defp write_examples(tenant_id, definition, examples, opts) do
     with {:ok, stored} <- stored_examples(tenant_id, definition, opts) do
-      opts = Keyword.put(opts, :context, %{definition_document: definition.document})
+      context = %{definition_document: definition.document}
       acc = %{created: [], updated: [], unchanged: []}
+      # A new example is placed here, after the operation's stored ones in
+      # the file's order: `ApiExamples.LandLast` then reads nothing.
+      next = ApiExamples.next_positions(Map.values(stored))
 
       examples
-      |> Enum.reduce_while({:ok, acc}, fn example, {:ok, acc} ->
+      |> Enum.reduce_while({:ok, acc, next}, fn example, {:ok, acc, next} ->
         label = label(example)
+        row = Map.get(stored, {example.operation, example.key})
 
-        case write_example(
-               tenant_id,
-               definition,
-               example,
-               Map.get(stored, {example.operation, example.key}),
-               opts
-             ) do
-          {:ok, kind} -> {:cont, {:ok, Map.update!(acc, kind, &[label | &1])}}
+        {context, next} =
+          if row do
+            {context, next}
+          else
+            {position, next} = ApiExamples.place(next, example.operation)
+            {Map.put(context, :example_position, position), next}
+          end
+
+        opts = Keyword.put(opts, :context, context)
+
+        case write_example(tenant_id, definition, example, row, opts) do
+          {:ok, kind} -> {:cont, {:ok, Map.update!(acc, kind, &[label | &1]), next}}
           {:error, message} -> {:halt, {:error, [message]}}
         end
       end)
       |> case do
-        {:ok, acc} ->
+        {:ok, acc, _next} ->
           in_file = MapSet.new(examples, &{&1.operation, &1.key})
 
           dropped =

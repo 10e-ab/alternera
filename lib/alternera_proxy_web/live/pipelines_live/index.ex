@@ -546,8 +546,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       "path" => Map.get(params, "pipelines_path", ""),
       "source" =>
         case Map.get(params, "pipelines_source") do
-          source when source in ["triggered", "async"] -> source
-          _traffic -> "traffic"
+          source when source in ["traffic", "triggered", "async"] -> source
+          _all -> "all"
         end
     }
   end
@@ -2069,6 +2069,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   def handle_info({event, tenant_id, _id_or_ids, _meta} = message, socket)
       when event in [:pipeline_changed, :pipelines_deleted] do
     if tenant_id == socket.assigns[:tenant_id] do
+      # The pipelines list waits while the APIs tab is shown (below); that
+      # tab's Drift column compares with the pipelines, and reads again.
+      if socket.assigns[:active_tab] == "apis",
+        do:
+          send_update(ApiDefinitionsTab,
+            id: "pipelines-apis-tab-component",
+            pipelines_changed: true
+          )
+
       {:noreply, socket |> mark_pipelines_changed() |> ListChanges.enqueue(message)}
     else
       {:noreply, socket}
@@ -2113,11 +2122,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   end
 
   # A schema saved or deleted anywhere: the APIs tab reads its list again,
-  # for the schema counts and the schemas outside a definition. The tenant
-  # is compared, as for the pipeline writes above.
+  # for the schema counts and the schemas outside a definition, and every
+  # drift (`drift: :stale`), which a schema is part of. The tenant is
+  # compared, as for the pipeline writes above.
   def handle_info({:pipeline_schemas_changed, tenant_id}, socket) do
     if tenant_id == socket.assigns.tenant_id and socket.assigns.active_tab == "apis",
-      do: send_update(ApiDefinitionsTab, id: "pipelines-apis-tab-component", reload: true)
+      do:
+        send_update(ApiDefinitionsTab,
+          id: "pipelines-apis-tab-component",
+          reload: true,
+          drift: :stale
+        )
 
     {:noreply, socket}
   end

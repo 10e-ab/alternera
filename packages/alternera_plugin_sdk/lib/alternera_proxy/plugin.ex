@@ -776,7 +776,10 @@ defmodule AlterneraProxy.Plugin do
       "document"}`, `document` the OpenAPI 3.1 object with every
       registry schema it reaches under `components.schemas` and, when it
       gives no `servers`, the base path as its one server
-      (`Plugin.Host.write_yaml/1` writes it as YAML). Where no tenant is at
+      (`Plugin.Host.write_yaml/1` writes it as YAML). It is for writing:
+      an `examples` map whose named examples have an order, which a map
+      does not keep, comes as a `Jason.OrderedObject` in that order, and
+      `Jason` and `Plugin.Host.write_yaml/1` both write it so. Where no tenant is at
       hand (a save's checks, the editor) `init/1` sees the name as stored.
   """
   @type schema_field :: %{
