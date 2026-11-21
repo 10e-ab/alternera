@@ -949,7 +949,7 @@ in a phase, so a plugin answers it as the application answers its own),
 a file of the step's own for a body it writes (`open_body_spool/2` with
 the `body_spool` options of the step's context and a name of digits,
 `write_body_spool/2`, `close_body_spool/1`, which answers the body,
-inline within the spool threshold, `discard_body_spool/1`, and
+inline within the spool threshold or 64 KiB, whichever is lower, `discard_body_spool/1`, and
 `remove_body_spool/2` for what a process that has no spool left
 behind; the proxy names the file `<side>-edited-<name>` beside the held
 one, counts it against the disk budget, and the runner releases it at

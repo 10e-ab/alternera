@@ -176,7 +176,8 @@ defmodule AlterneraProxy.Plugin.Host do
   @doc """
   A new spool for a body step that writes the body it leaves a piece at a
   time (the Script step run per record), in the calling process: in
-  memory up to the exchange's spool threshold, past it in a file of the
+  memory up to the exchange's spool threshold or 64 KiB, whichever is
+  lower (what a step keeps there is its own claim's to count), past it in a file of the
   step's own beside the held body's, which the application's disk budget
   for held bodies claims as it grows. `spool` is the step's
   `context.body_spool` (nil outside a body phase that spools: there is

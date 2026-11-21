@@ -701,7 +701,11 @@ with:
   bodies the call gets (`req.body` and `res.body` together),
   at least 16 Mi words (128 MiB on a 64-bit VM); a 1.8 MB body of 1,700
   objects of 30 fields, mapped by a script, peaks between 15 and 16 Mi
-  words. `include_shared_binaries` is what makes the limit count Lua
+  words. A run per record on a body held in a file counts, in place of
+  that body, the most of it the run holds at once: a 64 KiB chunk, a
+  64 KiB reset window and one record up to the 256 KiB ceiling
+  (`:max_heap_words`, which `Plugins.Script` sets), so its limit is the
+  floor whatever the file's size. `include_shared_binaries` is what makes the limit count Lua
   strings: one over 64 bytes is a reference-counted binary off the
   process heap, and without the flag `s = s .. s` grows without the
   limit ever seeing it.

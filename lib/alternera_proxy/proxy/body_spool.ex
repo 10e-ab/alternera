@@ -75,6 +75,11 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   @memory_first_step 65_536
   @memory_max_step 1_048_576
 
+  # What a spool of `open_edited/2` keeps in memory at most: the chunk a
+  # step writes at a time, which its claim on the held-bytes budget counts
+  # (`Plugins.Script`'s `file_claim_bytes/1`).
+  @edited_threshold 64 * 1024
+
   @enforce_keys [:tee, :record_id]
   defstruct [
     :tee,
@@ -454,8 +459,11 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   sweeps and `BodyStorage.edited_file?/1` tells the runner a step made
   (`Pipelines.Runner`'s `note_made/2`). The held body's own claim on the
   held-bytes budget, its length and its recording cap are its, not the
-  step's: the new spool claims its disk as it grows, in memory up to the
-  same threshold. `{:error, message}` without options (no body phase that
+  step's: the new spool claims its disk as it grows, and keeps at most
+  64 KiB in memory (the held body's threshold if
+  lower), which the step's own claim counts: past that it spills to its
+  file, so an output just under a large threshold does not sit unclaimed
+  in the step's process. `{:error, message}` without options (no body phase that
   spools) or with a name the sweep could not match.
   """
   @spec open_edited(keyword() | nil, String.t()) :: {:ok, t()} | {:error, String.t()}
@@ -464,6 +472,7 @@ defmodule AlterneraProxy.Proxy.BodySpool do
       {:ok,
        opts
        |> Keyword.drop([:max_size, :recording, :declared, :memory_claim])
+       |> Keyword.update!(:threshold, &min(&1, @edited_threshold))
        |> Keyword.put(:side, "#{Keyword.fetch!(opts, :side)}-edited-#{name}")
        |> open()}
     else

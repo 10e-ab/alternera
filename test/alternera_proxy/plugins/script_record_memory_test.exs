@@ -305,6 +305,42 @@ defmodule AlterneraProxy.Plugins.ScriptRecordMemoryTest do
   end
 
   describe "the claim" do
+    # The heap limit follows the window of the file the run holds, not the
+    # file: on a 4 MB body a limit sized by the file (16 words a byte)
+    # would let a record's work build a 20 MB string (a quarter of the
+    # limit); the window's limit, 384 KiB at 16 words a byte above a floor
+    # of 2 Mi words, caps strings at 12 MiB.
+    test "a run from a file gets a heap limit sized by its window, not by the file" do
+      before = Application.get_env(:alternera_plugin_sdk, :step_heap)
+      Application.put_env(:alternera_plugin_sdk, :step_heap, floor_words: 2 * 1024 * 1024)
+
+      on_exit(fn ->
+        if before,
+          do: Application.put_env(:alternera_plugin_sdk, :step_heap, before),
+          else: Application.delete_env(:alternera_plugin_sdk, :step_heap)
+      end)
+
+      source = """
+      local input = json.decode(res.body)
+      return json.encode(map(input, function(r)
+        r.n = #string.rep("x", 20000000)
+        return r
+      end))
+      """
+
+      window_words = 16 * (2 * 64 * 1024 + Lua.record_ceiling_bytes())
+      file = spooled(records(50_000))
+      assert Body.size(file) > 4_000_000
+      context = Map.put(@context, :body_spool, spool_opts())
+
+      capture_log(fn ->
+        assert {:error, :script_error, message} = ScriptStep.run(file, init!(source), context)
+        assert message =~ "at most #{div(window_words * 8, 4)}"
+      end)
+
+      BodySpool.release_body(file)
+    end
+
     test "is a fixed working set, never more than six times the body" do
       fixed = Script.file_claim_bytes(1_000_000_000)
 

@@ -88,6 +88,29 @@ defmodule AlterneraProxy.Plugins.Script.SandboxRecordsTest do
     Sandbox.stop_records(worker)
   end
 
+  # The batch's text size (`records/3`'s `size`, what `Script.Filter`
+  # sends) counts toward the reset as well: a few large records reset the
+  # state long before `Lua.records_per_reset/0` of them.
+  test "goes back to the state after setup once Lua.reset_bytes() of record text is mapped" do
+    {:ok, worker} = start(@counting)
+    half = div(Lua.reset_bytes(), 2)
+
+    assert {:ok, [one]} = Sandbox.records(worker, [%{"id" => 1}], half - 1)
+    assert Jason.decode!(one)["calls"] == 1
+    assert {:ok, [two]} = Sandbox.records(worker, [%{"id" => 2}], half)
+    assert Jason.decode!(two)["calls"] == 2
+
+    # One byte under the limit after two batches: no reset yet. This
+    # batch reaches it.
+    assert {:ok, [three]} = Sandbox.records(worker, [%{"id" => 3}], 1)
+    assert Jason.decode!(three)["calls"] == 3
+
+    # The reset happened after that batch, which reached the limit.
+    assert {:ok, [next]} = Sandbox.records(worker, [%{"id" => 4}])
+    assert Jason.decode!(next)["calls"] == 1
+    Sandbox.stop_records(worker)
+  end
+
   test "an error in setup or in a record is the script's, with its line" do
     assert {:error, {:lua, message}} = start("error('no')\nfunction each(r) return r end")
     assert message =~ "line 1"

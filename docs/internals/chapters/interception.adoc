@@ -8089,8 +8089,9 @@ hold's spool options down (`run_body/6`'s `spool:`, which
 `BodyRewrite` gives from `hold.spool`) as the step context's
 `body_spool`, and `Plugin.Host.open_body_spool/2` opens
 `BodySpool.open_edited/2` on them, the record id
-`"<exchange>-held-<side>-edited-<n>"` with the phase's threshold, no
-recording and no size cap, its bytes counted against the disk budget as
+`"<exchange>-held-<side>-edited-<n>"` with the phase's threshold capped
+at 64 KiB (a step's own claim counts what it keeps in memory, the hold's
+does not), no memory claim, no recording and no size cap, its bytes counted against the disk budget as
 any spool's are (Script's per-record run on a file,
 xref:plugins.adoc#script-plugin[Script]). `run_body/6` notes each such
 file a step returns or writes as its body (`note_made/2`,

@@ -809,8 +809,12 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # that cannot be resolved. A response body goes to the client as the
   # steps left it, its references already unstamped (`Runner.run_body/6`),
   # and a body after a step answered or failed goes nowhere.
-  # A body still in a file is one no step changed (a step's result is in
-  # memory): it holds no reference a step stamped, and goes as it is. A
+  # A body still in a file goes as it is, unresolved: it is one no step
+  # changed, or one a Script run per record wrote to a file of its own
+  # (`Plugins.Script`'s `file_run?/4`), which that run takes only for a
+  # script that reads no tenant variable. Neither holds a reference a
+  # step stamped; a step that could stamp one into a file body would
+  # need this to resolve it. A
   # Request step's call may carry its caller's in it: the forward door
   # resolves those after the steps (`H1PoolForwarder`'s
   # `resolve_after_body_steps/3`).

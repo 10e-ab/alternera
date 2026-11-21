@@ -106,6 +106,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
   alias AlterneraProxy.Plugin.Provisional.SecretReads
+  alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugin.Provisional.Store
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Targets
@@ -707,7 +708,13 @@ defmodule AlterneraProxy.Plugins.Script do
       {:file, _path, size} ->
         spool = {spool_opts, Integer.to_string(System.unique_integer([:positive]))}
         records_env = Map.merge(records_env, %{body_file: file, body_spool: spool})
-        {records_env, Keyword.put(limits, :claim_bytes, file_claim_bytes(size)), spool}
+
+        limits =
+          limits
+          |> Keyword.put(:claim_bytes, file_claim_bytes(size))
+          |> Keyword.put_new(:max_heap_words, file_heap_words(env))
+
+        {records_env, limits, spool}
 
       _in_memory ->
         {records_env, Keyword.put(limits, :claim_factor, @record_factor), nil}
@@ -724,6 +731,19 @@ defmodule AlterneraProxy.Plugins.Script do
   """
   @spec file_claim_bytes(non_neg_integer()) :: non_neg_integer()
   def file_claim_bytes(size), do: min(size * @record_factor, @file_working_set)
+
+  # The heap limit of a run per record on a body held in a file
+  # (`StepHeap.max_words/1`): sized by what the call takes in besides that
+  # body (variables, step outputs, the other message's body) and the most
+  # of the body it holds at once, a chunk read, a reset window of records
+  # and one record up to the ceiling. Sized by the file instead, a 50 MB
+  # body would let one run grow to gigabytes on its fixed claim.
+  @file_window_bytes Lua.file_chunk_bytes() + Lua.reset_bytes() + Lua.record_ceiling_bytes()
+
+  defp file_heap_words(env) do
+    without_body = Map.update!(env, env.own, &Map.delete(&1, :body))
+    StepHeap.max_words(Sandbox.input_bytes(without_body) + @file_window_bytes)
+  end
 
   defp ok?({:secret_read, result}), do: ok?(result)
   defp ok?({:outputs, _values, result}), do: ok?(result)

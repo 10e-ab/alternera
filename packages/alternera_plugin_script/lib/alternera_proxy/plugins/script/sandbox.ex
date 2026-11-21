@@ -394,7 +394,9 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   defp values_bytes(_none), do: 0
 
   # A body held in a file (a script run per record reads it from there)
-  # counts as its size: the call's heap limit and its peak meter follow it.
+  # counts as its size, which starts the call's peak meter. The run sets
+  # its heap limit itself (`:max_heap_words`, `Plugins.Script`): it holds a
+  # window of the file at a time, not the file.
   defp body_size(body) when is_binary(body), do: byte_size(body)
   defp body_size(body), do: Body.size(body)
 
