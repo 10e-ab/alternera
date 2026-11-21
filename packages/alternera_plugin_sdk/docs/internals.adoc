@@ -333,13 +333,14 @@ The Set step is written so (`Plugins.Set`).
 
 A step asks something of the rest of the exchange with `directives` in
 its result's `extra`: `{:ok, writes, summary, %{directives: map}}`. The
-keys are atoms, those `CallAdapter.directive_keys/0` lists, seventeen:
-Configuration's fifteen overrides (`retry_policy`, `timeout_ms`,
+keys are atoms, those `CallAdapter.directive_keys/0` lists, nineteen:
+Configuration's seventeen overrides (`retry_policy`, `timeout_ms`,
 `protocol_preference`, `spool_threshold_bytes`, `large_body_recording`,
 `record_exchange`, `record_execution`, `response_decompression`,
 `send_server_timing`, `pipeline_calls_send_traceparent`, the four
 redaction lists `redact_headers`, `redact_query_params`,
-`redact_request_body`, `redact_response_body`, and `error_detail`) and
+`redact_request_body`, `redact_response_body`, `error_detail`, and the
+body JSON index keys `request_body_index` and `response_body_index`) and
 `authorization_renewal`, which `Provisional.Credentials` hands Authorize,
 and `plugin_settings`, the values Configuration's `plugins` key sets for
 other plugins (<<plugin-sdk-settings-by-match>>).
@@ -462,7 +463,7 @@ so a read of an earlier step's output makes it follow that step; one that
 touches nothing is not.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
 `secret_references?/1` (the signature's `secret_references`; what a
-step resolves is in `templates/1`), and the ten trait options, each a literal `true` or
+step resolves is in `templates/1`), and the eleven trait options, each a literal `true` or
 `false` that defaults to `false` (anything else raises `ArgumentError`
 at compile time), kept in `__call__/0`'s `traits` when true
 (`Plugin.trait_options/0`):
@@ -483,12 +484,13 @@ at compile time), kept in `__call__/0`'s `traits` when true
 * `body_handles: true` (`body_handles?`): the runner passes a body held in
   a file as its handle, never read into memory, and `Inputs.read/2` of the
   whole body answers the handle (`Location.read/2`); a read by a JSON
-  path reads the file whole, only within the exchange's body limit the
-  view carries (`limits.body_bytes`), with a claim through
-  `Host.claim_held_bytes/2` at 14 times the body (refused: `{:error,
-  {:claim_refused, kind, message}}`), and in a process of its own under
-  `Provisional.StepHeap.max_words/1`, metered by `Provisional.HeapPeak`,
-  which hands back only the value;
+  path (<<plugin-sdk-json-index-location,through a `JsonDoc`>>) reads
+  only the value from the file, and only within the exchange's body limit
+  the view carries (`limits.body_bytes`), with a claim through
+  `Host.claim_held_bytes/2` at 14 times the value (refused: `{:error,
+  {:claim_refused, kind, message}}`), each part in a process of its own
+  under `Provisional.StepHeap.max_words/1`, metered by
+  `Provisional.HeapPeak`;
 * `own_body_handle: true` (`own_body_handle?`): the runner passes the
   step's own body, when held in a file, as its handle, unread, and reads
   the rest of the view for it; the plugin reads the file itself and may
@@ -518,7 +520,17 @@ at compile time), kept in `__call__/0`'s `traits` when true
   On error or a For each), where no second run follows. On the request
   head `context.body_declared?` says whether the head declares a body
   (the door's `has_body`, `Runner`'s `with_body_declared/2`), so a head
-  run can tell a bodiless request from one whose body is still to come.
+  run can tell a bodiless request from one whose body is still to come;
+* `json_doc: true` (`json_doc?`): the step reads its own body through
+  the body's JSON document (<<plugin-sdk-json-index-location>>), so the
+  runner hands it a body held in a file as its handle, unread, as it does
+  a body a step reads and writes only at paths, and the step's end
+  writes out a document it leaves. A plugin that does so for some
+  settings only defines `json_doc?/1` on its prepared settings, and
+  `Plugin.json_doc?/2` holds when the option is set and that function,
+  when there is one, answers `true` (Transform with JSON actions alone,
+  Map with `each` inside the body, Validate JSON, Validate API
+  definition when it checks the body).
 
 `CallAdapter.requirements/3` and `CallAdapter.flag/4` answer all of them;
 `Runner.Prepare` keeps each flag on the prepared step.
@@ -554,7 +566,10 @@ writes when it did not (a step whose `exchange?` is false reads an empty
 exchange, which is not the one to adopt), for the runner to write. The
 runner checks each logged write's URL flag, phase and direction, which
 `Location.write/3` does not, and makes the Changes record from the
-views around each write. It does not check a variable's size: the view
+views around each write. The body phase's own body is the view's only
+when a logged write went to it; else it is the body the step returned,
+the handle a spooled body came as, since the view holds the body as read
+for the step (`Runner`'s `body_after/4`). It does not check a variable's size: the view
 the host gives a step carries the tenant's variable cap (`limits`), which
 `Inputs.new/2` keeps, so the scratch's own `Location.write/3` refuses an
 oversized variable; over a view without one (a plugin's own tests) the
@@ -877,7 +892,8 @@ The phase tests skip settings that lack a required configurable field
 `AlterneraProxy.Plugin.*` is the SDK a plugin builds on: `Location`,
 `Body`, `StepOutputs`, `Targets` (the To list), `Error` (the error-type
 rule and the failed-call body cap, which `Runner.Error` delegates to),
-`Input`, `ValueType`, `JsonPath`, `Template`,
+`Input`, `ValueType`, `JsonPath`, `JsonIndex` and `JsonDoc`
+(<<plugin-sdk-json-index>>), `Template`,
 `Variables`, the template language `HttpUtils.resolve_variables/2`
 delegates to, `HeaderCatalogue`, the common request and response headers
 an editor suggests (<<plugin-sdk-header-suggestions>>),
@@ -926,6 +942,184 @@ no new major. Everything else is possible and unsupported. An optional
 callback on the behaviour is stable on arrival, so a new analysis or editor
 callback goes on a behaviour of its own under `Plugin.Provisional`, which the
 proxy dispatches to with `function_exported?/3`.
+
+[[plugin-sdk-json-index]]
+==== Reading JSON through an index
+
+`Plugin.JsonIndex` is a sparse index of a JSON text and `Plugin.JsonDoc`
+reads a text through it, so that a value at a path is found without
+decoding the text, and edits it without a decode and an encode.
+`Location` reads and writes a body path through them
+(<<plugin-sdk-json-index-location>>), and Transform's JSON actions edit through them
+(`Transform.Body.apply_with_doc/3`); nothing else does yet.
+
+`JsonIndex.new/1`, `feed/2` and `finish/1` build it in one pass over the
+text, which may come in pieces cut anywhere (`build/2` is the three for
+a whole text). The pass validates the text with OTP's `:json`
+(`decode_start/3` and `decode_continue/2` over the same pieces, with
+decoders that keep no value), so a text it indexes is one `JsonPath.decode/1`
+decodes too, and `finish/1` answers `{:error, :not_json}` for any other,
+an empty one included. The index is one binary (`"JIX1"`, a 40-byte
+header, 32-byte entries sorted by start, then 64-bit checkpoint offsets)
+and records the root value's start and end, an entry for every value of
+at least `min_entry_bytes` (4,096 by default: object, array, string or
+number), with its end, its number of children and the offset of every
+`checkpoint_every`-th child (32 by default). A smaller value has no entry
+and is found by scanning it, since it lies whole within the next
+`min_entry_bytes` bytes from its start.
+
+`JsonDoc.open/2` builds the document of a binary or of a body handle
+(`{:file, path, size}`, read in 64 KiB pieces). `fetch/2` walks the path
+from the root (an object's members in order, the first of a repeated key
+winning; an array element from the checkpoint before it; a value with an
+entry jumped over to its end) and decodes the value it lands on with
+`JsonPath.decode/1`, so it answers what `JsonPath.fetch/2` answers on the
+decoded text, `:error` included; `locate/2` answers the value's
+`{start, length}` instead and `bytes/3` reads a range. A file is read
+through one 64 KiB block with `:file.pread/3` on a raw descriptor, which
+serves only the process that opened it, so each call opens the file and
+closes it before it returns; a file that cannot be read raises
+`File.Error`. `test/alternera_proxy/plugin/json_doc_test.exs` holds both
+to `JsonPath` and to Jason on generated texts, with small entry sizes and
+cut pieces.
+
+[[plugin-sdk-json-doc-edits]]
+A document in memory (`{:inline, text}`, `in_memory/2` of a file's; a
+file's raises `ArgumentError`) is edited by `put/3`, `remove/2`,
+`rename/3` and `merge/2`, each answering a new document, and `text/1`
+gives its bytes. `put/3` follows `JsonPath.put/3` (the first of a
+repeated key replaced where it stands, a new key appended after its
+object's last member, a missing or null key on the way given objects, a
+scalar in the way, a missing array index or the root an error with
+`JsonPath.put/3`'s reason); `remove/2`, `rename/3` and `merge/2` follow
+Transform's `json_remove`, `json_rename` and `json_merge` (every member
+of the last key removed; a rename within one object made on the key's
+bytes; a value moved elsewhere carried as its bytes). An edit is a splice
+(`splice/6`, private): the bytes of the value, member or key it changes
+are replaced by the new value's, encoded compact with Jason, a removed
+member takes the comma before it (after it, for the first), and the rest
+of the text keeps its bytes. `merge/2` makes one splice per object it merges into
+(`splice_many/4`): the values it replaces and the members it adds go in
+together, and the objects on both sides are merged into after, each with
+its own; a patch that names a key twice goes key by key, so that the
+later one wins. The index is brought to the new text without a scan
+(`reindex/6`, the edits taken from the last to the first so that each
+one's offsets are still the old text's): entries before an edit stay, those inside
+it go, those after it move by the length change, those around it
+stretch, the inserted text's values get entries of their own
+(`JsonIndex.entries_of/3`, a scan of the fragment alone, unvalidated),
+and each container around the edit gains an entry when it reaches
+`min_entry_bytes`, loses it below, and has its children counted again
+(`count_children/5`) when it gained or lost one or newly has an entry.
+`JsonIndex.parts/1` and `assemble/1` take the index apart and put it
+together. `test/alternera_proxy/plugin/json_doc_edit_test.exs` holds the
+edits to the decode, edit and encode they replace, and the index after
+each to the one `JsonIndex.build/2` makes of the new text. An edit of a
+document whose text is in memory copies the whole text once (a merge
+once per object); a step's several writes copy it once each. An edit of
+a document over a file never reads the file whole and never changes it:
+the document becomes a piece table (`{:pieces, file, chunks, size}`,
+private to `JsonDoc`), the ranges of the file and the bytes the edits
+put in, in order, in chunks of at most 128 pieces, each chunk with its
+start in the edited text and its pieces' starts relative to it. Reads
+and further edits go through it, a chunk and then a piece found by
+bisection; an edit takes apart only the chunks it falls in, splits their
+pieces and inserts its bytes, puts them back as even chunks
+(`chunked/1`), and moves the starts of the chunks after them, so its
+cost follows the number of chunks, not the body's size. While a public edit runs
+(`put/3`, `remove/2`, `rename/3`, `merge/2`) the file is held open in
+the process (`with_reader/2`, in the process dictionary, with a 64 KiB
+block cache), opened once however many values the edit reads.
+`JsonDoc.stream/1` gives the edited text as chunks of at most 64 KiB, the
+file read range by range; `to_binary/1` reads it whole; `written/2` puts
+the document on the file its text was written to, keeping its index, or
+answers `{:error, :size}` (logged) when the file is another size; `body/1` is what a view holds for the body: the text,
+the handle, or the document itself for a piece table. The tests hold an
+edit over a file to the same edit in memory, text and index alike.
+
+[[plugin-sdk-json-index-location]]
+`Location.read/2` of a body by a path goes through a document: the one
+the view carries for that body (`:json_docs`, `Location.docs/1`), used
+only when `JsonDoc.reads?/2` says it was built over those very bytes or
+that file; otherwise, for a body in memory of 65,536 bytes or more
+(`@doc_min_bytes`), one built for the read in the calling process and
+noted for the host (`JsonDoc.note_built/2`, only in a view that carries
+`:json_index`, which the runner's do, and not when it says `:off` for the
+body), which the runner keeps for the
+steps after (xref:index.adoc#body-json-index[one document per body]); a
+smaller one is decoded whole with `JsonPath.decode/1`, which costs less
+than the scan. A scan that finds the body is not JSON notes the verdict
+in place of a document, on the same terms (`JsonDoc.not_json/1`, a
+`JsonDoc.verdict/0`), and a read of a body whose verdict the view
+carries answers `{:error, "the body is not JSON"}` without a scan. A
+body held in a file (a step with `body_handles: true`, or one whose
+signature reads and writes that body only at paths,
+`Signature.path_only_bodies/1`), or the document of an edit over one,
+is read through a document always
+(`read_file_path/4`, private), within the exchange's body limit the view
+carries (`limits.body_bytes`), judged from the handle's size before the
+file is opened, in two processes of its own. The first, under
+`Provisional.StepHeap.max_words/1` for the body's size, scans the file
+and locates the value (the view's document for the file, when it has
+one, locates it in the calling process instead); room for the value's length alone is then claimed
+through `Host.claim_held_bytes/1` (refused: `{:error, {:claim_refused,
+kind, message}}`), and the second, under the heap limit for the value's
+length, reads the value's bytes and decodes them. A process stopped at
+its heap limit fails the read with a warning logged; the body itself is
+never loaded, and a value within the inline threshold claims nothing.
+
+`Location.write/3` of a body by a path edits the body's document
+(`JsonDoc.put/3`, <<plugin-sdk-json-doc-edits>>) at any size:
+`doc_to_edit/3` takes the view's document for those very bytes (moved
+into memory with `JsonDoc.in_memory/2` for a body in memory), or builds
+one (an empty body is `{}`; a body that is not JSON noted as such and
+refused). A body held in a file is edited over the file: the view's
+document for the handle, or one built on `read/2`'s terms (in a process
+under the step heap limit for the file's size), and a body the view
+holds as an edit's document is edited further, and read whole only
+within the exchange's body limit, its size claimed while it is read in
+a process under the heap limit for it. `edited/3` puts the
+result in the view (`JsonDoc.body/1`: the new text, or for an edit over
+a file the document itself, which the host writes out when the step
+ends), the new document beside it (`:json_docs`; where the view's
+`:json_index` says `:off` for the body, no document is kept for it at
+all, the old one dropped) for the step's next read or write, and notes it on `read/2`'s terms for the host to keep with the
+new body. Both are public, for a plugin that edits a body through `JsonDoc`
+itself; so are `kept_doc/3` (the view's document or not-JSON verdict
+for these bytes, building nothing) and `note_doc/3` (noting one on the
+same terms), which `Inputs.kept_doc/3` and `Inputs.note_doc/3` give a
+step for its whole body.
+
+[[plugin-sdk-json-doc-steps]]
+A `json_doc: true` step works on its whole body through three
+functions of `Inputs`. `json_doc/2` answers the body's document
+(`Location.doc_to_edit/3`: the kept one, or one built over the file
+for a body held in one, never read whole), or `{:error, reason}` for a
+body that is not held, is empty or is not JSON. `edit_json/3` hands
+that document to a function that answers the document it leaves and a
+value of its own; a document other than the one it got goes in the
+scratch as the body (`Location.edited/3`) and is logged as the step's
+write, the same one writes nothing. The runner neither claims a body it
+hands unread nor bounds the step's heap for it, so work the step does on
+that body's scale runs through `held/4` (`Location.held/4`): within the
+exchange's body limit, the bytes claimed through
+`Host.claim_held_bytes/1` while it runs, in a process of its own under
+the step heap limit for them, answering `{:ok, result}`,
+`{:error, {:claim_refused, kind, message}}` (answered as the
+application answers its own, `Host.claim_refusal/2`),
+`{:error, {:memory_limit, message}}` or a message (logged), the
+`Location.held_error/0` type. `with_text/3` (`Location.with_text/3`)
+runs a function on the whole body's text that way, the read and the
+function in the one bounded process, for a step whose document path does
+not fit the settings at hand (Validate with a schema that does not
+split); a body in memory, which the runner accounted for, is read as
+`read/2` reads it and the function runs in the caller. `JsonDoc` gives such a
+step `reduce_array/4` (an array's elements in order, each as its text,
+read from the file a block at a time), `put_raw/3` (JSON text the
+caller encoded put at a path unchecked) and, by position in the text,
+`kind/2`, `fold_members/4` (an object's keys and their values' spans,
+the values jumped over) and `fold_elements/4` (an array's elements'
+spans), with `reading/2` holding the file open across a walk of them.
 
 [[plugin-sdk-host]]
 === The host
@@ -1198,7 +1392,37 @@ callback `Plugin.Host` declares.
   own; `allOf`, `if` and `then` report their members' failures, and
   `anyOf`, `oneOf` and `not` one failure of their own. A member name the
   body chose is shown as `*` when it is longer than 64 bytes or holds a
-  control character. `{"$ref": "registry:<name>"}` names a schema the
+  control character. `validate_doc/2` checks a body through its
+  `JsonDoc` with the same answer as `validate/2` of the decoded body,
+  errors and their order included: an object whose schema holds only
+  `type`, `properties`, `additionalProperties`, `required`,
+  `minProperties`, `maxProperties`, `propertyNames`,
+  `dependentRequired`, annotations and keywords of other types is checked
+  as its member names (each value `null`, `properties` entries `true`)
+  against those keywords, then each member's value against its own
+  schema; an array whose schema holds only `type`, one `items` schema,
+  `minItems` and `maxItems` (and keywords of other types) is checked as
+  its length (the `minItems` or `maxItems` error written as `JSV` words
+  it, a whole float limit as the integer, so no list as long as the array
+  is built), then each element against `items`. A piece of at most
+  `:small_piece_bytes` (4 KiB by default, `@small_piece_bytes`, never more
+  than `:max_piece_bytes`), the whole document included, that its
+  schema does not pass outright is decoded and checked whole too: walking
+  a small record costs a check per member, more than the decode it saves
+  (on 64,000 records of 139 bytes, 10 MiB, the walk took 390 ms against
+  187 ms for reading, decoding and checking the body whole; with the
+  cutoff, 117 ms). Any other piece is decoded
+  and checked whole, its errors' paths put under the piece's; a piece over
+  `:max_piece_bytes` (1 MiB by default, `@max_piece_bytes`) is not decoded
+  unclaimed, and the answer is `:whole`. Each piece
+  schema is checked with the root's `$schema`, `$defs` and `definitions`
+  beside it and built once per walk. A schema with a `$ref` other than
+  into those definitions (by pointer, or by the `$id` of one of their
+  entries, as a registry schema or an embedded OpenAPI component is
+  named), an `$id` elsewhere below the root, an anchor or a dynamic
+  reference, one in draft 4 or 6, and one that does not split at the
+  root answer `:whole`: the caller decodes the body under its own
+  bounds. `{"$ref": "registry:<name>"}` names a schema the
   tenant stores, which the host embeds under the root's `$defs` with that
   `$id` before the plugin sees a settings field marked `json_schema:`
   (xref:index.adoc#schema-registry[The schema registry]);

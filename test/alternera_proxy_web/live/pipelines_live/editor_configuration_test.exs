@@ -127,6 +127,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorConfigurationTest do
     assert stored_settings(pipeline, tenant)["send_server_timing"] == "true"
   end
 
+  test "the body index selects store always and off; Auto stores nothing", %{
+    user_conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
+    for suffix <- ~w(request-body-index response-body-index) do
+      assert view |> element("##{@prefix}-#{suffix} option[value='']") |> render() =~ "Auto"
+      assert has_element?(view, "##{@prefix}-#{suffix} option[value='always']")
+      assert has_element?(view, "##{@prefix}-#{suffix} option[value='off']")
+    end
+
+    change(view, "request-body-index", "always")
+    change(view, "response-body-index", "off")
+    assert has_element?(view, "##{@prefix}-request-body-index option[value='always'][selected]")
+    save(view, pipeline)
+
+    settings = stored_settings(pipeline, tenant)
+    assert settings["request_body_index"] == "always"
+    assert settings["response_body_index"] == "off"
+  end
+
   test "Off on Record exchange stores \"false\"", %{
     user_conn: conn,
     tenant: tenant,

@@ -145,8 +145,13 @@ defmodule AlterneraProxy.Matching.Body do
     {:error, "Empty body"}
   end
 
+  # Plain maps are what Warpath queries. Through a `Plugin.JsonDoc` a
+  # condition would cost more, not less: the body is in memory and at most
+  # `body_match_max_bytes` (1 MiB), and the document's validating scan
+  # alone takes longer than this decode and the query together (0.65
+  # against 0.53 ms at 64 KB, 11 against 9.4 ms at 1 MiB).
   def parse_json_body(body) when is_binary(body) do
-    case Jason.decode(body) do
+    case JSON.decode(body) do
       {:ok, data} -> {:ok, data}
       {:error, error} -> {:error, "JSON parse error: #{inspect(error)}"}
     end

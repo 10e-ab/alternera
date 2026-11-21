@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator
   alias AlterneraProxy.Proxy.Streaming.{H2FrameRouter, H2HolderRegistry, H2HpackCodecPair}
@@ -840,12 +841,24 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       assert head =~ ~r/content-length: 200001/i
 
       assert_receive {:h1_to_h2_translator, ^ref,
-                      {:exchange_done, %{response_body_rewrite: {:applied, _}}}},
+                      {:exchange_done,
+                       %{
+                         response_body_rewrite: {:applied, _},
+                         response_rewritten_body: %{body: {:file, _, _} = recorded}
+                       }}},
                      5_000
 
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response"
       assert BodyStorage.held_file?(spool_path), spool_path
+
+      # The edited body went on from the file the runner wrote it out to
+      # (`Runner`'s `settle_body/3`); the recording gets a link of its own,
+      # which the owner releases with the exchange (`H1PoolForwarder`), as
+      # this test does in its place.
+      assert_received {:spilled, %{record_id: edited_id}}
+      assert edited_id =~ "-held-response-edited-"
+      Body.release(recorded)
       assert_no_held_files(scratch)
       :gen_tcp.close(sock)
     end

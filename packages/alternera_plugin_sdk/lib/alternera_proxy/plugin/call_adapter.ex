@@ -117,6 +117,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     :redact_request_body,
     :redact_response_body,
     :error_detail,
+    :request_body_index,
+    :response_body_index,
     :authorization_renewal,
     :plugin_settings
   ]
@@ -157,7 +159,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     :own_body_handle?,
     :writes_url?,
     :tenant_vars?,
-    :checks_head?
+    :checks_head?,
+    :json_doc?
   ]
 
   @typedoc "The model's data beside a step's opts; nil where a host has none."

@@ -188,6 +188,14 @@ defmodule AlterneraProxy.Pipelines.StepKinds do
   @spec streaming?(module()) :: boolean()
   def streaming?(module), do: not Constructs.module?(module) and CallAdapter.streams?(module)
 
+  @doc """
+  Whether a step reads and edits its own body only through the body's
+  JSON document (`Plugin.json_doc?/2`); a construct never does.
+  """
+  @spec json_doc?(module(), term()) :: boolean()
+  def json_doc?(module, opts),
+    do: not Constructs.module?(module) and Plugin.json_doc?(module, opts)
+
   @doc "Whether a step streams its body (`Plugin.streams/2`); a construct never does."
   @spec streams(module(), term()) :: true | {:holds, String.t()}
   def streams(module, opts) do

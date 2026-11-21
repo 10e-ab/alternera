@@ -659,15 +659,16 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       assert message =~ "over the exchange's body limit of 1048576 bytes"
     end
 
-    # The read runs in a process of its own under the step heap limit
-    # (`StepHeap.max_words/1`); one that passes it is killed and the step
-    # fails, the proxy's own process untouched. The limit is lowered here,
-    # as no body within the exchange's limit reaches the production floor.
+    # The read runs in processes of its own under the step heap limit
+    # (`StepHeap.max_words/1`): the scan for the body's size, the decode
+    # for the value's. One that passes it is killed and the step fails, the
+    # proxy's own process untouched. The limit is lowered here, as no body
+    # within the exchange's limit reaches the production floor.
     test "a JSON path read that passes its memory limit fails the step", %{dir: dir} do
       before = Application.get_env(:alternera_plugin_sdk, :step_heap)
 
       Application.put_env(:alternera_plugin_sdk, :step_heap,
-        floor_words: 10_000,
+        floor_words: 200_000,
         words_per_byte: 0
       )
 
@@ -678,11 +679,13 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       end)
 
       AlterneraProxy.LogLevelHelpers.raise_module_level(Location, :warning)
-      # An array of small numbers, so the parse builds a heap of terms; a
+      # 1.6 MB: room for the scan, whose 64 KiB file blocks count against
+      # it, not for the array's 300,000 decoded elements.
+      # An array of small numbers, so the decode builds a heap of terms; a
       # long string would be a sub-binary of the body and never trip it.
-      pad = Enum.map_join(1..100_000, ",", fn _ -> "1" end)
+      pad = Enum.map_join(1..300_000, ",", fn _ -> "1" end)
       body = held(dir, ~s({"id":"o-1","pad":[) <> pad <> "]}")
-      {:ok, location} = Location.parse(%{"in" => "request_body", "path" => "$.id"})
+      {:ok, location} = Location.parse(%{"in" => "request_body", "path" => "$.pad"})
 
       view =
         Location.empty_view()
@@ -698,6 +701,10 @@ defmodule AlterneraProxy.Plugins.RequestTest do
         end)
 
       assert log =~ "passed its memory limit"
+
+      # The id beside it is read through the index, the array never decoded.
+      {:ok, by_id} = Location.parse(%{"in" => "request_body", "path" => "$.id"})
+      assert Location.read(by_id, view) == {:ok, "o-1"}
     end
 
     # No 16 MiB cap of its own: the limit, the claim and the reader's heap
@@ -711,11 +718,12 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       assert_received {:called, %{body: "o-2"}}
     end
 
+    # The claim is for the value the path picks, not for the body: 14 times
+    # the 500 KB string here, past the whole 5 MiB, not its 5-byte neighbour.
     test "a JSON path read the proxy has no memory for fails the step", %{dir: dir} do
       before = HeldBytesBudget.set_limit(5 * 1_048_576)
       on_exit(fn -> HeldBytesBudget.set_limit(before) end)
-      by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
-      # 14 times the body's 500 KB claimed: past the whole 5 MiB.
+      by_path = %{"source" => %{"in" => "request_body", "path" => "$.pad"}}
       body = held(dir, ~s({"id":"o-3","pad":"#{:binary.copy("p", 500_000)}"}))
 
       assert %Result{
@@ -730,7 +738,7 @@ defmodule AlterneraProxy.Plugins.RequestTest do
     test "a JSON path read the proxy has no room for now fails as its load, 503", %{dir: dir} do
       before = HeldBytesBudget.set_limit(20 * 1_048_576)
       on_exit(fn -> HeldBytesBudget.set_limit(before) end)
-      by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
+      by_path = %{"source" => %{"in" => "request_body", "path" => "$.pad"}}
       body = held(dir, ~s({"id":"o-4","pad":"#{:binary.copy("p", 500_000)}"}))
 
       # Another exchange holds most of the budget for longer than the read waits.

@@ -153,6 +153,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-request"
       assert BodyStorage.held_file?(spool_path), spool_path
+      # The steps' body went on from the file the runner wrote it out to
+      # (`Runner`'s `settle_body/3`), gone after as well.
+      assert_received {:spilled, %{record_id: edited_id}}
+      assert edited_id =~ "-held-request-edited-"
       assert_no_held_files(ctx.scratch)
     end
 
@@ -293,6 +297,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response"
       assert BodyStorage.held_file?(spool_path), spool_path
+      # The steps' body went on from the file the runner wrote it out to
+      # (`Runner`'s `settle_body/3`), gone after as well.
+      assert_received {:spilled, %{record_id: edited_id}}
+      assert edited_id =~ "-held-response-edited-"
       assert_no_held_files(ctx.scratch)
     end
 

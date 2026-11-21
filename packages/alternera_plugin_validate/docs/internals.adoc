@@ -67,7 +67,17 @@ The step checks a schema with the SDK's `Plugin.Provisional.JsonSchema`
 (<<plugin-sdk-provisional>>), which the proxy's `json_schema` test
 assertions use as well: `check/1` when the step's settings are prepared,
 `validate/2` on the decoded body, and `summary/2` for the first ten errors
-in the failure's message.
+in the failure's message. The plugin says `json_doc: true`
+(xref:plugins.adoc#plugin-sdk-json-doc-steps[steps on a body's
+document]), so a body held in a file reaches it unread: such a body, or
+one a step before kept as its document, is checked through
+`Inputs.json_doc/2` and `JsonSchema.validate_doc/2`, piece by piece,
+with the same errors as the decode. A schema `validate_doc/2` answers
+`:whole` for is read, decoded and checked whole in one process under
+the heap limit for the body, its size claimed (`Inputs.with_text/3`);
+a refused claim fails the step as the application answers its own
+(`Host.claim_refusal/2`), the heap limit with `memory_limit`. A body in
+memory is decoded as before.
 
 [[validate-plugin-editor]]
 === The editor

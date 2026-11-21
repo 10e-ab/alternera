@@ -136,8 +136,9 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # still fit (`migration_guides_test`). They are 2–4 KB each, so a
     # tenant's own has room for its platform's whole vocabulary.
     migration_guide: 10_240,
-    # describe_pipelines with one plugin set.
-    plugin_entry: 9_500
+    # describe_pipelines with one plugin set. Configuration's is the
+    # largest (9.6 KB with its two body index fields).
+    plugin_entry: 9_700
   }
 
   @reference_name "Ada"

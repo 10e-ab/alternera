@@ -12,7 +12,8 @@ defmodule AlterneraProxy.Plugin.JsonPath do
   `"\\"erp\\""` a string, `"{\\"a\\": 1}"` an object. Text that is not valid
   JSON is taken as a string.
 
-  Values are what `Jason.decode(text, objects: :ordered_objects)` returns:
+  Values are what `decode/1` returns, the same as Jason's
+  `objects: :ordered_objects`:
   objects are `Jason.OrderedObject` (ordered, duplicate keys allowed), so
   the plugins keep key order and never pay for a conversion to maps.
   """
@@ -61,9 +62,75 @@ defmodule AlterneraProxy.Plugin.JsonPath do
 
   def literal(value), do: value
 
-  @doc "Decodes JSON text keeping key order and duplicate keys."
-  @spec decode(binary()) :: {:ok, term()} | {:error, Jason.DecodeError.t()}
-  def decode(text), do: Jason.decode(text, objects: :ordered_objects)
+  # OTP's decoder (through `JSON.decode/3`) building the same
+  # `Jason.OrderedObject` values Jason's `objects: :ordered_objects` does:
+  # members are pushed newest first and reversed when the object closes.
+  # Measured against Jason's ordered decode it is about 40% faster on a
+  # 10 MiB nested body, even at 1 MiB, and slower (0.60 against 0.48 ms)
+  # on a 100 KB nested one.
+  @ordered_decoders [
+    object_push: &__MODULE__.push_member/3,
+    object_finish: &__MODULE__.finish_object/2
+  ]
+
+  @doc false
+  def push_member(key, value, acc), do: [{key, value} | acc]
+
+  @doc false
+  def finish_object(acc, old), do: {%OrderedObject{values: :lists.reverse(acc)}, old}
+
+  @doc """
+  Decodes JSON text keeping key order and duplicate keys. An error is a
+  `JSON.DecodeError` naming the byte offset and, for an unexpected byte,
+  the byte.
+  """
+  @spec decode(binary()) :: {:ok, term()} | {:error, Exception.t()}
+  def decode(text) when is_binary(text) do
+    case JSON.decode(text, :ok, @ordered_decoders) do
+      {value, :ok, ""} ->
+        {:ok, value}
+
+      # Text after the value: OTP's decoder hands back the rest from the
+      # whitespace that ends the value, so the byte to name is the first
+      # one after it.
+      {_value, :ok, rest} ->
+        trailing = skip_whitespace(rest)
+        offset = byte_size(text) - byte_size(trailing)
+        decode_error(text, offset, unexpected_byte(:binary.at(trailing, 0)))
+
+      # OTP's decoder also reports an unpaired high surrogate escape
+      # (`"\\ud800"`) as the end of the text.
+      {:error, {:unexpected_end, offset}} ->
+        decode_error(
+          text,
+          offset,
+          "incomplete JSON, or a \\u escape that is an unpaired surrogate,"
+        )
+
+      {:error, {:invalid_byte, offset, byte}} ->
+        decode_error(text, offset, unexpected_byte(byte))
+
+      {:error, {:unexpected_sequence, offset, bytes}} ->
+        decode_error(text, offset, "invalid escape or number #{inspect(bytes)}")
+    end
+  end
+
+  defp skip_whitespace(<<c, rest::binary>>) when c in [?\s, ?\t, ?\n, ?\r],
+    do: skip_whitespace(rest)
+
+  defp skip_whitespace(rest), do: rest
+
+  defp unexpected_byte(byte) when byte in 0x21..0x7E,
+    do: "unexpected byte 0x#{hex(byte)} (#{inspect(<<byte>>)})"
+
+  defp unexpected_byte(byte), do: "unexpected byte 0x#{hex(byte)}"
+
+  defp hex(byte), do: byte |> Integer.to_string(16) |> String.pad_leading(2, "0")
+
+  defp decode_error(text, offset, what) do
+    message = "#{what} at position #{offset}"
+    {:error, %JSON.DecodeError{message: message, offset: offset, data: text}}
+  end
 
   @doc """
   Encodes `json` as `Jason.encode/1` does, byte for byte, appending each

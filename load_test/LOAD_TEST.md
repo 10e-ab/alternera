@@ -280,7 +280,7 @@ tenant for the run:
 
 | Option | Values |
 |---|---|
-| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache` |
+| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_path:auto`, `json_path:off`, `json_path:always`, `json_write:auto`, `json_write:off`, `validate:split`, `validate:whole` |
 | `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
 | `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
 
@@ -327,6 +327,13 @@ are tried first and never match: 12 on the same host under
 | `large_body:request` | A Request step sends each held upload on to the mock |
 | `upstream` | An Implementation of one Upstream step and nothing else: the control for `response_cache` |
 | `response_cache` | The same Upstream inside a cache container (default key, 300 s): after the first request to a URL, a GET is answered from the cache and the mock is not called |
+| `json_path:auto` | Four Set steps per side each read one record's `id` from the body (records 0, 50, 99, 1000) into a variable; the first read builds the body's JSON index and the other three read through it |
+| `json_path:off` | The same with a Configuration step setting `request_body_index` and `response_body_index` to `off`: every Set step scans the body again |
+| `json_path:always` | The same with both set to `always`: the index is built before the first Set step |
+| `json_write:auto` | `json_path:auto` with one more Set step first on each side, writing `"lt"` and `"lu"` into record 0 of the body; the four reads go through the edited document |
+| `json_write:off` | `json_path:off` with the same write first: the write and every read scan the body |
+| `validate:split` | a Validate JSON step on each side (`on_invalid: continue`) whose schema (`items` of objects with an integer `id`) is checked one record at a time through the body's document |
+| `validate:whole` | the same schema with `not: {type: null}` beside it, which does not split: the body is decoded whole for the check |
 
 With `-P large`, the body profiles use tables of their own under the
 usual five scenario names, so scenario numbers stay comparable. A GET
@@ -363,6 +370,29 @@ These are the audit's L cases:
 # L-7: a Request step sending each held upload on
 ./load_test/run_load_test.sh http -P large -s 3 -M post --pipeline-profile large_body:request
 ```
+
+### The JSON index
+
+The three `json_path:` profiles run the same steps and differ only in the
+body's JSON index, so the cost of parsing a body once per exchange against
+once per step is the gap between `json_path:auto` and `json_path:off`, and
+the gap to `none` is the four reads. Only bodies of 64 KiB or more go
+through the index: `-P medium` puts `/medium` (about 73 KB) just past it,
+and every `-P large` payload is far past it and spooled (no body limit).
+Smaller bodies are decoded whole by every step under all three, so
+`-P small` shows no difference. Use `-M get,post` for request bodies too.
+The Observatory preset `json-index` runs all four over `http` and `http2`
+at `medium` and `large`.
+
+```bash
+./load_test/run_load_test.sh http -P medium -M get,post --pipeline-profile json_path:auto
+./load_test/run_load_test.sh http -P medium -M get,post --pipeline-profile json_path:off
+./load_test/run_load_test.sh http -P large -s 2 -M get,post --pipeline-profile json_path:always
+```
+
+With `-P large` they share a table: 1 MiB at c=8, 10 MiB at c=8 and c=16,
+50 MiB at c=4 and c=16. A Set step is not handed the body as a file, so each
+step that runs holds the whole body.
 
 L-6 (a Map soak) needs the Map plugin, which is experimental and not
 installed outside the test suite.

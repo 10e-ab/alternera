@@ -1970,12 +1970,13 @@ A value and a replacement take `${…}` references (`${var.user}`,
 `${steps.lookup.body}`, `${path}`) and tenant variables, resolved as
 the step runs. A reference that does not resolve fails the step.
 
-Keys keep their order and only what the transformation names changes in
-meaning, but a JSON action writes the whole body again: whitespace goes,
-numbers are written in a canonical form (`1e3` becomes `1.0e3`, `1.50`
-becomes `1.5`) and escaped characters are written out (`é` becomes
-`é`). A key that appears twice in one object stays twice; JSON set
-changes the first one and JSON remove removes both. A JSON action on a
+Keys keep their order and only what the transformation names changes. A
+JSON action writes only the values it changes, compact; the rest of the
+body keeps its bytes as they came, its whitespace, number spellings
+(`1.50`, `1e3`) and escaped characters included. The same holds for a
+Set step that writes a field of a JSON body. A key that appears twice
+in one object stays twice; JSON set changes the first one and JSON
+remove removes both. A JSON action on a
 body that is not a JSON object is skipped, and the other actions of the
 step still run. A step with an action that could never work (a pattern
 that does not compile, a JSON action without a field, a JSON rename
@@ -2124,12 +2125,13 @@ a pipeline, a body the proxy cannot hold, and its **Over the limit**
 decides (below), so its first body step fails or its body steps are
 skipped while the Request step still sends the body. A body a step
 changes is bounded by the limit too, never by the ceiling. A Request
-step whose **Source** picks part of the body with a JSON path does read
-the body, and only within the limit worked out above: on a larger body
+step whose **Source** picks part of the body with a JSON path reads the
+body, without loading it, to find the part, and loads only that part,
+within the limit worked out above: on a larger body
 the step fails with `invalid_source`; when the proxy has no memory to
-spare for the read it fails with `memory_limit` (503 with a
+spare for the part it fails with `memory_limit` (503 with a
 `Retry-After` for a request, 502 for a response), and with
-`body_too_large` when the read could never fit.
+`body_too_large` when the part could never fit.
 
 A body the steps hold stays in memory up to the tenant's
 [**Spool threshold (bytes)**](tenant-settings.md) (1 MiB unless changed;
@@ -2302,6 +2304,8 @@ stay editable and apply.
 | **Redact request body**   | `redact_request_body` | regular expressions |
 | **Redact response body**  | `redact_response_body` | regular expressions |
 | **Error answer detail**   | `error_detail`        | `none`, `pipeline`, `full` |
+| **Request body index**    | `request_body_index`  | `auto`, `always`, `off` |
+| **Response body index**   | `response_body_index` | `auto`, `always`, `off` |
 
 **Use Tenant Default**, or an empty timeout, spool threshold or list,
 leaves the tenant setting in force; **Use Site Default** leaves the
@@ -2384,6 +2388,19 @@ and `yes`/`no`, and a string of digits is read as a number.
   not be read, an access block refused the caller), keeps the tenant's
   level. A catch or On error reading `error.answer` sees the answer at
   this level.
+- **Request body index** and **Response body index** say when the
+  body's JSON index is built. The index records where the large values
+  of a JSON body are, so that a step reading one field (a Set of
+  `payload.order.id`, a Request step's **Source**) finds it without
+  parsing the whole body; it is built once and every later step of the
+  exchange reads through it, until a step replaces the body. **Auto**
+  (the default) builds it at the first step that reads a JSON path in a
+  body of 64 KB or more, or in a body held in a file; **Always** builds it
+  before the first body step of that side, for a body whose content type
+  says JSON, whether a step reads it or not; **Off** keeps none, so each
+  path read scans the body again (a body under 64 KB is then parsed
+  whole). A body that is not valid JSON fails a path read with "the body
+  is not JSON", as before.
 
 The four redaction lists apply whether the tenant's own redaction is on
 or off, and cover HTTP exchanges, not WebSocket sessions or messages.
@@ -2396,7 +2413,8 @@ to run wins, key by key: the later step in a pipeline, and the inner
 pipeline over the outer one, so a more specific pipeline overrides a
 general one around it. The redaction lists are combined instead: an
 inner pipeline can add a redaction but never drop one an outer pipeline
-asked for. A tenant running
+asked for. For the two body index fields **Always** wins over **Off**,
+whichever pipeline sets it. A tenant running
 compiled pipelines must recompile before a change takes effect. The
 [Executions](app:/pipelines?pipelines_tab=executions) tab lists the
 overrides each step contributed to a request.

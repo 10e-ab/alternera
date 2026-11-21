@@ -63,13 +63,16 @@ defmodule AlterneraProxy.Plugins.Validate do
       "Checks a JSON body against a JSON Schema: a mismatch fails the step with type validation, or, with On mismatch: Continue, is written as valid false and the list of errors, each where its To row says.",
     feature: nil,
     directional: true,
-    body_required: true
+    body_required: true,
+    json_doc: true
 
   @behaviour AlterneraProxy.Plugin.Provisional.Editing
 
   require Logger
 
+  alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
   alias AlterneraProxy.Plugin.Targets
@@ -298,6 +301,15 @@ defmodule AlterneraProxy.Plugins.Validate do
       # client's, so 502 on either side.
       {:unread, message, errors} ->
         failed(opts, 502, message, errors)
+
+      # No room to read a body handed unread whole (a schema that does not
+      # split): the application's load, answered as it answers its own.
+      {:refused, kind, message} ->
+        {type, extras} = Map.pop!(Host.claim_refusal(kind, Map.get(context, :phase)), :type)
+        {:error, type, "the #{side} body could not be checked: #{message}", extras}
+
+      {:memory_limit, message} ->
+        {:error, "memory_limit", message, %{}}
     end
   end
 
@@ -341,23 +353,64 @@ defmodule AlterneraProxy.Plugins.Validate do
   defp outcome(_inputs, _opts, %{unheld: reason}, side) when is_binary(reason),
     do: unread("the #{side} body could not be checked: #{reason}")
 
-  # A body the step cannot read is not reported as not JSON: the read's
-  # reason is logged and named, since it is the host's or the signature's
-  # fault, not the client's.
-  defp outcome(inputs, opts, _context, side) do
-    case Inputs.read(inputs, own_body(opts.direction)) do
+  # A body held in a file, or as a document a step before kept, is checked
+  # through its document, piece by piece (`JsonSchema.validate_doc/2`),
+  # unless the schema cannot be split at its root.
+  defp outcome(inputs, opts, %{view: %{} = view}, side) do
+    own = own_body(opts.direction)
+
+    with true <- through_doc?(Map.get(view, own.in)),
+         {:ok, doc} <- Inputs.json_doc(inputs, own),
+         result when result != :whole <- JsonSchema.validate_doc(opts.schema, doc) do
+      validated(result, side)
+    else
+      {:error, "the body is not JSON"} ->
+        unchecked("the #{side} body is not JSON")
+
       {:error, reason} ->
         Logger.error("Validate could not read the #{side} body: #{reason}")
         unread("the #{side} body could not be read: #{reason}")
 
-      {:ok, body} when is_binary(body) ->
-        case Jason.decode(body) do
+      _whole ->
+        whole(inputs, opts, side)
+    end
+  end
+
+  defp outcome(inputs, opts, _context, side), do: whole(inputs, opts, side)
+
+  # The body decoded whole and checked. A body the runner handed unread
+  # (a file, a document over one) is read, decoded and checked in a
+  # process of its own, its size claimed and that process under the heap
+  # limit for it (`Inputs.with_text/3`), since the runner accounted for
+  # none of it. A body the step cannot read is not reported as not JSON:
+  # the read's reason is logged and named, since it is the host's or the
+  # signature's fault, not the client's.
+  defp whole(inputs, opts, side) do
+    checked =
+      Inputs.with_text(inputs, own_body(opts.direction), fn body ->
+        case JSON.decode(body) do
           {:ok, value} -> validate(opts.schema, value, side)
           {:error, _not_json} -> unchecked("the #{side} body is not JSON")
         end
+      end)
 
-      _missing_or_not_text ->
+    case checked do
+      {:ok, outcome} ->
+        outcome
+
+      :missing ->
         unchecked("the #{side} body is not JSON")
+
+      {:error, {:claim_refused, kind, message}} ->
+        Logger.warning("Validate could not claim room for the #{side} body: #{message}")
+        {:refused, kind, message}
+
+      {:error, {:memory_limit, message}} ->
+        {:memory_limit, message}
+
+      {:error, reason} ->
+        Logger.error("Validate could not read the #{side} body: #{reason}")
+        unread("the #{side} body could not be read: #{reason}")
     end
   end
 
@@ -371,8 +424,14 @@ defmodule AlterneraProxy.Plugins.Validate do
   defp unchecked(message), do: {:invalid, message, [%{"path" => "", "message" => message}]}
   defp unread(message), do: {:unread, message, [%{"path" => "", "message" => message}]}
 
-  defp validate(schema, value, side) do
-    case JsonSchema.validate(schema, value) do
+  defp through_doc?(%JsonDoc{}), do: true
+  defp through_doc?({:file, _path, size}), do: size > 0
+  defp through_doc?(_body), do: false
+
+  defp validate(schema, value, side), do: schema |> JsonSchema.validate(value) |> validated(side)
+
+  defp validated(result, side) do
+    case result do
       :ok ->
         :valid
 

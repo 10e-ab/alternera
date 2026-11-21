@@ -7,9 +7,10 @@ defmodule AlterneraProxy.Plugins.Configuration do
   recorded decompressed, whether its Request steps' calls carry a
   `traceparent`, what is redacted before it is stored, and how much a
   failed exchange's error answer tells (`error_detail`). It also replaces
-  a reverse site's `send_server_timing`.
+  a reverse site's `send_server_timing`, and says when the runner builds
+  a body's JSON index (`request_body_index`, `response_body_index`).
 
-  Settings hold up to fifteen keys,
+  Settings hold up to seventeen keys,
 
       %{"retry_policy" => "safe", "timeout_ms" => 30000, "protocol_preference" => "http1",
         "spool_threshold_bytes" => 262144, "large_body_recording" => "file",
@@ -17,7 +18,8 @@ defmodule AlterneraProxy.Plugins.Configuration do
         "response_decompression" => true, "send_server_timing" => false,
         "pipeline_calls_send_traceparent" => true, "redact_headers" => ["x-api-key"],
         "redact_query_params" => ["sig"], "redact_request_body" => ["secret=\\w+"],
-        "redact_response_body" => [], "error_detail" => "pipeline"}
+        "redact_response_body" => [], "error_detail" => "pipeline",
+        "request_body_index" => "always", "response_body_index" => "off"}
 
   read by `Configuration.Overrides`, which keeps the value ranges and the
   2025-10 legacy vocabulary. A value it cannot read is refused on a write
@@ -29,10 +31,11 @@ defmodule AlterneraProxy.Plugins.Configuration do
   parsed values as directives (`{:ok, [], summary, %{directives: …}}`),
   which the forwarder and the recorder read; when several steps set the
   same key, the last to set it wins (in nested pipelines, the innermost),
-  except the four redaction lists, which are unioned
+  except the four redaction lists, which are unioned, and the two index
+  keys, where `always` wins over `off`
   (`Pipelines.Runner.merge_directives/1`).
 
-  The plugin runs in every edition; its fifteen proxy keys are licensed
+  The plugin runs in every edition; its seventeen proxy keys are licensed
   apart, by the `:configuration_plugin` feature on each of their schema
   fields. Without the feature a step may set only `plugins`: the write
   path refuses a proxy key a step being written sets
@@ -210,6 +213,11 @@ defmodule AlterneraProxy.Plugins.Configuration do
         "error_detail",
         "Replaces the tenant's `pipeline_error_detail` for the answer the exchange sends when a pipeline step that runs after this one fails and nothing handles it: `none` names nothing internal, `pipeline` adds the pipeline and step, `full` also the call a Request step made and the upstream's own message. It may be lower or higher than the tenant's. An On error or a catch that reads `error.answer` sees the answer at this level."
       ),
+      index_field(
+        "request_body_index",
+        "When the request body's JSON index is built: at the first path read (empty, `auto`), before the first body step (`always`), never (`off`)."
+      ),
+      index_field("response_body_index", "As `request_body_index`, for the response body."),
       %{
         key: "plugins",
         type: :map,
@@ -254,6 +262,17 @@ defmodule AlterneraProxy.Plugins.Configuration do
   end
 
   defp keeps_tenant_setting, do: keeps_setting("the tenant")
+
+  defp index_field(key, description) do
+    %{
+      key: key,
+      type: :enum,
+      required: false,
+      values: Overrides.values(key),
+      aliases: Overrides.aliases(key),
+      description: description
+    }
+  end
 
   defp keeps_setting(owner) do
     spellings = for s <- Overrides.no_override(), s != "", do: "`#{s}`"

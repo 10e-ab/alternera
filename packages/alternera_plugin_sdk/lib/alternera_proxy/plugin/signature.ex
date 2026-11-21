@@ -393,6 +393,41 @@ defmodule AlterneraProxy.Plugin.Signature do
     |> Enum.uniq()
   end
 
+  @doc """
+  The bodies the step reads and writes only at a path: a host may hand it
+  such a body held in a file as the handle it is, unread, since every read
+  of it is a JSON path read, which `Location.read/2` makes from the file,
+  and every write a JSON path write, which `Location.write/3` makes over
+  the file without reading it whole (`JsonDoc`'s pieces). A `reads_any`
+  step names none.
+  """
+  @spec path_only_bodies(t()) :: [:request_body | :response_body]
+  def path_only_bodies(%__MODULE__{reads_any: true}), do: []
+
+  def path_only_bodies(%__MODULE__{reads: reads, writes: writes}) do
+    (reads ++ writes)
+    |> Enum.group_by(&Location.body(&1.location), & &1.location)
+    |> Enum.flat_map(fn
+      {nil, _locations} ->
+        []
+
+      {kind, locations} ->
+        if Enum.all?(locations, &(&1.path not in [nil, []])), do: [kind], else: []
+    end)
+  end
+
+  @doc """
+  The bodies of `path_only_bodies/1` the step never writes: a host may
+  hand it such a body held in a file even where it does not take back
+  what the step leaves in it (another phase's body in its view), since the
+  step only reads it.
+  """
+  @spec path_read_bodies(t()) :: [:request_body | :response_body]
+  def path_read_bodies(%__MODULE__{writes: writes} = signature) do
+    written = Enum.map(writes, &Location.body(&1.location))
+    Enum.reject(path_only_bodies(signature), &(&1 in written))
+  end
+
   @doc "Whether a response-side step reads the request's body, which must then be kept."
   @spec keeps_request_body?(t()) :: boolean()
   def keeps_request_body?(%__MODULE__{direction: :response, reads: reads}),

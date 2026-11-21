@@ -70,6 +70,11 @@ when it cannot. By then the request line and the status line are
 settled, so such a step cannot write a query parameter or the response
 status: a save refuses it, and those rows belong in a step of their own.
 
+A row that writes a field of a JSON body (a body location with a path)
+changes only that field's bytes: the new value is written compact, and
+the rest of the body keeps its whitespace, number spellings and escaped
+characters as they came.
+
 A header copied to a variable is treated as that header wherever the
 variable is recorded or shown, so it goes to a whole variable, not a
 path inside one.

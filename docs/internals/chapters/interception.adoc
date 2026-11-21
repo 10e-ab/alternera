@@ -1261,7 +1261,7 @@ does not name `sdk:`.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, in every edition) holds up to
-  fifteen proxy keys parsed by `Plugins.Configuration.Overrides`, each
+  seventeen proxy keys parsed by `Plugins.Configuration.Overrides`, each
   schema field gated alone by `feature: :configuration_plugin`, and the
   `plugins` key, which no feature gates. Five
   replace a forwarding or storage setting:
@@ -1303,7 +1303,11 @@ does not name `sdk:`.
   step's `Runner.Error` (`error.error_detail`, `with_error_detail/2`; an
   error already stamped keeps its level, so a called pipeline's failure
   keeps the level it failed under), and so does a refusal skipped to
-  After. A failure no step raised carries none. It is written as
+  After. A failure no step raised carries none. `request_body_index` and
+  `response_body_index` (`always` or `off`, parsed to atoms; `auto`, the
+  default, is no override) say when the runner builds the side's JSON
+  index (<<body-json-index>>); across pipelines `always` wins over `off`
+  (`merge_directives/1`). It is written as
   `call/3` and its signature touches nothing, so it runs in the request
   head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
   overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
@@ -4138,7 +4142,10 @@ it. `write_or_adopt/5` then takes that view as the exchange after the
 step (`adopt_all/4`) instead of writing the writes a second time,
 checking each logged write's URL flag, phase and direction as
 `write_all/4` does, and making the Changes record from the views before
-and after each write. A step that called pipelines (`adopt_calls/2`)
+and after each write. The view `write_all/4` writes into carries the
+exchange's JSON documents (`with_json_docs/2`), so a path write of a body
+edits through the kept document, over the file for a body held in one
+(<<body-json-index>>). A step that called pipelines (`adopt_calls/2`)
 has its writes written on top of what the calls left, since its scratch
 is not that exchange (`adoptable/2`). The first refusal or failed write
 fails the step and undoes its whole result, body and content type
@@ -7898,14 +7905,20 @@ body, by the step's direction: `replace`, `append`, `prepend`,
 `regex_replace`, and on a JSON object `json_set`, `json_remove`,
 `json_rename` and `json_merge`, stored as `{"action": "json_set", "field": …, "value": …}`
 without a `type`. `Plugins.Transform.Body` holds the operations as pure
-functions on the decoded body; `Plugins.Transform.Body.validate/1`
+functions on the body: the JSON ones edit its document
+(xref:plugins.adoc#plugin-sdk-json-doc-edits[`Plugin.JsonDoc`'s edits]),
+taken from the steps before (the one the exchange keeps for the body)
+or built by the first JSON action, carried to the ones after it until a
+text action replaces the bytes, and noted for the steps after (as is a
+verdict that the body is not JSON, so that none of the step's JSON
+actions scans it twice); `Plugins.Transform.Body.validate/1`
 refuses one that would always be skipped (an unknown action, a pattern
 that does not compile, a JSON operation without a field, a `json_rename`
 without a `to`, a merge value
 that is not an object). A Rewrite step, which rewrites the head, refuses
-a `body` transformation. JSON is
-decoded with ordered objects, so keys keep their order and only what the
-transformation names changes.
+a `body` transformation. Keys keep their order, only the values an
+action changes are written (compact), and the rest of the body keeps its
+bytes.
 
 The body phases are plugin phases like the others, so the codecs do not
 know about transformations: they hold a body when
@@ -8007,17 +8020,21 @@ side's body says `over_limit: "warn"` (`warns?/2`): that pipeline's steps
 run on a body over the number, so the codec must hold it whole up to the
 ceiling, and `stream_or_hold/6` holds every body for such a hold, never
 streaming it, so each one is measured. A Request step whose
-`source` is a JSON path in the body does read it whole
-(`Location.read_file_path/4`, private): only within the number, which
+`source` is a JSON path in the body reads the value it picks from the
+file through a `Plugin.JsonDoc`, never the body whole
+(`Location.read_file_path/4`, private,
+xref:plugins.adoc#plugin-sdk-json-index-location[Reading JSON through an index]):
+only within the number, which
 the runner puts in the step's view (`view.limits.body_bytes`,
 `Runner.with_body_limit/2`), judged from the handle's size before the
-file is opened; with room claimed first through the plugin host as a
-loading step claims it (`Plugin.Host.claim_held_bytes/2`,
-`Pipelines.BodyClaim`, waiting what is left of the wait the runner
-gave the step's task, `BodyClaim.put_wait/1`); and parsed in a
-process of its own under the step heap limit for the body's size
-(`Provisional.StepHeap.max_words/1`), from which only the value the
-path picks comes back. Over the number or stopped at its heap limit,
+file is opened; the file scanned and the value located in a process of
+its own under the step heap limit for the body's size
+(`Provisional.StepHeap.max_words/1`); then room claimed for 14 times the
+value's length through the plugin host as a loading step claims it
+(`Plugin.Host.claim_held_bytes/2`, `Pipelines.BodyClaim`, waiting what
+is left of the wait the runner gave the step's task,
+`BodyClaim.put_wait/1`); and the value decoded in a second process under
+the heap limit for its length. Over the number or stopped at a heap limit,
 the read fails and with it the step (`invalid_source`); with no room
 it is `{:error, {:claim_refused, kind, message}}`, which the Request
 step answers as the runner answers its own refusals
@@ -8130,7 +8147,9 @@ and `{:file, path, size}` over it. The file is
 `BodyStorage.generate_file_path/4`'s, in the tenant's date directory,
 under the record id `"<exchange>-held-<side>"` (`request`, `response`,
 `request-entity` for an H1 chunked body unwrapped, `request-decoded` and
-`response-decoded` for a coded body decoded, `call-raw` and `call` for a
+`response-decoded` for a coded body decoded, `request-edited-N` and
+`response-edited-N` for a body a step left that the runner wrote out,
+below, `call-raw` and `call` for a
 Request step's response), so partition and tenant cleanup take it with
 the recorded bodies and it never collides with the recorder's
 `-rewritten-` copies. It is written as it is fed, without a cipher,
@@ -8161,27 +8180,111 @@ from its file. A step whose plugin says `body_handles: true` (Request,
 reads what it needs itself. A step whose plugin says
 `own_body_handle: true` (Script) gets its own body unread when it is a
 file (`own_handle?/2`), and the rest of its view read for it. A step's
-result is mostly a binary: a rewritten body is in memory, in the step's
-task and then in the codec until it is written, up to the hold's cap,
-and the spool bounds the held input, not the output. The exception is a
-step that writes its result to a file of its own: the runner passes the
-hold's spool options down (`run_body/6`'s `spool:`, which
-`BodyRewrite` gives from `hold.spool`) as the step context's
+result is mostly a binary: a rewritten body is in memory in the step's
+task. A step may write its result to a file of its own: the runner
+passes the hold's spool options down (`run_body/6`'s `spool:`, which
+`BodyRewrite.run_opts/2` gives from `hold.spool`) as the step context's
 `body_spool`, and `Plugin.Host.open_body_spool/2` opens
 `BodySpool.open_edited/2` on them, the record id
 `"<exchange>-held-<side>-edited-<n>"` with the phase's threshold capped
 at 64 KiB (a step's own claim counts what it keeps in memory, the hold's
-does not), no memory claim, no recording and no size cap, its bytes counted against the disk budget as
-any spool's are (Script's per-record run on a file,
-xref:plugins.adoc#script-plugin[Script]). `run_body/6` notes each such
-file a step returns or writes as its body (`note_made/2`,
-`BodyStorage.edited_file?/1`) and, when the phase ends or raises,
-releases every one the phase's result does not carry and the exchange
-does not keep as its request body (`release_made/1`), so a file a later
-step replaced goes then, not when it was replaced. A file the result
-carries is the caller's, released with the hold's other files.
+does not), no memory claim, no recording and no size cap, its bytes
+counted against the disk budget as any spool's are (Script's per-record
+run on a file, xref:plugins.adoc#script-plugin[Script]). `run_body/6`
+notes each such file a step returns or writes as its body
+(`note_made/3`, `BodyStorage.edited_file?/1`) with the frame scope it
+was made in, and releases it by the rules below.
 `BodySpool.remove_edited/2` takes away what a failed step's process
 wrote and could not discard.
+
+When the phase spools, the runner also writes a body a step left in
+memory that is larger than the spool threshold out to a file of its own
+as the step ends (`settle_body/4`, after the step's writes and
+`within_cap/3`),
+under the side `<side>-edited-N` (`N` from `System.unique_integer/1`, so
+each edit has its own file), claiming its whole size from the disk
+budget at once (`:declared`). It does so only for a body that goes on
+as the step left it (`goes_on?/2`): within the phase's cap, or past it
+in a pipeline that warns, and within `HeldDiskBudget.body_max_bytes/0`;
+a body past the cap that a bypassing or refusing pipeline drops stays in
+memory and is never written. The steps after it, the encoding and the
+send take the handle, and a document the step built over the bytes is
+put on the file (`JsonDoc.on_handle/2`), so nothing scans it again.
+
+The bytes are written in a task of their own under
+`AlterneraProxy.TaskSupervisor`, stopped at the step's time left as it
+started (`held_step/4`'s deadline): a stopped write fails the step
+`timeout` and its partial file and claim go (`remove_partial/1`, by the
+record id). A refused claim or a failed write fails the step with the
+answer a hold that cannot spool gives (`Unheld.spool/1`:
+`body_unavailable`, 503 with `Retry-After: 2` on the request side, 502
+on the response side), the frame as it was before the step; it never
+falls back to memory. Only `run_body/6` keeps the list of files it made
+(in its process dictionary, each with the frame scope it was made in): a
+pipeline a Script calls runs in the step's task, and its body stays in
+memory.
+
+A file goes once nothing can name it. When the runner writes a step's
+body out and the step's input was a file made in its own frame's scope,
+or in a call nested in it whose body came back, that input is released
+at once (`release_superseded/3`), unless it is the value a called
+pipeline hands back (`last_value`); so a run of edits holds about two
+copies on disk, not one per edit. A replaced file the runner does not
+write over waits for the end of the phase. A file made in an
+outer scope than the step's waits, since the caller's frame, put back
+when a call fails, may still hold it. When a For each iteration ends
+(`item_done/4`), the files made in its scope go (`release_scope/2`),
+except the outer frame's body. Whatever is left is released when the
+phase ends, except the result's body and the request body the exchange
+keeps. The result's file is the codec's, as a decoded spool is:
+`BodyRewrite` releases it where it drops the result (a step answered or
+failed, a body over the cap, one that cannot be encoded again, a secret
+that cannot be resolved, `release_dropped/3`), and `rewrite/7` given a
+binary reads it back and releases it. A preview and a pipeline test run
+pass no `spool`, so their bodies stay binaries.
+
+[[body-spool-edited]]
+A step that edited a body held in a file at its paths
+(<<body-json-index>>) leaves the edit's `JsonDoc`, a piece table over
+the file. `settle_body/4` writes it out the same way, under the same
+side, claim, task and deadline, streamed in the task
+(`JsonDoc.stream/1`, chunks of at most 64 KiB read range by range, so
+neither the file nor the edited text is read whole), and the document
+goes on the new file with its index (`JsonDoc.written/2`), the file the
+step was given left as it was. It is written whenever it is larger than
+the spool threshold and within `HeldDiskBudget.body_max_bytes/0`, a body
+over the phase's cap in a bypassing pipeline included, which the codec
+then drops and releases (`release_dropped/3`). In an exchange whose
+`secrets` name a part, the write task searches the text for the marks as
+it streams (`WireSecrets.scan_stamp/2`, a carry of the longest mark less
+one byte between chunks) and gives the write up at the first, its partial
+file removed. Where it is not written (no `spool`, no list of made files,
+at or under the threshold, over the ceiling for one body, or a mark) the
+text is read into memory and goes on as the bytes
+(`settle_in_memory/3`), under a `BodyClaim` for its size while it is
+read, as a step's read of the body is claimed: a refused claim fails the
+step as a refused step read does (`claim_refused/3`; a body over the
+whole budget as its size, `body_too_large`), and a file that cannot be
+read fails it `body_unavailable`. A Call or a For each whose To rows
+wrote such a body (`settle_written/4`) is settled the same way, by the
+deadline its time left set as it started. When the new file's size is
+not the document's (`JsonDoc.written/2` answers `{:error, :size}` and
+logs it), the document is not kept.
+
+A file the runner makes never holds a stamped secret reference, so a
+door sends a file body to the upstream as it is (`wire_body/2`) and to
+the client without unstamping (`client_body/2`). In an exchange whose
+`secrets` name no part nothing is searched; in one that names any, the
+bytes are searched once for the marks (`WireSecrets.may_hold_stamp?/1`,
+a raw or percent-encoded `{{secret.`), and bytes with one stay in memory,
+where the codec resolves or unstamps them as before. A coded body in a
+file is read whole to be compressed again (`Compression` has no
+streaming compress), under a claim on the held-bytes budget of twice its
+size, taken without waiting since the codec process runs it. A refused
+claim is the budget's load, as a hold the budget refuses
+(`not_claimed/5`): a bypassing pipeline sends the original
+(`{:skip, "held-bytes budget"}`), and a refusing pipeline's changing step
+fails `body_unavailable`, 503 with `Retry-After` on the request side.
 
 Where a hold cannot spool, its body stays in memory and
 `BodyRewrite.cap_bytes/1` bounds it: a hold at the ceiling holds up to
@@ -8456,7 +8559,99 @@ response step that does not read the request body is handed `nil` there,
 even when another step had the exchange keep it. An Implementation's
 steps keep the response body they make, which the runner takes back from
 their view (`building_from_view/2`); a step prepared without a signature
-gets every body.
+gets every body. A body held in a file that a step reads and writes
+only at JSON paths (`Signature.path_only_bodies/1`, kept on the prepared
+step as `path_only_bodies`) goes to it as its handle, its own and its
+view's alike (`handed?/3` in `run_materialized/3` and
+`materialize_view/4`): each path read is made from the file and each
+path write edits the body over the file
+(xref:plugins.adoc#plugin-sdk-json-index-location[Reading JSON through an index]),
+so the runner neither reads that body nor claims or counts it against
+the heap for the step (`loaded/3`, `heap_limit_words/3`). A write leaves
+the edit's `JsonDoc` as the body (`body_after/4`), which the step's end
+writes to a file (<<body-spool-edited>>). Only the step's own phase body
+is settled that way, so another body in its view (the request body a
+response step reads, the response an Implementation builds) is handed
+only when the step reads it alone at paths and never writes it
+(`Signature.path_read_bodies/1`, `path_read_bodies`, `view_handed?/3`);
+otherwise it is read for the step as before. A step whose plugin reads
+its own body through the body's JSON document for its settings
+(`json_doc: true` and `json_doc?/1`,
+xref:plugins.adoc#plugin-sdk-json-doc-steps[steps on a body's document];
+`StepKinds.json_doc?/2`, kept on the prepared step as `json_doc?`) is
+handed its own body the same way, unread, and its body settles the same
+way: Transform with JSON actions alone and Map with `each` inside the
+body edit it over the file, Validate JSON and Validate API definition
+check it piece by piece. The body a step's writes leave
+(`applied_body/5`) is what its `body` output shows, a document written
+out as its text with its size claimed while it is read
+(`output_body/1`, `BodyClaim`); with no room the output is left out and
+a warning logged. Since the runner accounts for none of a body it hands
+unread, such a step claims and bounds work on the body's scale itself
+(xref:plugins.adoc#plugin-sdk-json-doc-steps[steps on a body's
+document]).
+
+[[body-json-index]]
+A body is parsed for JSON paths once per exchange. The first read of a
+path out of a body that needs a document (`Plugin.Location`, a body in
+memory of 64 KiB or more or one held in a file,
+xref:plugins.adoc#plugin-sdk-json-index-location[Reading JSON through an index])
+builds a `Plugin.JsonDoc` and notes it in the process that read
+(`JsonDoc.note_built/2`). The runner takes what a step noted after it
+runs (`JsonDoc.take_built/0` in `run_step_ready/6`, after clearing what an
+earlier read left there): from the exchange's process for an inline
+step, and from a step's task with its outcome (`invoke_in_task/5`). A
+document built over bytes the runner read for the step from a handle is
+put back on that handle (`rehome_built_docs/1`, `JsonDoc.on_handle/2`),
+so it reads the file and matches the body the runner keeps.
+`keep_built_docs/3` puts the documents in the exchange (`json_docs`, by
+body): a kept one stays while the step leaves its body the very term it
+was (`===`, so the check compares no bytes), and goes when the step
+replaced the body, so the old bytes are not held for it; a document the
+step built is kept only when `JsonDoc.reads?/2` holds for the body the
+step left (the same file, or the same bytes). A step that writes a field
+of the body through `Location.write/3` (Set) notes the edited document,
+which reads the new body, so the step after it finds the body indexed;
+the writes the runner makes itself (`write_or_adopt/5`) go into a view
+that carries the exchange's documents (`with_json_docs/2`), so they edit
+through the kept one too, and a body held in a file is edited over it;
+a Transform step with JSON actions does the same with the document it
+leaves (`Transform.Filter`, given the step's inputs, takes the kept
+document and notes its own at `finish/1`, which runs in the step's call
+because such a step always holds its body). At the end of the phase
+`run_body/6` drops the response body's document, and the request body's
+when the request body is not kept for the response
+(`keep_request_body?/1`, `over_number?/2`). `with_view/4` puts the exchange's documents in a step's view
+(`:json_docs`), with how the pipelines want each body indexed
+(`:json_index`), and `materialize_view/4` points a document at the bytes
+read into the view (`JsonDoc.in_memory/2`); `Location` reads through a
+view's document only when `JsonDoc.reads?/2` holds for the body it reads,
+so a document is never read for other bytes, and `Inputs.view/1` hands a
+`reads_any` step the view without either key. The exchange carries the
+documents between phases, so a response step reads the kept request
+body's. A Configuration step's `request_body_index` and
+`response_body_index` directives change when: `:off` keeps none
+(`Location` notes nothing, and each read builds its own), `:always`
+builds the side's document before each body step that finds none for
+its body (`index_always/2` in `call_held_body/3`), for a body whose
+content type names JSON (`json_type?/1`: it contains `json` and not
+`ndjson`), in a task under the step heap limit for the body's size and
+within the step's time left (`build_doc/2`; the document is put on the
+runner's own handle for the body), and the step then runs on its time
+left less what the scan took (`spent/2`). A body that is not JSON is
+kept as a verdict in place of its document (`JsonDoc.not_json/1`,
+which `reads?/2`, `in_memory/2` and `on_handle/2` take as they take a
+document): `index_always/2` logs it and keeps it, `Location` notes it
+when its own scan finds the body is not JSON, and views carry it, so no
+read of that body scans it again until a step replaces it; a path read
+of it answers that the body is not JSON. A scan stopped at its time or
+memory limit is logged and keeps nothing, and the next body step tries
+again.
+The document's index is not claimed from the held-bytes budget: it is a
+few kilobytes on record-shaped bodies, at most 32 bytes per value of
+4 KiB or more plus 8 per 32nd child, beside a body that is claimed
+already. Pipeline match conditions on the body (`Matching.Body`) still
+decode it whole.
 
 The other guard is instance-wide: `Proxy.HeldBytesBudget`
 (<<held-bytes-budget>>). Before holding a body for the steps each codec
@@ -8996,14 +9191,18 @@ plugin], in the plugins guide.
 
 Both run in a body phase on the decoded body the codec holds within
 `body_inspect_max_bytes` (<<body-transformations>>). Map decodes it
-with `Jason.decode(body, objects: :ordered_objects)` and skips a body
-that does not decode; a Script's `json.decode` parses what the script
-hands it with Erlang's `:json` straight into Lua tables, built as the
-script touches them, and raises a Lua error on text that is not JSON
-(xref:plugins.adoc#script-plugin[the Script plugin]). Map's objects stay
+with `Plugin.JsonPath.decode/1` and skips a body that does not decode;
+a Script's `json.decode` parses what the script hands it with Erlang's
+`:json` straight into Lua tables, built as the script touches them, and
+raises a Lua error on text that is not JSON
+(xref:plugins.adoc#script-plugin[the Script plugin]).
+`JsonPath.decode/1` runs OTP's decoder through `JSON.decode/3` with
+decoders that build
 `Jason.OrderedObject`, which keeps key order and a key that appears twice,
-and decoding into ordered objects is faster than
-into maps. `Plugin.JsonPath` holds what they share with Transform: a
+the values Jason's `objects: :ordered_objects` builds. Against Jason it is
+about 40% faster on a 10 MiB nested body, even at 1 MiB, and slower on a
+100 KB nested one (0.60 against 0.48 ms). `Plugin.JsonPath` holds what
+Map shares with Transform: a
 path is dot-separated keys, a non-negative integer segment indexes an
 array, a leading `$.` is dropped and `$` or blank is the root; a literal
 is a setting's text read as JSON, or the text itself when it is not JSON.

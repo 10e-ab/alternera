@@ -870,6 +870,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert_received {:spilled, %{path: path, record_id: record_id}}
       assert record_id =~ "-held-response"
       assert BodyStorage.held_file?(path), path
+      # The steps' body went on from the file the runner wrote it out to
+      # (`Runner`'s `settle_body/3`), gone after as well.
+      assert_received {:spilled, %{record_id: edited_id}}
+      assert edited_id =~ "-held-response-edited-"
       refute File.exists?(path)
       assert_no_held_files(scratch)
     end

@@ -1,6 +1,7 @@
 defmodule AlterneraProxy.Plugin.LocationTest do
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.Response
@@ -261,6 +262,32 @@ defmodule AlterneraProxy.Plugin.LocationTest do
              ) == {:error, "the body is not JSON"}
     end
 
+    # From 64 KiB a body path is read through a `JsonDoc`, with the same
+    # answers as a whole decode: the first of a repeated key, `:missing`,
+    # and the same error for text that is not JSON.
+    test "a large body by path, read through its index" do
+      items = for i <- 0..4_999, do: %{"sku" => "s-#{i}"}
+      body = ~s({"user": {"id": 7}, "user": {"id": 8}, "items": ) <> Jason.encode!(items) <> "}"
+      assert byte_size(body) > 65_536
+
+      read =
+        &Location.read(
+          parse!(%{"in" => "request_body", "path" => &1}),
+          view(%{request_body: body})
+        )
+
+      assert read.("user.id") == {:ok, 7}
+      assert read.("items.4321.sku") == {:ok, "s-4321"}
+      assert read.("items.5000") == :missing
+      assert read.("user.name") == :missing
+      assert {:ok, [first | _] = all} = read.("items")
+      assert first.values == [{"sku", "s-0"}] and length(all) == 5_000
+
+      broken = binary_part(body, 0, byte_size(body) - 1)
+      at = parse!(%{"in" => "request_body", "path" => "user.id"})
+      assert Location.read(at, view(%{request_body: broken})) == {:error, "the body is not JSON"}
+    end
+
     # A body held in a file reaches only a step that takes handles
     # (`body_handles?/1`): whole, it is handed back unread; by a path it is
     # read, within the exchange's body limit the view carries.
@@ -434,6 +461,35 @@ defmodule AlterneraProxy.Plugin.LocationTest do
 
       assert {:error, "the response body is not held"} =
                Location.write(parse!(%{"in" => "response_body"}), "x", view())
+    end
+
+    # A body field is written through the body's document: the view's for
+    # these bytes when it carries one, and the edited one goes in the view
+    # and is noted for the host.
+    test "a body field written through the document keeps the body's other bytes" do
+      body = ~s({ "user" : {"id": 1.50},\n  "items": [] })
+      {:ok, doc} = JsonDoc.open(body)
+      at = parse!(%{"in" => "request_body", "path" => "user.name"})
+      JsonDoc.take_built()
+
+      view = view(%{request_body: body, json_docs: %{request_body: doc}, json_index: %{}})
+      assert {:ok, v} = Location.write(at, "Ann", view)
+      assert v.request_body == ~s({ "user" : {"id": 1.50,"name":"Ann"},\n  "items": [] })
+      assert %{request_body: edited} = v.json_docs
+      assert JsonDoc.reads?(edited, v.request_body)
+      assert JsonDoc.take_built() == %{request_body: edited}
+
+      # A second write in the same step edits that document.
+      at = parse!(%{"in" => "request_body", "path" => "items.0"})
+      assert {:error, "no array element 0"} = Location.write(at, 1, v)
+
+      # Under `off` the edited document is neither kept in the view nor
+      # noted, and the one for the old body goes.
+      off = %{view | json_index: %{request_body: :off}}
+      at = parse!(%{"in" => "request_body", "path" => "user.id"})
+      assert {:ok, v} = Location.write(at, 2, off)
+      assert v.json_docs == %{}
+      assert JsonDoc.take_built() == %{}
     end
 
     test "variables take any JSON value, within limits" do

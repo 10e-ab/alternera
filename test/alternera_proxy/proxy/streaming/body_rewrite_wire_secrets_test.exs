@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteWireSecretsTest do
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
   alias AlterneraProxy.Repo
   alias AlterneraProxy.Testing.VariableSubstitutor
@@ -205,5 +206,56 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteWireSecretsTest do
     test "a coding it cannot decode is skipped", %{tenant: tenant, token: token} do
       assert {:skip, _reason} = BodyRewrite.resolve_secrets("x", "lzma", @cap, tenant.id, token)
     end
+  end
+
+  defp spool_hold(tenant),
+    do: %{
+      cap: @cap,
+      over_limit: :bypass,
+      source: :tenant,
+      spool: [
+        exchange_id: Uniq.UUID.uuid7(),
+        side: :request,
+        threshold: 1_024,
+        tenant_id: tenant.id,
+        url: "http://api.example.com/x",
+        content_type: "application/json"
+      ]
+    }
+
+  defp padded_body, do: Jason.encode!(%{"id" => 1, "pad" => String.duplicate("p", 4_000)})
+
+  # The bodies go in as `{:inline, _}`, so the result shows where the
+  # steps' body went: a binary given comes back a binary, any file read.
+  #
+  # A body over the spool threshold that a step put a secret reference in
+  # stays in memory (`settle_body/4`'s stamp check): a file the runner
+  # writes never holds a stamp. The entity sent carries the value.
+  test "a body over the spool threshold with a stamped reference stays in memory", %{
+    tenant: tenant,
+    token: token
+  } do
+    assert {:ok, sent, decoded, [[%{outcome: :applied}]], _type, _exchange} =
+             rewrite({:inline, padded_body()}, tenant, token, cap: spool_hold(tenant))
+
+    assert {:inline, sent} = sent
+    assert {:inline, decoded} = decoded
+    assert Jason.decode!(sent)["token"] == "s3cr3t-value"
+    assert Jason.decode!(decoded)["token"] == "{{secret.TOKEN.#{token}}}"
+  end
+
+  # The control: the same body with a plain value is written out, so the
+  # test above stays in memory because of the stamp.
+  test "the same body with a plain value goes on in a file", %{tenant: tenant, token: token} do
+    assert {:ok, sent, {:file, path, _size} = decoded, [[%{outcome: :applied}]], _type, _exchange} =
+             rewrite({:inline, padded_body()}, tenant, token,
+               cap: spool_hold(tenant),
+               pipelines: pipelines("request", "plain")
+             )
+
+    assert Path.basename(path) =~ "-held-request-edited-"
+    assert Jason.decode!(File.read!(path))["token"] == "plain"
+    BodySpool.release_body(decoded)
+    if match?({:file, _, _}, sent) and sent != decoded, do: BodySpool.release_body(sent)
   end
 end

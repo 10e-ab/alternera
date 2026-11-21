@@ -68,6 +68,50 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   `large_body:request` holds the request body for a Request step and sends
   it on unchanged.
 
+  ## The JSON path profiles
+
+  Three profiles that differ only in the body's JSON index
+  (`Plugin.JsonDoc`, the Configuration step's `request_body_index` and
+  `response_body_index`), so a run measures what parsing a body once per
+  exchange saves against parsing it for every step that reads a path. On
+  each side (the request side of a POST, PUT or PATCH; the response side
+  of every method), four Set steps each read one record's `id` out of the
+  body into a variable (`0.id`, `50.id`, `99.id`, `1000.id`; a record past
+  the end gives `""`). Nothing reads the variables: a header written from
+  them would go out with the head, before the body steps run. The bodies of
+  64 KiB or more go through the index (`/medium` at `-P medium`, every
+  `-P large` payload); smaller ones are decoded whole by each step in all
+  three. No body limit, so a large body is spooled.
+
+    * `json_path:auto`: no Configuration step: the first Set step builds
+      the index and the three after it read through it.
+    * `json_path:off`: a Configuration step on the request side (it stands
+      in Before only; its directives hold for the exchange) sets both keys
+      to `off`: every Set step scans the body again.
+    * `json_path:always`: the same step sets both keys to `always`: the
+      index is built before the first Set step.
+    * `json_write:auto` and `json_write:off`: `json_path:auto` and
+      `json_path:off` with one more Set step first on each side, writing
+      `"lt"` and `"lu"` into record 0 (`Plugin.JsonDoc` edits): under
+      `auto` the four reads go through the edited document.
+
+  ## The Validate profiles
+
+  One Validate JSON step on each side checks the body against a schema
+  with `on_invalid: continue`, so a body that is not an array of records,
+  or not JSON, is recorded as invalid and goes on; a run measures what
+  checking a held (spooled) body costs. Both schemas say every record is
+  an object whose `id` is an integer, and agree on every body but a bare
+  `null`, which only `validate:whole` refuses. No body limit, so a large
+  body is spooled and the step is handed it unread (`json_doc: true`).
+
+    * `validate:split`: `items` and `properties` only, which
+      `JsonSchema.validate_doc/3` checks one record at a time through the
+      body's document, never decoding it whole.
+    * `validate:whole`: the same with `not: {type: null}` beside it, a
+      keyword the splitter does not take: the body is read and decoded
+      whole, under a claim, as every check did before the document.
+
   ## The response-cache profiles
 
   A pair that differs only in the cache (spec 062), so a run measures what
@@ -145,7 +189,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   # a run measures what its profile says (a body step on a tenant with it
   # off is skipped, "body transformations are off for this tenant").
   @body_profiles ~w(transform:stream transform:full script:stream script:full large_body:request
-                   secrets:body)
+                   secrets:body json_path:auto json_path:off json_path:always
+                   json_write:auto json_write:off validate:split validate:whole)
   @caller_name "#{@name_prefix} caller"
 
   # The script profiles' sources, per side (`"req"` or `"res"`): the stream
@@ -182,7 +227,16 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
   @profiles ~w(none headers transform:stream transform:full script:stream script:full
                branching request_step secrets secrets:body large_body:request upstream
-               response_cache)
+               response_cache json_path:auto json_path:off json_path:always json_write:auto
+               json_write:off validate:split validate:whole)
+
+  # The records the JSON path profiles read, one per Set step: the first,
+  # two inside a 100-record body (`/medium`) and one inside a 1 MiB payload
+  # of 1 KiB records only.
+  @json_path_records [0, 50, 99, 1000]
+  # The fields the JSON write profiles write: both into the first record,
+  # the one every array body has (a record past the end is a step error).
+  @json_write_fields ["0.lt", "0.lu"]
 
   @type mode :: :interpreted | :compiled | String.t()
 
@@ -945,6 +999,85 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     }
 
     [{"response_cache", sections([cache])}]
+  end
+
+  defp definitions("json_path:" <> index, _caller, _opts)
+       when index in ["auto", "off", "always"],
+       do: [{"json_path #{index}", json_path_definition(index, fn _kind -> [] end)}]
+
+  defp definitions("json_write:" <> index, _caller, _opts) when index in ["auto", "off"] do
+    # One Set step writing two fields before the four reads.
+    write = fn kind ->
+      [
+        %{
+          "plugin" => "set",
+          "settings" => %{
+            "values" =>
+              for path <- @json_write_fields do
+                %{"to" => %{"in" => kind, "path" => path}, "value" => "MARK"}
+              end
+          }
+        }
+      ]
+    end
+
+    [{"json_write #{index}", json_path_definition(index, write)}]
+  end
+
+  defp definitions("validate:" <> kind, _caller, _opts) when kind in ["split", "whole"] do
+    records = %{
+      "items" => %{
+        "type" => "object",
+        "properties" => %{"id" => %{"type" => "integer"}}
+      }
+    }
+
+    schema = if kind == "whole", do: Map.put(records, "not", %{"type" => "null"}), else: records
+
+    # The side is the step's phase: settings name none.
+    validate = %{
+      "plugin" => "validate",
+      "settings" => %{"schema" => schema, "on_invalid" => "continue"}
+    }
+
+    [{"validate #{kind}", %{body_max_bytes: 0, on_receive: [validate], on_send: [validate]}}]
+  end
+
+  defp json_path_definition(index, before_reads) do
+    reads = fn kind ->
+      for n <- @json_path_records do
+        %{
+          "plugin" => "set",
+          "settings" => %{
+            "values" => [
+              %{
+                "to" => %{"in" => "vars", "name" => "json_#{n}"},
+                "from" => %{"in" => kind, "path" => "#{n}.id"},
+                "default" => ""
+              }
+            ]
+          }
+        }
+      end
+    end
+
+    # A Configuration step stands in Before only; its directives hold for
+    # the exchange, so it sets the response body's index too.
+    configuration =
+      if index == "auto",
+        do: [],
+        else: [
+          %{
+            "plugin" => "configuration",
+            "settings" => %{"request_body_index" => index, "response_body_index" => index}
+          }
+        ]
+
+    %{
+      body_max_bytes: 0,
+      on_receive: configuration ++ before_reads.("request_body") ++ reads.("request_body"),
+      on_send: before_reads.("response_body") ++ reads.("response_body")
+    }
   end
 
   # A definition written in sections (a cache node has no legacy form).

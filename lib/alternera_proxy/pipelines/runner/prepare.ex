@@ -1408,6 +1408,17 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # (`Runner`'s `with_view/4`): those its signature reads or
             # writes, or `:all`.
             view_bodies: view_bodies(adapter),
+            # The bodies it reads and writes only at a path (`Runner`'s
+            # `run_materialized/3`): a spooled one is not read for it.
+            path_only_bodies: path_only_bodies(adapter),
+            # Those of them it never writes: another phase's body in its
+            # view is handed only then, since what the step leaves there is
+            # not taken back.
+            path_read_bodies: path_read_bodies(adapter),
+            # It reads and edits its own body only through the body's
+            # JSON document (`Plugin.json_doc?/2`): a spooled one is
+            # handed to it unread, as for `path_only_bodies`.
+            json_doc?: StepKinds.json_doc?(module, opts),
             any_phase?: any_phase?,
             neutral?: neutral?,
             # Placed in the body phase after the body step it reads, though
@@ -1573,6 +1584,16 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp view_bodies(%{signature: %Signature{} = signature}), do: Signature.bodies(signature)
 
   defp view_bodies(_adapter), do: :all
+
+  defp path_only_bodies(%{signature: %Signature{} = signature}),
+    do: Signature.path_only_bodies(signature)
+
+  defp path_only_bodies(_adapter), do: []
+
+  defp path_read_bodies(%{signature: %Signature{} = signature}),
+    do: Signature.path_read_bodies(signature)
+
+  defp path_read_bodies(_adapter), do: []
 
   @doc """
   The tenant-variable references a step's stored `settings` hold in the

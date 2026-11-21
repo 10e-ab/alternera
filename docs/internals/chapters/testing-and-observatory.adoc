@@ -424,7 +424,15 @@ mock's `/upload/service`). A Request step's call goes out through the
 forward side of the same tenant, where a pipeline that matched it would
 call again until the call depth runs out: `/health` is no route of the
 profiles, and `large_body:request` carries a negated path condition for
-`/upload/service`, which its `/upload` route would otherwise cover. `install/4` also sets
+`/upload/service`, which its `/upload` route would otherwise cover.
+Three JSON path profiles differ only in the body's JSON index
+(xref:index.adoc#body-json-index[one document per body]): on each side
+four Set steps read the `id` of records 0, 50, 99 and 1000 out of the
+body (`""` past its end) into variables, with no body limit.
+`json_path:auto` has no Configuration step, `json_path:off` one that
+sets `request_body_index` and `response_body_index` to `off`, and
+`json_path:always` one that sets both to `always`. They leave the bodies
+as they are, so the large-file client checks hashes. `install/4` also sets
 the tenant's `body_transformations_enabled`: on for the profiles with body
 steps and off for the others, since a body step on a tenant with it off is
 recorded skipped and does nothing. The install compiles and activates the
@@ -484,6 +492,9 @@ stable. They cover the audit's L cases: L-1 (`transform:full` and
 table's Peak row with `--held-budget-mb 32`, which cuts the budget for
 the run), L-4 (POST uploads with `--abort-ratio 0.5`), L-5 (a full
 table over `http2` with `--slow-reader-ms`) and L-7 (`large_body:request`).
+The JSON path profiles share one table: 1 MiB at 8 concurrent, 10 MiB at
+8 and 16, 50 MiB at 4 and 16, since a step that is not given a body
+handle holds the whole body each time it runs.
 L-6, a Map soak, waits for the Map plugin, which is experimental and not
 installed outside the test suite. The large payload is a JSON array of
 exactly N MiB of 1 KiB records (`load_test/support/json_payload.exs`),
@@ -528,7 +539,9 @@ and shows each run's axes in its header. Its report is named by the label
 `pl-<profile>-<door>-<mode>-<protocol>` (`TestWorker.run_label/2`), which
 is how the worker finds its metrics. A `preset`
 (`Observatory.presets/0`: `pipeline-smoke`, `pipeline-full-forward`,
-`pipeline-full-reverse`, `pipeline-large`) stands for a set of those keys
+`pipeline-full-reverse`, `pipeline-large`, and `json-index`, the three
+JSON path profiles and `none` over `http` and `http2` at `medium` and
+`large` payloads) stands for a set of those keys
 plus protocols, payloads and methods, and `Observatory.expand_preset/1`
 fills them in under any the trigger set itself; an unknown preset fails
 the run visibly. Every preset runs interpreted; a trigger that names its

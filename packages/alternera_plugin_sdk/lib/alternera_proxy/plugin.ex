@@ -285,12 +285,17 @@ defmodule AlterneraProxy.Plugin do
   `Plugin.Location.read/2` hands back a whole body held in a file as it
   is; the step may write back the handle it got, unchanged. The Request
   step says it, so a large source is sent from its file and never read
-  into the step's memory) and `own_body_handle:` (as `body_handles:` for
+  into the step's memory), `own_body_handle:` (as `body_handles:` for
   the step's own body in a body phase alone: held in a file, it reaches
   the step as the handle, which the step reads itself, in chunks or whole,
   while the rest of its view is read for it; the Script step says it, so
-  a script run per record reads a spooled body from its file). The
-  signature answers `neutral?` (the step
+  a script run per record reads a spooled body from its file) and
+  `json_doc:` (the step reads and edits its own body through the body's
+  JSON document, `Plugin.Inputs.edit_json/3`, and never as text: a body
+  held in a file is handed to it as the handle, unread and unclaimed, and
+  an edit is made over the file. The plugin's optional `json_doc?/1` says,
+  for prepared settings, whether a step takes the document; without it
+  every step does, `json_doc?/2`). The signature answers `neutral?` (the step
   reads no body and writes only the exchange's variables, so it can run in
   either phase of its side: in a choice that waits for the body it runs in
   the body phase, in a catch or On error in the phase of the error, in a
@@ -1099,7 +1104,8 @@ defmodule AlterneraProxy.Plugin do
     exchange: :exchange?,
     writes_url: :writes_url?,
     tenant_vars: :tenant_vars?,
-    checks_head: :checks_head?
+    checks_head: :checks_head?,
+    json_doc: :json_doc?
   ]
 
   @doc false
@@ -1155,6 +1161,17 @@ defmodule AlterneraProxy.Plugin do
     if Map.get(module.__call__(), :streams?, false),
       do: CallAdapter.streams(module, opts),
       else: {:holds, "not streamable"}
+  end
+
+  @doc """
+  Whether a step of `module` with `opts` reads and edits its own body only
+  through the body's JSON document: a plugin declared `json_doc: true`
+  whose `json_doc?/1`, when it has one, says so for these opts.
+  """
+  @spec json_doc?(module(), map()) :: boolean()
+  def json_doc?(module, opts) do
+    Map.get(Map.get(module.__call__(), :traits, %{}), :json_doc?) == true and
+      (not function_exported?(module, :json_doc?, 1) or module.json_doc?(opts) == true)
   end
 
   @signature_roles [:location, :target, :targets]
