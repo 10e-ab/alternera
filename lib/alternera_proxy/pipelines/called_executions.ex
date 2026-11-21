@@ -160,10 +160,6 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
     %{harness | execution_data: execution_data}
   end
 
-  # The run's row, from the harness's call or the harness's own row: marked
-  # `async_by`, without the harness's `answered_by` (its Respond answered
-  # the run's request, not the scope's steps), and with its error naming
-  # the scope's step that failed rather than the harness's Call step.
   # A trigger's run row: without the harness's `answered_by`, its error
   # naming the pipeline's step that failed.
   defp trigger_run(execution_data, pipeline_id) do
@@ -178,6 +174,10 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
     |> run_error_message()
   end
 
+  # The run's row, from the harness's call or the harness's own row: marked
+  # `async_by`, without the harness's `answered_by` (its Respond answered
+  # the run's request, not the scope's steps), and with its error naming
+  # the scope's step that failed rather than the harness's Call step.
   defp as_run(execution_data, async_by) do
     summary =
       execution_data
