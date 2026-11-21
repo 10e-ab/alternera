@@ -227,8 +227,13 @@ the refusal comes before any authentication, and a malformed head is cheap
 to send on purpose. The forward door's own head refusals use the same 1 MiB
 bound.
 The later heads of a keep-alive connection are read by `H1PoolForwarder`
-under the same deadline, counted from the head's first byte; a connection
-that has sent nothing yet is idle, which the tenant's read timeout ends.
+under the same deadline, counted from the head's first byte, and a started
+head that sends nothing for the tenant's read timeout is answered the same
+408. A connection that has sent nothing yet is idle, which the read timeout
+ends by closing it with no response. There is no request to answer, and a client
+that pools connections may write its next request just as the close goes
+out: an unasked 400 would then read as that request's answer, for a
+request the proxy never saw or recorded.
 The ingress parses the head only far enough to route; the codec re-parses
 the same bytes it was handed and applies the installation's header caps,
 `max_header_count` (100) and `max_header_size_bytes` (8192). Those are

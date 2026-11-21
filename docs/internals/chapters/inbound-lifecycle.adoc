@@ -305,7 +305,10 @@ head is complete. On the TLS leg `read_more_request_head_ssl/2` carries
 the same kind of deadline, as does `SecureIngress.read_connect_head/2` for
 a `CONNECT` head. The later heads of a keep-alive connection, on either leg, are
 `H1PoolForwarder`'s, which gives each one 30 seconds from its first byte
-and answers 408 when it runs out. If the head is complete and nothing resolves, the
+and answers 408 when it runs out, or when a started head sends nothing for
+the tenant's `read_timeout_ms`; a connection idle that long with no byte of
+a next head is closed with no response.
+If the head is complete and nothing resolves, the
 connection is definitively unauthenticated: an IP already over the failure
 threshold gets 429, everyone else gets 407 with `Proxy-Authenticate` and a
 failure recorded against their IP. `AuthRateLimiter` blocks a source after
