@@ -30,29 +30,21 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   before it is turned into Lua.
 
   A value read from a store the tenant marked secret (`get`, `list`, and
-  the value `update` returns) is noted in the state (`secret_read?/1`):
-  the script may have put it anywhere it writes, so the step records
-  every place it wrote as the Store step records a secret
-  (`Plugins.Script`). The text strings in such a value are kept in the
-  state too, so a failure's message can be scrubbed of them (`scrub/2`,
-  `Script.Lua`).
+  the value `update` returns) is noted in the state, in a
+  `Plugin.Provisional.SecretReads` kept under a private key
+  (`secret_reads/1`): the script may have put it anywhere it writes, so
+  the step records every place it wrote as the Store step records a secret
+  (`Plugins.Script`), and a failure's message is scrubbed of its text
+  strings (`scrub/2`, `Script.Lua`). The rules are the SDK module's.
   """
 
+  alias AlterneraProxy.Plugin.Provisional.SecretReads
   alias AlterneraProxy.Plugin.Provisional.Store
   alias AlterneraProxy.Plugins.Script.Limits
   alias AlterneraProxy.Plugins.Script.Lua
 
   @access :store_access
-  @secret_read :store_secret_read
-  @secret_texts :store_secret_texts
-  @secret_value "[secret store value]"
-  # Shorter strings read from a secret store are not replaced in a
-  # message: a value of a letter or two would garble every word holding it.
-  @min_scrubbed_bytes 4
-  # The most texts a run keeps for `scrub/2`; past it a message is withheld
-  # whole, so a record script that reads a large secret store per record
-  # neither grows the state without bound nor leaks what was not kept.
-  @max_scrubbed_texts 1000
+  @secret_reads :store_secret_reads
 
   @doc "Adds the `store` table to a prepared state."
   @spec install(tuple()) :: tuple()
@@ -84,63 +76,47 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   # cached per source and reused (`Script.Cache`).
   def put_access(st, access) do
     st = :luerl.put_private(@access, access, st)
-    st = :luerl.put_private(@secret_read, false, st)
-    :luerl.put_private(@secret_texts, MapSet.new(), st)
+    :luerl.put_private(@secret_reads, SecretReads.new(), st)
   end
+
+  @doc """
+  What this run read from stores marked secret (`Plugin.Provisional.SecretReads`),
+  on a state `put_access/2` prepared.
+  """
+  @spec secret_reads(tuple()) :: SecretReads.t()
+  def secret_reads(st), do: :luerl.get_private(@secret_reads, st)
 
   @doc "Whether this run read a value from a store marked secret."
   @spec secret_read?(tuple()) :: boolean()
-  def secret_read?(st), do: :luerl.get_private(@secret_read, st) == true
+  def secret_read?(st), do: SecretReads.read?(secret_reads(st))
 
   @doc """
-  `to` with what `from` read from secret stores (`secret_read?/1`,
-  `scrubbed/1`): a record script's state put back to the one after its
-  setup keeps them, so its result is still scrubbed of them.
+  `to` with what `from` read from secret stores (`secret_reads/1`): a
+  record script's state put back to the one after its setup keeps them,
+  so its result is still scrubbed of them.
   """
   @spec carry_secrets(tuple(), tuple()) :: tuple()
-  def carry_secrets(from, to) do
-    to = :luerl.put_private(@secret_read, secret_read?(from), to)
-    :luerl.put_private(@secret_texts, scrubbed(from), to)
-  end
+  def carry_secrets(from, to), do: :luerl.put_private(@secret_reads, secret_reads(from), to)
 
-  @doc "What a value from a secret store is shown as: `[secret store value]`."
-  @spec secret_placeholder() :: String.t()
-  def secret_placeholder, do: @secret_value
+  @doc "`message` scrubbed of what this run read from secret stores (`SecretReads.scrub/2`)."
+  @spec scrub(String.t(), tuple()) :: String.t()
+  def scrub(message, st) when is_binary(message), do: SecretReads.scrub(message, secret_reads(st))
+
+  @doc "A `fail()` type scrubbed of what this run read from secret stores (`SecretReads.scrub_type/2`)."
+  @spec scrub_type(String.t(), tuple()) :: String.t()
+  def scrub_type(type, st) when is_binary(type),
+    do: SecretReads.scrub_type(type, secret_reads(st))
 
   @doc """
-  `message` with every text this run read from a store marked secret
-  replaced by `secret_placeholder/0`, the longest where two overlap; as it
-  is when the run read none. The texts are the strings of at least
-  #{@min_scrubbed_bytes} bytes in a value, at any depth, the keys of its
-  objects and, for `list`, the entries' keys; not numbers or booleans,
-  and not a value the script changed before it reached the message. A run
-  that read more than #{@max_scrubbed_texts} of them gets a placeholder for
-  the whole message instead.
+  A Lua error's message, withheld after a read from a store marked secret
+  (`SecretReads.withhold/2`).
   """
-  @spec scrub(String.t(), tuple()) :: String.t()
-  def scrub(message, st) when is_binary(message), do: scrub_with(message, scrubbed(st))
+  @spec withhold(String.t(), tuple()) :: String.t()
+  def withhold(message, st), do: SecretReads.withhold(message, secret_reads(st))
 
-  @typedoc """
-  What `scrub/2` replaces, taken out of the state (`scrubbed/1`) for a
-  message the run's process does not see: the texts the run read from a
-  store marked secret, or `:overflow` past #{@max_scrubbed_texts} of them.
-  """
-  @type scrubbed :: MapSet.t(String.t()) | :overflow
-
-  @doc "What this run read from a store marked secret, for `scrub_with/2` elsewhere."
-  @spec scrubbed(tuple()) :: scrubbed()
-  def scrubbed(st), do: :luerl.get_private(@secret_texts, st) || MapSet.new()
-
-  @doc "`scrub/2` with the texts `scrubbed/1` took out of a run's state."
-  @spec scrub_with(String.t(), scrubbed()) :: String.t()
-  def scrub_with(_message, :overflow),
-    do: "the message is withheld: it may hold values read from a secret store"
-
-  def scrub_with(message, texts) when is_binary(message) do
-    if MapSet.size(texts) == 0,
-      do: message,
-      else: String.replace(message, MapSet.to_list(texts), @secret_value)
-  end
+  @doc "What this run read from secret stores, for a message scrubbed where the state is not at hand."
+  @spec scrubbed(tuple()) :: SecretReads.texts()
+  def scrubbed(st), do: SecretReads.texts(secret_reads(st))
 
   # -- the Lua functions ----------------------------------------------------
 
@@ -298,53 +274,13 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
     end
   end
 
-  # The value just read came from a store marked secret: noted for the
-  # step's record (`secret_read?/1`), with its text strings for a failure's
-  # message (`scrub/2`).
+  # A value just read: noted for the step's record (`secret_read?/1`), with
+  # its text strings for a failure's message (`scrub/2`), when its store is
+  # marked secret (`SecretReads.note/4`).
   defp note_secret(st, access, store, value) do
-    if Store.secret?(access.tenant_id, store) do
-      st = :luerl.put_private(@secret_read, true, st)
-      texts = add_texts(:luerl.get_private(@secret_texts, st), value)
-      :luerl.put_private(@secret_texts, texts, st)
-    else
-      st
-    end
+    reads = SecretReads.note(secret_reads(st), access.tenant_id, store, value)
+    :luerl.put_private(@secret_reads, reads, st)
   end
-
-  @doc """
-  The error type a script gave `fail()`, or `"failed"` (its default) when
-  the type holds a text this run read from a store marked secret, or the
-  run read more than #{@max_scrubbed_texts} of them: a type is matched by
-  name, so it cannot hold a placeholder, and keeping it would show the
-  value.
-  """
-  @spec scrub_type(String.t(), tuple()) :: String.t()
-  def scrub_type(type, st) when is_binary(type), do: scrub_type_with(type, scrubbed(st))
-
-  @doc "`scrub_type/2` with the texts `scrubbed/1` took out of a run's state."
-  @spec scrub_type_with(String.t(), scrubbed()) :: String.t()
-  def scrub_type_with(_type, :overflow), do: "failed"
-
-  def scrub_type_with(type, texts) when is_binary(type),
-    do: if(Enum.any?(texts, &String.contains?(type, &1)), do: "failed", else: type)
-
-  defp add_texts(:overflow, _value), do: :overflow
-
-  defp add_texts(texts, value) do
-    texts = value |> texts() |> Enum.into(texts)
-    if MapSet.size(texts) > @max_scrubbed_texts, do: :overflow, else: texts
-  end
-
-  defp texts(text) when is_binary(text) and byte_size(text) >= @min_scrubbed_bytes, do: [text]
-
-  defp texts(%Jason.OrderedObject{values: values}),
-    do: Enum.flat_map(values, fn {key, value} -> texts(key) ++ texts(value) end)
-
-  defp texts(%{} = map) when not is_struct(map),
-    do: Enum.flat_map(map, fn {key, value} -> texts(key) ++ texts(value) end)
-
-  defp texts(list) when is_list(list), do: Enum.flat_map(list, &texts/1)
-  defp texts(_value), do: []
 
   defp key!(key, _st) when is_binary(key) and key != "", do: key
   defp key!(key, _st) when is_integer(key), do: Integer.to_string(key)

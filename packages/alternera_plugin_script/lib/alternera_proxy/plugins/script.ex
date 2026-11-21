@@ -100,6 +100,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.Provisional.Analysis
   alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
+  alias AlterneraProxy.Plugin.Provisional.SecretReads
   alias AlterneraProxy.Plugin.Provisional.Store
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Targets
@@ -112,7 +113,6 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.Script.Starter
-  alias AlterneraProxy.Plugins.Script.StoreApi
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Editing
@@ -889,7 +889,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
           {{:error, type, message}, inner} ->
             error =
-              {StoreApi.scrub_type_with(type, scrubbed), StoreApi.scrub_with(message, scrubbed)}
+              {SecretReads.scrub_type(type, scrubbed), SecretReads.scrub(message, scrubbed)}
 
             {{:error, message}, %{acc | inner: inner, called?: true, error: error}}
         end

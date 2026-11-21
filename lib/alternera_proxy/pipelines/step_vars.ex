@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Pipelines.StepVars do
 
   @phases [:response, :request_body, :response_body]
   @secret_mark AlterneraProxy.Plugin.Provisional.Store.secret_mark()
-  @secret_value "[secret store value]"
+  @secret_value AlterneraProxy.Plugin.Provisional.SecretReads.placeholder()
   @outer_key AlterneraProxy.Plugin.Location.outer_key()
 
   @doc "The mark a Store step puts on a variable it wrote from a secret store."
