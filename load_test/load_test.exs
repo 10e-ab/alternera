@@ -123,7 +123,8 @@ if opts[:help] do
                        none (default), headers, transform:stream, transform:full,
                        script:stream, script:full, branching, request_step, secrets,
                        secrets:body, large_body:request, upstream, response_cache,
-                       json_path:auto, json_path:off, json_path:always
+                       json_path:auto, json_path:off, json_path:always, json_write:auto,
+                       json_write:off
     --mode <m>         interpreted (default) or compiled; profile none is always interpreted
                        With any of the three, the report label is pl-<profile>-<door>-<mode>-<protocol>
     --record-execution on|off  off compiles the profile without execution recording, so the
@@ -1079,6 +1080,8 @@ defmodule LoadTest.Scenarios do
   #   json_path:auto, json_path:off, json_path:always — four Set steps
   #                       read paths from each held (spooled) body: 1-50 MiB,
   #                       held whole for each step, so lower concurrency.
+  #   json_write:auto, json_write:off — the same reads after a Set step
+  #                       that writes two fields into the body.
   def for_profile_large(_protocol, profile) when profile in ["transform:full", "script:full"] do
     [
       {"Light load", 2, 16, 64, 16},
@@ -1110,7 +1113,7 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
-  def for_profile_large(_protocol, "json_path:" <> _index) do
+  def for_profile_large(_protocol, "json_" <> _profile) do
     [
       {"Light load", 1, 8, 64, 8},
       {"Medium load", 10, 8, 32, 8},
@@ -1426,7 +1429,8 @@ defmodule LoadTest.Runner do
   # other run keeps the protocol's.
   defp profile_scenarios(protocol, :large, profile)
        when profile in ~w(transform:stream transform:full script:stream script:full
-                          large_body:request json_path:auto json_path:off json_path:always),
+                          large_body:request json_path:auto json_path:off json_path:always
+                          json_write:auto json_write:off),
        do: Scenarios.for_profile_large(protocol, profile)
 
   defp profile_scenarios(protocol, payload_mode, _profile),

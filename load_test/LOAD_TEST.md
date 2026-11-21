@@ -280,7 +280,7 @@ tenant for the run:
 
 | Option | Values |
 |---|---|
-| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_path:auto`, `json_path:off`, `json_path:always` |
+| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_path:auto`, `json_path:off`, `json_path:always`, `json_write:auto`, `json_write:off` |
 | `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
 | `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
 
@@ -330,6 +330,8 @@ are tried first and never match: 12 on the same host under
 | `json_path:auto` | Four Set steps per side each read one record's `id` from the body (records 0, 50, 99, 1000) into a variable; the first read builds the body's JSON index and the other three read through it |
 | `json_path:off` | The same with a Configuration step setting `request_body_index` and `response_body_index` to `off`: every Set step scans the body again |
 | `json_path:always` | The same with both set to `always`: the index is built before the first Set step |
+| `json_write:auto` | `json_path:auto` with one more Set step first on each side, writing `"lt"` and `"lu"` into record 0 of the body; the four reads go through the edited document |
+| `json_write:off` | `json_path:off` with the same write first: the write and every read scan the body |
 
 With `-P large`, the body profiles use tables of their own under the
 usual five scenario names, so scenario numbers stay comparable. A GET

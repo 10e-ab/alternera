@@ -398,7 +398,7 @@ defmodule AlterneraProxy.Plugins.Transform do
         transform_source(inputs, opts, actions)
 
       Map.get(context, :phase) in [:request_body, :response_body] ->
-        {first, state} = Filter.new(actions)
+        {first, state} = Filter.new(actions, inputs, %{in: context.phase, path: nil})
         {:stream, first, {Filter, state}, opts.content_type_writes}
 
       true ->
@@ -422,7 +422,7 @@ defmodule AlterneraProxy.Plugins.Transform do
   defp transform_source(inputs, %{source: source, target: target} = opts, actions) do
     case Inputs.read(inputs, source) do
       {:ok, value} ->
-        {value, skipped} = apply_actions(value, actions)
+        {value, skipped} = apply_actions(inputs, value, actions, opts)
         summary = Map.put(opts.summary, :skipped, skipped)
         own = if opts.routed?, do: [], else: [{target, value}]
         {:ok, own ++ opts.content_type_writes, summary, %{outputs: %{"body" => value}}}
@@ -480,12 +480,23 @@ defmodule AlterneraProxy.Plugins.Transform do
 
   defp references?(_value), do: false
 
-  defp apply_actions(value, []), do: {value, []}
-  defp apply_actions(value, actions) when is_binary(value), do: Body.apply(value, actions)
+  defp apply_actions(_inputs, value, [], _opts), do: {value, []}
+
+  # A body's text goes through its document when the steps before kept one
+  # (`Inputs.kept_doc/3`), and the document the actions leave is noted for
+  # the steps after, when the step writes the body whole itself.
+  defp apply_actions(inputs, value, actions, %{source: source, target: target} = opts)
+       when is_binary(value) do
+    {value, doc, skipped} =
+      Body.apply_with_doc(value, actions, Inputs.kept_doc(inputs, source, value))
+
+    if doc != nil and not opts.routed?, do: Inputs.note_doc(inputs, target, doc)
+    {value, skipped}
+  end
 
   # A JSON value goes through the actions as JSON text and comes back as
   # JSON when it still is.
-  defp apply_actions(value, actions) do
+  defp apply_actions(_inputs, value, actions, _opts) do
     {text, skipped} = Body.apply(Jason.encode!(value), actions)
 
     case JsonPath.decode(text) do

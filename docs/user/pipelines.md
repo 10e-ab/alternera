@@ -1970,12 +1970,13 @@ A value and a replacement take `${…}` references (`${var.user}`,
 `${steps.lookup.body}`, `${path}`) and tenant variables, resolved as
 the step runs. A reference that does not resolve fails the step.
 
-Keys keep their order and only what the transformation names changes in
-meaning, but a JSON action writes the whole body again: whitespace goes,
-numbers are written in a canonical form (`1e3` becomes `1.0e3`, `1.50`
-becomes `1.5`) and escaped characters are written out (`é` becomes
-`é`). A key that appears twice in one object stays twice; JSON set
-changes the first one and JSON remove removes both. A JSON action on a
+Keys keep their order and only what the transformation names changes. A
+JSON action writes only the values it changes, compact; the rest of the
+body keeps its bytes as they came, its whitespace, number spellings
+(`1.50`, `1e3`) and escaped characters included. The same holds for a
+Set step that writes a field of a JSON body. A key that appears twice
+in one object stays twice; JSON set changes the first one and JSON
+remove removes both. A JSON action on a
 body that is not a JSON object is skipped, and the other actions of the
 step still run. A step with an action that could never work (a pattern
 that does not compile, a JSON action without a field, a JSON rename

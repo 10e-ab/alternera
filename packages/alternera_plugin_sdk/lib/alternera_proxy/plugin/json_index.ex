@@ -59,6 +59,7 @@ defmodule AlterneraProxy.Plugin.JsonIndex do
               min_entry: 4_096,
               every: 32,
               json: :start,
+              validate: true,
               error: nil
   end
 
@@ -78,7 +79,7 @@ defmodule AlterneraProxy.Plugin.JsonIndex do
   @doc "The next piece of the text."
   @spec feed(Scanner.t(), binary()) :: Scanner.t()
   def feed(%Scanner{error: nil} = st, piece) when is_binary(piece) do
-    st = %{st | json: validate(st.json, piece)}
+    st = if st.validate, do: %{st | json: validate(st.json, piece)}, else: st
     base = st.pos
     st = %{scan(piece, base, st) | pos: base + byte_size(piece)}
     if st.json == :invalid, do: %{st | error: :not_json}, else: st
@@ -113,6 +114,68 @@ defmodule AlterneraProxy.Plugin.JsonIndex do
   @spec build(binary(), keyword()) :: {:ok, t()} | {:error, :not_json}
   def build(text, opts \\ []) when is_binary(text) do
     opts |> new() |> feed(text) |> finish()
+  end
+
+  @doc """
+  The entries of the values in `fragment`, text that holds whole values
+  but need not be one JSON value (`,"key":{...}`, what an edit inserts,
+  `Plugin.JsonDoc`), each `{start, stop, children, checkpoints}` with
+  offsets from `at`, sorted by start. The text is not validated: the
+  caller made it.
+  """
+  @spec entries_of(binary(), non_neg_integer(), keyword()) :: [entry()]
+  def entries_of(fragment, at, opts \\ []) when is_binary(fragment) do
+    st = %{new(opts) | validate: false}
+    st = feed(st, "[" <> fragment <> "]")
+
+    for {start, stop, children, cps} <- Enum.sort_by(st.entries, &elem(&1, 0)),
+        start > 0,
+        do: {start - 1 + at, stop - 1 + at, children, Enum.map(cps, &(&1 - 1 + at))}
+  end
+
+  @typedoc "An entry as `entries/1` lists it."
+  @type entry ::
+          {non_neg_integer(), non_neg_integer(), non_neg_integer(), [non_neg_integer()]}
+
+  @doc """
+  The index's parts: `{min_entry_bytes, checkpoint_every, size, {root_start,
+  root_stop}, entries}`, the entries sorted by start, each with its
+  checkpoints' offsets; `assemble/1` builds an index from them.
+  """
+  @spec parts(t()) ::
+          {pos_integer(), pos_integer(), non_neg_integer(),
+           {non_neg_integer(), non_neg_integer()}, [entry()]}
+  def parts(index) do
+    <<@magic, min::32, every::32, size::64, root_start::64, root_stop::64, count::32,
+      rest::binary>> = index
+
+    rows_bytes = count * @entry_bytes
+    <<rows::binary-size(^rows_bytes), cps::binary>> = rest
+
+    entries =
+      for <<start::64, stop::64, children::64, at::32, n::32 <- rows>> do
+        skip = at * 8
+        len = n * 8
+        <<_::binary-size(^skip), offsets::binary-size(^len), _::binary>> = cps
+        {start, stop, children, for(<<offset::64 <- offsets>>, do: offset)}
+      end
+
+    {min, every, size, {root_start, root_stop}, entries}
+  end
+
+  @doc "The index `parts/1` took apart (entries sorted by start)."
+  @spec assemble(
+          {pos_integer(), pos_integer(), non_neg_integer(),
+           {non_neg_integer(), non_neg_integer()}, [entry()]}
+        ) :: t()
+  def assemble({min, every, size, {root_start, root_stop}, entries}) do
+    encode(%Scanner{
+      min_entry: min,
+      every: every,
+      pos: size,
+      root: {root_start, root_stop},
+      entries: entries
+    })
   end
 
   ## Reading an index

@@ -938,8 +938,10 @@ proxy dispatches to with `function_exported?/3`.
 
 `Plugin.JsonIndex` is a sparse index of a JSON text and `Plugin.JsonDoc`
 reads a text through it, so that a value at a path is found without
-decoding the text. `Location` reads a body path through them
-(<<plugin-sdk-json-index-location>>); nothing else does yet.
+decoding the text, and edits it without a decode and an encode.
+`Location` reads and writes a body path through them
+(<<plugin-sdk-json-index-location>>), and Transform's JSON actions edit through them
+(`Transform.Body.apply_with_doc/3`); nothing else does yet.
 
 `JsonIndex.new/1`, `feed/2` and `finish/1` build it in one pass over the
 text, which may come in pieces cut anywhere (`build/2` is the three for
@@ -971,6 +973,40 @@ closes it before it returns; a file that cannot be read raises
 to `JsonPath` and to Jason on generated texts, with small entry sizes and
 cut pieces.
 
+[[plugin-sdk-json-doc-edits]]
+A document in memory (`{:inline, text}`, `in_memory/2` of a file's; a
+file's raises `ArgumentError`) is edited by `put/3`, `remove/2`,
+`rename/3` and `merge/2`, each answering a new document, and `text/1`
+gives its bytes. `put/3` follows `JsonPath.put/3` (the first of a
+repeated key replaced where it stands, a new key appended after its
+object's last member, a missing or null key on the way given objects, a
+scalar in the way, a missing array index or the root an error with
+`JsonPath.put/3`'s reason); `remove/2`, `rename/3` and `merge/2` follow
+Transform's `json_remove`, `json_rename` and `json_merge` (every member
+of the last key removed; a rename within one object made on the key's
+bytes; a value moved elsewhere carried as its bytes). An edit is a splice
+(`splice/6`, private): the bytes of the value, member or key it changes
+are replaced by the new value's, encoded compact with Jason, a removed
+member takes the comma before it (after it, for the first), and the rest
+of the text keeps its bytes. `merge/2` makes one splice per object it merges into
+(`splice_many/4`): the values it replaces and the members it adds go in
+together, and the objects on both sides are merged into after, each with
+its own; a patch that names a key twice goes key by key, so that the
+later one wins. The index is brought to the new text without a scan
+(`reindex/6`, the edits taken from the last to the first so that each
+one's offsets are still the old text's): entries before an edit stay, those inside
+it go, those after it move by the length change, those around it
+stretch, the inserted text's values get entries of their own
+(`JsonIndex.entries_of/3`, a scan of the fragment alone, unvalidated),
+and each container around the edit gains an entry when it reaches
+`min_entry_bytes`, loses it below, and has its children counted again
+(`count_children/5`) when it gained or lost one or newly has an entry.
+`JsonIndex.parts/1` and `assemble/1` take the index apart and put it
+together. `test/alternera_proxy/plugin/json_doc_edit_test.exs` holds the
+edits to the decode, edit and encode they replace, and the index after
+each to the one `JsonIndex.build/2` makes of the new text. Each edit copies the whole text once (a merge once per object); a
+step's several writes copy it once each.
+
 [[plugin-sdk-json-index-location]]
 `Location.read/2` of a body by a path goes through a document: the one
 the view carries for that body (`:json_docs`, `Location.docs/1`), used
@@ -1000,6 +1036,21 @@ kind, message}}`), and the second, under the heap limit for the value's
 length, reads the value's bytes and decodes them. A process stopped at
 its heap limit fails the read with a warning logged; the body itself is
 never loaded, and a value within the inline threshold claims nothing.
+
+`Location.write/3` of a body by a path edits the body's document
+(`JsonDoc.put/3`, <<plugin-sdk-json-doc-edits>>) at any size:
+`doc_to_edit/3` takes the view's document for those very bytes (moved
+into memory with `JsonDoc.in_memory/2`, the body read whole when it is a
+handle), or builds one (an empty body is `{}`; a body that is not JSON
+noted as such and refused), and `edited/3` puts the new text in the
+view, the new document beside it (`:json_docs`; where the view's
+`:json_index` says `:off` for the body, no document is kept for it at
+all, the old one dropped) for the step's next read or write, and notes it on `read/2`'s terms for the host to keep with the
+new body. Both are public, for a plugin that edits a body through `JsonDoc`
+itself; so are `kept_doc/3` (the view's document or not-JSON verdict
+for these bytes, building nothing) and `note_doc/3` (noting one on the
+same terms), which `Inputs.kept_doc/3` and `Inputs.note_doc/3` give a
+step for its whole body.
 
 [[plugin-sdk-host]]
 === The host

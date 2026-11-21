@@ -47,7 +47,17 @@ naming a secret (a held request body has its secret references resolved
 as it leaves the proxy, a streamed one would not), makes the step hold
 (`stream_hold/1`); the filter then gathers the body and runs
 `Transform.Body.apply/2` on it at its finish. The finish's summary is
-`skipped`, the actions that could not apply, with why.
+`skipped`, the actions that could not apply, with why. `apply/2` runs the JSON actions on the body's `Plugin.JsonDoc` (`put/3`,
+`remove/2`, `rename/3`, `merge/2`), which the first of them builds and
+the next ones edit until a text action replaces the bytes;
+`apply_with_doc/3` starts from the document the caller holds and answers
+the one it leaves, or the verdict that the body is not JSON, which every
+later JSON action then skips on without a scan. The step's filter
+(`Transform.Filter`, given the step's inputs) starts from the document
+the exchange keeps for its body (`Inputs.kept_doc/3`) and notes the one
+it leaves (`Inputs.note_doc/3`), as does a step with a From or To for
+the body it writes whole, so only the values an
+action changes are written and the rest of the body keeps its bytes.
 
 A step with a source or target elsewhere holds too and answers writes:
 it reads the source (`Inputs.read/2`), runs the actions on it (a

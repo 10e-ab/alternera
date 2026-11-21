@@ -31,12 +31,12 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   a value that is not valid JSON is set as a string. `json_merge` merges a
   JSON object into the body's top-level object, recursively for nested
   objects. Key order is kept: keys that exist keep their place, new keys go
-  last. The body is decoded and encoded again as a whole, so the rest of it
-  keeps its meaning but not necessarily its bytes: whitespace goes, numbers
-  are written the way Jason writes them (`1e3` becomes `1.0e3`, `1.50`
-  becomes `1.5`) and escaped characters are written as UTF-8 (`\\u00e9`
-  becomes `é`). A key that appears twice in one object is kept twice;
-  `json_set` changes its first occurrence and `json_remove` removes both.
+  last. The body is edited through its document (`Plugin.JsonDoc`), not
+  decoded and encoded again: only the values an action changes are
+  written, compact, and the rest of the body keeps its bytes (its
+  whitespace, `1.50`, `\\u00e9`). A key that appears twice in one object is
+  kept twice; `json_set` changes its first occurrence and `json_remove`
+  removes both.
 
   `json_rename` moves the value at `field` to the path `to`. Within one
   object (`user.name` to `user.full_name`) the key is renamed where it
@@ -52,6 +52,7 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   limit is skipped, and reported (`apply/2`).
   """
 
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.Transform.Regex, as: SafeRegex
   alias Jason.OrderedObject
@@ -70,21 +71,40 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   """
   @spec apply(binary(), [map()]) :: {binary(), [skip()]}
   def apply(body, transformations) when is_binary(body) and is_list(transformations) do
-    {body, skipped} =
-      Enum.reduce(transformations, {body, []}, fn transformation, {body, skipped} ->
+    {body, _doc, skipped} = apply_with_doc(body, transformations, nil)
+    {body, skipped}
+  end
+
+  @doc """
+  `apply/2` from the body's JSON document, or the verdict that the body is
+  not JSON (`Plugin.JsonDoc`), when the caller holds one for these very
+  bytes, and nil when it does not: the JSON actions then edit it instead
+  of scanning the body. Returns also what the new body has: the edited
+  document after JSON actions, the verdict when the body is not JSON, nil
+  after a text action (which replaces the bytes).
+  """
+  @spec apply_with_doc(binary(), [map()], JsonDoc.verdict() | nil) ::
+          {binary(), JsonDoc.verdict() | nil, [skip()]}
+  def apply_with_doc(body, transformations, doc)
+      when is_binary(body) and is_list(transformations) do
+    {body, doc, skipped} =
+      Enum.reduce(transformations, {body, doc, []}, fn transformation, {body, doc, skipped} ->
         transformation = stringify(transformation)
         action = Map.get(transformation, "action")
 
-        case apply_one(action, body, transformation) do
-          {:ok, new_body} ->
-            {new_body, skipped}
+        case apply_one(action, body, doc, transformation) do
+          {:ok, new_body, doc} ->
+            {new_body, doc, skipped}
 
           {:skip, reason} ->
-            {body, [%{action: to_string(action), reason: reason} | skipped]}
+            {body, doc, [%{action: to_string(action), reason: reason} | skipped]}
+
+          {:skip, reason, doc} ->
+            {body, doc, [%{action: to_string(action), reason: reason} | skipped]}
         end
       end)
 
-    {body, Enum.reverse(skipped)}
+    {body, doc, Enum.reverse(skipped)}
   end
 
   @streaming ~w(replace append prepend)
@@ -176,20 +196,20 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
 
   ## Text
 
-  defp apply_one("replace", _body, t), do: {:ok, value(t)}
-  defp apply_one("append", body, t), do: {:ok, body <> value(t)}
-  defp apply_one("prepend", body, t), do: {:ok, value(t) <> body}
+  defp apply_one("replace", _body, _doc, t), do: {:ok, value(t), nil}
+  defp apply_one("append", body, _doc, t), do: {:ok, body <> value(t), nil}
+  defp apply_one("prepend", body, _doc, t), do: {:ok, value(t) <> body, nil}
 
   # Through `Transform.Regex.safe_replace/3`: the pattern is tenant-authored and
   # runs on whole bodies, so it gets the same backtracking limit as every
   # other user pattern.
-  defp apply_one("regex_replace", body, t) do
+  defp apply_one("regex_replace", body, _doc, t) do
     pattern = to_string(Map.get(t, "pattern") || "")
     replacement = to_string(Map.get(t, "replacement") || "")
 
     case SafeRegex.safe_replace(pattern, body, replacement) do
       {:ok, new_body} ->
-        {:ok, new_body}
+        {:ok, new_body, nil}
 
       {:error, reason} when reason in [:match_limit, :match_limit_recursion] ->
         {:skip, "pattern exceeded the backtracking limit"}
@@ -201,157 +221,69 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
 
   ## JSON
 
-  defp apply_one("json_set", body, t) do
-    with_json_object(body, fn json ->
-      case JsonPath.put(
-             json,
-             JsonPath.segments(Map.get(t, "field")),
-             JsonPath.literal(Map.get(t, "value"))
-           ) do
-        {:ok, json} -> {:ok, json}
-        {:error, reason} -> {:skip, reason}
-      end
+  # Through the body's document (`Plugin.JsonDoc`), built by the first
+  # JSON action and edited by the ones after it until a text action
+  # replaces the bytes.
+  defp apply_one("json_set", body, doc, t) do
+    with_json_object(body, doc, fn doc ->
+      JsonDoc.put(
+        doc,
+        JsonPath.segments(Map.get(t, "field")),
+        JsonPath.literal(Map.get(t, "value"))
+      )
     end)
   end
 
-  defp apply_one("json_remove", body, t) do
-    with_json_object(body, fn json ->
-      {:ok, remove_path(json, JsonPath.segments(Map.get(t, "field")))}
-    end)
+  defp apply_one("json_remove", body, doc, t) do
+    with_json_object(body, doc, &JsonDoc.remove(&1, JsonPath.segments(Map.get(t, "field"))))
   end
 
-  defp apply_one("json_rename", body, t) do
+  defp apply_one("json_rename", body, doc, t) do
     from = JsonPath.segments(Map.get(t, "field"))
     to = JsonPath.segments(Map.get(t, "to"))
 
-    with_json_object(body, fn json ->
-      case JsonPath.fetch(json, from) do
-        {:ok, _value} when from == to -> {:ok, json}
-        {:ok, value} -> rename(json, from, to, value)
-        :error -> {:skip, "field #{Enum.join(from, ".")} not found"}
+    with_json_object(body, doc, fn doc ->
+      case JsonDoc.rename(doc, from, to) do
+        {:error, :not_found} -> {:error, "field #{Enum.join(from, ".")} not found"}
+        result -> result
       end
     end)
   end
 
-  defp apply_one("json_merge", body, t) do
+  defp apply_one("json_merge", body, doc, t) do
     case decode_ordered(to_string(Map.get(t, "value") || "")) do
-      {:ok, %OrderedObject{} = patch} -> with_json_object(body, &{:ok, deep_merge(&1, patch)})
+      {:ok, %OrderedObject{} = patch} -> with_json_object(body, doc, &JsonDoc.merge(&1, patch))
       _ -> {:skip, "merge value is not a JSON object"}
     end
   end
 
-  defp apply_one(action, _body, _t), do: {:skip, "unknown action #{inspect(action)}"}
+  defp apply_one(action, _body, _doc, _t), do: {:skip, "unknown action #{inspect(action)}"}
 
-  defp with_json_object(body, fun) do
-    case decode_ordered(body) do
-      {:ok, %OrderedObject{} = json} ->
-        # Every value here came from `Jason.decode`, so encoding cannot fail
-        # today; it runs on the request path, so a failure is a skip rather
-        # than an exception all the same.
-        with {:ok, json} <- fun.(json), do: encode_json(json)
+  # The body's document, opened by the first JSON action that finds none;
+  # a body found not to be JSON is remembered as such (`JsonDoc.not_json/1`),
+  # so the actions after it skip without scanning it again.
+  defp with_json_object(body, nil, fun) do
+    case JsonDoc.open(body) do
+      {:ok, doc} -> with_json_object(body, doc, fun)
+      {:error, :not_json} -> {:skip, "body is not JSON", JsonDoc.not_json(body)}
+    end
+  end
 
-      {:ok, _other} ->
-        {:skip, "body is not a JSON object"}
+  defp with_json_object(_body, {:not_json, _source} = verdict, _fun),
+    do: {:skip, "body is not JSON", verdict}
 
-      {:error, _reason} ->
-        {:skip, "body is not JSON"}
+  defp with_json_object(_body, doc, fun) do
+    if JsonDoc.object?(doc) do
+      case fun.(doc) do
+        {:ok, doc} -> {:ok, JsonDoc.text(doc), doc}
+        {:error, reason} -> {:skip, reason, doc}
+      end
+    else
+      {:skip, "body is not a JSON object", doc}
     end
   end
 
   defp decode_ordered(text), do: JsonPath.decode(text)
-
-  defp encode_json(json) do
-    case JsonPath.encode(json) do
-      {:ok, encoded} -> {:ok, encoded}
-      {:error, error} -> {:skip, "result is not encodable as JSON (#{Exception.message(error)})"}
-    end
-  end
-
-  defp remove_path(%OrderedObject{values: values} = object, [key]),
-    do: %{object | values: Enum.reject(values, fn {k, _v} -> k == key end)}
-
-  defp remove_path(%OrderedObject{} = object, [key | rest]) do
-    case get_key(object, key) do
-      {:ok, child} -> put_key(object, key, remove_path(child, rest))
-      :error -> object
-    end
-  end
-
-  defp remove_path(list, [segment | rest]) when is_list(list) do
-    case {JsonPath.index(segment, list), rest} do
-      {{:ok, i}, []} -> List.delete_at(list, i)
-      {{:ok, i}, rest} -> List.update_at(list, i, &remove_path(&1, rest))
-      {:error, _rest} -> list
-    end
-  end
-
-  defp remove_path(other, _path), do: other
-
-  # Within one object the key is renamed where it stands; anywhere else
-  # the value is removed and set at its new path.
-  defp rename(json, from, to, value) do
-    {parent, [old]} = Enum.split(from, -1)
-
-    case {Enum.split(to, -1), JsonPath.fetch(json, parent)} do
-      {{^parent, [new]}, {:ok, %OrderedObject{}}} ->
-        {:ok, rename_key(json, parent, old, new)}
-
-      _other ->
-        case JsonPath.put(remove_path(json, from), to, value) do
-          {:ok, json} -> {:ok, json}
-          {:error, reason} -> {:skip, reason}
-        end
-    end
-  end
-
-  # The path to the object exists (the caller fetched through it), and so
-  # does `old` in it.
-  defp rename_key(%OrderedObject{values: values} = object, [], old, new) do
-    {:ok, value} = get_key(object, old)
-
-    values =
-      values
-      |> Enum.reject(fn {k, _v} -> k == new end)
-      |> List.keyreplace(old, 0, {new, value})
-
-    %{object | values: values}
-  end
-
-  defp rename_key(%OrderedObject{} = object, [key | rest], old, new) do
-    {:ok, child} = get_key(object, key)
-    put_key(object, key, rename_key(child, rest, old, new))
-  end
-
-  defp rename_key(list, [segment | rest], old, new) when is_list(list) do
-    {:ok, i} = JsonPath.index(segment, list)
-    List.update_at(list, i, &rename_key(&1, rest, old, new))
-  end
-
-  defp deep_merge(%OrderedObject{} = left, %OrderedObject{values: patch}) do
-    Enum.reduce(patch, left, fn {key, value}, acc ->
-      case {get_key(acc, key), value} do
-        {{:ok, %OrderedObject{} = existing}, %OrderedObject{}} ->
-          put_key(acc, key, deep_merge(existing, value))
-
-        _ ->
-          put_key(acc, key, value)
-      end
-    end)
-  end
-
-  defp get_key(%OrderedObject{values: values}, key) do
-    case List.keyfind(values, key, 0) do
-      {^key, value} -> {:ok, value}
-      nil -> :error
-    end
-  end
-
-  # Replaces the key where it stands, or appends it.
-  defp put_key(%OrderedObject{values: values} = object, key, value) do
-    if List.keymember?(values, key, 0),
-      do: %{object | values: List.keyreplace(values, key, 0, {key, value})},
-      else: %{object | values: values ++ [{key, value}]}
-  end
 
   defp value(t), do: to_string(Map.get(t, "value") || "")
 

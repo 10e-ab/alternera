@@ -51,6 +51,7 @@ defmodule AlterneraProxy.Plugin.Inputs do
   """
 
   alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Template
@@ -124,6 +125,34 @@ defmodule AlterneraProxy.Plugin.Inputs do
     declared!(inputs, :reads, location)
     Location.read(location, inputs.view)
   end
+
+  @doc """
+  The JSON document the view keeps for `value`, read from the whole body
+  at `location`, its text in memory, or the verdict that the body is not
+  JSON (`Location.kept_doc/3`); nil for any other location, or when the
+  view keeps neither for these bytes. A step that edits the body through
+  `JsonDoc` starts from it instead of scanning the body again, and notes
+  what it leaves (`note_doc/3`).
+  """
+  @spec kept_doc(t(), Location.t(), term()) :: JsonDoc.verdict() | nil
+  def kept_doc(%__MODULE__{view: view}, %{in: kind, path: nil}, value)
+      when kind in [:request_body, :response_body] and is_binary(value),
+      do: Location.kept_doc(view, kind, value)
+
+  def kept_doc(%__MODULE__{}, _location, _value), do: nil
+
+  @doc """
+  Notes `doc` (or a not-JSON verdict) as the document of the whole body at
+  `location` (`Location.note_doc/3`), for the steps after this one to
+  read through when the body the step leaves is the one it was built
+  over. Ignored for any other location.
+  """
+  @spec note_doc(t(), Location.t(), JsonDoc.verdict()) :: :ok
+  def note_doc(%__MODULE__{view: view}, %{in: kind, path: nil}, doc)
+      when kind in [:request_body, :response_body],
+      do: Location.note_doc(view, kind, doc)
+
+  def note_doc(%__MODULE__{}, _location, _doc), do: :ok
 
   @doc """
   The exchange's view as a whole, for a step whose signature `reads_any`

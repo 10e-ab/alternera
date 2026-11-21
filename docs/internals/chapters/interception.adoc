@@ -7865,14 +7865,20 @@ body, by the step's direction: `replace`, `append`, `prepend`,
 `regex_replace`, and on a JSON object `json_set`, `json_remove`,
 `json_rename` and `json_merge`, stored as `{"action": "json_set", "field": …, "value": …}`
 without a `type`. `Plugins.Transform.Body` holds the operations as pure
-functions on the decoded body; `Plugins.Transform.Body.validate/1`
+functions on the body: the JSON ones edit its document
+(xref:plugins.adoc#plugin-sdk-json-doc-edits[`Plugin.JsonDoc`'s edits]),
+taken from the steps before (the one the exchange keeps for the body)
+or built by the first JSON action, carried to the ones after it until a
+text action replaces the bytes, and noted for the steps after (as is a
+verdict that the body is not JSON, so that none of the step's JSON
+actions scans it twice); `Plugins.Transform.Body.validate/1`
 refuses one that would always be skipped (an unknown action, a pattern
 that does not compile, a JSON operation without a field, a `json_rename`
 without a `to`, a merge value
 that is not an object). A Rewrite step, which rewrites the head, refuses
-a `body` transformation. JSON is
-decoded with ordered objects, so keys keep their order and only what the
-transformation names changes.
+a `body` transformation. Keys keep their order, only the values an
+action changes are written (compact), and the rest of the body keeps its
+bytes.
 
 The body phases are plugin phases like the others, so the codecs do not
 know about transformations: they hold a body when
@@ -8454,7 +8460,13 @@ body): a kept one stays while the step leaves its body the very term it
 was (`===`, so the check compares no bytes), and goes when the step
 replaced the body, so the old bytes are not held for it; a document the
 step built is kept only when `JsonDoc.reads?/2` holds for the body the
-step left (the same file, or the same bytes). At the end of the phase
+step left (the same file, or the same bytes). A step that writes a field
+of the body through `Location.write/3` (Set) notes the edited document,
+which reads the new body, so the step after it finds the body indexed;
+a Transform step with JSON actions does the same with the document it
+leaves (`Transform.Filter`, given the step's inputs, takes the kept
+document and notes its own at `finish/1`, which runs in the step's call
+because such a step always holds its body). At the end of the phase
 `run_body/6` drops the response body's document, and the request body's
 when the request body is not kept for the response
 (`keep_request_body?/1`, `over_number?/2`). `with_view/4` puts the exchange's documents in a step's view

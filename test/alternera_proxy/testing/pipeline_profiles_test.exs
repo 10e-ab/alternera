@@ -88,16 +88,18 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     ProxyUser |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
   end
 
-  test "profiles/0 lists the sixteen profiles" do
+  test "profiles/0 lists the eighteen profiles" do
     assert PipelineProfiles.profiles() ==
              ~w(none headers transform:stream transform:full script:stream script:full
                 branching request_step secrets secrets:body large_body:request upstream
-                response_cache json_path:auto json_path:off json_path:always)
+                response_cache json_path:auto json_path:off json_path:always json_write:auto
+                json_write:off)
   end
 
   for profile <- ~w(none headers transform:stream transform:full script:stream script:full
                     branching request_step secrets secrets:body large_body:request upstream
-                    response_cache json_path:auto json_path:off json_path:always),
+                    response_cache json_path:auto json_path:off json_path:always json_write:auto
+                    json_write:off),
       mode <- ["interpreted", "compiled"] do
     test "#{profile} installs and removes cleanly #{mode}", %{tenant_id: tenant_id} do
       profile = unquote(profile)
@@ -132,7 +134,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
       assert Ash.get!(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled ==
                profile in ~w(transform:stream transform:full script:stream script:full
                              large_body:request secrets:body json_path:auto json_path:off
-                             json_path:always)
+                             json_path:always json_write:auto json_write:off)
 
       if mode == "compiled" do
         assert is_integer(version)

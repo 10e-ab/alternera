@@ -219,6 +219,629 @@ defmodule AlterneraProxy.Plugin.JsonDoc do
     end
   end
 
+  ## Edits
+
+  @doc """
+  The document's text, once it is in memory (an `{:inline, text}` source,
+  or `in_memory/2` of a file's).
+  """
+  @spec text(t()) :: binary()
+  def text(%__MODULE__{source: {:inline, text}}), do: text
+
+  @doc """
+  Sets the value at `segments` to `value`, as `JsonPath.put/3` sets it in
+  the decoded text: a key that is there is replaced where it stands (the
+  first of a repeated one), a new one is appended to its object, a missing
+  or null key on the way gets an object, and a scalar in the way, an array
+  index that is not there or the root (`[]`) is an error with
+  `JsonPath.put/3`'s reason. Only the value's bytes change: the rest of the
+  text keeps its own, whitespace and number spellings included, and the
+  new value is written compact. The text must be in memory (`text/1`).
+  """
+  @spec put(t(), JsonPath.segments(), term()) :: {:ok, t()} | {:error, String.t()}
+  def put(_doc, [], _value), do: {:error, "no field"}
+
+  def put(%__MODULE__{} = doc, segments, value) do
+    with {:ok, raw} <- encode_json(value), do: put_raw(doc, segments, raw)
+  end
+
+  @doc """
+  Removes the value at `segments`: every member of its object with the
+  last key, or the one array element the last index names. A path that is
+  not there, or the root, leaves the document as it is.
+  """
+  @spec remove(t(), JsonPath.segments()) :: {:ok, t()}
+  def remove(%__MODULE__{} = doc, []), do: {:ok, doc}
+
+  def remove(%__MODULE__{} = doc, segments) do
+    {parent, [last]} = Enum.split(segments, -1)
+    reader = inline_reader(doc)
+
+    case walk_chain(doc, reader, root_start(doc), parent, []) do
+      {:ok, at, chain} ->
+        case next(reader, at) do
+          {?{, _pos, _reader} -> {:ok, remove_members(doc, at, chain, last)}
+          {?[, _pos, _reader} -> {:ok, remove_element(doc, at, chain, last)}
+          _scalar -> {:ok, doc}
+        end
+
+      :error ->
+        {:ok, doc}
+    end
+  end
+
+  @doc """
+  Moves the value at `from` to `to`. Within one object the key is renamed
+  where it stands, and a member already named as the new key is removed;
+  anywhere else the value is removed (`remove/2`) and its bytes set at `to`
+  (`put/3`'s rules). `{:error, :not_found}` when `from` is not there, and
+  `{:error, "no field"}` for the root as either path.
+  """
+  @spec rename(t(), JsonPath.segments(), JsonPath.segments()) ::
+          {:ok, t()} | {:error, :not_found | String.t()}
+  def rename(_doc, from, to) when from == [] or to == [], do: {:error, "no field"}
+
+  def rename(%__MODULE__{} = doc, from, to) do
+    reader = inline_reader(doc)
+
+    case walk_chain(doc, reader, root_start(doc), from, []) do
+      :error -> {:error, :not_found}
+      {:ok, _at, _chain} when from == to -> {:ok, doc}
+      {:ok, at, _chain} -> move(doc, reader, at, from, to)
+    end
+  end
+
+  defp move(doc, reader, at, from, to) do
+    {parent, [old]} = Enum.split(from, -1)
+    {:ok, parent_at, chain} = walk_chain(doc, reader, root_start(doc), parent, [])
+
+    case {Enum.split(to, -1), next(reader, parent_at)} do
+      {{^parent, [new]}, {?{, _pos, _reader}} ->
+        doc = remove_members(doc, parent_at, chain, new)
+        {:ok, member} = first_member(doc, inline_reader(doc), parent_at, old)
+        {:ok, splice(doc, member.kpos, member.kstop, encode_key(new), [parent_at | chain], 0)}
+
+      _elsewhere ->
+        {stop, _reader} = value_stop(doc, reader, at)
+        raw = binary_part(text(doc), at, stop - at)
+        {:ok, doc} = remove(doc, from)
+        put_raw(doc, to, raw)
+    end
+  end
+
+  @doc """
+  Merges `patch` into the root object, as `Transform` merges: a key whose
+  value is an object on both sides is merged into, recursively; any other
+  is set (`put/3`). The root must be an object.
+  """
+  @spec merge(t(), Jason.OrderedObject.t()) :: {:ok, t()} | {:error, String.t()}
+  def merge(%__MODULE__{} = doc, %Jason.OrderedObject{values: patch}),
+    do: merge_at(doc, [], patch)
+
+  @doc "Whether the root value is an object."
+  @spec object?(t()) :: boolean()
+  def object?(%__MODULE__{} = doc) do
+    with_reader(doc, fn reader -> match?({?{, _pos, _reader}, next(reader, root_start(doc))) end)
+  end
+
+  # One splice per object merged into: the values it replaces and the
+  # members it adds go in at once (`splice_many/4`), then the objects on
+  # both sides are merged into, each with its own. A patch that names a
+  # key twice goes key by key (`merge_each/3`), so the later one wins as
+  # `put/3` would have it.
+  defp merge_at(doc, path, patch) do
+    keys = Enum.map(patch, &elem(&1, 0))
+
+    if length(Enum.uniq(keys)) == length(keys),
+      do: merge_object(doc, path, patch),
+      else: merge_each(doc, path, patch)
+  end
+
+  defp merge_object(doc, path, patch) do
+    reader = inline_reader(doc)
+    {:ok, object, chain} = walk_chain(doc, reader, root_start(doc), path, [])
+    {members, last} = members(doc, reader, object)
+    first = members |> Enum.reverse() |> Map.new(&{&1.key, &1})
+
+    with {:ok, edits, added, nested} <- merge_plan(reader, first, patch) do
+      edits = if added == [], do: edits, else: [added_members(object, last, added) | edits]
+
+      doc =
+        if edits == [], do: doc, else: splice_many(doc, edits, [object | chain], length(added))
+
+      Enum.reduce_while(nested, {:ok, doc}, fn {key, value}, {:ok, doc} ->
+        case merge_at(doc, path ++ [key], value.values) do
+          {:ok, doc} -> {:cont, {:ok, doc}}
+          {:error, _reason} = error -> {:halt, error}
+        end
+      end)
+    end
+  end
+
+  # The patch against the object's members (each key's first): the values
+  # to replace, the members to add (in the patch's order) and the objects
+  # to merge into.
+  defp merge_plan(reader, first, patch) do
+    patch
+    |> Enum.reduce_while({:ok, [], [], []}, fn {key, value}, {:ok, edits, added, nested} ->
+      case Map.fetch(first, key) do
+        {:ok, m} ->
+          if match?(%Jason.OrderedObject{}, value) and object?(reader, m.vpos),
+            do: {:cont, {:ok, edits, added, [{key, value} | nested]}},
+            else: replace_member(m, value, edits, added, nested)
+
+        :error ->
+          case encode_json(value) do
+            {:ok, raw} -> {:cont, {:ok, edits, [{key, raw} | added], nested}}
+            {:error, _reason} = error -> {:halt, error}
+          end
+      end
+    end)
+    |> case do
+      {:ok, edits, added, nested} ->
+        {:ok, edits, Enum.reverse(added), Enum.reverse(nested)}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp object?(reader, pos), do: match?({?{, _pos, _reader}, next(reader, pos))
+
+  defp replace_member(m, value, edits, added, nested) do
+    case encode_json(value) do
+      {:ok, raw} -> {:cont, {:ok, [{m.vpos, m.vstop, raw} | edits], added, nested}}
+      {:error, _reason} = error -> {:halt, error}
+    end
+  end
+
+  # The members a merge adds, after the object's last one or inside an
+  # empty one, as one edit.
+  defp added_members(object, last, added) do
+    at = last || object + 1
+
+    text =
+      added
+      |> Enum.with_index()
+      |> Enum.map(fn {{key, raw}, i} ->
+        [if(i == 0 and is_nil(last), do: "", else: ","), encode_key(key), ":", raw]
+      end)
+
+    {at, at, text}
+  end
+
+  defp merge_each(doc, path, patch) do
+    Enum.reduce_while(patch, {:ok, doc}, fn {key, value}, {:ok, doc} ->
+      at = path ++ [key]
+
+      result =
+        if match?(%Jason.OrderedObject{}, value) and object_at?(doc, at),
+          do: merge_at(doc, at, value.values),
+          else: put(doc, at, value)
+
+      case result do
+        {:ok, doc} -> {:cont, {:ok, doc}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp object_at?(doc, at) do
+    reader = inline_reader(doc)
+
+    case walk_chain(doc, reader, root_start(doc), at, []) do
+      {:ok, pos, _chain} -> match?({?{, _pos, _reader}, next(reader, pos))
+      :error -> false
+    end
+  end
+
+  defp put_raw(_doc, [], _raw), do: {:error, "no field"}
+
+  defp put_raw(doc, segments, raw) do
+    case find(doc, inline_reader(doc), root_start(doc), segments, []) do
+      {:found, start, stop, chain} ->
+        {:ok, splice(doc, start, stop, raw, chain, 0)}
+
+      {:null, start, stop, rest, chain} ->
+        {:ok, splice(doc, start, stop, nest(rest, raw), chain, 0)}
+
+      {:missing, at, empty?, key, rest, chain} ->
+        text = [if(empty?, do: "", else: ","), encode_key(key), ":", nest(rest, raw)]
+        {:ok, splice(doc, at, at, text, chain, 1)}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  # Where `segments` lands for a write, with the containers walked through,
+  # innermost first: the value there, a null member to replace with
+  # objects, or the place a missing member goes (after its object's last
+  # member, or inside an empty one).
+  defp find(doc, reader, pos, [segment | rest], chain) do
+    case next(reader, pos) do
+      {?{, _pos, _reader} ->
+        case each_member(doc, reader, pos, fn m -> m.key == segment end) do
+          {:found, m} -> found_value(doc, reader, m.vpos, m.vstop, rest, [pos | chain], true)
+          {:done, nil} -> {:missing, pos + 1, true, segment, rest, [pos | chain]}
+          {:done, last} -> {:missing, last, false, segment, rest, [pos | chain]}
+        end
+
+      {?[, _pos, _reader} ->
+        case element_at(doc, reader, pos, segment) do
+          {:ok, start, stop} -> found_value(doc, reader, start, stop, rest, [pos | chain], false)
+          :error -> {:error, "no array element #{segment}"}
+        end
+
+      _scalar ->
+        {:error, "#{segment} is not inside an object or array"}
+    end
+  end
+
+  defp found_value(_doc, _reader, start, stop, [], chain, _member?),
+    do: {:found, start, stop, chain}
+
+  defp found_value(doc, reader, start, stop, rest, chain, true) do
+    if null?(reader, start, stop),
+      do: {:null, start, stop, rest, chain},
+      else: find(doc, reader, start, rest, chain)
+  end
+
+  defp found_value(doc, reader, start, _stop, rest, chain, false),
+    do: find(doc, reader, start, rest, chain)
+
+  defp null?(reader, start, stop),
+    do: stop - start == 4 and elem(read(reader, start, 4), 0) == "null"
+
+  # The value at `segments` through first occurrences, with the containers
+  # walked through, innermost first.
+  defp walk_chain(_doc, _reader, pos, [], chain), do: {:ok, pos, chain}
+
+  defp walk_chain(doc, reader, pos, [segment | rest], chain) do
+    case next(reader, pos) do
+      {?{, _pos, _reader} ->
+        case first_member(doc, reader, pos, segment) do
+          {:ok, m} -> walk_chain(doc, reader, m.vpos, rest, [pos | chain])
+          :error -> :error
+        end
+
+      {?[, _pos, _reader} ->
+        case element_at(doc, reader, pos, segment) do
+          {:ok, start, _stop} -> walk_chain(doc, reader, start, rest, [pos | chain])
+          :error -> :error
+        end
+
+      _scalar ->
+        :error
+    end
+  end
+
+  defp first_member(doc, reader, object, key) do
+    case each_member(doc, reader, object, fn m -> m.key == key end) do
+      {:found, m} -> {:ok, m}
+      {:done, _last} -> :error
+    end
+  end
+
+  # The members of the object at `object` in order, until `wanted?` holds
+  # for one: `{:found, member}`, or `{:done, last}` with the offset after
+  # the last member's value (nil for an empty object). A member is its
+  # key's text and offsets, its value's, and `prev`, the offset after the
+  # value before it (nil for the first).
+  defp each_member(doc, reader, object, wanted?),
+    do: members_from(doc, reader, object + 1, nil, wanted?)
+
+  defp members_from(doc, reader, from, prev, wanted?) do
+    case member_at(doc, reader, from, prev) do
+      {:member, m} ->
+        cond do
+          wanted?.(m) ->
+            {:found, m}
+
+          after_member(reader, m.vstop) == :close ->
+            {:done, m.vstop}
+
+          true ->
+            members_from(doc, reader, elem(after_member(reader, m.vstop), 1), m.vstop, wanted?)
+        end
+
+      :close ->
+        {:done, prev}
+    end
+  end
+
+  # Every member of the object at `object`, in order, and the offset after
+  # the last one's value (nil for an empty object).
+  defp members(doc, reader, object), do: collect_members(doc, reader, object + 1, nil, [])
+
+  defp collect_members(doc, reader, from, prev, acc) do
+    case member_at(doc, reader, from, prev) do
+      {:member, m} ->
+        case after_member(reader, m.vstop) do
+          {:more, from} -> collect_members(doc, reader, from, m.vstop, [m | acc])
+          :close -> {Enum.reverse([m | acc]), m.vstop}
+        end
+
+      :close ->
+        {Enum.reverse(acc), prev}
+    end
+  end
+
+  # The member that starts at or after `from` (after a `{` or a comma), or
+  # `:close` at the object's end.
+  defp member_at(doc, reader, from, prev) do
+    case next(reader, from) do
+      {?", kpos, _reader} ->
+        {kstop, _reader} = value_stop(doc, reader, kpos)
+        {raw, _reader} = read(reader, kpos, kstop - kpos)
+        {?:, colon, _reader} = next(reader, kstop)
+        {_first, vpos, _reader} = next(reader, colon + 1)
+        {vstop, _reader} = value_stop(doc, reader, vpos)
+
+        {:member,
+         %{key: key(raw), kpos: kpos, kstop: kstop, vpos: vpos, vstop: vstop, prev: prev}}
+
+      {?}, _close, _reader} ->
+        :close
+    end
+  end
+
+  defp after_member(reader, vstop) do
+    case next(reader, vstop) do
+      {?,, comma, _reader} -> {:more, comma + 1}
+      {?}, _close, _reader} -> :close
+    end
+  end
+
+  defp element_at(doc, reader, array, segment) do
+    with {i, ""} when i >= 0 <- Integer.parse(segment),
+         {:ok, at, skip, _reader} <- element_start(doc, reader, array, i),
+         {:ok, start, _reader} <- skip_elements(doc, reader, at, skip) do
+      {stop, _reader} = value_stop(doc, reader, start)
+      {:ok, start, stop}
+    else
+      _missing -> :error
+    end
+  end
+
+  # Every member named `key`, one at a time: with the comma before it, or
+  # after it for the first.
+  defp remove_members(doc, object, chain, key) do
+    reader = inline_reader(doc)
+
+    case first_member(doc, reader, object, key) do
+      {:ok, m} ->
+        {start, stop} = span(reader, m.prev, m.kpos, m.vstop)
+
+        doc
+        |> splice(start, stop, "", [object | chain], -1)
+        |> remove_members(object, chain, key)
+
+      :error ->
+        doc
+    end
+  end
+
+  defp remove_element(doc, array, chain, segment) do
+    reader = inline_reader(doc)
+
+    case element_at(doc, reader, array, segment) do
+      {:ok, start, stop} ->
+        {i, ""} = Integer.parse(segment)
+
+        prev =
+          if i > 0 do
+            {:ok, _start, prev} = element_at(doc, reader, array, Integer.to_string(i - 1))
+            prev
+          end
+
+        {from, to} = span(reader, prev, start, stop)
+        splice(doc, from, to, "", [array | chain], -1)
+
+      :error ->
+        doc
+    end
+  end
+
+  # What removing a child takes: from the end of the one before it, or for
+  # the first, up to the start of the one after it, or the child alone.
+  defp span(_reader, prev, _start, stop) when is_integer(prev), do: {prev, stop}
+
+  defp span(reader, nil, start, stop) do
+    case next(reader, stop) do
+      {?,, comma, _reader} ->
+        {_first, following, _reader} = next(reader, comma + 1)
+        {start, following}
+
+      _close ->
+        {start, stop}
+    end
+  end
+
+  defp encode_json(value) do
+    case Jason.encode(value) do
+      {:ok, text} -> {:ok, text}
+      {:error, error} -> {:error, "the value is not JSON (#{Exception.message(error)})"}
+    end
+  end
+
+  defp encode_key(key), do: Jason.encode!(key)
+
+  # `raw` under objects for the keys `segments` names.
+  defp nest([], raw), do: raw
+  defp nest([segment | rest], raw), do: ["{", encode_key(segment), ":", nest(rest, raw), "}"]
+
+  defp inline_reader(%__MODULE__{source: {:inline, text}}), do: {:inline, text}
+
+  defp inline_reader(%__MODULE__{source: source}),
+    do:
+      raise(ArgumentError,
+        message: "a JsonDoc is edited in memory (in_memory/2), not over #{inspect(source)}"
+      )
+
+  # The bytes from `start` to `stop` replaced with `insert`, and the index
+  # brought to the new text without a scan (`reindex/6`). `chain` is the
+  # containers around the edit, innermost first; `children` how many
+  # children the innermost one gained (1) or lost (-1).
+  defp splice(doc, start, stop, insert, chain, children),
+    do: splice_many(doc, [{start, stop, insert}], chain, children)
+
+  # Several edits that do not overlap, all inside the innermost container
+  # of `chain`, made in one copy of the text: `children` is what that
+  # container gained or lost by all of them.
+  defp splice_many(%__MODULE__{source: {:inline, text}} = doc, edits, chain, children) do
+    reader = {:inline, text}
+    stops = Enum.map(chain, fn at -> {at, elem(value_stop(doc, reader, at), 0)} end)
+
+    edits =
+      edits
+      |> Enum.map(fn {start, stop, insert} -> {start, stop, IO.iodata_to_binary(insert)} end)
+      |> Enum.sort_by(&elem(&1, 0))
+
+    {parts, from} =
+      Enum.reduce(edits, {[], 0}, fn {start, stop, insert}, {parts, from} ->
+        {[insert, binary_part(text, from, start - from) | parts], stop}
+      end)
+
+    new_text =
+      IO.iodata_to_binary(Enum.reverse([binary_part(text, from, byte_size(text) - from) | parts]))
+
+    delta =
+      Enum.reduce(edits, 0, fn {start, stop, insert}, d ->
+        d + byte_size(insert) - (stop - start)
+      end)
+
+    index = reindex(doc.index, new_text, edits, delta, stops, children)
+    %{doc | source: {:inline, new_text}, index: index}
+  end
+
+  # The index of the text after the edits, as `JsonIndex.build/2` would
+  # make it: entries before an edit kept, those inside it dropped, those
+  # after it moved, those around it stretched (the edits taken from the
+  # last to the first, so that each one's offsets are still the old
+  # text's); the inserted values' entries found in the inserted text
+  # alone; and each container around the edits given an entry when it
+  # grows to `min_entry_bytes`, losing it when it shrinks below, and its
+  # children counted again when it gained or lost some or newly has an
+  # entry.
+  defp reindex(index, text, edits, delta, stops, children) do
+    {min, every, size, {root_start, root_stop}, entries} = JsonIndex.parts(index)
+
+    entries =
+      edits
+      |> Enum.reverse()
+      |> Enum.reduce(entries, fn {start, stop, insert}, entries ->
+        moved = byte_size(insert) - (stop - start)
+
+        Enum.flat_map(entries, &carry(&1, start, stop, moved)) ++
+          JsonIndex.entries_of(insert, start, min_entry_bytes: min, checkpoint_every: every)
+      end)
+
+    by_start = Map.new(entries, fn {s, e, n, cps} -> {s, {e, n, cps}} end)
+    reader = {:inline, text}
+
+    by_start =
+      stops
+      |> Enum.with_index()
+      |> Enum.reduce(by_start, fn {{at, old_stop}, i}, by_start ->
+        recount? = i == 0 and children != 0
+        fit_container(reader, by_start, {min, every}, at, old_stop + delta, recount?)
+      end)
+
+    entries =
+      by_start
+      |> Enum.map(fn {s, {e, n, cps}} -> {s, e, n, cps} end)
+      |> Enum.sort_by(&elem(&1, 0))
+
+    JsonIndex.assemble({min, every, size + delta, {root_start, root_stop + delta}, entries})
+  end
+
+  # An entry before the edit as it was, one after it moved, one inside it
+  # gone, one around it stretched (its checkpoints inside the edit dropped:
+  # its children are counted again, `fit_container/6`).
+  defp carry({s, e, n, cps} = entry, start, stop, delta) do
+    cond do
+      e <= start ->
+        [entry]
+
+      s >= stop ->
+        [{s + delta, e + delta, n, Enum.map(cps, &(&1 + delta))}]
+
+      s >= start ->
+        []
+
+      true ->
+        cps =
+          for cp <- cps, cp <= start or cp >= stop, do: if(cp >= stop, do: cp + delta, else: cp)
+
+        [{s, e + delta, n, cps}]
+    end
+  end
+
+  # A container around the edit, now ending at `stop`: no entry below
+  # `min_entry_bytes`, its children counted again when it gained or lost
+  # one (`recount?`) or newly has an entry, its stretched entry otherwise.
+  defp fit_container(reader, by_start, {min, every}, at, stop, recount?) do
+    cond do
+      stop - at < min ->
+        Map.delete(by_start, at)
+
+      recount? or not Map.has_key?(by_start, at) ->
+        {n, cps} = count_children(reader, by_start, min, every, at)
+        Map.put(by_start, at, {stop, n, cps})
+
+      true ->
+        by_start
+    end
+  end
+
+  # The children of the container at `at` and the offset of every
+  # `every`-th (an object's member at its key), as the scan counts them,
+  # with the entries in `by_start` for the large values among them.
+  defp count_children(reader, by_start, min, every, at) do
+    {first, _pos, _reader} = next(reader, at)
+    children_from(reader, by_start, min, every, first == ?{, at + 1, 0, [])
+  end
+
+  defp children_from(reader, by_start, min, every, object?, from, n, cps) do
+    case next(reader, from) do
+      {close, _pos, _reader} when close in [?}, ?]] ->
+        {n, Enum.reverse(cps)}
+
+      {_first, child, _reader} ->
+        cps = if rem(n, every) == 0, do: [child | cps], else: cps
+        stop = child_stop(reader, by_start, min, object?, child)
+
+        case next(reader, stop) do
+          {?,, comma, _reader} ->
+            children_from(reader, by_start, min, every, object?, comma + 1, n + 1, cps)
+
+          {_close, _pos, _reader} ->
+            {n + 1, Enum.reverse(cps)}
+        end
+    end
+  end
+
+  defp child_stop(reader, by_start, min, true, key) do
+    {?:, colon, _reader} = next(reader, stop_at(reader, by_start, min, key))
+    {_first, value, _reader} = next(reader, colon + 1)
+    stop_at(reader, by_start, min, value)
+  end
+
+  defp child_stop(reader, by_start, min, false, element),
+    do: stop_at(reader, by_start, min, element)
+
+  defp stop_at(reader, by_start, min, pos) do
+    case by_start do
+      %{^pos => {stop, _children, _cps}} ->
+        stop
+
+      _small ->
+        {window, _reader} = read(reader, pos, min)
+        pos + value_length(window)
+    end
+  end
+
   ## The walk
 
   defp walk(doc, reader, pos, []) do

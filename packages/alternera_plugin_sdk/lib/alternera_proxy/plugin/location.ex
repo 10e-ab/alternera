@@ -1455,12 +1455,18 @@ defmodule AlterneraProxy.Plugin.Location do
     end
   end
 
+  # A field of a JSON body is written through the body's document
+  # (`JsonDoc.put/3`, `JsonPath.put/3`'s rules): only the field's bytes
+  # change, the rest of the body keeps its own, and the document is
+  # brought to the new text without a scan. The edited document goes in
+  # the view, so the step's next path read or write of the body uses it,
+  # and is noted for the host to keep with the new body (`build_doc/4`'s
+  # terms).
   def write(%{in: kind, path: path} = location, value, view) when kind in @bodies do
     with {:ok, body} <- held(view, location),
-         {:ok, json} <- body_json(as_binary(body)),
-         {:ok, json} <- JsonPath.put(json, path, value),
-         {:ok, text} <- encode(json) do
-      {:ok, Map.put(view, kind, text)}
+         {:ok, doc} <- doc_to_edit(view, kind, body),
+         {:ok, doc} <- JsonDoc.put(doc, path, value) do
+      {:ok, edited(view, kind, doc)}
     end
   end
 
@@ -1697,13 +1703,79 @@ defmodule AlterneraProxy.Plugin.Location do
     end
   end
 
-  # An empty body takes a field as the first key of a new object.
-  defp body_json(""), do: {:ok, %Jason.OrderedObject{values: []}}
+  @doc """
+  The document of the body `kind` to edit, its text in memory: the one
+  the view carries for this very body, or one built here (noted as
+  `read/2` notes it, a body that is not JSON as such). An empty body is
+  an empty object, so a field written to it is the first key of a new
+  one. A plugin that edits a body through `JsonDoc` itself starts here,
+  and hands the result to `edited/3`.
+  """
+  @spec doc_to_edit(view(), :request_body | :response_body, term()) ::
+          {:ok, JsonDoc.t()} | {:error, String.t()}
+  def doc_to_edit(view, kind, body) do
+    text = as_binary(body)
 
-  defp body_json(body) do
-    case JsonPath.decode(body) do
-      {:ok, json} -> {:ok, json}
-      {:error, _reason} -> {:error, "the body is not JSON"}
+    case kept_doc(view, kind, body) do
+      %JsonDoc{} = doc ->
+        {:ok, doc}
+
+      {:not_json, _source} ->
+        not_json()
+
+      nil when text == "" ->
+        JsonDoc.open("{}")
+
+      nil ->
+        case JsonDoc.open(text) do
+          {:ok, doc} ->
+            {:ok, doc}
+
+          {:error, :not_json} ->
+            note_built(view, kind, JsonDoc.not_json(body))
+            not_json()
+        end
+    end
+  end
+
+  @doc """
+  The document the view carries for this very `body` of `kind`, its text
+  in memory, or the verdict that the body is not JSON; nil when it
+  carries neither. Builds nothing: a plugin that edits a body through
+  `JsonDoc` in a way of its own starts from this, opening the body
+  itself when it is nil, and notes what it made (`note_doc/3`).
+  """
+  @spec kept_doc(view(), :request_body | :response_body, term()) :: JsonDoc.verdict() | nil
+  def kept_doc(view, kind, body) do
+    case doc_for(view, kind, body) do
+      %JsonDoc{} = doc -> JsonDoc.in_memory(doc, as_binary(body))
+      other -> other
+    end
+  end
+
+  @doc """
+  Notes a document (or a not-JSON verdict) for the body `kind`, for the
+  host to keep with the body the step leaves (`JsonDoc.note_built/2`):
+  only in a view the host built, and not where the pipeline turned the
+  body's index off. The host keeps it only if it reads that body.
+  """
+  @spec note_doc(view(), :request_body | :response_body, JsonDoc.verdict()) :: :ok
+  def note_doc(view, kind, doc), do: note_built(view, kind, doc)
+
+  @doc """
+  The view with the body `kind` set to an edited document's text, the
+  document beside it for the step's next read and noted for the host to
+  keep with the new body; where the pipeline turned the body's index off,
+  no document is kept for it at all.
+  """
+  @spec edited(view(), :request_body | :response_body, JsonDoc.t()) :: view()
+  def edited(view, kind, %JsonDoc{} = doc) do
+    note_built(view, kind, doc)
+    view = Map.put(view, kind, JsonDoc.text(doc))
+
+    case view do
+      %{json_index: %{^kind => :off}} -> Map.put(view, :json_docs, Map.delete(docs(view), kind))
+      _keep -> Map.put(view, :json_docs, Map.put(docs(view), kind, doc))
     end
   end
 

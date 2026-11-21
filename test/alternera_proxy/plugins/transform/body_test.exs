@@ -154,14 +154,25 @@ defmodule AlterneraProxy.Plugins.Transform.BodyTest do
     end
   end
 
-  describe "re-encoding" do
+  describe "untouched bytes" do
     test "a duplicated key stays twice; set changes the first, remove removes both" do
       input = ~s({"a":1,"a":2,"b":1e3})
 
       assert run(input, [body("json_set", %{"field" => "a", "value" => "9"})]) ==
-               {~s({"a":9,"a":2,"b":1.0e3}), []}
+               {~s({"a":9,"a":2,"b":1e3}), []}
 
-      assert run(input, [body("json_remove", %{"field" => "a"})]) == {~s({"b":1.0e3}), []}
+      assert run(input, [body("json_remove", %{"field" => "a"})]) == {~s({"b":1e3}), []}
+    end
+
+    test "only the values an action changes are written; the rest keeps its bytes" do
+      input = ~s({ "price": 1.50,\n  "name": "Caf\\u00e9", "tags": ["a"] })
+
+      assert run(input, [
+               body("json_set", %{"field" => "price", "value" => "2"}),
+               body("json_merge", %{"value" => ~s({"extra": {"x": 1}})}),
+               body("json_rename", %{"field" => "tags", "to" => "labels"})
+             ]) ==
+               {~s({ "price": 2,\n  "name": "Caf\\u00e9", "labels": ["a"],"extra":{"x":1} }), []}
     end
   end
 
@@ -204,6 +215,44 @@ defmodule AlterneraProxy.Plugins.Transform.BodyTest do
 
       assert {:error, _} = Transform.Body.validate(body("json_rename", %{"to" => "a"}))
       assert {:error, _} = Transform.Body.validate(body("xml_set", %{}))
+    end
+  end
+
+  describe "apply_with_doc/3" do
+    alias AlterneraProxy.Plugin.JsonDoc
+
+    test "edits the document it is given and answers the one it leaves" do
+      text = ~s({"a": 1.50, "b": 2})
+      {:ok, doc} = JsonDoc.open(text)
+
+      assert {body, %JsonDoc{} = left, []} =
+               Transform.Body.apply_with_doc(
+                 text,
+                 [body("json_set", %{"field" => "b", "value" => "3"})],
+                 doc
+               )
+
+      assert body == ~s({"a": 1.50, "b": 3})
+      assert JsonDoc.reads?(left, body)
+
+      # A text action replaces the bytes: no document is left for them.
+      assert {_body, nil, []} =
+               Transform.Body.apply_with_doc(text, [body("append", %{"value" => " "})], doc)
+    end
+
+    test "answers the verdict that a body is not JSON, and every JSON action skips on it" do
+      actions = [
+        body("json_set", %{"field" => "a", "value" => "1"}),
+        body("json_remove", %{"field" => "b"})
+      ]
+
+      assert {"nope", {:not_json, _source} = verdict, skipped} =
+               Transform.Body.apply_with_doc("nope", actions, nil)
+
+      assert Enum.map(skipped, & &1.reason) == ["body is not JSON", "body is not JSON"]
+
+      assert {"nope", ^verdict, _skipped} =
+               Transform.Body.apply_with_doc("nope", actions, verdict)
     end
   end
 end

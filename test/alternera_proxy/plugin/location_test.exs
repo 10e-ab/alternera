@@ -1,6 +1,7 @@
 defmodule AlterneraProxy.Plugin.LocationTest do
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.Response
@@ -460,6 +461,35 @@ defmodule AlterneraProxy.Plugin.LocationTest do
 
       assert {:error, "the response body is not held"} =
                Location.write(parse!(%{"in" => "response_body"}), "x", view())
+    end
+
+    # A body field is written through the body's document: the view's for
+    # these bytes when it carries one, and the edited one goes in the view
+    # and is noted for the host.
+    test "a body field written through the document keeps the body's other bytes" do
+      body = ~s({ "user" : {"id": 1.50},\n  "items": [] })
+      {:ok, doc} = JsonDoc.open(body)
+      at = parse!(%{"in" => "request_body", "path" => "user.name"})
+      JsonDoc.take_built()
+
+      view = view(%{request_body: body, json_docs: %{request_body: doc}, json_index: %{}})
+      assert {:ok, v} = Location.write(at, "Ann", view)
+      assert v.request_body == ~s({ "user" : {"id": 1.50,"name":"Ann"},\n  "items": [] })
+      assert %{request_body: edited} = v.json_docs
+      assert JsonDoc.reads?(edited, v.request_body)
+      assert JsonDoc.take_built() == %{request_body: edited}
+
+      # A second write in the same step edits that document.
+      at = parse!(%{"in" => "request_body", "path" => "items.0"})
+      assert {:error, "no array element 0"} = Location.write(at, 1, v)
+
+      # Under `off` the edited document is neither kept in the view nor
+      # noted, and the one for the old body goes.
+      off = %{view | json_index: %{request_body: :off}}
+      at = parse!(%{"in" => "request_body", "path" => "user.id"})
+      assert {:ok, v} = Location.write(at, 2, off)
+      assert v.json_docs == %{}
+      assert JsonDoc.take_built() == %{}
     end
 
     test "variables take any JSON value, within limits" do

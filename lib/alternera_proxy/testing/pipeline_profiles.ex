@@ -90,6 +90,10 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
       to `off`: every Set step scans the body again.
     * `json_path:always`: the same step sets both keys to `always`: the
       index is built before the first Set step.
+    * `json_write:auto` and `json_write:off`: `json_path:auto` and
+      `json_path:off` with one more Set step first on each side, writing
+      `"lt"` and `"lu"` into record 0 (`Plugin.JsonDoc` edits): under
+      `auto` the four reads go through the edited document.
 
   ## The response-cache profiles
 
@@ -168,7 +172,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   # a run measures what its profile says (a body step on a tenant with it
   # off is skipped, "body transformations are off for this tenant").
   @body_profiles ~w(transform:stream transform:full script:stream script:full large_body:request
-                   secrets:body json_path:auto json_path:off json_path:always)
+                   secrets:body json_path:auto json_path:off json_path:always
+                   json_write:auto json_write:off)
   @caller_name "#{@name_prefix} caller"
 
   # The script profiles' sources, per side (`"req"` or `"res"`): the stream
@@ -205,12 +210,16 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
   @profiles ~w(none headers transform:stream transform:full script:stream script:full
                branching request_step secrets secrets:body large_body:request upstream
-               response_cache json_path:auto json_path:off json_path:always)
+               response_cache json_path:auto json_path:off json_path:always json_write:auto
+               json_write:off)
 
   # The records the JSON path profiles read, one per Set step: the first,
   # two inside a 100-record body (`/medium`) and one inside a 1 MiB payload
   # of 1 KiB records only.
   @json_path_records [0, 50, 99, 1000]
+  # The fields the JSON write profiles write: both into the first record,
+  # the one every array body has (a record past the end is a step error).
+  @json_write_fields ["0.lt", "0.lu"]
 
   @type mode :: :interpreted | :compiled | String.t()
 
@@ -976,7 +985,29 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   end
 
   defp definitions("json_path:" <> index, _caller, _opts)
-       when index in ["auto", "off", "always"] do
+       when index in ["auto", "off", "always"],
+       do: [{"json_path #{index}", json_path_definition(index, fn _kind -> [] end)}]
+
+  defp definitions("json_write:" <> index, _caller, _opts) when index in ["auto", "off"] do
+    # One Set step writing two fields before the four reads.
+    write = fn kind ->
+      [
+        %{
+          "plugin" => "set",
+          "settings" => %{
+            "values" =>
+              for path <- @json_write_fields do
+                %{"to" => %{"in" => kind, "path" => path}, "value" => "MARK"}
+              end
+          }
+        }
+      ]
+    end
+
+    [{"json_write #{index}", json_path_definition(index, write)}]
+  end
+
+  defp json_path_definition(index, before_reads) do
     reads = fn kind ->
       for n <- @json_path_records do
         %{
@@ -1006,14 +1037,11 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
           }
         ]
 
-    [
-      {"json_path #{index}",
-       %{
-         body_max_bytes: 0,
-         on_receive: configuration ++ reads.("request_body"),
-         on_send: reads.("response_body")
-       }}
-    ]
+    %{
+      body_max_bytes: 0,
+      on_receive: configuration ++ before_reads.("request_body") ++ reads.("request_body"),
+      on_send: before_reads.("response_body") ++ reads.("response_body")
+    }
   end
 
   # A definition written in sections (a cache node has no legacy form).

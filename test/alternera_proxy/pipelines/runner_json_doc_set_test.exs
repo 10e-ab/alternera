@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Pipelines.RunnerJsonDocSetTest do
   @moduledoc """
   Set steps that read paths out of one body, as a pipeline writes them:
-  the body is scanned once for all of them (`JsonIndex.new/1` counted by a
+  the body is scanned once for all of them (`JsonIndex.finish/1` counted by a
   call trace), whether the first step builds the document (`auto`) or the
   runner does before it (`always`). A Set step hands back its scratch,
   whose view holds a spooled body as read for it; the body after it is
@@ -17,13 +17,13 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocSetTest do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.JsonIndex
 
-  defp set_step(n, kind) do
+  defp set_step(n, kind, path \\ nil) do
     settings = %{
       "direction" => "request",
       "values" => [
         %{
           "to" => %{"in" => "vars", "name" => "v#{n}"},
-          "from" => %{"in" => kind, "path" => "#{n}.id"},
+          "from" => %{"in" => kind, "path" => path || "#{n}.id"},
           "default" => ""
         }
       ]
@@ -37,10 +37,39 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocSetTest do
     %{step | id: "set-#{n}"}
   end
 
+  defp write_step(path, value) do
+    settings = %{
+      "direction" => "request",
+      "values" => [%{"to" => %{"in" => "request_body", "path" => path}, "value" => value}]
+    }
+
+    step =
+      Runner.prepare_with(AlterneraProxy.Plugins.Set, settings, "on_receive/w", %{
+        pipeline_name: "Docs"
+      })
+
+    %{step | id: "set-w"}
+  end
+
+  defp transform_step(actions) do
+    settings = %{"direction" => "request", "actions" => actions}
+
+    step =
+      Runner.prepare_with(AlterneraProxy.Plugins.Transform, settings, "on_receive/t", %{
+        pipeline_name: "Docs"
+      })
+
+    %{step | id: "transform-t"}
+  end
+
+  defp read_step(path), do: %{set_step(0, "request_body", path) | id: "set-r"}
+
   defp body,
     do: Jason.encode!(for i <- 0..2_000, do: %{"id" => i, "pad" => String.duplicate("x", 64)})
 
-  defp scans(fun), do: calls({JsonIndex, :new, 1}, fun)
+  # A scan of a whole text ends in `JsonIndex.finish/1`; the fragment an
+  # edit inserts is indexed without one (`JsonIndex.entries_of/3`).
+  defp scans(fun), do: calls({JsonIndex, :finish, 1}, fun)
 
   defp calls({module, name, _arity} = mfa, fun) do
     :erlang.trace_pattern(mfa, true, [:local])
@@ -71,12 +100,12 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocSetTest do
     {:file, path, File.stat!(path).size}
   end
 
-  defp run(body, directives) do
+  defp run(body, directives, before \\ []) do
     pipeline = %{
       id: "00000000-0000-0000-0000-0000000000de",
       name: "Docs",
       tenant_id: nil,
-      on_receive: for(n <- [0, 50, 99, 1000], do: set_step(n, "request_body"))
+      on_receive: before ++ for(n <- [0, 50, 99, 1000], do: set_step(n, "request_body"))
     }
 
     exchange = Map.put(Runner.exchange(nil), :directives, directives)
@@ -118,6 +147,48 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocSetTest do
     not_json = "[" <> String.duplicate("x", 70_000)
     {result, scans} = scans(fn -> run(not_json, %{}) end)
     assert result.status == :cont
+    assert scans == 1
+  end
+
+  test "a Set step that writes a body field hands the steps after it the edited document" do
+    text = " " <> body()
+    {result, scans} = scans(fn -> run(text, %{}, [write_step("50.id", "changed")]) end)
+    assert result.status == :cont
+    # The write scanned the body; the four reads after it used its document.
+    assert scans == 1
+
+    # Only the field's bytes changed; the leading space is still there.
+    assert result.body == String.replace(text, ~s({"id":50,), ~s({"id":"changed",))
+  end
+
+  # A Transform step edits the body through the document the runner keeps
+  # for it, and hands the edited one on: the body is scanned once, by
+  # whichever step reads it first.
+  for {name, first} <- [read_first: true, transform_first: false] do
+    test "a Transform step edits through the kept document and hands it on (#{name})" do
+      text = ~s({"x":1,"items":) <> body() <> "}"
+      edit = transform_step([%{"action" => "json_set", "field" => "x", "value" => "2"}])
+      before = if unquote(first), do: [read_step("items.0.id"), edit], else: [edit]
+
+      {result, scans} = scans(fn -> run(text, %{}, before) end)
+      assert result.status == :cont
+      assert scans == 1
+      assert result.body == String.replace(text, ~s({"x":1,), ~s({"x":2,))
+    end
+  end
+
+  test "a Transform step remembers that a body is not JSON" do
+    not_json = "{" <> String.duplicate("x", 70_000)
+
+    edit =
+      transform_step([
+        %{"action" => "json_set", "field" => "a", "value" => "1"},
+        %{"action" => "json_remove", "field" => "b"}
+      ])
+
+    {result, scans} = scans(fn -> run(not_json, %{}, [edit]) end)
+    assert result.status == :cont
+    # The transform's first action scans; its second and the four reads after it do not.
     assert scans == 1
   end
 end

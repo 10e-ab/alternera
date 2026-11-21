@@ -66,7 +66,7 @@ defmodule AlterneraProxy.Plugins.TransformContractTest do
         ]
       })
 
-    assert {:ok, ~s({"name":"b"}), %{skipped: []}} =
+    assert {:ok, ~s({"name": "b"}), %{skipped: []}} =
              PluginTest.run_step(step, :response_body, ~s({"name": "aaa", "password": "x"}))
   end
 
