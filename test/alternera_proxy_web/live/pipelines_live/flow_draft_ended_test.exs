@@ -31,29 +31,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
   # By default the view is in the session, so it must be running. With
   # `hidden: true` the view has left it, and a session no view is in stops
   # after `:editing_idle_ms` (100 ms in test), which a slow run can pass
-  # before this join: a join that finds it stopped opens it again (from
-  # its stored draft) and joins anew. Any other exit is the test's failure.
+  # before this join: `Sessions.open_and_join/4` opens it again (from its
+  # stored draft) and joins anew.
   defp other_client(key, admin, opts) do
     if Keyword.get(opts, :hidden, false) do
-      join_reopening(key, admin, 5)
+      {:ok, pid, client, _snapshot} = Sessions.open_and_join(key, admin, mode: :edit)
+      {pid, client}
     else
       pid = Sessions.lookup(key)
       assert is_pid(pid) and Process.alive?(pid)
       {:ok, client, _snapshot} = Session.join(pid, admin, mode: :edit)
       {pid, client}
-    end
-  end
-
-  defp join_reopening(key, admin, attempts) do
-    {:ok, pid} = Sessions.open(key)
-
-    try do
-      {:ok, client, _snapshot} = Session.join(pid, admin, mode: :edit)
-      {pid, client}
-    catch
-      :exit, {reason, _call} when attempts > 1 and reason in [:normal, :noproc, :shutdown] ->
-        wait_down(pid)
-        join_reopening(key, admin, attempts - 1)
     end
   end
 

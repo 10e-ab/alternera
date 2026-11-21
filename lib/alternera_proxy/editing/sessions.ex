@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Editing.Sessions do
   require Logger
 
   alias AlterneraProxy.Editing.EndedDrafts
+  alias AlterneraProxy.Editing.Rejoin
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.SessionSupervisor
   alias AlterneraProxy.Pipelines.LoopOrphans
@@ -222,33 +223,57 @@ defmodule AlterneraProxy.Editing.Sessions do
   clients follow), else on the draft row.
   """
   @spec discard(key(), term()) :: :ok | {:error, term()}
-  def discard({tenant_id, kind, document_id} = key, actor) do
+  def discard(key, actor) do
+    # A session that stops as it is joined (its idle timer) is looked up
+    # again (`Editing.Rejoin`): gone, its draft row is discarded instead.
+    joined =
+      Rejoin.run(
+        fn -> running(key) end,
+        fn pid ->
+          with {:ok, client_id, _snapshot} <- Session.join(pid, actor, mode: :edit),
+               do: {:ok, pid, client_id}
+        end,
+        "Discard of #{inspect(key)}"
+      )
+
+    case joined do
+      {:ok, pid, client_id} ->
+        result = Session.discard(pid, client_id)
+        Session.leave(pid, client_id)
+        result
+
+      {:error, :no_session} ->
+        discard_row(key)
+
+      {:error, reason} ->
+        Logger.error("Draft #{inspect(key)} not discarded: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  defp running(key) do
     case lookup(key) do
-      nil ->
-        AlterneraProxy.Editing.Draft
-        |> Ash.Query.for_read(:by_key, %{kind: kind, document_id: document_id})
-        |> Ash.read_one(actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
-        |> case do
-          {:ok, nil} ->
-            :ok
+      nil -> {:error, :no_session}
+      pid -> {:ok, pid}
+    end
+  end
 
-          {:ok, draft} ->
-            with :ok <-
-                   Ash.destroy(draft, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id) do
-              clear_loop_orphans(key, draft.document)
-            end
+  defp discard_row({tenant_id, kind, document_id} = key) do
+    AlterneraProxy.Editing.Draft
+    |> Ash.Query.for_read(:by_key, %{kind: kind, document_id: document_id})
+    |> Ash.read_one(actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, nil} ->
+        :ok
 
-          {:error, error} ->
-            Logger.error("Draft #{inspect(key)} not read for discard: #{inspect(error)}")
-            {:error, error}
+      {:ok, draft} ->
+        with :ok <- Ash.destroy(draft, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id) do
+          clear_loop_orphans(key, draft.document)
         end
 
-      pid ->
-        with {:ok, client_id, _snapshot} <- Session.join(pid, actor, mode: :edit) do
-          result = Session.discard(pid, client_id)
-          Session.leave(pid, client_id)
-          result
-        end
+      {:error, error} ->
+        Logger.error("Draft #{inspect(key)} not read for discard: #{inspect(error)}")
+        {:error, error}
     end
   end
 
@@ -302,6 +327,36 @@ defmodule AlterneraProxy.Editing.Sessions do
   """
   @spec open(key(), keyword()) :: {:ok, pid()} | {:error, term()}
   def open(key, opts \\ []), do: open(key, opts, 5)
+
+  @doc """
+  Joins the session of `key` as `actor` (`Editing.Session.join/3`, with
+  `join_opts`), opened first (`open/2`, with `open_opts`):
+  `{:ok, pid, client_id, snapshot}`, or the error of either. A session
+  that stops on its idle timer between the two is opened and joined again
+  (`Editing.Rejoin`); one that keeps stopping gives `{:error, :stopped}`.
+  """
+  @spec open_and_join(key(), term(), keyword(), keyword()) ::
+          {:ok, pid(), String.t(), map()} | {:error, term()}
+  def open_and_join(key, actor, join_opts \\ [], open_opts \\ []) do
+    with_session(key, open_opts, fn pid ->
+      with {:ok, client_id, snapshot} <- Session.join(pid, actor, join_opts),
+           do: {:ok, pid, client_id, snapshot}
+    end)
+  end
+
+  @doc """
+  Opens the session of `key` (`open/2`) and runs `join` on it: for a
+  caller whose join is more than one `Editing.Session.join/3` (watching
+  when editing is refused, reusing a client it already has). `join` runs
+  again on a fresh session when the session stopped as it ran
+  (`Editing.Rejoin`), so it must join and read, nothing more; its result
+  is returned. An error from `open/2` is returned as it is.
+  """
+  @spec with_session(key(), keyword(), (pid() -> result)) :: result | {:error, term()}
+        when result: term()
+  def with_session(key, open_opts, join) do
+    Rejoin.run(fn -> open(key, open_opts) end, join, "Editing session #{inspect(key)}")
+  end
 
   # The registry forgets a stopped session a moment after it stopped: an
   # open in that moment finds, or is told it already started, a process

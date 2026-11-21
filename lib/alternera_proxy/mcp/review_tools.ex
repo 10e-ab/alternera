@@ -93,8 +93,7 @@ defmodule AlterneraProxy.Mcp.ReviewTools do
 
       run fn _input, context ->
         with {:ok, tenant_id} <- tenant(context),
-             {:ok, pid} <- open(tenant_id),
-             {:ok, client_id, snapshot} <- do_join(pid, context.actor) do
+             {:ok, client_id, snapshot} <- open_and_join(tenant_id, context.actor) do
           result =
             snapshot
             |> Map.drop([:tenant_id])
@@ -897,20 +896,11 @@ defmodule AlterneraProxy.Mcp.ReviewTools do
     end
   end
 
-  defp open(tenant_id) do
-    case Sessions.open(tenant_id) do
-      {:ok, pid} ->
-        {:ok, pid}
-
-      {:error, reason} ->
-        ErrorLog.log("open review session", reason)
-        {:error, "Could not open the review session: #{inspect(reason)}"}
-    end
-  end
-
-  defp do_join(pid, actor) do
-    case Session.join(pid, actor, lease: true) do
-      {:ok, client_id, snapshot} ->
+  # Opened and joined in one (`Review.Sessions.open_and_join/4`): a session
+  # that idles out between the two is opened again.
+  defp open_and_join(tenant_id, actor) do
+    case Sessions.open_and_join(tenant_id, actor, lease: true) do
+      {:ok, _pid, client_id, snapshot} ->
         {:ok, client_id, snapshot}
 
       {:error, :denied} ->
@@ -921,8 +911,8 @@ defmodule AlterneraProxy.Mcp.ReviewTools do
            "log_viewer role)"}
 
       {:error, reason} ->
-        ErrorLog.log("join review session", reason)
-        {:error, "Could not join the review session: #{inspect(reason)}"}
+        ErrorLog.log("open and join review session", reason)
+        {:error, "Could not open or join the review session: #{inspect(reason)}"}
     end
   end
 

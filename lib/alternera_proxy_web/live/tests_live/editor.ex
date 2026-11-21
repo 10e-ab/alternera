@@ -1848,25 +1848,27 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
 
     mode = if socket.assigns.read_only_access, do: :watch, else: :edit
 
-    with {:ok, pid} <- Sessions.open(key, seed: seed(given)),
-         {:ok, client_id, snapshot, watching} <- join_as(pid, user, mode) do
-      shown = shown_of(snapshot.document, socket.assigns.masking)
+    # A session that idles out as it is joined is opened again
+    # (`Sessions.with_session/3`).
+    case Sessions.with_session(key, [seed: seed(given)], &join_as(&1, user, mode)) do
+      {:ok, pid, client_id, snapshot, watching} ->
+        shown = shown_of(snapshot.document, socket.assigns.masking)
 
-      socket
-      |> assign(:editing, %{
-        pid: pid,
-        client_id: client_id,
-        key: key,
-        doc: snapshot.document,
-        shown: shown,
-        rev: snapshot.rev
-      })
-      |> assign(:editing_watching, watching)
-      |> put_read_only()
-      |> assign_snapshot_state(snapshot)
-      |> show_document(shown)
-      |> tell_session()
-    else
+        socket
+        |> assign(:editing, %{
+          pid: pid,
+          client_id: client_id,
+          key: key,
+          doc: snapshot.document,
+          shown: shown,
+          rev: snapshot.rev
+        })
+        |> assign(:editing_watching, watching)
+        |> put_read_only()
+        |> assign_snapshot_state(snapshot)
+        |> show_document(shown)
+        |> tell_session()
+
       error ->
         Logger.error(
           "TestsLive.Editor: no editing session for #{inspect(key)}, editing without one: " <>
@@ -1888,7 +1890,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   defp join_as(pid, user, mode) do
     case Session.join(pid, user, mode: mode) do
       {:ok, client_id, snapshot} ->
-        {:ok, client_id, snapshot, if(mode == :watch, do: editors(snapshot.clients))}
+        {:ok, pid, client_id, snapshot, if(mode == :watch, do: editors(snapshot.clients))}
 
       {:error, {:editor_cap, names}} ->
         Logger.warning(
@@ -1896,7 +1898,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         )
 
         case Session.join(pid, user, mode: :watch) do
-          {:ok, client_id, snapshot} -> {:ok, client_id, snapshot, names}
+          {:ok, client_id, snapshot} -> {:ok, pid, client_id, snapshot, names}
           other -> other
         end
 
@@ -1904,7 +1906,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         Logger.warning("TestsLive.Editor: editing this test was refused, watching")
 
         case Session.join(pid, user, mode: :watch) do
-          {:ok, client_id, snapshot} -> {:ok, client_id, snapshot, editors(snapshot.clients)}
+          {:ok, client_id, snapshot} -> {:ok, pid, client_id, snapshot, editors(snapshot.clients)}
           other -> other
         end
 

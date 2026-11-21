@@ -134,23 +134,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
 
     mode = if socket.assigns.read_only_access, do: :watch, else: :edit
 
-    with {:ok, pid} <- Sessions.open(key, seed: seed(given)),
-         {:ok, client_id, snapshot, watching} <- join_as(pid, user, mode) do
-      socket
-      |> assign(:editing, %{
-        pid: pid,
-        client_id: client_id,
-        key: key,
-        doc: snapshot.document,
-        rev: snapshot.rev
-      })
-      |> assign(:editing_watching, watching)
-      |> put_read_only()
-      |> assign_snapshot_state(snapshot)
-      |> show_document(snapshot.document)
-      |> tell_new_draft(key)
-      |> tell_session()
-    else
+    # A session that idles out as it is joined is opened again
+    # (`Sessions.with_session/3`).
+    case Sessions.with_session(key, [seed: seed(given)], &join_as(&1, user, mode)) do
+      {:ok, pid, client_id, snapshot, watching} ->
+        socket
+        |> assign(:editing, %{
+          pid: pid,
+          client_id: client_id,
+          key: key,
+          doc: snapshot.document,
+          rev: snapshot.rev
+        })
+        |> assign(:editing_watching, watching)
+        |> put_read_only()
+        |> assign_snapshot_state(snapshot)
+        |> show_document(snapshot.document)
+        |> tell_new_draft(key)
+        |> tell_session()
+
       {:error, {:draft_ended, info}} ->
         draft_ended(socket, key, info)
 
@@ -196,7 +198,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   defp join_as(pid, user, mode) do
     case Session.join(pid, user, mode: mode) do
       {:ok, client_id, snapshot} ->
-        {:ok, client_id, snapshot, nil}
+        {:ok, pid, client_id, snapshot, nil}
 
       {:error, {:editor_cap, names}} ->
         Editor.log(
@@ -205,7 +207,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
         )
 
         case Session.join(pid, user, mode: :watch) do
-          {:ok, client_id, snapshot} -> {:ok, client_id, snapshot, names}
+          {:ok, client_id, snapshot} -> {:ok, pid, client_id, snapshot, names}
           other -> other
         end
 

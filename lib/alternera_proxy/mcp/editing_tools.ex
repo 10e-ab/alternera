@@ -534,8 +534,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
       end
 
     with :ok <- known_document(key, actor),
-         {:ok, pid} <- open(key),
-         {:ok, client_id, snapshot} <- do_join(pid, actor, mode, kind) do
+         {:ok, _pid, client_id, snapshot} <- open_and_join(key, actor, mode, kind) do
       {_tenant, kind, document_id} = key
 
       result =
@@ -605,21 +604,12 @@ defmodule AlterneraProxy.Mcp.EditingTools do
     end
   end
 
-  defp open(key) do
-    case Sessions.open(key) do
-      {:ok, pid} ->
-        {:ok, pid}
-
-      {:error, reason} ->
-        ErrorLog.log("open editing session", reason)
-        {:error, "Could not open the editing session: #{inspect(reason)}"}
-    end
-  end
-
-  defp do_join(pid, actor, mode, kind) do
-    case Session.join(pid, actor, lease: true, mode: mode) do
-      {:ok, client_id, snapshot} ->
-        {:ok, client_id, snapshot}
+  # Opened and joined in one (`Sessions.open_and_join/4`): a session that
+  # idles out between the two is opened again.
+  defp open_and_join(key, actor, mode, kind) do
+    case Sessions.open_and_join(key, actor, lease: true, mode: mode) do
+      {:ok, pid, client_id, snapshot} ->
+        {:ok, pid, client_id, snapshot}
 
       {:error, {:editor_cap, names}} ->
         ErrorLog.log("join editing session", {:editor_cap, names})
@@ -636,8 +626,8 @@ defmodule AlterneraProxy.Mcp.EditingTools do
            "join with watch: true to read"}
 
       {:error, reason} ->
-        ErrorLog.log("join editing session", reason)
-        {:error, "Could not join the editing session: #{inspect(reason)}"}
+        ErrorLog.log("open and join editing session", reason)
+        {:error, "Could not open or join the editing session: #{inspect(reason)}"}
     end
   end
 

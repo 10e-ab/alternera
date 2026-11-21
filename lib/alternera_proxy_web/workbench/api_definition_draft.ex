@@ -50,28 +50,30 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionDraft do
     key = key(state)
     mode = if state.can_write?, do: :edit, else: :watch
 
-    with {:ok, pid} <- Sessions.open(key),
-         {:ok, client_id, snapshot, mode} <- join_as(pid, user, mode) do
-      draft = %{
-        key: key,
-        pid: pid,
-        client_id: client_id,
-        rev: snapshot.rev,
-        doc: snapshot.document,
-        mode: mode,
-        clients: Map.get(snapshot, :clients, []),
-        diverged: snapshot.diverged
-      }
+    # A session that idles out as it is joined is opened again
+    # (`Sessions.with_session/3`).
+    case Sessions.with_session(key, [], &join_as(&1, user, mode)) do
+      {:ok, pid, client_id, snapshot, mode} ->
+        draft = %{
+          key: key,
+          pid: pid,
+          client_id: client_id,
+          rev: snapshot.rev,
+          doc: snapshot.document,
+          mode: mode,
+          clients: Map.get(snapshot, :clients, []),
+          diverged: snapshot.diverged
+        }
 
-      state = Map.put(state, :draft, draft)
+        state = Map.put(state, :draft, draft)
 
-      # A draft with unsaved changes is what the tab shows; a clean one
-      # takes what the tab already changed before it joined (an inferred
-      # document handed to it as it opened).
-      if snapshot.dirty,
-        do: take(state, snapshot.document),
-        else: state |> sync_result(true) |> elem(1)
-    else
+        # A draft with unsaved changes is what the tab shows; a clean one
+        # takes what the tab already changed before it joined (an inferred
+        # document handed to it as it opened).
+        if snapshot.dirty,
+          do: take(state, snapshot.document),
+          else: state |> sync_result(true) |> elem(1)
+
       {:error, reason} ->
         Logger.error("#{@log} draft #{inspect(key)} not joined: #{inspect(reason)}")
         Map.put(state, :draft, nil)
@@ -85,7 +87,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionDraft do
   defp join_as(pid, user, mode) do
     case Session.join(pid, user, mode: mode) do
       {:ok, client_id, snapshot} ->
-        {:ok, client_id, snapshot, mode}
+        {:ok, pid, client_id, snapshot, mode}
 
       # One editor at a time (the licence), or a role that may not edit:
       # the tab reads along.

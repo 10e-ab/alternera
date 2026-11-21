@@ -1872,34 +1872,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
 
   # A client to write with: the one the flow has while its session runs,
   # the user's editor's, or one joined now. The session's draft is drawn,
-  # and observed, from then on.
+  # and observed, from then on. A session that idles out as it is joined
+  # is opened again (`Sessions.with_session/3`).
   defp ensure_client(state, user) do
     key = FlowState.draft_key(state)
 
-    with {:ok, pid} <- Sessions.open(key, seed: FlowState.draft_seed(state)),
-         {:ok, client_id, own} <- client(pid, state, user) do
-      Session.observe(pid)
+    case Sessions.with_session(key, [seed: FlowState.draft_seed(state)], fn pid ->
+           with {:ok, client_id, own} <- client(pid, state, user),
+                do: {:ok, pid, client_id, own}
+         end) do
+      {:ok, pid, client_id, own} ->
+        Session.observe(pid)
 
-      state = %{state | own_client: own}
+        state = %{state | own_client: own}
 
-      state =
-        if match?(%{session: ^pid, client_id: ^client_id}, state.draft),
-          do: state,
-          else: FlowState.follow_draft(state, user)
+        state =
+          if match?(%{session: ^pid, client_id: ^client_id}, state.draft),
+            do: state,
+            else: FlowState.follow_draft(state, user)
 
-      case state.draft do
-        %{session: ^pid, client_id: ^client_id} ->
-          {:ok, state}
+        case state.draft do
+          %{session: ^pid, client_id: ^client_id} ->
+            {:ok, state}
 
-        other ->
-          Logger.error(
-            "Pipeline flow: joined the draft of #{state.pipeline.id} as #{client_id} but " <>
-              "drew #{inspect(other && Map.take(other, [:client_id]))}"
-          )
+          other ->
+            Logger.error(
+              "Pipeline flow: joined the draft of #{state.pipeline.id} as #{client_id} but " <>
+                "drew #{inspect(other && Map.take(other, [:client_id]))}"
+            )
 
-          {:error, "Could not open the draft."}
-      end
-    else
+            {:error, "Could not open the draft."}
+        end
+
       # Ended unseen (a tab that did not observe it): the host follows it as
       # if told, and the key is not opened again.
       {:error, {:draft_ended, info}} ->

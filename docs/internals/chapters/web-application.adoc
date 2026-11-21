@@ -250,6 +250,29 @@ test environment, where every editor test starts one). A stopped session
 loses nothing: the working copy is in its draft row, except on a `new:` key,
 whose row goes with it.
 
+A caller opens a session and then joins it, two calls with a gap between
+them, and the idle timer can fire in that gap: the join's `GenServer.call`
+then exits with `:normal` or `:noproc`. `Sessions.open/2` covers only a pid
+the registry still names after its process stopped (it checks
+`Process.alive?/1` and tries again, up to five attempts 10 ms apart). The rest is
+`Editing.Rejoin.run/4`: it opens, runs the join, and when the join exits
+because the session it called had stopped (`:normal`, `:noproc`,
+`:shutdown` or `{:shutdown, _}` from a call to that pid), opens again and
+joins again, up to five attempts 10 ms apart, after which it logs an error and
+returns `{:error, :stopped}`. Any other exit, a timeout included, goes to
+the caller unchanged. Only the join is retried: once joined, the session
+has a client and its idle timer is off. Every open-then-join goes through it:
+`Sessions.open_and_join/4` for a plain join (the MCP editing tools),
+`Sessions.with_session/3` for a join of several calls (the pipeline and
+test editors, which watch when editing is refused, the flow view, which
+reuses a client it has, and the API definition draft), and
+`Sessions.discard/2`, which looks the session up instead of opening it and
+discards the draft row when the session is gone by the second look. The
+editors' *Start editing* calls `Session.join/3` directly: the watcher
+asking is already a client, so the session cannot idle out under it. A
+`new:` key that idled out in the gap opens again as a blank draft, as an
+open after the timer would.
+
 The working copy is an `Editing.Document`: the pipeline in its stored
 shape, string keys, the fields the `:update` action accepts. Steps and
 containers are addressed by their stored ids; branches, catches and
@@ -2017,7 +2040,9 @@ tell two tabs apart.
 tenant id in `Review.SessionRegistry` and started under
 `Editing.SessionSupervisor` (sharing its 200 children) by
 `Review.Sessions.open/2`; it stops `:review_idle_ms` (ten minutes) after
-its last client left. Each person keeps their own queue, built from their
+its last client left. `Review.Sessions.open_and_join/4` opens and joins it
+through `Editing.Rejoin`, as the editing sessions above do, for the MCP
+review tools and both review pages. Each person keeps their own queue, built from their
 page or group as before; the session is the layer over the items. A
 client's `focus` is the item it is on, its claim. The session keeps the
 proposals (one per item, from `propose/6`, cleared when a decision
