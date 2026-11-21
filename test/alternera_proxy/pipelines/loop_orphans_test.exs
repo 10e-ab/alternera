@@ -50,6 +50,9 @@ defmodule AlterneraProxy.Pipelines.LoopOrphansTest do
       }
     }
 
+  defp async(id),
+    do: %{"id" => "async-#{id}", "type" => "async", "settings" => %{"pipeline_id" => id}}
+
   defp exists?(pipeline, t),
     do: match?({:ok, %{}}, Ash.get(Pipeline, pipeline.id, tenant: t, authorize?: false))
 
@@ -58,6 +61,19 @@ defmodule AlterneraProxy.Pipelines.LoopOrphansTest do
 
     LoopOrphans.clear(%{"before" => [loop(pipeline.id)]}, t)
 
+    refute exists?(pipeline, t)
+  end
+
+  # A step of this draft pointed at what an earlier draft's Make it a
+  # pipeline made is not this draft's to delete.
+  test "keeps one made before the draft started", %{tenant_id: t} do
+    pipeline = made(t)
+    started = DateTime.add(pipeline.inserted_at, 1, :second)
+
+    LoopOrphans.clear(%{"before" => [loop(pipeline.id)]}, t, made_after: started)
+    assert exists?(pipeline, t)
+
+    LoopOrphans.clear(%{"before" => [loop(pipeline.id)]}, t, made_after: pipeline.inserted_at)
     refute exists?(pipeline, t)
   end
 
@@ -113,5 +129,29 @@ defmodule AlterneraProxy.Pipelines.LoopOrphansTest do
 
     LoopOrphans.clear(%{"after" => [wrapped]}, t)
     refute exists?(pipeline, t)
+  end
+
+  test "deletes what an Async's Make it a pipeline made, which nothing starts", %{tenant_id: t} do
+    pipeline = made(t, %{labels: LoopOrphans.label("async")})
+
+    LoopOrphans.clear(%{"implementation" => [async(pipeline.id)]}, t)
+
+    refute exists?(pipeline, t)
+  end
+
+  test "keeps one a stored pipeline's Async starts", %{tenant_id: t} do
+    pipeline = made(t, %{labels: LoopOrphans.label("async")})
+
+    insert_pipeline(%{
+      tenant_id: t,
+      name: "example · starter",
+      host_pattern: "api.example.com",
+      before: [async(pipeline.id)],
+      implementation: [@continue]
+    })
+
+    LoopOrphans.clear(%{"implementation" => [async(pipeline.id)]}, t)
+
+    assert exists?(pipeline, t)
   end
 end

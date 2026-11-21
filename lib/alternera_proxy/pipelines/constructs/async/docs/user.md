@@ -65,8 +65,9 @@ under this pipeline.
 
 **Make it a pipeline** turns the steps into a private pipeline of their
 own, saved at once, and points the step at it, as on a
-[For each](plugin-for_each.md). Discarding your draft afterwards deletes
-that pipeline again, unless something else calls it or you changed it.
+[For each](plugin-for_each.md). Discarding your draft
+afterwards, or taking theirs over it, deletes that pipeline again,
+unless something else calls it or you changed it.
 
 ## In the editor
 

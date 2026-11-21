@@ -24,7 +24,10 @@ defmodule AlterneraProxy.Editing.DraftDiff do
   itself never holds one.
   """
 
+  require Logger
+
   alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.Editing.Draft
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
 
@@ -64,6 +67,39 @@ defmodule AlterneraProxy.Editing.DraftDiff do
     |> Enum.reverse()
     |> Enum.take_while(&(&1["type"] not in @rebases))
     |> Enum.reverse()
+  end
+
+  @doc """
+  When the draft last stood on the saved document: the time of its log's
+  last save, *Take theirs* or discard. What was done for the draft since
+  is this round's; a draft row outlives saves and discards. A log that
+  holds none started the round with the draft row (`fallback`, its
+  `inserted_at`), unless it is full (`Draft.log_cap/0`): its oldest
+  entries were dropped, the last rebase among them, so the round started
+  no later than its oldest kept entry, which is what is given then.
+  """
+  @spec round_started_at([map()], DateTime.t() | nil) :: DateTime.t() | nil
+  def round_started_at(log, fallback) do
+    case Enum.find(Enum.reverse(log), &(&1["type"] in @rebases)) do
+      %{} = rebase -> entry_time(rebase, fallback)
+      nil -> if length(log) >= Draft.log_cap(), do: entry_time(hd(log), fallback), else: fallback
+    end
+  end
+
+  defp entry_time(%{"at" => at} = entry, fallback) when is_binary(at) do
+    case DateTime.from_iso8601(at) do
+      {:ok, time, _offset} ->
+        time
+
+      {:error, reason} ->
+        Logger.warning("Draft log entry #{inspect(entry)} has no readable time: #{reason}")
+        fallback
+    end
+  end
+
+  defp entry_time(entry, fallback) do
+    Logger.warning("Draft log entry #{inspect(entry)} has no time")
+    fallback
   end
 
   @doc "The draft's changes against `base`, in pipeline order, each with who made it."

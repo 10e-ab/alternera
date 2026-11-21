@@ -3022,10 +3022,17 @@ pivot is refused as it is placed in a loop or arrives inside one, and by
 `FlowCheck` on the save. The flow reads a
 loop's steps from under its iterations (`FlowState.with_inline_steps/1`), so a
 box inside shows the first 20 iterations and any failure among them.
-**Make it a pipeline** labels what it makes (`LoopOrphans.label/0`), and
-a discard deletes it through `LoopOrphans.clear/2` (`Session.discard/2`, or
-`Sessions.discard/2` for a draft with no session) while it is unchanged and
-nothing stored calls it.
+**Make it a pipeline** labels what it makes (`LoopOrphans.label/1`:
+`made-from` `for-each`, or `async` from an Async step), and a discard
+deletes it through `LoopOrphans.clear/3` (`Session.discard/2` and
+Take theirs, or `Sessions.discard/2` for a draft with no session), which
+reads the For each and Async steps of the draft, while it is unchanged,
+nothing stored calls or starts it, and it was made in this editing round
+(`made_after`, from `DraftDiff.round_started_at/2`: the draft log's last
+save, Take theirs or discard, since the row outlives them; with none, the
+draft row's `inserted_at`, or the oldest kept entry's time when the log
+is full at `Draft.log_cap/0`): a step pointed at what an earlier round
+made keeps it.
 
 [[async-steps]]
 ===== Async steps

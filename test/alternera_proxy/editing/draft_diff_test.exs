@@ -1,7 +1,10 @@
 defmodule AlterneraProxy.Editing.DraftDiffTest do
   use ExUnit.Case, async: true
 
+  require Logger
+
   alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.Editing.Draft
   alias AlterneraProxy.Editing.DraftDiff
 
   defp rewrite(id, value \\ "1"),
@@ -208,6 +211,45 @@ defmodule AlterneraProxy.Editing.DraftDiffTest do
     test "only the draft's own: what came before the last save is not" do
       log = [rename("old", "older"), %{"type" => "save"}, rename("calc", "price")]
       assert DraftDiff.step_renames(log) == %{"calc" => "price"}
+    end
+  end
+
+  describe "round_started_at/2" do
+    @row ~U[2026-11-21 14:02:56.000000Z]
+
+    test "is the last save, Take theirs or discard, else the row's start" do
+      log = [
+        %{"at" => "2026-11-21T14:03:13Z", "type" => "set_settings"},
+        %{"at" => "2026-11-21T14:03:37Z", "type" => "discard"},
+        %{"at" => "2026-11-21T14:18:23Z", "type" => "drop_steps"}
+      ]
+
+      assert DraftDiff.round_started_at(log, @row) == ~U[2026-11-21 14:03:37Z]
+      assert DraftDiff.round_started_at(Enum.take(log, 1), @row) == @row
+      assert DraftDiff.round_started_at([], nil) == nil
+    end
+
+    test "a full log without one started no later than its oldest entry" do
+      full =
+        for i <- 1..Draft.log_cap(),
+            do: %{
+              "at" => DateTime.to_iso8601(DateTime.add(~U[2026-11-21 15:00:00Z], i)),
+              "type" => "set_settings"
+            }
+
+      assert DraftDiff.round_started_at(full, @row) == ~U[2026-11-21 15:00:01Z]
+    end
+
+    test "an entry with no readable time gives the fallback, logged" do
+      log = [%{"at" => "yesterday", "type" => "discard"}]
+
+      # The test env runs at `level: :none`; a module level lets it through.
+      Logger.put_module_level(DraftDiff, :warning)
+      on_exit(fn -> Logger.delete_module_level(DraftDiff) end)
+
+      assert ExUnit.CaptureLog.capture_log(fn ->
+               assert DraftDiff.round_started_at(log, @row) == @row
+             end) =~ "no readable time"
     end
   end
 end

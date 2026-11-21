@@ -102,8 +102,8 @@ loop's outputs.
 
 **Make it a pipeline** turns the steps into a private pipeline of their
 own, saved at once, and points the loop at it. Discarding your draft
-afterwards deletes that pipeline again, unless something else calls it
-or you changed it.
+afterwards, or taking theirs over it, deletes that pipeline again,
+unless something else calls it or you changed it.
 
 ## Limits
 

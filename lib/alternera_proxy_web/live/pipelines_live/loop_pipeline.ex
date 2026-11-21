@@ -13,12 +13,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
   The step's change goes into the draft like any other: `call_settings/2`
   gives its settings. So the pipeline exists before the draft is saved; a
   discarded draft takes it away again (`Pipelines.LoopOrphans`, by its
-  `LoopOrphans.label/0`) while nothing else uses it.
+  `LoopOrphans.label/1`) while nothing else uses it.
   """
 
   require Logger
 
   alias AlterneraProxy.Pipelines.LoopOrphans
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Private
@@ -26,7 +27,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
   @host_label "host"
 
   @doc """
-  Creates the private pipeline of `loop`, a stored For each (string keys).
+  Creates the private pipeline of `loop`, a stored For each or Async
+  (string keys).
   `source` is the calling pipeline's `name`, `host_pattern` and `labels`;
   `opts` its `tenant_id` and `actor`. `{:error, message}` says why not, and
   logs it.
@@ -49,7 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
           implementation: steps,
           after: [],
           on_error: [],
-          labels: labels(source)
+          labels: labels(source, loop)
         },
         actor: actor,
         tenant: tenant_id
@@ -61,7 +63,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
 
         {:error, error} ->
           Logger.warning(
-            "Pipeline editor: For each #{loop["id"]} not made a pipeline: #{inspect(error)}"
+            "Pipeline editor: #{kind_name(loop)} #{loop["id"]} not made a pipeline: #{inspect(error)}"
           )
 
           {:error, "Not made a pipeline: " <> AlterneraProxy.ErrorMessage.human(error)}
@@ -71,10 +73,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
 
   def create(loop, _source, _opts) do
     Logger.warning("Pipeline editor: #{inspect(Map.get(loop, "id"))} holds no steps to extract")
-    {:error, "This For each holds no steps."}
+    {:error, "This #{kind_name(loop)} holds no steps."}
   end
 
-  @doc "A For each's settings once it calls `pipeline` instead of holding its steps."
+  @doc """
+  A For each's or Async's settings once it calls or starts `pipeline`
+  instead of holding its steps.
+  """
   @spec call_settings(map(), map()) :: map()
   def call_settings(settings, pipeline) do
     settings
@@ -84,8 +89,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
 
   defp base_name(loop, source) do
     case String.trim(source[:name] || "") do
-      "" -> "#{if loop["type"] == "async", do: "Async", else: "For each"} #{loop["id"]}"
+      "" -> "#{kind_name(loop)} #{loop["id"]}"
       name -> "#{name} #{loop["id"]}"
+    end
+  end
+
+  defp kind_name(loop) do
+    case Node.step_kind(loop) do
+      "async" -> "Async"
+      _for_each -> "For each"
     end
   end
 
@@ -98,13 +110,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
 
   # What a private pipeline carries to group with its callers: the
   # `[private]` path, and the host label when the caller has one.
-  defp labels(source) do
+  defp labels(source, loop) do
     labels = source[:labels] || %{}
 
     labels
     |> Map.take([@host_label])
     |> Map.put(PathLabel.key(), Private.path_label())
-    |> Map.merge(LoopOrphans.label())
+    |> Map.merge(LoopOrphans.label(Node.step_kind(loop)))
   end
 
   # A pipeline's name is unique in its tenant.
