@@ -14,6 +14,8 @@ defmodule AlterneraProxy.Proxy.Streaming.ExchangeHeads do
   appended under the name the step gave it.
   """
 
+  alias AlterneraProxy.Proxy.Streaming.HeaderFold
+
   @typedoc "Headers a step wrote: `[{name, value}]`."
   @type changes :: [{String.t(), String.t()}]
 
@@ -23,7 +25,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ExchangeHeads do
     before = index(before)
 
     for {name, value} <- after_phase || %{},
-        text = value_text(value),
+        text = value_text(name, value),
         Map.get(before, String.downcase(to_string(name))) != text,
         do: {to_string(name), text}
   end
@@ -64,11 +66,15 @@ defmodule AlterneraProxy.Proxy.Streaming.ExchangeHeads do
 
   defp index(headers) do
     Enum.reduce(headers, %{}, fn {name, value}, acc ->
-      Map.put_new(acc, String.downcase(to_string(name)), value_text(value))
+      lower = String.downcase(to_string(name))
+      Map.put_new(acc, lower, value_text(lower, value))
     end)
   end
 
-  defp value_text(value) when is_binary(value), do: value
-  defp value_text(values) when is_list(values), do: Enum.map_join(values, ", ", &to_string/1)
-  defp value_text(value), do: to_string(value)
+  defp value_text(_name, value) when is_binary(value), do: value
+
+  defp value_text(name, values) when is_list(values),
+    do: Enum.map_join(values, HeaderFold.separator(name), &to_string/1)
+
+  defp value_text(_name, value), do: to_string(value)
 end

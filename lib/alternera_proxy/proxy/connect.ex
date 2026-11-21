@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Proxy.Connect do
   alias AlterneraProxy.Proxy.Response
   alias AlterneraProxy.Proxy.Streaming.Forwarder
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
+  alias AlterneraProxy.Proxy.Streaming.HeaderFold
   alias AlterneraProxy.Proxy.Streaming.PathSelector
   alias AlterneraProxy.Proxy.TlsBodyDrain
   alias AlterneraProxy.Proxy.TlsHandshakeParser
@@ -2593,7 +2594,7 @@ defmodule AlterneraProxy.Proxy.Connect do
         headers =
           case Map.get(headers, key) do
             nil -> Map.put(headers, key, value)
-            existing -> Map.put(headers, key, existing <> ", " <> value)
+            existing -> Map.put(headers, key, HeaderFold.join(key, existing, value))
           end
 
         parse_headers_and_body(rest, headers, false)
