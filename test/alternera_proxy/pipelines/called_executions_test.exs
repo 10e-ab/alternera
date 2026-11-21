@@ -344,11 +344,12 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
   describe "a trigger's run" do
     # The run's harness (`CallHarness.trigger_caller/3`): a caller of one
     # Call step whose callee is the pipeline, and the Respond that answers
-    # with its result, carrying `trigger_run` and, for a message, `consumed`.
+    # with its result, marked `harness_run?` and carrying, for a message,
+    # `consumed`.
     defp trigger_harness(calls) do
       calls
       |> row()
-      |> put_in([:execution_data, :trigger_run], true)
+      |> put_in([:execution_data, :harness_run?], true)
       |> put_in([:execution_data, :summary, :consumed], %{message_id: "m-1", receive_count: 1})
       |> put_in([:execution_data, :summary, :answered_by], %{
         pipeline_id: @caller,
@@ -366,7 +367,7 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
         call("implementation/0", @caller, [step("answer")], %{id: CallHarness.step_id()})
 
       harness = trigger_harness([harness_call, answer()])
-      assert CalledExecutions.run_harness?(harness)
+      assert CalledExecutions.harness_run?(harness)
 
       assert [%{pipeline_revision: 7, summary: summary, success: true}] = records(harness)
       assert [%{id: "answer"}] = summary.steps
@@ -418,7 +419,7 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
       assert [%{pipeline_revision: 4, success: false}] = records(harness)
     end
 
-    test "a run whose pipeline's On error ran keeps the harness's row beside the call's" do
+    test "a run whose pipeline's On error ran is one row holding the On error's steps" do
       failed = step("check", "failed") |> Map.put(:error, "refused")
 
       harness_call =
@@ -437,11 +438,10 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
           outcome: "applied"
         }
 
-        harness = trigger_harness([harness_call, handled])
-        refute CalledExecutions.run_harness?(harness)
+        harness = trigger_harness([harness_call, handled, answer()])
 
-        assert [%{pipeline_revision: 4} = own, %{pipeline_revision: 7}] = records(harness)
-        assert Enum.any?(own.summary.steps, &(&1.path == "on_error/0"))
+        assert [%{pipeline_revision: 7, summary: summary}] = records(harness)
+        assert Enum.map(summary.steps, & &1.id) == ["check", id]
       end
     end
   end
@@ -467,8 +467,8 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
     test "is one row of the holding pipeline, marked async_by, holding the scope's steps" do
       harness = harness([step("before/0/async/0")])
 
-      assert CalledExecutions.async_harness?(harness)
-      refute CalledExecutions.async_harness?(row([step("a")]))
+      assert CalledExecutions.harness_run?(harness)
+      refute CalledExecutions.harness_run?(row([step("a")]))
 
       assert [%{id: @caller, execution_data: data}] = CalledExecutions.rows([harness])
       assert data.summary.async_by == @async_by
@@ -583,6 +583,144 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
       assert summary.async_by == @async_by
       assert PipelineExecution.async_run?(%{summary: summary})
       refute PipelineExecution.called?(%{summary: summary})
+    end
+  end
+
+  describe "a run of a pipeline through a harness" do
+    # The run's harness (a trigger's, a message's, an Async step's): a
+    # caller of one Call step whose callee is the run pipeline, marked
+    # `harness_run?`, carrying no `async_by`. It carries the run pipeline's
+    # id, as every harness does.
+    defp pipeline_harness(calls) do
+      calls
+      |> row()
+      |> put_in([:execution_data, :pipeline_id], @callee)
+      |> put_in([:execution_data, :pipeline_revision], nil)
+      |> put_in([:execution_data, :harness_run?], true)
+    end
+
+    defp started(steps) do
+      call("implementation/0", @callee, steps, %{id: CallHarness.step_id()})
+    end
+
+    test "writes the run pipeline's row, not the harness's beside it" do
+      harness =
+        [started([step("answer")])]
+        |> pipeline_harness()
+        |> put_in([:execution_data, :summary, :answered_by], %{
+          pipeline_id: @callee,
+          step_id: CallHarness.step_id() <> "-answer"
+        })
+
+      assert CalledExecutions.harness_run?(harness)
+      refute CalledExecutions.harness_run?(row([step("a")]))
+
+      assert [%{pipeline_id: pipeline_id, pipeline_revision: 7, summary: summary}] =
+               Engine.build_execution_records(
+                 [harness],
+                 Ecto.UUID.generate(),
+                 Ecto.UUID.generate()
+               )
+
+      assert pipeline_id == Ecto.UUID.dump!(@callee)
+      assert [%{id: "answer"}] = summary.steps
+      refute PipelineExecution.async_run?(%{summary: summary})
+      refute PipelineExecution.called?(%{summary: summary})
+      refute Map.has_key?(summary, :answered_by)
+    end
+
+    # `CallHarness.trigger_caller/3` gives the harness the pipeline's On
+    # error, so its steps are the harness's own, beside its Call.
+    # Told by their recorded section.
+    test "the pipeline's On error, run by the harness, is on the run's row" do
+      handler = %{
+        id: "handle",
+        path: "on_error/0",
+        section: :on_error,
+        plugin: "respond",
+        outcome: "responded"
+      }
+
+      answer = %{id: CallHarness.step_id() <> "-answer", path: "x/1", plugin: "respond"}
+
+      harness =
+        pipeline_harness([started([step("answer", "failed")]), handler, answer])
+
+      assert [%{id: @callee, execution_data: data}] = CalledExecutions.rows([harness])
+      assert [%{id: "answer"}, %{id: "handle"}] = data.summary.steps
+
+      failed_call = %{id: CallHarness.step_id(), path: "x/0", plugin: "call", outcome: :failed}
+
+      assert [%{execution_data: failed}] =
+               CalledExecutions.rows([pipeline_harness([failed_call, handler, answer])])
+
+      assert [%{id: "handle"}] = failed.summary.steps
+    end
+
+    test "a pipeline the run calls keeps its called_by row, not the harness's answer" do
+      harness =
+        [started([call("answer", @caller, [step("deep")])])]
+        |> pipeline_harness()
+        |> put_in([:execution_data, :summary, :answered_by], %{pipeline_id: @callee})
+
+      assert [%{execution_data: run}, %{id: @caller, execution_data: called}] =
+               CalledExecutions.rows([harness])
+
+      refute Map.has_key?(run.summary, :called_by)
+      assert called.summary.called_by.step_id == "call-answer"
+      refute Map.has_key?(called.summary, :answered_by)
+    end
+
+    test "a run whose call left no entry is the harness's row, with no steps" do
+      failed_call = %{
+        id: CallHarness.step_id(),
+        path: "implementation/0",
+        plugin: "call",
+        outcome: :failed,
+        error: "refused"
+      }
+
+      harness = pipeline_harness([failed_call])
+
+      assert [%{pipeline_id: pipeline_id, pipeline_revision: nil, summary: summary}] =
+               Engine.build_execution_records(
+                 [harness],
+                 Ecto.UUID.generate(),
+                 Ecto.UUID.generate()
+               )
+
+      assert pipeline_id == Ecto.UUID.dump!(@callee)
+      assert summary.steps == []
+      refute PipelineExecution.called?(%{summary: summary})
+    end
+
+    test "the step that started it gives the started pipeline no row in this exchange" do
+      async = %{
+        id: "audit",
+        path: "implementation/0",
+        plugin: "async",
+        outcome: "started",
+        summary: %{pipeline_id: @callee, exchange_id: "run"}
+      }
+
+      assert CalledExecutions.rows([row([async])]) == []
+    end
+
+    test "where the pipeline ran at the step, as in a test, it is a call" do
+      async = %{
+        id: "audit",
+        path: "implementation/0",
+        plugin: "async",
+        outcome: "started",
+        summary: %{pipeline_id: @callee, dry_run: true},
+        calls: [step("answer")]
+      }
+
+      assert [%{id: @callee, execution_data: data}] = CalledExecutions.rows([row([async])])
+      assert data.summary.called_by.step_id == "audit"
+
+      # One whose pipeline had no step of that phase to run is a call too.
+      assert [%{id: @callee}] = CalledExecutions.rows([row([%{async | calls: []}])])
     end
   end
 end

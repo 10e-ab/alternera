@@ -79,7 +79,10 @@ A Call step can pass **inputs** and gets the called pipeline's
 
 Each input has a name and either a `value`, a template, or `from`, a
 [source](pipelines.md#sources-targets-and-variables); both are read in
-the calling pipeline before the call. The called pipeline reads an input as the
+the calling pipeline before the call. A `value` may hold the tenant's
+[variables](variables-and-auth-profiles.md) (`{{NAME}}`) and secrets
+(`{{secret.NAME}}`); a secret stays a reference that only a call to the
+upstream fills in. The called pipeline reads an input as the
 source `{"in": "input", "name": "item_number"}`, as `${input.item_number}`
 in a template (`${input.item_number.<path>}` inside a JSON value), as an
 `input` condition in a choice or catch, and as `input.item_number` in a

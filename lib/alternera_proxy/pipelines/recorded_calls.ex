@@ -24,16 +24,23 @@ defmodule AlterneraProxy.Pipelines.RecordedCalls do
 
   @doc """
   Whether `entry` records a pipeline call: a Call or For each step's
-  entry, or one call a step made itself (outcome `called`, with the called
-  pipeline in its summary).
+  entry, one call a step made itself (outcome `called`, with the called
+  pipeline in its summary), or an Async step's entry where a pipeline test
+  or the preview ran its pipeline at the step (`summary.dry_run`). A live
+  Async step's entry is none: its pipeline ran in an exchange of its own.
   """
   @spec call?(term()) :: boolean()
   def call?(%{} = entry) do
-    field(entry, :plugin) in ["call", "for_each", :call, :for_each] or
+    plugin = field(entry, :plugin)
+
+    plugin in ["call", "for_each", :call, :for_each] or
+      (plugin in ["async", :async] and dry_run?(entry) and is_binary(callee_id(entry))) or
       (field(entry, :outcome) in ["called", :called] and is_binary(callee_id(entry)))
   end
 
   def call?(_other), do: false
+
+  defp dry_run?(entry), do: entry |> field(:summary) |> field(:dry_run) == true
 
   @doc """
   The id of the pipeline `entry` called as it recorded it

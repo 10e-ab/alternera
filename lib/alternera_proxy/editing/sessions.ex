@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Editing.Sessions do
   require Ash.Query
   require Logger
 
+  alias AlterneraProxy.Editing.DraftDiff
   alias AlterneraProxy.Editing.EndedDrafts
   alias AlterneraProxy.Editing.Rejoin
   alias AlterneraProxy.Editing.Session
@@ -268,7 +269,7 @@ defmodule AlterneraProxy.Editing.Sessions do
 
       {:ok, draft} ->
         with :ok <- Ash.destroy(draft, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id) do
-          clear_loop_orphans(key, draft.document)
+          clear_loop_orphans(key, draft)
         end
 
       {:error, error} ->
@@ -278,12 +279,14 @@ defmodule AlterneraProxy.Editing.Sessions do
   end
 
   # A draft without a session: `Session.discard/2` does this for a live one.
-  defp clear_loop_orphans({tenant_id, kind, _document_id}, document)
+  defp clear_loop_orphans({tenant_id, kind, _document_id}, draft)
        when kind in [:pipeline, "pipeline"] do
-    LoopOrphans.clear(document, tenant_id)
+    LoopOrphans.clear(draft.document, tenant_id,
+      made_after: DraftDiff.round_started_at(draft.log || [], draft.inserted_at)
+    )
   end
 
-  defp clear_loop_orphans(_key, _document), do: :ok
+  defp clear_loop_orphans(_key, _draft), do: :ok
 
   @doc """
   The draft row of `key`, or nil when there is none (never started, or a

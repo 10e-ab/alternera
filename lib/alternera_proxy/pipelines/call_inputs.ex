@@ -67,6 +67,17 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   @spec exchange_templates(term()) :: [{String.t(), String.t()}]
   defdelegate exchange_templates(inputs), to: Inputs
 
+  @doc """
+  The texts of stored `inputs` that take the tenant's variables, each of
+  `kind`, for the `templates/1` of a step that passes inputs: every value
+  written as text. Without them the runner would not load the tenant's
+  variables for the step (`Runner.Prepare`'s `tenant_vars?`), and a
+  `{{NAME}}` in an input would fail as undefined.
+  """
+  @spec var_templates(term(), :plain | :secret) :: [{String.t(), :plain | :secret}]
+  def var_templates(inputs, kind) when kind in [:plain, :secret],
+    do: for({_label, text} <- exchange_templates(inputs), do: {text, kind})
+
   @doc "The inputs resolved against `view` (`Plugin.Provisional.Inputs.resolve/2`)."
   @spec resolve([input()], Location.view()) :: {:ok, map()} | {:error, String.t()}
   defdelegate resolve(inputs, view), to: Inputs

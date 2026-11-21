@@ -62,4 +62,12 @@ defmodule AlterneraProxy.Pipelines.RecordedCallsTest do
     assert length(RecordedCalls.nested(once)) == 3
     assert RecordedCalls.fold_phases(once) == once
   end
+
+  test "an Async step's entry is a call only where its pipeline ran at the step" do
+    live = %{plugin: "async", outcome: "started", summary: %{pipeline_id: "p"}}
+    refute RecordedCalls.call?(live)
+    assert RecordedCalls.call?(put_in(live, [:summary, :dry_run], true))
+    # An inline scope's dry run names no pipeline: its steps are the holder's.
+    refute RecordedCalls.call?(%{live | summary: %{inline: true, dry_run: true}})
+  end
 end

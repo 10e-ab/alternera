@@ -118,6 +118,7 @@ defmodule AlterneraProxy.Editing.Session do
   alias AlterneraProxy.Editing.Access, as: EditingAccess
   alias AlterneraProxy.Editing.Client, as: ClientRow
   alias AlterneraProxy.Editing.Draft
+  alias AlterneraProxy.Editing.DraftDiff
   alias AlterneraProxy.Editing.EndedDrafts
   alias AlterneraProxy.Editing.Errors.WriteRefused
   alias AlterneraProxy.Editing.Fields
@@ -178,6 +179,9 @@ defmodule AlterneraProxy.Editing.Session do
     :stored,
     :base_updated_at,
     :base_version_id,
+    # When the draft row was made, the start of its editing round when its
+    # log holds no save or discard (`DraftDiff.round_started_at/2`).
+    :draft_inserted_at,
     :diverged,
     :idle_ms,
     :idle_timer,
@@ -552,8 +556,10 @@ defmodule AlterneraProxy.Editing.Session do
 
   def handle_call({:resolve, client_id, :take_theirs}, _from, state) do
     with {:ok, client} <- editor(state, client_id),
-         {:ok, state} <- take_stored(state, "take theirs", client.name) do
-      {:reply, {:ok, snapshot_of(state)}, state}
+         {:ok, next} <- take_stored(state, "take theirs", client.name) do
+      # Taking theirs drops the draft's changes, as a discard does.
+      clear_loop_orphans(state)
+      {:reply, {:ok, snapshot_of(next)}, next}
     else
       {:error, reason} -> {:reply, {:error, reason}, state}
     end
@@ -782,9 +788,14 @@ defmodule AlterneraProxy.Editing.Session do
     end
   end
 
-  # What Make it a pipeline made for the draft goes with it.
-  defp clear_loop_orphans(%{kind: kind} = state) when kind in [:pipeline, "pipeline"],
-    do: LoopOrphans.clear(state.document, state.tenant_id)
+  # What Make it a pipeline made for the draft goes with it, on a discard
+  # or Take theirs: in this editing round, since the last save, discard or
+  # Take theirs, not an earlier round's.
+  defp clear_loop_orphans(%{kind: kind} = state) when kind in [:pipeline, "pipeline"] do
+    LoopOrphans.clear(state.document, state.tenant_id,
+      made_after: DraftDiff.round_started_at(state.log, state.draft_inserted_at)
+    )
+  end
 
   defp clear_loop_orphans(_state), do: :ok
 
@@ -812,6 +823,7 @@ defmodule AlterneraProxy.Editing.Session do
         dirty: draft.dirty,
         base_updated_at: draft.base_updated_at,
         base_version_id: draft.base_version_id,
+        draft_inserted_at: draft.inserted_at,
         activity: Enum.take(draft.log || [], -@activity_cap),
         log: draft.log || [],
         history: [],

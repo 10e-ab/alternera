@@ -645,6 +645,71 @@ defmodule AlterneraProxy.Editing.SessionTest do
              |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
   end
 
+  defp made_pipeline(ctx) do
+    Pipeline
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: ctx.tenant.id,
+      name: "Orders loop #{System.unique_integer([:positive])}",
+      host_pattern: "api.example.com",
+      private: true,
+      labels: LoopOrphans.label(),
+      implementation: [%{"id" => "ret", "plugin" => "return", "settings" => %{"value" => "x"}}]
+    })
+    |> Ash.create!(actor: ctx.admin)
+  end
+
+  defp point_loop_at(ctx, client, made) do
+    Session.apply(ctx.session, client, %{
+      "type" => "insert_node",
+      "list" => "before",
+      "node" => %{
+        "id" => "loop",
+        "type" => "for_each",
+        "settings" => %{
+          "pipeline_id" => made.id,
+          "each" => %{"in" => "vars", "name" => "list"},
+          "targets" => []
+        }
+      }
+    })
+  end
+
+  defp exists?(ctx, made),
+    do:
+      Pipeline
+      |> Ash.Query.filter(id == ^made.id)
+      |> Ash.read!(tenant: ctx.tenant.id, authorize?: false) != []
+
+  # The draft row outlives a discard: what an earlier round made is not
+  # this round's to delete, though a step of this round points at it.
+  test "discard keeps what Make it a pipeline made in an earlier round", ctx do
+    made = made_pipeline(ctx)
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    Session.apply(ctx.session, client, %{"type" => "remove_node", "id" => "tag"})
+    assert :ok = Session.discard(ctx.session, client)
+
+    point_loop_at(ctx, client, made)
+    assert :ok = Session.discard(ctx.session, client)
+
+    assert exists?(ctx, made)
+  end
+
+  test "take theirs deletes what Make it a pipeline made for the draft", ctx do
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    made = made_pipeline(ctx)
+    point_loop_at(ctx, client, made)
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{description: "theirs"})
+    |> Ash.update!(actor: ctx.admin)
+
+    key = ctx.key
+    assert_receive {:editing, ^key, {:diverged, _}}, 2_000
+
+    assert {:ok, _snap} = Session.resolve_divergence(ctx.session, client, :take_theirs)
+    refute exists?(ctx, made)
+  end
+
   test "a new pipeline: edits, then save creates it and stops the session", ctx do
     key = Sessions.new_key(ctx.tenant.id, :pipeline)
     {:ok, session} = Sessions.open(key)

@@ -1262,7 +1262,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
       ended = ended_error(pipeline)
 
       Map.put(pipeline, :execution_data, %{
-        with_async_by(execution_data, pipeline)
+        with_run_marks(execution_data, pipeline)
         | pipeline_id: pipeline.id,
           # The saved state it ran at: the interpreted cache's entry is the
           # record, a compiled one carries the revision it was compiled at
@@ -1289,18 +1289,19 @@ defmodule AlterneraProxy.Pipelines.Engine do
   defp match_ns(%{call_harness?: true}), do: nil
   defp match_ns(pipeline), do: Map.get(pipeline, :match_ns)
 
-  # An inline Async scope's run (`CallHarness.async_caller/3`): its
-  # harness says which step's run it is. Not a column: it marks the row
+  # A run through a trigger's, a message's or an Async step's harness
+  # (`CallHarness.trigger_caller/3` and the callers built on it) is marked
+  # `harness_run?`, and an inline Async scope's says which step's run it is
+  # (`async_by`). Not columns: they decide which rows
   # `build_execution_records/4` writes for the run (`CalledExecutions`).
-  defp with_async_by(execution_data, %{async_by: %{} = async_by}),
-    do: Map.put(execution_data, :async_by, async_by)
+  defp with_run_marks(execution_data, pipeline) do
+    execution_data
+    |> put_mark(:harness_run?, Map.get(pipeline, :harness_run?) == true)
+    |> put_mark(:async_by, Map.get(pipeline, :async_by))
+  end
 
-  # A trigger's run (`CallHarness.trigger_caller/3`): likewise its call's
-  # row is the run's (`CalledExecutions`).
-  defp with_async_by(execution_data, %{trigger_run: true}),
-    do: Map.put(execution_data, :trigger_run, true)
-
-  defp with_async_by(execution_data, _pipeline), do: execution_data
+  defp put_mark(execution_data, _key, value) when value in [nil, false], do: execution_data
+  defp put_mark(execution_data, key, value), do: Map.put(execution_data, key, value)
 
   # A source trigger's run of one message (`CallHarness.message_caller/4`):
   # its rows say which message it was (`PipelineExecution.consumed/1`).
@@ -1438,9 +1439,10 @@ defmodule AlterneraProxy.Pipelines.Engine do
   it (`StepVars.header_marks/1`), so the records of one exchange are built
   together. A pipeline without execution data is left out. Each pipeline
   they called gets a record too, after theirs (`CalledExecutions.rows/1`);
-  an inline Async scope's run and a trigger's run are one record each,
-  the harness's call (an Async run's marked `summary.async_by`), not the
-  harness's row and its call's.
+  a run through a harness (a trigger's, a message's, an Async step's) has
+  no record of the harness: the run is one record, its harness's call
+  written as the pipeline's run, an inline Async scope's marked
+  `summary.async_by`.
   """
   @spec build_execution_records(
           [map()],
@@ -1453,9 +1455,8 @@ defmodule AlterneraProxy.Pipelines.Engine do
     redaction = redaction || tenant_id
     now = DateTime.utc_now()
     # The pipelines they called get rows of their own (`CalledExecutions`).
-    # An inline Async scope's run and a trigger's run get one: the
-    # harness's call, in place of the harness's row.
-    rows = Enum.reject(rows, &CalledExecutions.run_harness?/1) ++ CalledExecutions.rows(rows)
+    # A run's harness gets none: the run is its call's row.
+    rows = Enum.reject(rows, &CalledExecutions.harness_run?/1) ++ CalledExecutions.rows(rows)
 
     marks =
       rows

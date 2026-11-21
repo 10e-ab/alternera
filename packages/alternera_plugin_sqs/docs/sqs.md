@@ -198,7 +198,10 @@ once instead, catch the failure with a
 Set the trigger's **Timeout** above the wait time plus the work on a
 batch, and turn **Record runs** off once the consumer works: an idle
 consumer polls thousands of times a day. The wait is shortened to the
-step's own time left, so a short timeout never cuts a poll off.
+step's own time left less a second and a half, in whole seconds, so a
+short timeout never cuts a poll off; under a **Timeout** of about three
+seconds the wait is 0 and each poll comes back at once, which a
+continuous trigger then repeats once a second.
 
 ## As a trigger's source
 

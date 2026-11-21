@@ -81,6 +81,29 @@ defmodule AlterneraProxy.Pipelines.ValidateTenantVarsTest do
     assert message =~ "cannot be used in this setting"
   end
 
+  # A Call runs its callee in this exchange, so a secret input stays a
+  # reference only its upstream write fills; an Async run has a request of
+  # its own, which could not fill one stamped here.
+  test "a secret goes into a Call's input, not an Async's", %{tenant: tenant} do
+    inputs = [%{"name" => "key", "value" => "{{secret.TOKEN}}"}]
+    {:ok, callee} = create_pipeline(tenant, %{private: true})
+
+    call = %{
+      "plugin" => "call",
+      "settings" => %{"pipeline_id" => callee.id, "inputs" => inputs}
+    }
+
+    assert {:ok, _} = create_pipeline(tenant, %{on_receive: [call]})
+
+    async = %{
+      "type" => "async",
+      "settings" => %{"pipeline_id" => callee.id, "inputs" => inputs}
+    }
+
+    assert [message] = messages(create_pipeline(tenant, %{on_receive: [async]}))
+    assert message =~ "cannot be used in this setting"
+  end
+
   test "a reference whose kind disagrees with its variable is refused", %{tenant: tenant} do
     assert [message] = messages(create_pipeline(tenant, %{on_receive: [header("{{TOKEN}}")]}))
     assert message =~ "reference it as {{secret.TOKEN}}"

@@ -30,7 +30,9 @@ Before, its own Implementation steps and its After, without its
 Continue or Upstream. It runs in a request of its own, not on this one,
 so the **inputs** are all it sees of this request: it reads them as
 `${input.<name>}`, resolved when the step runs. A header, a path value,
-a variable or the body it needs is passed as an input row.
+a variable or the body it needs is passed as an input row. An input may
+hold the tenant's plain variables (`{{NAME}}`) but not a secret, which
+the run in its own request could not fill in: the save refuses one.
 
 What it returns is not read. The step's one output, **Run**
 (`exchange_id`), is the id of the exchange the run is recorded under,
@@ -63,8 +65,9 @@ under this pipeline.
 
 **Make it a pipeline** turns the steps into a private pipeline of their
 own, saved at once, and points the step at it, as on a
-[For each](plugin-for_each.md). Discarding your draft afterwards deletes
-that pipeline again, unless something else calls it or you changed it.
+[For each](plugin-for_each.md). Discarding your draft
+afterwards, or taking theirs over it, deletes that pipeline again,
+unless something else calls it or you changed it.
 
 ## In the editor
 

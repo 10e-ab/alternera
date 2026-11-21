@@ -3026,10 +3026,17 @@ pivot is refused as it is placed in a loop or arrives inside one, and by
 `FlowCheck` on the save. The flow reads a
 loop's steps from under its iterations (`FlowState.with_inline_steps/1`), so a
 box inside shows the first 20 iterations and any failure among them.
-**Make it a pipeline** labels what it makes (`LoopOrphans.label/0`), and
-a discard deletes it through `LoopOrphans.clear/2` (`Session.discard/2`, or
-`Sessions.discard/2` for a draft with no session) while it is unchanged and
-nothing stored calls it.
+**Make it a pipeline** labels what it makes (`LoopOrphans.label/1`:
+`made-from` `for-each`, or `async` from an Async step), and a discard
+deletes it through `LoopOrphans.clear/3` (`Session.discard/2` and
+Take theirs, or `Sessions.discard/2` for a draft with no session), which
+reads the For each and Async steps of the draft, while it is unchanged,
+nothing stored calls or starts it, and it was made in this editing round
+(`made_after`, from `DraftDiff.round_started_at/2`: the draft log's last
+save, Take theirs or discard, since the row outlives them; with none, the
+draft row's `inserted_at`, or the oldest kept entry's time when the log
+is full at `Draft.log_cap/0`): a step pointed at what an earlier round
+made keeps it.
 
 [[async-steps]]
 ===== Async steps
@@ -3159,44 +3166,52 @@ records the step `:started` with `inline: true` and the run's
 `exchange_id`, and the run's exchange records one execution of the
 pipeline that holds the step, marked `summary.async_by` and holding the
 scope's steps at their stored paths (`<async path>/async/…`).
-`Runner`'s `async_spec` puts `async_by` (the holding pipeline's id, the
-step's id and path, and the starting exchange's id) on the run's spec
-for an inline callee only; `CallHarness.async_caller/3` carries it on
-the caller, and `Engine` copies it into the harness's `execution_data`.
+A run through a harness (a trigger's, a consumed message's, an Async
+step's) is recorded as one row of the pipeline it runs, matched as a
+request's would be, not as a call: `CallHarness.trigger_caller/3`, and
+the callers built on it, mark the caller `harness_run?`, and `Engine`
+copies that mark into the harness's `execution_data`.
 `Engine.build_execution_records/4` then drops the harness's own row
-(`CalledExecutions.async_harness?/1`), and `CalledExecutions.row/2`
-marks the row of the harness's call (its `CallHarness.step_id/0` step
+(`CalledExecutions.harness_run?/1`), and `CalledExecutions.row/2`
+writes the row of the harness's call (its `CallHarness.step_id/0` step
 among the harness's own top-level steps, not a called pipeline's step of
-that id) `async_by` instead of `called_by`, without the harness's `answered_by`
-(its Respond step answered the run's request, not the scope's steps), so
-the run is the run exchange's matched row and the scope's steps are not
-doubled. A failed run is marked the same way: a Call step whose callee
-failed keeps the callee's outcomes, inputs and request and the callee's
-id on its failed outcome (`Runner`'s `nested_call/2`, read by `settle`
-from the frame the call failed with), so its call entry holds the
-scope's steps up to the one that failed. The marked row's error names
-that step (`error.step`) rather than the harness's Call step, only when
-`error.step` is the holding pipeline's, and is worded by
-`Runner.Error.row_message/1` as `Engine` words every row's. A run whose
-call failed before the scope's steps ran (no callee, refused inputs)
-has no call entry: `CalledExecutions` then marks the harness's own row,
-with no steps, so a failed run is never left without a row. `Runner`'s `async_spec` gives an inline
-callee the holding pipeline's `revision` (the scope's nodes are prepared
-without one) and `CallHarness` carries it, so either row is recorded at
-the revision that ran. A call the scope's
-steps make stays a called row. A trigger's run
-(`CallHarness.trigger_caller/3` and `message_caller/4`) is folded the
-same way: the harness carries `trigger_run`, which `Engine` copies into
-its `execution_data`; `CalledExecutions.run_harness?/1` drops the
-harness's row, and the row of its call, the pipeline's at the revision
-it ran, has no `called_by` and no `answered_by`, its error naming the
-pipeline's step that failed. Two cases keep the harness's row: a call
-that failed before the pipeline's steps ran (that row is then the run's
-only one), and a run whose pipeline's On error ran in the harness (its
-row shows the error handling, beside the call's). An Async run's harness
-is built on `trigger_caller/3` and drops `trigger_run`. A run of another
-harness (a preview, a call test) carries no mark and keeps both rows, the
-harness's under the pipeline and the callee's called one. The
+that id) without `called_by` and without the harness's `answered_by`
+(its Respond step answered the run's request, not the pipeline's
+steps). So the run's row holds the pipeline's steps once, at the
+revision that ran, and the exchange modal, a replay and the snapshot
+links, which read only rows that are not called, find it. A failed run
+is written the same way: a Call step whose callee failed keeps the
+callee's outcomes, inputs and request and the callee's id on its failed
+outcome (`Runner`'s `nested_call/2`, read by `settle` from the frame the
+call failed with), so its call entry holds the steps up to the one that
+failed. The run row's error names that step (`error.step`) rather than
+the harness's Call step, only when `error.step` is the run pipeline's,
+and is worded by `Runner.Error.row_message/1` as `Engine` words every
+row's. A run whose call failed before the pipeline's steps ran (no
+callee, refused inputs) has no call entry: `CalledExecutions` then
+writes the harness's own row as the run, with no steps and its error,
+so a failed run is never left without a row. `trigger_caller/3` carries
+the pipeline's `revision` on the harness, so that row is at the revision
+that ran too. The steps the harness ran itself besides its Call and
+Respond, the pipeline's On error that `trigger_caller/3` gives it, follow
+the call's on the run row (or are its only steps when the call left no
+entry). The calls the pipeline makes stay called rows.
+
+An inline scope's run is such a run whose harness also carries
+`async_by`: `Runner`'s `async_spec` puts it (the holding pipeline's id,
+the step's id and path, and the starting exchange's id) on the run's
+spec for an inline callee only, `CallHarness.async_caller/3` carries it
+on the caller, and `Engine` copies it into the harness's
+`execution_data` beside `harness_run?`. The run row is then marked
+`summary.async_by` as well, a row of the holding pipeline holding the
+scope's steps. `Runner`'s `async_spec` gives an inline callee the
+holding pipeline's `revision` (the scope's nodes are prepared without
+one), which the harness carries as any. In the exchange that started a run, the Async step's
+entry names the started pipeline (`summary.pipeline_id`) but holds none
+of its steps: `RecordedCalls.call?/1` counts it no call, so
+`CalledExecutions` gives it no called row. Where a test or the preview
+ran the pipeline at the step (`summary.dry_run`), its steps are nested
+under the entry and `call?/1` counts it a call like any. The
 flow's As recorded reads them back onto the step's entry
 (`Pipelines.AsyncRunSteps.attach/3`, called from `FlowState`'s
 `read_exchange`), so a live and a dry run read the same. It reads at most
@@ -4342,7 +4357,13 @@ Transform action values and Script literal names on either side, since
 what they write may feed a Request step and goes to the client as
 `{{secret.NAME}}` otherwise, Request URL path and query and header values), `:plain` for
 one that certainly reaches the client or an error (response-side
-rewrites, Respond, Fail). A Script's signature lists the literal names
+rewrites, Respond, Fail). The constructs that pass inputs list their
+input values (`CallInputs.var_templates/2`): `:secret` for Call and For
+each, whose callee runs in the caller's exchange, `:plain` for Async,
+whose run has a request of its own that could not fill a reference
+stamped with this exchange's token. A trigger's inputs are its harness
+Call step's (`CallHarness.trigger_caller/3`), so they load the variables
+the same way. A Script's signature lists the literal names
 of its `tenant.var`/`tenant.secret` calls as templates for the save
 check, and sets `tenant_vars` (`Plugin.Signature`) when its text names
 `tenant` at all (`Script.Reads.tenant_vars?/1`), for a name built at run
