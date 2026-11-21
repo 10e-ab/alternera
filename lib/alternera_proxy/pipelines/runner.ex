@@ -611,18 +611,43 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp note_last_value(frame, _step, _values), do: frame
 
-  # A body step's `body` output is the body it returned, unless it gave its
+  # A body step's `body` output is the body it left, unless it gave its
   # own (a Script or a Transform writing elsewhere): taken only when a later
-  # step reads it.
+  # step reads it. A body edited over its file (`JsonDoc`'s pieces) lives
+  # only until the step's end, so the output is its text, read then.
   defp body_output(extras, step, new_body) do
     values = Map.get(extras, :values) || %{}
 
     if not Map.has_key?(values, "body") and
          (StepOutputs.reads?(Map.get(step, :reads_of), "body") or Map.get(step, :result?) == true) and
          step.plugin != "request",
-       do: Map.put(extras, :values, Map.put(values, "body", new_body)),
+       do: Map.put(extras, :values, Map.put(values, "body", output_body(new_body))),
        else: extras
   end
+
+  # A document's text is read with its size claimed while it is read
+  # (`BodyClaim`), as the runner claims a body a step loads; with no room,
+  # the output is left out, said in the log, and a later read of it finds
+  # nothing.
+  defp output_body(%JsonDoc{} = doc) do
+    case BodyClaim.claim(JsonDoc.size(doc), BodyClaim.wait_left()) do
+      {:ok, claim} ->
+        try do
+          JsonDoc.to_binary(doc)
+        after
+          if claim, do: BodyClaim.release(claim)
+        end
+
+      {:error, refusal} ->
+        Logger.warning(
+          "A step's body output was left out: " <> BodyClaim.message(refusal, "its text")
+        )
+
+        nil
+    end
+  end
+
+  defp output_body(body), do: body
 
   # A body a step returned as a handle is read: an output is a value.
   defp plain_values(values) do
@@ -5676,8 +5701,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # handed only when the step reads it alone, at paths: what a step leaves
   # there is not settled (`settle_body/4` writes its own phase's body), so
   # an edit's document must never be left in it.
+  #
+  # A step that edits its own body only through its JSON document
+  # (`json_doc?`, `Plugin.json_doc?/2`) is handed it as well.
   defp handed?(step, key, body),
-    do: key in Map.get(step, :path_only_bodies, []) and Body.file?(body)
+    do:
+      (key in Map.get(step, :path_only_bodies, []) or Map.get(step, :json_doc?, false)) and
+        Body.file?(body)
 
   defp view_handed?(step, key, body),
     do: key in Map.get(step, :path_read_bodies, []) and Body.file?(body)
@@ -8053,9 +8083,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
     {frame, calls} = adopt_calls(frame, extras)
     new_body = called(step, new_body, calls, frame.body)
 
-    step
-    |> applied_body_writes(frame, new_body, summary, adoptable(extras, calls))
-    |> keep_values(step, body_output(extras, step, new_body))
+    result = applied_body_writes(step, frame, new_body, summary, adoptable(extras, calls))
+
+    # The body the step left, its writes to it included: a step that
+    # edited it through its inputs (`Plugin.Inputs.edit_json/3`) returned
+    # the body it got.
+    left =
+      case result do
+        {:applied, %{body: body}, _out} -> body
+        _failed -> new_body
+      end
+
+    result
+    |> keep_values(step, body_output(extras, step, left))
     |> put_calls(calls)
   end
 

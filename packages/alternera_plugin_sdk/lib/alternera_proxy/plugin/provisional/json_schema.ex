@@ -55,6 +55,7 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
 
   require Logger
 
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.Provisional.Cache
   alias AlterneraProxy.Plugin.Provisional.JsonSchema.AnyFormat
 
@@ -81,6 +82,13 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
   @data_keywords ~w(const enum default examples)
 
   @registry "registry:"
+
+  # The largest piece `validate_doc/2` decodes on its own, unclaimed; a
+  # larger one that does not split makes the whole body the caller's.
+  @max_piece_bytes 1_048_576
+
+  # The schemas `validate_doc/2` built for its pieces, kept for one walk.
+  @piece_memo {__MODULE__, :piece_memo}
 
   # Keyed by a member or definition name, which may itself be "const" or
   # "enum": every value is a schema.
@@ -198,6 +206,275 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
       {:error, reason} -> {:invalid_schema, reason}
     end
   end
+
+  @doc """
+  `validate/2` of a body read through its document (`Plugin.JsonDoc`)
+  rather than decoded whole, with the same answer, errors and their order
+  included: the schema is split where its keywords allow, and each piece
+  of the value is decoded and checked on its own (see "Checking a
+  document"). `:whole` when the schema cannot be split at the root, or
+  is in draft 4 or 6: the caller decodes the body whole, under its own
+  bounds, and calls `validate/2`. Raises as `validate/2` does.
+
+  ## Checking a document
+
+  An object whose schema holds only `type`, `properties`,
+  `additionalProperties`, `required`, `minProperties`, `maxProperties`,
+  `propertyNames`, `dependentRequired`, annotations and keywords that
+  apply to other types only is checked as its member names (every value
+  `null`) against those keywords, then each member's value against its
+  `properties` entry or `additionalProperties`, the same way. An array
+  whose schema holds only `type`, `items` (one schema), `minItems`,
+  `maxItems` and the like is checked as its length, then each element
+  against `items`. Any other value, or one whose schema holds any other
+  keyword (`enum`, `allOf`, `$ref`, `patternProperties`, `uniqueItems`,
+  an unknown one), is decoded and checked whole, so peak memory is the
+  largest such piece; one over `:max_piece_bytes` (1 MiB by default) makes
+  the answer `:whole`, for the caller to read the body under its bounds. A repeated key counts once, its last value, as the
+  decode does. A schema with a `$ref` other than into the root's `$defs`
+  or `definitions` (by pointer, or by the `$id` of one of their entries,
+  as a registry reference resolves), an `$id` below the root but such an
+  entry's, an anchor or a dynamic reference is not split at all.
+  """
+  @spec validate_doc(map(), JsonDoc.t(), keyword()) :: :ok | {:error, [error()]} | :whole
+  def validate_doc(schema, %JsonDoc{} = doc, opts \\ []) when is_map(schema) do
+    case compiled(schema) do
+      {:error, reason} ->
+        raise ArgumentError, "the schema is not valid: #{reason}"
+
+      {:ok, {:xema, _xema}} ->
+        :whole
+
+      {:ok, {:jsv, _root}} ->
+        {:ok, {start, length}} = JsonDoc.locate(doc, [])
+
+        with true <- splittable?(schema),
+             {kind, _plan} = plan when kind in [:object, :array] <-
+               plan(schema, JsonDoc.kind(doc, start)) do
+          piece = %{
+            doc: doc,
+            extras: Map.take(schema, ~w($schema $defs definitions)),
+            max: Keyword.get(opts, :max_piece_bytes, @max_piece_bytes)
+          }
+
+          try do
+            doc
+            |> JsonDoc.reading(fn -> check_plan(piece, plan, {start, length}, []) end)
+            |> case do
+              [] -> :ok
+              errors -> {:error, sorted(errors)}
+            end
+          catch
+            {__MODULE__, :piece_too_large} -> :whole
+          after
+            Process.delete(@piece_memo)
+          end
+        else
+          _whole -> :whole
+        end
+    end
+  end
+
+  # Keywords that never constrain a value.
+  @annotations ~w($schema $id $defs definitions $comment title description default examples
+                  deprecated readOnly writeOnly contentMediaType contentEncoding contentSchema)
+
+  # Keywords that apply to strings or numbers only: an object or an array
+  # passes them whatever they say.
+  @scalar_only ~w(minLength maxLength pattern format minimum maximum exclusiveMinimum
+                  exclusiveMaximum multipleOf)
+
+  @object_split ~w(type properties additionalProperties required minProperties maxProperties
+                   propertyNames dependentRequired)
+  @array_split ~w(type items minItems maxItems)
+
+  @object_only @object_split -- ["type"]
+  @array_only @array_split -- ["type"]
+
+  # How a value of `kind` is checked against `schema`: `:pass` (nothing
+  # in it constrains), `{:object, members}` / `{:array, items}` (split),
+  # or `:whole` (decoded and checked as one).
+  defp plan(true, _kind), do: :pass
+  defp plan(schema, :object) when is_map(schema), do: object_plan(schema)
+  defp plan(schema, :array) when is_map(schema), do: array_plan(schema)
+  defp plan(_schema, _kind), do: :whole
+
+  defp object_plan(schema) do
+    allowed = @annotations ++ @scalar_only ++ @object_split ++ @array_only
+
+    props = Map.get(schema, "properties", %{})
+    additional = Map.get(schema, "additionalProperties", true)
+
+    if Enum.all?(Map.keys(schema), &(&1 in allowed)) and is_map(props) and
+         (is_map(additional) or is_boolean(additional)) do
+      {:object, %{schema: schema, props: props, additional: additional}}
+    else
+      :whole
+    end
+  end
+
+  defp array_plan(schema) do
+    allowed = @annotations ++ @scalar_only ++ @array_split ++ @object_only
+    items = Map.get(schema, "items", true)
+
+    if Enum.all?(Map.keys(schema), &(&1 in allowed)) and (is_map(items) or items == true),
+      do: {:array, %{schema: schema, items: items}},
+      else: :whole
+  end
+
+  # `false` refuses whatever is there, as `JSV` says it.
+  defp check_at(_piece, false, _span, path),
+    do: [%{path: path_text(path), message: jsv_message(:boolean_schema, [])}]
+
+  defp check_at(piece, schema, span, path) do
+    {start, _length} = span
+    kind = if is_map(schema), do: JsonDoc.kind(piece.doc, start), else: :scalar
+    check_plan(piece, plan(schema, kind), span, path, schema)
+  end
+
+  defp check_plan(piece, plan, span, path, schema \\ nil)
+
+  defp check_plan(_piece, :pass, _span, _path, _schema), do: []
+
+  defp check_plan(%{max: max}, :whole, {_start, length}, _path, _schema) when length > max,
+    do: throw({__MODULE__, :piece_too_large})
+
+  defp check_plan(piece, :whole, {start, length}, path, schema) do
+    {:ok, value} = piece.doc |> JsonDoc.bytes(start, length) |> Jason.decode()
+    check_piece(piece, schema, value, path)
+  end
+
+  # The names against the object's own keywords (each member's value as
+  # null, which `properties` entries of `true` let through and
+  # `additionalProperties: false` refuses as the value would be refused),
+  # then every member's value against the schema that applies to it.
+  defp check_plan(piece, {:object, plan}, {start, _length}, path, _schema) do
+    members = JsonDoc.fold_members(piece.doc, start, %{}, &Map.put(&3, &1, &2))
+
+    stub_schema =
+      plan.schema
+      |> Map.drop(@object_only -- ~w(required minProperties maxProperties propertyNames
+                                     dependentRequired))
+      |> Map.put("properties", Map.new(plan.props, fn {name, _sub} -> {name, true} end))
+      |> then(
+        &if plan.additional == false, do: Map.put(&1, "additionalProperties", false), else: &1
+      )
+
+    own =
+      check_piece(piece, stub_schema, Map.new(members, fn {name, _span} -> {name, nil} end), path)
+
+    Enum.reduce(members, own, fn {name, span}, errors ->
+      case Map.fetch(plan.props, name) do
+        {:ok, sub} -> check_at(piece, sub, span, path ++ [name]) ++ errors
+        # Refused by the names' check already.
+        :error when plan.additional == false -> errors
+        :error -> check_at(piece, plan.additional, span, path ++ [name]) ++ errors
+      end
+    end)
+  end
+
+  # The array's length against its own keywords, then every element
+  # against `items`. The length's errors are written here, worded as
+  # `JSV`'s are, rather than by checking a list of as many nulls, which a
+  # long array would make as large again.
+  defp check_plan(piece, {:array, plan}, {start, _length}, path, _schema) do
+    {count, errors} =
+      JsonDoc.fold_elements(piece.doc, start, {0, []}, fn span, {index, errors} ->
+        {index + 1, check_at(piece, plan.items, span, path ++ [index]) ++ errors}
+      end)
+
+    rest = Map.drop(plan.schema, ~w(items minItems maxItems))
+    check_piece(piece, rest, [], path) ++ length_errors(plan.schema, count, path) ++ errors
+  end
+
+  defp length_errors(schema, count, path) do
+    for {kind, broken?} <- [minItems: &Kernel.</2, maxItems: &Kernel.>/2],
+        limit = Map.get(schema, Atom.to_string(kind)),
+        is_number(limit) and broken?.(count, limit),
+        do: %{path: path_text(path), message: jsv_message(kind, [{kind, integral(limit)}])}
+  end
+
+  # `JSV` keeps a whole float limit (`3.0`) as the integer.
+  defp integral(limit) when is_float(limit) and limit == trunc(limit), do: trunc(limit)
+  defp integral(limit), do: limit
+
+  # `value` against `schema` with the root's definitions beside it, the
+  # errors' paths under `path`. Each distinct schema is built once per
+  # document (`compiled/1`), and kept for the walk in the process.
+  defp check_piece(piece, schema, value, path) do
+    memo = Process.get(@piece_memo, %{})
+
+    compiled =
+      case Map.fetch(memo, schema) do
+        {:ok, compiled} ->
+          compiled
+
+        :error ->
+          {:ok, compiled} = schema |> Map.merge(piece.extras) |> compiled()
+          Process.put(@piece_memo, Map.put(memo, schema, compiled))
+          compiled
+      end
+
+    case check_value(compiled, value) do
+      :ok -> []
+      {:error, errors} -> under(errors, path)
+    end
+  end
+
+  defp under(errors, []), do: errors
+
+  defp under(errors, path) do
+    prefix = path_text(path)
+    Enum.map(errors, fn %{path: "$" <> rest} = error -> %{error | path: prefix <> rest} end)
+  end
+
+  # Every `$ref` into the root's `$defs` or `definitions`, by pointer or
+  # by the `$id` of one of their entries (a registry schema's, an
+  # embedded OpenAPI component's), no other `$id` below the root and no
+  # anchor or dynamic reference: a piece's schema with the root's
+  # definitions beside it then resolves each reference as the whole
+  # schema does.
+  defp splittable?(schema) do
+    ids =
+      for key <- ~w($defs definitions),
+          %{} = defs <- [Map.get(schema, key)],
+          %{"$id" => id} when is_binary(id) <- Map.values(defs),
+          into: MapSet.new(),
+          do: id
+
+    schema |> Map.delete("$id") |> refs_local?(ids)
+  end
+
+  @dynamic ~w($anchor $dynamicAnchor $dynamicRef $recursiveRef $recursiveAnchor)
+
+  defp refs_local?(map, ids) when is_map(map) do
+    Enum.all?(map, fn
+      {key, _value} when key in @data_keywords ->
+        true
+
+      {"$ref", ref} ->
+        is_binary(ref) and (MapSet.member?(ids, ref) or local_pointer?(ref))
+
+      {"$id", id} ->
+        MapSet.member?(ids, id)
+
+      {key, _value} when key in @dynamic ->
+        false
+
+      {key, named} when key in @named_keywords and is_map(named) ->
+        named |> Map.values() |> Enum.all?(&refs_local?(&1, ids))
+
+      {_key, value} ->
+        refs_local?(value, ids)
+    end)
+  end
+
+  defp refs_local?(list, ids) when is_list(list), do: Enum.all?(list, &refs_local?(&1, ids))
+  defp refs_local?(_other, _ids), do: true
+
+  defp local_pointer?("#/$defs/" <> _rest), do: true
+  defp local_pointer?("#/definitions/" <> _rest), do: true
+  defp local_pointer?(_other), do: false
 
   @doc """
   `errors` as one line, the first `shown` of them as `path: message`

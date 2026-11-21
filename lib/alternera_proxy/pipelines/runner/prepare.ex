@@ -1415,6 +1415,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # view is handed only then, since what the step leaves there is
             # not taken back.
             path_read_bodies: path_read_bodies(adapter),
+            # It reads and edits its own body only through the body's
+            # JSON document (`Plugin.json_doc?/2`): a spooled one is
+            # handed to it unread, as for `path_only_bodies`.
+            json_doc?: StepKinds.json_doc?(module, opts),
             any_phase?: any_phase?,
             neutral?: neutral?,
             # Placed in the body phase after the body step it reads, though

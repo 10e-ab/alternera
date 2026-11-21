@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Plugins.MapTest do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
 
   @context %{
@@ -43,6 +44,21 @@ defmodule AlterneraProxy.Plugins.MapTest do
         CallAdapter.extras(MapPlugin, settings),
         @context
       )
+
+  # The step with a view of the exchange, as the runner runs it: the body
+  # it leaves is the scratch view's, which the runner adopts.
+  defp viewed(settings, body) do
+    view = Map.put(Location.empty_view(), :response_body, body)
+
+    CallAdapter.run(
+      MapPlugin,
+      :response_body,
+      body,
+      init!(settings),
+      CallAdapter.extras(MapPlugin, settings),
+      Map.put(@context, :view, view)
+    )
+  end
 
   defp run!(settings, body) do
     assert {:ok, out, summary} = run(settings, body)
@@ -367,6 +383,38 @@ defmodule AlterneraProxy.Plugins.MapTest do
         run!(settings(@fields, %{"each" => "$", "output" => "in_place"}), ~s([{"Id": 3}]))
 
       assert out == ~s([{"id":3,"name":null}])
+    end
+
+    # With a view, as the runner runs it, `each` inside the body maps
+    # through the body's document (`json_doc?/1`): an element at a time,
+    # the same result as the decode. In place, the rest of the text keeps
+    # its own bytes.
+    test "through the document, each gives what the decode gives" do
+      bodies = [
+        ~s({"rows": [{"Id": 1, "Name": "a"}, {"Id": 2}, 3, null]}),
+        ~s({"rows": []}),
+        ~s({"z": 1, "data": {"items": [{"Id": 1, "X": 0}], "after": {"k": "v"}}, "a": null}),
+        ~s({"pages": [{"rows": [{"Id": 1}]}, {"rows": [{"Id": 2}]}]})
+      ]
+
+      eaches = ["rows", "data.items", "pages.1.rows"]
+
+      for body <- bodies, each <- eaches, output <- ["array", "in_place"] do
+        settings = settings(@fields, %{"each" => each, "output" => output})
+
+        case run(settings, body) do
+          {:ok, out, summary} ->
+            assert {:ok, _body, ^summary, %{scratch: {view, _log}}} = viewed(settings, body)
+
+            assert Jason.decode!(view.response_body) == Jason.decode!(out),
+                   "#{each} #{output} of #{body}"
+
+          {:skip, reason} ->
+            assert {:skip, ^reason} = viewed(settings, body)
+        end
+      end
+
+      assert {:skip, :not_json} = viewed(settings(@fields, %{"each" => "rows"}), "nope")
     end
 
     test "each that does not lead to an array skips" do

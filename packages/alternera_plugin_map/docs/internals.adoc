@@ -27,6 +27,25 @@ empty is dropped too). `:in_place` puts the mapped list back at the
 and, without `each`, `:not_an_object`; the summary is `%{items: n}` with
 `each` and `%{}` without.
 
+With `each` inside the body the step says `json_doc?` (the plugin's
+`json_doc: true`, xref:plugins.adoc#plugin-sdk-json-doc-steps[steps on a
+body's document]), and `Map.call/3` maps through the body's document
+when the host gave the step a view: `JsonDoc.reduce_array/4` walks the
+array an element at a time (from the file for a body held in one, never
+decoding the body whole), each element decoded and mapped by
+`Mapper.element/2` and encoded on its own; `:array` makes the result the
+body, `:in_place` puts it where the old array stood
+(`JsonDoc.put_raw/3` through `Inputs.edit_json/3`, over the file), so the
+rest of the body keeps its bytes, whitespace included. Over a body held
+in a file the mapped array is built in a process of its own, the array's
+length claimed and that process under the heap limit for it
+(`Inputs.held/4`), since the runner accounted for none of the body: a
+refused claim fails the step as the application answers its own, the
+heap limit with `memory_limit`. Skips are `:each_not_an_array` and
+`:not_json` as on the decoded path; another reason the document could
+not be read is logged and is the skip's reason. A caller
+that hands the body alone, with no view, gets the filter.
+
 With `each` over the root array (`each: []`) the step streams
 (xref:index.adoc#streaming-steps[streaming steps]); without `each`, or with an array inside the body,
 it holds, since the scanner gets no key before its value.

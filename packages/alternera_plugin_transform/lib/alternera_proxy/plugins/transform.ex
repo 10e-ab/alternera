@@ -82,10 +82,13 @@ defmodule AlterneraProxy.Plugins.Transform do
     directional: true,
     streams: true,
     writes_url: true,
+    json_doc: true,
     name: "Transform",
     description:
       "Changes the body of the request before it is forwarded, or of the response before it is returned.",
     feature: nil
+
+  require Logger
 
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.JsonPath
@@ -386,9 +389,10 @@ defmodule AlterneraProxy.Plugins.Transform do
   end
 
   # On its own whole body, in a body phase, the step is a stream
-  # (`Transform.Filter`); a step without actions there passes the body on.
-  # Elsewhere it reads its source, applies the actions and answers the
-  # result as its `body` output.
+  # (`Transform.Filter`); a step without actions there passes the body on,
+  # and one whose actions are all JSON edits the body through its document
+  # (`json_doc?/1`). Elsewhere it reads its source, applies the actions and
+  # answers the result as its `body` output.
   @impl true
   def call(inputs, %{indexed: indexed} = opts, context) do
     actions = resolve_actions(inputs, indexed)
@@ -397,6 +401,13 @@ defmodule AlterneraProxy.Plugins.Transform do
       not opts.in_place? ->
         transform_source(inputs, opts, actions)
 
+      # Where the host gave the step a view to read the body from (the
+      # runner always does); a caller that hands the body alone gets the
+      # filter.
+      Map.get(context, :phase) in [:request_body, :response_body] and json_doc?(opts) and
+          Map.get(context, :view) != nil ->
+        edit_json(inputs, opts, actions, context.phase)
+
       Map.get(context, :phase) in [:request_body, :response_body] ->
         {first, state} = Filter.new(actions, inputs, %{in: context.phase, path: nil})
         {:stream, first, {Filter, state}, opts.content_type_writes}
@@ -404,6 +415,59 @@ defmodule AlterneraProxy.Plugins.Transform do
       true ->
         {:ok, [], %{skipped: []}}
     end
+  end
+
+  @doc """
+  Whether a step edits its body only through the body's JSON document
+  (`use AlterneraProxy.Plugin`'s `json_doc:`): one on its own whole body
+  whose actions are all JSON (`Transform.Body.json_only?/1`). Such a step
+  is handed a body held in a file unread, and edits it over the file.
+  """
+  @spec json_doc?(map()) :: boolean()
+  def json_doc?(%{in_place?: true, actions: [_ | _] = actions}), do: Body.json_only?(actions)
+  def json_doc?(_opts), do: false
+
+  # The actions through the body's document (`Inputs.edit_json/3`), the
+  # one the steps before kept when there is one; a body that is not JSON
+  # skips them all, as `Transform.Body.apply/2` does. The content type is
+  # written whatever the edit did, and a refusal of it is logged without
+  # undoing the edit.
+  defp edit_json(inputs, opts, actions, phase) do
+    own = %{in: phase, path: nil}
+
+    {inputs, skipped} =
+      case Inputs.edit_json(inputs, own, &Body.apply_doc(&1, actions)) do
+        {:ok, inputs, skipped} ->
+          {inputs, skipped}
+
+        {:error, "the body is not JSON"} ->
+          {inputs, skip_all(actions, "body is not JSON")}
+
+        {:error, reason} ->
+          Logger.warning("Transform could not edit the #{phase} through its document: #{reason}")
+          {inputs, skip_all(actions, reason)}
+      end
+
+    {:ok, with_writes(inputs, opts.content_type_writes), %{skipped: skipped}}
+  end
+
+  defp skip_all(actions, reason),
+    do: Enum.map(actions, &%{action: Body.action_name(&1), reason: reason})
+
+  defp with_writes(inputs, writes) do
+    Enum.reduce(writes, inputs, fn {location, value}, inputs ->
+      case Inputs.with_write(inputs, location, value) do
+        {:ok, inputs} ->
+          inputs
+
+        {:error, reason} ->
+          Logger.warning(
+            "Transform could not write #{Location.describe(location)}: #{inspect(reason)}"
+          )
+
+          inputs
+      end
+    end)
   end
 
   # The content type goes with a write of the direction's body, whole or at

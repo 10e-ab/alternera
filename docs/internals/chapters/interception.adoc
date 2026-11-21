@@ -8537,7 +8537,22 @@ is settled that way, so another body in its view (the request body a
 response step reads, the response an Implementation builds) is handed
 only when the step reads it alone at paths and never writes it
 (`Signature.path_read_bodies/1`, `path_read_bodies`, `view_handed?/3`);
-otherwise it is read for the step as before.
+otherwise it is read for the step as before. A step whose plugin reads
+its own body through the body's JSON document for its settings
+(`json_doc: true` and `json_doc?/1`,
+xref:plugins.adoc#plugin-sdk-json-doc-steps[steps on a body's document];
+`StepKinds.json_doc?/2`, kept on the prepared step as `json_doc?`) is
+handed its own body the same way, unread, and its body settles the same
+way: Transform with JSON actions alone and Map with `each` inside the
+body edit it over the file, Validate JSON and Validate API definition
+check it piece by piece. The body a step's writes leave
+(`applied_body/5`) is what its `body` output shows, a document written
+out as its text with its size claimed while it is read
+(`output_body/1`, `BodyClaim`); with no room the output is left out and
+a warning logged. Since the runner accounts for none of a body it hands
+unread, such a step claims and bounds work on the body's scale itself
+(xref:plugins.adoc#plugin-sdk-json-doc-steps[steps on a body's
+document]).
 
 [[body-json-index]]
 A body is parsed for JSON paths once per exchange. The first read of a

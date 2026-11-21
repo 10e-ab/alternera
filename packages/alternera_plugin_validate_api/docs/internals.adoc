@@ -172,7 +172,21 @@ error, and the other parts are still checked, without the body. A
 response whose declared response gives no `content` has its body left
 unchecked, `body_unchecked` in the summary (`Check.unchecked_body/3`),
 since definitions often leave `content` out of responses that have a
-body. The message is cut at 2,000 bytes and
+body. A step that checks the body says `json_doc?`
+(`json_doc: true`, xref:plugins.adoc#plugin-sdk-json-doc-steps[steps on
+a body's document]): a body held in a file reaches it unread, and that
+body, or one a step before kept as its document, goes to `Check` as
+`{:doc, doc, whole}` when it opens as JSON, or as `:not_json`, never
+read, when it does not (judged by its media type as before). A JSON
+media type's schema checks the document with
+`JsonSchema.validate_doc/2`, piece by piece, the operation's embedded
+components (`openapi:<name>` under `$defs`) resolving as they do whole;
+a schema that does not split hands `whole` its check, which runs on the
+body's text read whole in one process under the heap limit for it, its
+size claimed (`Inputs.with_text/3`). A refused claim or the heap limit
+there ends the step (`call/3` catches what `whole_text/3` throws): the
+application's answer to the claim (`Host.claim_refusal/2`) or
+`memory_limit`. The message is cut at 2,000 bytes and
 names at most ten errors; `errors` holds at most 50 entries of at most 500
 bytes each, as Validate JSON's do.
 

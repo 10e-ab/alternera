@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Pipelines.RunnerSettleBodyTest do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.JsonIndex
   alias AlterneraProxy.Proxy.BodySpool
+  alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.HeldDiskBudget
 
   @threshold 1_000
@@ -408,6 +409,400 @@ defmodule AlterneraProxy.Pipelines.RunnerSettleBodyTest do
       assert HeldDiskBudget.stats(budget).held_bytes == size
 
       BodySpool.release_body(result.body, budget)
+    end
+
+    # Transform's JSON actions alone (`json_doc: true`, `json_doc?/1`):
+    # handed the file, edited over it through `Inputs.edit_json/3`.
+    test "a Transform of JSON actions edits it over the file",
+         %{budget: budget, input: input} do
+      text = Jason.encode!(%{"items" => Jason.decode!(body()), "meta" => %{"n" => 1}})
+      file = file_of(input, text)
+
+      step =
+        Runner.prepare_with(
+          AlterneraProxy.Plugins.Transform,
+          %{
+            "direction" => "request",
+            "actions" => [
+              %{"action" => "json_set", "field" => "meta.n", "value" => "2"},
+              %{"action" => "json_rename", "field" => "meta", "to" => "info"}
+            ]
+          },
+          "on_receive/t",
+          %{pipeline_name: "Settle"}
+        )
+
+      assert step.json_doc?
+
+      {result, reads} =
+        calls({Body, :read, 1}, fn ->
+          run(file, [%{step | id: "t"}], spool: spool_opts(budget))
+        end)
+
+      assert result.status == :cont
+      assert {:file, path, _size} = result.body
+      assert reads == 0
+
+      assert Jason.decode!(File.read!(path)) ==
+               %{"items" => Jason.decode!(body()), "info" => %{"n" => 2}}
+
+      assert File.read!(elem(file, 1)) == text
+      BodySpool.release_body(result.body, budget)
+    end
+
+    # Map with `each` inside the body (`json_doc?/1`): the array walked an
+    # element at a time from the file, the mapped one put in its place over
+    # the file.
+    test "a Map of an array inside it maps it over the file",
+         %{budget: budget, input: input} do
+      items = Jason.decode!(body())
+      text = Jason.encode!(%{"meta" => %{"n" => 1}, "items" => items})
+      file = file_of(input, text)
+
+      step =
+        Runner.prepare_with(
+          AlterneraProxy.Plugins.Map,
+          %{
+            "direction" => "request",
+            "each" => "items",
+            "output" => "in_place",
+            "fields" => [%{"to" => "key", "from" => "id"}]
+          },
+          "on_receive/m",
+          %{pipeline_name: "Settle"}
+        )
+
+      assert step.json_doc?
+
+      {result, reads} =
+        calls({Body, :read, 1}, fn ->
+          run(file, [%{step | id: "m"}], spool: spool_opts(budget))
+        end)
+
+      assert result.status == :cont
+      assert {:file, path, _size} = result.body
+      assert reads == 0
+
+      assert Jason.decode!(File.read!(path)) ==
+               %{"meta" => %{"n" => 1}, "items" => Enum.map(items, &%{"key" => &1["id"]})}
+
+      BodySpool.release_body(result.body, budget)
+    end
+
+    # Validate JSON (`json_doc: true`): the schema split over the array's
+    # elements, each decoded on its own from the file.
+    test "a Validate of it checks it piece by piece from the file",
+         %{budget: budget, input: input} do
+      validate = fn schema ->
+        Runner.prepare_with(
+          AlterneraProxy.Plugins.Validate,
+          %{"direction" => "request", "schema" => schema},
+          "on_receive/v",
+          %{pipeline_name: "Settle"}
+        )
+      end
+
+      item = %{
+        "type" => "object",
+        "required" => ["id"],
+        "properties" => %{"id" => %{"type" => "integer", "maximum" => 2000}}
+      }
+
+      good = validate.(%{"type" => "array", "items" => item})
+      assert good.json_doc?
+
+      {result, reads} =
+        calls({Body, :read, 1}, fn ->
+          run(file_of(input, body()), [%{good | id: "v"}], spool: spool_opts(budget))
+        end)
+
+      assert result.status == :cont
+      assert reads == 0
+      BodySpool.release_body(result.body, budget)
+
+      bad =
+        validate.(%{
+          "type" => "array",
+          "items" => put_in(item["properties"]["id"]["maximum"], 1999)
+        })
+
+      {result, reads} =
+        calls({Body, :read, 1}, fn ->
+          run(file_of(input, body()), [%{bad | id: "v"}], spool: spool_opts(budget))
+        end)
+
+      assert reads == 0
+      assert result.status != :cont
+      assert inspect(result) =~ "$[2000].id: maximum 1999"
+
+      # A schema it cannot split at the root: the body read whole.
+      unique = validate.(%{"type" => "array", "uniqueItems" => true})
+
+      {result, reads} =
+        calls({Body, :read, 1}, fn ->
+          run(file_of(input, body()), [%{unique | id: "v"}], spool: spool_opts(budget))
+        end)
+
+      assert result.status == :cont, inspect(Map.drop(result, [:body]), limit: :infinity)
+      assert reads == 1
+      BodySpool.release_body(result.body, budget)
+    end
+
+    # Validate API definition (`json_doc?/1` when it checks the body): the
+    # operation's body schema split over the file the same way.
+    defp validate_api_step(schema) do
+      definition = %{
+        "name" => "Shop",
+        "revision" => 1,
+        "base_path" => "",
+        "operations" => [
+          %{
+            "method" => "POST",
+            "path" => "/orders",
+            "parameters" => [],
+            "request_body" => %{
+              "required" => true,
+              "content" => %{"application/json" => schema}
+            },
+            "responses" => %{}
+          }
+        ]
+      }
+
+      step =
+        Runner.prepare_with(
+          AlterneraProxy.Plugins.ValidateApi,
+          %{"direction" => "request", "api_definition" => definition},
+          "on_receive/va",
+          %{pipeline_name: "Settle"}
+        )
+
+      %{step | id: "va"}
+    end
+
+    defp post_exchange,
+      do:
+        Runner.exchange(%{
+          id: "exch-va",
+          method: "POST",
+          host: "h",
+          url: "http://h/orders",
+          path: "/orders",
+          headers: %{"content-type" => "application/json"},
+          tenant_id: nil
+        })
+
+    defp validate_step(schema) do
+      step =
+        Runner.prepare_with(
+          AlterneraProxy.Plugins.Validate,
+          %{"direction" => "request", "schema" => schema},
+          "on_receive/v",
+          %{pipeline_name: "Settle"}
+        )
+
+      %{step | id: "v"}
+    end
+
+    defp with_budget_limit(limit, fun) do
+      before = HeldBytesBudget.set_limit(limit)
+
+      try do
+        fun.()
+      after
+        HeldBytesBudget.set_limit(before)
+      end
+    end
+
+    # A schema that does not split reads the body whole, claimed: with no
+    # room for it the step answers as the application answers its own,
+    # and does not crash.
+    test "a whole read with no room is refused, not a crash",
+         %{budget: budget, input: input} do
+      unique = %{"type" => "array", "uniqueItems" => true}
+
+      for {step, exchange} <- [
+            {validate_step(unique), Runner.exchange(nil)},
+            {validate_api_step(unique), post_exchange()}
+          ] do
+        result =
+          with_budget_limit(1, fn ->
+            run(file_of(input, body()), [step], [spool: spool_opts(budget)], exchange)
+          end)
+
+        assert result.status == :error
+        assert result.error.type == "body_too_large"
+        assert result.error.message =~ "could not be checked"
+        BodySpool.release_body(result.body, budget)
+      end
+    end
+
+    test "a Validate API definition reads no body that is not JSON",
+         %{budget: budget, input: input} do
+      step = validate_api_step(%{"type" => "array"})
+
+      {result, reads} =
+        calls({Body, :read, 1}, fn ->
+          run(
+            file_of(input, "<" <> String.duplicate("x", 5_000) <> ">"),
+            [step],
+            [spool: spool_opts(budget)],
+            post_exchange()
+          )
+        end)
+
+      assert reads == 0
+      assert result.status != :cont
+      assert inspect(result) =~ "the request body is not JSON"
+    end
+
+    # Map builds the mapped array from the file in a process of its own,
+    # the array's size claimed: with no room, refused.
+    test "a Map over the file with no room is refused",
+         %{budget: budget, input: input} do
+      text = Jason.encode!(%{"items" => Jason.decode!(body())})
+
+      step =
+        Runner.prepare_with(
+          AlterneraProxy.Plugins.Map,
+          %{
+            "direction" => "request",
+            "each" => "items",
+            "output" => "in_place",
+            "fields" => [%{"to" => "key", "from" => "id"}]
+          },
+          "on_receive/m",
+          %{pipeline_name: "Settle"}
+        )
+
+      result =
+        with_budget_limit(1, fn ->
+          run(file_of(input, text), [%{step | id: "m"}], spool: spool_opts(budget))
+        end)
+
+      assert result.status == :error
+      assert result.error.type == "body_too_large"
+      BodySpool.release_body(result.body, budget)
+    end
+
+    # The Content-Type write refused (no request in the view here) keeps
+    # the edit and says so in the log, not as skipped actions.
+    test "a Transform keeps its JSON edit when its content type is refused",
+         %{budget: budget, input: input} do
+      text = Jason.encode!(%{"meta" => %{"n" => 1}, "items" => Jason.decode!(body())})
+
+      step =
+        Runner.prepare_with(
+          AlterneraProxy.Plugins.Transform,
+          %{
+            "direction" => "request",
+            "content_type" => "application/vnd.x+json",
+            "actions" => [%{"action" => "json_set", "field" => "meta.n", "value" => "2"}]
+          },
+          "on_receive/t",
+          %{pipeline_name: "Settle"}
+        )
+
+      # The test config silences the logger; this module's warning is
+      # what the test looks for.
+      Logger.put_module_level(AlterneraProxy.Plugins.Transform, :warning)
+      on_exit(fn -> Logger.delete_module_level(AlterneraProxy.Plugins.Transform) end)
+
+      {result, log} =
+        ExUnit.CaptureLog.with_log(fn ->
+          run(file_of(input, text), [%{step | id: "t"}], spool: spool_opts(budget))
+        end)
+
+      assert result.status == :cont
+      assert {:file, path, _size} = result.body
+      assert %{"meta" => %{"n" => 2}} = Jason.decode!(File.read!(path))
+      assert [%{summary: %{skipped: []}}] = List.flatten(result.outcomes)
+      assert log =~ "Transform could not write"
+      BodySpool.release_body(result.body, budget)
+    end
+
+    test "a Validate API definition checks it piece by piece from the file",
+         %{budget: budget, input: input} do
+      validate_api = fn maximum ->
+        definition = %{
+          "name" => "Shop",
+          "revision" => 1,
+          "base_path" => "",
+          "operations" => [
+            %{
+              "method" => "POST",
+              "path" => "/orders",
+              "parameters" => [],
+              "request_body" => %{
+                "required" => true,
+                "content" => %{
+                  "application/json" => %{
+                    "$schema" => "https://json-schema.org/draft/2020-12/schema",
+                    "$defs" => %{
+                      "openapi:Order" => %{
+                        "$id" => "openapi:Order",
+                        "type" => "object",
+                        "required" => ["id"],
+                        "properties" => %{"id" => %{"type" => "integer", "maximum" => maximum}}
+                      }
+                    },
+                    "type" => "array",
+                    "items" => %{"$ref" => "openapi:Order"}
+                  }
+                }
+              },
+              "responses" => %{}
+            }
+          ]
+        }
+
+        step =
+          Runner.prepare_with(
+            AlterneraProxy.Plugins.ValidateApi,
+            %{"direction" => "request", "api_definition" => definition},
+            "on_receive/va",
+            %{pipeline_name: "Settle"}
+          )
+
+        %{step | id: "va"}
+      end
+
+      exchange =
+        Runner.exchange(%{
+          id: "exch-va",
+          method: "POST",
+          host: "h",
+          url: "http://h/orders",
+          path: "/orders",
+          headers: %{"content-type" => "application/json"},
+          tenant_id: nil
+        })
+
+      good = validate_api.(2000)
+      assert good.json_doc?
+
+      {result, reads} =
+        calls({Body, :read, 1}, fn ->
+          run(file_of(input, body()), [good], [spool: spool_opts(budget)], exchange)
+        end)
+
+      assert result.status == :cont
+      assert reads == 0
+      BodySpool.release_body(result.body, budget)
+
+      {result, reads} =
+        calls({Body, :read, 1}, fn ->
+          run(
+            file_of(input, body()),
+            [validate_api.(1999)],
+            [spool: spool_opts(budget)],
+            exchange
+          )
+        end)
+
+      assert reads == 0
+      assert result.status != :cont
+      assert inspect(result) =~ "body[2000].id"
     end
 
     test "the runner's own writes edit it over the file too",

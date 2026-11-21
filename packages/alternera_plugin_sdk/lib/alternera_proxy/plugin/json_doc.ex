@@ -359,7 +359,141 @@ defmodule AlterneraProxy.Plugin.JsonDoc do
 
   def put(%__MODULE__{} = doc, segments, value) do
     with {:ok, raw} <- encode_json(value),
-         do: editing(doc, fn -> put_raw(doc, segments, raw) end)
+         do: editing(doc, fn -> put_raw_at(doc, segments, raw) end)
+  end
+
+  @doc """
+  `put/3` of JSON text the caller made and vouches for (`raw`, iodata),
+  written as it is, unchecked: a value encoded once by its maker, such as
+  an array built element by element, need not be decoded to be put.
+  """
+  @spec put_raw(t(), JsonPath.segments(), iodata()) :: {:ok, t()} | {:error, String.t()}
+  def put_raw(_doc, [], _raw), do: {:error, "no field"}
+
+  def put_raw(%__MODULE__{} = doc, segments, raw),
+    do: editing(doc, fn -> put_raw_at(doc, segments, raw) end)
+
+  @doc """
+  `fun` over the elements of the array at `segments` in order, each as its
+  text (`fun.(bytes, acc)`), one at a time: a document over a file reads
+  them from it a block at a time, never the array whole. `{:ok, acc}`,
+  `:error` where nothing is at `segments`, `{:error, :not_array}` where the
+  value there is not an array.
+  """
+  @spec reduce_array(t(), JsonPath.segments(), acc, (binary(), acc -> acc)) ::
+          {:ok, acc} | :error | {:error, :not_array}
+        when acc: term()
+  def reduce_array(%__MODULE__{} = doc, segments, acc, fun) do
+    with_reader(doc, fn reader ->
+      with {:ok, at, _chain} <- walk_chain(doc, reader, root_start(doc), segments, []) do
+        case next(reader, at) do
+          {?[, pos, _reader} -> {:ok, reduce_elements(doc, reader, pos + 1, acc, fun)}
+          _other -> {:error, :not_array}
+        end
+      end
+    end)
+  end
+
+  defp reduce_elements(doc, reader, from, acc, fun) do
+    case next(reader, from) do
+      {?], _pos, _reader} ->
+        acc
+
+      {_c, start, _reader} ->
+        {stop, _reader} = value_stop(doc, reader, start)
+        {bytes, _reader} = read(reader, start, stop - start)
+        acc = fun.(bytes, acc)
+
+        case next(reader, stop) do
+          {?,, comma, _reader} -> reduce_elements(doc, reader, comma + 1, acc, fun)
+          {?], _pos, _reader} -> acc
+        end
+    end
+  end
+
+  ## Walks by position
+
+  @doc """
+  Runs `fun` (no arguments) with the document's file open, so that the
+  reads inside it (`kind/2`, `fold_members/4`, `fold_elements/4`,
+  `bytes/3`) share one descriptor instead of each opening the file.
+  """
+  @spec reading(t(), (-> result)) :: result when result: term()
+  def reading(%__MODULE__{} = doc, fun), do: with_reader(doc, fn _reader -> fun.() end)
+
+  @doc """
+  What the value that starts at `start` (a value's offset, as `locate/2`
+  gives it) is: `:object`, `:array` or `:scalar`.
+  """
+  @spec kind(t(), non_neg_integer()) :: :object | :array | :scalar
+  def kind(%__MODULE__{} = doc, start) do
+    with_reader(doc, fn reader ->
+      case next(reader, start) do
+        {?{, _pos, _reader} -> :object
+        {?[, _pos, _reader} -> :array
+        _other -> :scalar
+      end
+    end)
+  end
+
+  @doc """
+  `fun` over the members of the object that starts at `start`, in order,
+  each as its key (decoded) and its value's `{start, length}`:
+  `fun.(key, span, acc)`. A repeated key comes once per occurrence. Only
+  the keys are read; a value is jumped over.
+  """
+  @spec fold_members(t(), non_neg_integer(), acc, (binary(), span, acc -> acc)) :: acc
+        when acc: term(), span: {non_neg_integer(), non_neg_integer()}
+  def fold_members(%__MODULE__{} = doc, start, acc, fun) do
+    with_reader(doc, fn reader ->
+      {?{, object, _reader} = next(reader, start)
+      fold_members_from(doc, reader, object + 1, acc, fun)
+    end)
+  end
+
+  defp fold_members_from(doc, reader, from, acc, fun) do
+    case member_at(doc, reader, from, nil) do
+      {:member, m} ->
+        acc = fun.(m.key, {m.vpos, m.vstop - m.vpos}, acc)
+
+        case after_member(reader, m.vstop) do
+          {:more, from} -> fold_members_from(doc, reader, from, acc, fun)
+          :close -> acc
+        end
+
+      :close ->
+        acc
+    end
+  end
+
+  @doc """
+  `fun` over the elements of the array that starts at `start`, in order,
+  each as its `{start, length}`: `fun.(span, acc)`. Nothing is read but
+  the separators; an element is jumped over.
+  """
+  @spec fold_elements(t(), non_neg_integer(), acc, (span, acc -> acc)) :: acc
+        when acc: term(), span: {non_neg_integer(), non_neg_integer()}
+  def fold_elements(%__MODULE__{} = doc, start, acc, fun) do
+    with_reader(doc, fn reader ->
+      {?[, array, _reader} = next(reader, start)
+      fold_elements_from(doc, reader, array + 1, acc, fun)
+    end)
+  end
+
+  defp fold_elements_from(doc, reader, from, acc, fun) do
+    case next(reader, from) do
+      {?], _pos, _reader} ->
+        acc
+
+      {_c, start, _reader} ->
+        {stop, _reader} = value_stop(doc, reader, start)
+        acc = fun.({start, stop - start}, acc)
+
+        case next(reader, stop) do
+          {?,, comma, _reader} -> fold_elements_from(doc, reader, comma + 1, acc, fun)
+          {?], _pos, _reader} -> acc
+        end
+    end
   end
 
   @doc """
@@ -426,7 +560,7 @@ defmodule AlterneraProxy.Plugin.JsonDoc do
         {stop, _reader} = value_stop(doc, reader, at)
         {raw, _reader} = read(reader, at, stop - at)
         {:ok, doc} = remove_at(doc, from)
-        put_raw(doc, to, raw)
+        put_raw_at(doc, to, raw)
     end
   end
 
@@ -556,9 +690,9 @@ defmodule AlterneraProxy.Plugin.JsonDoc do
     end
   end
 
-  defp put_raw(_doc, [], _raw), do: {:error, "no field"}
+  defp put_raw_at(_doc, [], _raw), do: {:error, "no field"}
 
-  defp put_raw(doc, segments, raw) do
+  defp put_raw_at(doc, segments, raw) do
     case find(doc, reader(doc), root_start(doc), segments, []) do
       {:found, start, stop, chain} ->
         {:ok, splice(doc, start, stop, raw, chain, 0)}

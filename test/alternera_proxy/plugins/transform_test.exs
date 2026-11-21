@@ -317,8 +317,29 @@ defmodule AlterneraProxy.Plugins.TransformTest do
     test "a transformation the body cannot take is reported, the body kept" do
       json_set = %{"action" => "json_set", "field" => "a", "value" => "1"}
 
-      assert {:ok, "not json", %{skipped: [_ | _]}} =
+      assert {:ok, "not json", %{skipped: [%{reason: "body is not JSON"}]}, _extras} =
                run_body(request_actions([json_set]), :request_body, "not json")
+
+      assert {:ok, "", %{skipped: [%{reason: "body is not JSON"}]}, _extras} =
+               run_body(request_actions([json_set]), :request_body, "")
+    end
+
+    # JSON actions alone edit the body through its document
+    # (`Inputs.edit_json/3`): the edit is the scratch's body, the rest of
+    # the text as it was.
+    test "JSON actions edit the body through its document" do
+      set = %{"action" => "json_set", "field" => "a.b", "value" => "2"}
+      remove = %{"action" => "json_remove", "field" => "c"}
+      missing = %{"action" => "json_rename", "field" => "nope", "to" => "x"}
+
+      assert {:ok, _body, %{skipped: [%{action: "json_rename"}]}, %{scratch: {view, _log}}} =
+               run_body(
+                 request_actions([set, remove, missing]),
+                 :request_body,
+                 ~s({"a": {"b": 1},  "c": 3, "d": [1, 2]})
+               )
+
+      assert view.request_body == ~s({"a": {"b": 2}, "d": [1, 2]})
     end
   end
 

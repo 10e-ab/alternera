@@ -93,6 +93,9 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
         action = Map.get(transformation, "action")
 
         case apply_one(action, body, doc, transformation) do
+          {:json, doc} ->
+            {JsonDoc.text(doc), doc, skipped}
+
           {:ok, new_body, doc} ->
             {new_body, doc, skipped}
 
@@ -108,6 +111,35 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   end
 
   @streaming ~w(replace append prepend)
+  @json ~w(json_set json_remove json_rename json_merge)
+
+  @doc "Whether every action edits JSON (`apply_doc/2` takes them)."
+  @spec json_only?([map()]) :: boolean()
+  def json_only?(transformations), do: Enum.all?(transformations, &(action_name(&1) in @json))
+
+  @doc """
+  JSON actions (`json_only?/1`) applied to a body's document, never its
+  text: a document over a file is edited over it. The document they
+  leave, and the actions skipped with their reasons, as `apply/2` gives
+  them.
+  """
+  @spec apply_doc(JsonDoc.t(), [map()]) ::
+          {JsonDoc.t(), [%{action: String.t(), reason: String.t()}]}
+  def apply_doc(%JsonDoc{} = doc, transformations) do
+    {doc, skipped} =
+      Enum.reduce(transformations, {doc, []}, fn transformation, {doc, skipped} ->
+        transformation = stringify(transformation)
+        action = Map.get(transformation, "action")
+
+        case apply_one(action, nil, doc, transformation) do
+          {:json, doc} -> {doc, skipped}
+          {:skip, reason, doc} -> {doc, [%{action: to_string(action), reason: reason} | skipped]}
+          {:skip, reason} -> {doc, [%{action: to_string(action), reason: reason} | skipped]}
+        end
+      end)
+
+    {doc, Enum.reverse(skipped)}
+  end
 
   @doc "An action's name as text, from either key form."
   @spec action_name(map()) :: String.t()
@@ -275,7 +307,7 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   defp with_json_object(_body, doc, fun) do
     if JsonDoc.object?(doc) do
       case fun.(doc) do
-        {:ok, doc} -> {:ok, JsonDoc.text(doc), doc}
+        {:ok, doc} -> {:json, doc}
         {:error, reason} -> {:skip, reason, doc}
       end
     else

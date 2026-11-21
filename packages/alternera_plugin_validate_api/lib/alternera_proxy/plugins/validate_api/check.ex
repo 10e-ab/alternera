@@ -921,6 +921,20 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   defp json_errors(false, _schema, _body, _side), do: []
   defp json_errors(true, nil, _body, _side), do: []
 
+  # A body the step was handed unread (`ValidateApi`'s `held_body`): as
+  # its document, checked piece by piece, or for a schema that does not
+  # split through `whole`, which checks its text claimed and bounded; or
+  # one that is not JSON, never read.
+  defp json_errors(true, schema, {:doc, doc, whole}, side) do
+    case JsonSchema.validate_doc(schema, doc) do
+      :whole -> whole.(&json_errors(true, schema, &1, side))
+      result -> result_errors(result, "body")
+    end
+  end
+
+  defp json_errors(true, _schema, :not_json, side),
+    do: [error("body", "the #{side} body is not JSON")]
+
   defp json_errors(true, schema, body, side) do
     case Jason.decode(body) do
       {:ok, value} -> schema_errors(schema, value, "body")
@@ -928,8 +942,11 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
     end
   end
 
-  defp schema_errors(schema, value, where) do
-    case JsonSchema.validate(schema, value) do
+  defp schema_errors(schema, value, where),
+    do: schema |> JsonSchema.validate(value) |> result_errors(where)
+
+  defp result_errors(result, where) do
+    case result do
       :ok ->
         []
 

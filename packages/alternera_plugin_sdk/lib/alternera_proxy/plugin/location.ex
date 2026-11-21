@@ -1557,6 +1557,8 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   defp body_value({:file, _path, _size} = body), do: {:ok, body}
+  # A body a step edited through its document (`Inputs.edit_json/3`).
+  defp body_value(%JsonDoc{} = doc), do: {:ok, JsonDoc.body(doc)}
   defp body_value(value), do: text(value)
 
   # A body in a view is a binary, a `Plugin.Body` handle where the runner
@@ -1591,6 +1593,87 @@ defmodule AlterneraProxy.Plugin.Location do
     with :ok <- within_body_limit(JsonDoc.size(doc), kind, view),
          {:ok, located} <- located(doc, path),
          do: read_located(located)
+  end
+
+  @doc """
+  `fun` on the whole body of `kind` as text, for a step the runner hands
+  its body unread (`json_doc:`), which neither claims that body nor bounds
+  the step's heap for it: a body held in a file, or a document a step
+  edited over one, is read and given to `fun` in a process of its own
+  (`held/4`), its size claimed and that process under the heap limit for
+  it, so what `fun` makes of the text (a decode) is bounded with it. A
+  body in memory, which the runner accounted for, is read as `read/2`
+  reads it and `fun` runs in the caller. `{:ok, result}`, `:missing`, or
+  `held/4`'s errors and `read/2`'s.
+  """
+  @spec with_text(t(), map(), (binary() -> result)) ::
+          {:ok, result} | :missing | {:error, held_error()}
+        when result: term()
+  def with_text(%{in: kind, path: nil} = location, view, fun) when kind in @bodies do
+    case Map.get(view, kind) do
+      {:file, _path, size} = body ->
+        held(size, kind, view, fn -> fun.(Body.read(body)) end)
+
+      %JsonDoc{} = doc ->
+        held(JsonDoc.size(doc), kind, view, fn -> fun.(JsonDoc.to_binary(doc)) end)
+
+      _other ->
+        case read(location, view) do
+          {:ok, text} when is_binary(text) -> {:ok, fun.(text)}
+          {:ok, _not_text} -> {:error, "the #{describe(location)} is not text"}
+          other -> other
+        end
+    end
+  end
+
+  @typedoc """
+  Why `held/4` did not run its function to the end: the body limit (a
+  message), a refused claim, the heap limit, or a crash (a message).
+  """
+  @type held_error ::
+          String.t()
+          | {:claim_refused, :busy | :size, String.t()}
+          | {:memory_limit, String.t()}
+
+  @doc """
+  `fun` (no arguments) run as work on `bytes` of the body `kind` that the
+  runner does not account for (a body it handed the step unread): within
+  the exchange's body limit the view carries, `bytes` claimed through
+  `Host.claim_held_bytes/1` while it runs, in a process of its own under
+  the step heap limit for `bytes` (`Provisional.StepHeap.max_words/1`).
+  `{:ok, result}`; `{:error, {:claim_refused, kind, message}}`, which the
+  step answers as the application answers its own
+  (`Host.claim_refusal/2`); `{:error, {:memory_limit, message}}` when the
+  process was stopped at its limit (logged); `{:error, message}` past the
+  body limit or when `fun` crashed (logged). What `fun` returns is copied
+  back to the caller, apart from large binaries.
+  """
+  @spec held(non_neg_integer(), atom(), map(), (-> result)) ::
+          {:ok, result} | {:error, held_error()}
+        when result: term()
+  def held(bytes, kind, view, fun) when kind in @bodies do
+    with :ok <- within_body_limit(bytes, kind, view),
+         {:ok, claim} <- claim_read(bytes) do
+      try do
+        case run_bounded(bytes, fun) do
+          {:ok, result} ->
+            {:ok, result}
+
+          {:killed, mib} ->
+            Logger.warning(
+              "Work on #{bytes} bytes of a body passed its memory limit of #{mib} MiB"
+            )
+
+            {:error, {:memory_limit, "the step was stopped at its memory limit of #{mib} MiB"}}
+
+          {:down, reason} ->
+            Logger.error("Work on #{bytes} bytes of a body failed: #{inspect(reason, limit: 10)}")
+            {:error, "the body could not be read"}
+        end
+      after
+        Host.release_held_bytes(claim)
+      end
+    end
   end
 
   # The whole text of a document a step edited over its file: within the
@@ -1684,6 +1767,28 @@ defmodule AlterneraProxy.Plugin.Location do
   # `fun` run in a process of its own under the step heap limit for
   # `size` bytes.
   defp bounded(size, fun) do
+    case run_bounded(size, fun) do
+      {:ok, result} ->
+        result
+
+      {:killed, mib} ->
+        Logger.warning(
+          "A JSON path read of a #{size}-byte value passed its memory limit of #{mib} MiB"
+        )
+
+        {:error, "the JSON path read was stopped at its memory limit of #{mib} MiB"}
+
+      {:down, reason} ->
+        Logger.error(
+          "A JSON path read of a #{size}-byte value failed: #{inspect(reason, limit: 10)}"
+        )
+
+        {:error, "the body could not be read for the JSON path"}
+    end
+  end
+
+  # `{:ok, fun.()}`, `{:killed, mib}` at the heap limit, or `{:down, reason}`.
+  defp run_bounded(size, fun) do
     parent = self()
     ref = make_ref()
     words = StepHeap.max_words(size)
@@ -1705,35 +1810,25 @@ defmodule AlterneraProxy.Plugin.Location do
         send(parent, {ref, result})
       end)
 
-    awaited = await_read(ref, pid, monitor, size, words)
+    awaited = await_read(ref, pid, monitor, words)
     HeapPeak.note(HeapPeak.stop(meter), words * :erlang.system_info(:wordsize))
     awaited
   end
 
-  defp await_read(ref, pid, monitor, size, words) do
+  defp await_read(ref, pid, monitor, words) do
     receive do
       {^ref, result} ->
         Process.demonitor(monitor, [:flush])
-        result
+        {:ok, result}
 
       {:DOWN, ^monitor, :process, ^pid, :killed} ->
         bytes = words * :erlang.system_info(:wordsize)
-        mib = div(bytes, 1_048_576)
         # Killed past its limit: the trace ends a collection before.
         HeapPeak.note(bytes, bytes)
-
-        Logger.warning(
-          "A JSON path read of a #{size}-byte value passed its memory limit of #{mib} MiB"
-        )
-
-        {:error, "the JSON path read was stopped at its memory limit of #{mib} MiB"}
+        {:killed, div(bytes, 1_048_576)}
 
       {:DOWN, ^monitor, :process, ^pid, reason} ->
-        Logger.error(
-          "A JSON path read of a #{size}-byte value failed: #{inspect(reason, limit: 10)}"
-        )
-
-        {:error, "the body could not be read for the JSON path"}
+        {:down, reason}
     end
   end
 

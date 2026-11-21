@@ -127,6 +127,33 @@ defmodule AlterneraProxy.Plugin.Inputs do
   end
 
   @doc """
+  `fun` on the whole body at `location` as text, the read and `fun`
+  claimed and bounded for a body the runner handed unread
+  (`Location.with_text/3`): what a step that reads its body through its
+  document (`json_doc:`) does where it needs the text after all.
+  """
+  @spec with_text(t(), Location.t(), (binary() -> result)) ::
+          {:ok, result} | :missing | {:error, Location.held_error()}
+        when result: term()
+  def with_text(%__MODULE__{} = inputs, %{in: kind, path: nil} = location, fun)
+      when kind in [:request_body, :response_body] do
+    declared!(inputs, :reads, location)
+    Location.with_text(location, inputs.view, fun)
+  end
+
+  @doc """
+  `fun` run as work on `bytes` of the body at `location` that the runner
+  does not account for, claimed and heap-bounded (`Location.held/4`): a
+  `json_doc:` step's output built from a body it was handed unread.
+  """
+  @spec held(t(), Location.t(), non_neg_integer(), (-> result)) ::
+          {:ok, result} | {:error, Location.held_error()}
+        when result: term()
+  def held(%__MODULE__{view: view}, %{in: kind, path: nil}, bytes, fun)
+      when kind in [:request_body, :response_body],
+      do: Location.held(bytes, kind, view, fun)
+
+  @doc """
   The JSON document the view keeps for `value`, read from the whole body
   at `location`, its text in memory, or the verdict that the body is not
   JSON (`Location.kept_doc/3`); nil for any other location, or when the
@@ -246,6 +273,69 @@ defmodule AlterneraProxy.Plugin.Inputs do
 
       {:error, reason} ->
         {:error, reason}
+    end
+  end
+
+  @doc """
+  The JSON document of the whole body at `location`, read as the step
+  reads that body (the signature must read it): the one the steps before
+  kept, or one built for it, over the body's file for a body held in one,
+  never read whole (`Location.doc_to_edit/3`). `{:error, reason}` when the
+  body is not there, is empty or is not JSON.
+  """
+  @spec json_doc(t(), Location.t()) :: {:ok, JsonDoc.t()} | {:error, String.t()}
+  def json_doc(%__MODULE__{view: view} = inputs, %{in: kind, path: nil} = location)
+      when kind in [:request_body, :response_body] do
+    declared!(inputs, :reads, location)
+
+    with {:ok, body} <- held_body(view, kind),
+         :ok <- not_empty(body),
+         do: Location.doc_to_edit(view, kind, body)
+  end
+
+  @doc """
+  Edits the whole body at `location` through its JSON document, as a
+  write of it (the signature must write it): `fun` gets the document
+  (`Location.doc_to_edit/3`: the one the steps before kept, one over the
+  body's file for a body held in one, never read whole) and answers
+  `{doc, acc}`, the document it leaves and anything of its own. A
+  document other than the one it got goes in the scratch as the body
+  (`Location.edited/3`), logged as a write; the same one writes nothing.
+  `{:ok, inputs, acc}`, or `{:error, reason}` when the body is not there,
+  is empty or is not JSON, the inputs as they were. (A path write of
+  `Location.write/3` takes an empty body as `{}`; an edit of the whole
+  body does not.)
+  """
+  @spec edit_json(t(), Location.t(), (JsonDoc.t() -> {JsonDoc.t(), acc})) ::
+          {:ok, t(), acc} | {:error, String.t()}
+        when acc: term()
+  def edit_json(%__MODULE__{view: view} = inputs, %{in: kind, path: nil} = location, fun)
+      when kind in [:request_body, :response_body] do
+    declared!(inputs, :writes, location)
+
+    with {:ok, body} <- held_body(view, kind),
+         :ok <- not_empty(body),
+         {:ok, doc} <- Location.doc_to_edit(view, kind, body) do
+      case fun.(doc) do
+        {^doc, acc} ->
+          {:ok, inputs, acc}
+
+        {%JsonDoc{} = edited, acc} ->
+          view = Location.edited(view, kind, edited)
+          value = Map.fetch!(view, kind)
+          {:ok, %{inputs | view: view, log: [{location, value, inputs.view} | inputs.log]}, acc}
+      end
+    end
+  end
+
+  defp not_empty(body) when body in ["", {:inline, ""}], do: {:error, "the body is not JSON"}
+  defp not_empty({:file, _path, 0}), do: {:error, "the body is not JSON"}
+  defp not_empty(_body), do: :ok
+
+  defp held_body(view, kind) do
+    case Map.get(view, kind) do
+      nil -> {:error, "the #{kind |> to_string() |> String.replace("_", " ")} is not held"}
+      body -> {:ok, body}
     end
   end
 

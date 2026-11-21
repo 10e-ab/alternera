@@ -100,11 +100,14 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
     directional: true,
     body_required: true,
     runs_bodiless: true,
-    checks_head: true
+    checks_head: true,
+    json_doc: true
 
   require Logger
 
+  alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.ValidateApi.Check
@@ -327,6 +330,16 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
       {:body, carried} -> answer(body_outcome(inputs, opts, context, side, carried), opts)
       :whole -> inputs |> outcome(opts, context, side) |> answer(opts) |> mark_left_out(opts)
     end
+  catch
+    # The body read whole for a schema that does not split (`whole_text/3`)
+    # found no room for it: the application's load, answered as it answers
+    # its own; or the read and check passed the heap limit for the body.
+    {__MODULE__, :refused, kind, message} ->
+      {type, extras} = Map.pop!(Host.claim_refusal(kind, Map.get(context, :phase)), :type)
+      {:error, type, "the body could not be checked: #{message}", extras}
+
+    {__MODULE__, :memory_limit, message} ->
+      {:error, "memory_limit", message, %{}}
   end
 
   # A run a Configuration step left the other one out of says so in its
@@ -650,20 +663,91 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         ]
 
       true ->
-        case Inputs.read(inputs, own_body(side)) do
-          {:ok, body} when is_binary(body) ->
-            {:ok, body}
+        held_body(inputs, context, side)
+    end
+  end
 
-          :missing ->
-            {:ok, nil}
+  @doc """
+  Whether the step reads its body through the body's JSON document
+  (`use AlterneraProxy.Plugin`'s `json_doc:`): one that checks the body.
+  A body held in a file, or as a document a step before kept, is then
+  checked against its schema piece by piece
+  (`JsonSchema.validate_doc/2`), and read whole only for a schema that
+  cannot be split at its root.
+  """
+  @spec json_doc?(map()) :: boolean()
+  def json_doc?(%{checks: checks}), do: MapSet.member?(checks, "body")
+  def json_doc?(_opts), do: false
 
-          {:error, reason} ->
-            Logger.error("Validate API definition could not read the #{side} body: #{reason}")
-            [%{"path" => "body", "message" => "the #{side} body could not be read: #{reason}"}]
+  # For a body the runner handed unread (one held in a file, or a document
+  # a step edited over one): `{:doc, doc, whole}` when it opens as JSON,
+  # `whole` the check of its text for a schema that does not split
+  # (`Check`, `whole_text/3`), or `:not_json`, which `Check` judges by its
+  # media type without reading it. A body in memory is read as it is.
+  defp held_body(inputs, context, side) do
+    own = own_body(side)
 
-          _other ->
-            [%{"path" => "body", "message" => "the #{side} body could not be read"}]
-        end
+    with %{view: %{} = view} <- context,
+         true <- through_doc?(Map.get(view, own.in)) do
+      case Inputs.json_doc(inputs, own) do
+        {:ok, doc} ->
+          {:ok, {:doc, doc, &whole_text(inputs, side, &1)}}
+
+        {:error, "the body is not JSON"} ->
+          {:ok, :not_json}
+
+        {:error, reason} ->
+          Logger.error("Validate API definition could not read the #{side} body: #{reason}")
+          [%{"path" => "body", "message" => "the #{side} body could not be read: #{reason}"}]
+      end
+    else
+      _in_memory -> read_body(inputs, side)
+    end
+  end
+
+  defp through_doc?(%JsonDoc{}), do: true
+  defp through_doc?({:file, _path, size}), do: size > 0
+  defp through_doc?(_body), do: false
+
+  # `check` (the body's text to its errors) run with the text read whole,
+  # claimed and in a process under the heap limit for it
+  # (`Inputs.with_text/3`): the runner accounted for none of it. A refused
+  # claim or the heap limit ends the step (`call/3`).
+  defp whole_text(inputs, side, check) do
+    case Inputs.with_text(inputs, own_body(side), check) do
+      {:ok, errors} ->
+        errors
+
+      :missing ->
+        [%{"path" => "body", "message" => "the #{side} body could not be read"}]
+
+      {:error, {:claim_refused, kind, message}} ->
+        Logger.warning("Validate API definition could not claim the #{side} body: #{message}")
+        throw({__MODULE__, :refused, kind, message})
+
+      {:error, {:memory_limit, message}} ->
+        throw({__MODULE__, :memory_limit, message})
+
+      {:error, reason} ->
+        Logger.error("Validate API definition could not read the #{side} body: #{reason}")
+        [%{"path" => "body", "message" => "the #{side} body could not be read: #{reason}"}]
+    end
+  end
+
+  defp read_body(inputs, side) do
+    case Inputs.read(inputs, own_body(side)) do
+      {:ok, body} when is_binary(body) ->
+        {:ok, body}
+
+      :missing ->
+        {:ok, nil}
+
+      {:error, reason} ->
+        Logger.error("Validate API definition could not read the #{side} body: #{reason}")
+        [%{"path" => "body", "message" => "the #{side} body could not be read: #{reason}"}]
+
+      _other ->
+        [%{"path" => "body", "message" => "the #{side} body could not be read"}]
     end
   end
 

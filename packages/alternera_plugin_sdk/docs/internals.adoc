@@ -463,7 +463,7 @@ so a read of an earlier step's output makes it follow that step; one that
 touches nothing is not.
 From `use`: `templates/1`, `exchange_templates/1`, `writes/2` and
 `secret_references?/1` (the signature's `secret_references`; what a
-step resolves is in `templates/1`), and the ten trait options, each a literal `true` or
+step resolves is in `templates/1`), and the eleven trait options, each a literal `true` or
 `false` that defaults to `false` (anything else raises `ArgumentError`
 at compile time), kept in `__call__/0`'s `traits` when true
 (`Plugin.trait_options/0`):
@@ -520,7 +520,17 @@ at compile time), kept in `__call__/0`'s `traits` when true
   On error or a For each), where no second run follows. On the request
   head `context.body_declared?` says whether the head declares a body
   (the door's `has_body`, `Runner`'s `with_body_declared/2`), so a head
-  run can tell a bodiless request from one whose body is still to come.
+  run can tell a bodiless request from one whose body is still to come;
+* `json_doc: true` (`json_doc?`): the step reads its own body through
+  the body's JSON document (<<plugin-sdk-json-index-location>>), so the
+  runner hands it a body held in a file as its handle, unread, as it does
+  a body a step reads and writes only at paths, and the step's end
+  writes out a document it leaves. A plugin that does so for some
+  settings only defines `json_doc?/1` on its prepared settings, and
+  `Plugin.json_doc?/2` holds when the option is set and that function,
+  when there is one, answers `true` (Transform with JSON actions alone,
+  Map with `each` inside the body, Validate JSON, Validate API
+  definition when it checks the body).
 
 `CallAdapter.requirements/3` and `CallAdapter.flag/4` answer all of them;
 `Runner.Prepare` keeps each flag on the prepared step.
@@ -1080,6 +1090,37 @@ for these bytes, building nothing) and `note_doc/3` (noting one on the
 same terms), which `Inputs.kept_doc/3` and `Inputs.note_doc/3` give a
 step for its whole body.
 
+[[plugin-sdk-json-doc-steps]]
+A `json_doc: true` step works on its whole body through three
+functions of `Inputs`. `json_doc/2` answers the body's document
+(`Location.doc_to_edit/3`: the kept one, or one built over the file
+for a body held in one, never read whole), or `{:error, reason}` for a
+body that is not held, is empty or is not JSON. `edit_json/3` hands
+that document to a function that answers the document it leaves and a
+value of its own; a document other than the one it got goes in the
+scratch as the body (`Location.edited/3`) and is logged as the step's
+write, the same one writes nothing. The runner neither claims a body it
+hands unread nor bounds the step's heap for it, so work the step does on
+that body's scale runs through `held/4` (`Location.held/4`): within the
+exchange's body limit, the bytes claimed through
+`Host.claim_held_bytes/1` while it runs, in a process of its own under
+the step heap limit for them, answering `{:ok, result}`,
+`{:error, {:claim_refused, kind, message}}` (answered as the
+application answers its own, `Host.claim_refusal/2`),
+`{:error, {:memory_limit, message}}` or a message (logged), the
+`Location.held_error/0` type. `with_text/3` (`Location.with_text/3`)
+runs a function on the whole body's text that way, the read and the
+function in the one bounded process, for a step whose document path does
+not fit the settings at hand (Validate with a schema that does not
+split); a body in memory, which the runner accounted for, is read as
+`read/2` reads it and the function runs in the caller. `JsonDoc` gives such a
+step `reduce_array/4` (an array's elements in order, each as its text,
+read from the file a block at a time), `put_raw/3` (JSON text the
+caller encoded put at a path unchecked) and, by position in the text,
+`kind/2`, `fold_members/4` (an object's keys and their values' spans,
+the values jumped over) and `fold_elements/4` (an array's elements'
+spans), with `reading/2` holding the file open across a walk of them.
+
 [[plugin-sdk-host]]
 === The host
 
@@ -1351,7 +1392,30 @@ callback `Plugin.Host` declares.
   own; `allOf`, `if` and `then` report their members' failures, and
   `anyOf`, `oneOf` and `not` one failure of their own. A member name the
   body chose is shown as `*` when it is longer than 64 bytes or holds a
-  control character. `{"$ref": "registry:<name>"}` names a schema the
+  control character. `validate_doc/2` checks a body through its
+  `JsonDoc` with the same answer as `validate/2` of the decoded body,
+  errors and their order included: an object whose schema holds only
+  `type`, `properties`, `additionalProperties`, `required`,
+  `minProperties`, `maxProperties`, `propertyNames`,
+  `dependentRequired`, annotations and keywords of other types is checked
+  as its member names (each value `null`, `properties` entries `true`)
+  against those keywords, then each member's value against its own
+  schema; an array whose schema holds only `type`, one `items` schema,
+  `minItems` and `maxItems` (and keywords of other types) is checked as
+  its length (the `minItems` or `maxItems` error written as `JSV` words
+  it, a whole float limit as the integer, so no list as long as the array
+  is built), then each element against `items`. Any other piece is decoded
+  and checked whole, its errors' paths put under the piece's; a piece over
+  `:max_piece_bytes` (1 MiB by default, `@max_piece_bytes`) is not decoded
+  unclaimed, and the answer is `:whole`. Each piece
+  schema is checked with the root's `$schema`, `$defs` and `definitions`
+  beside it and built once per walk. A schema with a `$ref` other than
+  into those definitions (by pointer, or by the `$id` of one of their
+  entries, as a registry schema or an embedded OpenAPI component is
+  named), an `$id` elsewhere below the root, an anchor or a dynamic
+  reference, one in draft 4 or 6, and one that does not split at the
+  root answer `:whole`: the caller decodes the body under its own
+  bounds. `{"$ref": "registry:<name>"}` names a schema the
   tenant stores, which the host embeds under the root's `$defs` with that
   `$id` before the plugin sees a settings field marked `json_schema:`
   (xref:index.adoc#schema-registry[The schema registry]);

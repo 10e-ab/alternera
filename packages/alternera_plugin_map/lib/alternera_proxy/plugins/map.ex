@@ -37,14 +37,22 @@ defmodule AlterneraProxy.Plugins.Map do
     id: "map",
     directional: true,
     streams: true,
+    json_doc: true,
     name: "Map",
     description:
       "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code.",
     feature: nil
 
+  require Logger
+
+  alias AlterneraProxy.Plugin.Host
+  alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.JsonDoc
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Map.Editor
   alias AlterneraProxy.Plugins.Map.Filter
+  alias AlterneraProxy.Plugins.Map.Mapper
   alias AlterneraProxy.Plugins.Map.Settings
 
   # The mapped body, which later steps read as the step's `body` output
@@ -93,9 +101,121 @@ defmodule AlterneraProxy.Plugins.Map do
     %{derived | reads: derived.reads ++ [own], writes: derived.writes ++ [own]}
   end
 
+  @doc """
+  Whether a step maps through the body's JSON document
+  (`use AlterneraProxy.Plugin`'s `json_doc:`): one whose `each` names an
+  array inside the body. It walks the array an element at a time
+  (`JsonDoc.reduce_array/4`), from the body's file for a body held in one,
+  never decoding the body whole; `in_place` puts the mapped array where
+  the old one stood (`JsonDoc.put_raw/3`, over the file). The root array
+  streams instead, and the root object is mapped whole.
+  """
+  @spec json_doc?(map()) :: boolean()
+  def json_doc?(%{each: [_ | _]}), do: true
+  def json_doc?(_opts), do: false
+
+  # Through the document where the host gave the step a view to read the
+  # body from (the runner always does); a caller that hands the body alone
+  # gets the filter.
   @impl true
-  def call(_inputs, opts, context),
-    do: {:stream, [], {Filter, Filter.new(opts, Map.get(context, :body_held?, false))}, []}
+  def call(inputs, opts, context) do
+    if Map.get(context, :phase) in [:request_body, :response_body] and json_doc?(opts) and
+         Map.get(context, :view) != nil,
+       do: map_doc(inputs, opts, context.phase),
+       else: {:stream, [], {Filter, Filter.new(opts, Map.get(context, :body_held?, false))}, []}
+  end
+
+  defp map_doc(inputs, opts, phase) do
+    own = %{in: phase, path: nil}
+
+    result =
+      case opts.output do
+        :array ->
+          with {:ok, doc} <- Inputs.json_doc(inputs, own),
+               {:ok, {mapped, items}} <- held_mapped(inputs, own, doc, opts),
+               {:ok, inputs} <- Inputs.with_write(inputs, own, mapped),
+               do: {:ok, inputs, %{items: items}}
+
+        :in_place ->
+          Inputs.edit_json(inputs, own, fn doc ->
+            with {:ok, {mapped, items}} <- held_mapped(inputs, own, doc, opts),
+                 {:ok, doc} <- JsonDoc.put_raw(doc, opts.each, mapped) do
+              {doc, {:ok, items}}
+            else
+              other -> {doc, other}
+            end
+          end)
+          |> case do
+            {:ok, inputs, {:ok, items}} -> {:ok, inputs, %{items: items}}
+            {:ok, _inputs, other} -> other
+            other -> other
+          end
+      end
+
+    answer(result, phase)
+  end
+
+  defp answer(result, phase) do
+    case result do
+      {:ok, _inputs, _summary} = done ->
+        done
+
+      {:error, :not_array} ->
+        {:skip, :each_not_an_array}
+
+      :error ->
+        {:skip, :each_not_an_array}
+
+      {:error, "the body is not JSON"} ->
+        {:skip, :not_json}
+
+      {:held, {:claim_refused, kind, message}} ->
+        Logger.warning("Map could not claim room to map the body: #{message}")
+        {type, extras} = Map.pop!(Host.claim_refusal(kind, phase), :type)
+        {:error, type, "the body could not be mapped: #{message}", extras}
+
+      {:held, {:memory_limit, message}} ->
+        {:error, "memory_limit", message, %{}}
+
+      {:held, reason} ->
+        Logger.error("Map could not map the body: #{reason}")
+        {:error, "body_unavailable", "the body could not be mapped: #{reason}", %{}}
+
+      {:error, reason} ->
+        Logger.error("Map could not read the body through its document: #{reason}")
+        {:skip, reason}
+    end
+  end
+
+  # The mapped array as text, `{:ok, {binary, count}}`. Over a body the
+  # runner handed unread (a file, a document over one) it is built in a
+  # process of its own, the array's size claimed and that process under
+  # the heap limit for it (`Inputs.held/4`), since the runner accounted
+  # for none of it; a body in memory is mapped here.
+  defp held_mapped(inputs, own, doc, opts) do
+    if is_binary(JsonDoc.body(doc)) do
+      mapped(doc, opts)
+    else
+      with {:ok, {_start, length}} <- JsonDoc.locate(doc, opts.each) do
+        case Inputs.held(inputs, own, length, fn -> mapped(doc, opts) end) do
+          {:ok, result} -> result
+          {:error, reason} -> {:held, reason}
+        end
+      end
+    end
+  end
+
+  # The array at `each`, each element decoded, mapped and encoded on its
+  # own, as `Mapper.run/2` maps them: `{:ok, {binary, count}}`.
+  defp mapped(doc, opts) do
+    with {:ok, {out, items}} <-
+           JsonDoc.reduce_array(doc, opts.each, {[], 0}, fn bytes, {out, items} ->
+             {:ok, json} = JsonPath.decode(bytes)
+             separator = if items > 0, do: ",", else: []
+             {[out, separator, Mapper.element(json, opts)], items + 1}
+           end),
+         do: {:ok, {IO.iodata_to_binary(["[", out, "]"]), items}}
+  end
 
   @impl true
   def editor, do: Editor
