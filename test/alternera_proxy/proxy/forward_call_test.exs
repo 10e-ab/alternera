@@ -1522,6 +1522,84 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
     refute message =~ "deadline"
   end
 
+  # F57: a call cut off at its deadline named an exchange that was never
+  # recorded when the forward side was still dialing or waiting for a pool
+  # worker: those waits took their own timeouts (the connect timeout, the
+  # pool's checkout timeout), and the caller killed the handler first.
+  test "a dial slower than the call ends on the forward side, recorded", ctx do
+    # A TLS upstream that accepts and never answers the ClientHello.
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    test = self()
+
+    holder =
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 10_000)
+        send(test, :accepted)
+        Process.sleep(:infinity)
+        :gen_tcp.close(sock)
+      end)
+
+    on_exit(fn -> Process.exit(holder, :kill) end)
+    started = System.monotonic_time(:millisecond)
+
+    assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
+             via_call(ctx, "/stalled-dial", %{
+               url: "https://127.0.0.1:#{port}/stalled-dial",
+               timeout_ms: 1_500
+             })
+
+    assert System.monotonic_time(:millisecond) - started < 2_000
+    assert_received :accepted
+    assert message =~ "could not be reached before the deadline of the step that made this call"
+    assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/stalled-dial")
+  end
+
+  test "a wait for a pool worker longer than the call ends on the forward side, recorded",
+       ctx do
+    tenant =
+      ctx.tenant
+      |> Ash.Changeset.for_update(
+        :update,
+        %{streaming_h1_pool_size: 1, http1_pool_timeout_ms: 10_000},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    # The pool's one worker is held by a call its upstream never answers.
+    holding = Task.async(fn -> via_call(ctx, "/slow", %{timeout_ms: 5_000}) end)
+    assert_receive {:upstream_request, _}, 2_000
+
+    test = self()
+    tenant_id = ctx.tenant.id
+    handler = "call-deadline-checkout-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:alternera_proxy, :streaming, :h1_pool, :checkout_full],
+      fn _event, _measurements, meta, pid ->
+        if meta[:tenant_id] == tenant_id, do: send(pid, :checkout_full)
+      end,
+      test
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    started = System.monotonic_time(:millisecond)
+
+    assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
+             via_call(ctx, "/queued", %{timeout_ms: 1_000})
+
+    assert System.monotonic_time(:millisecond) - started < 1_500
+    assert message =~ "had no free connection before the deadline of the step that made this call"
+    assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/queued")
+    # The call's deadline ended the wait, not a full pool.
+    refute_received :checkout_full
+
+    Task.shutdown(holding, :brutal_kill)
+  end
+
   ## ── the grant ─────────────────────────────────────────────────────────
 
   test "a grant removed after the step was saved fails not_found", ctx do

@@ -2624,7 +2624,23 @@ is answered 504 on the called side, recorded with its execution, and
 reported before the caller stops the handler. Without that bound the
 handler was killed while it waited and no exchange row was written,
 leaving the caller's step naming an exchange that did not exist. The
-H1-to-H2 bridge's waits still take the read timeout alone.
+waits before the request leaves are bounded by it too. The checkout of a
+pool worker waits the least of the tenant's `http1_pool_timeout_ms` and
+the time left (`checkout_timeout_ms/1`). The dial of an unconnected
+worker runs under it as a dial deadline
+(`H1Connection.put_dial_deadline/2`), which ends the TCP connect, the
+wait for a TLS connect gate slot (20 s of its own) and the handshake at
+the latest, below their own timeouts. A wait that the deadline ended
+answers 504 with type `timeout`, "had no free connection" or "could not
+be reached before the deadline of the step that made this call", recorded
+like the head wait's (`answer_past_call_deadline/5`) and logged as a
+warning. It records a prebuffered request body but does not drain one
+still on the socket: the deadline has passed, and a drain could outlast
+the caller's grace and lose the recording. In the Alternera
+Store's spikes, 200 checkouts dialing a slow TLS upstream at once left
+101 of 113 cut-off calls unrecorded before these bounds. The H1-to-H2
+bridge's waits and the HTTP/2 holder's dial still take their own
+timeouts alone.
 
 The time left is enforced for every plugin (since 2026-11-02;
 `docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
@@ -6194,7 +6210,8 @@ so the monitor shows both and the row always lands. The H1 forwarder
 does this at every failure site (`on_error_answer/7`, whose last argument
 is that termination): a full pool (503), retries exhausted, a dial or
 TLS failure (502), the TLS connect gate (503), a response head that does
-not arrive (504) and one that fails (502).
+not arrive (504) and one that fails (502), and, for a Request step's
+call, a checkout or a dial that its deadline ended (504).
 
 The holder codec does it before the stream is promoted, for a failed
 dial or handshake (502), and after it, wherever the upstream fails before

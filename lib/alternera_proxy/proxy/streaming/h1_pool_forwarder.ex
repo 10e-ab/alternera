@@ -8618,17 +8618,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp transact(pool, state, parsed, pool_key_scheme) do
+    # Honor the tenant's `http1_pool_timeout_ms` for the worker checkout
+    # (was always the 5s default), and a Request step's call's deadline.
+    {checkout_timeout, deadline_cut?} = checkout_timeout_ms(state)
+
     H1ConnectionPool.transaction(
       pool,
       fn %H1Connection{} = conn -> do_proxy_exchange(state, conn, parsed) end,
-      # Honor the tenant's `http1_pool_timeout_ms` for the worker checkout
-      # (was always the 5s default).
-      tenant_pool_checkout_timeout_ms(state.tenant_id),
+      checkout_timeout,
       # The pool can be torn down between `acquire/5` and the checkout
       # (`stop_tenant/1` on a settings save); the pool re-acquires once
       # through this and runs the exchange exactly once.
       reacquire: fn -> acquire_pool(state, parsed, pool_key_scheme) end,
-      checkout_meta: base_meta(state, parsed)
+      # A wait the call's deadline shortened is not a full pool when it
+      # ends: the pool leaves it out of `checkout_full`.
+      checkout_meta: Map.put(base_meta(state, parsed), :deadline_cut?, deadline_cut?)
     )
   end
 
@@ -8668,7 +8672,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         {:ok, decision, state}
 
       {:error, :pool_full} ->
-        answer_pool_full(state, parsed, started_us)
+        if past_call_deadline?(state),
+          do: answer_checkout_past_deadline(state, parsed, started_us),
+          else: answer_pool_full(state, parsed, started_us)
 
       {:error, {:retry_exhausted, inner} = reason} ->
         answer_retry_exhausted(state, parsed, started_us, reason, inner)
@@ -8676,6 +8682,38 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, reason} ->
         answer_transaction_error(state, parsed, started_us, reason)
     end
+  end
+
+  # A call's checkout waits no longer than its deadline (`call_deadline/1`):
+  # past it the caller stops this handler, and the exchange its step names
+  # is never recorded. Ended there, the wait answers 504 and is recorded.
+  # Returns the wait and whether the deadline shortened it.
+  defp checkout_timeout_ms(state) do
+    timeout = tenant_pool_checkout_timeout_ms(state.tenant_id)
+
+    case call_deadline(state) do
+      nil ->
+        {timeout, false}
+
+      deadline ->
+        left = max(deadline - System.monotonic_time(:millisecond), 0)
+        if left < timeout, do: {left, true}, else: {timeout, false}
+    end
+  end
+
+  defp answer_checkout_past_deadline(state, parsed, started_us) do
+    acc = start_recording(state, parsed)
+
+    # As `answer_pool_full/3`: an On error step's answer is a served request.
+    case past_call_deadline_answer(state, parsed, acc, :checkout) do
+      {:answered, status} ->
+        emit_request_stop(state, parsed, started_us, status, :ok)
+
+      {:sent, status} ->
+        emit_request_stop(state, parsed, started_us, status, {:error, :call_deadline})
+    end
+
+    {:ok, :close, state}
   end
 
   # `checkout_full` is counted by `H1ConnectionPool.transaction/4` itself,
@@ -8938,6 +8976,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     {:close, {:close, state, 502}, conn}
   end
 
+  # The dial failures a dial deadline ends with (`H1Connection.put_dial_deadline/2`):
+  # the TCP connect, the TLS connect gate's wait, the handshake.
+  @dial_timeouts [
+    {:connect_failed, :timeout},
+    {:tls_connect_failed, :connect_gate_timeout},
+    {:tls_connect_failed, :timeout}
+  ]
+
   defp send_request_head(state, conn, parsed, acc, request_line, upstream_headers_block) do
     # The first `send_request_head` is the canonical "is this socket
     # still alive?" probe. If it fails with a transient transport
@@ -8945,7 +8991,20 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # connection that the upstream silently dropped), we haven't
     # consumed any inbound bytes yet — safe to ask the pool to retry
     # with a fresh worker. Mirrors legacy `:retry_with_fresh_upstream`.
+    #
+    # A Request step's call dials under its deadline (`call_deadline/1`): a
+    # dial the deadline ended answers 504 and is recorded, where its own
+    # timeouts (the connect timeout, the TLS connect gate's wait) outlasted
+    # the call and the caller stopped this handler first, with nothing
+    # recorded of the exchange its step named.
+    conn = H1Connection.put_dial_deadline(conn, call_deadline(state))
+
     case H1Connection.send_request_head(conn, request_line, upstream_headers_block) do
+      {:error, reason, conn} when reason in @dial_timeouts ->
+        if past_call_deadline?(state),
+          do: answer_past_call_deadline(state, conn, parsed, acc, :dial),
+          else: dial_timeout_failure(state, conn, parsed, acc, reason)
+
       {:ok, conn} ->
         # The upstream's wait in a reverse site's `Server-Timing` runs from here.
         parsed = Map.put(parsed, :upstream_sent_mono, System.monotonic_time(:microsecond))
@@ -8962,9 +9021,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, {:tls_alert, _} = reason, conn} ->
         {:retry, reason, conn}
 
-      {:error, {:tls_connect_failed, :connect_gate_timeout}, conn} ->
-        answer_connect_gate_shed(state, conn, parsed, acc)
-
       {:error, {:tls_connect_failed, _} = reason, conn} ->
         handle_tls_failure(state, conn, parsed, acc, reason)
 
@@ -8972,6 +9028,79 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         answer_upstream_send_failure(state, conn, parsed, acc, reason)
     end
   end
+
+  # A dial that ran out of its own time, not the call's: as before.
+  defp dial_timeout_failure(
+         state,
+         conn,
+         parsed,
+         acc,
+         {:tls_connect_failed, :connect_gate_timeout}
+       ),
+       do: answer_connect_gate_shed(state, conn, parsed, acc)
+
+  defp dial_timeout_failure(state, conn, parsed, acc, {:tls_connect_failed, _} = reason),
+    do: handle_tls_failure(state, conn, parsed, acc, reason)
+
+  defp dial_timeout_failure(state, conn, parsed, acc, reason),
+    do: answer_upstream_send_failure(state, conn, parsed, acc, reason)
+
+  # Whether the forward side's deadline for a Request step's call has
+  # passed (`call_deadline/1`); never on a client's connection.
+  defp past_call_deadline?(state) do
+    case call_deadline(state) do
+      deadline when is_integer(deadline) -> deadline - System.monotonic_time(:millisecond) <= 0
+      nil -> false
+    end
+  end
+
+  # A Request step's call whose deadline ended the dial (`:dial`) or the
+  # wait for a pool worker (`:checkout`): 504 and type `timeout`, as when
+  # it ends the wait for a response head, recorded with the exchange's
+  # pipelines before the caller stops this handler.
+  defp answer_past_call_deadline(state, conn, parsed, acc, wait) do
+    {_how, status} = past_call_deadline_answer(state, parsed, acc, wait)
+    {:close, {:close, state, status}, conn}
+  end
+
+  # `{:answered, status}` when an On error step answered, `{:sent, 504}`
+  # when the proxy's own 504 went out.
+  defp past_call_deadline_answer(state, parsed, acc, wait) do
+    failure_body =
+      "Gateway timeout - upstream #{parsed.host}:#{parsed.port} " <>
+        "#{deadline_wait_words(wait)} before the deadline of the step that made this call"
+
+    Logger.warning(
+      "[H1PoolForwarder] #{failure_body} (tenant=#{state.tenant_id}, " <>
+        "method=#{parsed.method})"
+    )
+
+    # The deadline has passed and the caller stops this handler shortly:
+    # a body still on the socket is not drained (it could outlast that and
+    # lose the recording); only a prebuffered one is kept.
+    acc = capture_prebuffered_request_body(parsed, acc)
+
+    case on_error_answer(
+           state,
+           parsed,
+           acc,
+           "timeout",
+           504,
+           failure_body,
+           termination_for_status(504)
+         ) do
+      {:answered, status} ->
+        {:answered, status}
+
+      {:none, parsed} ->
+        emit_failure_recording(state, parsed, acc, 504, failure_body)
+        send_error(state, 504, failure_body)
+        {:sent, 504}
+    end
+  end
+
+  defp deadline_wait_words(:dial), do: "could not be reached"
+  defp deadline_wait_words(:checkout), do: "had no free connection"
 
   defp answer_connect_gate_shed(state, conn, parsed, acc) do
     # TLS connect gate shed — the node is at its outbound-handshake
@@ -9030,20 +9159,26 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp capture_failed_request_body(state, parsed, acc) do
     case parsed do
-      %{prebuffered_body: raw_body} ->
-        capture_request_body(
-          acc,
-          recordable_request_body(parsed, raw_body),
-          # Upload finished at prebuffer time; the failed dial that
-          # brought us here is not upload time.
-          Map.get(parsed, :body_received_mono)
-        )
+      %{prebuffered_body: _} ->
+        capture_prebuffered_request_body(parsed, acc)
 
       _ ->
         {_outcome, acc, _state} = drain_request_body_to_acc(state, parsed, acc)
         acc
     end
   end
+
+  defp capture_prebuffered_request_body(%{prebuffered_body: raw_body} = parsed, acc) do
+    capture_request_body(
+      acc,
+      recordable_request_body(parsed, raw_body),
+      # Upload finished at prebuffer time; the failed dial that
+      # brought us here is not upload time.
+      Map.get(parsed, :body_received_mono)
+    )
+  end
+
+  defp capture_prebuffered_request_body(_parsed, acc), do: acc
 
   # The error type an upstream failure has in On error.
   defp failure_type({:tls_connect_failed, _}), do: "tls"

@@ -315,7 +315,10 @@ be emitted around `acquire/5`, the registry lookup, which read
 microseconds while requests waited hundreds of milliseconds for a worker
 of a full pool. A checkout that times out emits
 `[:alternera_proxy, :streaming, :h1_pool, :checkout_full]` instead, from
-the same place, so the bridge's timeouts count as the forwarder's do.
+the same place, so the bridge's timeouts count as the forwarder's do. A
+checkout whose wait a Request step's call shortened to its deadline
+carries `deadline_cut?: true` in that meta and emits no `checkout_full`
+when it times out: the deadline ended it, not a full pool.
 
 `transaction/3` checks out an `H1Connection` *struct*, not a process, and
 runs the caller's function in the caller's own process. Every operation on
@@ -506,7 +509,15 @@ The gate bounds how many handshakes run concurrently, 48 by default. It is
 a public ETS table of slot rows and deliberately not a process, since a
 gating process would recreate the bottleneck it exists to fix. Over the cap
 a caller sleeps in short retries until a slot frees or its deadline passes,
-and sheds at the deadline as an ordinary connect failure.
+and sheds at the deadline as an ordinary connect failure. The deadline is
+`tls_connect_gate_wait_ms` (20 s) from the start of the wait, or a dial
+deadline when that comes first: a Request step's call dials under its own
+deadline (`H1Connection.put_dial_deadline/2`), so its wait ends while the
+called side can still answer and record it. Only a wait that ran the gate's
+own 20 s counts as a shed: it emits
+`[:alternera_proxy, :streaming, :tls_connect_gate, :shed]` and logs a
+warning. One the dial deadline ended emits nothing and logs at info, since
+the called side answers and logs it.
 
 Two details are load-bearing. The rows are keyed by holder pid rather than
 counted in an `:atomics` counter, because the counter's release ran in an

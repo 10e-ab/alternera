@@ -276,9 +276,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
       keep-alive connection would add a near-zero wait. A checkout that times
       out emits `[:alternera_proxy, :streaming, :h1_pool, :checkout_full]`
       instead, the retry's included, so every caller of the pool counts the
-      requests a full pool turned away.
+      requests a full pool turned away. Not when the meta carries
+      `deadline_cut?: true`: the caller shortened the wait to a deadline of
+      its own, so its end says nothing about the pool.
   """
-  @spec transaction(pid(), (H1Connection.t() -> fun_result()), pos_integer(), keyword()) ::
+  @spec transaction(pid(), (H1Connection.t() -> fun_result()), non_neg_integer(), keyword()) ::
           {:ok, term()} | {:error, :pool_full | :noproc | term()}
   def transaction(pool_pid, fun, checkout_timeout_ms \\ @default_checkout_timeout_ms, opts \\ [])
       when is_function(fun, 1) do
@@ -397,16 +399,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
   defp emit_checkout_wait(%{retry?: true}, _duration_us), do: :ok
 
   defp emit_checkout_wait(meta, duration_us) do
-    :telemetry.execute([:alternera_proxy, :pool, :checkout], %{duration: duration_us}, meta)
+    :telemetry.execute(
+      [:alternera_proxy, :pool, :checkout],
+      %{duration: duration_us},
+      Map.delete(meta, :deadline_cut?)
+    )
   end
 
   defp emit_checkout_full(nil), do: :ok
+  # A wait a call's deadline shortened ended on that deadline, not on a
+  # full pool (`H1PoolForwarder.checkout_timeout_ms/1`).
+  defp emit_checkout_full(%{deadline_cut?: true}), do: :ok
 
   defp emit_checkout_full(meta) do
     :telemetry.execute(
       [:alternera_proxy, :streaming, :h1_pool, :checkout_full],
       %{system_time: System.system_time()},
-      Map.delete(meta, :retry?)
+      Map.drop(meta, [:retry?, :deadline_cut?])
     )
   end
 
