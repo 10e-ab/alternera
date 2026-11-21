@@ -1998,6 +1998,10 @@ Configuration) is marked `stranded` and, in the
 body walk, recorded `:skipped` with `Runner.stranded_reason/0` instead
 of passing silently; `FlowCheck` refuses one at save by preparing
 the sections and looking for that mark, so the save and the walk agree.
+That preparation, and the one `ValidateDeclarations` places body steps
+with, is for the pipeline's tenant (`schemas: :newest`): a step that
+names an API definition or a registry schema has no phases until it is
+read, so without it a body step would pass for a head step.
 `runs_unheld?/3` counts a waiting choice, so the walk without a body
 runs to decide it when the codec holds none, and `plan_body/4` holds a
 section with one (`"a choice waits for the body"`): the streaming plan

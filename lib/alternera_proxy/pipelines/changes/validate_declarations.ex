@@ -299,7 +299,10 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateDeclarations do
         lists = lists(changeset)
         names = ContextDeclarations.names(context)
 
-        case shared_with_parameters(names, changeset) ++ context_write_errors(lists, names) do
+        tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
+        case shared_with_parameters(names, changeset) ++
+               context_write_errors(lists, names, tenant_id) do
           [] ->
             if Map.get(changeset.context, ValidateSections.import_key()) == true,
               do: changeset,
@@ -334,9 +337,15 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateDeclarations do
   # Who writes context, where, and how often (C6 to C9): only a name this
   # pipeline declares, from a Before step on the request head, at one
   # place (two branches of one choice are one place: only one runs).
-  defp context_write_errors(lists, names) do
+  defp context_write_errors(lists, names, tenant_id) do
     sites = ContextRefs.write_sites(lists)
-    body_steps = body_steps(:before, Map.get(lists, :before, []), :request_body)
+
+    # Prepared only when a declared context is written in Before: the
+    # preparation reads the tenant's API definitions and schemas.
+    body_steps =
+      if Enum.any?(sites, &(&1.section == :before and &1.name in names)),
+        do: body_steps(:before, Map.get(lists, :before, []), :request_body, tenant_id),
+        else: []
 
     placed =
       for %{name: name, section: section, node: node} <- sites do
@@ -474,7 +483,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateDeclarations do
 
     errors =
       continue_errors(wrapper, continue?) ++
-        read_errors(lists, wrapper, continue?) ++ timing_errors(lists)
+        read_errors(lists, wrapper, continue?) ++
+        timing_errors(lists, Ash.Changeset.get_attribute(changeset, :tenant_id))
 
     cond do
       errors != [] ->
@@ -522,14 +532,14 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateDeclarations do
   # An inner parameter must be written before the response head reaches
   # the wrappers: not by an After step that works on the response body,
   # nor by one after such a step.
-  defp timing_errors(lists) do
+  defp timing_errors(lists, tenant_id) do
     after_nodes = Map.get(lists, :after, [])
     writers = Nesting.outer_writes(after_nodes, :after)
 
     if writers == [] do
       []
     else
-      body_ids = body_steps(:after, after_nodes, :response_body)
+      body_ids = body_steps(:after, after_nodes, :response_body, tenant_id)
       order = after_nodes |> Node.steps_in() |> Enum.map(& &1["id"])
       first = Enum.find_index(order, &(&1 in body_ids))
 
@@ -546,10 +556,11 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateDeclarations do
 
   # The ids of a section's steps that run in a body phase (`need`:
   # `:request_body`, `:response_body`), as prepared (`Runner.prepare/2`: a
-  # step's `needs`).
-  defp body_steps(section, nodes, need) do
+  # step's `needs`) for the pipeline's tenant: a step that names an API
+  # definition or a registry schema has no phases until it is read.
+  defp body_steps(section, nodes, need, tenant_id) do
     %{section => nodes}
-    |> Runner.prepare(%{})
+    |> Runner.prepare(%{tenant_id: tenant_id, schemas: :newest})
     |> collect_body_steps(need)
   end
 

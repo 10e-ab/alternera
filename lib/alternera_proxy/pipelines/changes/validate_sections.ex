@@ -334,6 +334,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     opts =
       [
         import?: import?,
+        tenant_id: Ash.Changeset.get_attribute(changeset, :tenant_id),
         unchanged: unchanged,
         private?: private?(changeset),
         callee_answers: callee_answers(changeset)

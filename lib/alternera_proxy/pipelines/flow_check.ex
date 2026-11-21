@@ -152,7 +152,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   Options: `import?` (keep steps of plugins that are not installed),
   `unchanged` (the stored lists this write does not change, for the
   uniqueness of ids), `upstream?` (whether the pipeline's site has an
-  upstream; nil when not known, which accepts Upstream).
+  upstream; nil when not known, which accepts Upstream), `tenant_id` (the
+  pipeline's, which the steps are prepared for to place them in their
+  phases).
   """
   @spec check(map(), map(), keyword()) :: {:ok, map()} | {:error, errors()}
   def check(lists, stored, opts \\ []) do
@@ -214,7 +216,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         [
           # The pairs span Before and After, which a change may touch one of.
           fn -> pair_errors(all) end,
-          fn -> phase_errors(normalized) end,
+          fn -> phase_errors(all, Keyword.get(opts, :tenant_id)) end,
           fn -> step_ref_errors(all) end,
           fn -> invalidate_errors(all) end
         ],
@@ -533,10 +535,12 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   # The errors of where steps run, from one preparation of the sections by
-  # the runner itself, so the save and the walk agree.
-  defp phase_errors(normalized) when is_map(normalized) do
-    sections = Map.take(normalized, ~w(before implementation after))
-    prepared = Runner.prepare(sections)
+  # the runner itself, so the save and the walk agree. It is prepared for
+  # the pipeline's tenant: a step that names an API definition or a
+  # registry schema has no phases until it is read.
+  defp phase_errors(lists, tenant_id) when is_map(lists) do
+    sections = Map.take(lists, ~w(before implementation after))
+    prepared = Runner.prepare(sections, %{tenant_id: tenant_id, schemas: :newest})
 
     stranded_errors(prepared) ++
       early_read_errors(sections, prepared) ++ cache_close_body_errors(sections, prepared)
