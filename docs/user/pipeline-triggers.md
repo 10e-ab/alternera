@@ -71,9 +71,17 @@ when its runs are not recorded. **Run now** starts one run at once.
 A trigger starts switched off. Switching it on starts it on one of the
 proxy's instances within a few seconds.
 
+A trigger runs the pipeline the proxy serves: an enabled one and, where
+the tenant uses releases, the revision of its active release. The editor
+warns under **Pipeline** when the pipeline picked is not served, a
+disabled one or one never released, since every run of it fails until
+it is.
+
 A run's pipeline executions are on the
 [**Triggered**](app:/pipelines?pipelines_tab=executions&pipelines_source=triggered)
-sub-tab of the Executions tab, apart from those of traffic.
+sub-tab of the Executions tab, apart from those of traffic: one row per
+run, the pipeline's, and a second when its On error ran, showing the
+error handling.
 
 ## Triggers in the flow
 

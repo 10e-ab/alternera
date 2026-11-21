@@ -128,6 +128,7 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
 
       assert %{
                outcome: :failed,
+               unserved: true,
                error: "the pipeline is disabled, not served, or no longer exists"
              } =
                Run.run(trigger)

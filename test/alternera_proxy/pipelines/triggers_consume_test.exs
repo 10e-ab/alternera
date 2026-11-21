@@ -379,6 +379,27 @@ defmodule AlterneraProxy.Pipelines.TriggersConsumeTest do
       assert stored(trigger.id).rejected == 1
     end
 
+    test "a pipeline not served fails each message and is logged once", ctx do
+      AlterneraProxy.LogLevelHelpers.raise_module_level(Runner, :warning)
+      {trigger, pid} = start(ctx, %{max_parallel: 3})
+
+      AlterneraProxy.Pipelines.Pipeline
+      |> Ash.get!(trigger.pipeline_id, authorize?: false, tenant: ctx.tenant.id)
+      |> Ash.Changeset.for_update(:update, %{enabled: false}, authorize?: false)
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          for n <- 1..3, do: MemorySource.push(ctx.queue, ~s({"n": #{n}}))
+          wait_until(fn -> length(MemorySource.settled(ctx.queue)) == 3 end)
+          refute_receive {:run, _id, _pid}, 100
+          stop(pid)
+        end)
+
+      assert length(String.split(log, "cannot run pipeline #{trigger.pipeline_id}")) == 2
+      assert stored(trigger.id).failed == 3
+    end
+
     test "an idle queue is polled and runs nothing", ctx do
       {trigger, pid} = start(ctx, %{idle_delay_ms: 0})
       wait_until(fn -> runner_state(pid).pending.polls >= 1 or stored_polls(trigger.id) >= 1 end)

@@ -204,6 +204,9 @@ defmodule AlterneraProxy.Pipelines.Triggers.Runner do
       # notification. A backoff of failed runs in progress is not carried
       # over; a consumer's pause is (`resume_pause/1`).
       failures_in_row: failures_in_row,
+      # The last run found the pipeline unserved and said so
+      # (`note_served/2`): the next ones like it are not logged again.
+      unserved_logged?: false,
       pending: State.empty(),
       # The counts in a row last written, so a change alone is written too
       # (nil: none yet, so a runner that starts paused says so).
@@ -1017,6 +1020,7 @@ defmodule AlterneraProxy.Pipelines.Triggers.Runner do
     state =
       %{state | messages: messages, pending: pending}
       |> after_message(as_settled(verdict, settled, held_until(entry, state.trigger)))
+      |> note_served(run)
 
     if state.stopping?, do: maybe_finish(state), else: {:noreply, fill_consume(state)}
   end
@@ -1176,6 +1180,7 @@ defmodule AlterneraProxy.Pipelines.Triggers.Runner do
       %{state | in_flight: Map.delete(state.in_flight, ref)}
       |> Map.update!(:pending, &State.add_run(&1, result))
       |> count_failures(result.outcome)
+      |> note_served(result)
 
     if state.stopping? do
       maybe_finish(state)
@@ -1224,6 +1229,24 @@ defmodule AlterneraProxy.Pipelines.Triggers.Runner do
 
     %{state | failures_in_row: 0}
   end
+
+  # A run that found the pipeline unserved (`Run.execute/3`) is logged
+  # when it is the first of its stretch: until a run finds the pipeline
+  # again, the runs after it fail the same way, up to `max_parallel` of
+  # them per poll, and say nothing new.
+  defp note_served(%{unserved_logged?: false, trigger: trigger} = state, %{unserved: true}) do
+    Logger.warning(
+      "[Triggers.Runner] Trigger #{trigger.id} (#{trigger.name}) in tenant #{trigger.tenant_id} " <>
+        "cannot run pipeline #{trigger.pipeline_id}: it is disabled, not served (under " <>
+        "releases, a pipeline runs only at a released revision), or no longer exists; " <>
+        "its runs fail until it is served"
+    )
+
+    %{state | unserved_logged?: true}
+  end
+
+  defp note_served(state, %{unserved: true}), do: state
+  defp note_served(state, _found), do: %{state | unserved_logged?: false}
 
   defp blocked?(%{blocked_until: nil}), do: false
   defp blocked?(%{blocked_until: until}), do: until > now()

@@ -517,10 +517,16 @@ the route, its component and its prefetch.
 A parked delivery waits until a receive takes it, then is held under a
 handle, `<session>:<n>`, until a settle or until its hold lapses. A
 receive waits up to its `wait_ms`, kept 1000 ms inside the call's
-deadline, for the first delivery and answers what is waiting then, up to
-`max`, with the counts parked and their bytes. Every 500 ms a sweep
-requeues a held delivery past its hold, which counts as a delivery as a
-lapsed SQS visibility timeout does, and drops one whose channel closed.
+deadline, for the first live delivery and answers what is waiting then,
+up to `max`, with the counts parked and their bytes. It drops a waiting
+delivery whose channel closed before deciding, so a connection that
+dropped does not end the wait empty: the broker delivers it again on the
+consumer's new channel, which the same receive may take. Every 500 ms
+(`ALTERNERA_SOURCES_SWEEP_MS` in the host's environment, which a test
+raises to keep the sweep out of what it checks) a sweep requeues a held
+delivery past its hold, which counts as a delivery as a lapsed SQS
+visibility timeout does, and drops a waiting or held one whose channel
+closed.
 Nothing never received is requeued one by one, because each requeue
 counts towards a quorum queue's `delivery-limit`: the sweep closes the
 whole session instead, as a close does (below), which counts nothing,
@@ -531,7 +537,9 @@ session is idle: no open, receive, settle or extend for
 which is a trigger that stopped without closing it. The proxy's next
 call answers `unknown_session`. `ack` and `reject` settle at the broker
 and complete the exchange; `retry` keeps it, unsettled, for its delay,
-then requeues it (a delivery whose channel already closed is not kept);
+then requeues it (a delivery whose channel already closed is not kept,
+and one whose channel closes during the delay is not requeued: the broker
+took it back);
 a settle of
 a handle the source no longer holds, or whose channel closed, answers
 `gone`, and one the broker refused `broker_failure`. `extend` sets a held

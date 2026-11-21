@@ -72,6 +72,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
     [
       %{
         key: "host",
+        label: "Host",
         type: :string,
         required: true,
         description:
@@ -79,6 +80,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
       },
       %{
         key: "source",
+        label: "Source",
         type: :string,
         required: true,
         description:

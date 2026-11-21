@@ -1295,6 +1295,11 @@ defmodule AlterneraProxy.Pipelines.Engine do
   defp with_async_by(execution_data, %{async_by: %{} = async_by}),
     do: Map.put(execution_data, :async_by, async_by)
 
+  # A trigger's run (`CallHarness.trigger_caller/3`): likewise its call's
+  # row is the run's (`CalledExecutions`).
+  defp with_async_by(execution_data, %{trigger_run: true}),
+    do: Map.put(execution_data, :trigger_run, true)
+
   defp with_async_by(execution_data, _pipeline), do: execution_data
 
   # A source trigger's run of one message (`CallHarness.message_caller/4`):
@@ -1433,9 +1438,9 @@ defmodule AlterneraProxy.Pipelines.Engine do
   it (`StepVars.header_marks/1`), so the records of one exchange are built
   together. A pipeline without execution data is left out. Each pipeline
   they called gets a record too, after theirs (`CalledExecutions.rows/1`);
-  an inline Async scope's run is one record, its harness's call marked as
-  the scope's run (`summary.async_by`), not the harness's row and its
-  call's.
+  an inline Async scope's run and a trigger's run are one record each,
+  the harness's call (an Async run's marked `summary.async_by`), not the
+  harness's row and its call's.
   """
   @spec build_execution_records(
           [map()],
@@ -1448,9 +1453,9 @@ defmodule AlterneraProxy.Pipelines.Engine do
     redaction = redaction || tenant_id
     now = DateTime.utc_now()
     # The pipelines they called get rows of their own (`CalledExecutions`).
-    # An inline Async scope's run gets one: its harness's call, marked as
-    # the scope's run, in place of the harness's row.
-    rows = Enum.reject(rows, &CalledExecutions.async_harness?/1) ++ CalledExecutions.rows(rows)
+    # An inline Async scope's run and a trigger's run get one: the
+    # harness's call, in place of the harness's row.
+    rows = Enum.reject(rows, &CalledExecutions.run_harness?/1) ++ CalledExecutions.rows(rows)
 
     marks =
       rows

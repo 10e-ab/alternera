@@ -77,8 +77,10 @@ defmodule AlterneraProxy.Pipelines.Triggers.Run do
   # its pipeline, sent with the call fields `extra` (`url`, a trace, and for
   # a message's run its `method`, `headers` and `body`) over the run's own
   # (a `GET` with no headers): `result/0` with the answer's `status` and
-  # `headers` (nil and [] when none came), and `unfit: true` when `build`
-  # refused the run (`{:unfit, reason}`). `Triggers.MessageRun` shares it.
+  # `headers` (nil and [] when none came), `unfit: true` when `build`
+  # refused the run (`{:unfit, reason}`), and `unserved: true` when the
+  # proxy does not serve the pipeline (`harness/2`): the trigger's runner
+  # logs that once, not once per run. `Triggers.MessageRun` shares it.
   @spec execute(Trigger.t(), (map(), keyword() -> map() | {:unfit, String.t()}), map()) ::
           map()
   def execute(%Trigger{} = trigger, build, extra) do
@@ -87,12 +89,11 @@ defmodule AlterneraProxy.Pipelines.Triggers.Run do
     exchange_id = Uniq.UUID.uuid7()
 
     built = harness(trigger, build)
-    unfit? = match?({:unfit, _reason}, built)
 
     {outcome, error, recorded_id, status, headers} =
       case built do
         {:ok, harness} -> call(trigger, harness, exchange_id, extra)
-        {refused, message} when refused in [:unfit, :error] -> {:failed, message, nil, nil, []}
+        {refused, message} when refused in [:unfit, :unserved] -> {:failed, message, nil, nil, []}
       end
 
     result = %{
@@ -105,14 +106,19 @@ defmodule AlterneraProxy.Pipelines.Triggers.Run do
       headers: headers
     }
 
-    if unfit?, do: Map.put(result, :unfit, true), else: result
+    case built do
+      {:unfit, _reason} -> Map.put(result, :unfit, true)
+      {:unserved, _message} -> Map.put(result, :unserved, true)
+      {:ok, _harness} -> result
+    end
   end
 
   # The pipeline as a Call step finds it (`Pipelines.CallTargets`): the one
   # the proxy serves (its released revision under releases), enabled, with
   # its sections prepared. `build` may refuse the run with `{:unfit,
   # reason}` (`MessageRun`: a message the pipeline cannot take): no call
-  # is made, and the result is marked `unfit`.
+  # is made, and the result is marked `unfit`. A pipeline it does not find
+  # is `{:unserved, message}`, logged by the runner (`Triggers.Runner`).
   defp harness(trigger, build) do
     case CallTargets.fetch(trigger.tenant_id, trigger.pipeline_id) do
       {:ok, prepared} ->
@@ -122,7 +128,7 @@ defmodule AlterneraProxy.Pipelines.Triggers.Run do
         end
 
       :error ->
-        {:error, "the pipeline is disabled, not served, or no longer exists"}
+        {:unserved, "the pipeline is disabled, not served, or no longer exists"}
     end
   end
 

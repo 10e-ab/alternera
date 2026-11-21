@@ -67,6 +67,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Source do
     [
       %{
         key: "queue_url",
+        label: "Queue URL",
         type: :string,
         required: true,
         description:
@@ -74,6 +75,7 @@ defmodule AlterneraProxy.Plugins.Sqs.Source do
       },
       %{
         key: "region",
+        label: "Region",
         type: :string,
         required: false,
         description:
@@ -81,12 +83,14 @@ defmodule AlterneraProxy.Plugins.Sqs.Source do
       },
       %{
         key: "access_key_id",
+        label: "Access key id",
         type: :string,
         required: true,
         description: "The access key id that signs the calls, often `{{AWS_ACCESS_KEY_ID}}`."
       },
       %{
         key: "secret_access_key",
+        label: "Secret access key",
         type: :string,
         required: true,
         reveal: true,
