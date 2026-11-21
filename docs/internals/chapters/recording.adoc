@@ -1478,7 +1478,9 @@ that module first, never at an emit site:
 | `upstream_aborted`
 | The upstream framed its response badly: a bad chunk size, a body that
   does not match its `content-length`, `DATA` where none is allowed, or a
-  stream reset with a framing error code.
+  stream reset with a framing error code. Also a cleartext upstream that
+  answered the h2c preface with HTTP/1.x (`:h2c_answered_http1`), where the
+  request could not fall back to HTTP/1.1.
 
 | `upstream_send_failed`
 | `upstream_aborted`

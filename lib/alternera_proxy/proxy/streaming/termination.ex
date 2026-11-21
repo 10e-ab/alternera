@@ -212,6 +212,15 @@ defmodule AlterneraProxy.Proxy.Streaming.Termination do
 
   def classify(:ehostunreach), do: {:upstream_aborted, :upstream_unreachable}
   def classify(:enetunreach), do: {:upstream_aborted, :upstream_unreachable}
+  # F14: the cleartext origin answered the h2c preface with HTTP/1.x. It is
+  # reachable; it speaks another protocol than the one dialled. Recorded
+  # only where the codec could not bridge (H2 → H1 bridge `:disabled`, or no
+  # HTTP/1.1 outbound on the H1 door's H1 → H2 path).
+  def classify(:h2c_answered_http1), do: {:upstream_aborted, :upstream_protocol_error}
+
+  def classify({:alpn_no_h2_cached, :h2c_answered_http1}),
+    do: {:upstream_aborted, :upstream_protocol_error}
+
   def classify({:alpn_no_h2_cached, _}), do: {:upstream_aborted, :upstream_unreachable}
   def classify({:tls_alert, _}), do: {:upstream_aborted, :upstream_tls_error}
   def classify({:tls_verification_failed, _}), do: {:upstream_aborted, :upstream_tls_error}

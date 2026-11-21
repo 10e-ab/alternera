@@ -108,6 +108,14 @@ defmodule AlterneraProxy.Proxy.UpstreamFailure do
   def describe(:closed), do: "connection closed by upstream"
   def describe(:tls_closed), do: "connection closed by upstream"
   def describe(:settings_timeout), do: "HTTP/2 SETTINGS exchange timed out"
+  # F14: reachable, but it speaks HTTP/1.1 only; the 502 must not call it
+  # unreachable. Cached or fresh, the same words.
+  def describe(:h2c_answered_http1),
+    do: "upstream answered the HTTP/2 cleartext (h2c) preface with HTTP/1.1"
+
+  def describe({:alpn_no_h2_cached, :h2c_answered_http1}),
+    do: describe(:h2c_answered_http1)
+
   # SsrfProtection blocks hosts it cannot resolve (fail-closed), but the
   # client-facing reason must be the DNS failure, not the block that follows
   def describe({:ssrf_blocked, :dns_resolution_failed}), do: "DNS resolution failed"
@@ -133,6 +141,11 @@ defmodule AlterneraProxy.Proxy.UpstreamFailure do
       {:tls_alert, _} = alert ->
         {_type, message} = classify_tls_error(alert)
         "TLS handshake failed for #{host}:#{port} - #{message}"
+
+      # F14: the connect succeeded and the origin answered; it speaks only
+      # HTTP/1.1. "Connect failed" would name the wrong step.
+      reason when reason in [:h2c_answered_http1, {:alpn_no_h2_cached, :h2c_answered_http1}] ->
+        "Upstream #{host}:#{port} speaks HTTP/1.1 only - #{describe(reason)}"
 
       other ->
         "Upstream connect failed for #{host}:#{port} - #{describe(other)}"

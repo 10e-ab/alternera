@@ -111,6 +111,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectorTest do
       # each still costs an HPACK decode and a RST_STREAM.
       assert Keyword.get(settings, :enable_push) == 0
 
+      # F14: the cleartext check for an HTTP/1.x answer (`recv_handshake/4`)
+      # holds at any point of the handshake only because a frame header
+      # starting with "HTTP/1." declares a length over 4 MiB, past the
+      # 16 KiB default this frame leaves in force. Advertising a larger
+      # SETTINGS_MAX_FRAME_SIZE would let a real frame start that way.
+      refute Keyword.has_key?(settings, :max_frame_size),
+             "a larger SETTINGS_MAX_FRAME_SIZE breaks the h2c HTTP/1.x check in recv_handshake/4"
+
       :gen_tcp.close(socket)
     end
   end
@@ -202,6 +210,61 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectorTest do
 
       assert {:ok, {:error, :settings_timeout}} = result,
              "expected open/4 to bail with :settings_timeout under a PING flood; got: #{inspect(result)}"
+
+      Process.exit(server, :kill)
+    end
+  end
+
+  # F14: a cleartext dial has no ALPN, so an HTTP/1.1-only origin answers
+  # the h2c preface as a malformed request. The connector names that, so the
+  # codec can bridge the stream and `H2AlpnCache` remember the origin.
+  describe "a cleartext origin that answers the preface with HTTP/1.1" do
+    test "fails the dial as :h2c_answered_http1" do
+      {:ok, listener} =
+        :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+      {:ok, port} = :inet.port(listener)
+
+      server =
+        spawn(fn ->
+          {:ok, sock} = :gen_tcp.accept(listener, 2_000)
+          :gen_tcp.close(listener)
+          _ = :gen_tcp.recv(sock, 24, 2_000)
+          :ok = :gen_tcp.send(sock, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+          Process.sleep(2_000)
+        end)
+
+      assert {:error, :h2c_answered_http1} =
+               H2Connector.open("127.0.0.1", port, :http,
+                 connect_timeout_ms: 2_000,
+                 handshake_timeout_ms: 2_000
+               )
+
+      Process.exit(server, :kill)
+    end
+
+    test "recognises the status line when it arrives split across reads" do
+      {:ok, listener} =
+        :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+      {:ok, port} = :inet.port(listener)
+
+      server =
+        spawn(fn ->
+          {:ok, sock} = :gen_tcp.accept(listener, 2_000)
+          :gen_tcp.close(listener)
+          _ = :gen_tcp.recv(sock, 24, 2_000)
+          :ok = :gen_tcp.send(sock, "HTT")
+          Process.sleep(100)
+          :ok = :gen_tcp.send(sock, "P/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+          Process.sleep(2_000)
+        end)
+
+      assert {:error, :h2c_answered_http1} =
+               H2Connector.open("127.0.0.1", port, :http,
+                 connect_timeout_ms: 2_000,
+                 handshake_timeout_ms: 2_000
+               )
 
       Process.exit(server, :kill)
     end

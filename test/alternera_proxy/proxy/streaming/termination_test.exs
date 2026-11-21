@@ -194,6 +194,9 @@ defmodule AlterneraProxy.Proxy.Streaming.TerminationTest do
       {{:connect_failed, :econnrefused}, {:upstream_aborted, :upstream_unreachable}},
       {{:pool_acquire, :timeout}, {:upstream_aborted, :upstream_unreachable}},
       {{:alpn_no_h2_cached, :no_alpn}, {:upstream_aborted, :upstream_unreachable}},
+      # F14: an HTTP/1.1-only cleartext origin is reachable, not unreachable.
+      {:h2c_answered_http1, {:upstream_aborted, :upstream_protocol_error}},
+      {{:alpn_no_h2_cached, :h2c_answered_http1}, {:upstream_aborted, :upstream_protocol_error}},
       {{:tls_alert, {:handshake_failure, "x"}}, {:upstream_aborted, :upstream_tls_error}},
       {{:tls_connect_failed, {:tls_alert, {:x, "y"}}}, {:upstream_aborted, :upstream_tls_error}},
       {{:tls_connect_failed, {:options, :bad_cacertfile}},

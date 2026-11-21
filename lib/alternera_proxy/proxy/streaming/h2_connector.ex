@@ -605,7 +605,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2Connector do
   end
 
   defp do_read_until_settings(socket, scheme, router, deadline, remaining, acc_conn_send) do
-    case do_recv(socket, scheme, 0, remaining) do
+    case recv_handshake(socket, scheme, router, remaining) do
       {:ok, bytes} ->
         case H2FrameRouter.feed(router, bytes) do
           {:ok, frames, new_router} ->
@@ -684,6 +684,30 @@ defmodule AlterneraProxy.Proxy.Streaming.H2Connector do
         err
     end
   end
+
+  # F14: a cleartext dial has no ALPN, so the h2c preface is the only way
+  # to ask. An HTTP/1.x-only origin reads it as a malformed request and
+  # answers with a status line where the server's SETTINGS frame belongs.
+  # Name that, rather than letting the frame parser fail on it: the codec
+  # bridges the stream to HTTP/1.1 on this reason and `H2AlpnCache`
+  # remembers the origin. The check reads the router's buffered bytes with
+  # the new ones, so a status line split across reads ("HTT", "P/1.1 400")
+  # is still recognised. It is safe at any point: the buffer always starts
+  # at a frame boundary, and a frame header starting with "H" declares a
+  # length over 4 MiB, past the 16 KiB SETTINGS_MAX_FRAME_SIZE default that
+  # holds for the whole connection because `send_preface_and_settings/3`
+  # advertises no larger one. Advertise a larger one and this check can
+  # misread a real frame. Logged once, by the codec or the H1 door that
+  # falls back.
+  defp recv_handshake(socket, :http, router, timeout) do
+    with {:ok, bytes} <- do_recv(socket, :http, 0, timeout) do
+      if String.starts_with?(H2FrameRouter.pending(router) <> bytes, "HTTP/1."),
+        do: {:error, :h2c_answered_http1},
+        else: {:ok, bytes}
+    end
+  end
+
+  defp recv_handshake(socket, scheme, _router, timeout), do: do_recv(socket, scheme, 0, timeout)
 
   # Sum the connection-level (stream 0) WINDOW_UPDATE increments in a batch of
   # pre-SETTINGS frames — recovered as an initial send-window credit for the

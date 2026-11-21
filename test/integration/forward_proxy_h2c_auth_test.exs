@@ -27,6 +27,7 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
   alias AlterneraProxy.Proxy.Authenticator
   alias AlterneraProxy.Proxy.AuthRateLimiter
   alias AlterneraProxy.Proxy.ConnectionAdmission
+  alias AlterneraProxy.Proxy.Streaming.H2AlpnCache
   alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxy.Testing.TestMatcher
@@ -42,8 +43,7 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
 
   setup do
     # H1-only outbound: served as this tenant, an h2c request reaches the
-    # HTTP/1.1 origin through the H2→H1 bridge. Served tenant-less, the codec
-    # dials the origin as h2c and the request fails.
+    # HTTP/1.1 origin through the H2→H1 bridge.
     tenant = set_tenant!(create_tenant(), %{allowed_outbound_protocols: [:http1, :https1]})
     proxy_user = create_proxy_user(tenant)
     %{port: port} = start_forward_proxy!()
@@ -220,6 +220,51 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
     :gen_tcp.close(sock)
   end
 
+  # F14 (docs/CONFORMANCE_FINDINGS.md): a cleartext dial has no ALPN, so the
+  # h2c preface is the only way to ask. An HTTP/1.1-only origin answers it
+  # with a status line; the connector names that (`:h2c_answered_http1`), the
+  # codec serves the stream over the H2→H1 bridge, and `H2AlpnCache`
+  # remembers the origin so the next request skips the h2c attempt.
+  describe "an HTTP/1.1-only origin behind a cleartext URL" do
+    setup ctx do
+      H2AlpnCache.clear()
+      on_exit(&H2AlpnCache.clear/0)
+      set_tenant!(ctx.tenant, %{allowed_outbound_protocols: [:http1, :https1, :h2c, :h2]})
+      :ok
+    end
+
+    test "is served over HTTP/1.1 after one h2c attempt, then remembered", ctx do
+      sock = connect!(ctx.port)
+      send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+      assert recv_h2_status(sock) == {:ok, "200"}
+      :gen_tcp.close(sock)
+
+      assert dials(ctx.origin) == 2, "the h2c attempt, then the HTTP/1.1 request"
+
+      sock = connect!(ctx.port)
+      send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+      assert recv_h2_status(sock) == {:ok, "200"}
+      :gen_tcp.close(sock)
+
+      assert dials(ctx.origin) == 3, "the remembered origin is dialled over HTTP/1.1 only"
+    end
+
+    test "is refused by name when the tenant allows no HTTP/1.1 outbound", ctx do
+      set_tenant!(ctx.tenant, %{allowed_outbound_protocols: [:h2c, :h2]})
+
+      sock = connect!(ctx.port)
+      send_h2_request!(sock, ctx.origin.port, basic(ctx.username, ctx.password))
+
+      assert {"502", body} = recv_h2_answer(sock)
+
+      assert body =~ "(protocol_not_allowed)",
+             "the policy names the refusal, not an unreachable upstream: #{inspect(body)}"
+
+      assert dials(ctx.origin) == 1, "the h2c attempt only: HTTP/1.1 is not allowed"
+      :gen_tcp.close(sock)
+    end
+  end
+
   ## ── helpers ────────────────────────────────────────────────────────────
 
   defp exchange_auth_rows(tenant_id) do
@@ -284,34 +329,54 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
     :ok = :gen_tcp.send(sock, @preface <> @empty_settings <> frame)
   end
 
-  # `{:ok, status}` for a HEADERS frame, `{:goaway, code}` / `{:rst, code}`
+  # `{:ok, status}` for the response, `{:goaway, code}` / `{:rst, code}`
   # for a refusal, `{:error, reason}` when the socket closes or times out.
-  defp recv_h2_status(sock), do: await_h2(sock, <<>>, deadline())
+  defp recv_h2_status(sock) do
+    case recv_h2_answer(sock) do
+      {status, _body} when is_binary(status) -> {:ok, status}
+      other -> other
+    end
+  end
 
-  defp await_h2(sock, buf, deadline) do
+  # `{status, body}` of stream 1: its HEADERS, then DATA up to END_STREAM;
+  # `{:goaway, code}`, `{:rst, code}` or `{:error, reason}` otherwise.
+  defp recv_h2_answer(sock), do: await_answer(sock, <<>>, nil, <<>>, deadline())
+
+  defp await_answer(sock, buf, status, body, deadline) do
     case take_frame(buf) do
-      {:ok, 0x1, block, _rest} ->
+      {:ok, 0x1, flags, block, rest} ->
         {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
-        {:ok, Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)}
+        status = Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)
+        answer_or_more(sock, rest, status, body, flags, deadline)
 
-      {:ok, 0x7, <<_r::1, _last::31, code::32, _::binary>>, _rest} ->
+      {:ok, 0x0, flags, data, rest} ->
+        answer_or_more(sock, rest, status, body <> data, flags, deadline)
+
+      {:ok, 0x7, _flags, <<_r::1, _last::31, code::32, _::binary>>, _rest} ->
         {:goaway, code}
 
-      {:ok, 0x3, <<code::32>>, _rest} ->
+      {:ok, 0x3, _flags, <<code::32>>, _rest} ->
         {:rst, code}
 
-      {:ok, _other, _payload, rest} ->
-        await_h2(sock, rest, deadline)
+      {:ok, _other, _flags, _payload, rest} ->
+        await_answer(sock, rest, status, body, deadline)
 
       :incomplete ->
         remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
         case :gen_tcp.recv(sock, 0, remaining) do
-          {:ok, bytes} -> await_h2(sock, buf <> bytes, deadline)
+          {:ok, bytes} -> await_answer(sock, buf <> bytes, status, body, deadline)
           {:error, reason} -> {:error, reason}
         end
     end
   end
+
+  # END_STREAM (0x1) on HEADERS or DATA ends the answer.
+  defp answer_or_more(_sock, _rest, status, body, flags, _deadline) when (flags &&& 0x1) != 0,
+    do: {status, body}
+
+  defp answer_or_more(sock, rest, status, body, _flags, deadline),
+    do: await_answer(sock, rest, status, body, deadline)
 
   # Every SETTINGS_MAX_CONCURRENT_STREAMS value the server sent, in order, up
   # to the response HEADERS.
@@ -319,18 +384,18 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
 
   defp collect_h2(sock, buf, seen, deadline) do
     case take_frame(buf) do
-      {:ok, 0x1, block, _rest} ->
+      {:ok, 0x1, _flags, block, _rest} ->
         {:ok, decoded, _} = H2HpackCodecPair.decode(H2HpackCodecPair.new(4096, 4096), block)
         status = Enum.find_value(decoded, fn {k, v} -> if k == ":status", do: v end)
         {:ok, status, Enum.reverse(seen)}
 
-      {:ok, 0x4, payload, rest} ->
+      {:ok, 0x4, _flags, payload, rest} ->
         collect_h2(sock, rest, max_streams_settings(payload) ++ seen, deadline)
 
-      {:ok, 0x7, <<_r::1, _last::31, code::32, _::binary>>, _rest} ->
+      {:ok, 0x7, _flags, <<_r::1, _last::31, code::32, _::binary>>, _rest} ->
         {:goaway, code}
 
-      {:ok, _other, _payload, rest} ->
+      {:ok, _other, _flags, _payload, rest} ->
         collect_h2(sock, rest, seen, deadline)
 
       :incomplete ->
@@ -349,10 +414,10 @@ defmodule AlterneraProxy.Integration.ForwardProxyH2cAuthTest do
   defp max_streams_settings(<<_id::16, _value::32, rest::binary>>), do: max_streams_settings(rest)
   defp max_streams_settings(<<>>), do: []
 
-  defp take_frame(<<len::24, type::8, _flags::8, _r::1, _sid::31, rest::binary>>)
+  defp take_frame(<<len::24, type::8, flags::8, _r::1, _sid::31, rest::binary>>)
        when byte_size(rest) >= len do
     <<payload::binary-size(^len), tail::binary>> = rest
-    {:ok, type, payload, tail}
+    {:ok, type, flags, payload, tail}
   end
 
   defp take_frame(_buf), do: :incomplete

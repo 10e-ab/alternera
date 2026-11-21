@@ -422,7 +422,12 @@ not choose that protocol, with the body "Outbound protocol not allowed
 for this tenant (protocol_not_allowed)"; one the bridging policy refuses
 gets a 502 with "Protocol bridge not allowed for this tenant
 (bridge_not_allowed)". The monitor records both as policy refusals, not
-as an unreachable upstream. Saving a change to either list, or to the
+as an unreachable upstream. An HTTP/2 request for an `http://` address
+first tries HTTP/2 cleartext (h2c) upstream, since a cleartext connection
+cannot agree on a version in advance. A server that answers it with
+HTTP/1.1 is served over HTTP/1.1 instead, as long as HTTP/1.1 is on and
+the **H2 → H1 Streaming Bridge** is not Disabled, and the proxy remembers
+that server for a minute so the next requests go straight to HTTP/1.1. Saving a change to either list, or to the
 bridging policy, clears the tenant's upstream connection pools at once.
 
 ### Request body matching and inspection
@@ -591,7 +596,7 @@ Three bridge selects are always shown: **H2 → H1 Streaming Bridge** and
 **H1 → H2 Streaming Bridge** (Auto, Force On or Disabled) and **Bridge
 Refusal Action** (an error, a 502 whether the bridging policy refuses or
 a bridge is Disabled, or, for HTTP/2 clients, an `RST_STREAM` asking
-them to retry over HTTP/1.1; HTTP/1.1 clients always get a 403). The
+them to retry over HTTP/1.1; HTTP/1.1 clients always get the 502). The
 **Protocol bridging** policy — allow all, same version only, upgrades
 only, or an explicit list of eight inbound → outbound pairs — appears
 only with `protocol_bridging`: bridging between HTTP/1.1 and HTTP/2

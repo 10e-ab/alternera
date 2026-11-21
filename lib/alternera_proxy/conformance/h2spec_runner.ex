@@ -583,14 +583,13 @@ defmodule AlterneraProxy.Conformance.H2specRunner do
   # preflight verifies with a real exchange; the only tenant writes are the
   # two protocol levers.
   #
-  # `h2c` inbound admits the connection. Pinning outbound to H1 is what
-  # makes the H2→H1 bridge engage: for an `http://` upstream the holder
-  # otherwise dials h2c PRIOR KNOWLEDGE, which an HTTP/1.1-only origin
-  # answers as a request and the connection 502s (the reverse door has an
-  # explicit carve-out for the same shape; the forward door has none — see
-  # `Fixtures.with_outbound_protocols_pinned/4` and
-  # `docs/CONFORMANCE_FINDINGS.md`). Both doors then measure H2 ingress
-  # plus the same bridge, which is what makes their diff the DOOR.
+  # `h2c` inbound admits the connection. Pinning outbound to H1 makes the
+  # H2→H1 bridge engage from the first request. Since F14 was fixed the
+  # forward door falls back to the bridge by itself after one h2c attempt
+  # against an HTTP/1.1-only origin; the pin keeps even that attempt out
+  # of the run (see `Fixtures.with_outbound_protocols_pinned/4`). Both doors then
+  # measure H2 ingress plus the same bridge, which is what makes their diff
+  # the DOOR.
   defp with_fixtures(:forward, api, opts, runner, gateway, paths, log) do
     Fixtures.with_protocols(api, log, [:h2c], [:http1], fn ->
       Fixtures.with_outbound_protocols_pinned(api, log, [:http1], fn ->
@@ -1018,9 +1017,9 @@ defmodule AlterneraProxy.Conformance.H2specRunner do
       "upstream_leg" => %{
         "pinned" => "allowed_outbound_protocols narrowed to [http1] for the run",
         "why" =>
-          "an http:// upstream otherwise takes the H2 holder's h2c prior-knowledge dial, " <>
-            "which an HTTP/1.1-only origin cannot answer; pinning engages the H2→H1 bridge, " <>
-            "the same stack the reverse suite measures"
+          "pinning engages the H2→H1 bridge from the first request, with no h2c attempt, " <>
+            "the same stack the reverse suite measures; before F14 was fixed an http:// " <>
+            "upstream took the H2 holder's h2c prior-knowledge dial and 502d"
       }
     }
   end

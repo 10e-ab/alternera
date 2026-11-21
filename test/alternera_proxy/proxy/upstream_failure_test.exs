@@ -36,6 +36,13 @@ defmodule AlterneraProxy.Proxy.UpstreamFailureTest do
       assert UpstreamFailure.describe(:settings_timeout) =~ "SETTINGS"
     end
 
+    test "names an origin that answered the h2c preface with HTTP/1.1, cached or fresh" do
+      words = UpstreamFailure.describe(:h2c_answered_http1)
+      assert words =~ "h2c"
+      refute words =~ "unreachable"
+      assert UpstreamFailure.describe({:alpn_no_h2_cached, :h2c_answered_http1}) == words
+    end
+
     test "unwraps the connect-path wrapper tuples" do
       assert UpstreamFailure.describe({:tls_connect_failed, {:connect_failed, :econnrefused}}) ==
                "connection refused"
@@ -71,6 +78,17 @@ defmodule AlterneraProxy.Proxy.UpstreamFailureTest do
     test "transport failures carry the concrete cause, unwrapping wrappers" do
       assert UpstreamFailure.dial_failure_body("h", 80, {:tls_connect_failed, :econnrefused}) ==
                "Upstream connect failed for h:80 - connection refused"
+    end
+
+    test "an origin that answered the h2c preface with HTTP/1.1 did not fail to connect" do
+      for reason <- [
+            :h2c_answered_http1,
+            {:holder_acquire_failed, {:alpn_no_h2_cached, :h2c_answered_http1}}
+          ] do
+        body = UpstreamFailure.dial_failure_body("h", 80, reason)
+        assert body =~ "Upstream h:80 speaks HTTP/1.1 only"
+        refute body =~ "connect failed"
+      end
     end
   end
 end

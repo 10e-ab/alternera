@@ -1125,17 +1125,16 @@ block of nine argues for the cheap fix.
 ### The forward run pins the tenant's outbound protocols, on purpose
 
 For the two baselines to differ by the DOOR, they have to agree on
-everything else — and the upstream leg does not agree by default. Both
-suites use an HTTP/1.1 origin, but the reverse door has an explicit
-carve-out for a plaintext reverse-site upstream (feature 026 FR-022) that
-sends it through the H2→H1 bridge, and the forward door has none: it takes
-the H2 holder's **h2c prior-knowledge** dial and 502s against an origin
-that only speaks HTTP/1.1. So the forward runner narrows the tenant's
-`allowed_outbound_protocols` to `[http1]` for the duration and restores it
-afterwards, which is the tenant-level lever that engages the bridge. The
-report records it under `observations.upstream_leg`. The underlying
-behaviour is a finding in its own right —
-[CONFORMANCE_FINDINGS.md](CONFORMANCE_FINDINGS.md) F14.
+everything else, including the upstream leg. Both suites use an HTTP/1.1
+origin. The reverse door sends a plaintext reverse site through the
+H2→H1 bridge from the first request (feature 026 FR-022); the forward
+door first tries the H2 holder's **h2c prior-knowledge** dial and, since
+[F14](CONFORMANCE_FINDINGS.md#f14) was fixed on 2026-11-21, falls back to
+the bridge when the origin answers with HTTP/1.1 (before, it 502d). The
+forward runner still narrows the tenant's `allowed_outbound_protocols` to
+`[http1]` for the duration and restores it afterwards, so the bridge
+engages from the first request there too. The report records it
+under `observations.upstream_leg`.
 
 ### Three ways an h2spec-forward run refuses to be recorded
 
@@ -1714,12 +1713,13 @@ The `Connection` header below is the worked example.
 > `CANARY FAILED: alternera_proxy` on every case, it measured **nothing** —
 > all 53 are scored red no matter what each case did, and the per-case
 > `refused`/`forwarded` verdicts in the log still look plausible, so it reads
-> like a mass regression when it is not. The known cause is the tenant
-> allowing `h2c`/`h2` outbound: the reverse door then dials the HTTP/1.1-only
-> garden echo with h2c prior knowledge and the echo receives HTTP/2 frames
-> ([F14](CONFORMANCE_FINDINGS.md#f14)). The suite does **not** pin this
-> itself — `Fixtures.with_protocols/5` only widens — so pin the tenant's
-> outbound list to `[http1]` before the run.
+> like a mass regression when it is not. The known cause is a leftover
+> `outbound_protocol_preference: :http2` on the tenant: the HTTP/1.1 door's
+> H1→H2 bridge then dials the HTTP/1.1-only garden echo with h2c prior
+> knowledge and the echo receives HTTP/2 frames. The runner warns about it
+> before the run (`Fixtures.warn_upstream_protocol_steering/2`); set the
+> preference back to `http1`. (This note used to name F14, which is on the
+> HTTP/2 path the garden never takes.)
 
 53 cases, **51 passed / 0 failed / 2 waived** (the two were counted as
 failures until they were waived on 2026-08-27 — same behaviour, same case
