@@ -53,3 +53,5 @@ include::../../packages/alternera_plugin_transform/docs/internals.adoc[]
 include::../../packages/alternera_plugin_anypoint_mq/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_sqs/docs/internals.adoc[]
+
+include::../../packages/alternera_plugin_wasm_framework/docs/internals.adoc[]

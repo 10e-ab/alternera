@@ -66,9 +66,9 @@ jobs:
         PR: ${{ github.event.pull_request.number }}
         # The packages with tests of their own, in the order they run.
         PACKAGES: >-
-          map throttle circuit_breaker response_cache validate validate_api
+          sdk map throttle circuit_breaker response_cache validate validate_api
           serve_api anypoint_mq sqs set rewrite transform script request
-          hosts camel command
+          hosts camel command wasm_framework
       run: |
         build=true packages="$PACKAGES" plugins_file=true
         case "$EVENT" in

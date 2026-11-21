@@ -1093,6 +1093,24 @@ callback `Plugin.Host` declares.
   host makes the key on the context's view with the step's inputs in
   place of what the exchange has and removes the entries. The Store step
   is on it (<<store-plugin>>).
+* [[plugin-sdk-secret-reads,Secret reads]]`Provisional.SecretReads` is what a
+  script run read from a secret store and what follows from it, one plain
+  value (no process) the script's engine keeps beside its own state, the
+  Script step's in a Luerl private key. `new/0` starts a run; `note/4`
+  takes each value the run read from a store and, when `Store.secret?/2`
+  says the store is secret, passes it to `note/2`, which marks the run
+  (`read?/1`, which makes the step answer `{:secret_read, result}`)
+  and collects its strings of at least 4 bytes at any depth and its
+  objects' keys (`texts/1`), up to 1,000, past which the texts are
+  `:overflow` for the rest of the run. `scrub/2` replaces each text in a
+  message by `[secret store value]`, the longest where two overlap, or
+  withholds the whole message after an overflow; `scrub_type/2` answers
+  `"failed"` for an error type that holds a text, or any after an
+  overflow; both take the value or what `texts/1` took out of it, for a
+  called pipeline's failure scrubbed in the step's process.
+  `withhold/2` replaces an error the language runtime raised, after a
+  secret read, by a fixed text, since the value may be in it in a form no
+  replacement finds.
 * `Provisional.Rate` counts a rate per key, `check(context, key, rate)`
   answering `:ok` or `{:refuse, retry_in_ms}` through the host's
   `rate_check/4`, under the tenant and a bucket it builds from the

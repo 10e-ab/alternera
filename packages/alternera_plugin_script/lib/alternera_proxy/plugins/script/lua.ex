@@ -1584,10 +1584,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     # After a read from a store marked secret the text is withheld: the
     # script may have put the value into it in any form (joined, encoded,
     # quoted by Luerl's own formatting), which no replacement can find.
-    message =
-      if StoreApi.secret_read?(st),
-        do: "the script failed after it read from a secret store, so its message is withheld",
-        else: message
+    message = StoreApi.withhold(message, st)
 
     case lua_line(error, st) do
       nil -> message
