@@ -68,6 +68,17 @@ defmodule AlterneraProxy.Pipelines.Constructs.Call do
 
   def exchange_templates(_settings), do: []
 
+  @doc """
+  Its input values take the tenant's variables and secrets: the callee
+  runs in the caller's exchange, so a secret stays a stamped reference
+  that only that exchange's upstream write resolves.
+  """
+  @spec templates(map()) :: [{String.t(), :plain | :secret}]
+  def templates(settings) when is_map(settings),
+    do: CallInputs.var_templates(Map.get(settings, "inputs"), :secret)
+
+  def templates(_settings), do: []
+
   @impl true
   def outputs do
     [

@@ -91,6 +91,18 @@ defmodule AlterneraProxy.Pipelines.Constructs.Async do
 
   def exchange_templates(_settings), do: []
 
+  @doc """
+  Its input values take the tenant's plain variables only: they are
+  resolved here and passed to a run in an exchange of its own, which
+  could not resolve a secret stamped with this one's token, so the save
+  refuses a secret rather than the run failing on it.
+  """
+  @spec templates(map()) :: [{String.t(), :plain | :secret}]
+  def templates(settings) when is_map(settings),
+    do: CallInputs.var_templates(Map.get(settings, "inputs"), :plain)
+
+  def templates(_settings), do: []
+
   @impl true
   def outputs do
     [

@@ -4338,7 +4338,13 @@ Transform action values and Script literal names on either side, since
 what they write may feed a Request step and goes to the client as
 `{{secret.NAME}}` otherwise, Request URL path and query and header values), `:plain` for
 one that certainly reaches the client or an error (response-side
-rewrites, Respond, Fail). A Script's signature lists the literal names
+rewrites, Respond, Fail). The constructs that pass inputs list their
+input values (`CallInputs.var_templates/2`): `:secret` for Call and For
+each, whose callee runs in the caller's exchange, `:plain` for Async,
+whose run has a request of its own that could not fill a reference
+stamped with this exchange's token. A trigger's inputs are its harness
+Call step's (`CallHarness.trigger_caller/3`), so they load the variables
+the same way. A Script's signature lists the literal names
 of its `tenant.var`/`tenant.secret` calls as templates for the save
 check, and sets `tenant_vars` (`Plugin.Signature`) when its text names
 `tenant` at all (`Script.Reads.tenant_vars?/1`), for a name built at run

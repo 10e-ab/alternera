@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
   use ExUnit.Case, async: false
 
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+  import AlterneraProxy.TenantVarFixtures, only: [create_variable: 3, create_variable: 4]
   import AlterneraProxy.TestHelpers
   import ExUnit.CaptureLog
 
@@ -95,6 +96,25 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
     end
   end
 
+  # An origin that sends each request's head to the test and answers 200.
+  defp start_origin do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    parent = self()
+
+    pid =
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 30_000)
+        {:ok, head} = :gen_tcp.recv(sock, 0, 5_000)
+        send(parent, {:origin_request, head})
+        :gen_tcp.send(sock, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+        Process.sleep(1_000)
+      end)
+
+    on_exit(fn -> Process.exit(pid, :kill) end)
+    port
+  end
+
   defp error_text({:error, %{errors: errors}}),
     do: Enum.map_join(errors, "; ", &Exception.message/1)
 
@@ -111,6 +131,62 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
       assert is_binary(id)
 
       assert [[_id, 200]] = rows(ctx.tenant.id, trigger.name)
+    end
+
+    # The harness's Call step was prepared without the tenant's variables:
+    # its plugin listed no texts that take them, so every run of a trigger
+    # whose input held one failed `input_error`.
+    test "fills the tenant's variables and secrets in its inputs", ctx do
+      create_variable(ctx.tenant.id, "TRIGGER_WHO", "world")
+      create_variable(ctx.tenant.id, "TRIGGER_KEY", "s3cret", secret: true)
+
+      pipeline =
+        callee(ctx, [return_step("hello ${input.who}")], %{
+          parameters: [%{"name" => "who", "required" => true}, %{"name" => "key"}]
+        })
+
+      trigger =
+        trigger!(ctx, pipeline, %{
+          inputs: %{"who" => "{{TRIGGER_WHO}}", "key" => "{{secret.TRIGGER_KEY}}"}
+        })
+
+      assert %{outcome: :done, error: nil, exchange_id: id} = Run.run(trigger)
+
+      {:ok, %{rows: [[body]]}} =
+        TrafficRepo.query("SELECT response_text_body FROM http_exchanges WHERE id = $1", [
+          Ecto.UUID.dump!(id)
+        ])
+
+      assert body == "hello world"
+    end
+
+    # A secret input stays a reference through the run and is filled where
+    # the callee's Request step writes it upstream, as a Call's input is.
+    test "a secret input reaches the callee's upstream request filled in", ctx do
+      create_variable(ctx.tenant.id, "TRIGGER_TOKEN", "s3cret-at-origin", secret: true)
+      origin = start_origin()
+
+      request = %{
+        "id" => "send",
+        "plugin" => "request",
+        "settings" => %{
+          "method" => "GET",
+          "url" => "http://127.0.0.1:#{origin}/trigger-secret",
+          "headers" => [%{"name" => "X-Key", "value" => "${input.key}"}],
+          "target" => %{"in" => "vars", "name" => "sent"},
+          "proxy_user_id" => ctx.user.id
+        }
+      }
+
+      pipeline =
+        callee(ctx, [request, return_step("sent")], %{parameters: [%{"name" => "key"}]})
+
+      trigger = trigger!(ctx, pipeline, %{inputs: %{"key" => "{{secret.TRIGGER_TOKEN}}"}})
+
+      assert %{outcome: :done, error: nil} = Run.run(trigger)
+
+      assert_receive {:origin_request, head}, 5_000
+      assert String.downcase(head) =~ "x-key: s3cret-at-origin"
     end
 
     test "is empty when the call returns nothing", ctx do

@@ -103,6 +103,16 @@ defmodule AlterneraProxy.Pipelines.Constructs.ForEach do
 
   def exchange_templates(_settings), do: []
 
+  @doc """
+  Its input values take the tenant's variables and secrets, as a Call
+  step's do: each iteration runs in the exchange the step runs in.
+  """
+  @spec templates(map()) :: [{String.t(), :plain | :secret}]
+  def templates(settings) when is_map(settings),
+    do: CallInputs.var_templates(Map.get(settings, "inputs"), :secret)
+
+  def templates(_settings), do: []
+
   @impl true
   def outputs do
     [

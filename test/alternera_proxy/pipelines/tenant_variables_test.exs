@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Pipelines.TenantVariablesTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.TenantVars
 
   setup do
     tenant = create_tenant()
@@ -359,6 +360,78 @@ defmodule AlterneraProxy.Pipelines.TenantVariablesTest do
           {condition["value"], value} in [{"{{ENV}}", "staging"}, {"{{TOKEN}}", "{{TOKEN}}"}]
 
         assert interpreted_ids != [] == expected, "#{condition["value"]} vs #{value}"
+      end
+    end
+  end
+
+  # Call, For each and Async listed no texts that take references, so a
+  # `{{NAME}}` in an input was never given the variables and failed as
+  # undefined (a trigger's inputs among them: its run is a Call step).
+  describe "inputs of a Call or For each" do
+    setup %{tenant: tenant} do
+      on_exit(fn -> :ets.delete(:pipelines_cache, {tenant.id, :pipelines}) end)
+
+      callee = %{
+        id: "callee",
+        name: "callee",
+        tenant_id: tenant.id,
+        enabled: true,
+        before: [],
+        implementation: [
+          %{"id" => "ret", "plugin" => "return", "settings" => %{"value" => "${input.who}"}}
+        ],
+        after: [],
+        on_error: []
+      }
+
+      :ets.insert(:pipelines_cache, {{tenant.id, :pipelines}, [callee]})
+      :ok
+    end
+
+    defp out_row, do: [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
+
+    test "a Call step's input resolves a plain variable", %{tenant: tenant} do
+      call = %{
+        "id" => "c",
+        "plugin" => "call",
+        "settings" => %{
+          "pipeline_id" => "callee",
+          "inputs" => [%{"name" => "who", "value" => "{{ENV}}"}],
+          "targets" => out_row()
+        }
+      }
+
+      result = Runner.run_request(pipeline(tenant, %{on_receive: [call]}), request(tenant))
+      assert result.status == :cont
+      assert result.message.pipeline_vars["out"] == "staging"
+    end
+
+    test "a For each's input resolves a plain variable", %{tenant: tenant} do
+      loop = %{
+        "id" => "loop",
+        "type" => "for_each",
+        "settings" => %{
+          "pipeline_id" => "callee",
+          "each" => %{"in" => "request_headers", "name" => "X-List"},
+          "inputs" => [%{"name" => "who", "value" => "{{ENV}}"}],
+          "targets" => out_row()
+        }
+      }
+
+      request = put_in(request(tenant).headers["X-List"], ~s(["a","b"]))
+      result = Runner.run_request(pipeline(tenant, %{on_receive: [loop]}), request)
+
+      assert result.status == :cont
+      assert result.message.pipeline_vars["out"] == ["staging", "staging"]
+    end
+
+    test "a secret goes into a Call's or For each's input, never an Async's" do
+      inputs = %{"inputs" => [%{"name" => "who", "value" => "{{secret.TOKEN}}"}]}
+
+      for {plugin, kind} <- [{"call", :secret}, {"for_each", :secret}, {"async", :plain}] do
+        assert TenantVars.step_templates(%{"plugin" => plugin, "settings" => inputs}, "request") ==
+                 [{"{{secret.TOKEN}}", kind}],
+               plugin
       end
     end
   end
