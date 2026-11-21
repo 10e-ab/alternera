@@ -403,8 +403,9 @@ each under load (one alone takes 1-3 s),
 `branching` (a choice on `x-loadtest-branch` and a try around a Fail that
 fires on `x-loadtest-fail: 1`, which the client sends on about one request
 in ten), `request_step` (a Request step to the first mock's `/health` as
-the proxy user `LOADTEST PROFILE caller`), `secrets` (the secret
-`LOADTEST_KEY` into a header and a query parameter), and
+the proxy user `LOADTEST PROFILE caller`, then a Respond step with the
+call's status, so the request itself never goes upstream), `secrets` (the
+secret `LOADTEST_KEY` into a header and a query parameter), and
 `large_body:request` (a Request step that sends the held upload on to the
 mock's `/upload/service`). A Request step's call goes out through the
 forward side of the same tenant, where a pipeline that matched it would

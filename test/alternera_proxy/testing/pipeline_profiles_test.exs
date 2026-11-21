@@ -507,4 +507,23 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
 
     assert :ok = PipelineProfiles.remove_all(tenant_id)
   end
+
+  # The profile measures the Request step alone: it answers the client
+  # itself, so the load request never goes upstream.
+  test "request_step answers with the call's status instead of going upstream",
+       %{tenant_id: tenant_id} do
+    assert {:ok, _ids} = PipelineProfiles.install(tenant_id, "request_step", "interpreted")
+
+    pipeline =
+      tenant_id
+      |> all_pipelines()
+      |> Enum.find(&(&1.name == "LOADTEST PROFILE request_step /fast"))
+
+    steps = pipeline.before ++ pipeline.implementation
+
+    assert Enum.map(steps, &(&1["plugin"] || &1["type"])) == ["request", "respond"]
+    assert List.last(steps)["settings"]["status"] == "${var.svc_status}"
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
 end

@@ -321,7 +321,7 @@ are tried first and never match: 12 on the same host under
 | `script:stream` | A Script with `each` sets `"lt": "req"` (`"res"`) on every record; streams |
 | `script:full` | The same by `json.decode` of the whole body and `json.encode`; holds, no body limit |
 | `branching` | A three-way choice on a header and a Fail inside a try that fires on about 1 request in 10 |
-| `request_step` | A Request step to the first mock's `/health`, its status into a header |
+| `request_step` | A Request step to the first mock's `/health`, then a Respond step with its status: the request itself never goes upstream |
 | `secrets` | The secret `LOADTEST_KEY` into a request header and a query parameter |
 | `secrets:body` | The secret `LOADTEST_KEY` into the request body and the response body: Prepend `[{"lk":"{{secret.LOADTEST_KEY}}"},` and Append `]` on both sides, streamed. The mock gets the value; the client gets the reference. Use `-M get,post` |
 | `large_body:request` | A Request step sends each held upload on to the mock |

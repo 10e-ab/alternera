@@ -7,7 +7,10 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   `Streaming.H1PoolForwarder.handle_connection/2`, on a private loopback
   socket pair: this module listens on `127.0.0.1:0`, the handler accepts the
   one connection, and the request is written to the other end as a client
-  of the forward port would write it. Everything the forward side does to a
+  of the forward port would write it. The handler closes first, after the
+  one request; the call then closes its end with a reset, so the pair
+  leaves no TIME_WAIT behind to use up the ephemeral ports (`connect/2`).
+  Everything the forward side does to a
   client's request therefore happens to the call too, in the same code:
   forward-side pipelines matched on the host and the proxy user (they add
   the called service's credentials, FR-047), mocks and spies, request and
@@ -611,8 +614,21 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
     end
   end
 
+  # The call's end of the pair closes with a reset, not a FIN
+  # (`linger: {true, 0}`). The handler serves one request and closes first,
+  # so a call that read its response has had the handler's FIN and has
+  # nothing left to send; the reset takes the handler's socket from
+  # FIN_WAIT_2 to closed, and no TIME_WAIT is left. An orderly close leaves
+  # one per call for 60 s: past about 470 calls a second that fills the 28k
+  # ephemeral ports, the kernel's port search slows as the table fills, and
+  # `listen/2` fails with `:eaddrinuse`. The option is set here, not before
+  # the close: with `exit_on_close` the socket is closed as the handler's
+  # FIN arrives, and a linger set after that comes too late. A call that
+  # gives up early resets a handler that `finish/6` stops anyway.
   defp connect(port, deadline) do
-    case :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], remaining(deadline)) do
+    opts = [:binary, active: false, linger: {true, 0}]
+
+    case :gen_tcp.connect({127, 0, 0, 1}, port, opts, remaining(deadline)) do
       {:ok, socket} ->
         {:ok, socket}
 

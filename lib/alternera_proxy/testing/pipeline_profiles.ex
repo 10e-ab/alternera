@@ -113,7 +113,9 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   cleartext mock server. A run against another mock port passes
   `service_url:` in the options of `install/4`. `/health` is no route of
   the profile, so the call, which goes out through the forward side of the
-  same tenant, matches none of its pipelines.
+  same tenant, matches none of its pipelines. A Respond step then answers
+  the client with the call's status, so the load request itself never goes
+  upstream: each one costs one Request-step call and nothing more.
 
   The `large_body:request` profile (L-7) has a Request step send the held
   request body, spooled to a file past the spool threshold, to the same
@@ -835,31 +837,24 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   defp definitions("request_step", caller, opts) do
     url = Keyword.get(opts, :service_url, @default_service_url)
 
-    [
-      {"request_step",
-       %{
-         # The call goes out through the forward side; its path is no route
-         # of the profile, so it matches none of these pipelines.
-         on_receive: [
-           %{
-             "plugin" => "request",
-             "settings" => %{
-               "method" => "GET",
-               "url" => url,
-               "proxy_user_id" => caller.id,
-               "timeout_ms" => 10_000,
-               "targets" => [
-                 %{
-                   "output" => "status",
-                   "to" => %{"in" => "vars", "name" => "svc_status"}
-                 }
-               ]
-             }
-           },
-           set_header("X-Loadtest-Svc", "${var.svc_status}")
-         ]
-       }}
-    ]
+    # The call goes out through the forward side; its path is no route of
+    # the profile, so it matches none of these pipelines. The Implementation
+    # has no Upstream step: the Respond step answers with the call's status,
+    # so the run measures the Request step and nothing else.
+    call = %{
+      "plugin" => "request",
+      "settings" => %{
+        "method" => "GET",
+        "url" => url,
+        "proxy_user_id" => caller.id,
+        "timeout_ms" => 10_000,
+        "targets" => [
+          %{"output" => "status", "to" => %{"in" => "vars", "name" => "svc_status"}}
+        ]
+      }
+    }
+
+    [{"request_step", sections([call, respond("${var.svc_status}", "svc ${var.svc_status}")])}]
   end
 
   defp definitions("secrets", _caller, _opts) do
@@ -962,6 +957,12 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     do: %{"plugin" => "rewrite", "settings" => %{"rewrites" => rewrites}}
 
   defp set_header(name, value), do: rewrite([%{"type" => "headers", "set" => %{name => value}}])
+
+  defp respond(status, body),
+    do: %{
+      "plugin" => "respond",
+      "settings" => %{"status" => status, "body" => body, "content_type" => "text/plain"}
+    }
 
   defp transform(actions), do: %{"plugin" => "transform", "settings" => %{"actions" => actions}}
 

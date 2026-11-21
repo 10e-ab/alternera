@@ -121,7 +121,15 @@ pool transaction. A pipeline's Request step is served by the same loop:
 `Proxy.ForwardCall` hands it one end of a private loopback socket pair,
 pre-authenticated, with the `:forward_call` option that names the call's
 exchange and parent, reports failures back and turns the forward retry
-policy off (<<request-steps>>):
+policy off (<<request-steps>>). The loop serves one request on that
+socket and closes it; `ForwardCall` opens its own end with
+`linger: {true, 0}`, so it closes with a reset once it has read to the
+handler's close, and neither end of the pair stays in TIME_WAIT (the
+option is set at connect: the default `exit_on_close` closes the socket as
+the FIN arrives, before a later `setopts` could take effect). With an
+orderly close each call left the handler's socket in TIME_WAIT for 60 s,
+holding an ephemeral port, and at about 470 calls a second the 28,232
+ports of the default range ran out. The loop:
 
 ifdef::env-github[]
 image::images/h1-request-loop.svg[h1 request loop]
