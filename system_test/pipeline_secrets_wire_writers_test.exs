@@ -21,7 +21,7 @@ defmodule AlterneraProxy.SystemTest.PipelineSecretsWireWritersTest do
     4. A secret whose value holds CR LF is refused for a header (502) and
        nothing reaches the upstream.
     5. A secret deleted after the pipeline was saved fails the exchange
-       closed (`unresolved_variable`) and nothing reaches the upstream.
+       closed (500, `unresolved_variable`) and nothing reaches the upstream.
 
   The forward door's pool retry and the reverse door's bridges and
   WebSocket upgrade are the two modules below.
@@ -170,7 +170,7 @@ defmodule AlterneraProxy.SystemTest.PipelineSecretsWireWritersTest do
 
     response = PipelineMatrix.send!(ctx, path: path <> "/echo")
 
-    assert response.status == 502, "#{ctx.label}: #{response.status} #{response.body}"
+    assert response.status == 500, "#{ctx.label}: #{response.status} #{response.body}"
     assert PipelineUpstream.seen(ctx.upstreams, response.test_id) == []
   end
 

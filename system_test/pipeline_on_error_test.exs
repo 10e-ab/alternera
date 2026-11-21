@@ -12,7 +12,7 @@ defmodule AlterneraProxy.SystemTest.PipelineOnErrorTest do
   quickstart §3 of 043):
 
     1. A failing step under the default policy, no On error: the exchange
-       fails closed with the pipeline error answer, 502, nothing forwarded.
+       fails closed with the pipeline error answer, 500, nothing forwarded.
     2. The same step with `on_error: continue`: the request is forwarded
        and the steps after it run.
     3. On error answers: its Respond, with `${error.type}` in the body and
@@ -82,10 +82,10 @@ defmodule AlterneraProxy.SystemTest.PipelineOnErrorTest do
   test "1. an unhandled failure fails closed", ctx do
     response = PipelineMatrix.send!(ctx, path: "/onerror-closed/echo")
 
-    assert response.status == 502, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
+    assert response.status == 500, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
     assert %{"error" => %{"code" => "not_allowed"}} = Jason.decode!(response.body)
     assert PipelineClient.header(response, "x-pipeline-upstream") == nil
-    assert H.recorded!(ctx, response.test_id).status_code == 502
+    assert H.recorded!(ctx, response.test_id).status_code == 500
 
     execution = H.execution!(ctx, response.test_id)
     H.assert_outcome(execution, "blocker", "failed", error_type: "not_allowed")

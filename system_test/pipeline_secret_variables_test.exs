@@ -19,7 +19,7 @@ defmodule AlterneraProxy.SystemTest.PipelineSecretVariablesTest do
        (`request_headers`, `forwarded_url`) and neither the value nor a
        per-exchange token anywhere on the request side.
     2. A step referencing a variable the tenant does not define fails the
-       exchange closed (502, code `unresolved_variable`)
+       exchange closed (500, code `unresolved_variable`)
        and nothing reaches the upstream.
     3. A `{{secret.KEY}}` the client writes itself, in a header and the
        query, reaches the upstream as the text it wrote, beside a pipeline
@@ -116,7 +116,7 @@ defmodule AlterneraProxy.SystemTest.PipelineSecretVariablesTest do
   test "2. a variable the tenant does not define fails closed and sends nothing", ctx do
     response = PipelineMatrix.send!(ctx, path: "/pv-missing/echo")
 
-    assert response.status == 502, "#{ctx.label}: #{response.status} #{response.body}"
+    assert response.status == 500, "#{ctx.label}: #{response.status} #{response.body}"
     assert response.body =~ ~s({"error":{"code":"unresolved_variable")
     assert PipelineUpstream.seen(ctx.upstreams, response.test_id) == []
 

@@ -82,7 +82,7 @@ defmodule AlterneraProxy.SystemTest.PipelineVariablesLifecycleTest do
     H.propagate(ctx)
 
     response = PipelineMatrix.send!(ctx, path: path <> "/echo")
-    assert response.status == 502, "#{ctx.label}: #{response.status} #{response.body}"
+    assert response.status == 500, "#{ctx.label}: #{response.status} #{response.body}"
     assert PipelineUpstream.seen(ctx.upstreams, response.test_id) == []
   end
 
@@ -159,7 +159,7 @@ defmodule AlterneraProxy.SystemTest.PipelineVariablesLifecycleTest do
     H.propagate(ctx)
 
     failing = PipelineMatrix.send!(ctx, path: path <> "/echo")
-    assert failing.status == 502, "#{ctx.label}: #{failing.status} #{failing.body}"
+    assert failing.status == 500, "#{ctx.label}: #{failing.status} #{failing.body}"
 
     SecretVars.create!(ctx, name, value, true)
     H.propagate(ctx)
@@ -196,7 +196,7 @@ defmodule AlterneraProxy.SystemTest.PipelineVariablesLifecycleTest do
     })
 
     response = PipelineMatrix.send!(ctx, path: path <> "/echo")
-    assert response.status in [502, 503], "#{ctx.label}: #{response.status} #{response.body}"
+    assert response.status in [500, 503], "#{ctx.label}: #{response.status} #{response.body}"
     assert PipelineClient.header(response, "x-leak") in [nil, SecretVars.ref(@key)]
 
     SecretVars.refute_leak(%{headers: response.headers, body: response.body}, @key, @secret_value, "the response")

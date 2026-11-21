@@ -18,13 +18,13 @@ defmodule AlterneraProxy.SystemTest.PipelineStepTimeoutTest do
       Schema has a `pattern` that backtracks (`^(a+)+$`) checked against
       many strings that almost match, which takes seconds. The watchdog
       kills the process running it at its 300 ms: the request fails closed
-      with `timeout` naming the step, answered 502 well before the step
+      with `timeout` naming the step, answered 504 well before the step
       would have finished, and its error policy (`continue`) does not
       apply;
     * a Script step spinning in a loop, which stops itself at its 300 ms:
       its outcome is recorded as failed with `timeout`, and its error
       policy decides what comes next (`continue` goes on to the upstream;
-      the default `fail` answers 502 with `timeout` naming the step).
+      the default `fail` answers 504 with `timeout` naming the step).
 
   Both are counted on the live node's Metrics tab: the per-pipeline
   figures (`PerformanceMetrics.get_pipeline_metrics/2`) list each step
@@ -173,7 +173,7 @@ defmodule AlterneraProxy.SystemTest.PipelineStepTimeoutTest do
 
   # The answer to a pipeline failure: its code and the step it names.
   defp assert_timeout_answer(ctx, response, step_id) do
-    assert response.status == 502,
+    assert response.status == 504,
            "#{ctx.label}: #{response.status} #{inspect(response.error)} #{response.body}"
 
     assert {:ok, %{"error" => error}} = Jason.decode(response.body),
@@ -220,7 +220,7 @@ defmodule AlterneraProxy.SystemTest.PipelineStepTimeoutTest do
       assert_timeout_answer(ctx, response, "kill-before")
       assert took_ms < @stopped_within_ms, "#{ctx.label}: answered after #{took_ms} ms"
       refute response.headers |> Map.new() |> Map.has_key?("x-pipeline-upstream")
-      assert H.recorded!(ctx, response.test_id).status_code == 502
+      assert H.recorded!(ctx, response.test_id).status_code == 504
       assert_metric(ctx, "kill-before", "killed")
     end
 
@@ -229,7 +229,7 @@ defmodule AlterneraProxy.SystemTest.PipelineStepTimeoutTest do
 
       assert_timeout_answer(ctx, response, "kill-impl")
       assert took_ms < @stopped_within_ms, "#{ctx.label}: answered after #{took_ms} ms"
-      assert H.recorded!(ctx, response.test_id).status_code == 502
+      assert H.recorded!(ctx, response.test_id).status_code == 504
       assert_metric(ctx, "kill-impl", "killed")
     end
 
@@ -241,7 +241,7 @@ defmodule AlterneraProxy.SystemTest.PipelineStepTimeoutTest do
 
       assert_timeout_answer(ctx, response, "kill-after")
       assert took_ms < @stopped_within_ms, "#{ctx.label}: answered after #{took_ms} ms"
-      assert H.recorded!(ctx, response.test_id).status_code == 502
+      assert H.recorded!(ctx, response.test_id).status_code == 504
       assert_metric(ctx, "kill-after", "killed")
     end
   end

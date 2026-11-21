@@ -17,7 +17,7 @@ defmodule AlterneraProxy.SystemTest.PipelineFailTest do
        answer (spec 065): an OData error for a JSON client and its XML form
        for an XML one, with the Fail step's type as the code and its
        message, which the author wrote for the client, plus the request id;
-       502, since the step sets no status.
+       500, since the step sets no status: the pipeline failed on purpose.
     3. A Fail step's `error_target` is the answer's OData `target`, with
        its status (spec 065 S2).
 
@@ -73,7 +73,7 @@ defmodule AlterneraProxy.SystemTest.PipelineFailTest do
     json = PipelineMatrix.send!(ctx, path: "/fail-closed/echo", headers: [{"accept", "application/json"}])
     xml = PipelineMatrix.send!(ctx, path: "/fail-closed/echo", headers: [{"accept", "application/xml"}])
 
-    assert json.status == 502, "#{ctx.label}: #{json.status} #{inspect(json.error)}"
+    assert json.status == 500, "#{ctx.label}: #{json.status} #{inspect(json.error)}"
     assert PipelineClient.header(json, "content-type") =~ "json"
     assert PipelineClient.header(json, "content-language") == "en"
 
@@ -90,7 +90,7 @@ defmodule AlterneraProxy.SystemTest.PipelineFailTest do
     assert inner == %{"request_id" => request_id}
     assert request_id == H.recorded!(ctx, json.test_id).id
 
-    assert xml.status == 502
+    assert xml.status == 500
     assert xml.body =~ "<code>internal_detail</code><message>secret internal reason</message>"
     assert PipelineClient.header(xml, "content-type") =~ "xml"
   end

@@ -66,7 +66,7 @@ defmodule AlterneraProxy.SystemTest.PipelineRespondMoreTest do
   test "2. a status outside 100..599 fails invalid_result", ctx do
     response = PipelineMatrix.send!(ctx, path: "/rsp-bad-status/echo")
 
-    assert response.status == 502, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
+    assert response.status == 500, "#{ctx.label}: #{response.status} #{inspect(response.error)}"
     assert response.body =~ ~s({"error":{"code":"invalid_result")
 
     execution = H.execution!(ctx, response.test_id)

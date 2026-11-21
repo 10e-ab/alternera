@@ -94,8 +94,10 @@ defmodule AlterneraProxy.SystemTest.PipelineScriptTest do
     response = PipelineMatrix.send!(ctx, method: "POST", path: path <> "/echo", body: "x")
 
     step = H.step!(H.execution!(ctx, response.test_id), id)
-    # The phase the step ran in: the head entry, or its body phase's.
-    ran = if step["outcome"] == "skipped", do: step["request_body"] || step, else: step
+    # The phase the step ran in: its body phase's entry when it ran there
+    # (the head entry then carries that outcome without the error), else
+    # the head entry.
+    ran = step["request_body"] || step
     assert ran["outcome"] == "failed" and ran["error_type"] == type, "#{ctx.label} #{id}: #{inspect(step)}"
 
     assert response.status == 500, "#{ctx.label} #{id}: #{response.status} #{response.body}"

@@ -107,7 +107,7 @@ defmodule AlterneraProxy.SystemTest.PipelineSetTest do
     # one): the step fails `missing_value`, none of its rows take effect, and
     # the step is stored without an On failure, so the request fails.
     response = PipelineMatrix.send!(ctx, path: "/set-head/echo")
-    assert response.status == 502, "#{ctx.label} /set-head/echo: #{response.status} #{inspect(response.error)} #{response.body}"
+    assert response.status == 500, "#{ctx.label} /set-head/echo: #{response.status} #{inspect(response.error)} #{response.body}"
     assert response.body =~ "missing_value"
   end
 

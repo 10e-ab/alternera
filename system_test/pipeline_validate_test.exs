@@ -83,13 +83,13 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateTest do
 
   # The user guide: the error's status is 400 for a request body; On error
   # answering `${error.status}` sends it, and without one the exchange
-  # fails closed with 502.
+  # fails closed with that 400.
   test "1. a request body that does not match fails validation (400 through On error)", ctx do
     bad = ~s({"id":"not a number","sku":"ABC-1234"})
 
     closed = post(ctx, "/val-request/echo", bad)
 
-    assert closed.status == 502,
+    assert closed.status == 400,
            "#{ctx.label}: #{closed.status} #{inspect(closed.error)} #{closed.body}"
 
     assert closed.body =~ ~s({"error":{"code":"validation")
@@ -148,10 +148,9 @@ defmodule AlterneraProxy.SystemTest.PipelineValidateTest do
     execution = H.execution!(ctx, response.test_id)
     step = H.step!(execution, id)
 
-    ran =
-      if step["outcome"] == "skipped",
-        do: Map.put(step["request_body"] || step, "id", id),
-        else: step
+    # A step that ran in the body phase keeps its error on the phase's
+    # sub-entry; the head entry carries only the outcome (`StepOutcomes`).
+    ran = Map.put(step["request_body"] || step, "id", id)
 
     put_in(execution, ["summary", "steps"], [ran])
   end
