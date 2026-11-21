@@ -25,6 +25,8 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimitTest do
     assert {:error, _} = MemoryLimit.parse(%{"mode" => "heap"}, true)
     assert {:error, _} = MemoryLimit.parse(%{"mode" => "flat", "mb" => 3}, true)
     assert {:error, _} = MemoryLimit.parse(%{"mode" => "body", "factor" => 0}, true)
+    assert {:error, message} = MemoryLimit.parse("big", true, 12)
+    assert message =~ ~s({"mode": "body", "factor": 12})
   end
 
   test "words for a failure and the summary" do

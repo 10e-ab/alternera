@@ -28,8 +28,9 @@
 // patch and re-reads data-read-only, data-fields (the step input's JSON
 // paths, names only) and data-error-line/data-error-message (the error
 // marker), or, when the textarea has it, data-diagnostics (a JSON list of
-// {line, message}, every line marked; a language step's check). The textarea's `hidden` attribute is set by the hook and kept
-// out of patches with ignoreAttributes.
+// {line, message}, every line marked; a language step's check). The
+// textarea's `hidden` attribute is set by the hook and kept out of
+// patches with ignoreAttributes.
 //
 // Editing together (the EditingFocus hook on the pipeline form): the
 // editor's caret goes out as the DOM event "editing:caret" {offset} on the

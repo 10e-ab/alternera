@@ -109,10 +109,10 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimit do
   def parse(%{"mode" => other}, _reads_body?, _default_factor),
     do: {:error, "Memory limit: the mode is flat or body, got #{inspect(other)}"}
 
-  def parse(other, _reads_body?, _default_factor),
+  def parse(other, _reads_body?, default_factor),
     do:
       {:error,
-       ~s(Memory limit: an object with a mode, {"mode": "flat", "mib": 4} or {"mode": "body", "factor": 8}; got #{inspect(other, limit: 5)})}
+       ~s(Memory limit: an object with a mode, {"mode": "flat", "mib": 4} or {"mode": "body", "factor": #{default_factor}}; got #{inspect(other, limit: 5)})}
 
   defp known_keys(setting, keys) do
     case Map.keys(setting) -- keys do
