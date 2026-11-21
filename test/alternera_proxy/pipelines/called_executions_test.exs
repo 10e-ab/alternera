@@ -341,6 +341,111 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
     end
   end
 
+  describe "a trigger's run" do
+    # The run's harness (`CallHarness.trigger_caller/3`): a caller of one
+    # Call step whose callee is the pipeline, and the Respond that answers
+    # with its result, carrying `trigger_run` and, for a message, `consumed`.
+    defp trigger_harness(calls) do
+      calls
+      |> row()
+      |> put_in([:execution_data, :trigger_run], true)
+      |> put_in([:execution_data, :summary, :consumed], %{message_id: "m-1", receive_count: 1})
+      |> put_in([:execution_data, :summary, :answered_by], %{
+        pipeline_id: @caller,
+        step_id: CallHarness.step_id() <> "-answer"
+      })
+    end
+
+    defp answer, do: step(CallHarness.step_id() <> "-answer")
+
+    defp records(harness),
+      do: Engine.build_execution_records([harness], Ecto.UUID.generate(), Ecto.UUID.generate())
+
+    test "is one row, the pipeline's at the revision it ran, not the harness's and its call's" do
+      harness_call =
+        call("implementation/0", @caller, [step("answer")], %{id: CallHarness.step_id()})
+
+      harness = trigger_harness([harness_call, answer()])
+      assert CalledExecutions.run_harness?(harness)
+
+      assert [%{pipeline_revision: 7, summary: summary, success: true}] = records(harness)
+      assert [%{id: "answer"}] = summary.steps
+      assert summary.consumed == %{message_id: "m-1", receive_count: 1}
+      refute Map.has_key?(summary, :called_by)
+      refute Map.has_key?(summary, :answered_by)
+    end
+
+    test "a failed run names the pipeline's step that failed" do
+      failed = step("check", "failed") |> Map.put(:error, "refused")
+
+      harness_call =
+        call("implementation/0", @caller, [failed], %{
+          id: CallHarness.step_id(),
+          outcome: :failed,
+          error: "refused"
+        })
+
+      harness =
+        [harness_call]
+        |> trigger_harness()
+        |> put_in([:execution_data, :success], false)
+        |> put_in([:execution_data, :summary, :error], %{
+          type: "connection",
+          message: "refused",
+          step_id: CallHarness.step_id(),
+          step: %{"id" => "check", "pipeline_id" => @caller}
+        })
+
+      assert [%{success: false, error_message: message, summary: summary}] = records(harness)
+      assert summary.error.step_id == "check"
+      assert message == "step check (connection): refused"
+    end
+
+    test "a run whose call failed before the pipeline's steps ran is the harness's row" do
+      failed_call = %{
+        id: CallHarness.step_id(),
+        path: "implementation/0",
+        plugin: "call",
+        outcome: :failed,
+        error: "input_error"
+      }
+
+      harness =
+        [failed_call]
+        |> trigger_harness()
+        |> put_in([:execution_data, :success], false)
+
+      assert [%{pipeline_revision: 4, success: false}] = records(harness)
+    end
+
+    test "a run whose pipeline's On error ran keeps the harness's row beside the call's" do
+      failed = step("check", "failed") |> Map.put(:error, "refused")
+
+      harness_call =
+        call("implementation/0", @caller, [failed], %{
+          id: CallHarness.step_id(),
+          outcome: :failed,
+          error: "refused"
+        })
+
+      for id <- ["apologise", CallHarness.step_id() <> "-answer"] do
+        handled = %{
+          id: id,
+          path: "on_error/0",
+          section: :on_error,
+          plugin: "respond",
+          outcome: "applied"
+        }
+
+        harness = trigger_harness([harness_call, handled])
+        refute CalledExecutions.run_harness?(harness)
+
+        assert [%{pipeline_revision: 4} = own, %{pipeline_revision: 7}] = records(harness)
+        assert Enum.any?(own.summary.steps, &(&1.path == "on_error/0"))
+      end
+    end
+  end
+
   describe "an inline Async scope's run" do
     @async_by %{pipeline_id: @caller, step_id: "audit", path: "before/0", exchange_id: "parent"}
 

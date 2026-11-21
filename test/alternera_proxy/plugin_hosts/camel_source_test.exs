@@ -50,7 +50,7 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
     :ok
   end
 
-  setup %{tmp_dir: tmp_dir} do
+  setup %{tmp_dir: tmp_dir} = ctx do
     checkout_proxy_repos!()
     tenant = create_tenant(%{body_transformations_enabled: false})
     queue = "alternera-test-#{System.unique_integer([:positive])}"
@@ -67,7 +67,8 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
       routes: ["file:" <> tmp_dir <> "/*.yaml"],
       protocol: :http1,
       log_path: Path.join(tmp_dir, "host.log"),
-      tenant: tenant.slug
+      tenant: tenant.slug,
+      env: sweep_env(ctx[:sweep_ms])
     }
 
     Application.put_env(:alternera_plugin_camel, :hosts, [entry])
@@ -89,6 +90,10 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
 
     %{tenant: tenant, queue: queue, log: Path.join(tmp_dir, "host.log")}
   end
+
+  # `@tag sweep_ms: n`: the host sweeps its sources every n ms, not 500.
+  defp sweep_env(nil), do: []
+  defp sweep_env(ms), do: [{"ALTERNERA_SOURCES_SWEEP_MS", to_string(ms)}]
 
   defp routes(queue) do
     """
@@ -285,6 +290,68 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
     :ok = Contract.close(Source, session, :test)
   end
 
+  test "a retry whose channel closed requeues nothing: each delivery comes again once", ctx do
+    publish(ctx.queue, 1..2)
+    {:ok, session} = open(ctx)
+    [one, two] = session |> receive_all(2) |> Enum.sort_by(& &1.id)
+    connections = consumer_connections(ctx.queue)
+
+    retried = now()
+    assert [{_, :ok}] = Contract.settle(Source, session, [{two.handle, {:retry, 4_000}}])
+
+    # The broker drops the consumer's connection: it takes back both
+    # deliveries, and the route's listener connects again on its next check
+    # (Spring's monitorInterval, 10 s by default).
+    close_connections(connections)
+
+    assert wait_until(fn ->
+             match?(
+               [{_, {:error, "gone", _}}],
+               Contract.extend(Source, session, [{one.handle, 10_000}])
+             )
+           end)
+
+    again = session |> receive_all(2, 20_000) |> Enum.sort_by(& &1.id)
+    assert Enum.map(again, & &1.id) == ["m1", "m2"]
+    assert Enum.all?(again, &(&1.attributes["rabbitmq.redelivered"] == "true"))
+
+    assert [{_, :ok}, {_, :ok}] =
+             Contract.settle(Source, session, Enum.map(again, &{&1.handle, :ack}))
+
+    # The retry's timer has fired on the dead channel by now, and put
+    # nothing back.
+    Process.sleep(max(4_500 - (now() - retried), 0))
+    assert receive_all(session, 2, 1_000) == []
+    refute host_logs(ctx) =~ "could not requeue"
+    :ok = Contract.close(Source, session, :test)
+  end
+
+  # The sweep would drop the dead deliveries before the receive meets them:
+  # this host sweeps once a minute, so only the receive can.
+  @tag sweep_ms: 60_000
+  test "a receive waits past deliveries whose channel closed for the broker's redelivery", ctx do
+    publish(ctx.queue, 1..3)
+    {:ok, session} = open(ctx)
+    [held] = receive_all(session, 1)
+    connections = consumer_connections(ctx.queue)
+
+    close_connections(connections)
+
+    # The two left waiting died with the channel (an extend tells the held
+    # one's, and sees no sweep). The receive waits for what the broker
+    # delivers again rather than answering empty.
+    assert wait_until(fn ->
+             match?(
+               [{_, {:error, "gone", _}}],
+               Contract.extend(Source, session, [{held.handle, 10_000}])
+             )
+           end)
+
+    again = session |> receive_all(3, 20_000) |> Enum.sort_by(& &1.id)
+    assert Enum.map(again, & &1.id) == ["m1", "m2", "m3"]
+    :ok = Contract.close(Source, session, :test)
+  end
+
   test "a text body comes as it is and other bytes as they are", ctx do
     publish(ctx.queue, 1..1)
     publish_bytes(ctx.queue, "m2", <<0xFF, 0xFE, 0, 1, "ü"::utf8>>)
@@ -478,6 +545,39 @@ defmodule AlterneraProxy.PluginHosts.CamelSourceTest do
         "payload_encoding" => "base64",
         "properties" => %{"message_id" => id}
       })
+  end
+
+  # The connections with a consumer on `queue`, once the management API
+  # lists one (a few seconds after it starts).
+  defp consumer_connections(queue) do
+    names = fn ->
+      {200, %{"consumer_details" => consumers}} = api(:get, "/api/queues/%2F/#{queue}", nil)
+      # A consumer listed before its channel's details has no name yet.
+      consumers
+      |> Enum.map(&get_in(&1, ["channel_details", "connection_name"]))
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
+    end
+
+    assert wait_until(fn -> names.() != [] end, 20_000)
+    names.()
+  end
+
+  # Closes each connection at the broker.
+  defp close_connections(names) do
+    for name <- names do
+      {204, _} =
+        api(:delete, "/api/connections/" <> URI.encode(name, &URI.char_unreserved?/1), nil)
+    end
+  end
+
+  # What the host's members wrote (each its own `host-<n>.log`).
+  defp host_logs(ctx) do
+    ctx.log
+    |> Path.dirname()
+    |> Path.join("host-*.log")
+    |> Path.wildcard()
+    |> Enum.map_join(&File.read!/1)
   end
 
   # The ids of what `queue` holds, taken off it.

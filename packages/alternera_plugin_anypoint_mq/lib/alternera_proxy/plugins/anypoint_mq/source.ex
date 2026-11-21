@@ -85,6 +85,7 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
     [
       %{
         key: "broker_url",
+        label: "Broker URL",
         type: :string,
         required: true,
         description:
@@ -92,18 +93,21 @@ defmodule AlterneraProxy.Plugins.AnypointMq.Source do
       },
       %{
         key: "organization_id",
+        label: "Organization id",
         type: :string,
         required: true,
         description: "The Anypoint organization's id, often `{{MQ_ORG}}`."
       },
       %{
         key: "environment_id",
+        label: "Environment id",
         type: :string,
         required: true,
         description: "The Anypoint environment's id, often `{{MQ_ENV}}`."
       },
       %{
         key: "destination",
+        label: "Queue",
         type: :string,
         required: true,
         description: "The queue the trigger reads."

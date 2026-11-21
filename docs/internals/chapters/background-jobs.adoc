@@ -315,7 +315,16 @@ call's result. The trigger's `timeout_ms` is that Call step's
 timeout as its budget: the called pipeline runs on its caller's budget,
 and its own `deadline_ms` does not apply. The pipeline is the one `CallTargets.fetch/2` serves (its
 released revision under release control, enabled, prepared), private or
-not; its pivot is skipped, so no upstream is dialed. The harness travels
+not; its pivot is skipped, so no upstream is dialed. When it finds none,
+the run fails without a call ("the pipeline is disabled, not served, or
+no longer exists", the result marked `unserved`). The trigger's runner
+logs a warning naming the trigger and the pipeline at the first such run
+and not again until a run finds the pipeline, so a consumer failing every
+message logs it once. The trigger editor warns under its Pipeline field
+when the pipeline picked is one it does not find (`CallTargets.served?/2`,
+read again at each change of the form and on its 30 s preview tick, so
+it follows a pipeline enabled, released or disabled while the form is
+open). The harness travels
 to `Proxy.ForwardCall` as `:candidates` and reaches the engine as
 `:candidate_pipelines` (`Engine.apply_pipelines/3`), which runs it in place
 of the pipelines the host matches, so the request to
@@ -665,7 +674,10 @@ check is skipped there, and binding decides. The body is not part of the input; 
 schema as any request body, with a Validate step whose 400 the verdict
 rejects. A `traceparent`
 among the attributes puts the run in that trace. It is done only on a
-2xx answer. The harness carries `consumed` (the message's `message_id` and `receive_count`), which
+2xx answer. A trigger's run is recorded as one execution row, its call's
+(<<async-steps,the folding of a harness's row>>, as an
+Async run's), unless the pipeline's On error ran in the harness. The
+harness carries `consumed` (the message's `message_id` and `receive_count`), which
 `Engine.build_execution_records/4` copies into the summary of the
 harness's row and `CalledExecutions` keeps on the row of the pipeline
 the harness calls (the call of the harness's own top-level step), not on

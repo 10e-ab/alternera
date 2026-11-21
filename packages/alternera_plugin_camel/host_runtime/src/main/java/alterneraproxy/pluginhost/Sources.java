@@ -85,7 +85,10 @@ final class Sources {
     // What the placeholder resolves to outside an open: a route that starts
     // on its own takes at most one delivery before the host stops it.
     private static final int IDLE_PREFETCH = 1;
-    private static final long SWEEP_MS = 500;
+    // How often lapsed holds, dead deliveries and idle sessions are swept:
+    // 500 ms, or ALTERNERA_SOURCES_SWEEP_MS, which a test sets to keep the
+    // sweep out of what it checks (a receive meeting dead deliveries).
+    private static final long SWEEP_MS = sweepMs(System.getenv("ALTERNERA_SOURCES_SWEEP_MS"));
     // A session the proxy makes no call on for this long, past its last hold, is closed.
     static final long SESSION_IDLE_MS = 300_000;
 
@@ -128,6 +131,18 @@ final class Sources {
 
     Sources() {
         timer.scheduleWithFixedDelay(this::sweep, SWEEP_MS, SWEEP_MS, TimeUnit.MILLISECONDS);
+    }
+
+    private static long sweepMs(String value) {
+        if (value == null || value.isBlank()) return 500;
+        try {
+            long ms = Long.parseLong(value.trim());
+            if (ms > 0) return ms;
+        } catch (NumberFormatException e) {
+            // reported below
+        }
+        System.err.println("plugin host: ALTERNERA_SOURCES_SWEEP_MS " + value + " is not a positive number; sweeping every 500 ms");
+        return 500;
     }
 
     /**
@@ -431,12 +446,17 @@ final class Sources {
             throws UnknownSource, UnknownSession, InterruptedException {
         Source source = source(name);
         List<Map<String, Object>> messages = new ArrayList<>();
+        List<Parked> dead = new ArrayList<>();
         Map<String, Object> answer = new LinkedHashMap<>();
         source.lock.lockInterruptibly();
         try {
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(waitMs, 0));
             while (true) {
                 if (!session.equals(source.session)) throw new UnknownSession();
+                // A delivery whose channel closed is not one to stop waiting
+                // for: the broker delivers it again on the consumer's new
+                // channel, which this receive may still take.
+                source.takeDead(dead);
                 if (!source.waiting.isEmpty()) break;
                 long left = deadline - System.nanoTime();
                 if (left <= 0) break;
@@ -444,12 +464,10 @@ final class Sources {
             }
             long now = System.currentTimeMillis();
             source.lastCall = now;
+            // A channel that closes from here on is the sweep's: the
+            // delivery is held then, and dropped from `held`.
             while (messages.size() < max && !source.waiting.isEmpty()) {
                 Parked parked = source.waiting.poll();
-                if (!parked.alive()) {
-                    parked.complete();
-                    continue;
-                }
                 parked.handle = session + ":" + (++source.sequence);
                 parked.holdUntil = now + Math.max(holdMs, 1);
                 source.held.put(parked.handle, parked);
@@ -460,6 +478,7 @@ final class Sources {
             answer.put("parked_bytes", source.bytes());
         } finally {
             source.lock.unlock();
+            for (Parked parked : dead) parked.complete();
         }
         return answer;
     }
@@ -623,7 +642,7 @@ final class Sources {
                 String why = null;
                 source.lock.lock();
                 try {
-                    source.waiting.removeIf(parked -> !parked.alive() && dead.add(parked));
+                    source.takeDead(dead);
                     source.held.values().removeIf(parked -> {
                         if (!parked.alive()) return dead.add(parked);
                         return now > parked.holdUntil && back.add(parked);
@@ -729,6 +748,14 @@ final class Sources {
             held.clear();
             retrying.clear();
             return all;
+        }
+
+        // Takes the waiting deliveries whose channel closed out into
+        // `dead`, for the caller to complete once it lets go of the lock:
+        // the broker takes such a delivery back and delivers it again.
+        // Called with the lock held.
+        void takeDead(List<Parked> dead) {
+            waiting.removeIf(parked -> !parked.alive() && dead.add(parked));
         }
 
         long bytes() {

@@ -66,6 +66,7 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Trigger
@@ -363,9 +364,26 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
       source_view: nil,
       for_pipeline: for_pipeline,
       pipelines: pipelines,
-      proxy_users: proxy_users
+      proxy_users: proxy_users,
+      pipeline_served: nil
     }
     |> refresh_source()
+    |> refresh_served()
+  end
+
+  # Whether the picked pipeline is one a run finds (`CallTargets.served?/2`):
+  # `{pipeline_id, served?}`. A disabled pipeline, or under releases one
+  # never released, is not, and every run would fail. Read on every change
+  # and on the preview tick, not cached per pick: the pipeline may be
+  # enabled, released or disabled while the form is open, and the read is
+  # of the engine's in-memory cache.
+  defp refresh_served(%{form: form, tenant_id: tenant_id} = state) do
+    id = form["pipeline_id"]
+
+    served =
+      if id in [nil, ""], do: {id, true}, else: {id, CallTargets.served?(tenant_id, id)}
+
+    %{state | pipeline_served: served}
   end
 
   # The picked source's settings and standing, read again only when the
@@ -559,7 +577,11 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
 
   @impl Phoenix.LiveComponent
   def update(%{refresh_preview: true}, socket) do
-    {:ok, socket |> assign(:now, DateTime.utc_now()) |> trigger_preview_refresh()}
+    {:ok,
+     socket
+     |> assign(:now, DateTime.utc_now())
+     |> tick_served()
+     |> trigger_preview_refresh()}
   end
 
   def update(assigns, socket) do
@@ -579,6 +601,19 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
         else: socket
 
     {:ok, socket}
+  end
+
+  # The tick reads the served flag again (`refresh_served/1`) and hands a
+  # change to the Workbench, which keeps the tab's state.
+  defp tick_served(%{assigns: %{state: state, key: key}} = socket) do
+    case refresh_served(state) do
+      ^state ->
+        socket
+
+      state ->
+        send(self(), {:trigger_item, key, state, []})
+        assign(socket, :state, state)
+    end
   end
 
   # A `send_update_after/3` to the component's own cid, so a closed tab
@@ -733,7 +768,7 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
   end
 
   defp push_state(socket, state, effects \\ []) do
-    state = refresh_source(state)
+    state = state |> refresh_source() |> refresh_served()
     send(self(), {:trigger_item, socket.assigns.key, state, effects})
     {:noreply, assign(socket, :state, state)}
   end
@@ -1111,6 +1146,7 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
         inputs: declared_inputs(state),
         pipeline_suggestions: pipeline_suggestions(state.pipelines),
         pipeline_error: name_error(state.form, state.errors, "pipeline", "pipeline"),
+        pipeline_unserved?: match?({_id, false}, state.pipeline_served),
         proxy_user_suggestions: proxy_user_suggestions(state.proxy_users),
         proxy_user_error: name_error(state.form, state.errors, "proxy_user", "proxy user"),
         modes: @schedule_modes,
@@ -1195,6 +1231,16 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
                 <p :if={@pipeline_error} class="text-sm text-red-600 dark:text-red-400 mt-1">
                   {@pipeline_error}
                 </p>
+                <.callout
+                  :if={@pipeline_unserved? and is_nil(@pipeline_error)}
+                  id={@dom_prefix <> "pipeline-unserved"}
+                  kind={:warning}
+                  size={:sm}
+                  class="mt-2"
+                >
+                  <:title>The proxy does not serve this pipeline</:title>
+                  It is disabled, or, where the tenant uses releases, not in an active release yet. Every run fails until it is.
+                </.callout>
               </div>
               <div>
                 <label
@@ -1659,14 +1705,20 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
 
   # One of a source's settings, drawn from its schema entry by the
   # Configuration step's own input (`PluginSettingsGroup.setting_input/1`):
-  # the key as its label, the description under it.
+  # its label (`Plugin.field_label/1`; the key, in mono, when it has none),
+  # the description under it.
   defp source_field(assigns) do
-    assigns = assign(assigns, :name, "trigger_form[source_settings][#{assigns.field.key}]")
+    assigns =
+      assign(assigns,
+        name: "trigger_form[source_settings][#{assigns.field.key}]",
+        label: AlterneraProxy.Plugin.field_label(assigns.field),
+        mono?: Map.get(assigns.field, :label) in [nil, ""]
+      )
 
     ~H"""
     <div id={@id <> "-row"}>
       <label for={@id} class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-        <span class="font-mono">{@field.key}</span>
+        <span class={@mono? && "font-mono"}>{@label}</span>
         <span :if={@field.required} class="text-red-600 dark:text-red-300">*</span>
       </label>
       <PluginSettingsGroup.setting_input

@@ -53,6 +53,17 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
   steps ran has no such call entry: then the harness's row itself is
   marked and written, with its error. The calls those steps make get
   `called_by` rows as any do.
+
+  A trigger's run (`CallHarness.trigger_caller/3`, `message_caller/4`) is
+  a harness too, whose execution data has `trigger_run`, and its call is
+  the run the same way: that row, the pipeline's at the revision it ran,
+  with no `called_by` (nothing called it but the trigger), its error
+  naming the pipeline's step that failed, is the run's one row, and the
+  harness's is not written (`run_harness?/1`). The harness's row is
+  written when it holds what the call's does not: its call failed before
+  the pipeline's steps ran (no call entry), or the pipeline's On error ran
+  in it (`CallHarness` gives the harness the pipeline's On error) — then
+  both rows are written, the harness's showing the error handling.
   """
 
   alias AlterneraProxy.Pipelines.CallHarness
@@ -78,6 +89,28 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
   def async_harness?(%{execution_data: %{async_by: %{}}}), do: true
   def async_harness?(_row), do: false
 
+  @doc """
+  Whether `row` is a harness whose run is written as its call's row
+  (`rows/1`) and not as a row of its own: an inline Async scope's, or a
+  trigger's whose pipeline's On error did not run in it.
+  """
+  @spec run_harness?(row()) :: boolean()
+  def run_harness?(row), do: async_harness?(row) or trigger_harness?(row)
+
+  # A trigger's harness in which no On error step ran: its row holds only
+  # its own Call step and the Respond that answers with the call's result.
+  # Told by each step's recorded section, not its id: an On error step may
+  # have any id, the harness's own among them.
+  defp trigger_harness?(%{execution_data: %{trigger_run: true} = data}) do
+    data
+    |> Map.get(:summary, %{})
+    |> field(:steps)
+    |> entries()
+    |> Enum.all?(&(to_string(field(&1, :section)) != "on_error"))
+  end
+
+  defp trigger_harness?(_row), do: false
+
   defp called_rows(%{execution_data: %{pipeline_id: caller_id} = data} = harness)
        when caller_id != nil do
     data
@@ -97,10 +130,20 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
   # row itself is the run then, so a failed run is never left without a
   # row.
   defp with_failed_run(rows, harness) do
-    if async_harness?(harness) and not Enum.any?(rows, &async_run_row?/1),
-      do: [failed_run(harness) | rows],
-      else: rows
+    cond do
+      async_harness?(harness) and not Enum.any?(rows, &async_run_row?/1) ->
+        [failed_run(harness) | rows]
+
+      trigger_harness?(harness) and not Enum.any?(rows, &trigger_run_row?/1) ->
+        [%{harness | execution_data: Map.delete(harness.execution_data, :trigger_run)} | rows]
+
+      true ->
+        rows
+    end
   end
+
+  defp trigger_run_row?(%{execution_data: %{trigger_run_row: true}}), do: true
+  defp trigger_run_row?(_row), do: false
 
   defp async_run_row?(%{execution_data: %{summary: %{async_by: _}}}), do: true
   defp async_run_row?(_row), do: false
@@ -115,6 +158,20 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
       |> as_run(async_by)
 
     %{harness | execution_data: execution_data}
+  end
+
+  # A trigger's run row: without the harness's `answered_by`, its error
+  # naming the pipeline's step that failed.
+  defp trigger_run(execution_data, pipeline_id) do
+    summary =
+      execution_data
+      |> Map.get(:summary, %{})
+      |> Map.delete(:answered_by)
+      |> scope_error(%{pipeline_id: pipeline_id})
+
+    execution_data
+    |> Map.put(:summary, summary)
+    |> run_error_message()
   end
 
   # The run's row, from the harness's call or the harness's own row: marked
@@ -216,7 +273,7 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
       |> put_present(:context, field(calling, :call_context))
 
     execution_data = %{
-      Map.delete(data, :async_by)
+      Map.drop(data, [:async_by, :trigger_run])
       | pipeline_id: callee,
         pipeline_revision: revision(held),
         summary: Map.put(summary, :steps, steps),
@@ -233,6 +290,15 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
     if harness?,
       do: as_run(execution_data, async_by),
       else: put_in(execution_data, [:summary, :called_by], called_by)
+  end
+
+  # A trigger's run (moduledoc): marked so `with_failed_run/2` knows it is
+  # there (not a column).
+  defp marked(execution_data, %{trigger_run: true}, true = _harness?, _called_by) do
+    execution_data
+    |> Map.delete(:trigger_run)
+    |> Map.put(:trigger_run_row, true)
+    |> trigger_run(execution_data.pipeline_id)
   end
 
   defp marked(execution_data, _data, _harness?, called_by),

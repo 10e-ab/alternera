@@ -67,6 +67,16 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
   def fetch(_tenant_id, _target), do: :error
 
   @doc """
+  Whether `fetch/2` finds the pipeline `id`: one of the tenant's enabled
+  pipelines the proxy serves (under releases, at its released revision).
+  """
+  @spec served?(String.t() | nil, String.t() | nil) :: boolean()
+  def served?(tenant_id, id) when is_binary(tenant_id) and is_binary(id),
+    do: Enum.any?(cached(tenant_id), &(to_string(Map.get(&1, :id)) == id))
+
+  def served?(_tenant_id, _id), do: false
+
+  @doc """
   The prepared draft among `drafts` (pipeline id => prepared pipeline, the
   preview's `:called_drafts`) that `target` names: by id, else by its
   name. `:error` when none does, and the saved pipeline runs.

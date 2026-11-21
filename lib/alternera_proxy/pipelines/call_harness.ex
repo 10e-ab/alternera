@@ -139,7 +139,10 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
       priority: 0,
       enabled: true,
       deadline_ms: timeout_ms,
-      call_harness?: true
+      call_harness?: true,
+      # Its call is the run: `CalledExecutions` writes that row in place
+      # of the harness's own.
+      trigger_run: true
     })
     |> Map.merge(harness)
     |> with_on_error(prepared, Keyword.get(opts, :on_error, true))
@@ -161,6 +164,7 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   def async_caller(prepared, values, opts) when is_map(values) do
     prepared
     |> trigger_caller(%{}, Keyword.put(opts, :on_error, false))
+    |> Map.delete(:trigger_run)
     |> with_callee(prepared, values)
     |> with_async_by(Keyword.get(opts, :async_by), prepared)
   end

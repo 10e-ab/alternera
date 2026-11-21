@@ -546,6 +546,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
       assert has_element?(view, "#p0-trigger-input-queue")
     end
 
+    test "a pipeline the proxy does not serve is picked with a warning", ctx do
+      off = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Switched off", enabled: false})
+      view = mount_workbench(ctx.conn, TriggerItem.key(ctx.tenant.id, {:new, :schedule}))
+
+      change(view, %{"pipeline_name" => ctx.pipeline.name})
+      refute has_element?(view, "#p0-trigger-pipeline-unserved")
+
+      change(view, %{"pipeline_name" => off.name})
+      assert has_element?(view, "#p0-trigger-pipeline-unserved", "does not serve this pipeline")
+
+      change(view, %{"pipeline_name" => ctx.pipeline.name})
+      refute has_element?(view, "#p0-trigger-pipeline-unserved")
+    end
+
+    test "the warning goes when the picked pipeline is enabled while the form is open", ctx do
+      off = insert_pipeline(%{tenant_id: ctx.tenant.id, name: "Switched off", enabled: false})
+      key = TriggerItem.key(ctx.tenant.id, {:new, :schedule})
+      view = mount_workbench(ctx.conn, key)
+
+      change(view, %{"pipeline_name" => off.name})
+      assert has_element?(view, "#p0-trigger-pipeline-unserved")
+
+      {:ok, _on} = Ash.update(off, %{enabled: true}, authorize?: false)
+
+      Phoenix.LiveView.send_update(view.pid, TriggerItem,
+        id: "workbench-item:" <> key,
+        refresh_preview: true
+      )
+
+      refute has_element?(view, "#p0-trigger-pipeline-unserved")
+    end
+
     test "a required input left blank shows its message under the inputs", ctx do
       raise_module_level(TriggerItem, :none)
       view = mount_workbench(ctx.conn, TriggerItem.key(ctx.tenant.id, {:new, :schedule}))
