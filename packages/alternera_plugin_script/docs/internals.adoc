@@ -82,9 +82,48 @@ reset follows the last record. A skip of any kind runs the original
 source as written, with the time the attempt took off its
 `timeout_ms` (`less_time/2`), so a body `each` would not take gives the
 error or result the script gives; otherwise the counts are dropped
-(`without_counts/1`), and the step's result, summary and errors are the
-ones the original gives. `map` drops a nil result as `call_each` does,
-and both encode with `json.encode`'s rules, so the bytes agree.
+(`without_counts/1`, which keeps `largest_record_bytes`), and the step's
+result, summary and errors are the ones the original gives. `map` drops
+a nil result as `call_each` does, and both encode with `json.encode`'s
+rules, so the bytes agree.
+
+A body held in a file is run from the file. `Script` says
+`own_body_handle: true` (<<plugin-sdk-call-outputs,the trait>>), so
+the runner hands a Full body step its own body as the
+`{:file, path, size}` handle, unread, and reads the rest of the view for
+it. `Script.run/3` takes the file run (`file_run?/4`) when the settings
+carry `auto_stream`, the step context has the body phase's
+`body_spool` options, and the source does not name `tenant` (a file
+body is taken to hold no secret stamp, and a script that reads the
+tenant's values could write one into it). Anything else reads the
+file whole (`read_whole/3`) and runs as before. The file run passes
+`body_file` and `body_spool: {opts, name}` in the env, and
+`Lua.run_root_records/5` runs `run_file_records/5`: the first
+`@auto_sample_bytes` read with `Body.read_prefix/2` for the same
+`small_records/2` judgement, the setup, then a spool of the step's own
+opened in the sandbox process (`Plugin.Host.open_body_spool/2`, the
+proxy's `BodySpool.open_edited/2`: the phase's spool options with the
+side named `<side>-edited-<name>`, so the file sits beside the held one
+and `BodyStorage.edited_file?/1` knows it). The file is read in
+`@file_chunk_bytes` (64 KiB) chunks through `JsonArrayStream`
+(`max_element_bytes: @record_ceiling_bytes`, 256 KiB); each chunk's
+records run through `call_each/2` as `{:text, text}` with the resets
+above, and its outputs are written to the spool with the brackets and
+commas between them (`write_outputs/2`, `Plugin.Host.write_body_spool/2`),
+so the run holds one chunk, one reset window's records as tables and
+one chunk's outputs, whatever the body's size. The closed spool is the
+step's result: a file over the spool threshold, or a binary within it.
+The same skips as in memory apply, plus a record over the ceiling
+(`{:skip, :large_records}`); every skip discards the spool, and the
+step reads the file and runs the source as written. A record's error
+stands only when the rest of the file is a whole array within the
+ceiling (`whole_or_skip/2` scans it without the script), since in
+memory the body is split before any record runs. A spool the disk
+budget (`HeldDiskBudget`) has no room for fails the step as the
+instance's load (`{:claim_refused, :busy, message}`), never in memory;
+a failed run removes what was written (`Plugin.Host.remove_body_spool/2`).
+The summary adds `largest_record_bytes`, the longest record text seen,
+which the runner moves onto the step's outcome.
 
 A record script defines a top-level global `each`
 (`Script.Reads.each?/1`: `function each(r)` or `each = function(r)` in
@@ -96,9 +135,15 @@ sandbox call runs `Lua.run_records/3`: the body split into its elements'
 texts by `JsonArrayStream` (`:not_json` or `:each_not_an_array` skip
 otherwise), the top-level code run once with the body hidden
 (`Lua.setup_records/3`), each element decoded only when its turn comes
-and `each` called on it (`Lua.call_each/2`, nil dropping it), the state
-going back to the one after setup every `@records_per_reset` (50)
-records as the streamed worker's does, with the marks of a secret read
+and `each` called on it (`Lua.call_each/2`, nil dropping it): an element
+given as `{:text, text}` is decoded lazily from its own text
+(`decode_lazy/3`), so a record over 1 KiB builds only the levels the
+script reads, and a decoded term goes through `to_lua/2` as before. The
+state goes back to the one after setup when `Lua.reset?/2` says so:
+after `@records_per_reset` (50) records or `@reset_bytes` (64 KiB) of
+their text, whichever comes first (`after_record/5`), as the streamed
+worker's does, so a run of large records does not keep fifty of them
+as tables; with the marks of a secret read
 carried across (`StoreApi.carry_secrets/2`), and the results joined into an
 array marked as `json.encode` output, so the content type follows that
 rule; the summary adds `records` and `dropped`. A record script on its
@@ -114,7 +159,8 @@ body, not per call),
 monitors its caller, exits after `:idle_ms` without a batch (the
 stream's total, the tenant's `read_timeout_ms`, as `Script` starts it;
 `@records_idle_ms`, 120 s, otherwise), and goes back to the state just after setup at the end of the
-batch that reaches every `@records_per_reset` (50) records. A batch
+batch that reaches 50 records or 64 KiB of record text since the last
+reset (`Lua.reset?/2`; each batch message carries its text's size). A batch
 has the step's time left; the stream as a whole the tenant's
 `read_timeout_ms`. An aborted stream (the client gone, a later step
 failed) stops the worker (`Script.Filter.abort/2`). A failure after records went out is the filter's
@@ -199,7 +245,7 @@ with. `Lua.setup_records/3` calls `head` (only when `hooks` names it
 and the global is a function, so a variable of that name is never
 called) after the top-level code,
 inside the setup, so what it sets is in the state the worker goes back
-to every 50 records; the handle's `head_out` is what it returned. The
+to after every reset (`Lua.reset?/2`); the handle's `head_out` is what it returned. The
 setup keeps the object for `Lua.call_tail/3`, which passes it as
 `tail`'s third argument. With `tail` the filter sends `]` when the array
 closes but holds what follows, to the end of the body (same cap);
@@ -616,10 +662,22 @@ edit every record and encode it again); and 52 for one that calls `upper`,
 Luerl runs on a list of characters (27 to 51). The heaviest thing the
 source names decides; the factor is read from the source text, so a
 script that builds a call's name at run time is not seen. A Full body
-script run per record (`Script.AutoStream`) claims `@record_factor` (6)
-instead, whatever its source: it peaked at 4.2 to 4.8 times the body on
-10 and 50 MB of records; when that run skips and the script runs as
-written, the second run claims the source's factor. The
+script run per record (`Script.AutoStream`) on a body in memory claims
+`@record_factor` (6) instead, whatever its source: it peaked at 4.2 to
+4.8 times the body on 10 and 50 MB of records, most of it the body's
+input, record texts, outputs and joined result. Run from a file it
+claims a fixed working set instead (`Script.file_claim_bytes/1`, passed
+as the `:claim_bytes` limit and claimed at factor 1): three chunks plus
+the reset window's text and one record's allowance
+(`Lua.record_allowance_bytes/0`, 64 KiB) times the worst shape factor
+(`Lua.record_worst_factor/0`, 70, what a deeply nested record's tables
+cost per byte of its text eagerly), about 9.4 MB, and never more than six
+times the body. A record over the allowance claims its own run, its
+text times the worst factor, through `Plugin.Host.claim_held_bytes/2`
+from the sandbox process and gives it back after; that claim is not on
+the step's outcome, and a refusal fails the run as the step's claim
+does. When either run skips and the script runs as written, the second
+run claims the source's factor. The
 proxy sizes the claim as it sizes a loading step's
 (`Pipelines.BodyClaim`: nothing within the inline threshold, no floor)
 and waits for room
@@ -643,7 +701,11 @@ with:
   bodies the call gets (`req.body` and `res.body` together),
   at least 16 Mi words (128 MiB on a 64-bit VM); a 1.8 MB body of 1,700
   objects of 30 fields, mapped by a script, peaks between 15 and 16 Mi
-  words. `include_shared_binaries` is what makes the limit count Lua
+  words. A run per record on a body held in a file counts, in place of
+  that body, the most of it the run holds at once: a 64 KiB chunk, a
+  64 KiB reset window and one record up to the 256 KiB ceiling
+  (`:max_heap_words`, which `Plugins.Script` sets), so its limit is the
+  floor whatever the file's size. `include_shared_binaries` is what makes the limit count Lua
   strings: one over 64 bytes is a reference-counted binary off the
   process heap, and without the flag `s = s .. s` grows without the
   limit ever seeing it.

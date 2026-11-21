@@ -86,6 +86,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   for after the deadline is refused.
   """
 
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Provisional.HeapPeak
   alias AlterneraProxy.Plugin.Provisional.Reductions
@@ -150,7 +151,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
     # (`Plugin.Host.claim_held_bytes/2`), are sized from what the call gets.
     body_bytes = input_bytes(env)
 
-    case Host.claim_held_bytes(body_bytes, Keyword.get(limits, :claim_factor)) do
+    case claim(body_bytes, limits) do
       {:ok, claim} ->
         try do
           run_claimed(source, hash, env, limits, calls, body_bytes)
@@ -160,6 +161,16 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
 
       {:error, kind, message} ->
         {{:claim_refused, kind, message}, calls && calls.state}
+    end
+  end
+
+  # `:claim_factor` bytes per byte taken in, or `:claim_bytes` whatever the
+  # size: a script run per record on a body held in a file claims a fixed
+  # working set (`Plugins.Script`), noted as a factor of 1.
+  defp claim(body_bytes, limits) do
+    case Keyword.fetch(limits, :claim_bytes) do
+      {:ok, bytes} -> Host.claim_held_bytes(bytes, 1)
+      :error -> Host.claim_held_bytes(body_bytes, Keyword.get(limits, :claim_factor))
     end
   end
 
@@ -360,9 +371,9 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
       for message <- [Map.get(env, :req), Map.get(env, :res)],
           is_map(message),
           body = Map.get(message, :body),
-          is_binary(body),
+          is_binary(body) or Body.file?(body),
           reduce: 0,
-          do: (sum -> sum + byte_size(body))
+          do: (sum -> sum + body_size(body))
 
     steps =
       for {_id, outputs} <- Map.get(env, :steps) || %{}, reduce: 0 do
@@ -382,10 +393,17 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
 
   defp values_bytes(_none), do: 0
 
+  # A body held in a file (a script run per record reads it from there)
+  # counts as its size, which starts the call's peak meter. The run sets
+  # its heap limit itself (`:max_heap_words`, `Plugins.Script`): it holds a
+  # window of the file at a time, not the file.
+  defp body_size(body) when is_binary(body), do: byte_size(body)
+  defp body_size(body), do: Body.size(body)
+
   # ── record scripts (046 3c) ───────────────────────────────────────────
 
-  # A record worker resets its state every this many records
-  # (`Lua.records_per_reset/0`, a held body's as well), and goes when it has
+  # A record worker resets its state every this many records, or sooner
+  # by their text (`Lua.reset?/2`, a held body's as well), and goes when it has
   # had no batch for this long (a stream its caller dropped).
   @records_per_reset Lua.records_per_reset()
   @records_idle_ms 120_000
@@ -415,8 +433,9 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   (`run_with_calls/5`) and the same #{@poll_ms} ms polling of its memory,
   done by a watchdog of its own (one per streamed body, not per call),
   monitors its caller, and goes back to
-  the state just after setup every #{@records_per_reset} records, at the end of
-  the batch that reaches it, so globals a script grows per record cannot
+  the state just after setup every #{@records_per_reset} records or
+  #{div(Lua.reset_bytes(), 1024)} KiB of their text (`Lua.reset?/2`), at the end of
+  the batch that reaches either, so globals a script grows per record cannot
   grow without bound.
   """
   @spec start_records(String.t(), String.t(), Lua.env(), keyword()) ::
@@ -493,15 +512,16 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   Maps a batch of decoded records with `each`: `{:ok, outputs}` (each the
   JSON text `each` returned, or `:dropped`), `{:error, reason}` for an error
   in the script, `:timeout` past the batch's time, `:memory_limit`. The
-  worker is gone after anything but `{:ok, _}`.
+  worker is gone after anything but `{:ok, _}`. `size` is the bytes of
+  the batch's text, which count toward the worker's next reset.
   """
-  @spec records(records_worker(), [term()]) ::
+  @spec records(records_worker(), [term()], non_neg_integer()) ::
           {:ok, [binary() | :dropped]} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
-  def records(%{worker: worker, ref: ref, timeout: timeout} = handle, elements) do
+  def records(%{worker: worker, ref: ref, timeout: timeout} = handle, elements, size \\ 0) do
     # A worker gone after `:idle_ms` (or killed) would never answer, and a
     # send to it is silent: fail at once rather than wait out `timeout`.
     if Process.alive?(worker) do
-      send(worker, {ref, :batch, elements})
+      send(worker, {ref, :batch, elements, size})
 
       receive do
         {^ref, {:batch, result, reductions}} ->
@@ -624,7 +644,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
       {:ok, records} ->
         reported = Reductions.own()
         send(caller, {ref, {:ready, self(), records.head_out, reported}})
-        records_loop(caller, ref, {records, records, 0, reported}, idle_ms)
+        records_loop(caller, ref, {records, records, {0, 0}, reported}, idle_ms)
 
       other ->
         send(caller, {ref, other})
@@ -634,21 +654,23 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
       send(caller, {ref, crash(kind, reason, __STACKTRACE__)})
   end
 
-  # `snapshot` is the state just after setup, put back every
-  # `@records_per_reset` records. Each answer carries the reductions the
+  # `snapshot` is the state just after setup, put back at the end of the
+  # batch that reaches `@records_per_reset` records or `Lua.reset_bytes/0`
+  # of their text (`Lua.reset?/2`; `count` is `{records, bytes}`). Each answer carries the reductions the
   # worker spent since its last one (`reported` is its count then), which
   # the caller adds to the step's (`Plugin.Provisional.Reductions`).
   defp records_loop(caller, ref, {records, snapshot, count, reported}, idle_ms) do
     receive do
-      {^ref, :batch, elements} ->
+      {^ref, :batch, elements, size} ->
         case Lua.call_each(records, elements) do
           {:ok, outputs, records} ->
             now = Reductions.own()
             send(caller, {ref, {:batch, {:ok, outputs}, now - reported}})
-            count = count + length(elements)
+            {count, bytes} = count
+            count = {count + length(elements), bytes + size}
 
-            if count >= @records_per_reset,
-              do: records_loop(caller, ref, {snapshot, snapshot, 0, now}, idle_ms),
+            if Lua.reset?(elem(count, 0), elem(count, 1)),
+              do: records_loop(caller, ref, {snapshot, snapshot, {0, 0}, now}, idle_ms),
               else: records_loop(caller, ref, {records, snapshot, count, now}, idle_ms)
 
           other ->

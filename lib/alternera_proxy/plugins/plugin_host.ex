@@ -43,6 +43,7 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.Plugins.PluginHost.Credentials
   alias AlterneraProxy.Plugins.PluginHost.Identity
+  alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.CallerLimits.Rate
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Proxy.Streaming.Http1Head
@@ -79,6 +80,22 @@ defmodule AlterneraProxy.Plugins.PluginHost do
 
   @impl true
   defdelegate release_held_bytes(claim), to: BodyClaim, as: :release
+
+  # A body step's own spool (`Proxy.BodySpool.open_edited/2`).
+  @impl true
+  defdelegate open_body_spool(spool, name), to: BodySpool, as: :open_edited
+
+  @impl true
+  defdelegate write_body_spool(spool, bytes), to: BodySpool, as: :write_edited
+
+  @impl true
+  defdelegate close_body_spool(spool), to: BodySpool, as: :close_edited
+
+  @impl true
+  defdelegate discard_body_spool(spool), to: BodySpool, as: :discard
+
+  @impl true
+  defdelegate remove_body_spool(spool, name), to: BodySpool, as: :remove_edited
 
   @impl true
   defdelegate claim_refusal(kind, phase), to: BodyClaim, as: :answer

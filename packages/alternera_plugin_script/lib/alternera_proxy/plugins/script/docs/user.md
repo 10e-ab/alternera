@@ -677,8 +677,8 @@ gets.
   that, goes on unchanged. It holds the bytes after it until the body
   ends for a script with `tail`, again at most 16 MiB; the array itself
   still streams. `head` runs after the code outside the functions,
-  before the first record, and what it sets survives the reset every
-  50 records below. Both need an array inside the body; a script
+  before the first record, and what it sets survives the reset
+  below. Both need an array inside the body; a script
   that defines one without it is refused, and with `as = "$"` `tail` is
   refused and `head` may only set locals (it must return `nil`). The
   starter writes them for the keys of its sample. Which keys each gets
@@ -688,8 +688,9 @@ gets.
   to `head` in the first and to `tail` in the second.
 - A body that is neither a JSON array nor XML goes on unchanged, and the
   step is recorded as skipped.
-- Every 50 records the script goes back to the state it had just
-  after its top-level code (and `head`) ran: what they set stays,
+- Every 50 records, or sooner once the records since the last reset
+  add up to 64 KiB of text, the script goes back to the state it had
+  just after its top-level code (and `head`) ran: what they set stays,
   changes `each` made are lost. Do not count or collect across records in
   globals; `tail` gets the counts in `stats`.
 - The step's **Timeout** applies to the records of each piece of the
@@ -733,14 +734,25 @@ return json.encode(records)
 ```
 
 as long as the loop always runs to its end (no `break`, no `return`),
-never replaces its record (`r = …`) and does not use the index. The
-body is still held whole, but its records are
-decoded one at a time and the script's memory goes back to where it was
-every 50 records, which on a large body is faster and takes far less
-memory: the proxy reserves about 6 times the body for such a run,
-against 22 times for a script that decodes the whole body. The result
-is the one the script gives run once: the same bytes, the same errors
-and lines, no record counts.
+never replaces its record (`r = …`) and does not use the index. Its
+records are decoded one at a time, each only as far as the function
+reads it, and the script's memory goes back to where it was every 50
+records or 64 KiB of record text, which on a large body is faster and
+takes far less memory. The result is the one the script gives run
+once: the same bytes, the same errors and lines, no record counts.
+
+What the proxy reserves for such a run depends on where the body is
+held. A body small enough to stay in memory is read whole, and the run
+reserves about 6 times the body, against 22 times for a script that
+decodes the whole body. A body large enough to be held in a file is
+read from that file a piece at a time, and the result is written to a
+file of the step's own, so the run reserves a fixed amount, about
+9 MiB, whatever the body's size (never more than 6 times it). A record
+over 64 KiB reserves extra memory for its own run and gives it back
+after it; one over 256 KiB, or a script that reads `tenant`, runs the
+script as written on the body read whole. The step's line in the
+[execution](pipelines.md#step-outcomes) shows the amount reserved and
+the largest record the run met.
 
 It only happens when nothing can differ: the step writes its own body
 and has no **To** rows, the script does nothing else at its top level

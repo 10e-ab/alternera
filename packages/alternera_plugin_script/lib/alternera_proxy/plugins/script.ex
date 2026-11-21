@@ -85,6 +85,10 @@ defmodule AlterneraProxy.Plugins.Script do
     directional: true,
     streams: true,
     stoppable: true,
+    # A spooled body of its own reaches it as the handle: a script run per
+    # record reads it from the file in chunks (`Script.Lua`), any other
+    # reads it whole first (`run/3`).
+    own_body_handle: true,
     name: "Script",
     description:
       "Runs a Lua script on the body as a string and sends on the string it returns: for a change Transform's actions cannot express, on JSON, XML or any other body. It can also set named values in its outputs table, each written where its To row says.",
@@ -92,6 +96,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
   require Logger
 
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Error
   alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Inputs
@@ -101,12 +106,14 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
   alias AlterneraProxy.Plugin.Provisional.SecretReads
+  alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugin.Provisional.Store
   alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.DeclaredOutputs
   alias AlterneraProxy.Plugins.Script.Filter
+  alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Omit
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Rename
@@ -173,6 +180,17 @@ defmodule AlterneraProxy.Plugins.Script do
   @decoding_factor 22
   @char_list_factor 52
   @record_factor 6
+
+  # On a body held in a file the run per record holds no copy of the body:
+  # what it holds is a chunk it read, the outputs of that chunk, and the
+  # records of one reset window (`Lua.reset_bytes/0` of text, plus the
+  # record that crosses it, at most `Lua.record_allowance_bytes/0`) as
+  # tables and the garbage their runs leave, each at most
+  # `Lua.record_worst_factor/0` times its text. So it claims that window at
+  # the worst factor, and the chunk three times (`file_claim_bytes/1`).
+  @file_working_set 3 * Lua.file_chunk_bytes() +
+                      (Lua.reset_bytes() + Lua.record_allowance_bytes()) *
+                        Lua.record_worst_factor()
 
   @decoding ["json.decode", "xml."]
   @char_list ~r/\b(upper|lower|reverse)\s*\(|gsub\s*\([^\n]*\bfunction\b/
@@ -518,26 +536,69 @@ defmodule AlterneraProxy.Plugins.Script do
     if reads_any?(reads(opts), target(opts), opts.direction), do: Inputs.view(inputs)
   end
 
-  # Its own whole body, in a body phase; nil in a head phase.
+  # Its own whole body, in a body phase; nil in a head phase. A body held
+  # in a file comes as its handle (the `own_body_handle: true` trait):
+  # `run/3` reads it whole unless the script runs per record from the
+  # file.
   defp own_body(inputs, %{direction: direction}, context) do
     own = Settings.own_body(direction)
 
     if Map.get(context, :phase) == own do
       case Inputs.read(inputs, %{in: own, path: nil}) do
         {:ok, body} when is_binary(body) -> body
+        {:ok, {:file, _path, _size} = file} -> file
         _none -> <<>>
       end
     end
   end
 
+  # A body held in a file, read whole for a run that takes it as a string:
+  # into the step's view too, where a script that reads the exchange whole
+  # finds it.
+  defp read_whole({:file, _path, _size} = file, context, direction) do
+    body = Body.read(file)
+
+    context =
+      case Map.get(context, :view) do
+        %{} = view -> Map.put(context, :view, Map.put(view, Settings.own_body(direction), body))
+        _none -> context
+      end
+
+    {body, context}
+  end
+
+  defp read_whole(body, context, _direction), do: {body, context}
+
+  # Whether a Full body script run per record (`Script.AutoStream`) reads
+  # its body from the file it is held in and writes its result to a file
+  # of its own (`Script.Lua`'s `run_file_records/5`): in a body phase that
+  # spools (`context.body_spool`), and for a script that reads no tenant
+  # variable, whose secret reference the door would have to resolve or
+  # unstamp in a body it sends from a file as it is.
+  defp file_run?({:file, _path, _size}, auto, source, context) when auto != nil,
+    do: Map.get(context, :body_spool) != nil and not String.contains?(source, "tenant")
+
+  defp file_run?(_body, _auto, _source, _context), do: false
+
   # One run of the script. The step's time left is the sandbox's wall
   # clock; `script_limits` in the context replaces the sandbox's heap and
   # time limits (a test's own).
   defp run(inputs, %{source: source, hash: hash} = opts, context) do
-    body = own_body(inputs, opts, context)
+    held = own_body(inputs, opts, context)
     context = Map.put(context, :view, view(inputs, opts))
     target = target(opts)
     whole_body? = target == %{in: Settings.own_body(opts.direction), path: nil}
+    # Set only for a Full body script, never a record script.
+    auto =
+      if whole_body? and (is_binary(held) or Body.file?(held)), do: Map.get(opts, :auto_stream)
+
+    # A body held in a file is read whole here, in the step's process,
+    # unless the script runs per record from the file.
+    {body, context} =
+      if file_run?(held, auto, source, context),
+        do: {held, context},
+        else: read_whole(held, context, opts.direction)
+
     env = env(body, opts, context, if(string_target?(target), do: :string, else: :value))
     # A record script (`each`) on its own whole body runs per element.
     records? = whole_body? and Map.get(opts, :records, false)
@@ -570,9 +631,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
     calls = calls(context, opts, env.mode)
     started = System.monotonic_time(:microsecond)
-    # Set only for a Full body script, never a record script.
-    auto = if whole_body? and is_binary(body), do: Map.get(opts, :auto_stream)
-    {result, calls} = run_source({source, hash}, auto, env, limits, calls)
+    {result, calls} = run_source({source, hash}, auto, env, limits, calls, context)
     elapsed = System.monotonic_time(:microsecond) - started
 
     {secret_read?, result} = split_secret_read(result)
@@ -593,10 +652,45 @@ defmodule AlterneraProxy.Plugins.Script do
   # body that is no JSON array, whose records are large, or on which a
   # record changed what every record shares (`Script.Lua`), runs the
   # script as written, in the time the attempt left.
-  defp run_source({source, hash}, nil, env, limits, calls),
+  #
+  # On a body held in a file (`file_run?/4`) the run reads the file and
+  # writes its result to a file of its own, and claims a fixed working set
+  # instead of its factor times the body (`file_claim_bytes/1`); a record
+  # larger than `Lua.record_allowance_bytes/0` claims its own run on top.
+  # A run stopped at its time or memory limit leaves its file
+  # half-written, removed here (`Plugin.Host.remove_body_spool/2`). When
+  # the body does not suit it the body is read whole and the script runs
+  # as written.
+  defp run_source(original, auto, env, limits, calls, context \\ %{})
+
+  defp run_source({source, hash}, nil, env, limits, calls, _context),
     do: Sandbox.run_with_calls(source, hash, env, limits, calls)
 
-  defp run_source(original, %{source: source, hash: hash}, env, limits, calls) do
+  defp run_source(original, %{source: source, hash: hash}, env, limits, calls, context) do
+    own = Map.get(env, env.own) || %{}
+    file = Map.get(own, :body)
+    started = System.monotonic_time(:millisecond)
+
+    {records_env, auto_limits, spool} =
+      records_run(env, file, limits, Map.get(context, :body_spool))
+
+    case Sandbox.run_with_calls(source, hash, records_env, auto_limits, calls) do
+      {{:skip, _reason}, calls} ->
+        spent = System.monotonic_time(:millisecond) - started
+        body = if Body.file?(file), do: Body.read(file), else: file
+        env = Map.put(env, env.own, Map.put(own, :body, body))
+        run_source(original, nil, env, less_time(limits, spent), calls)
+
+      {result, calls} ->
+        if spool && not ok?(result), do: Host.remove_body_spool(elem(spool, 0), elem(spool, 1))
+        {without_counts(result), calls}
+    end
+  end
+
+  # The env and limits of a per-record run: on a body in memory at
+  # `@record_factor`; on one held in a file with its spool and a fixed
+  # claim.
+  defp records_run(env, file, limits, spool_opts) do
     records_env =
       Map.merge(env, %{
         records: true,
@@ -608,22 +702,53 @@ defmodule AlterneraProxy.Plugins.Script do
         auto: true
       })
 
-    started = System.monotonic_time(:millisecond)
+    limits = Keyword.put(limits, :presize_heap, false)
 
-    auto_limits =
-      limits
-      |> Keyword.put(:presize_heap, false)
-      |> Keyword.put(:claim_factor, @record_factor)
+    case file do
+      {:file, _path, size} ->
+        spool = {spool_opts, Integer.to_string(System.unique_integer([:positive]))}
+        records_env = Map.merge(records_env, %{body_file: file, body_spool: spool})
 
-    case Sandbox.run_with_calls(source, hash, records_env, auto_limits, calls) do
-      {{:skip, _reason}, calls} ->
-        spent = System.monotonic_time(:millisecond) - started
-        run_source(original, nil, env, less_time(limits, spent), calls)
+        limits =
+          limits
+          |> Keyword.put(:claim_bytes, file_claim_bytes(size))
+          |> Keyword.put_new(:max_heap_words, file_heap_words(env))
 
-      {result, calls} ->
-        {without_counts(result), calls}
+        {records_env, limits, spool}
+
+      _in_memory ->
+        {records_env, Keyword.put(limits, :claim_factor, @record_factor), nil}
     end
   end
+
+  @doc """
+  What a Full body script run per record claims on a body of `size`
+  bytes held in a file: a fixed working set (a chunk read, the outputs it
+  makes and the records of one reset window as tables, each up to
+  `Lua.record_allowance_bytes/0`, at `Lua.record_worst_factor/0` times
+  their text), never more than `@record_factor` times the body, today's claim
+  on a body in memory.
+  """
+  @spec file_claim_bytes(non_neg_integer()) :: non_neg_integer()
+  def file_claim_bytes(size), do: min(size * @record_factor, @file_working_set)
+
+  # The heap limit of a run per record on a body held in a file
+  # (`StepHeap.max_words/1`): sized by what the call takes in besides that
+  # body (variables, step outputs, the other message's body) and the most
+  # of the body it holds at once, a chunk read, a reset window of records
+  # and one record up to the ceiling. Sized by the file instead, a 50 MB
+  # body would let one run grow to gigabytes on its fixed claim.
+  @file_window_bytes Lua.file_chunk_bytes() + Lua.reset_bytes() + Lua.record_ceiling_bytes()
+
+  defp file_heap_words(env) do
+    without_body = Map.update!(env, env.own, &Map.delete(&1, :body))
+    StepHeap.max_words(Sandbox.input_bytes(without_body) + @file_window_bytes)
+  end
+
+  defp ok?({:secret_read, result}), do: ok?(result)
+  defp ok?({:outputs, _values, result}), do: ok?(result)
+  defp ok?({:ok, _value, _type}), do: true
+  defp ok?(_result), do: false
 
   defp less_time(limits, spent) do
     case Keyword.fetch(limits, :timeout_ms) do
@@ -633,6 +758,10 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   defp without_counts({:secret_read, result}), do: {:secret_read, without_counts(result)}
+
+  # The largest record of a run from a file stays (`largest_record_bytes`).
+  defp without_counts({:ok, {:records, json, %{largest_record_bytes: n}}, content_type}),
+    do: {:ok, {:records, json, %{largest_record_bytes: n}}, content_type}
 
   defp without_counts({:ok, {:records, json, _counts}, content_type}),
     do: {:ok, json, content_type}

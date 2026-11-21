@@ -489,6 +489,11 @@ at compile time), kept in `__call__/0`'s `traits` when true
   {:claim_refused, kind, message}}`), and in a process of its own under
   `Provisional.StepHeap.max_words/1`, metered by `Provisional.HeapPeak`,
   which hands back only the value;
+* `own_body_handle: true` (`own_body_handle?`): the runner passes the
+  step's own body, when held in a file, as its handle, unread, and reads
+  the rest of the view for it; the plugin reads the file itself and may
+  write its result to a file of its own through the host's body spool
+  (Script's per-record run);
 * `exchange: true` (`exchange?`): the step reads the exchange as a whole,
   beyond what its signature names, so it gets the view and counts as
   using the exchange (Authorize; a Rate limit keyed on the client
@@ -941,6 +946,14 @@ factor, nil for the application's default, sized by the application,
 `{:error, :busy | :size, message}` when refused;
 `release_held_bytes/1`; `claim_refusal/2`, the step error a refusal is
 in a phase, so a plugin answers it as the application answers its own),
+a file of the step's own for a body it writes (`open_body_spool/2` with
+the `body_spool` options of the step's context and a name of digits,
+`write_body_spool/2`, `close_body_spool/1`, which answers the body,
+inline within the spool threshold or 64 KiB, whichever is lower, `discard_body_spool/1`, and
+`remove_body_spool/2` for what a process that has no spool left
+behind; the proxy names the file `<side>-edited-<name>` beside the held
+one, counts it against the disk budget, and the runner releases it at
+the end of the body phase unless the phase's result carries it),
 `error_map/1`, the
 named stores (`store_get/3`, `store_put/5`, `store_update/5`,
 `store_delete/4`, `store_entries/3`, with `store_valid_name?/1`,
@@ -970,7 +983,9 @@ target to invalidate as `%{store: name, key: key}` (nothing resolved on
 the exchange), and the caller `Plugin.Test.sign_in/1` signed in (anonymous
 without one; a signature is `test-assertion.` and the claims as
 `key=value` pairs), and it reads a recorded body
-from the exchange map's `request_body` or `response_body`. Its limits are the
+from the exchange map's `request_body` or `response_body`. Its body spool
+keeps the bytes in memory and closes to an inline body (no spool options:
+an error). Its limits are the
 proxy's defaults; its fingerprint key is a fixed string. The proxy's
 `test/alternera_proxy/plugin/test_host_test.exs` checks that it answers every
 callback `Plugin.Host` declares.

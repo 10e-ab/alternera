@@ -49,6 +49,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     :memory_factor,
     :memory_claim_bytes,
     :memory_claim_wait_ms,
+    :largest_record_bytes,
     :written,
     :call_request
   ]
@@ -190,7 +191,9 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   `memory_factor`, `memory_claim_bytes` and `memory_claim_wait_ms` (what
   the step reserved on the held-bytes budget, `Pipelines.BodyClaim`: the
   factor, the bytes and how long it waited for them; absent when it
-  reserved nothing, the wait when it did not wait), the
+  reserved nothing, the wait when it did not wait), `largest_record_bytes`
+  (the largest record a Script step run per record read from a file, its
+  claim a fixed working set beside it, a factor of 1), the
   plugin's summary, the error and its type,
   a choice's `branch`, a try's `caught`, a cache container's `cache`
   (`status`, `key`, `age_s`, `reason`, `skipped_write`), the step's Changes

@@ -472,6 +472,24 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
       assert doc |> LazyHTML.query("#steps-2 [data-step-memory]") |> Enum.count() == 0
     end
 
+    test "a fixed reservation shows as an amount, with the largest record" do
+      doc =
+        render_steps([
+          %{
+            plugin: "script",
+            phase: :response_body,
+            outcome: :applied,
+            summary: %{},
+            memory_factor: 1,
+            memory_claim_bytes: 9 * 1_048_576,
+            largest_record_bytes: 2_048
+          }
+        ])
+
+      assert String.trim(text(doc, "#steps-1 [data-step-reserved]")) ==
+               "reserved 9.0 MB, largest record 2.0 KB"
+    end
+
     test "a step that ran in the exchange's process shows none" do
       doc = render_steps([%{plugin: "rewrite", outcome: :applied, summary: %{}, time_us: 3}])
       assert doc |> LazyHTML.query("[data-step-memory]") |> Enum.count() == 0

@@ -255,7 +255,12 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   """
   @spec run_opts(hold(), :request | :response) :: keyword()
   def run_opts(hold, side),
-    do: [cap: finite_cap(written_cap(hold))] ++ number_opts(hold, side)
+    do: [cap: finite_cap(written_cap(hold))] ++ number_opts(hold, side) ++ spool_opts(hold)
+
+  # The hold's spool options, for a step that writes a body of its own to
+  # a file (`Pipelines.Runner`'s `body_spool`, `Plugin.Host.open_body_spool/2`).
+  defp spool_opts(%{spool: opts}) when is_list(opts), do: [spool: opts]
+  defp spool_opts(_hold), do: []
 
   # The runner's `number:` for a hold raised past the exchange's number:
   # the refusal a body over it is, for every pipeline but an all-handle one.
@@ -804,8 +809,12 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # that cannot be resolved. A response body goes to the client as the
   # steps left it, its references already unstamped (`Runner.run_body/6`),
   # and a body after a step answered or failed goes nowhere.
-  # A body still in a file is one no step changed (a step's result is in
-  # memory): it holds no reference a step stamped, and goes as it is. A
+  # A body still in a file goes as it is, unresolved: it is one no step
+  # changed, or one a Script run per record wrote to a file of its own
+  # (`Plugins.Script`'s `file_run?/4`), which that run takes only for a
+  # script that reads no tenant variable. Neither holds a reference a
+  # step stamped; a step that could stamp one into a file body would
+  # need this to resolve it. A
   # Request step's call may carry its caller's in it: the forward door
   # resolves those after the steps (`H1PoolForwarder`'s
   # `resolve_after_body_steps/3`).

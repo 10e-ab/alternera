@@ -189,6 +189,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugin.UnresolvedVariableError
+  alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HeldDiskBudget
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
@@ -219,6 +220,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @async_seq "#async"
   # How much of a spooled body a preview's step trace keeps (`traced/1`).
   @trace_body_bytes 262_144
+
+  # The files steps wrote a body of their own to in the body phase running
+  # in this process (`Plugin.Host.open_body_spool/2`, `note_made/2`),
+  # released when `run_body/6` ends unless its result carries one.
+  @made_key {__MODULE__, :made_files}
 
   # The prepared form, and the phases, are `Runner.Prepare`'s; the runner's
   # specs name them.
@@ -1709,7 +1715,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
   given. A file-backed body is read in the step's own process, never in
   the caller's (`invoke/4`), and comes back as the same handle when no
   step changed it. A step whose plugin says `body_handles: true` gets its
-  body and its view's bodies as `Plugin.Body` handles, never read.
+  body and its view's bodies as `Plugin.Body` handles, never read; one
+  whose plugin says `own_body_handle: true` gets its own body so, and the
+  rest of its view read.
+
+  `spool: opts` (`Proxy.BodySpool.open/1` options, the hold's
+  `hold.spool`, `Streaming.BodyRewrite.run_opts/2`) reaches the steps as
+  their context's `body_spool`, for a step that writes the body it leaves
+  to a file of its own (`Plugin.Host.open_body_spool/2`, the Script step
+  run per record). Such a file that the result does not carry, as its
+  body or as the request body kept for the response, is released when the
+  phase ends; the result's is the caller's, as a decoded spool is.
   """
   @spec run_body(
           [pipeline()],
@@ -1722,6 +1738,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
           Result.t()
   def run_body(pipelines, phase, body, content_type \\ nil, exchange \\ nil, opts \\ [])
       when phase in [:request_body, :response_body] do
+    previous = Process.put(@made_key, [])
+
+    try do
+      result = run_body_phase(pipelines, phase, body, content_type, exchange, opts)
+      release_made([result.body, Map.get(result.exchange, :request_body)])
+      result
+    after
+      # Raised: every file the phase's steps made goes, since nothing
+      # carries one.
+      release_made([])
+      if previous, do: Process.put(@made_key, previous), else: Process.delete(@made_key)
+    end
+  end
+
+  defp run_body_phase(pipelines, phase, body, content_type, exchange, opts) do
     exchange = fresh_phase(exchange)
     unheld = Keyword.get(opts, :unheld)
     bodiless? = Keyword.get(opts, :bodiless, false) == true
@@ -1730,6 +1761,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     refused = Keyword.get(opts, :refused)
     cap = Keyword.get(opts, :cap)
     number = Keyword.get(opts, :number)
+    spool = Keyword.get(opts, :spool)
 
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
@@ -1741,7 +1773,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
           absent?: absent?,
           refused: refused,
           cap: cap,
-          number: number
+          number: number,
+          spool: spool
         })
       end)
 
@@ -2225,7 +2258,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
             pipeline
             |> new_frame(phase, :flow, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
-            |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :absent?, :refused, :cap, :number]))
+            |> Map.merge(
+              Map.take(acc, [:unheld, :bodiless?, :absent?, :refused, :cap, :number, :spool])
+            )
             |> enter_vars()
 
           {status, value, frame} = walk(section_nodes(pipeline, phase), frame)
@@ -2288,7 +2323,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
         body_opts =
           acc
-          |> Map.take([:unheld, :bodiless?, :absent?, :refused, :cap, :number])
+          |> Map.take([:unheld, :bodiless?, :absent?, :refused, :cap, :number, :spool])
           |> Map.put(:failing_type, acc.content_type)
 
         handled = handle_error(candidates, acc.value, phase, acc.body, acc.ex, body_opts)
@@ -2393,7 +2428,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       body: start.body,
       content_type: start.content_type,
       ex: start.ex,
-      opts: Map.take(start, [:unheld, :bodiless?, :absent?, :refused, :cap, :number]),
+      opts: Map.take(start, [:unheld, :bodiless?, :absent?, :refused, :cap, :number, :spool]),
       per: %{},
       status: :cont,
       answer: nil,
@@ -5005,7 +5040,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
         guards: Map.get(frame.ex, :guards, []),
         owner: flight_owner(frame),
         exchange_request: exchange_request(frame),
-        plugin: Map.get(step, :module)
+        plugin: Map.get(step, :module),
+        # The hold's spool options in a body phase that spools
+        # (`run_body/6`'s `spool:`), for a step that writes its body to a
+        # file of its own (`Plugin.Host.open_body_spool/2`); nil elsewhere.
+        body_spool: Map.get(frame, :spool)
       })
       |> with_store_scope(frame.ex)
       |> with_ignore_cache(frame.ex)
@@ -5108,7 +5147,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
     |> Map.put(:reductions, reductions)
     |> put_memory(spent)
     |> put_claimed(spent)
+    |> put_largest_record()
   end
+
+  # The largest record a Script run per record from a file mapped
+  # (`largest_record_bytes`), its claim being fixed whatever the body: off
+  # the plugin's summary, beside what the step reserved.
+  defp put_largest_record(%{summary: %{largest_record_bytes: n} = summary} = out)
+       when is_integer(n) do
+    %{out | summary: Map.delete(summary, :largest_record_bytes)}
+    |> Map.put(:largest_record_bytes, n)
+  end
+
+  defp put_largest_record(out), do: out
 
   # What the step reserved on the held-bytes budget (`Pipelines.BodyClaim`):
   # the memory factor, the bytes it came to and how long the step waited
@@ -5416,15 +5467,23 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # as the handle it is, unread: its plugin hands it back untouched
   # (`Plugin.CallAdapter`), so a body held past the number for an
   # all-handle pipeline is never read for it.
+  #
+  # A step whose plugin says `own_body_handle: true` (Script) gets its own
+  # body, held in a file, as the handle, and reads it itself; the rest of
+  # its view is read for it.
   defp run_materialized(step, phase, [body | rest])
        when phase in [:request_body, :response_body] and not is_nil(body) do
-    if reads_own_body?(step, phase),
-      do: run_read(step, phase, body, rest),
-      else: run_read(step, phase, body, rest, Body.wrap(body))
+    cond do
+      not reads_own_body?(step, phase) -> run_read(step, phase, body, rest, Body.wrap(body))
+      own_handle?(step, body) -> run_read(step, phase, body, rest, body)
+      true -> run_read(step, phase, body, rest)
+    end
   end
 
   defp run_materialized(step, phase, args),
     do: run_plugin(step, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
+
+  defp own_handle?(step, body), do: Map.get(step, :own_body_handle?) == true and Body.file?(body)
 
   defp run_read(step, phase, body, rest, read \\ nil) do
     read = read || materialize(body)
@@ -7182,6 +7241,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> invoke(frame.phase, [body, step.opts, context], context)
       |> outside(step, context)
       |> skip_keeping()
+      |> note_made(body)
 
     case result do
       {:ok, new_body, %{} = summary} when Body.is_body(new_body) ->
@@ -7208,6 +7268,52 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       {:failed, step_error(step, frame, "crashed", caught_message(kind, reason, __STACKTRACE__)),
        frame}
+  end
+
+  # A file a step wrote the body it leaves to (`Plugin.Host.open_body_spool/2`,
+  # named `-edited-N`, `BodyStorage.edited_file?/1`), as its result or as a
+  # write of its view (Script sets its own body through `writes`), noted
+  # for `run_body/6` to release at the phase's end unless its result
+  # carries it: whether the step's body goes on, fails its cap or is
+  # replaced by a later step, nothing else releases it. Only where
+  # `run_body/6` keeps the list: a pipeline a Script calls runs in the
+  # step's own process.
+  defp note_made(result, given) do
+    case Process.get(@made_key) do
+      made when is_list(made) ->
+        files =
+          for {:file, path, _size} = file <- made_bodies(result),
+              file != given and BodyStorage.edited_file?(path),
+              do: file
+
+        if files != [], do: Process.put(@made_key, files ++ made)
+
+      _none ->
+        :ok
+    end
+
+    result
+  end
+
+  defp made_bodies({:ok, body, _summary}), do: [body]
+
+  defp made_bodies({:ok, body, _summary, %{} = extras}),
+    do: [body | for({_at, value} <- Map.get(extras, :writes, []), do: value)]
+
+  defp made_bodies(_result), do: []
+
+  # Releases the files the phase's steps made (`note_made/2`) except those
+  # in `kept`: the result's body and the request body the exchange keeps,
+  # which are the caller's.
+  defp release_made(kept) do
+    case Process.get(@made_key) do
+      [_ | _] = made ->
+        for file <- Enum.uniq(made), file not in kept, do: BodySpool.release_body(file)
+        Process.put(@made_key, [])
+
+      _none ->
+        :ok
+    end
   end
 
   # A skip keeps nothing, or (a streaming step's skip at its finish after

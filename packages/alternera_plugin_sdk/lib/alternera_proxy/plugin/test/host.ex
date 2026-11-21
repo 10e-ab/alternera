@@ -77,6 +77,24 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   @impl true
   def release_held_bytes(_claim), do: :ok
 
+  # No disk: a step's spool keeps its bytes in memory and gives them back
+  # inline; outside a body phase that spools there is none.
+  @impl true
+  def open_body_spool(nil, _name), do: {:error, "no body spool outside a body phase that spools"}
+  def open_body_spool(_spool, _name), do: {:ok, {:test_spool, []}}
+
+  @impl true
+  def write_body_spool({:test_spool, acc}, bytes), do: {:ok, {:test_spool, [acc, bytes]}}
+
+  @impl true
+  def close_body_spool({:test_spool, acc}), do: {:ok, {:inline, IO.iodata_to_binary(acc)}}
+
+  @impl true
+  def discard_body_spool(_spool), do: :ok
+
+  @impl true
+  def remove_body_spool(_spool, _name), do: :ok
+
   @impl true
   def claim_refusal(:size, phase) when phase in [:request, :request_body],
     do: %{type: "body_too_large", status: 413}
