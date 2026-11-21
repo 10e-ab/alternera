@@ -65,6 +65,12 @@ defmodule AlterneraProxy.Plugins.JavascriptContractTest do
     }
   )
 
+  test "the committed module is the one its checksum names" do
+    path = Javascript.module_path()
+    [sum | _] = path |> Kernel.<>(".sha256") |> File.read!() |> String.split()
+    assert AlterneraProxy.PluginWasmFramework.Modules.digest(File.read!(path)) == sum
+  end
+
   test "Body × starts at 12, the multiple a JavaScript run of a JSON body needs" do
     assert Javascript.language().body_factor == 12
 
