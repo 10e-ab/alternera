@@ -1,0 +1,67 @@
+[[wasm-module-plugin]]
+=== WebAssembly module
+
+`Plugins.WasmModule` (`wasm_module`, shown as "WebAssembly module",
+experimental, no feature) is a language step on the framework
+(<<wasm-framework>>) whose module the user uploads into the step
+(<<wasm-framework-uploads>>): `language/0` has `step_module?: true`, no
+module path and an empty starter, and every callback is
+`PluginWasmFramework.Language`'s. The editor is
+`PluginWasmFramework.StepEditor` behind `WasmModule.Editor`, with the
+upload card and the binding rows; the configuration's colouring is the
+colocated hook `.WasmModuleConfigMode`, a JSON stream parser registered
+as the `wasm_module_config` mode. The plugin implements
+`Plugin.Provisional.Files`: `pinned_files/1` answers the step's digest,
+which the proxy checks against the tenant's stored files when a pipeline
+is saved or imported.
+
+`upload_settings/0` reads the node's guards from the application env of
+`:alternera_plugin_wasm_module`, which `config/runtime.exs` sets from
+`ALTERNERA_WASM_MODULE_UPLOADS_ENABLED` (`uploads_enabled`, default
+true), `ALTERNERA_WASM_MODULE_MAX_BYTES` (`max_module_bytes`, 8 MiB),
+`ALTERNERA_WASM_MODULE_UPLOADS_PER_MINUTE` (`uploads_per_minute`, 10 new
+modules a tenant compiles a minute on a node) and
+`ALTERNERA_WASM_MODULE_TENANT_BYTES` (`max_tenant_bytes`, 256 MiB of a
+tenant's stored modules). The framework's
+`ALTERNERA_WASM_UPLOADED_CACHE_BYTES` bounds the compiled modules a node
+keeps.
+
+The proxy keeps the files in `Pipelines.PluginFile` (`plugin_files`):
+one row per tenant, plugin and SHA-256, the first upload kept (an
+upsert that changes nothing), never changed and never removed yet.
+`Plugins.PluginFiles` writes a row as the uploading user, so the
+resource's policy (a tenant admin, as for a pipeline, or a super admin
+where the licence allows the bypass) decides, and refuses a write with no
+user; it asks that policy before it looks for the file, so a user who
+may not store files learns nothing of which ones are stored, and it
+reads as the system. The quota check and the write run in one
+transaction under a Postgres advisory lock on the tenant and plugin (a 64-bit hash of both), so
+two uploads at once cannot both fit under the quota, and the file is
+looked for again under the lock, so the second of two uploads of one new
+file at once is told it was stored before; a quota that cannot
+be counted refuses the upload. Anyone who may
+edit the tenant's pipelines may upload: the module runs in the same
+sandbox as a JavaScript step, with the same memory and time limits, and
+reaches only what its section declares and the step binds.
+
+[[wasm-module-plugin-example]]
+==== The example and the test module
+
+`guest/json-fields/` is the example: a Rust crate on `alternera-guest`
+whose configuration maps output fields to input fields
+(`{"customerId": "id"}`) and which rebuilds each JSON record, or the one
+object, field for field, copying the values' text as it stands. It makes
+no host calls but the log a panic writes, and declares no parameters. A
+body that is not JSON fails with `invalid_body` (status 400 on the
+request, 502 on the response); an empty body leaves the body as it is.
+`guest/json-fields/build.sh` builds it with rustc 1.100.0 (refusing
+other versions) in `/tmp/alternera-guest-build`, so the output does not
+carry the checkout's path, into `priv/examples/json_fields.wasm` beside
+its SHA-256; the build is byte-identical from one run to the next.
+
+`test/guest/params/` builds `test/fixtures/params.wasm` the same way: its
+section declares store `sessions` (`get`, `put`), pipeline `enrich`,
+variable `region` and secret `api_key`, and its configuration
+`{"do": …}` picks one call to make, the undeclared name or operation to
+try, or an allocation loop. The tests check both files against their
+checksums.

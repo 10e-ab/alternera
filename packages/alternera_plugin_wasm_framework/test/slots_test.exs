@@ -10,18 +10,18 @@ defmodule AlterneraProxy.PluginWasmFramework.SlotsTest do
   end
 
   test "a request past the limit waits until its deadline", %{server: server} do
-    assert {:ok, _slot} = Slots.acquire(self(), soon(200), server)
+    assert {:ok, _slot} = Slots.acquire(self(), :tenant, soon(200), server)
     started = now()
-    assert :busy = Slots.acquire(self(), soon(50), server)
+    assert :busy = Slots.acquire(self(), :tenant, soon(50), server)
     assert now() - started >= 50
   end
 
   test "a released slot goes to the request waiting", %{server: server} do
-    assert {:ok, slot} = Slots.acquire(self(), soon(200), server)
+    assert {:ok, slot} = Slots.acquire(self(), :tenant, soon(200), server)
     test = self()
 
     waiter =
-      spawn(fn -> send(test, {:waited, Slots.acquire(self(), soon(1_000), server)}) end)
+      spawn(fn -> send(test, {:waited, Slots.acquire(self(), :tenant, soon(1_000), server)}) end)
 
     Process.sleep(20)
     Slots.release(slot, server)
@@ -31,18 +31,49 @@ defmodule AlterneraProxy.PluginWasmFramework.SlotsTest do
 
   test "a slot whose owner exits is given back", %{server: server} do
     owner = spawn(fn -> Process.sleep(:infinity) end)
-    assert {:ok, _slot} = Slots.acquire(owner, soon(200), server)
-    assert :busy = Slots.acquire(self(), soon(20), server)
+    assert {:ok, _slot} = Slots.acquire(owner, :tenant, soon(200), server)
+    assert :busy = Slots.acquire(self(), :tenant, soon(20), server)
     Process.exit(owner, :kill)
-    assert {:ok, _slot} = Slots.acquire(self(), soon(1_000), server)
+    assert {:ok, _slot} = Slots.acquire(self(), :tenant, soon(1_000), server)
   end
 
   test "a request that gave up holds nothing", %{server: server} do
-    assert {:ok, slot} = Slots.acquire(self(), soon(200), server)
-    assert :busy = Slots.acquire(self(), soon(20), server)
+    assert {:ok, slot} = Slots.acquire(self(), :tenant, soon(200), server)
+    assert :busy = Slots.acquire(self(), :tenant, soon(20), server)
     Slots.release(slot, server)
-    assert {:ok, _slot} = Slots.acquire(self(), soon(1_000), server)
+    assert {:ok, _slot} = Slots.acquire(self(), :tenant, soon(1_000), server)
     refute_received {_slot, :granted}
+  end
+
+  test "a freed slot goes to the waiting tenant holding the fewest" do
+    server = start_supervised!({Slots, name: nil, limit: 2}, id: :two)
+    test = self()
+
+    # Tenant a holds both slots; a waits for a third, then b asks.
+    assert {:ok, first} = Slots.acquire(self(), :a, soon(1_000), server)
+    assert {:ok, _second} = Slots.acquire(self(), :a, soon(1_000), server)
+
+    waiting = fn tenant ->
+      spawn(fn -> send(test, {:granted, tenant, Slots.acquire(test, tenant, soon(1_000), server)}) end)
+    end
+
+    waiting.(:a)
+    Process.sleep(20)
+    waiting.(:b)
+    Process.sleep(20)
+
+    # b holds none, a holds two: b goes first although a asked earlier.
+    Slots.release(first, server)
+    assert_receive {:granted, :b, {:ok, _slot}}, 1_000
+    refute_received {:granted, :a, _}
+    assert GenServer.call(server, :holding) == %{a: 1, b: 1}
+  end
+
+  test "a lone tenant takes every slot" do
+    server = start_supervised!({Slots, name: nil, limit: 3}, id: :three)
+
+    for _n <- 1..3, do: assert({:ok, _slot} = Slots.acquire(self(), :a, soon(200), server))
+    assert GenServer.call(server, :holding) == %{a: 3}
   end
 
   defp soon(ms), do: now() + ms

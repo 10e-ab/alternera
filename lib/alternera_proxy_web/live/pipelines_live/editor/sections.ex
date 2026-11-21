@@ -252,6 +252,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   attr :call_targets, :list, default: []
   attr :granted_proxy_users, :list, default: []
 
+  attr :current_user_id, :any,
+    default: nil,
+    doc: "the signed-in user's id, a step editor's `current_user_id`"
+
   attr :store_names, :list,
     default: [],
     doc: "the tenant's store names (`StoreRefs.tenant_names/1`), a step editor's `store_names`"
@@ -351,6 +355,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       name_hints: Map.put(assigns.name_hints || %{}, :vars, Draft.var_hints(sections)),
       error_keys: EditorTree.error_handling_keys(sections),
       store_names: assigns.store_names,
+      current_user_id: assigns.current_user_id,
       api_definitions: assigns.api_definitions,
       shared_names: assigns.shared_names,
       shared_names_here: SharedNames.in_lists(stored),

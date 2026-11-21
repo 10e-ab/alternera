@@ -196,6 +196,9 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       "camel" => %{},
       "command" => %{},
       "javascript" => %{"source" => ~s[return tenant.secret("TOKEN")]},
+      # A bound secret is read through a host call, as JavaScript's
+      # tenant.secret is: a reference, never a template.
+      "wasm_module" => %{"bindings" => %{"secrets" => %{"api_key" => "TOKEN"}}},
       "return" => %{"value" => "{{secret.TOKEN}}"},
       # Refuses a secret in its templates (`Plugins.Store`).
       "store" => %{

@@ -11,6 +11,9 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditorTest do
   alias AlterneraProxy.PluginWasmFramework.MemoryLimit
   alias AlterneraProxy.PluginWasmFramework.StepEditor
   alias AlterneraProxy.PluginWasmFramework.TestLanguage
+  alias AlterneraProxy.PluginWasmFramework.TestModuleLanguage
+  alias AlterneraProxy.PluginWasmFramework.Uses
+  alias AlterneraProxy.Plugin.Provisional.Files
 
   defmodule Endpoint do
     @moduledoc false
@@ -350,6 +353,246 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditorTest do
         )
 
       assert socket.assigns.compile == ["Test language does not compile: line 2: !bad"]
+    end
+  end
+
+  describe "a module uploaded into the step" do
+    @tenant "t1"
+    @uses %{
+      "stores" => %{"sessions" => ["get", "put"]},
+      "pipelines" => ["enrich"],
+      "variables" => ["region"],
+      "secrets" => ["api_key"]
+    }
+
+    defp plugin_id, do: TestModuleLanguage.__plugin__().id
+
+    # A file the tenant stores, declaring `uses`: its hex digest.
+    defp stored(uses \\ @uses) do
+      {:ok, %{digest: hex}} =
+        Files.put(@tenant, plugin_id(), "module bytes #{inspect(uses)}", %{"uses" => uses},
+          uploaded_by: "u1"
+        )
+
+      hex
+    end
+
+    defp module_settings(hex, extra \\ %{}) do
+      Map.merge(
+        %{
+          "direction" => "request",
+          "source" => "",
+          "module" => %{"digest" => "sha256:" <> hex, "name" => "transform.wasm"}
+        },
+        extra
+      )
+    end
+
+    defp render_module(settings, extra \\ []) do
+      render_component(
+        TestModuleLanguage.Editor,
+        [
+          id: "language",
+          prefix: @prefix,
+          node_key: "n1",
+          settings: settings,
+          tenant_id: @tenant,
+          current_user_id: "u1",
+          store_names: ["real_sessions", "other"],
+          pipelines: [%{id: "p1", name: "Enrich orders", private?: false}]
+        ] ++ extra
+      )
+    end
+
+    defp module_event(settings, event, params, extra \\ %{}) do
+      StepEditor.handle_event(
+        TestModuleLanguage.language(),
+        event,
+        params,
+        socket(settings, Map.merge(%{tenant_id: @tenant, module_meta: %{}}, extra))
+      )
+    end
+
+    test "a step-module language offers the drop zone; any other none" do
+      html = render_module(%{"direction" => "request", "source" => ""})
+
+      assert html =~ ~s(id="p-module-drop")
+      assert html =~ "Drop a compiled .wasm module here, or pick one."
+      assert html =~ ~s(id="p-module-pick")
+      assert html =~ ~s(form="p-module-upload-form")
+      assert html =~ ~s(id="p-module-upload-form")
+      assert html =~ ~s(accept=".wasm")
+      assert html =~ "At most 1 MB."
+      assert html =~ "Configuration text (at most 64 KiB)"
+      # Before a save, no "needs a module" under the drop zone.
+      refute html =~ ~s(id="p-module-messages")
+      refute html =~ ~s(id="p-module-card")
+
+      html = render_with(@request)
+      refute html =~ ~s(id="p-module")
+      refute html =~ "p-module-upload-form"
+      assert html =~ "Source (at most 64 KiB)"
+    end
+
+    test "read-only: no upload and no Replace, the pickers disabled" do
+      hex = stored()
+      html = render_module(module_settings(hex), read_only: true)
+
+      refute html =~ ~s(id="p-module-replace")
+      refute html =~ "p-module-upload-form"
+      assert [select] = Regex.run(~r/<select[^>]*id="p-bind-stores-sessions"[^>]*>/, html)
+      assert select =~ "disabled"
+    end
+
+    test "the module's card: name, size, short digest, who uploaded it, Replace" do
+      hex = stored()
+      html = render_module(module_settings(hex))
+
+      assert html =~ ~s(id="p-module-card")
+      assert html =~ "transform.wasm"
+      assert html =~ ~s(id="p-module-size")
+      assert html =~ "sha256:" <> String.slice(hex, 0, 8) <> "…"
+      assert html =~ ~s(data-copy-text="sha256:#{hex}")
+      assert html =~ "Uploaded by u1"
+      assert html =~ ~s(id="p-module-replace")
+      refute html =~ ~s(id="p-module-drop")
+      refute html =~ ~s(id="p-module-missing")
+    end
+
+    test "a module the tenant does not store says so" do
+      html = render_module(module_settings(String.duplicate("a", 64)))
+
+      assert html =~ ~s(id="p-module-missing")
+      assert html =~ "This module is not stored for this tenant; upload it again."
+      assert html =~ ~s(id="p-bindings-unknown")
+    end
+
+    test "one binding row per declared parameter, each with its picker" do
+      AlterneraProxy.Plugin.Test.Host.put_tenant_vars(%{
+        "region" => "eu",
+        "secret.api_key" => "k"
+      })
+
+      hex = stored()
+
+      html =
+        render_module(
+          module_settings(hex, %{"bindings" => %{"stores" => %{"sessions" => "real_sessions"}}})
+        )
+
+      assert html =~ "Store sessions"
+      assert html =~ "(get, put)"
+      assert html =~ "Pipeline enrich"
+      assert html =~ "Variable region"
+      assert html =~ "Secret api_key"
+      assert html =~ ~r/<option value="real_sessions" selected/
+      assert html =~ ~s(<option value="Enrich orders">)
+      assert html =~ ~s(<option value="region">)
+      assert html =~ ~s(<option value="api_key">)
+    end
+
+    test "a module declaring nothing can only log" do
+      hex = stored(%{})
+      html = render_module(module_settings(hex))
+      assert html =~ "The module declares no stores, pipelines, variables or secrets; it can only log."
+    end
+
+    test "a save's refusal for a parameter stands under its row" do
+      hex = stored()
+
+      html =
+        render_module(module_settings(hex),
+          errors: [
+            "Test module: Store parameter sessions is not bound to a store",
+            "Test module: Pipeline parameter gone is bound but the module does not declare it"
+          ]
+        )
+
+      assert [row] =
+               Regex.run(~r/<div[^>]*id="p-bind-row-stores-sessions".*?<\/div>\s*<p.*?<\/p>/s, html)
+
+      assert row =~ "Store parameter sessions is not bound to a store"
+      assert html =~ ~s(id="p-bindings-errors")
+      assert html =~ "Pipeline parameter gone is bound but the module does not declare it"
+    end
+
+    test "a pick writes bindings, a blank one drops the name and an empty kind" do
+      settings = module_settings(String.duplicate("b", 64))
+      name = "#{@prefix}-bind-stores-sessions"
+
+      {:noreply, socket} =
+        module_event(settings, "bind", %{"_target" => [name], name => "real_sessions"})
+
+      assert socket.assigns.settings["bindings"] == %{"stores" => %{"sessions" => "real_sessions"}}
+      assert reported()["bindings"] == %{"stores" => %{"sessions" => "real_sessions"}}
+
+      {:noreply, socket} =
+        module_event(socket.assigns.settings, "bind", %{"_target" => [name], name => ""})
+
+      refute Map.has_key?(socket.assigns.settings, "bindings")
+    end
+
+    test "an accepted upload pins the module and keeps only the bindings still declared" do
+      settings =
+        module_settings(String.duplicate("c", 64), %{
+          "bindings" => %{
+            "stores" => %{"sessions" => "real_sessions", "gone" => "x"},
+            "secrets" => %{"old" => "y"}
+          }
+        })
+
+      {:ok, uses} = Uses.parse([Jason.encode!(%{"stores" => %{"sessions" => ["get"]}})])
+      hex = String.duplicate("d", 64)
+      accepted = %{digest: hex, name: "new.wasm", size: 10, uses: uses, new?: true}
+      info = {:ok, %{digest: hex, size: 10, meta: %{}, uploaded_by: "u1", inserted_at: nil}}
+
+      {:noreply, socket} =
+        StepEditor.handle_async(
+          TestModuleLanguage.language(),
+          :accept_module,
+          {:ok, {{:ok, accepted}, info}},
+          socket(settings, %{tenant_id: @tenant, module_meta: %{}, module_checking: "new.wasm"})
+        )
+
+      expected = %{
+        "direction" => "request",
+        "source" => "",
+        "module" => %{"digest" => "sha256:" <> hex, "name" => "new.wasm"},
+        "bindings" => %{"stores" => %{"sessions" => "real_sessions"}}
+      }
+
+      assert socket.assigns.settings == expected
+      assert reported() == expected
+      assert socket.assigns.module_checking == nil
+      assert %{info: {:ok, _info}, uses: ^uses} = socket.assigns.module_meta[hex]
+    end
+
+    test "a refused upload is said in its own words and changes nothing" do
+      settings = %{"direction" => "request", "source" => ""}
+      sentence = "The module has a start function, which would run before any time limit applies."
+
+      {:noreply, socket} =
+        StepEditor.handle_async(
+          TestModuleLanguage.language(),
+          :accept_module,
+          {:ok, {{:error, sentence}, nil}},
+          socket(settings, %{tenant_id: @tenant, module_meta: %{}, module_checking: "x.wasm"})
+        )
+
+      assert socket.assigns.module_error == sentence
+      assert socket.assigns.settings == settings
+      assert reported() == nil
+    end
+
+    test "kept_bindings/2 drops undeclared names and empty kinds" do
+      {:ok, uses} = Uses.parse([Jason.encode!(%{"pipelines" => ["enrich"]})])
+
+      assert StepEditor.kept_bindings(
+               %{"pipelines" => %{"enrich" => "a", "x" => "b"}, "stores" => %{"s" => "c"}},
+               uses
+             ) == %{"pipelines" => %{"enrich" => "a"}}
+
+      assert StepEditor.kept_bindings(nil, uses) == %{}
     end
   end
 end

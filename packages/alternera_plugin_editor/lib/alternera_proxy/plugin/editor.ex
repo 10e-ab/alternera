@@ -118,6 +118,9 @@ defmodule AlterneraProxy.Plugin.Editor do
     * `store_names`: the tenant's store names, a sorted list of strings, `[]`
       until they are read: the stores the instance holds and those
       configured. The Store and Response cache editors suggest them.
+    * `current_user_id`: the signed-in user's id, nil where none is known:
+      who uploaded a file into a step (`Plugin.Provisional.Files`). Never a
+      permission: the application checks that itself.
     * `api_definitions`: the tenant's API definitions, `%{id, name,
       namespace, base_path, operations, versions, href, open_key}`
       (`operations` as `"GET /orders/{id}"`, `namespace` the one its
@@ -206,7 +209,7 @@ defmodule AlterneraProxy.Plugin.Editor do
   @props ~w(id prefix node_key plugin section settings errors tenant_id read_only
             json_paths name_hints played_header_names step_input? input_as_recorded?
             starter pipelines pipeline_id calls_back exchange_id granted_proxy_users
-            editing_in steps_before step_id cache_ids store_names api_definitions
+            editing_in steps_before step_id cache_ids store_names current_user_id api_definitions
             shared_names configured pair notify)a
 
   @doc "The assigns every step editor gets, in the order the pipeline editor passes them."

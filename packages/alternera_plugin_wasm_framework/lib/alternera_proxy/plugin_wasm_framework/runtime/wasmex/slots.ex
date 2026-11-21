@@ -21,6 +21,14 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
   cannot get one before its deadline is a time-out: waiting counts
   against its time.
 
+  The slots are shared fairly between tenants: when one frees, it goes to
+  the waiting request whose tenant holds the fewest slots, and among
+  equals to the one that waited longest. A lone tenant uses every slot;
+  a second one gets the next slot to free, so one tenant's slow modules
+  cannot queue every other tenant's steps. No slot is taken back. A call
+  that names no tenant (a check on save or upload) counts under `nil`,
+  a tenant of its own.
+
   On a one-thread node the limit is still one, and an endless script can
   hold that thread past its deadline; the application env's
   `:max_running_calls` replaces the computed limit.
@@ -40,13 +48,14 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
   end
 
   @doc """
-  Takes a slot for `owner`, waiting until `deadline` (monotonic
-  milliseconds). Answers the slot, or `:busy` when none came in time.
+  Takes a slot for `owner`, running for `tenant`, waiting until
+  `deadline` (monotonic milliseconds). Answers the slot, or `:busy` when
+  none came in time.
   """
-  @spec acquire(pid(), integer(), GenServer.server()) :: {:ok, reference()} | :busy
-  def acquire(owner, deadline, server \\ __MODULE__) do
+  @spec acquire(pid(), term(), integer(), GenServer.server()) :: {:ok, reference()} | :busy
+  def acquire(owner, tenant, deadline, server \\ __MODULE__) do
     slot = make_ref()
-    GenServer.cast(server, {:acquire, slot, owner, self()})
+    GenServer.cast(server, {:acquire, slot, owner, tenant, self()})
 
     receive do
       {^slot, :granted} -> {:ok, slot}
@@ -109,19 +118,37 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
     end
 
     # `owners` and `slots` map each request's owner monitor and slot to
-    # the other; `held` is the slots granted.
-    {:ok, %{free: limit, held: MapSet.new(), waiting: :queue.new(), owners: %{}, slots: %{}}}
+    # the other; `held` is the slots granted, each with its tenant, and
+    # `holding` how many each tenant holds. `waiting` keeps each tenant's
+    # waiting requests in a tree by arrival number (`seq`), and `pending`
+    # each waiting slot's tenant and number, so a grant looks at one
+    # request per tenant and a withdrawal finds its own at once.
+    {:ok,
+     %{
+       free: limit,
+       held: %{},
+       holding: %{},
+       waiting: %{},
+       pending: %{},
+       seq: 0,
+       owners: %{},
+       slots: %{}
+     }}
   end
 
   @impl GenServer
-  def handle_cast({:acquire, slot, owner, reply_to}, state) do
+  def handle_cast({:acquire, slot, owner, tenant, reply_to}, state) do
     monitor = Process.monitor(owner)
+    seq = state.seq
+    queue = Map.get(state.waiting, tenant, :gb_trees.empty())
 
     state = %{
       state
       | owners: Map.put(state.owners, monitor, slot),
         slots: Map.put(state.slots, slot, monitor),
-        waiting: :queue.in({slot, reply_to}, state.waiting)
+        waiting: Map.put(state.waiting, tenant, :gb_trees.insert(seq, {slot, reply_to}, queue)),
+        pending: Map.put(state.pending, slot, {tenant, seq}),
+        seq: seq + 1
     }
 
     {:noreply, grant(state)}
@@ -131,6 +158,9 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
 
   @impl GenServer
   def handle_call({:release, slot}, _from, state), do: {:reply, :ok, release_slot(state, slot)}
+
+  # What each tenant holds, for a test.
+  def handle_call(:holding, _from, state), do: {:reply, state.holding, state}
 
   @impl GenServer
   def handle_info({:DOWN, monitor, :process, _owner, _reason}, state) do
@@ -155,31 +185,65 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
   end
 
   # A granted slot goes to the next waiting request; a request still
-  # waiting leaves the queue.
+  # waiting leaves its tenant's queue.
   defp free(state, slot) do
-    if MapSet.member?(state.held, slot) do
-      grant(%{state | held: MapSet.delete(state.held, slot), free: state.free + 1})
-    else
-      %{state | waiting: :queue.filter(fn {waiting, _to} -> waiting != slot end, state.waiting)}
+    # A tenant may be nil: whether the slot was held is the key's presence.
+    case Map.fetch(state.held, slot) do
+      :error ->
+        withdraw(state, slot)
+
+      {:ok, tenant} ->
+        held = Map.delete(state.held, slot)
+
+        holding =
+          case Map.fetch!(state.holding, tenant) do
+            1 -> Map.delete(state.holding, tenant)
+            count -> Map.put(state.holding, tenant, count - 1)
+          end
+
+        grant(%{state | held: held, holding: holding, free: state.free + 1})
     end
   end
 
-  defp grant(%{free: 0} = state), do: state
-
-  defp grant(state) do
-    case :queue.out(state.waiting) do
-      {:empty, _queue} ->
+  defp withdraw(state, slot) do
+    case Map.pop(state.pending, slot) do
+      {nil, _pending} ->
         state
 
-      {{:value, {slot, reply_to}}, waiting} ->
-        send(reply_to, {slot, :granted})
-
-        grant(%{
-          state
-          | waiting: waiting,
-            held: MapSet.put(state.held, slot),
-            free: state.free - 1
-        })
+      {{tenant, seq}, pending} ->
+        queue = :gb_trees.delete_any(seq, Map.fetch!(state.waiting, tenant))
+        %{state | pending: pending, waiting: put_queue(state.waiting, tenant, queue)}
     end
+  end
+
+  defp put_queue(waiting, tenant, queue) do
+    if :gb_trees.is_empty(queue),
+      do: Map.delete(waiting, tenant),
+      else: Map.put(waiting, tenant, queue)
+  end
+
+  defp grant(%{free: 0} = state), do: state
+  defp grant(%{waiting: waiting} = state) when map_size(waiting) == 0, do: state
+
+  # The first waiting request of the tenant holding the fewest slots, the
+  # one that came earliest among equals: one look per waiting tenant.
+  defp grant(state) do
+    {tenant, queue} =
+      Enum.min_by(state.waiting, fn {tenant, queue} ->
+        {seq, _request} = :gb_trees.smallest(queue)
+        {Map.get(state.holding, tenant, 0), seq}
+      end)
+
+    {_seq, {slot, reply_to}, queue} = :gb_trees.take_smallest(queue)
+    send(reply_to, {slot, :granted})
+
+    grant(%{
+      state
+      | waiting: put_queue(state.waiting, tenant, queue),
+        pending: Map.delete(state.pending, slot),
+        held: Map.put(state.held, slot, tenant),
+        holding: Map.update(state.holding, tenant, 1, &(&1 + 1)),
+        free: state.free - 1
+    })
   end
 end

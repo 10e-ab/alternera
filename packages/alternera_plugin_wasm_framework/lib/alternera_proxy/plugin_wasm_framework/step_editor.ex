@@ -35,6 +35,8 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
     * **Help** (`<prefix>-help-section`, `Plugin.Editor.disclosure/1`,
       its state remembered per plugin), the language's own `help`
       component, given `direction` and `prefix`; none when `help` is nil.
+    * **Module** (`<prefix>-module`), only for a language with
+      `step_module?: true`: see "A module uploaded into the step" below.
     * **Configuration** (`Plugin.Editor.section_toggle/1`, `<prefix>-code`),
       holding the rest.
     * **Body** (`<prefix>-reads-body`): Full body or Head only, the
@@ -69,6 +71,41 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
       To list's stand under it (`<prefix>-check`) while the save has
       refused nothing.
 
+  ## A module uploaded into the step
+
+  For a step-module language (`Language`'s "A module uploaded into the
+  step") the editor's `mount/2` allows one upload, `:module` (`.wasm`, at
+  most the plugin's `upload_settings().max_bytes`, uploaded as soon as it
+  is picked). The step editor renders inside the pipeline editor's form,
+  and forms cannot nest, so the upload's own empty form
+  (`<prefix>-module-upload-form`, `module_upload_validate`) is teleported
+  to the end of the page (`Phoenix.Component.portal/1`) and the file
+  input names it with its `form` attribute.
+
+    * Without a module: a drop zone (`<prefix>-module-drop`) with a
+      **Pick a module** button.
+    * With one: its card (`<prefix>-module-card`): the file's name, its
+      size, who uploaded it and when (`Files.info/3`, read once per digest
+      and kept), the short digest with a copy button for the whole
+      `sha256:…`, and **Replace**, which opens the picker again; a module
+      the tenant does not store says so.
+    * A finished upload is read and handed to `Upload.accept/5` off the
+      LiveView (`start_async(:accept_module, …)`), the card saying
+      **Checking…** meanwhile. An accepted module is written as `module`
+      (`%{"digest" => "sha256:<hex>", "name" => <file name>}`), keeping
+      the `bindings` of the parameters it still declares; a refusal is
+      shown in its own words and changes nothing.
+    * **What it uses** (`<prefix>-bindings`): one row per parameter the
+      module declares (`Uses.params/1`, from the compiled module on this
+      node, else from the declaration stored with the file), each with a
+      picker of the tenant's stores, pipelines, variables or secrets
+      (`<prefix>-bind-<kind>-<name>`, reported as `bind`), written to
+      `bindings` (a cleared picker drops its name, an empty kind is
+      dropped). A save's refusal naming a parameter stands under its row.
+    * The source is the module's **Configuration text**, compiled-checked
+      with the module itself when this node has it compiled
+      (`Language.check_with/3`).
+
   ## Checks
 
   Every change of the settings is checked at once with
@@ -87,11 +124,13 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
   From the pipeline editor: `id`, `prefix`, `node_key`, `settings` (with
   the section's side in `direction`), `errors`, `read_only`,
   `json_paths`, `name_hints`, `step_id` and `notify`; it ignores the
-  others. New settings go back with
-  `Plugin.Editor.notify_step_settings_changed/2`, only when they changed,
-  holding the framework's keys alone (`direction`, `source`, `target` or
-  `targets`, `reads_body`, `memory_limit`). A read-only editor refuses
-  every event and logs it.
+  others; a step-module language also reads `tenant_id`,
+  `current_user_id`, `store_names` and `pipelines`. New settings go back
+  with `Plugin.Editor.notify_step_settings_changed/2`, only when they
+  changed, holding the framework's keys alone (`direction`, `source`,
+  `target` or `targets`, `reads_body`, `memory_limit`, `module`,
+  `bindings`). A read-only editor refuses every event and logs it, and
+  offers no upload.
   """
   use Phoenix.Component
 
@@ -103,14 +142,37 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
 
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
+  alias AlterneraProxy.Plugin.Provisional.Files
+  alias AlterneraProxy.Plugin.Secret
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.PluginWasmFramework.Language
   alias AlterneraProxy.PluginWasmFramework.MemoryLimit
+  alias AlterneraProxy.PluginWasmFramework.Upload
+  alias AlterneraProxy.PluginWasmFramework.UploadedModules
+  alias AlterneraProxy.PluginWasmFramework.Uses
   alias Phoenix.LiveView.JS
   alias Phoenix.LiveView.TagEngine
 
   @input_class "alternera-input-sm w-full"
   @select_class "alternera-input-sm"
+
+  ## mount
+
+  @doc """
+  The LiveComponent's `mount/1`: allows the module upload for a
+  step-module language, and leaves the socket as it is for any other.
+  """
+  def mount(%Language{step_module?: true} = lang, socket) do
+    Phoenix.LiveView.allow_upload(socket, :module,
+      accept: ~w(.wasm),
+      max_entries: 1,
+      max_file_size: lang.plugin.upload_settings().max_bytes,
+      auto_upload: true,
+      progress: fn :module, entry, socket -> module_progress(lang, entry, socket) end
+    )
+  end
+
+  def mount(%Language{}, socket), do: socket
 
   ## update
 
@@ -137,14 +199,24 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
       |> assign_new(:checked_settings, fn -> nil end)
       |> assign_new(:compile, fn -> nil end)
       |> assign_new(:compiled_for, fn -> nil end)
+      |> assign_new(:tenant_id, fn -> nil end)
+      |> assign_new(:current_user_id, fn -> nil end)
+      |> assign_new(:store_names, fn -> [] end)
+      |> assign_new(:pipelines, fn -> [] end)
+      |> assign_new(:module_checking, fn -> nil end)
+      |> assign_new(:module_error, fn -> nil end)
+      |> assign_new(:module_meta, fn -> %{} end)
+      |> assign_new(:tenant_names, fn -> nil end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
       |> assign_new(:editor_src, fn -> static_path(socket, "/assets/js/lua_editor.js") end)
       |> assign_new(:format_worker_src, fn ->
         lang.format_worker && static_path(socket, lang.format_worker)
       end)
       |> recheck(lang)
+      |> module_meta(lang)
+      |> tenant_names(lang)
 
-    socket = if first? or replaced?, do: start_compile(socket, lang), else: socket
+    socket = if first? or replaced?, do: start_compile(lang, socket), else: socket
 
     # The code editor over the textarea takes a replaced source from this
     # event, whatever it holds (assets/js/hooks/lua_editor.js).
@@ -198,7 +270,27 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
 
   # Compiles the current source off the LiveView; a blank one has nothing
   # to compile. The result names the source it is for (`handle_async/4`).
-  defp start_compile(socket, lang) do
+  # A step module's configuration is checked by the module, blank or not,
+  # when this node has it compiled; the save checks it otherwise.
+  defp start_compile(%Language{step_module?: true} = lang, socket) do
+    settings = settings(socket.assigns.settings)
+    source = settings["source"]
+
+    with hex when is_binary(hex) <- module_hex(settings),
+         {:ok, entry} <- UploadedModules.lookup(hex) do
+      key = {hex, source}
+
+      socket
+      |> assign(:compiled_for, key)
+      |> Phoenix.LiveView.start_async(:check_source, fn ->
+        {key, Language.check_with(lang, entry.module, source)}
+      end)
+    else
+      _none -> assign(socket, compile: nil, compiled_for: nil)
+    end
+  end
+
+  defp start_compile(lang, socket) do
     source = source_of(socket.assigns.settings)
 
     if String.trim(source) == "" do
@@ -212,17 +304,30 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
     end
   end
 
+  # What a compile result is for: the source, and for a step module the
+  # module it was checked with.
+  defp compile_key(%Language{step_module?: true}, settings) do
+    settings = settings(settings)
+    {module_hex(settings), settings["source"]}
+  end
+
+  defp compile_key(_lang, settings), do: source_of(settings)
+
+  defp compile_words(%Language{step_module?: true} = lang, message),
+    do: "#{lang.name} configuration is refused: #{message}"
+
+  defp compile_words(lang, message), do: "#{lang.name} does not compile: #{message}"
+
   @doc "The LiveComponent's `handle_async/3`: a compile check's result."
   def handle_async(%Language{} = lang, :check_source, result, socket) do
-    current = source_of(socket.assigns.settings)
+    current = compile_key(lang, socket.assigns.settings)
 
     case result do
       {:ok, {^current, :ok}} ->
         {:noreply, assign(socket, :compile, nil)}
 
       {:ok, {^current, {:error, messages}}} ->
-        {:noreply,
-         assign(socket, :compile, Enum.map(messages, &"#{lang.name} does not compile: #{&1}"))}
+        {:noreply, assign(socket, :compile, Enum.map(messages, &compile_words(lang, &1)))}
 
       {:ok, {_older, _outcome}} ->
         {:noreply, socket}
@@ -230,6 +335,29 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
       {:exit, reason} ->
         Logger.error("#{lang.name} editor: the source check crashed: #{inspect(reason)}")
         {:noreply, assign(socket, :compile, ["The source could not be checked."])}
+    end
+  end
+
+  # An uploaded module checked, compiled and stored (`Upload.accept/5`),
+  # or refused in words of its own.
+  def handle_async(%Language{} = lang, :accept_module, result, socket) do
+    socket = assign(socket, :module_checking, nil)
+
+    case result do
+      {:ok, {{:ok, accepted}, info}} ->
+        accepted_module(lang, accepted, info, socket)
+
+      {:ok, {{:error, sentence}, _info}} ->
+        Logger.warning("#{lang.name} editor: an uploaded module was refused: #{sentence}")
+        {:noreply, assign(socket, :module_error, sentence)}
+
+      {:exit, reason} ->
+        Logger.error(
+          "#{lang.name} editor: checking an uploaded module crashed: #{inspect(reason)}"
+        )
+
+        {:noreply,
+         assign(socket, :module_error, "The module could not be checked; try uploading it again.")}
     end
   end
 
@@ -259,7 +387,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
       %{"_target" => [^name], ^name => value} when is_binary(value) ->
         settings = Map.put(settings(socket.assigns.settings), "source", value)
         {:noreply, socket} = put_settings(socket, lang, settings)
-        {:noreply, start_compile(socket, lang)}
+        {:noreply, start_compile(lang, socket)}
 
       _other ->
         Logger.warning("#{lang.name} editor ignored a field change: #{inspect(Map.keys(params))}")
@@ -311,6 +439,45 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
   def handle_event(%Language{} = lang, event, params, socket)
       when event in ~w(targets add_target add_result add_named remove_target),
       do: target_event(lang, event, params, socket)
+
+  # The upload's own form: its entries are validated by `allow_upload`,
+  # and a finished one is taken in `module_progress/3`.
+  def handle_event(%Language{step_module?: true}, "module_upload_validate", _params, socket),
+    do: {:noreply, socket}
+
+  # A refused entry dismissed, so another file can be picked.
+  def handle_event(
+        %Language{step_module?: true},
+        "module_upload_cancel",
+        %{"ref" => ref},
+        socket
+      ),
+      do: {:noreply, Phoenix.LiveView.cancel_upload(socket, :module, ref)}
+
+  def handle_event(%Language{step_module?: true}, "module_error_dismiss", _params, socket),
+    do: {:noreply, assign(socket, :module_error, nil)}
+
+  # A parameter's picker: `<prefix>-bind-<kind>-<name>`, a blank value
+  # unbinding it.
+  def handle_event(%Language{step_module?: true} = lang, "bind", params, socket) do
+    bind = "#{socket.assigns.prefix}-bind-"
+
+    with [name] <- Map.get(params, "_target"),
+         ^bind <> rest <- name,
+         [kind, param] <- String.split(rest, "-", parts: 2),
+         true <- kind in Uses.kinds(),
+         value when is_binary(value) <- Map.get(params, name) do
+      settings = settings(socket.assigns.settings)
+      put_settings(socket, lang, put_binding(settings, kind, param, value))
+    else
+      _other ->
+        Logger.warning(
+          "#{lang.name} editor ignored a binding change: #{inspect(Map.keys(params))}"
+        )
+
+        {:noreply, socket}
+    end
+  end
 
   def handle_event(%Language{} = lang, event, params, socket) do
     Logger.warning("#{lang.name} editor ignored #{event}: #{inspect(Map.keys(params))}")
@@ -410,12 +577,236 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
     end
   end
 
+  ## The uploaded module
+
+  # A finished upload: read and handed to `Upload.accept/5` off the
+  # LiveView, with what is known of the stored file once it is stored.
+  defp module_progress(lang, entry, socket) do
+    cond do
+      not entry.done? ->
+        {:noreply, socket}
+
+      socket.assigns[:read_only] == true ->
+        Logger.warning("#{lang.name} editor refused an upload: the pipeline editor is read-only")
+        {:noreply, Phoenix.LiveView.cancel_upload(socket, :module, entry.ref)}
+
+      true ->
+        read =
+          Phoenix.LiveView.consume_uploaded_entry(socket, entry, fn %{path: path} ->
+            {:ok, File.read(path)}
+          end)
+
+        case read do
+          {:ok, bytes} ->
+            {:noreply, accept_module(lang, socket, entry.client_name, bytes)}
+
+          {:error, reason} ->
+            Logger.error(
+              "#{lang.name} editor could not read the uploaded #{inspect(entry.client_name)}: #{inspect(reason)}"
+            )
+
+            {:noreply,
+             assign(socket, :module_error, "The uploaded file could not be read; try again.")}
+        end
+    end
+  end
+
+  @doc false
+  # Checks, compiles and stores `bytes` uploaded as `name`, off the
+  # LiveView (`handle_async(:accept_module, …)`).
+  def accept_module(%Language{} = lang, socket, name, bytes) do
+    %{tenant_id: tenant_id, current_user_id: user_id} = socket.assigns
+
+    if is_binary(tenant_id) do
+      plugin_id = plugin_id(lang)
+
+      socket
+      |> assign(module_checking: name, module_error: nil)
+      |> Phoenix.LiveView.start_async(:accept_module, fn ->
+        case Upload.accept(lang, tenant_id, user_id, name, bytes) do
+          {:ok, accepted} = ok -> {ok, Files.info(tenant_id, plugin_id, accepted.digest)}
+          {:error, _sentence} = error -> {error, nil}
+        end
+      end)
+    else
+      Logger.warning("#{lang.name} editor refused an upload of #{inspect(name)}: no tenant")
+
+      assign(
+        socket,
+        :module_error,
+        "The step's tenant is not known, so the module cannot be stored."
+      )
+    end
+  end
+
+  # The accepted module pinned by digest under its file name, keeping the
+  # bindings of the parameters it still declares.
+  defp accepted_module(lang, accepted, info, socket) do
+    hex = accepted.digest
+    settings = settings(socket.assigns.settings)
+
+    settings =
+      settings
+      |> Map.put("module", %{"digest" => "sha256:" <> hex, "name" => accepted.name})
+      |> put_bindings(kept_bindings(settings["bindings"], accepted.uses))
+
+    meta = %{info: info_result(lang, hex, info), uses: accepted.uses}
+
+    socket =
+      socket
+      |> assign(:module_error, nil)
+      |> assign(:module_meta, Map.put(socket.assigns.module_meta, hex, meta))
+
+    {:noreply, socket} = put_settings(socket, lang, settings)
+    {:noreply, start_compile(lang, socket)}
+  end
+
+  defp info_result(_lang, _hex, {:ok, info}), do: {:ok, info}
+  defp info_result(_lang, _hex, :not_found), do: :not_found
+
+  defp info_result(lang, hex, other) do
+    Logger.error(
+      "#{lang.name} editor could not read stored module sha256:#{hex}: #{inspect(other)}"
+    )
+
+    {:error, "unreadable"}
+  end
+
+  defp plugin_id(lang), do: lang.plugin.__plugin__().id
+
+  # What is known of the pinned module, read once per digest: the stored
+  # file (`Files.info/3`) and what it declares, from the compiled module
+  # on this node or else from the declaration stored with the file.
+  defp module_meta(socket, %Language{step_module?: true} = lang) do
+    hex = module_hex(settings(socket.assigns.settings))
+
+    if is_binary(hex) and not Map.has_key?(socket.assigns.module_meta, hex) do
+      info = stored_info(lang, socket.assigns.tenant_id, hex)
+
+      uses =
+        case UploadedModules.lookup(hex) do
+          {:ok, entry} -> entry.uses
+          :miss -> stored_uses(lang, hex, info)
+        end
+
+      assign(
+        socket,
+        :module_meta,
+        Map.put(socket.assigns.module_meta, hex, %{info: info, uses: uses})
+      )
+    else
+      socket
+    end
+  end
+
+  defp module_meta(socket, _lang), do: socket
+
+  defp stored_info(_lang, nil, _hex), do: {:error, "no tenant"}
+
+  defp stored_info(lang, tenant_id, hex) do
+    case Files.info(tenant_id, plugin_id(lang), hex) do
+      {:ok, info} ->
+        {:ok, info}
+
+      :not_found ->
+        Logger.warning("#{lang.name} editor: tenant #{tenant_id} does not store sha256:#{hex}")
+        :not_found
+
+      {:error, message} ->
+        Logger.error("#{lang.name} editor could not read stored module sha256:#{hex}: #{message}")
+        {:error, message}
+    end
+  end
+
+  # The declaration kept with the stored file (`Uses.to_map/1`), read as
+  # the module's own section is.
+  defp stored_uses(lang, hex, {:ok, %{meta: %{} = meta}}) do
+    case Map.get(meta, "uses") || Map.get(meta, :uses) do
+      %{} = map ->
+        case Uses.parse([Jason.encode!(map)]) do
+          {:ok, uses} ->
+            uses
+
+          {:error, message} ->
+            Logger.error("#{lang.name} editor: sha256:#{hex}'s stored declaration: #{message}")
+            nil
+        end
+
+      nil ->
+        nil
+    end
+  end
+
+  defp stored_uses(_lang, _hex, _info), do: nil
+
+  # The tenant's variable and secret names, read once.
+  defp tenant_names(socket, %Language{step_module?: true}) do
+    case socket.assigns do
+      %{tenant_names: nil, tenant_id: tenant_id} when is_binary(tenant_id) ->
+        assign(socket, :tenant_names, Secret.names(tenant_id))
+
+      _known ->
+        socket
+    end
+  end
+
+  defp tenant_names(socket, _lang), do: socket
+
+  defp module_hex(%{"module" => %{"digest" => "sha256:" <> hex}}) when is_binary(hex), do: hex
+  defp module_hex(_settings), do: nil
+
+  @doc """
+  The bindings in `bindings` of the parameters `uses` declares, the
+  others dropped, and any kind left empty.
+  """
+  @spec kept_bindings(term(), Uses.t()) :: map()
+  def kept_bindings(bindings, %Uses{} = uses) when is_map(bindings) do
+    for {kind, names} <- bindings,
+        kind = to_string(kind),
+        kind in Uses.kinds(),
+        is_map(names),
+        kept = Map.filter(names, fn {param, _real} -> declared?(uses, kind, to_string(param)) end),
+        kept != %{},
+        into: %{},
+        do: {kind, kept}
+  end
+
+  def kept_bindings(_bindings, %Uses{}), do: %{}
+
+  defp declared?(uses, "stores", param), do: Map.has_key?(uses.stores, param)
+  defp declared?(uses, kind, param), do: param in Map.fetch!(uses, String.to_existing_atom(kind))
+
+  defp put_bindings(settings, bindings) when bindings == %{}, do: Map.delete(settings, "bindings")
+  defp put_bindings(settings, bindings), do: Map.put(settings, "bindings", bindings)
+
+  @doc """
+  `settings` with `param` of `kind` bound to `value`, trimmed; a blank
+  value unbinds it, and a kind left empty is dropped.
+  """
+  @spec put_binding(map(), String.t(), String.t(), String.t()) :: map()
+  def put_binding(settings, kind, param, value) do
+    bindings = if is_map(settings["bindings"]), do: settings["bindings"], else: %{}
+    names = if is_map(bindings[kind]), do: bindings[kind], else: %{}
+
+    names =
+      case String.trim(value) do
+        "" -> Map.delete(names, param)
+        real -> Map.put(names, param, real)
+      end
+
+    bindings =
+      if names == %{}, do: Map.delete(bindings, kind), else: Map.put(bindings, kind, names)
+
+    put_bindings(settings, bindings)
+  end
+
   ## Settings
 
   @doc """
   The settings the editor keeps and sends: string keys, the framework's
   keys only (`direction`, `source`, `target` or `targets`, `reads_body`,
-  `memory_limit`), the direction as given.
+  `memory_limit`, and a step module's `module` and `bindings`), the
+  direction as given.
   """
   @spec settings(term()) :: map()
   def settings(settings) when is_map(settings) do
@@ -426,7 +817,8 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
       "source" => Map.get(settings, "source") || ""
     }
 
-    base = Map.merge(base, Map.take(settings, ["reads_body", "memory_limit"]))
+    base =
+      Map.merge(base, Map.take(settings, ["reads_body", "memory_limit", "module", "bindings"]))
 
     case settings do
       %{"targets" => rows} when is_list(rows) -> Map.put(base, "targets", rows)
@@ -576,6 +968,50 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
   defp memory_words(lang, message),
     do: Regex.replace(~r/^#{Regex.escape(lang.name)}:? (?=Memory limit:)/, to_string(message), "")
 
+  # A message about the step's module: none set, its shape, or the file
+  # it pins. Only a step-module language has any.
+  defp module_message?(%Language{step_module?: true} = lang, message) do
+    name = Regex.escape(lang.name)
+
+    Regex.match?(
+      ~r/^#{name}(?: needs a module| module\b|: the module is still being compiled)/,
+      to_string(message)
+    )
+  end
+
+  defp module_message?(_lang, _message), do: false
+
+  # A message about the bindings: their shape, or a parameter's.
+  defp binding_message?(%Language{step_module?: true} = lang, message) do
+    name = Regex.escape(lang.name)
+
+    Regex.match?(
+      ~r/^#{name}:? (?:bindings\b|(?:Store|Pipeline|Variable|Secret) parameter )/,
+      to_string(message)
+    )
+  end
+
+  defp binding_message?(_lang, _message), do: false
+
+  # A binding message in the section's words, and the parameter it names
+  # (`{kind, name}`), nil for none.
+  defp binding_words(lang, message) do
+    text = Regex.replace(~r/^#{Regex.escape(lang.name)}:? /, to_string(message), "")
+
+    param =
+      case Regex.run(~r/^(Store|Pipeline|Variable|Secret) parameter (\S+) /, text) do
+        [_all, label, name] -> {kind_of_label(label), name}
+        nil -> nil
+      end
+
+    {param, text}
+  end
+
+  defp kind_of_label("Store"), do: "stores"
+  defp kind_of_label("Pipeline"), do: "pipelines"
+  defp kind_of_label("Variable"), do: "variables"
+  defp kind_of_label("Secret"), do: "secrets"
+
   # The To list's own messages: a row's (`Targets.row_error/1`), the
   # single target's, the one Result row's, or one about the quoted
   # `"targets"` / `"target"` keys.
@@ -638,10 +1074,10 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
   def render(%Language{} = lang, assigns) do
     settings = settings(assigns.settings)
     rows = rows(settings)
-    checked = (assigns.check || []) ++ (assigns.compile || [])
-    messages = if assigns.errors != [], do: assigns.errors, else: checked
-    {memory_messages, messages_rest} = Enum.split_with(messages, &memory_message?(lang, &1))
-    {to_messages, source_messages} = Enum.split_with(messages_rest, &to_message?(lang, &1))
+
+    {messages, {memory_messages, module_messages, binding_messages, to_messages, source_messages}} =
+      split_messages(lang, assigns)
+
     # A row's own messages go to its picker; the rest stay under the list.
     {row_errors, to_messages} =
       TargetList.row_errors(to_messages, length(rows), &to_words(lang, &1, rows))
@@ -683,8 +1119,10 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
           end,
         ceiling_mib: MemoryLimit.ceiling_mib(),
         floor_mib: MemoryLimit.floor_mib(),
-        diagnostics: diagnostics(messages)
+        diagnostics: diagnostics(messages),
+        noun: if(lang.step_module?, do: "module", else: "script")
       )
+      |> assign_module(lang, settings, module_messages, binding_messages)
 
     ~H"""
     <div id={@id} data-step-editor="language" class="space-y-2">
@@ -700,6 +1138,8 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
           {__MODULE__, __ENV__.function, __ENV__.file, __ENV__.line}
         )}
       </.disclosure>
+
+      <.module_section :if={@lang.step_module?} {@module} />
 
       <div id={"#{@prefix}-code"} class="group/code">
         <.section_toggle id={"#{@prefix}-code"}>Configuration</.section_toggle>
@@ -723,10 +1163,10 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
             <p id={"#{@prefix}-reads-body-note"} class="text-xs text-gray-600 dark:text-gray-300">
               <%= if @reads_body? do %>
                 <span class="font-medium">Holds the body:</span>
-                the whole body is read first, up to the tenant's limit, and the script runs once with it.
+                the whole body is read first, up to the tenant's limit, and the {@noun} runs once with it.
               <% else %>
                 <span class="font-medium">Head only:</span>
-                runs on the head and holds no body, so the script cannot read it. A returned value that goes to the whole body replaces it unread.
+                runs on the head and holds no body, so the {@noun} cannot read it. A returned value that goes to the whole body replaces it unread.
               <% end %>
             </p>
           </div>
@@ -851,6 +1291,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
             hints={@location_hints}
             input_class={@input_class}
             step_id={@step_id}
+            noun={@noun}
             myself={@myself}
           />
 
@@ -861,7 +1302,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
                 for={"#{@prefix}-source"}
                 class="block text-xs font-medium text-gray-700 dark:text-gray-300"
               >
-                Source (at most {@max_kib} KiB)
+                {if @lang.step_module?, do: "Configuration text", else: "Source"} (at most {@max_kib} KiB)
               </label>
               <div class="flex items-center gap-1">
                 <%!-- Formats the source in a Web Worker (the language's
@@ -881,7 +1322,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
                 <.copy_button
                   id={"#{@prefix}-source-copy"}
                   selector={"##{@prefix}-source"}
-                  title="Copy the script"
+                  title={"Copy the #{if @lang.step_module?, do: "configuration", else: "script"}"}
                 />
               </div>
             </div>
@@ -930,7 +1371,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
               hidden
               class="mt-1 text-xs text-amber-700 dark:text-amber-300"
             >
-              The formatter could not run, so the script was left as it is.
+              The formatter could not run, so the {@noun} was left as it is.
             </p>
             <ul
               :if={@errors == [] and @source_messages != []}
@@ -941,6 +1382,401 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
             </ul>
           </div>
         </div>
+      </div>
+    </div>
+    """
+  end
+
+  # The messages by where they stand: the memory limit, the module, its
+  # bindings, the To rows and the source.
+  defp split_messages(lang, assigns) do
+    checked = (assigns.check || []) ++ (assigns.compile || [])
+    messages = if assigns.errors != [], do: assigns.errors, else: checked
+    {memory_messages, rest} = Enum.split_with(messages, &memory_message?(lang, &1))
+    {module_messages, rest} = Enum.split_with(rest, &module_message?(lang, &1))
+    {binding_messages, rest} = Enum.split_with(rest, &binding_message?(lang, &1))
+    {to_messages, source_messages} = Enum.split_with(rest, &to_message?(lang, &1))
+
+    # Before a save, a step without a module shows the drop zone, not the
+    # check's "needs a module".
+    module_messages =
+      if assigns.errors == [],
+        do: Enum.reject(module_messages, &String.starts_with?(&1, "#{lang.name} needs a module")),
+        else: module_messages
+
+    {messages, {memory_messages, module_messages, binding_messages, to_messages, source_messages}}
+  end
+
+  # What the module section shows: the upload, the pinned module's card
+  # and its parameters with their pickers.
+  defp assign_module(assigns, %Language{step_module?: true} = lang, settings, messages, bindings) do
+    hex = module_hex(settings)
+    meta = hex && Map.get(assigns.module_meta || %{}, hex)
+    uses = meta && meta.uses
+    bound = if is_map(settings["bindings"]), do: settings["bindings"], else: %{}
+
+    declared =
+      for {kind, name, _ops} <- if(uses, do: Uses.params(uses), else: []),
+          do: {Atom.to_string(kind), name}
+
+    # A message naming a parameter with a row stands under it; the rest
+    # (one the module does not declare, the bindings' shape) under the list.
+    {row_messages, other_messages} =
+      bindings
+      |> Enum.map(&binding_words(lang, &1))
+      |> Enum.split_with(fn {param, _text} -> param in declared end)
+
+    row_messages = Enum.group_by(row_messages, &elem(&1, 0), &elem(&1, 1))
+    params = binding_rows(uses, bound, row_messages, assigns)
+
+    assign(assigns, :module, %{
+      id: "#{assigns.prefix}-module",
+      prefix: assigns.prefix,
+      lang: lang,
+      upload: assigns[:uploads][:module],
+      read_only: assigns.read_only,
+      module: settings["module"],
+      hex: hex,
+      info: meta && meta.info,
+      uses_known?: uses != nil,
+      params: params,
+      checking: assigns.module_checking,
+      error: assigns.module_error,
+      messages: messages,
+      binding_messages: Enum.map(other_messages, &elem(&1, 1)),
+      max_bytes: lang.plugin.upload_settings().max_bytes,
+      myself: assigns.myself
+    })
+  end
+
+  defp assign_module(assigns, _lang, _settings, _messages, _bindings),
+    do: assign(assigns, :module, %{})
+
+  # One picker row per declared parameter.
+  defp binding_rows(nil, _bound, _row_messages, _assigns), do: []
+
+  defp binding_rows(uses, bound, row_messages, assigns) do
+    names = assigns.tenant_names || %{plain: [], secret: []}
+
+    for {kind, name, ops} <- Uses.params(uses) do
+      kind = Atom.to_string(kind)
+
+      %{
+        kind: kind,
+        name: name,
+        label: Uses.label(String.to_existing_atom(kind)) <> " " <> name,
+        ops: ops,
+        value: get_in(bound, [kind, name]) || "",
+        choices: choices(kind, assigns, names),
+        messages: Map.get(row_messages, {kind, name}, [])
+      }
+    end
+  end
+
+  defp choices("stores", assigns, _names), do: assigns.store_names || []
+
+  defp choices("pipelines", assigns, _names) do
+    (assigns.pipelines || [])
+    |> Enum.map(&(Map.get(&1, :name) || Map.get(&1, "name")))
+    |> Enum.filter(&is_binary/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp choices("variables", _assigns, names), do: names.plain
+  defp choices("secrets", _assigns, names), do: names.secret
+
+  defp picker_noun("stores"), do: "store"
+  defp picker_noun("pipelines"), do: "pipeline"
+  defp picker_noun("variables"), do: "tenant variable"
+  defp picker_noun("secrets"), do: "tenant secret"
+
+  defp short_digest(hex), do: "sha256:" <> String.slice(hex, 0, 8) <> "…"
+
+  defp uploaded_at(%DateTime{} = at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
+  defp uploaded_at(%NaiveDateTime{} = at), do: Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
+  defp uploaded_at(_none), do: nil
+
+  defp upload_error_words(:too_large, max),
+    do: "The file is larger than #{Upload.format_bytes(max)}, the most a module may be."
+
+  defp upload_error_words(:not_accepted, _max),
+    do: "Only a compiled WebAssembly module, a .wasm file, can be uploaded."
+
+  defp upload_error_words(:too_many_files, _max), do: "Upload one module at a time."
+
+  defp upload_error_words(:external_client_failure, _max), do: "The upload failed; try again."
+  defp upload_error_words(other, _max), do: "The upload was refused (#{inspect(other)})."
+
+  # The module: its upload (a drop zone without one, Replace on its card)
+  # and its parameters' pickers. The upload's empty form is teleported out
+  # of the pipeline editor's form, since forms cannot nest; the file input
+  # names it (`form`).
+  defp module_section(assigns) do
+    assigns =
+      assign(assigns,
+        form_id: "#{assigns.prefix}-module-upload-form",
+        uploading?: assigns.upload != nil and not assigns.read_only,
+        entries: if(assigns.upload, do: assigns.upload.entries, else: [])
+      )
+
+    ~H"""
+    <div id={@id} class="space-y-2">
+      <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Module</span>
+
+      <.portal :if={@uploading?} id={"#{@prefix}-module-upload-portal"} target="body">
+        <form id={@form_id} phx-change="module_upload_validate" phx-target={@myself} class="hidden">
+        </form>
+      </.portal>
+      <.live_file_input :if={@uploading?} upload={@upload} form={@form_id} class="hidden" />
+
+      <div
+        :if={is_nil(@module) and is_nil(@checking)}
+        id={"#{@prefix}-module-drop"}
+        phx-drop-target={@uploading? && @upload.ref}
+        class="rounded border-2 border-dashed border-gray-300 dark:border-gray-600 p-4 text-center space-y-2"
+      >
+        <.icon name="hero-cube" class="w-6 h-6 text-gray-400 dark:text-gray-500" />
+        <%= if @uploading? do %>
+          <p class="text-xs text-gray-600 dark:text-gray-300">
+            Drop a compiled .wasm module here, or pick one.
+          </p>
+          <label
+            id={"#{@prefix}-module-pick"}
+            for={@upload.ref}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer"
+          >
+            Pick a module
+          </label>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            At most {Upload.format_bytes(@max_bytes)}.
+          </p>
+        <% else %>
+          <p class="text-xs text-gray-600 dark:text-gray-300">No module uploaded.</p>
+        <% end %>
+      </div>
+
+      <div
+        :if={@checking}
+        id={"#{@prefix}-module-checking"}
+        class="flex items-center gap-2 rounded border border-gray-200 dark:border-gray-700 p-2 text-xs text-gray-700 dark:text-gray-300"
+      >
+        <.icon name="hero-arrow-path" class="w-4 h-4 animate-spin" />
+        <span>Checking <span class="font-mono">{@checking}</span>…</span>
+      </div>
+
+      <div
+        :if={@module && is_nil(@checking)}
+        id={"#{@prefix}-module-card"}
+        phx-drop-target={@uploading? && @upload.ref}
+        class="rounded border border-gray-200 dark:border-gray-700 p-2 space-y-1"
+      >
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0 space-y-0.5">
+            <p
+              id={"#{@prefix}-module-name"}
+              class="text-sm font-medium text-gray-900 dark:text-gray-100 break-all"
+            >
+              <.icon
+                name="hero-cube"
+                class="w-4 h-4 inline -mt-0.5 mr-1 text-gray-500 dark:text-gray-400"
+              />{@module["name"]}
+            </p>
+            <p class="flex flex-wrap items-center gap-x-2 text-xs text-gray-600 dark:text-gray-300">
+              <span :if={match?({:ok, _info}, @info)} id={"#{@prefix}-module-size"}>
+                {Upload.format_bytes(elem(@info, 1).size)}
+              </span>
+              <span :if={@hex} class="inline-flex items-center gap-1">
+                <code id={"#{@prefix}-module-digest"} class="font-mono" title={"sha256:#{@hex}"}>
+                  {short_digest(@hex)}
+                </code>
+                <.copy_button
+                  id={"#{@prefix}-module-digest-copy"}
+                  text={"sha256:#{@hex}"}
+                  title="Copy the module's digest"
+                />
+              </span>
+            </p>
+            <p
+              :if={match?({:ok, _info}, @info)}
+              id={"#{@prefix}-module-uploaded"}
+              class="text-xs text-gray-500 dark:text-gray-300"
+            >
+              <span :if={elem(@info, 1)[:uploaded_by]}>Uploaded by {elem(@info, 1).uploaded_by}</span>
+              <span :if={uploaded_at(elem(@info, 1)[:inserted_at])}>
+                {if elem(@info, 1)[:uploaded_by], do: "on", else: "Uploaded"} {uploaded_at(
+                  elem(@info, 1)[:inserted_at]
+                )}
+              </span>
+            </p>
+          </div>
+          <label
+            :if={@uploading?}
+            id={"#{@prefix}-module-replace"}
+            for={@upload.ref}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer shrink-0"
+          >
+            Replace
+          </label>
+        </div>
+        <.callout
+          :if={@info == :not_found}
+          kind={:warning}
+          size={:sm}
+          id={"#{@prefix}-module-missing"}
+        >
+          This module is not stored for this tenant; upload it again.
+        </.callout>
+        <p
+          :if={match?({:error, _message}, @info)}
+          id={"#{@prefix}-module-unreadable"}
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          What is stored of this module could not be read.
+        </p>
+      </div>
+
+      <div
+        :for={entry <- @entries}
+        :if={not entry.valid?}
+        id={"#{@prefix}-module-entry-#{entry.ref}"}
+        class="flex items-start justify-between gap-2"
+      >
+        <.callout kind={:error} size={:sm} class="flex-1">
+          <p :for={error <- upload_errors(@upload, entry)}>
+            <span class="font-mono">{entry.client_name}</span>: {upload_error_words(error, @max_bytes)}
+          </p>
+        </.callout>
+        <button
+          type="button"
+          id={"#{@prefix}-module-entry-#{entry.ref}-dismiss"}
+          phx-click="module_upload_cancel"
+          phx-value-ref={entry.ref}
+          phx-target={@myself}
+          class="alternera-icon-btn"
+          aria-label="Dismiss"
+        >
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+      </div>
+      <.callout
+        :for={error <- if(@upload, do: upload_errors(@upload), else: [])}
+        kind={:error}
+        size={:sm}
+      >
+        {upload_error_words(error, @max_bytes)}
+      </.callout>
+
+      <div :if={@error} id={"#{@prefix}-module-error"} class="flex items-start justify-between gap-2">
+        <.callout kind={:error} size={:sm} class="flex-1">{@error}</.callout>
+        <button
+          type="button"
+          id={"#{@prefix}-module-error-dismiss"}
+          phx-click="module_error_dismiss"
+          phx-target={@myself}
+          class="alternera-icon-btn"
+          aria-label="Dismiss"
+        >
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+      </div>
+
+      <ul
+        :if={@messages != []}
+        id={"#{@prefix}-module-messages"}
+        role="alert"
+        class="text-xs text-red-600 dark:text-red-400 space-y-1"
+      >
+        <li :for={message <- @messages}>{message}</li>
+      </ul>
+
+      <div :if={@module} id={"#{@prefix}-bindings"} class="space-y-1.5">
+        <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">What it uses</span>
+        <p
+          :if={@uses_known? and @params == []}
+          id={"#{@prefix}-bindings-none"}
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          The module declares no stores, pipelines, variables or secrets; it can only log.
+        </p>
+        <p
+          :if={not @uses_known?}
+          id={"#{@prefix}-bindings-unknown"}
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          What the module declares is not known here; upload it again to bind its parameters.
+        </p>
+        <div
+          :for={param <- @params}
+          id={"#{@prefix}-bind-row-#{param.kind}-#{param.name}"}
+          class="space-y-0.5"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <label
+              for={"#{@prefix}-bind-#{param.kind}-#{param.name}"}
+              class="text-xs text-gray-700 dark:text-gray-300 min-w-[10rem]"
+            >
+              {param.label}<span
+                :if={param.ops}
+                class="text-gray-500 dark:text-gray-300"
+              > ({Enum.join(param.ops, ", ")})</span>
+            </label>
+            <select
+              :if={param.choices != []}
+              id={"#{@prefix}-bind-#{param.kind}-#{param.name}"}
+              name={"#{@prefix}-bind-#{param.kind}-#{param.name}"}
+              phx-change="bind"
+              phx-target={@myself}
+              disabled={@read_only}
+              aria-invalid={param.messages != [] && "true"}
+              class={["alternera-input-sm", param.messages != [] && "alternera-input-error"]}
+            >
+              <option value="">— choose —</option>
+              <option
+                :if={param.value != "" and param.value not in param.choices}
+                value={param.value}
+                selected
+              >
+                {param.value} (not found)
+              </option>
+              <option :for={choice <- param.choices} value={choice} selected={choice == param.value}>
+                {choice}
+              </option>
+            </select>
+            <input
+              :if={param.choices == []}
+              type="text"
+              id={"#{@prefix}-bind-#{param.kind}-#{param.name}"}
+              name={"#{@prefix}-bind-#{param.kind}-#{param.name}"}
+              value={param.value}
+              placeholder={"a #{picker_noun(param.kind)} name"}
+              phx-change="bind"
+              phx-debounce="500"
+              phx-target={@myself}
+              disabled={@read_only}
+              autocomplete="off"
+              aria-invalid={param.messages != [] && "true"}
+              class={[
+                "alternera-input-sm w-48 font-mono",
+                param.messages != [] && "alternera-input-error"
+              ]}
+            />
+          </div>
+          <p
+            :for={message <- param.messages}
+            class="text-xs text-red-600 dark:text-red-400"
+          >
+            {message}
+          </p>
+        </div>
+        <ul
+          :if={@binding_messages != []}
+          id={"#{@prefix}-bindings-errors"}
+          role="alert"
+          class="text-xs text-red-600 dark:text-red-400 space-y-1"
+        >
+          <li :for={message <- @binding_messages}>{message}</li>
+        </ul>
       </div>
     </div>
     """
@@ -974,6 +1810,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
   attr(:hints, :map, required: true)
   attr(:input_class, :string, required: true)
   attr(:step_id, :any, default: nil, doc: "the step's id, for the names later steps read")
+  attr(:noun, :string, default: "script", doc: "what runs: the script, or the module")
   attr(:myself, :any, required: true)
 
   defp to_section(assigns) do
@@ -1004,7 +1841,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
           </button>
         </div>
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          What the script returns. For a body, the content type it sets goes with it.
+          What the {@noun} returns. For a body, the content type it sets goes with it.
         </p>
         <div :if={@result_at} id={"#{@prefix}-to-#{@result_at}"} data-output="body">
           <LocationPicker.grid id={"#{@prefix}-to-#{@result_at}-locations"}>
@@ -1044,7 +1881,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
       <div id={"#{@prefix}-named"} class="space-y-1.5">
         <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Named values</span>
         <p id={"#{@prefix}-named-help"} class="text-xs text-gray-500 dark:text-gray-300">
-          None listed: the script sets named values in its <code class="font-mono">outputs</code>
+          None listed: the {@noun} sets named values in its <code class="font-mono">outputs</code>
           (<code class="font-mono">outputs.order_id = 42</code>), and the steps after it read <code class="font-mono">{"#{@ref}.outputs.<name>"}</code>.
         </p>
         <div

@@ -94,6 +94,19 @@ defmodule AlterneraProxyWeb.Telemetry do
         description: "How long claims waited in the held-bytes budget's line"
       ),
 
+      # Uploaded WebAssembly modules compiled on this node, by tenant and
+      # reason (`:upload` or `:miss`, a step whose module was not cached;
+      # `PluginWasmFramework.UploadedModules`)
+      counter("alternera_proxy.wasm_module.compile.duration_ms",
+        tags: [:tenant_id, :reason],
+        description: "Uploaded WebAssembly modules compiled, by tenant and reason"
+      ),
+      summary("alternera_proxy.wasm_module.compile.duration_ms",
+        tags: [:reason],
+        unit: :millisecond,
+        description: "How long uploaded WebAssembly modules took to compile"
+      ),
+
       # StreamBuffer Metrics
       counter("alternera_proxy.stream_buffer.message_added.count",
         tags: [:stream_type],

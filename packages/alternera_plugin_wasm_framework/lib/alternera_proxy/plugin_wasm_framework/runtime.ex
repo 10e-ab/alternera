@@ -37,13 +37,25 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime do
 
   A refusal inside the call (the guest's allocator got no memory) is not
   a runtime result: the guest reports it in its reply frame
-  (`PluginWasmFramework.Frame`). Beside the result comes what the call
+  (`PluginWasmFramework.Frame`). A guest whose language aborts on a
+  refused allocation (Rust's does) traps instead; when it exports
+  `alternera_allocation_refused` and that answers 1 after the trap, the
+  result is `:memory_limit`. Beside the result comes what the call
   used (`t:stats/0`): the guest's memory at the end of the call, which is
   its peak, since WebAssembly memory only grows.
   """
 
-  @typedoc "What one call may use: wall-clock milliseconds and bytes of guest memory."
-  @type limits :: %{timeout_ms: pos_integer(), memory_bytes: pos_integer()}
+  @typedoc """
+  What one call may use: wall-clock milliseconds and bytes of guest
+  memory, and optionally the `tenant` the call runs for, which the node's
+  limit on guests running at once shares its slots between
+  (`Runtime.Wasmex.Slots`); a call with none counts under `nil`.
+  """
+  @type limits :: %{
+          required(:timeout_ms) => pos_integer(),
+          required(:memory_bytes) => pos_integer(),
+          optional(:tenant) => term()
+        }
 
   @typedoc """
   What serves the guest's host calls, in the calling process, threading

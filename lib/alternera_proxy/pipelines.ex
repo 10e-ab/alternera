@@ -37,6 +37,7 @@ defmodule AlterneraProxy.Pipelines do
     resource AlterneraProxy.Pipelines.Pipeline
     resource AlterneraProxy.Pipelines.PipelineExecution
     resource AlterneraProxy.Pipelines.PipelineRelease
+    resource AlterneraProxy.Pipelines.PluginFile
     resource AlterneraProxy.Pipelines.CompilationStatus
     resource AlterneraProxy.Pipelines.StoreConfig
     resource AlterneraProxy.Pipelines.StoreEntry

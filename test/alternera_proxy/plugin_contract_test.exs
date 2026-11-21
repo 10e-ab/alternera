@@ -120,7 +120,12 @@ defmodule AlterneraProxy.PluginContractTest do
     ]
   }
 
-  for plugin <- PluginRegistry.all() do
+  # A WebAssembly module step pins a file its tenant stored, which only a
+  # host with files can answer: its package runs the same contract over its
+  # example and test modules (`packages/alternera_plugin_wasm_module/test`).
+  @own_contract ["wasm_module"]
+
+  for plugin <- PluginRegistry.all(), plugin.__plugin__().id not in @own_contract do
     plugin_contract(plugin, settings: Map.get(@fixtures, plugin.__plugin__().id, []))
   end
 

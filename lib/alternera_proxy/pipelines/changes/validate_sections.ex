@@ -75,6 +75,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   alias AlterneraProxy.Pipelines.PluginSaveWarnings
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.StoredFileRefs
   alias AlterneraProxy.Pipelines.StoreRefs
   alias AlterneraProxy.Pipelines.UnfilledSettings
 
@@ -326,6 +327,24 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     end
   end
 
+  # A step that pins an uploaded file names one the tenant stored
+  # (`StoredFileRefs`), on an import too.
+  defp check_stored_files(changeset, lists) do
+    tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+
+    case StoredFileRefs.step_errors(lists, tenant_id) do
+      [] ->
+        changeset
+
+      errors ->
+        Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")
+
+        Enum.reduce(errors, changeset, fn {section, message}, acc ->
+          Ash.Changeset.add_error(acc, field: section, message: message)
+        end)
+    end
+  end
+
   defp validate(changeset, changed) do
     stored = stored_sections(changeset)
     unchanged = Map.drop(stored, Map.keys(changed))
@@ -377,6 +396,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         |> check_path_params(normalized)
         |> check_schemas(lists)
         |> check_api_definitions(lists, import?)
+        |> check_stored_files(lists)
 
       {:error, errors} ->
         Logger.warning("Pipeline steps refused: #{Enum.map_join(errors, "; ", &elem(&1, 1))}")

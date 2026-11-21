@@ -1,0 +1,25 @@
+[package]
+name = "params"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Test module: one named parameter of each kind, and a host call for each"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+alternera-guest = { path = "../../../../alternera_plugin_wasm_framework/guest/rust/alternera-guest" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+codegen-units = 1
+strip = "debuginfo"
+
+# Not part of any workspace above it.
+[workspace]
