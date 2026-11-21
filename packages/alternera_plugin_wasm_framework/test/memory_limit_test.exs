@@ -1,0 +1,33 @@
+defmodule AlterneraProxy.PluginWasmFramework.MemoryLimitTest do
+  use ExUnit.Case, async: true
+
+  alias AlterneraProxy.PluginWasmFramework.MemoryLimit
+
+  @mib 1_048_576
+
+  test "the default is Flat 32 MiB" do
+    assert MemoryLimit.parse(nil, true) == {:ok, {:flat, 32}}
+    assert MemoryLimit.bytes({:flat, 32}, 0) == 32 * @mib
+  end
+
+  test "Body × starts at 8, never gives less than the floor nor more than the ceiling" do
+    assert MemoryLimit.parse(%{"mode" => "body"}, true) == {:ok, {:body, 8}}
+    assert MemoryLimit.bytes({:body, 8}, 0) == 8 * @mib
+    assert MemoryLimit.bytes({:body, 8}, 4 * @mib) == 32 * @mib
+    assert MemoryLimit.bytes({:body, 8}, 100 * @mib) == MemoryLimit.ceiling_mib() * @mib
+  end
+
+  test "a flat limit over the ceiling, a bad mode and stray keys are refused" do
+    assert {:error, message} = MemoryLimit.parse(%{"mode" => "flat", "mib" => 10_000}, true)
+    assert message =~ "max_memory_mib"
+    assert {:error, _} = MemoryLimit.parse(%{"mode" => "heap"}, true)
+    assert {:error, _} = MemoryLimit.parse(%{"mode" => "flat", "mb" => 3}, true)
+    assert {:error, _} = MemoryLimit.parse(%{"mode" => "body", "factor" => 0}, true)
+  end
+
+  test "words for a failure and the summary" do
+    assert MemoryLimit.describe({:body, 8}) == "Body × 8"
+    assert MemoryLimit.usage(20 * @mib + 1, 32 * @mib) == "21 of 32 MiB"
+    assert MemoryLimit.to_settings({:flat, 16}) == %{"mode" => "flat", "mib" => 16}
+  end
+end

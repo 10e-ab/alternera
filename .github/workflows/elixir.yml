@@ -68,7 +68,7 @@ jobs:
         PACKAGES: >-
           sdk map throttle circuit_breaker response_cache validate validate_api
           serve_api anypoint_mq sqs set rewrite transform script request
-          hosts camel command
+          hosts camel command wasm_framework
       run: |
         build=true packages="$PACKAGES" plugins_file=true
         case "$EVENT" in

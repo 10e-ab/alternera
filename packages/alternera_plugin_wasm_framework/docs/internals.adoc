@@ -1,0 +1,246 @@
+[[wasm-framework]]
+== The language framework
+
+`packages/alternera_plugin_wasm_framework` is what a pipeline step in a
+scripting language other than Script's needs, apart from the language
+itself: a WebAssembly runtime, the interface between the proxy and a
+language's module, the step's settings, host calls and results, the
+memory limit, and a test kit. It holds no plugin. A language plugin is a
+package of its own that ships its interpreter built as one `.wasm` file
+and delegates its callbacks to `PluginWasmFramework.Language`, as Camel and
+Command delegate theirs to `PluginHosts.Step` (<<plugin-hosts>>). The
+package depends on the SDK and the editor package alone, and calls the
+proxy only through them.
+
+The step editor is not built yet: a language plugin names its own
+(`editor/0`), and the package's test plugin names `{:builtin, ...}`.
+
+[[wasm-framework-runtime]]
+=== The runtime
+
+`PluginWasmFramework.Runtime` is a behaviour, so the binding underneath
+can change without touching what is above it; nothing outside an
+implementation names the binding or its engine. `prepare/1` compiles a
+module; `call/5` runs one export of it with a `t:limits/0` (wall-clock
+`timeout_ms`, `memory_bytes` of guest memory) and a `t:host/0` that serves
+the guest's host calls, and answers the result, what the call used
+(`memory_bytes`, the guest's memory at its end, which is its peak since
+WebAssembly memory only grows) and the host's last state. The
+implementation is the application env's `:runtime`, by default
+`Runtime.Wasmex` on wasmex 0.15.1.
+
+`PluginWasmFramework.Modules` compiles a module once per node and keeps
+it in `:persistent_term` under its SHA-256 digest. A language plugin
+calls `Language.load/1` from its application's `start/2`, so no request
+waits for the compile; `Modules.load/2` also remembers the entry by the
+file's path, so a step's call neither reads nor hashes the file. A digest's
+entry is never replaced: a new build is a new digest, and a file replaced
+in place is read again when the node restarts.
+
+`Runtime.Wasmex` makes one engine per node (Cranelift at `:speed`). Every
+call runs in a worker process of its own, in a fresh store and instance
+that are never reused, so nothing a script leaves in its memory or
+globals reaches the next call, and the worker's exit frees them at once.
+The store has a WASI context with no arguments, environment, files or
+standard streams (what the guest writes to them is discarded) and a store
+memory limit of `memory_bytes`. The worker calls `_initialize` when the
+module exports it, writes the input through the guest's `alternera_alloc`
+and calls the export. An allocator that cannot get even the input's room
+answers 0, and the call ends as `:memory_limit` there.
+
+The worker relays each host call (`alternera.host_call`,
+`alternera.body_read`) to the process that called `call/5`, which serves
+it with `host` and answers; host functions therefore run in the request's
+process, which a `pipeline.call` needs. The worker monitors that process
+and exits when it goes, so a worker never waits on an answer that cannot
+come. A `body_read` asks for no more than fits in the guest's memory from
+the buffer it names, so a script cannot have the proxy read a whole body
+it has no room for. The worker writes the answer into
+the guest through `alternera_alloc` called back through the caller.
+
+The time limit is wasmex's: the call is given what is left of
+`timeout_ms`, and on a timeout wasmex interrupts the guest at its next
+epoch check (its ticker runs every 10 ms) and sends no reply at all. The
+worker therefore waits for the reply until the deadline plus 50 ms, then
+answers `:timeout`, refusing any host call that arrives after the
+deadline. The caller kills a worker that has not answered 1,000 ms past
+the deadline, and flushes what a dead worker may still have sent, so
+nothing reaches its mailbox later. A worker that stops on its own
+answers a trap whose message says only that the runtime stopped; its
+reason, which may hold what the guest held, is logged. A trap is
+`{:error, {:trap, message}}`;
+a store memory error when the guest grows is `:memory_limit`.
+
+[[wasm-framework-interface]]
+=== The guest interface
+
+The interface is version 0, `c_src/alternera_guest.h` for guest
+authors; a module that lacks `alternera_abi`, `alternera_alloc`,
+`alternera_run` or `memory`, or whose `alternera_abi` does not answer 0,
+is refused when it is prepared.
+
+The guest exports `alternera_alloc(len) -> ptr`, `alternera_run(ptr,
+len) -> i64` and `alternera_check(ptr, len) -> i64`; an i64 answer is the
+reply's `(ptr << 32) | len`. It imports two functions from the module
+`alternera`:
+
+* `host_call(op_ptr, op_len, arg_ptr, arg_len) -> i64`: one operation,
+  its arguments a JSON array, its reply a host-allocated buffer. Byte 0
+  of the reply is 0 for an answer (the rest is a JSON array of return
+  values) or 1 for an error (the rest is two length-prefixed fields, its
+  type and message). 0 for the whole answer means the call was refused:
+  past the deadline, or with no room for the reply.
+* `body_read(which, offset, ptr, len) -> i32`: copies a range of the
+  request (0) or response (1) body the step holds, answering the bytes
+  copied, or -1 when the step holds no such body.
+
+The request frame (`PluginWasmFramework.Frame`) is the source's length as
+a u32 little-endian, the source, and the env as JSON to the end. The reply
+frame is a status byte, a flags byte and four fields, each a u32
+little-endian length and its bytes:
+
+[cols="1,2,4",options="header"]
+|===
+| Status | Name | Fields
+| 0 | returned | the value (JSON when flag 1 is set, else raw bytes), the content type when flag 2 is set, -, the outputs
+| 1 | nothing | -, -, -, the outputs
+| 2 | failed | the type, the message, the status (empty for none), the outputs
+| 3 | script error | the message, the line (empty for none), -, the outputs
+| 4 | allocation refused | nothing follows
+| 5 | invalid result | the message, -, -, the outputs
+| 6 | host error | the type, the message, -, the outputs
+|===
+
+The outputs field is a JSON object or empty. Status 4 exists so a script
+cannot swallow the memory limit: the header's allocator sets a flag when
+it is refused, and `alternera_reply` answers status 4 whatever the script
+did with the failure, so a script that catches its out-of-memory error
+and returns still ends as `memory_limit`. `alternera_check` answers a
+JSON array of `{"line", "message"}`, empty when the source compiles.
+
+The package's test guest (`test/guest/test_guest.c`) is no interpreter:
+its source picks one fixed behaviour (return a text, read a body in
+7-byte pieces, make a host call, loop, allocate until refused, trap, set
+a global). `test/guest/build.sh` builds it with wasi-sdk 34.0, given in
+`WASI_SDK` and refused at any other version, into
+`test/fixtures/test_guest.wasm` beside its SHA-256; the build is
+byte-identical from one run to the next on one machine, and the test
+suite checks the fixture against its checksum.
+
+[[wasm-framework-step]]
+=== The step
+
+`PluginWasmFramework.Language` holds what every language step shares: a
+`%Language{}` names the plugin, the language as users see it, the path of
+its `.wasm`, its editor's highlighting mode, its starters and its editor.
+The plugin declares `directional: true, stoppable: true, run_in_task:
+true, body_handles: true`.
+
+The settings are close to Script's: `direction`, `source` (at most
+65,536 bytes of UTF-8, checked on save by `alternera_check` in `init/2`,
+its problems refusing the save with their lines, and not checked again
+by `load_step/2` when pipelines load; blank, the step skips), `target` or
+the To list `targets` (a body target is a whole body), `reads_body` and
+`memory_limit`. `reads_body`, on by default, says whether the step holds
+its direction's body, which Script works out from its Lua text and a
+language step cannot. There is no time setting: a call runs within the
+step's `time_left_ms` (10,000 ms when the context has none), less 200 ms
+so the guest is stopped before the runner stops the step; under 400 ms
+left, it gets half.
+
+The env the script reads is `own`, `mode` (`string` for a body, header or
+query target, `value` for a variable), `req` (lower-case headers, query,
+content type, the request facts, `path_params`, `body_size`), `res` in a
+response step (headers, content type, status, `body_size`), `vars`
+without the outer parameters, `steps`, `input`, `context` and `err`. A
+response step does not hold the request body.
+
+The results map as Script's do: a returned value is written to the
+target (a string for a string target, else `invalid_result`; the whole
+body returned unchanged writes nothing), a content type beside a whole
+body sets `Content-Type`, nothing returned skips, `outputs` and the
+returned value are the step's `outputs` and `body` outputs, `fail` is its
+error on purpose, a script error is `script_error` with `line N:`, a trap
+is `script_error`, a time-out `timeout`, status 4 or a runtime memory
+error `memory_limit` naming the setting that applied, and a host error
+the script did not handle fails with its type. The summary carries
+`memory` ("21 of 32 MiB") and `time_us`.
+
+The signature reads the whole exchange (`reads_any`), the variables and
+step outputs as parts, any tenant variable, and may write a secret's
+reference; its own body is read when `reads_body` is on or the target is
+that body. `pipelines_called/1` answers `[]`: the proxy cannot read calls
+out of a source it does not parse, and a list, even empty, says the step
+calls with inputs no one can see, so no input is reported as never
+passed and no pipeline counts as uncalled because of it. Callees are
+found by name when the call runs and a release holds every pipeline of
+the tenant, so nothing needs the names ahead; the flow draws no edge to a
+callee and a renamed pipeline is not renamed in a source. `stores/1` is
+not exported, which reads as no stores: a store the script alone writes
+may draw the "nothing writes it" warning, and a store rename does not
+reach a source. `tenant_vars_unseen?/1` is true for a step with a source,
+and `own_heap?/0` true, since the guest's memory is outside the BEAM's.
+
+[[wasm-framework-host-calls]]
+=== Host calls
+
+`PluginWasmFramework.HostCalls` serves the operations through the SDK
+alone (`Provisional.Store`, `Provisional.Calls`, `Provisional.Reads`):
+`store.get`, `store.put`, `store.update`, `store.delete` and `store.list`
+(at most 1,000 entries) with Script's options and error types,
+`tenant.var` and `tenant.secret` (a secret answers its reference, never
+its value; one that does not resolve is `unresolved_variable`),
+`pipeline.call` (its result, or true when the callee has none), and `log` (cut to 1,024 bytes, at most 50 lines a call,
+at info). A store value larger than the call's memory limit is refused
+with `store_value_too_large` before it is copied in. A `pipeline.call`
+runs within the call's deadline with the runner's handle; a body the
+callee changed is the step's own body from then on, and the callee's
+failure is an error of its type.
+
+A read from a store the tenant marked secret is noted by the SDK's
+`Provisional.SecretReads` (<<plugin-sdk-secret-reads>>), as Script's
+are: the step then marks every place it wrote as secret, scrubs the
+value's texts out of its failures and types, and withholds a script
+error's message whole.
+
+[[wasm-framework-memory]]
+=== The memory limit
+
+Guest memory is outside every BEAM limit, so the step says how much a
+call may take (`PluginWasmFramework.MemoryLimit`): Flat, 32 MiB by
+default, or Body ×, a multiple of the body the step holds, 8 when
+someone picks it, from 1 to 1,000, and never under 8 MiB. Body × needs
+`reads_body`. Over both sits the node's ceiling per call,
+`max_memory_mib` in the package's env (default 128): a Flat limit over
+it is refused on save, naming the key, and a Body × limit is held to it.
+
+Before the call the step claims what it brings into the call, the
+request frame and the body it holds, against the application's
+held-bytes budget (`Plugin.Host.claim_held_bytes/2`, factor 1) and gives
+it back after; a refused claim fails the step as the application's own
+refusals do (`Plugin.Host.claim_refusal/2`). The guest's own memory is
+not claimed: the limit and the ceiling bound it per call, and claiming
+the whole limit for every call would refuse steps under load that use a
+fraction of it.
+
+[[wasm-framework-kit]]
+=== The kit
+
+`PluginWasmFramework.Test` is the contract a language plugin keeps:
+`language_contract/2` takes the plugin's source, in its language, for
+each named scenario (return the body unchanged or changed, return
+nothing, read a header, the query, a variable and an input, set a content
+type and two outputs, store put and get, a scrubbed secret store read,
+`tenant.var`, `tenant.secret`, `pipeline.call` and its failure, `fail`,
+a syntax error on save and a runtime error with their lines, an endless
+loop, an allocation loop caught and not, a global that does not
+survive), runs each through the step with the SDK's test host and checks
+the result. A scenario without a source fails; one under `skip:` says
+why. The package runs the kit over its test guest, skipping the
+scenarios that need a program, which its own tests cover with the
+guest's fixed behaviours.
+
+Measured on an Apple M-series machine with the test guest (20,538
+bytes): compiling it takes about 16 ms; a call that returns a text takes
+288 µs at the median, 396 µs at the 90th percentile and 564 µs at the
+99th over 2,000 calls; a host call adds about 130 µs.

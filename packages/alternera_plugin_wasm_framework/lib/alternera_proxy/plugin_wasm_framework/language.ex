@@ -1,0 +1,1077 @@
+defmodule AlterneraProxy.PluginWasmFramework.Language do
+  @moduledoc """
+  What every language step shares, the way `PluginHosts.Step` is shared by
+  the plugin hosts' steps: a language plugin holds a `%Language{}` naming
+  itself and its module, and delegates its callbacks here.
+
+      @language %Language{
+        plugin: __MODULE__,
+        name: "JavaScript",
+        module_path: Application.app_dir(:alternera_plugin_javascript, "priv/javascript.wasm"),
+        editor_mode: "javascript",
+        starter: %{request: "return req.body", response: "return res.body"},
+        editor: AlterneraProxy.PluginWasmFramework.Editor
+      }
+
+      def init(settings), do: Language.init(@language, settings)
+      def load(settings), do: Language.load_step(@language, settings)
+      def call(inputs, opts, context), do: Language.call(@language, inputs, opts, context)
+
+  The plugin declares `directional: true, stoppable: true, run_in_task:
+  true, body_handles: true` and no `streams:`.
+
+  ## Settings
+
+  Close to Script's, so what a user knows carries over:
+
+    * `direction`: `request` or `response` (`answer` in an Implementation
+      of own steps, as Script);
+    * `source`: the script, at most 64 KiB of UTF-8, checked on save by
+      the module's `alternera_check` (a syntax error refuses the save with
+      its line); blank, the step does nothing;
+    * `target`, or the To list `targets` (`Plugin.Targets`): where the
+      returned value goes (the direction's whole body when neither is
+      given; a body target is a whole body, never a path in it), and
+      `outputs` rows, each a name the script sets in `outputs`;
+    * `reads_body`: whether the step holds its direction's body for the
+      script. Script works this out from its Lua text; a language step
+      declares it. On by default, since a body transform is the common
+      case; off, the step runs on the head and holds no body (unless its
+      target is its own whole body, which it then replaces without having
+      read it);
+    * `memory_limit`: `PluginWasmFramework.MemoryLimit`.
+
+  A step's time limit is not a setting here, as it is not in Script: the
+  call runs within the step's time left (`time_left_ms`).
+
+  ## What the script gets
+
+  The request frame's env (`PluginWasmFramework.Frame`): `req` (headers
+  with lower-case names, query, content type, the request facts a
+  template reads, `path_params`), in a response step `res` (headers,
+  content type, status), `vars`, `steps`, `input`, `context`, `err` in a
+  catch or On error, `own` (`req` or `res`), and `mode`: `string` when the
+  target takes a string (a body, a header, a query parameter), `value`
+  when it takes any JSON value (a variable). Each message has
+  `body_size`, nil when the step holds no body of it; the script reads a
+  held body through `body_read`. A response step does not hold the
+  request body.
+
+  ## Results, as `Plugins.Script` maps them
+
+    * a returned value goes to the target: a string for a string target
+      (any other JSON value there is `invalid_result`), any JSON value
+      for a variable; returning the whole body unchanged writes nothing;
+    * nothing returned leaves the target as it was (`{:skip,
+      :no_result}`);
+    * a content type with a whole body sets the message's
+      `Content-Type`; with any other target it is ignored;
+    * `outputs` are the step's `outputs` output, written by its To rows;
+      what it returned is its `body` output;
+    * `fail(type, message, status)` is that error, on purpose;
+    * a script error is `script_error` with its line (`line N: …`);
+    * a trap is `script_error`, `timeout` past the time left, and a
+      refused allocation (whatever the script did with it) is
+      `memory_limit`, naming the setting that applied;
+    * an unusable result is `invalid_result`;
+    * a host call's failure the script did not handle fails the step
+      with its type (`store_*`, `unresolved_variable`, a called
+      pipeline's).
+
+  After a read from a store marked secret the step marks every place it
+  wrote as secret and scrubs its failures (`HostCalls`, `Plugin.Provisional.SecretReads`),
+  as Script does. The guest's memory at the end of the call is the
+  step's summary `memory` ("21 of 32 MiB").
+
+  ## Memory and the held-bytes budget
+
+  Before the call the step claims what it brings into the call against
+  the application's held-bytes budget (`Plugin.Host.claim_held_bytes/2`,
+  one byte per byte: the request frame and the body it holds) and gives
+  it back after. The guest's own memory is not claimed: it is bounded per
+  call by the memory limit and the node's ceiling, and claiming the whole
+  limit for every call would refuse steps under load that use a fraction
+  of it. A refused claim fails the step as the application's own refusals
+  do (`Plugin.Host.claim_refusal/2`).
+  """
+
+  require Logger
+
+  alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.Error
+  alias AlterneraProxy.Plugin.Host
+  alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Analysis
+  alias AlterneraProxy.Plugin.Provisional.Calls
+  alias AlterneraProxy.Plugin.Provisional.Reads
+  alias AlterneraProxy.Plugin.Provisional.SecretReads
+  alias AlterneraProxy.Plugin.Provisional.Store
+  alias AlterneraProxy.Plugin.Signature
+  alias AlterneraProxy.Plugin.Targets
+  alias AlterneraProxy.Plugin.Variables
+  alias AlterneraProxy.PluginWasmFramework.Frame
+  alias AlterneraProxy.PluginWasmFramework.HostCalls
+  alias AlterneraProxy.PluginWasmFramework.MemoryLimit
+  alias AlterneraProxy.PluginWasmFramework.Modules
+  alias AlterneraProxy.PluginWasmFramework.Runtime
+
+  @enforce_keys [:plugin, :name, :module_path, :editor_mode, :starter, :editor]
+  defstruct [:plugin, :name, :module_path, :editor_mode, :starter, :editor]
+
+  @typedoc """
+  A language: its plugin module, the name a user sees ("JavaScript"),
+  the path of its built `.wasm`, its editor's highlighting mode, the
+  starter source for each side and the step editor.
+  """
+  @type t :: %__MODULE__{
+          plugin: module(),
+          name: String.t(),
+          module_path: Path.t(),
+          editor_mode: String.t(),
+          starter: %{request: String.t(), response: String.t()},
+          editor: AlterneraProxy.Plugin.editor()
+        }
+
+  @keys ~w(direction source target targets reads_body memory_limit)
+  @max_source_bytes 64 * 1024
+  # The runtime's deadline is the step's time left less this: wasmex
+  # answers nothing at a timeout, so the call ends a little after its
+  # deadline (`Runtime.Wasmex`), and the step must answer before the
+  # runner stops it at its time left: the 50 ms the runtime waits past
+  # its deadline, and room for a loaded node.
+  @deadline_margin_ms 200
+  @default_time_ms 10_000
+  @check_time_ms 2_000
+
+  ## Starting
+
+  @doc """
+  Compiles the language's module once on this node (`Modules.load/2`):
+  call it from the plugin package's application `start/2`, so the first
+  request does not wait 150 to 500 ms for it.
+  """
+  @spec load(t()) :: {:ok, Modules.t()} | {:error, String.t()}
+  def load(%__MODULE__{module_path: path}), do: Modules.load(path)
+
+  ## Settings
+
+  @doc "What a step produces: the returned value (`body`) and the named `outputs`."
+  @spec outputs() :: [AlterneraProxy.Plugin.output()]
+  def outputs do
+    [
+      %{
+        name: "body",
+        label: "Returned value",
+        description: "What the script returns, with the content type it sets",
+        kind: :body,
+        keyed?: false,
+        default?: true
+      },
+      %{
+        name: "outputs",
+        label: "Named value",
+        description: "A value the script sets in its outputs, by name",
+        kind: :value,
+        keyed?: true,
+        default?: false
+      }
+    ]
+  end
+
+  @doc "The largest source a step takes, in bytes."
+  @spec max_source_bytes() :: pos_integer()
+  def max_source_bytes, do: @max_source_bytes
+
+  @doc """
+  Checks a step's settings and prepares them (`AlterneraProxy.Plugin.init/1`),
+  the source compiled by the module's `alternera_check`.
+  """
+  @spec init(t(), term()) :: {:ok, map()} | {:error, [String.t()]}
+  def init(lang, settings), do: init(lang, settings, true)
+
+  @doc """
+  Prepares saved settings for a run (`AlterneraProxy.Plugin.load/1`) as
+  `init/2` does, without compiling the source again: it was checked when
+  it was saved, and a load prepares every step of a tenant's pipelines.
+  A source that no longer compiles fails its runs as a `script_error`.
+  """
+  @spec load_step(t(), term()) :: {:ok, map(), [String.t()]} | {:error, [String.t()]}
+  def load_step(lang, settings) do
+    with {:ok, opts} <- init(lang, settings, false), do: {:ok, opts, []}
+  end
+
+  defp init(%__MODULE__{} = lang, settings, check?) when is_map(settings) do
+    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+
+    with :ok <- known_keys(lang, settings),
+         {:ok, direction, access} <- direction(lang, settings["direction"]),
+         {:ok, reads_body?} <- reads_body(lang, settings["reads_body"]),
+         {:ok, memory} <- prefixed(MemoryLimit.parse(settings["memory_limit"], reads_body?), lang),
+         {:ok, target, rows} <- targets(lang, settings, direction, access),
+         {:ok, source} <- source(lang, settings["source"], check?) do
+      {:ok,
+       %{
+         direction: direction,
+         answer?: access == :answer,
+         source: source,
+         target: target,
+         target_row?:
+           target != nil and
+             (Map.has_key?(settings, "target") or Map.has_key?(settings, "targets")),
+         outputs: rows,
+         reads_body: reads_body?,
+         memory: memory
+       }}
+    else
+      {:error, messages} when is_list(messages) -> {:error, messages}
+      {:error, message} -> {:error, [message]}
+    end
+  end
+
+  defp init(%__MODULE__{name: name}, _settings, _check?),
+    do: {:error, ["#{name} settings must be an object"]}
+
+  defp known_keys(lang, settings) do
+    case Map.keys(settings) -- @keys do
+      [] ->
+        :ok
+
+      unknown ->
+        {:error, "Unknown #{lang.name} setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
+    end
+  end
+
+  defp direction(_lang, "request"), do: {:ok, :request, :request}
+  defp direction(_lang, "response"), do: {:ok, :response, :response}
+  defp direction(_lang, "answer"), do: {:ok, :request, :answer}
+  defp direction(lang, nil), do: {:error, "#{lang.name} needs a direction: request or response"}
+
+  defp direction(lang, other),
+    do: {:error, "#{lang.name} direction must be request or response, got #{inspect(other)}"}
+
+  defp reads_body(_lang, nil), do: {:ok, true}
+  defp reads_body(_lang, value) when is_boolean(value), do: {:ok, value}
+
+  defp reads_body(lang, other),
+    do: {:error, "#{lang.name}: reads_body is true or false, got #{inspect(other)}"}
+
+  defp prefixed({:error, message}, lang), do: {:error, "#{lang.name} " <> message}
+  defp prefixed(ok, _lang), do: ok
+
+  # The To list: its body row is the target, the rest outputs rows; without
+  # one, the single `target`, its direction's whole body by default.
+  defp targets(lang, %{"targets" => _rows} = settings, direction, access) do
+    case Targets.parse(settings, outputs(), access) do
+      {:ok, rows} ->
+        case Enum.split_with(rows, &(&1.output == "body")) do
+          {[], output_rows} ->
+            {:ok, nil, output_rows}
+
+          {[row], output_rows} ->
+            with {:ok, target} <- target(lang, Location.to_settings(row.to), direction, access),
+                 do: {:ok, target, output_rows}
+
+          {_several, _rows} ->
+            {:error, "#{lang.name}: the returned value goes to one place: one Result row"}
+        end
+
+      {:error, message} ->
+        {:error, "#{lang.name}: " <> message}
+    end
+  end
+
+  defp targets(lang, settings, direction, access) do
+    with {:ok, target} <- target(lang, settings["target"], direction, access),
+         do: {:ok, target, []}
+  end
+
+  defp target(_lang, nil, _direction, :answer), do: {:ok, %{in: :response_body, path: nil}}
+  defp target(_lang, nil, direction, _access), do: {:ok, own_location(direction)}
+
+  defp target(lang, settings, _direction, access) do
+    with {:ok, target} <- prefix_error(Location.parse(settings), "#{lang.name} target: "),
+         :ok <- whole_body(lang, target),
+         :ok <- prefix_error(Location.allowed(target, access, :write), "#{lang.name}: ") do
+      {:ok, target}
+    end
+  end
+
+  defp prefix_error({:error, message}, prefix), do: {:error, prefix <> message}
+  defp prefix_error(ok, _prefix), do: ok
+
+  defp whole_body(lang, %{in: kind, path: [_ | _]}) when kind in [:request_body, :response_body],
+    do:
+      {:error,
+       "#{lang.name} target: a script writes a whole body; to change one field, decode and encode the body in the script"}
+
+  defp whole_body(_lang, _target), do: :ok
+
+  defp source(_lang, nil, _check?), do: {:ok, nil}
+
+  defp source(lang, source, check?) when is_binary(source) do
+    cond do
+      String.trim(source) == "" ->
+        {:ok, nil}
+
+      byte_size(source) > @max_source_bytes ->
+        {:error,
+         "#{lang.name} source is #{byte_size(source)} bytes; at most #{@max_source_bytes}"}
+
+      not String.valid?(source) ->
+        {:error, "#{lang.name} source is not valid UTF-8"}
+
+      not check? ->
+        {:ok, source}
+
+      true ->
+        case check(lang, source) do
+          :ok ->
+            {:ok, source}
+
+          {:error, problems} ->
+            {:error, Enum.map(problems, &"#{lang.name} does not compile: #{&1}")}
+        end
+    end
+  end
+
+  defp source(lang, other, _check?),
+    do: {:error, "#{lang.name} source must be text, got #{inspect(other, limit: 3)}"}
+
+  @doc """
+  Compiles `source` without running it (the module's `alternera_check`):
+  `:ok`, or the problems as `"line N: message"`.
+  """
+  @spec check(t(), String.t()) :: :ok | {:error, [String.t()]}
+  def check(%__MODULE__{} = lang, source) do
+    limits = %{timeout_ms: @check_time_ms, memory_bytes: MemoryLimit.ceiling_mib() * 1_048_576}
+
+    with {:ok, module} <- load(lang),
+         {{:ok, json}, _stats, _state} <-
+           module.runtime.call(module.prepared, "alternera_check", source, limits, no_host()),
+         :ok <- Frame.decode_check(json) do
+      :ok
+    else
+      {:error, problems} when is_list(problems) ->
+        {:error, Enum.map(problems, fn {line, message} -> at_line(line, message) end)}
+
+      {:error, message} when is_binary(message) ->
+        {:error, ["the language module is not available: #{message}"]}
+
+      {other, _stats, _state} ->
+        {:error, ["the source could not be checked: #{failure_text(other)}"]}
+    end
+  end
+
+  defp no_host, do: Runtime.no_host()
+
+  defp at_line(nil, message), do: message
+  defp at_line(line, message), do: "line #{line}: #{message}"
+
+  @doc "`Response: JavaScript, 12 lines`."
+  @spec describe(t(), term()) :: String.t()
+  def describe(%__MODULE__{name: name}, settings) when is_map(settings) do
+    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+
+    direction =
+      case settings["direction"] do
+        direction when direction in ~w(request response) -> String.capitalize(direction)
+        "answer" -> "Answer"
+        _other -> "No direction"
+      end
+
+    lines =
+      case settings["source"] do
+        source when is_binary(source) and source != "" ->
+          count = source |> String.trim_trailing() |> String.split("\n") |> length()
+          "#{count} line#{if count == 1, do: "", else: "s"}"
+
+        _none ->
+          "no source"
+      end
+
+    "#{direction}: #{name}, #{lines}"
+  end
+
+  def describe(%__MODULE__{name: name}, _settings), do: "#{name}: none"
+
+  @doc "The settings a new step starts with on `side`: the language's starter."
+  @spec initial_settings(t(), :request | :response) :: map()
+  def initial_settings(%__MODULE__{starter: starter}, side),
+    do: %{"source" => Map.fetch!(starter, side), "reads_body" => true}
+
+  @doc "The settings schema (`AlterneraProxy.Plugin.settings_schema/0`)."
+  @spec settings_schema(t()) :: [AlterneraProxy.Plugin.schema_field()]
+  def settings_schema(%__MODULE__{name: name}) do
+    [
+      %{
+        key: "direction",
+        type: :enum,
+        required: true,
+        values: ~w(request response),
+        description:
+          "When the script runs: on the request, or on the response, where it reads the response too."
+      },
+      %{
+        key: "source",
+        configurable: false,
+        type: :string,
+        required: false,
+        description:
+          "The #{name} script, at most #{div(@max_source_bytes, 1024)} KiB; it must compile. It reads `req`, the request, and in a response step `res`, the response (headers with lower-case names, the content type, and the body through its reader when the step reads its body), `vars`, `steps`, `input` and `context`, and in a catch or On error `err`; it may set named values in `outputs`. What it returns goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nothing leaves the target as it was. Each call runs with the step's time left and the memory limit. Without a source the step does nothing."
+      },
+      %{
+        key: "reads_body",
+        configurable: false,
+        type: :boolean,
+        required: false,
+        description:
+          "Whether the step holds its direction's body for the script; on when absent. Off, the step runs on the message's head and holds no body."
+      },
+      %{
+        key: "memory_limit",
+        configurable: false,
+        type: :map,
+        required: false,
+        description:
+          ~s[The memory one call may use: {"mode": "flat", "mib": 32} (the default), or {"mode": "body", "factor": 8}, a multiple of the body the step holds, never under #{MemoryLimit.floor_mib()} MiB. This node allows at most #{MemoryLimit.ceiling_mib()} MiB per call.]
+      },
+      Location.schema_field(
+        "target",
+        "Where the returned value goes. Defaults to the whole body of the step's direction.",
+        false
+      ),
+      Targets.schema_field(
+        outputs(),
+        "The returned value goes to one place at most (a Result row); outputs rows each take a name the script sets in its outputs."
+      )
+    ]
+  end
+
+  @doc """
+  The errors a step may fail with (`AlterneraProxy.Plugin.raises/1`): the
+  limits', a script error, and `:others`, since the types a script's
+  `fail` names cannot be read from a source the proxy does not parse.
+  """
+  @spec raises(t(), map()) :: [String.t() | :others]
+  def raises(_lang, _settings),
+    do: ["script_error", "timeout", "memory_limit", "invalid_result", "body_too_large", :others]
+
+  @doc "As Script: a step that names no place, or whose To rows write the response, makes one."
+  @spec produces_response?(map()) :: boolean()
+  def produces_response?(settings) do
+    (not Map.has_key?(settings, "target") and not Map.has_key?(settings, "targets")) or
+      Analysis.rows_write_response?(settings)
+  end
+
+  ## What the proxy reads of a step
+
+  @doc """
+  `[]`: a script may call any pipeline by a name built at run time, and
+  the proxy cannot read the calls out of a source it does not parse. A
+  list, even empty, says the step calls with inputs the proxy cannot see
+  (`Plugin.Provisional.Analysis.pipelines_called/1`): no pipeline's input
+  is reported as never passed, and no pipeline counts as uncalled because
+  of it. Callees are found by name when the call runs, and a release
+  holds every pipeline of the tenant, so nothing needs the names ahead.
+  The cost: the flow draws no edge to a callee, and a renamed pipeline is
+  not renamed in the source.
+  """
+  @spec pipelines_called(map()) :: [String.t()]
+  def pipelines_called(_settings), do: []
+
+  @doc "True: a script may read a tenant variable by a name built at run time."
+  @spec tenant_vars_unseen?(map()) :: boolean()
+  def tenant_vars_unseen?(settings), do: source_of(settings) != nil
+
+  defp source_of(settings) do
+    case Map.get(settings, "source") || Map.get(settings, :source) do
+      source when is_binary(source) -> if String.trim(source) == "", do: nil, else: source
+      _none -> nil
+    end
+  end
+
+  ## The signature
+
+  @doc """
+  The step's signature (`AlterneraProxy.Plugin.signature/2`). Nothing can
+  be read from a source the proxy does not parse, so the step reads the
+  whole exchange (`reads_any`: the variables and step outputs as parts),
+  may read the tenant's variables by any name and hand on a secret's
+  reference. Its own body is read when `reads_body` is on or its target
+  is that whole body; with a whole-body target the step writes it and its
+  `Content-Type`.
+  """
+  @spec signature(map(), Signature.t()) :: Signature.t()
+  def signature(settings, derived) do
+    settings = Map.new(settings, fn {key, value} -> {to_string(key), value} end)
+    derived = %{derived | reads_any: true, tenant_vars: true, secret_references: true}
+
+    case place(settings) do
+      {direction, access, target} ->
+        own = own_location(direction)
+        reads_body? = settings["reads_body"] != false
+        body_reads = if reads_body? or target == own, do: [own], else: []
+
+        default =
+          if Map.has_key?(settings, "target") or Map.has_key?(settings, "targets"),
+            do: [],
+            else: Enum.reject([target], &is_nil/1)
+
+        %{
+          derived
+          | reads:
+              derived.reads ++
+                entries(body_reads) ++ [Signature.part_entry(:vars), Signature.part_entry(:steps)],
+            writes: derived.writes ++ entries(default) ++ entries(type_write(target, access))
+        }
+
+      :error ->
+        derived
+    end
+  end
+
+  # Where the returned value goes, from stored settings, without checking
+  # the source.
+  defp place(settings) do
+    lang = %__MODULE__{
+      plugin: nil,
+      name: "",
+      module_path: "",
+      editor_mode: "",
+      starter: %{},
+      editor: nil
+    }
+
+    with {:ok, direction, access} <- direction(lang, settings["direction"]),
+         {:ok, target, _rows} <- targets(lang, settings, direction, access) do
+      {direction, access, target}
+    else
+      _refused -> :error
+    end
+  end
+
+  defp entries(locations), do: Enum.map(locations, &%{location: &1, at: []})
+
+  defp type_write(%{in: body, path: nil}, access)
+       when body == :request_body or (body == :response_body and access != :request),
+       do: [content_type_header(body)]
+
+  defp type_write(_target, _access), do: []
+
+  defp content_type_header(:request_body), do: %{in: :request_headers, name: "Content-Type"}
+  defp content_type_header(:response_body), do: %{in: :response_headers, name: "Content-Type"}
+
+  defp own_location(:request), do: %{in: :request_body, path: nil}
+  defp own_location(:response), do: %{in: :response_body, path: nil}
+
+  defp own_phase(:request), do: :request_body
+  defp own_phase(:response), do: :response_body
+
+  ## A call
+
+  @doc """
+  Runs the step once (`AlterneraProxy.Plugin.call/3`). `context` may carry
+  `:runtime_limits` (`%{timeout_ms:, memory_bytes:}`) to replace the
+  call's limits, for a test.
+  """
+  @spec call(t(), Inputs.t(), map(), map()) :: term()
+  def call(_lang, _inputs, %{source: nil}, _context), do: {:skip, :no_script}
+
+  def call(%__MODULE__{} = lang, inputs, opts, context) do
+    case own_body(inputs, opts, context) do
+      {:ok, body} -> run(lang, inputs, opts, context, body)
+      {:error, failure} -> failure
+    end
+  end
+
+  # The step's own body, when it holds one: a binary or a `Plugin.Body`
+  # handle (the plugin takes `body_handles:`), nil otherwise.
+  defp own_body(inputs, %{direction: direction, reads_body: true}, context) do
+    if Map.get(context, :phase) == own_phase(direction) do
+      case Inputs.read(inputs, own_location(direction)) do
+        {:ok, body} when is_binary(body) ->
+          {:ok, body}
+
+        {:ok, {_kind, _a} = body} ->
+          {:ok, body}
+
+        {:ok, {:file, _path, _size} = body} ->
+          {:ok, body}
+
+        {:ok, nil} ->
+          {:ok, <<>>}
+
+        :missing ->
+          {:ok, <<>>}
+
+        {:error, {:claim_refused, kind, message}} ->
+          {:error, claim_refused(kind, message, context)}
+
+        {:error, message} ->
+          {:error, {:error, :script_error, "the body could not be read: #{message}"}}
+      end
+    else
+      {:ok, nil}
+    end
+  end
+
+  defp own_body(_inputs, _opts, _context), do: {:ok, nil}
+
+  defp run(lang, inputs, opts, context, body) do
+    view = Inputs.view(inputs)
+    target = opts.target
+    whole_body? = target == own_location(opts.direction)
+    mode = if string_target?(target), do: :string, else: :value
+    body_bytes = if body, do: Body.size(Body.wrap(body)), else: 0
+    limits = limits(opts, context, body_bytes)
+
+    with {:ok, module} <- module(lang),
+         {:ok, frame} <- frame(opts, context, view, body, mode) do
+      case Host.claim_held_bytes(IO.iodata_length(frame) + body_bytes, 1) do
+        {:ok, claim} ->
+          try do
+            started = System.monotonic_time(:microsecond)
+            host = host(opts, context, body, limits, mode)
+
+            {result, stats, state} =
+              module.runtime.call(module.prepared, "alternera_run", frame, limits, host)
+
+            HostCalls.close(state)
+
+            elapsed = System.monotonic_time(:microsecond) - started
+
+            result
+            |> settle(lang, opts, context, state, %{
+              target: target,
+              whole_body?: whole_body?,
+              body: HostCalls.held_body(state, side(opts.direction)) || body,
+              mode: mode,
+              limits: limits,
+              stats: stats,
+              elapsed: elapsed
+            })
+            |> after_calls(state)
+          after
+            Host.release_held_bytes(claim)
+          end
+
+        {:error, kind, message} ->
+          claim_refused(kind, message, context)
+      end
+    else
+      {:error, message} when is_binary(message) ->
+        warn(lang, context, "could not run: #{message}")
+        {:error, :script_error, "the #{lang.name} module could not run the script: #{message}"}
+    end
+  end
+
+  defp module(lang) do
+    case load(lang) do
+      {:ok, module} -> {:ok, module}
+      {:error, message} -> {:error, "the language module is not available (#{message})"}
+    end
+  end
+
+  defp side(:request), do: :request
+  defp side(:response), do: :response
+
+  # The runtime's limits: the step's time left less the margin wasmex's
+  # timeout needs, and the memory setting on this body.
+  defp limits(opts, context, body_bytes) do
+    time_left = Map.get(context, :time_left_ms) || @default_time_ms
+
+    timeout =
+      if time_left > 2 * @deadline_margin_ms,
+        do: time_left - @deadline_margin_ms,
+        else: max(div(time_left, 2), 1)
+
+    Map.merge(
+      %{timeout_ms: timeout, memory_bytes: MemoryLimit.bytes(opts.memory, body_bytes)},
+      Map.get(context, :runtime_limits) || %{}
+    )
+  end
+
+  defp frame(opts, context, view, body, mode) do
+    Frame.request(opts.source, env(opts, context, view, body, mode))
+  end
+
+  defp host(opts, context, body, limits, mode) do
+    own = side(opts.direction)
+
+    state =
+      HostCalls.new(
+        access: store_access(context),
+        tenant_vars: Map.get(context, :tenant_vars),
+        calls: Calls.start(context),
+        after_call: &after_call(&1, opts, context, mode),
+        bodies: %{request: nil, response: nil} |> Map.put(own, body),
+        own: own,
+        max_value_bytes: limits.memory_bytes,
+        deadline: System.monotonic_time(:millisecond) + limits.timeout_ms,
+        context: context
+      )
+
+    %{state: state, call: &HostCalls.call/3, body: &HostCalls.body/4}
+  end
+
+  # A pipeline test run's script uses the run's private store, and writes
+  # to it; a preview or a dry run writes nothing.
+  defp store_access(context) do
+    scoped = Map.get(context, :store_tenant)
+
+    case scoped || Map.get(context, :tenant_id) do
+      tenant when is_binary(tenant) ->
+        %{tenant_id: tenant, dry_run?: Map.get(context, :dry_run?) == true and is_nil(scoped)}
+
+      _none ->
+        nil
+    end
+  end
+
+  # What the script reads from then on after a `pipeline.call`: the
+  # exchange the call left, and the body the callee left in the step's own
+  # phase.
+  defp after_call(reply, opts, context, mode) do
+    view = Map.get(reply, :view) || %{}
+    current = Map.get(reply, :current)
+    body = if is_binary(current), do: current
+
+    context =
+      if Map.has_key?(reply, :content_type),
+        do: Map.put(context, :content_type, reply.content_type),
+        else: context
+
+    env = env(opts, context, view, body, mode)
+    {Map.take(env, ["req", "res", "vars"]), body}
+  end
+
+  ## The env
+
+  defp env(opts, context, view, body, mode) do
+    {own, req, res} =
+      case opts.direction do
+        :request ->
+          {"req", message(Map.get(view, :request), body, context, :request), nil}
+
+        :response ->
+          {"res", message(Map.get(view, :request), nil, %{}, :request),
+           message(Map.get(view, :response), body, context, :response)}
+      end
+
+    %{
+      "own" => own,
+      "mode" => Atom.to_string(mode),
+      "req" => with_facts(req, view),
+      "res" => res,
+      "vars" => Map.delete(Map.get(view, :vars) || %{}, Location.outer_key()),
+      "steps" => Map.get(view, :steps) || %{},
+      "input" => Map.get(view, :input) || %{},
+      "context" => Map.get(view, :context) || %{},
+      "err" => error_map(Map.get(context, :error))
+    }
+  end
+
+  defp message(head, body, context, side) do
+    headers = Location.headers(head)
+
+    content_type =
+      case Map.fetch(context, :content_type) do
+        {:ok, value} when is_binary(value) -> value
+        _none -> Map.get(headers, "content-type")
+      end
+
+    base = %{
+      "headers" => headers,
+      "content_type" => content_type,
+      "body_size" => body && Body.size(Body.wrap(body))
+    }
+
+    case side do
+      :request -> Map.put(base, "query", Location.query(head))
+      :response -> Map.put(base, "status", head && Map.get(head, :status))
+    end
+  end
+
+  defp with_facts(message, view) do
+    request = Map.get(view, :request)
+
+    Variables.request_facts()
+    |> Enum.reduce(message, &Map.put(&2, Atom.to_string(&1), Variables.request_fact(&1, request)))
+    |> Map.put("path_params", (request && Map.get(request, :path_params)) || %{})
+  end
+
+  defp error_map(nil), do: nil
+  defp error_map(error), do: error |> Reads.error_map() |> Map.delete("pipeline_id")
+
+  # A body, a header or a query parameter takes a string; a variable any
+  # JSON value, the response status a number.
+  defp string_target?(nil), do: false
+  defp string_target?(%{in: kind}) when kind in [:vars, :outer, :context], do: false
+  defp string_target?(%{in: :response_status}), do: false
+  defp string_target?(_target), do: true
+
+  ## The result
+
+  defp settle({:ok, reply}, lang, opts, context, state, run) do
+    case Frame.decode_reply(reply) do
+      {:error, message} ->
+        warn(lang, context, "answered what the proxy cannot read: #{message}")
+
+        {:error, :script_error,
+         "the #{lang.name} module answered what the proxy cannot read: #{message}"}
+
+      decoded ->
+        decoded
+        |> replied(lang, opts, context, state, run)
+        |> with_memory(run)
+    end
+  end
+
+  defp settle({:error, {:trap, message}}, lang, _opts, context, state, run) do
+    text = message |> String.split("\n", parts: 2) |> hd() |> trap_text()
+    text = SecretReads.withhold(text, state.marks)
+    warn(lang, context, "stopped: #{text}")
+    {:error, :script_error, "the script stopped: #{text}"} |> with_memory(run)
+  end
+
+  defp settle(:timeout, lang, _opts, context, _state, run) do
+    warn(lang, context, "ran past its #{run.limits.timeout_ms} ms limit and was stopped")
+
+    {:error, :timeout,
+     "the script ran past its #{run.limits.timeout_ms} ms limit and was stopped"}
+  end
+
+  defp settle(:memory_limit, lang, opts, context, _state, run),
+    do: memory_failure(lang, opts, context, run)
+
+  # A trap's message as the runtime words it, without its frame list.
+  defp trap_text(text) do
+    case Regex.run(~r/wasm trap: ([^)]*)\)?/, text) do
+      [_whole, reason] -> reason
+      nil -> text
+    end
+  end
+
+  defp replied(:allocation_refused, lang, opts, context, _state, run),
+    do: memory_failure(lang, opts, context, run)
+
+  defp replied({:returned, value, content_type, outputs}, lang, opts, context, state, run) do
+    case returned_value(value, run.mode) do
+      {:ok, value} ->
+        value
+        |> written(content_type, opts, run)
+        |> put_values(value, outputs)
+        |> mark_secret(state.marks, opts)
+
+      {:error, message} ->
+        warn(lang, context, "returned an unusable value: #{message}")
+        {:error, :invalid_result, SecretReads.scrub(message, state.marks)}
+    end
+  end
+
+  defp replied({:nothing, outputs}, _lang, opts, _context, state, _run) do
+    {:skip, :no_result}
+    |> put_values(nil, outputs)
+    |> mark_secret(state.marks, opts)
+  end
+
+  defp replied({:failed, type, message, status, _outputs}, _lang, _opts, _context, state, _run) do
+    type = SecretReads.scrub_type(type, state.marks)
+    type = if Error.valid_type?(type), do: type, else: "failed"
+    message = SecretReads.scrub(message, state.marks)
+
+    if is_integer(status) and status in 100..599,
+      do: {:error, type, message, %{status: status, on_purpose: true}},
+      else: {:error, type, message, %{on_purpose: true}}
+  end
+
+  defp replied({:script_error, message, line, _outputs}, lang, _opts, context, state, _run) do
+    text = message |> SecretReads.withhold(state.marks) |> then(&at_line(line, &1))
+    warn(lang, context, "failed: #{text}")
+    {:error, :script_error, text}
+  end
+
+  defp replied({:invalid_result, message, _outputs}, lang, _opts, context, state, _run) do
+    message = SecretReads.scrub(message, state.marks)
+    warn(lang, context, "returned an unusable value: #{message}")
+    {:error, :invalid_result, message}
+  end
+
+  # A host call's failure the script did not handle: its type, scrubbed
+  # (`HostCalls` scrubbed its message when it failed).
+  defp replied({:host_error, type, message, _outputs}, lang, _opts, context, state, _run) do
+    type = SecretReads.scrub_type(type, state.marks)
+    type = if Error.valid_type?(type), do: type, else: "failed"
+    message = SecretReads.scrub(message, state.marks)
+    warn(lang, context, "failed on a host call: #{type}: #{message}")
+    {:error, type, message}
+  end
+
+  defp memory_failure(lang, opts, context, run) do
+    used = MemoryLimit.usage(run.stats.memory_bytes, run.limits.memory_bytes)
+
+    applied =
+      case opts.memory do
+        {:flat, _mib} = flat ->
+          MemoryLimit.describe(flat)
+
+        body ->
+          "#{MemoryLimit.describe(body)}, #{div(run.limits.memory_bytes + 1_048_575, 1_048_576)} MiB on this body"
+      end
+
+    message =
+      "the script went over its memory limit (#{applied}) and was stopped; raise the step's Memory limit"
+
+    warn(lang, context, "went over its memory limit (#{used}) and was stopped")
+    {:error, :memory_limit, message}
+  end
+
+  # A string target takes a string: raw bytes, or a JSON string. A value
+  # target takes any JSON value; raw bytes are a string.
+  defp returned_value({:raw, bytes}, _mode), do: {:ok, bytes}
+  defp returned_value({:json, value}, :value), do: {:ok, value}
+  defp returned_value({:json, value}, :string) when is_binary(value), do: {:ok, value}
+
+  defp returned_value({:json, value}, :string),
+    do:
+      {:error,
+       "a body, a header or a query parameter takes a string; the script returned #{kind(value)}: encode it as JSON text first"}
+
+  defp kind(value) when is_map(value) or is_struct(value, Jason.OrderedObject), do: "an object"
+  defp kind(value) when is_list(value), do: "an array"
+  defp kind(value) when is_number(value), do: "a number"
+  defp kind(value) when is_boolean(value), do: "a boolean"
+  defp kind(nil), do: "null"
+
+  # The write of the value to its place (unless a To row writes it, or it
+  # is the whole body unchanged), and beside a whole body its content type.
+  defp written(value, content_type, opts, run) do
+    type = written_type(content_type, opts, run)
+    type_write = if type, do: [{content_type_header(run.target.in), type}], else: []
+    {:ok, value_write(value, opts, run) ++ type_write, written_summary(type, run)}
+  end
+
+  defp value_write(_value, %{target_row?: true}, _run), do: []
+  defp value_write(_value, _opts, %{target: nil}), do: []
+
+  defp value_write(value, _opts, run) do
+    if run.whole_body? and same_body?(value, run.body), do: [], else: [{run.target, value}]
+  end
+
+  # A content type counts beside a whole body (an answer's response body
+  # included); with any other target it is ignored.
+  defp written_type(type, opts, run) when is_binary(type) and type != "" do
+    if run.whole_body? or (opts.answer? and run.target == %{in: :response_body, path: nil}),
+      do: type
+  end
+
+  defp written_type(_type, _opts, _run), do: nil
+
+  defp written_summary(type, run) do
+    summary = %{time_us: run.elapsed}
+
+    summary =
+      if run.target && not run.whole_body?,
+        do: Map.put(summary, :target, Location.describe(run.target)),
+        else: summary
+
+    if type, do: Map.put(summary, :content_type, type), else: summary
+  end
+
+  defp same_body?(value, body) when is_binary(body), do: value == body
+  defp same_body?(value, {:inline, body}), do: value == body
+  defp same_body?(_value, _body), do: false
+
+  # What the script returned and set in `outputs` are the step's `body` and
+  # `outputs` outputs.
+  defp put_values(result, returned, outputs) do
+    values =
+      %{}
+      |> then(&if(is_nil(returned), do: &1, else: Map.put(&1, "body", returned)))
+      |> then(&if(outputs == %{}, do: &1, else: Map.put(&1, "outputs", outputs)))
+
+    case result do
+      _result when values == %{} -> result
+      {:ok, writes, summary} -> {:ok, writes, summary, %{outputs: values}}
+      {:skip, _reason} -> {:ok, [], %{}, %{outputs: values}}
+      other -> other
+    end
+  end
+
+  # After a read from a secret store every place the step wrote is marked:
+  # the variables, context names and outer parameters its target and To
+  # rows write, and its `body` and `outputs` outputs.
+  defp mark_secret(result, marks, opts) do
+    if SecretReads.read?(marks), do: marked(result, opts), else: result
+  end
+
+  defp marked({:ok, writes, summary}, opts), do: {:ok, writes, secret_summary(summary, opts)}
+
+  defp marked({:ok, writes, summary, extra}, opts),
+    do: {:ok, writes, secret_summary(summary, opts), extra}
+
+  defp marked(result, _opts), do: result
+
+  defp secret_summary(summary, opts) do
+    mark = Store.secret_mark()
+
+    vars =
+      for %{in: kind} = to <- [opts.target | Enum.map(opts.outputs, & &1.to)],
+          kind in [:vars, :context, :outer],
+          into: %{},
+          do: {Location.mark_key(to), mark}
+
+    summary
+    |> Map.put(:secret_outputs, true)
+    |> Map.update(:header_vars, vars, &Map.merge(&1, vars))
+    |> Map.put(:header_outputs, %{"body" => mark, "outputs" => mark})
+  end
+
+  defp with_memory({:ok, writes, summary}, run), do: {:ok, writes, memory_summary(summary, run)}
+
+  defp with_memory({:ok, writes, summary, extra}, run),
+    do: {:ok, writes, memory_summary(summary, run), extra}
+
+  defp with_memory(result, _run), do: result
+
+  defp memory_summary(summary, run),
+    do:
+      Map.put(
+        summary,
+        :memory,
+        MemoryLimit.usage(run.stats.memory_bytes, run.limits.memory_bytes)
+      )
+
+  # What the calls left joins the result as `calls`: the runner goes on
+  # from the exchange after them. A skip after a call that changed
+  # nothing stays a skip.
+  defp after_calls(result, %{called?: true, calls: calls}) do
+    case result do
+      {:error, _type, _message} = error -> error
+      {:error, _type, _message, _extra} = error -> error
+      {:skip, _reason} -> {:ok, [], %{}, %{calls: calls}}
+      {:ok, writes, summary} -> {:ok, writes, summary, %{calls: calls}}
+      {:ok, writes, summary, extra} -> {:ok, writes, summary, Map.put(extra, :calls, calls)}
+    end
+  end
+
+  defp after_calls(result, _state), do: result
+
+  # A refused claim answered as the application answers its own.
+  defp claim_refused(kind, message, context) do
+    {type, extras} = Map.pop!(Host.claim_refusal(kind, Map.get(context, :phase)), :type)
+    {:error, type, message, extras}
+  end
+
+  defp failure_text({:error, {:trap, message}}), do: trap_text(message)
+  defp failure_text(other), do: inspect(other)
+
+  defp warn(lang, context, what) do
+    Logger.warning(
+      "#{lang.name} step #{Map.get(context, :step)} of pipeline #{inspect(Map.get(context, :pipeline_name))} " <>
+        "(#{Map.get(context, :pipeline_id)}), tenant #{Map.get(context, :tenant_id)}, " <>
+        "#{Map.get(context, :phase)}: the script #{what}"
+    )
+  end
+end
