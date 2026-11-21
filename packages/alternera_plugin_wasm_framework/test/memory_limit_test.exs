@@ -5,13 +5,15 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimitTest do
 
   @mib 1_048_576
 
-  test "the default is Flat 32 MiB" do
-    assert MemoryLimit.parse(nil, true) == {:ok, {:flat, 32}}
-    assert MemoryLimit.bytes({:flat, 32}, 0) == 32 * @mib
+  test "the default is Flat 4 MiB" do
+    assert MemoryLimit.parse(nil, true) == {:ok, {:flat, 4}}
+    assert MemoryLimit.bytes({:flat, 4}, 0) == 4 * @mib
   end
 
   test "Body × starts at 8, never gives less than the floor nor more than the ceiling" do
     assert MemoryLimit.parse(%{"mode" => "body"}, true) == {:ok, {:body, 8}}
+    assert MemoryLimit.parse(%{"mode" => "body"}, true, 12) == {:ok, {:body, 12}}
+    assert MemoryLimit.parse(%{"mode" => "body", "factor" => 5}, true, 12) == {:ok, {:body, 5}}
     assert MemoryLimit.bytes({:body, 8}, 0) == 8 * @mib
     assert MemoryLimit.bytes({:body, 8}, 4 * @mib) == 32 * @mib
     assert MemoryLimit.bytes({:body, 8}, 100 * @mib) == MemoryLimit.ceiling_mib() * @mib

@@ -61,6 +61,7 @@ import { jsonSchemaExtensions } from "./lua_editor/json_schema";
 import { jsonSchemaYamlExtensions } from "./lua_editor/json_schema_yaml";
 import { pastedJson, pasteEdit } from "./lua_editor/paste_json";
 import { findExtension, find as findInView } from "./lua_editor/find";
+import { registeredMode } from "./lua_editor/registered_modes";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -934,6 +935,17 @@ function languageExtensions(
     ];
   }
 
+  // A language a plugin registered (lua_editor/registered_modes.js), such
+  // as a language step's source on the WebAssembly framework: its colouring
+  // only. Script's completions and docs name `req`, `res` and its helper
+  // tables, which those steps do not have.
+  const registered = registeredMode(language);
+  if (registered) return [StreamLanguage.define(registered.parser)];
+
+  // A language neither this editor nor a plugin knows: plain text, never
+  // Script's Lua.
+  if (language && language !== "lua" && language !== "lua_mock") return [];
+
   const scriptContext = language === "lua_mock" ? "mock" : "step";
 
   return [
@@ -1157,9 +1169,16 @@ function create({
       if (view.state.readOnly) return "skipped";
       const current = view.state.doc.toString();
       if (current.trim() === "") return "done";
-      if (!language || language === "lua" || language === "lua_mock") {
+      const registered = registeredMode(language);
+      // A registered language is formatted only by the worker its step
+      // editor names; without one there is nothing to format it with.
+      if (registered && !formatWorkerSrc) return "skipped";
+      // Nor is a language neither this editor nor a plugin knows.
+      if (!registered && language && !OWN_LANGUAGES.has(language) && !TEXT_LANGUAGES[language]) return "skipped";
+      const syntax = WORKER_FORMATTED[language || "lua"] || (registered && (registered.formatSyntax || "default"));
+      if (syntax) {
         if (!formatWorkerSrc) return "failed";
-        return formatLua(formatWorkerSrc, current).then(({ source, error }) => {
+        return formatInWorker(formatWorkerSrc, current, syntax).then(({ source, error }) => {
           if (error !== undefined) return error;
           if (view.state.readOnly || view.state.doc.toString() !== current) return "skipped";
           if (source !== current) {
@@ -1392,40 +1411,61 @@ function completionRowTitles(event) {
 
 document.addEventListener("mouseover", completionRowTitles);
 
-// One StyLua worker (assets/js/lua_format_worker.js) per page, started the
-// first time Lua is formatted. Resolves to {source}, or {error} with
-// "invalid" (StyLua could not parse it) or "failed" (it could not run).
-let formatWorker = null;
-let formatSeq = 0;
-const formatPending = new Map();
+// The editor's own languages a format worker formats, and the syntax it is
+// told: Script's Lua, as Luerl runs Lua 5.3, by StyLua
+// (assets/js/lua_format_worker.js). A registered language
+// (lua_editor/registered_modes.js) is formatted by the worker its step
+// editor names in `data-format-worker-src`, told its `formatSyntax`
+// ("default" without one): the Lua 5.4 step's StyLua with "lua54", the
+// JavaScript step's assets/js/js_format_worker.js.
+const WORKER_FORMATTED = { lua: "lua53", lua_mock: "lua53" };
 
-function formatLua(workerSrc, source) {
-  if (!formatWorker) {
-    // The constructor throws when the page may not start it (a CSP
-    // worker-src, a bad URL): that is a formatter that could not run.
-    try {
-      formatWorker = new Worker(workerSrc);
-    } catch (err) {
-      console.error("LuaEditor: could not start the format worker", err);
-      return Promise.resolve({ error: "failed" });
-    }
-    formatWorker.onmessage = ({ data }) => {
-      const resolve = formatPending.get(data.id);
-      formatPending.delete(data.id);
-      if (resolve) resolve(data);
-    };
-    formatWorker.onerror = (event) => {
-      console.error("LuaEditor: the format worker failed", event.message || event);
-      for (const resolve of formatPending.values()) resolve({ error: "failed" });
-      formatPending.clear();
-      formatWorker.terminate();
-      formatWorker = null;
-    };
+// The languages this editor knows itself, besides TEXT_LANGUAGES; any other
+// is a registered one or plain text.
+const OWN_LANGUAGES = new Set(["lua", "lua_mock", "json_template", "json_schema", "json_schema_yaml", "yaml"]);
+
+// One worker per worker URL per page, started the first time its language
+// is formatted. Resolves to {source}, or {error} with "invalid" (the
+// formatter could not parse it) or "failed" (it could not run).
+const formatWorkers = new Map();
+let formatSeq = 0;
+
+function formatWorker(workerSrc) {
+  const known = formatWorkers.get(workerSrc);
+  if (known) return known;
+  // The constructor throws when the page may not start it (a CSP
+  // worker-src, a bad URL): that is a formatter that could not run.
+  let worker;
+  try {
+    worker = new Worker(workerSrc);
+  } catch (err) {
+    console.error("LuaEditor: could not start the format worker", err);
+    return null;
   }
+  const entry = { worker, pending: new Map() };
+  worker.onmessage = ({ data }) => {
+    const resolve = entry.pending.get(data.id);
+    entry.pending.delete(data.id);
+    if (resolve) resolve(data);
+  };
+  worker.onerror = (event) => {
+    console.error("LuaEditor: the format worker failed", event.message || event);
+    for (const resolve of entry.pending.values()) resolve({ error: "failed" });
+    entry.pending.clear();
+    worker.terminate();
+    formatWorkers.delete(workerSrc);
+  };
+  formatWorkers.set(workerSrc, entry);
+  return entry;
+}
+
+function formatInWorker(workerSrc, source, syntax) {
+  const entry = formatWorker(workerSrc);
+  if (!entry) return Promise.resolve({ error: "failed" });
   const id = ++formatSeq;
   return new Promise((resolve) => {
-    formatPending.set(id, resolve);
-    formatWorker.postMessage({ id, source });
+    entry.pending.set(id, resolve);
+    entry.worker.postMessage({ id, source, syntax });
   });
 }
 

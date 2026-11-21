@@ -869,6 +869,14 @@ config :esbuild,
       ~w(js/lua_format_worker.js --bundle --target=es2022 --loader:.wasm=file --asset-names=[name]-[hash] --public-path=/assets/js --outdir=../priv/static/assets/js),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
+  ],
+  # The JavaScript step's Format button: a JavaScript formatter (plain JS,
+  # ~130 KB gzipped) in a Web Worker, fetched only when Format is first
+  # pressed on such a step.
+  js_format_worker: [
+    args: ~w(js/js_format_worker.js --bundle --target=es2022 --outdir=../priv/static/assets/js),
+    cd: Path.expand("../assets", __DIR__),
+    env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]
 
 # Configure tailwind (the version is required)

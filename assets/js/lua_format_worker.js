@@ -12,7 +12,8 @@
 // (config :esbuild, :lua_format_worker) and fetched the first time a
 // message arrives. StyLua spreads a long call one argument per line;
 // `obj(...)`'s keys and values are then put back in pairs
-// (lua_editor/lua_pairs.js). Messages: {id, source} in; {id, source} or
+// (lua_editor/lua_pairs.js). Messages: {id, source, syntax} in (syntax
+// "lua53", the default, or "lua54"); {id, source} or
 // {id, error} out, where error is "invalid" when StyLua cannot parse the
 // source and "failed" when it could not load or run (logged here).
 
@@ -38,17 +39,18 @@ function load() {
   return ready;
 }
 
-// Luerl runs Lua 5.3; the starter scripts indent by two spaces.
-function config() {
+// Script's Luerl runs Lua 5.3, the Lua 5.4 step 5.4 (`syntax` "lua54");
+// the starter scripts indent by two spaces.
+function config(syntax) {
   const cfg = Config.new();
-  cfg.syntax = LuaVersion.Lua53;
+  cfg.syntax = syntax === "lua54" ? LuaVersion.Lua54 : LuaVersion.Lua53;
   cfg.indent_type = IndentType.Spaces;
   cfg.indent_width = 2;
   return cfg;
 }
 
 self.onmessage = async ({ data }) => {
-  const { id, source } = data;
+  const { id, source, syntax } = data;
   try {
     await load();
   } catch (err) {
@@ -58,7 +60,7 @@ self.onmessage = async ({ data }) => {
   }
 
   try {
-    const formatted = formatCode(source, config(), undefined, OutputVerification.Full);
+    const formatted = formatCode(source, config(syntax), undefined, OutputVerification.Full);
     self.postMessage({ id, source: pairObjArgs(formatted) });
   } catch (err) {
     const message = String(err && err.message ? err.message : err);

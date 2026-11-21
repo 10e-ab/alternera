@@ -5,14 +5,19 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimit do
   the step says it, where whoever edits the pipeline sees it, and it
   travels with the step in exports and releases.
 
-      %{"mode" => "flat", "mib" => 32}      # Flat: a number of MiB
+      %{"mode" => "flat", "mib" => 4}       # Flat: a number of MiB
       %{"mode" => "body", "factor" => 8}    # Body ×: a multiple of the body
 
-    * **Flat** (`"flat"`), the default at 32 MiB.
+    * **Flat** (`"flat"`), the default at 4 MiB: a field-for-field JSON
+      transform measured about 2 MiB on a 100 KB body and 6 MiB on a
+      500 KB one, so the default holds bodies up to about 300 KB; a step
+      with larger ones raises it or takes Body ×.
     * **Body ×** (`"body"`): a multiple of the size of the body the step
       holds in its direction (the body only, not variables or inputs),
-      from 8 when someone switches to it (both interpreters measured
-      about seven times a decoded JSON body), never under a floor of
+      from the language's starting multiple when someone switches to it
+      (`%Language{body_factor: …}`, 8 unless the language says
+      otherwise: Lua measured about seven times a decoded JSON body,
+      JavaScript about ten, so it starts at 12), never under a floor of
       8 MiB: a multiple of an empty body is nothing, and an interpreter
       needs a few MiB to start. A step that holds no body (`reads_body`
       off) offers Flat only.
@@ -28,7 +33,7 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimit do
   """
 
   @mib 1_048_576
-  @default_mib 32
+  @default_mib 4
   @default_factor 8
   @floor_mib 8
   @default_ceiling_mib 128
@@ -37,11 +42,11 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimit do
   @typedoc "A checked setting."
   @type t :: {:flat, pos_integer()} | {:body, pos_integer()}
 
-  @doc "The setting a step without one has: Flat, 32 MiB."
+  @doc "The setting a step without one has: Flat, 4 MiB."
   @spec default() :: t()
   def default, do: {:flat, @default_mib}
 
-  @doc "The multiple Body × starts at."
+  @doc "The multiple Body × starts at for a language that names none."
   @spec default_factor() :: pos_integer()
   def default_factor, do: @default_factor
 
@@ -60,12 +65,16 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimit do
 
   @doc """
   Checks a stored setting (nil is the default). `reads_body?` says whether
-  the step holds a body, without which Body × means nothing.
+  the step holds a body, without which Body × means nothing;
+  `default_factor` is the multiple a Body × setting without one takes,
+  the language's.
   """
-  @spec parse(term(), boolean()) :: {:ok, t()} | {:error, String.t()}
-  def parse(nil, _reads_body?), do: {:ok, default()}
+  @spec parse(term(), boolean(), pos_integer()) :: {:ok, t()} | {:error, String.t()}
+  def parse(setting, reads_body?, default_factor \\ @default_factor)
 
-  def parse(%{"mode" => "flat"} = setting, _reads_body?) do
+  def parse(nil, _reads_body?, _default_factor), do: {:ok, default()}
+
+  def parse(%{"mode" => "flat"} = setting, _reads_body?, _default_factor) do
     with :ok <- known_keys(setting, ~w(mode mib)) do
       case Map.get(setting, "mib", @default_mib) do
         mib when is_integer(mib) and mib >= 1 ->
@@ -79,14 +88,14 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimit do
     end
   end
 
-  def parse(%{"mode" => "body"}, false),
+  def parse(%{"mode" => "body"}, false, _default_factor),
     do:
       {:error,
        "Memory limit: Body × needs the step to hold its body (Reads body); use a Flat limit"}
 
-  def parse(%{"mode" => "body"} = setting, true) do
+  def parse(%{"mode" => "body"} = setting, true, default_factor) do
     with :ok <- known_keys(setting, ~w(mode factor)) do
-      case Map.get(setting, "factor", @default_factor) do
+      case Map.get(setting, "factor", default_factor) do
         factor when is_integer(factor) and factor >= 1 and factor <= @max_factor ->
           {:ok, {:body, factor}}
 
@@ -97,13 +106,13 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimit do
     end
   end
 
-  def parse(%{"mode" => other}, _reads_body?),
+  def parse(%{"mode" => other}, _reads_body?, _default_factor),
     do: {:error, "Memory limit: the mode is flat or body, got #{inspect(other)}"}
 
-  def parse(other, _reads_body?),
+  def parse(other, _reads_body?, _default_factor),
     do:
       {:error,
-       ~s(Memory limit: an object with a mode, {"mode": "flat", "mib": 32} or {"mode": "body", "factor": 8}; got #{inspect(other, limit: 5)})}
+       ~s(Memory limit: an object with a mode, {"mode": "flat", "mib": 4} or {"mode": "body", "factor": 8}; got #{inspect(other, limit: 5)})}
 
   defp known_keys(setting, keys) do
     case Map.keys(setting) -- keys do
@@ -127,7 +136,7 @@ defmodule AlterneraProxy.PluginWasmFramework.MemoryLimit do
   def bytes({:body, factor}, body_bytes),
     do: (factor * body_bytes) |> max(@floor_mib * @mib) |> min(ceiling_mib() * @mib)
 
-  @doc ~S(The setting in words, for a failure and the step's list: "Flat 32 MiB", "Body × 8".)
+  @doc ~S(The setting in words, for a failure and the step's list: "Flat 4 MiB", "Body × 8".)
   @spec describe(t()) :: String.t()
   def describe({:flat, mib}), do: "Flat #{mib} MiB"
   def describe({:body, factor}), do: "Body × #{factor}"

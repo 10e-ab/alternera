@@ -206,7 +206,7 @@ defmodule AlterneraProxy.PluginWasmFramework.LanguageTest do
   describe "limits" do
     test "the summary says the memory used of the limit" do
       {:ok, _body, summary, _extras} = run(%{"source" => "return y"}, :request_body, "x")
-      assert summary.memory =~ ~r/^\d+ of 32 MiB$/
+      assert summary.memory =~ ~r/^\d+ of 4 MiB$/
     end
 
     test "Body × gives a multiple of the body, never under the floor" do
@@ -227,6 +227,15 @@ defmodule AlterneraProxy.PluginWasmFramework.LanguageTest do
 
       assert {:error, :memory_limit, message} = result
       assert message =~ "Body × 8, 8 MiB on this body"
+      refute message =~ "pick Body ×"
+    end
+
+    test "a Flat memory failure points at Body ×" do
+      assert {:error, :memory_limit, message} =
+               run(%{"source" => "grow"}, :request_body, "x")
+
+      assert message =~ "(Flat 4 MiB)"
+      assert message =~ "or pick Body × so the limit grows with the body"
     end
 
     test "an endless loop ends within the step's time left" do

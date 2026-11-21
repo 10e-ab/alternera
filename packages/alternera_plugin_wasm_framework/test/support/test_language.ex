@@ -17,6 +17,7 @@ defmodule AlterneraProxy.PluginWasmFramework.TestLanguage do
     feature: nil
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Editing
 
   alias AlterneraProxy.PluginWasmFramework.Language
 
@@ -26,7 +27,9 @@ defmodule AlterneraProxy.PluginWasmFramework.TestLanguage do
     module_path: Path.expand("../fixtures/test_guest.wasm", __DIR__),
     editor_mode: "plain",
     starter: %{request: "body request", response: "body response"},
-    editor: {:builtin, :wasm_framework_test_language}
+    editor: AlterneraProxy.PluginWasmFramework.TestLanguage.Editor,
+    help: &AlterneraProxy.PluginWasmFramework.TestLanguage.Editor.help/1,
+    format_worker: "/assets/js/js_format_worker.js"
   }
 
   @doc "The language this plugin runs."
@@ -70,4 +73,10 @@ defmodule AlterneraProxy.PluginWasmFramework.TestLanguage do
 
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def own_heap?, do: true
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def initial_settings(side), do: Language.initial_settings(@language, side)
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def configuration_toggle?, do: true
 end

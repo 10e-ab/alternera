@@ -10,15 +10,51 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
         module_path: Application.app_dir(:alternera_plugin_javascript, "priv/javascript.wasm"),
         editor_mode: "javascript",
         starter: %{request: "return req.body", response: "return res.body"},
-        editor: AlterneraProxy.PluginWasmFramework.Editor
+        editor: AlterneraProxy.Plugins.JavaScript.Editor,
+        help: &AlterneraProxy.Plugins.JavaScript.Editor.help/1,
+        format_worker: "/assets/js/js_format_worker.js"
       }
 
+      def language, do: @language
       def init(settings), do: Language.init(@language, settings)
       def load(settings), do: Language.load_step(@language, settings)
       def call(inputs, opts, context), do: Language.call(@language, inputs, opts, context)
+      def editor, do: @language.editor
 
   The plugin declares `directional: true, stoppable: true, run_in_task:
-  true, body_handles: true` and no `streams:`.
+  true, body_handles: true` and no `streams:`. It also implements
+  `Plugin.Provisional.Editing`: `initial_settings(side)` from
+  `initial_settings/2` here, so a step just added starts from the
+  language's starter, and `configuration_toggle?/0` true, since the
+  editor draws a Configuration toggle.
+
+  Its editor is a LiveComponent of its own that hands the language and
+  its callbacks to the shared `PluginWasmFramework.StepEditor`:
+
+      defmodule AlterneraProxy.Plugins.JavaScript.Editor do
+        use Phoenix.LiveComponent
+
+        alias AlterneraProxy.Plugins.JavaScript
+        alias AlterneraProxy.PluginWasmFramework.StepEditor
+
+        @impl true
+        def update(assigns, socket),
+          do: StepEditor.update(JavaScript.language(), assigns, socket)
+
+        @impl true
+        def handle_event(event, params, socket),
+          do: StepEditor.handle_event(JavaScript.language(), event, params, socket)
+
+        @impl true
+        def handle_async(name, result, socket),
+          do: StepEditor.handle_async(JavaScript.language(), name, result, socket)
+
+        @impl true
+        def render(assigns), do: StepEditor.render(JavaScript.language(), assigns)
+
+        # What the Help disclosure shows; `direction` and `prefix` given.
+        def help(assigns), do: ~H"<p>The script reads req and, on the response, res.</p>"
+      end
 
   ## Settings
 
@@ -81,7 +117,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   After a read from a store marked secret the step marks every place it
   wrote as secret and scrubs its failures (`HostCalls`, `Plugin.Provisional.SecretReads`),
   as Script does. The guest's memory at the end of the call is the
-  step's summary `memory` ("21 of 32 MiB").
+  step's summary `memory` ("3 of 4 MiB").
 
   ## Memory and the held-bytes budget
 
@@ -117,12 +153,38 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   alias AlterneraProxy.PluginWasmFramework.Runtime
 
   @enforce_keys [:plugin, :name, :module_path, :editor_mode, :starter, :editor]
-  defstruct [:plugin, :name, :module_path, :editor_mode, :starter, :editor]
+  defstruct [
+    :plugin,
+    :name,
+    :module_path,
+    :editor_mode,
+    :starter,
+    :editor,
+    help: nil,
+    format_worker: nil,
+    body_factor: 8
+  ]
 
   @typedoc """
   A language: its plugin module, the name a user sees ("JavaScript"),
-  the path of its built `.wasm`, its editor's highlighting mode, the
-  starter source for each side and the step editor.
+  the path of its built `.wasm`, the starter source for each side and
+  the step editor (its own LiveComponent over `StepEditor`). For that
+  editor:
+
+    * `editor_mode`: the `data-language` the proxy's code editor gets,
+      a language the plugin registers in the code editor ("javascript");
+      one it does not know is plain text;
+    * `help`: a function component (`&Mod.help/1`) shown under the
+      editor's Help disclosure, given the assigns `direction`
+      (`"request"`, `"response"` or `"answer"`) and `prefix`; nil, no
+      Help disclosure;
+    * `format_worker`: the static path of the Web Worker the Format
+      button formats the source with (`"/assets/js/js_format_worker.js"`);
+      nil, no Format button;
+    * `body_factor`: the multiple of the body a Body × memory limit
+      starts at, and takes when a setting names none: about what the
+      interpreter needs for a JSON body it decodes and encodes again
+      (`MemoryLimit`); 8 unless the language says otherwise.
   """
   @type t :: %__MODULE__{
           plugin: module(),
@@ -130,7 +192,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
           module_path: Path.t(),
           editor_mode: String.t(),
           starter: %{request: String.t(), response: String.t()},
-          editor: AlterneraProxy.Plugin.editor()
+          editor: AlterneraProxy.Plugin.editor(),
+          help: (map() -> Phoenix.LiveView.Rendered.t()) | nil,
+          format_worker: String.t() | nil,
+          body_factor: pos_integer()
         }
 
   @keys ~w(direction source target targets reads_body memory_limit)
@@ -207,7 +272,11 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
     with :ok <- known_keys(lang, settings),
          {:ok, direction, access} <- direction(lang, settings["direction"]),
          {:ok, reads_body?} <- reads_body(lang, settings["reads_body"]),
-         {:ok, memory} <- prefixed(MemoryLimit.parse(settings["memory_limit"], reads_body?), lang),
+         {:ok, memory} <-
+           prefixed(
+             MemoryLimit.parse(settings["memory_limit"], reads_body?, lang.body_factor),
+             lang
+           ),
          {:ok, target, rows} <- targets(lang, settings, direction, access),
          {:ok, source} <- source(lang, settings["source"], check?) do
       {:ok,
@@ -402,7 +471,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
 
   @doc "The settings schema (`AlterneraProxy.Plugin.settings_schema/0`)."
   @spec settings_schema(t()) :: [AlterneraProxy.Plugin.schema_field()]
-  def settings_schema(%__MODULE__{name: name}) do
+  def settings_schema(%__MODULE__{name: name} = lang) do
     [
       %{
         key: "direction",
@@ -434,7 +503,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
         type: :map,
         required: false,
         description:
-          ~s[The memory one call may use: {"mode": "flat", "mib": 32} (the default), or {"mode": "body", "factor": 8}, a multiple of the body the step holds, never under #{MemoryLimit.floor_mib()} MiB. This node allows at most #{MemoryLimit.ceiling_mib()} MiB per call.]
+          ~s[The memory one call may use: {"mode": "flat", "mib": 4} (the default, enough for a JSON body up to about 300 KB), or {"mode": "body", "factor": #{lang.body_factor}}, a multiple of the body the step holds, never under #{MemoryLimit.floor_mib()} MiB. This node allows at most #{MemoryLimit.ceiling_mib()} MiB per call.]
       },
       Location.schema_field(
         "target",
@@ -911,17 +980,21 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   defp memory_failure(lang, opts, context, run) do
     used = MemoryLimit.usage(run.stats.memory_bytes, run.limits.memory_bytes)
 
-    applied =
+    # Flat does not follow the body, so a body larger than it was set
+    # for ends here; Body × is the setting for bodies that vary.
+    {applied, advice} =
       case opts.memory do
         {:flat, _mib} = flat ->
-          MemoryLimit.describe(flat)
+          {MemoryLimit.describe(flat),
+           "raise the step's Memory limit, or pick Body × so the limit grows with the body"}
 
         body ->
-          "#{MemoryLimit.describe(body)}, #{div(run.limits.memory_bytes + 1_048_575, 1_048_576)} MiB on this body"
+          {"#{MemoryLimit.describe(body)}, #{div(run.limits.memory_bytes + 1_048_575, 1_048_576)} MiB on this body",
+           "raise the step's Memory limit"}
       end
 
     message =
-      "the script went over its memory limit (#{applied}) and was stopped; raise the step's Memory limit"
+      "the script went over its memory limit (#{applied}) and was stopped; #{advice}"
 
     warn(lang, context, "went over its memory limit (#{used}) and was stopped")
     {:error, :memory_limit, message}
