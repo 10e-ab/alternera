@@ -93,6 +93,11 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   not answer, the run fails closed. An Async step's run
   (`async_caller/3`) keeps the rule of a call: the pipeline's On error does
   not run there.
+
+  The caller is marked `harness_run?`, as the Async and message callers
+  built on it are: the run's exchange records one row, the pipeline's,
+  as a run of it rather than a call, and not the harness's own row
+  (`Engine.build_execution_records/4`, `CalledExecutions`).
   """
   @spec trigger_caller(map(), %{String.t() => String.t()}, keyword()) :: map()
   def trigger_caller(prepared, templates, opts) when is_map(templates) do
@@ -132,7 +137,10 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
       })
 
     prepared
-    |> Map.take([:id, :name, :tenant_id, :body_max_bytes, :over_limit])
+    # The revision too: a run that failed before the pipeline's steps ran
+    # is written as the harness's row (`CalledExecutions`), at the
+    # pipeline's revision as any run.
+    |> Map.take([:id, :name, :revision, :tenant_id, :body_max_bytes, :over_limit])
     |> Map.merge(%{
       host_pattern: "*",
       conditions: [],
@@ -140,9 +148,9 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
       enabled: true,
       deadline_ms: timeout_ms,
       call_harness?: true,
-      # Its call is the run: `CalledExecutions` writes that row in place
-      # of the harness's own.
-      trigger_run: true
+      # A run of the pipeline, not a call of it: its exchange records the
+      # pipeline's row alone, without the harness's (`CalledExecutions`).
+      harness_run?: true
     })
     |> Map.merge(harness)
     |> with_on_error(prepared, Keyword.get(opts, :on_error, true))
@@ -164,9 +172,8 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
   def async_caller(prepared, values, opts) when is_map(values) do
     prepared
     |> trigger_caller(%{}, Keyword.put(opts, :on_error, false))
-    |> Map.delete(:trigger_run)
     |> with_callee(prepared, values)
-    |> with_async_by(Keyword.get(opts, :async_by), prepared)
+    |> with_async_by(Keyword.get(opts, :async_by))
   end
 
   @doc """
@@ -201,16 +208,11 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
 
   defp with_on_error(harness, _prepared, false), do: harness
 
-  # The marked run is a row of the holding pipeline, so it carries that
-  # pipeline's revision, as the run's steps do (a failed run's row is the
-  # harness's own, `CalledExecutions`).
-  defp with_async_by(caller, nil, _prepared), do: caller
-
-  defp with_async_by(caller, %{} = async_by, prepared) do
-    caller
-    |> Map.put(:async_by, async_by)
-    |> Map.put(:revision, Map.get(prepared, :revision))
-  end
+  # The marked run is a row of the holding pipeline; an inline callee
+  # carries that pipeline's revision (`Runner`'s `async_spec`), which
+  # `trigger_caller/3` keeps.
+  defp with_async_by(caller, nil), do: caller
+  defp with_async_by(caller, %{} = async_by), do: Map.put(caller, :async_by, async_by)
 
   defp with_callee_only(%{id: @step_id, opts: %{} = opts} = step, callee),
     do: %{step | opts: Map.put(opts, :callee, callee)}

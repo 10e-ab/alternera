@@ -77,11 +77,12 @@ warns under **Pipeline** when the pipeline picked is not served, a
 disabled one or one never released, since every run of it fails until
 it is.
 
-A run's pipeline executions are on the Executions tab, among those of
+A run is recorded as one execution of the pipeline, as a request it
+matched would be, its On error's steps among its own, beside one for
+each pipeline it calls. They are on the Executions tab, among those of
 traffic; with **Started by** set to
 [**Trigger**](app:/pipelines?pipelines_tab=executions&pipelines_source=triggered)
-the tab lists the runs alone: one row per run, the pipeline's, and a
-second when its On error ran, showing the error handling.
+the tab lists the runs alone.
 
 ## Triggers in the flow
 

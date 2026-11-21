@@ -14,6 +14,9 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
   import AlterneraProxy.TestHelpers
   import ExUnit.CaptureLog
 
+  require Ash.Query
+
+  alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.Trigger
   alias AlterneraProxy.Pipelines.Triggers.Coordinator
   alias AlterneraProxy.Pipelines.Triggers.Lease
@@ -93,6 +96,21 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
       rows(tenant_id, name, attempts - 1)
     else
       rows
+    end
+  end
+
+  defp executions(tenant_id, exchange_id, attempts \\ 100) do
+    found =
+      PipelineExecution
+      |> Ash.Query.filter(exchange_id == ^exchange_id)
+      |> Ash.Query.put_context(:unbounded_traffic_scan, "a test's own tenant")
+      |> Ash.read!(tenant: tenant_id, authorize?: false)
+
+    if found == [] and attempts > 0 do
+      Process.sleep(20)
+      executions(tenant_id, exchange_id, attempts - 1)
+    else
+      found
     end
   end
 
@@ -187,6 +205,58 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
 
       assert_receive {:origin_request, head}, 5_000
       assert String.downcase(head) =~ "x-key: s3cret-at-origin"
+    end
+
+    # The harness that makes a run is not a row of its own, nor is the run a
+    # call: the exchange holds one row, the run pipeline's, as a request's.
+    test "records one execution, the pipeline's, not called", ctx do
+      pipeline = callee(ctx, [return_step("ok")])
+      trigger = trigger!(ctx, pipeline)
+
+      assert %{outcome: :done, exchange_id: id} = Run.run(trigger)
+
+      assert [execution] = executions(ctx.tenant.id, id)
+      assert execution.pipeline_id == pipeline.id
+      refute PipelineExecution.called?(execution)
+      refute Map.has_key?(execution.summary, "answered_by")
+      assert [%{"id" => "return"}] = execution.summary["steps"]
+    end
+
+    test "records the steps of the pipeline's On error that handled a failure", ctx do
+      fail = %{"id" => "boom", "plugin" => "fail", "settings" => %{"message" => "no"}}
+
+      handle = %{
+        "id" => "handle",
+        "plugin" => "respond",
+        "settings" => %{"status" => 200, "body" => "handled"}
+      }
+
+      pipeline = callee(ctx, [fail], %{on_error: [handle]})
+      trigger = trigger!(ctx, pipeline)
+
+      assert %{exchange_id: id} = Run.run(trigger)
+
+      assert [execution] = executions(ctx.tenant.id, id)
+      ids = Enum.map(execution.summary["steps"], & &1["id"])
+      assert "boom" in ids
+      assert "handle" in ids
+    end
+
+    test "a run that fails before the pipeline's steps is recorded at its revision", ctx do
+      pipeline =
+        callee(ctx, [return_step("${input.who}")], %{
+          parameters: [%{"name" => "who", "required" => true}]
+        })
+
+      trigger = trigger!(ctx, pipeline, %{inputs: %{"who" => "{{TRIGGER_NOT_YET}}"}})
+
+      assert %{exchange_id: id} = Run.run(trigger)
+
+      assert [execution] = executions(ctx.tenant.id, id)
+      refute execution.success
+      assert execution.summary["steps"] == []
+      assert is_integer(pipeline.revision)
+      assert execution.pipeline_revision == pipeline.revision
     end
 
     test "is empty when the call returns nothing", ctx do

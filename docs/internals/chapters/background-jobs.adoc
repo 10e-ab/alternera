@@ -347,7 +347,10 @@ one of its own steps sees that step as `error.step_id`
 (`Runner.own_step/2`, by `error.step`'s `pipeline_id`), as on traffic; the
 run's recorded error still names `call-harness`. Nothing else
 calls a triggered pipeline, so what answers a request the pipeline
-matched answers its run. Without an On error, a failed step's own
+matched answers its run. The run is recorded as one row of the
+pipeline, not marked called, and no row of the harness
+(<<async-steps>> has how).
+Without an On error, a failed step's own
 status is the answer (a Validate step's 400, which a source trigger
 rejects). An Async step's run
 (`async_caller/3`, `on_error: false`) keeps the rule of a call.
@@ -691,13 +694,10 @@ check is skipped there, and binding decides. The body is not part of the input; 
 schema as any request body, with a Validate step whose 400 the verdict
 rejects. A `traceparent`
 among the attributes puts the run in that trace. It is done only on a
-2xx answer. A trigger's run is recorded as one execution row, its call's
-(<<async-steps,the folding of a harness's row>>, as an
-Async run's), unless the pipeline's On error ran in the harness. The
-harness carries `consumed` (the message's `message_id` and `receive_count`), which
-`Engine.build_execution_records/4` copies into the summary of the
-harness's row and `CalledExecutions` keeps on the row of the pipeline
-the harness calls (the call of the harness's own top-level step), not on
+2xx answer. The harness carries `consumed` (the message's `message_id` and `receive_count`), which
+`Engine.build_execution_records/4` copies into the harness's summary and
+`CalledExecutions` keeps on the run's row, the pipeline the harness
+calls (the call of the harness's own top-level step), not on
 the rows of pipelines that pipeline calls in turn, even from a step that
 reuses the harness step's id (`PipelineExecution.consumed/1` reads it,
 or the `consumed` calculation where a list reads no summaries). The
