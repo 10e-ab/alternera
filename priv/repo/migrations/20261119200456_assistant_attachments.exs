@@ -31,7 +31,8 @@ defmodule AlterneraProxy.Repo.Migrations.AssistantAttachments do
             type: :uuid,
             prefix: "public",
             on_delete: :delete_all
-          ), null: false
+          ),
+          null: false
     end
 
     create index(:assistant_attachments, [:conversation_id])

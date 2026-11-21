@@ -21,7 +21,7 @@ false positive" claims were never verified call-site by call-site.
 
 | Scan | Threshold | Fails build on | Triaged findings filtered |
 | --- | --- | --- | --- |
-| PR CI (`elixir.yml`) | medium (`.sobelow-conf`) | high | no |
+| Nightly CI on main (`elixir.yml`) | medium (`.sobelow-conf`) | high | no |
 | Weekly audit (`sobelow-audit.yml`) | low | never (opens an issue) | yes, via `.sobelow-baseline` |
 
 The weekly audit runs `scripts/sobelow_audit.exs`, which scans at low

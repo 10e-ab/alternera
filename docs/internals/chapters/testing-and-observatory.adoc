@@ -153,11 +153,24 @@ test's one sandbox connection, which the kill breaks.
 errors, refuse a dependency cycle with a compile-time edge in it
 (`mix xref graph --format cycles --label compile-connected --fail-above 0`),
 unlock unused dependencies, format, `credo --strict`, then
-`mix test.changed` for the uncommitted changes. CI runs the same cycle
-check after setting up the database, then the whole suite
-with `--warnings-as-errors`, then the `:integration` files as a separate
-step, then Credo and Sobelow. The alias runs under the test environment, which is why the
-formatter's dependencies must be present there too.
+`mix test.changed` for the uncommitted changes. The alias runs under the
+test environment, which is why the formatter's dependencies must be present
+there too.
+
+CI (`.github/workflows/elixir.yml`) runs on every pull request and once a
+night on `main`, not on a push to `main`: a pull request is rebased onto
+`main` before it merges, so a push run would repeat the run it just passed.
+A first job reads the pull request's changed files from the API and decides
+what the run does. Every run compiles with `--warnings-as-errors`, runs the
+same cycle check and `mix ash.codegen --check`, then the whole suite with
+`--warnings-as-errors` in eight partitions and the `:integration` files in
+two, and the JavaScript unit tests. The plugin packages' own tests run only
+for the packages the pull request changed (all of them when it changes the
+SDK or the editor package), and the build with a plugins file only when the
+pull request changes what that build reads. Credo and Sobelow run only in
+the nightly run, which does all of the above and is skipped when `main` has
+no commit from the last 25 hours; `mix precommit` already runs
+`credo --strict` before each commit.
 
 === System tests
 

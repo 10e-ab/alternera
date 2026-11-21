@@ -1,26 +1,29 @@
 name: Elixir CI
 
+# No run on a push to main: a PR is rebased onto main before it merges, so
+# the push run repeated the run the PR had just passed, and it was a quarter
+# of all runs. Main gets a nightly run instead, the whole build plus Credo
+# and Sobelow, skipped when nothing landed since the last one; a clash
+# between two PRs merged back to back shows there the next morning.
 on:
-  push:
-    branches: [ "main" ]
-    paths-ignore:
-      - '**.md'
-      - 'docs/**'
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
   pull_request:
     branches: [ "main" ]
     paths-ignore:
       - '**.md'
       - 'docs/**'
 
-# A new push cancels the older build of the same PR, or of main: only the
-# newest commit is worth testing.
+# A new push cancels the older build of the same PR: only the newest commit
+# is worth testing.
 concurrency:
   group: elixir-ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
-  pull-requests: write
+  pull-requests: read
   packages: read
 
 # Every job runs on a hosted runner, in parallel. The build used to run on one
@@ -39,8 +42,68 @@ env:
   ELIXIR_ERL_OPTIONS: "+sbwt none +sbwtdcpu none +sbwtdio none"
 
 jobs:
+  # Decides what this run has to do, from the API rather than a checkout.
+  # A PR runs the build, and of the plugin packages only those it changed:
+  # all of them when it changes the SDK, the editor package or this file,
+  # and the two that build on alternera_plugin_hosts when it changes that.
+  # The plugins-file job runs when the PR changes what that build reads.
+  # The nightly run does everything when main has a commit from the last 25
+  # hours (an hour of slack for a late schedule) and nothing otherwise; a
+  # run by hand always does everything.
+  changes:
+    name: What to run
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      packages: ${{ steps.decide.outputs.packages }}
+      plugins_file: ${{ steps.decide.outputs.plugins_file }}
+    steps:
+    - id: decide
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        EVENT: ${{ github.event_name }}
+        PR: ${{ github.event.pull_request.number }}
+        # The packages with tests of their own, in the order they run.
+        PACKAGES: >-
+          map throttle circuit_breaker response_cache validate validate_api
+          serve_api anypoint_mq sqs set rewrite transform script request
+          hosts camel command
+      run: |
+        build=true packages="$PACKAGES" plugins_file=true
+        case "$EVENT" in
+          pull_request)
+            files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')
+            changed() { echo "$files" | grep -qE "$1"; }
+            if ! changed '^(packages/alternera_plugin_(sdk|editor)/|\.github/workflows/elixir\.yml$)'; then
+              selected=""
+              for name in $PACKAGES; do
+                case "$name" in camel | command) own="$name|hosts" ;; *) own="$name" ;; esac
+                if changed "^packages/alternera_plugin_($own)/"; then
+                  selected="$selected $name"
+                fi
+              done
+              packages="${selected# }"
+            fi
+            changed '^(examples/|config/|packages/alternera_plugin_(sdk|editor)/|mix\.(exs|lock)$|plugins\.lock$|\.github/workflows/elixir\.yml$)' \
+              || plugins_file=false
+            ;;
+          schedule)
+            since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            count=$(gh api "repos/$REPO/commits?sha=main&since=$since&per_page=1" --jq length)
+            if [ "$count" -eq 0 ]; then build=false packages="" plugins_file=false; fi
+            ;;
+        esac
+        {
+          echo "build=$build"
+          echo "packages=$packages"
+          echo "plugins_file=$plugins_file"
+        } | tee -a "$GITHUB_OUTPUT"
+
   compile:
     name: Compile and checks
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
@@ -213,6 +276,8 @@ jobs:
   # package has its own deps and _build, so nothing here waits for `compile`.
   packages:
     name: Plugin packages
+    needs: changes
+    if: needs.changes.outputs.packages != ''
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
@@ -228,24 +293,14 @@ jobs:
     - name: Fix workspace ownership
       run: chown -R ci:ci "$GITHUB_WORKSPACE"
     - name: Run the plugin packages' own tests
+      env:
+        PACKAGES: ${{ needs.changes.outputs.packages }}
       run: |
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_map && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_throttle && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_circuit_breaker && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_response_cache && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_validate && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_validate_api && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_serve_api && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_anypoint_mq && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_sqs && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_set && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_rewrite && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_transform && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_script && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_request && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_hosts && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_camel && mix deps.get && mix test --warnings-as-errors"
-        runuser -u ci -- sh -c "cd packages/alternera_plugin_command && mix deps.get && mix test --warnings-as-errors"
+        for name in $PACKAGES; do
+          echo "::group::alternera_plugin_$name"
+          runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && mix deps.get && mix test --warnings-as-errors"
+          echo "::endgroup::"
+        done
 
   # The browser code's own tests (`*.test.mjs` beside what they test: the
   # editor's completion dialects, the hooks' state, the editor's find):
@@ -254,6 +309,8 @@ jobs:
   # assets' locked dependencies are installed first, scripts off.
   js:
     name: JavaScript unit tests
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
@@ -269,6 +326,8 @@ jobs:
   # build's _build never reaches the cache the other jobs use.
   plugins-file:
     name: Build with a plugins file
+    needs: changes
+    if: needs.changes.outputs.plugins_file == 'true'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
@@ -325,9 +384,14 @@ jobs:
       run: runuser -u ci -- mix test test/alternera_proxy/my_script_proxy_test.exs
 
   # Credo and Sobelow read the source, not a database, so they run beside
-  # the build from the start.
+  # the build from the start, in the nightly run only: `mix precommit` runs
+  # `credo --strict` before every commit, and a PR run spent five minutes on
+  # them. A failure fails the nightly run, which notifies whoever last
+  # changed the schedule.
   lint:
     name: Credo and Sobelow
+    needs: changes
+    if: github.event_name != 'pull_request' && needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
@@ -359,52 +423,8 @@ jobs:
     - name: Install dependencies
       run: runuser -u ci -- mix deps.get
     - name: Credo
-      id: credo
-      run: |
-        output=$(runuser -u ci -- mix credo --strict 2>&1) || exit_code=$?
-        echo "$output"
-        delimiter=$(openssl rand -hex 16)
-        echo "output<<$delimiter" >> $GITHUB_OUTPUT
-        echo "$output" >> $GITHUB_OUTPUT
-        echo "$delimiter" >> $GITHUB_OUTPUT
-        exit ${exit_code:-0}
-    - name: Comment on PR (Credo)
-      if: failure() && steps.credo.outcome == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-      uses: actions/github-script@v9
-      env:
-        CREDO_OUTPUT: ${{ steps.credo.outputs.output }}
-      with:
-        script: |
-          const output = process.env.CREDO_OUTPUT;
-          await github.rest.issues.createComment({
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            issue_number: context.issue.number,
-            body: `### Credo found issues\n\n\`\`\`\n${output}\n\`\`\``
-          });
+      run: runuser -u ci -- mix credo --strict
+    # A scan stops at its root's `lib`, so each package is a scan of its own.
     - name: Sobelow
-      id: sobelow
       if: always() && !cancelled()
-      run: |
-        # A scan stops at its root's `lib`, so each package is a scan of its own.
-        output=$(runuser -u ci -- sh -c 'mix sobelow --exit=high --skip -i Config.CSP,Config.HTTPS --compact && for package in packages/*; do mix sobelow --root "$package" --threshold medium --exit=high --skip -i Config.CSP,Config.HTTPS --compact || exit 1; done' 2>&1) || exit_code=$?
-        echo "$output"
-        delimiter=$(openssl rand -hex 16)
-        echo "output<<$delimiter" >> $GITHUB_OUTPUT
-        echo "$output" >> $GITHUB_OUTPUT
-        echo "$delimiter" >> $GITHUB_OUTPUT
-        exit ${exit_code:-0}
-    - name: Comment on PR (Sobelow)
-      if: failure() && steps.sobelow.outcome == 'failure' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-      uses: actions/github-script@v9
-      env:
-        SOBELOW_OUTPUT: ${{ steps.sobelow.outputs.output }}
-      with:
-        script: |
-          const output = process.env.SOBELOW_OUTPUT;
-          await github.rest.issues.createComment({
-            owner: context.repo.owner,
-            repo: context.repo.repo,
-            issue_number: context.issue.number,
-            body: `### Sobelow Security Scan\n\n\`\`\`\n${output}\n\`\`\``
-          });
+      run: runuser -u ci -- sh -c 'mix sobelow --exit=high --skip -i Config.CSP,Config.HTTPS --compact && for package in packages/*; do mix sobelow --root "$package" --threshold medium --exit=high --skip -i Config.CSP,Config.HTTPS --compact || exit 1; done'
