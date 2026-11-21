@@ -117,6 +117,8 @@ defmodule AlterneraProxy.Plugin.CallAdapter do
     :redact_request_body,
     :redact_response_body,
     :error_detail,
+    :request_body_index,
+    :response_body_index,
     :authorization_renewal,
     :plugin_settings
   ]

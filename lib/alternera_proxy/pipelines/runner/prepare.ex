@@ -1408,6 +1408,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # (`Runner`'s `with_view/4`): those its signature reads or
             # writes, or `:all`.
             view_bodies: view_bodies(adapter),
+            # The bodies it reads only at a path (`Runner`'s
+            # `run_materialized/3`): a spooled one is not read for it.
+            path_read_bodies: path_read_bodies(adapter),
             any_phase?: any_phase?,
             neutral?: neutral?,
             # Placed in the body phase after the body step it reads, though
@@ -1573,6 +1576,11 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp view_bodies(%{signature: %Signature{} = signature}), do: Signature.bodies(signature)
 
   defp view_bodies(_adapter), do: :all
+
+  defp path_read_bodies(%{signature: %Signature{} = signature}),
+    do: Signature.path_read_bodies(signature)
+
+  defp path_read_bodies(_adapter), do: []
 
   @doc """
   The tenant-variable references a step's stored `settings` hold in the

@@ -133,6 +133,7 @@ defmodule AlterneraProxy.Plugin.Location do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Input
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Provisional.HeapPeak
   alias AlterneraProxy.Plugin.Provisional.StepHeap
@@ -173,6 +174,10 @@ defmodule AlterneraProxy.Plugin.Location do
   @var_name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @max_vars 64
   @max_var_bytes 65_536
+
+  # A body path read on a body in memory of this many bytes or more goes
+  # through a `JsonDoc` (`read_path/4`).
+  @doc_min_bytes 65_536
   @error_names ~w(type message step_id status target attempt step request response answer)
   # Where the values the pipelines inside a wrapper wrote to its inner
   # parameters are held (`:outer`): in the variables, under a key no
@@ -914,7 +919,8 @@ defmodule AlterneraProxy.Plugin.Location do
 
   # A body held in a file is in a view only for a step that takes handles
   # (`body_handles: true`, the Request step): whole, it is handed back as it
-  # is, for the step to send from the file; by a path it is read whole
+  # is, for the step to send from the file; by a path it is read through a
+  # `JsonDoc` built over the file, and only the value is loaded
   # (`read_file_path/4`).
   def read(%{in: kind, path: path} = location, view) when kind in @bodies do
     case Map.get(view, kind) do
@@ -922,7 +928,7 @@ defmodule AlterneraProxy.Plugin.Location do
       {:file, _path, _size} = body when path == nil -> {:ok, body}
       {:file, _path, _size} = body -> read_file_path(body, path, kind, view)
       body when path == nil -> {:ok, as_binary(body)}
-      body -> read_path(as_binary(body), path)
+      body -> read_path(as_binary(body), path, kind, view)
     end
   end
 
@@ -1013,6 +1019,88 @@ defmodule AlterneraProxy.Plugin.Location do
     do: {:ok, Atom.to_string(value)}
 
   defp present(_none), do: :missing
+
+  # A body path is read through a `JsonDoc` (`docs/1`): the one the view
+  # carries for this very body, or, for a body of `@doc_min_bytes` or more,
+  # one built here: a scan that keeps nothing of the values, then a decode
+  # of the value the path picks, instead of a decode of the whole body. A
+  # document built here is noted (`build_doc/3`) for the host to keep with
+  # the body. A smaller body is decoded whole, which costs less than the
+  # scan.
+  defp read_path(body, path, kind, view) do
+    case doc_for(view, kind, body) do
+      %JsonDoc{} = doc ->
+        fetch_doc(doc, path)
+
+      {:not_json, _source} ->
+        not_json()
+
+      nil when byte_size(body) >= @doc_min_bytes ->
+        with {:ok, doc} <- build_doc(view, kind, body, fn -> JsonDoc.open(body) end),
+             do: fetch_doc(doc, path)
+
+      nil ->
+        read_path(body, path)
+    end
+  end
+
+  defp fetch_doc(doc, path) do
+    case JsonDoc.fetch(doc, path) do
+      {:ok, value} -> {:ok, value}
+      :error -> :missing
+    end
+  end
+
+  @doc """
+  The `JsonDoc`s a view carries for its bodies, by body (`:request_body`,
+  `:response_body`): the host puts in the view (`:json_docs`) those it
+  kept from earlier steps, and how the pipeline wants each body indexed
+  (`:json_index`, `:auto` unless it says `:off` or `:always`). A body path
+  read uses a document only for the body it was built over
+  (`JsonDoc.reads?/2`).
+  """
+  @spec docs(map()) :: %{optional(atom()) => JsonDoc.verdict()}
+  def docs(view), do: Map.get(view, :json_docs) || %{}
+
+  defp doc_for(view, kind, body) do
+    case docs(view) do
+      %{^kind => doc} -> if JsonDoc.reads?(doc, body), do: doc
+      _none -> nil
+    end
+  end
+
+  # A document `open` builds for the body of `kind`, noted
+  # (`JsonDoc.note_built/2`) for the host to keep with the body: only in a
+  # view the host built (one that says how it wants the bodies indexed,
+  # `:json_index`), where the host takes what was noted after the step, and
+  # not where the pipeline turned the body's index off. A body that is not
+  # JSON is noted as such (`JsonDoc.not_json/1`), so that the next path
+  # read of it, in this step or a later one, does not scan it again.
+  defp build_doc(view, kind, body, open) do
+    case open.() do
+      {:ok, doc} ->
+        note_built(view, kind, doc)
+        {:ok, doc}
+
+      {:error, :not_json} ->
+        note_built(view, kind, JsonDoc.not_json(body))
+        not_json()
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  defp note_built(%{json_index: %{} = index}, kind, doc) do
+    case Map.get(index, kind, :auto) do
+      :off -> :ok
+      _keep -> JsonDoc.note_built(kind, doc)
+    end
+  end
+
+  defp note_built(_view, _kind, _doc), do: :ok
+
+  defp not_json, do: {:error, "the body is not JSON"}
 
   defp read_path(body, path) do
     case JsonPath.decode(body) do
@@ -1466,31 +1554,71 @@ defmodule AlterneraProxy.Plugin.Location do
   defp as_binary(body) when is_binary(body), do: body
   defp as_binary(body), do: Body.read(body)
 
-  # A spooled body read whole for a path: no larger than the exchange's
-  # body limit (`view.limits.body_bytes`, put there by the runner; a view
-  # without one has none), with room claimed in the application's memory
-  # first (`Host.claim_held_bytes/2`, at `@json_read_factor`), and parsed
-  # in a process of its own, its peak metered (`Provisional.HeapPeak`),
-  # under the step heap limit for its size (`Provisional.StepHeap`), so
-  # only the value the path picks comes back. A parse past the limit is
-  # stopped there and fails the read. Should the step's own process be
-  # stopped meanwhile, the reader still runs to its end, bounded by its
-  # heap limit, and its answer goes nowhere.
+  # A spooled body read for a path: no larger than the exchange's body
+  # limit (`view.limits.body_bytes`, put there by the runner; a view
+  # without one has none), and never loaded. A process of its own, under
+  # the step heap limit for the body's size (`Provisional.StepHeap`),
+  # scans the file into a `JsonDoc` a block at a time and finds the value
+  # the path picks; room for that value is then claimed in the
+  # application's memory (`Host.claim_held_bytes/2`, at
+  # `@json_read_factor`), and a second process, under the heap limit for
+  # the value's size, reads and decodes only the value. Both processes
+  # are metered (`Provisional.HeapPeak`). A read past its limit is stopped
+  # there and fails. Should the step's own process be stopped meanwhile, a
+  # reader still runs to its end, bounded by its heap limit, and its answer
+  # goes nowhere.
   defp read_file_path({:file, _path, size} = body, path, kind, view) do
     with :ok <- within_body_limit(size, kind, view),
-         {:ok, claim} <- claim_read(size) do
+         {:ok, {doc, start, length}} <- locate_in_file(body, path, kind, view),
+         {:ok, claim} <- claim_read(length) do
       try do
-        read_bounded(body, path, size)
+        bounded(length, fn -> doc |> JsonDoc.bytes(start, length) |> decode_value() end)
       after
         Host.release_held_bytes(claim)
       end
     end
   end
 
-  # The bytes a JSON path read takes per byte of the body: a parse that
-  # keeps one value, measured at 12 times on 8 MB of JSON objects
+  # The bytes a JSON path read takes per byte of the value it decodes:
+  # a parse measured at 12 times on 8 MB of JSON objects
   # (`Provisional.HeapPeak`), rounded up.
   @json_read_factor 14
+
+  # Through the view's document for this file, or one built in a process
+  # of its own under the heap limit for the file's size.
+  defp locate_in_file(body, path, kind, view) do
+    case doc_for(view, kind, body) do
+      %JsonDoc{} = doc ->
+        located(doc, path)
+
+      {:not_json, _source} ->
+        not_json()
+
+      nil ->
+        open = fn -> bounded(Body.size(body), fn -> JsonDoc.open(body) end) end
+        with {:ok, doc} <- build_doc(view, kind, body, open), do: located(doc, path)
+    end
+  end
+
+  defp located(doc, path) do
+    case JsonDoc.locate(doc, path) do
+      {:ok, {start, length}} -> {:ok, {doc, start, length}}
+      :error -> :missing
+    end
+  end
+
+  # The located value's text was validated with the body; a failure here
+  # is a bug in the walk, said out loud.
+  defp decode_value(text) do
+    case JsonPath.decode(text) do
+      {:ok, value} ->
+        {:ok, value}
+
+      {:error, error} ->
+        Logger.error("A JSON path read located a value that does not decode: #{inspect(error)}")
+        {:error, "the body could not be read for the JSON path"}
+    end
+  end
 
   defp claim_read(size) do
     case Host.claim_held_bytes(size, @json_read_factor) do
@@ -1513,7 +1641,9 @@ defmodule AlterneraProxy.Plugin.Location do
 
   defp within_body_limit(_size, _kind, _view), do: :ok
 
-  defp read_bounded(body, path, size) do
+  # `fun` run in a process of its own under the step heap limit for
+  # `size` bytes.
+  defp bounded(size, fun) do
     parent = self()
     ref = make_ref()
     words = StepHeap.max_words(size)
@@ -1530,7 +1660,7 @@ defmodule AlterneraProxy.Plugin.Location do
           include_shared_binaries: true
         })
 
-        result = read_path(Body.read(body), path)
+        result = fun.()
         HeapPeak.done(meter)
         send(parent, {ref, result})
       end)
@@ -1553,14 +1683,14 @@ defmodule AlterneraProxy.Plugin.Location do
         HeapPeak.note(bytes, bytes)
 
         Logger.warning(
-          "A JSON path read of a #{size}-byte body passed its memory limit of #{mib} MiB"
+          "A JSON path read of a #{size}-byte value passed its memory limit of #{mib} MiB"
         )
 
         {:error, "the JSON path read was stopped at its memory limit of #{mib} MiB"}
 
       {:DOWN, ^monitor, :process, ^pid, reason} ->
         Logger.error(
-          "A JSON path read of a #{size}-byte body failed: #{inspect(reason, limit: 10)}"
+          "A JSON path read of a #{size}-byte value failed: #{inspect(reason, limit: 10)}"
         )
 
         {:error, "the body could not be read for the JSON path"}

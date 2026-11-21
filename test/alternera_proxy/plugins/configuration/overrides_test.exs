@@ -126,7 +126,8 @@ defmodule AlterneraProxy.Plugins.Configuration.OverridesTest do
                   large_body_recording record_exchange record_execution
                   response_decompression send_server_timing
                   pipeline_calls_send_traceparent redact_headers redact_query_params
-                  redact_request_body redact_response_body error_detail)
+                  redact_request_body redact_response_body error_detail
+                  request_body_index response_body_index)
     end
 
     test "an invalid value is described like the others" do
@@ -204,6 +205,20 @@ defmodule AlterneraProxy.Plugins.Configuration.OverridesTest do
 
     test "stored/2 gives the spelling back" do
       assert Overrides.stored(:error_detail, :pipeline) == "pipeline"
+    end
+  end
+
+  describe "request_body_index and response_body_index" do
+    test "read always and off; auto and blank are no override" do
+      for key <- ~w(request_body_index response_body_index) do
+        atom = String.to_existing_atom(key)
+        assert {%{^atom => :always}, []} = Overrides.parse(%{key => "Always"})
+        assert {%{^atom => :off}, []} = Overrides.parse(%{key => "off"})
+        assert {%{}, []} = Overrides.parse(%{key => "auto"})
+        assert {%{}, []} = Overrides.parse(%{key => ""})
+        assert {%{}, [{^key, "sometimes"}]} = Overrides.parse(%{key => "sometimes"})
+        assert Overrides.values(key) == ["always", "off"]
+      end
     end
   end
 

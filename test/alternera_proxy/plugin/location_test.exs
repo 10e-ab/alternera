@@ -261,6 +261,32 @@ defmodule AlterneraProxy.Plugin.LocationTest do
              ) == {:error, "the body is not JSON"}
     end
 
+    # From 64 KiB a body path is read through a `JsonDoc`, with the same
+    # answers as a whole decode: the first of a repeated key, `:missing`,
+    # and the same error for text that is not JSON.
+    test "a large body by path, read through its index" do
+      items = for i <- 0..4_999, do: %{"sku" => "s-#{i}"}
+      body = ~s({"user": {"id": 7}, "user": {"id": 8}, "items": ) <> Jason.encode!(items) <> "}"
+      assert byte_size(body) > 65_536
+
+      read =
+        &Location.read(
+          parse!(%{"in" => "request_body", "path" => &1}),
+          view(%{request_body: body})
+        )
+
+      assert read.("user.id") == {:ok, 7}
+      assert read.("items.4321.sku") == {:ok, "s-4321"}
+      assert read.("items.5000") == :missing
+      assert read.("user.name") == :missing
+      assert {:ok, [first | _] = all} = read.("items")
+      assert first.values == [{"sku", "s-0"}] and length(all) == 5_000
+
+      broken = binary_part(body, 0, byte_size(body) - 1)
+      at = parse!(%{"in" => "request_body", "path" => "user.id"})
+      assert Location.read(at, view(%{request_body: broken})) == {:error, "the body is not JSON"}
+    end
+
     # A body held in a file reaches only a step that takes handles
     # (`body_handles?/1`): whole, it is handed back unread; by a path it is
     # read, within the exchange's body limit the view carries.

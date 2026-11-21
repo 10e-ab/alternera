@@ -337,6 +337,16 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
                %{timeout_ms: 5000, retry_policy: :disabled, error_detail: :pipeline}
     end
 
+    test "merge_directives/1 keeps the stronger body index, always over off, in any order" do
+      assert Runner.merge_directives([
+               %{request_body_index: :always, response_body_index: :off},
+               %{request_body_index: :off, response_body_index: :always}
+             ]) == %{request_body_index: :always, response_body_index: :always}
+
+      assert Runner.merge_directives([%{request_body_index: :off}, %{}]) ==
+               %{request_body_index: :off}
+    end
+
     test "merge_directives/1 lets the last Authorize step's renewal directive win" do
       first = %{url: "https://a.test:443/", value_hash: "a"}
       last = %{url: "https://a.test:443/", value_hash: "b"}

@@ -68,6 +68,29 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   `large_body:request` holds the request body for a Request step and sends
   it on unchanged.
 
+  ## The JSON path profiles
+
+  Three profiles that differ only in the body's JSON index
+  (`Plugin.JsonDoc`, the Configuration step's `request_body_index` and
+  `response_body_index`), so a run measures what parsing a body once per
+  exchange saves against parsing it for every step that reads a path. On
+  each side (the request side of a POST, PUT or PATCH; the response side
+  of every method), four Set steps each read one record's `id` out of the
+  body into a variable (`0.id`, `50.id`, `99.id`, `1000.id`; a record past
+  the end gives `""`). Nothing reads the variables: a header written from
+  them would go out with the head, before the body steps run. The bodies of
+  64 KiB or more go through the index (`/medium` at `-P medium`, every
+  `-P large` payload); smaller ones are decoded whole by each step in all
+  three. No body limit, so a large body is spooled.
+
+    * `json_path:auto`: no Configuration step: the first Set step builds
+      the index and the three after it read through it.
+    * `json_path:off`: a Configuration step on the request side (it stands
+      in Before only; its directives hold for the exchange) sets both keys
+      to `off`: every Set step scans the body again.
+    * `json_path:always`: the same step sets both keys to `always`: the
+      index is built before the first Set step.
+
   ## The response-cache profiles
 
   A pair that differs only in the cache (spec 062), so a run measures what
@@ -145,7 +168,7 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   # a run measures what its profile says (a body step on a tenant with it
   # off is skipped, "body transformations are off for this tenant").
   @body_profiles ~w(transform:stream transform:full script:stream script:full large_body:request
-                   secrets:body)
+                   secrets:body json_path:auto json_path:off json_path:always)
   @caller_name "#{@name_prefix} caller"
 
   # The script profiles' sources, per side (`"req"` or `"res"`): the stream
@@ -182,7 +205,12 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
   @profiles ~w(none headers transform:stream transform:full script:stream script:full
                branching request_step secrets secrets:body large_body:request upstream
-               response_cache)
+               response_cache json_path:auto json_path:off json_path:always)
+
+  # The records the JSON path profiles read, one per Set step: the first,
+  # two inside a 100-record body (`/medium`) and one inside a 1 MiB payload
+  # of 1 KiB records only.
+  @json_path_records [0, 50, 99, 1000]
 
   @type mode :: :interpreted | :compiled | String.t()
 
@@ -945,6 +973,47 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     }
 
     [{"response_cache", sections([cache])}]
+  end
+
+  defp definitions("json_path:" <> index, _caller, _opts)
+       when index in ["auto", "off", "always"] do
+    reads = fn kind ->
+      for n <- @json_path_records do
+        %{
+          "plugin" => "set",
+          "settings" => %{
+            "values" => [
+              %{
+                "to" => %{"in" => "vars", "name" => "json_#{n}"},
+                "from" => %{"in" => kind, "path" => "#{n}.id"},
+                "default" => ""
+              }
+            ]
+          }
+        }
+      end
+    end
+
+    # A Configuration step stands in Before only; its directives hold for
+    # the exchange, so it sets the response body's index too.
+    configuration =
+      if index == "auto",
+        do: [],
+        else: [
+          %{
+            "plugin" => "configuration",
+            "settings" => %{"request_body_index" => index, "response_body_index" => index}
+          }
+        ]
+
+    [
+      {"json_path #{index}",
+       %{
+         body_max_bytes: 0,
+         on_receive: configuration ++ reads.("request_body"),
+         on_send: reads.("response_body")
+       }}
+    ]
   end
 
   # A definition written in sections (a cache node has no legacy form).

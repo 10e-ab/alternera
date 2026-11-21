@@ -393,6 +393,31 @@ defmodule AlterneraProxy.Plugin.Signature do
     |> Enum.uniq()
   end
 
+  @doc """
+  The bodies the step reads only at a path and never writes: a host may
+  hand it such a body held in a file as the handle it is, unread, since
+  every read of it is a JSON path read, which `Location.read/2` makes from
+  the file. A `reads_any` step names none.
+  """
+  @spec path_read_bodies(t()) :: [:request_body | :response_body]
+  def path_read_bodies(%__MODULE__{reads_any: true}), do: []
+
+  def path_read_bodies(%__MODULE__{reads: reads, writes: writes}) do
+    written = Enum.map(writes, &Location.body(&1.location))
+
+    reads
+    |> Enum.group_by(&Location.body(&1.location), & &1.location)
+    |> Enum.flat_map(fn
+      {nil, _locations} ->
+        []
+
+      {kind, locations} ->
+        if kind not in written and Enum.all?(locations, &(&1.path not in [nil, []])),
+          do: [kind],
+          else: []
+    end)
+  end
+
   @doc "Whether a response-side step reads the request's body, which must then be kept."
   @spec keeps_request_body?(t()) :: boolean()
   def keeps_request_body?(%__MODULE__{direction: :response, reads: reads}),

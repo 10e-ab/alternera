@@ -179,6 +179,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.HeapPeak
@@ -308,6 +309,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           required(:request) => map() | nil,
           required(:request_body) => binary() | Body.t() | nil,
           required(:response) => map() | nil,
+          optional(:json_docs) => %{optional(atom()) => JsonDoc.verdict()},
           optional(:decisions) => map(),
           optional(:budgets) => map(),
           optional(:call_depth) => non_neg_integer(),
@@ -891,7 +893,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       no_bypass?: false,
       call_ordinals: %{},
       directives: %{},
-      carried: %{}
+      carried: %{},
+      json_docs: %{}
     }
   end
 
@@ -999,7 +1002,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
       directives: Map.get(state, :directives, %{}),
       # What the head runs of `checks_head: true` steps handed their body
       # runs (`put_carry/3`).
-      carried: Map.get(state, :carried, %{})
+      carried: Map.get(state, :carried, %{}),
+      # The JSON documents of the exchange's bodies, by body, built by the
+      # first step that read a path out of one (`keep_built_docs/3`).
+      json_docs: %{}
     }
   end
 
@@ -1106,11 +1112,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
     :redact_response_body
   ]
 
+  # The body index keys, where the stronger value wins whatever the order.
+  @index_directive_keys [:request_body_index, :response_body_index]
+
   @doc """
   Merges directives in order: the last to set a key wins, except the
   redaction lists, which are unioned, earlier entries first, without
-  duplicates, and `plugin_settings`, merged per plugin and per key, the
-  last to set a plugin's key winning (`Runner.Fill`).
+  duplicates, `plugin_settings`, merged per plugin and per key, the
+  last to set a plugin's key winning (`Runner.Fill`), and the body index
+  keys, where `:always` wins over `:off`.
   """
   @spec merge_directives([map()]) :: map()
   def merge_directives(list) when is_list(list),
@@ -1121,6 +1131,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
     Map.merge(earlier, later, fn
       key, earlier_list, later_list when key in @union_directive_keys ->
         Enum.uniq(earlier_list ++ later_list)
+
+      key, earlier_value, later_value when key in @index_directive_keys ->
+        if :always in [earlier_value, later_value], do: :always, else: later_value
 
       :plugin_settings, earlier_plugins, later_plugins ->
         Map.merge(earlier_plugins, later_plugins, fn _id, earlier_values, later_values ->
@@ -1782,12 +1795,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     # A request body over the exchange's number is not kept: the response
     # steps that read it are in a pipeline it is over for, as an unheld
-    # body is not kept.
+    # body is not kept. A body's JSON document goes with it: the response
+    # body is never kept past its phase, and a request body not kept leaves
+    # no reader for one.
     exchange =
-      if phase == :request_body and keep_request_body?(pipelines) and
-           not over_number?(number, result.body),
-         do: %{result.exchange | request_body: result.body},
-         else: result.exchange
+      cond do
+        phase == :response_body ->
+          drop_json_doc(result.exchange, :response_body)
+
+        keep_request_body?(pipelines) and not over_number?(number, result.body) ->
+          %{result.exchange | request_body: result.body}
+
+        true ->
+          drop_json_doc(result.exchange, :request_body)
+      end
 
     %{result | exchange: exchange}
   end
@@ -5071,7 +5092,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
     _ = BodyClaim.take_noted()
     reductions = Reductions.now()
     started = System.monotonic_time(:microsecond)
-    {outcome, called} = step |> call_step(context, frame) |> pop_called()
+    # Only what this step builds is kept for its body.
+    _left_over = JsonDoc.take_built()
+
+    {outcome, called} =
+      step
+      |> call_step(context, frame)
+      |> keep_built_docs(frame, JsonDoc.take_built())
+      |> pop_called()
+
     elapsed_us = System.monotonic_time(:microsecond) - started
     reductions = Reductions.now() - reductions
     memory = HeapPeak.take()
@@ -5093,6 +5122,77 @@ defmodule AlterneraProxy.Pipelines.Runner do
     |> charge_outcome(spent)
     |> overrun(step, frame, elapsed_us, timeout_ms, time_left_ms)
     |> settle(step, frame, time_left_ms < timeout_ms, spent)
+  end
+
+  # The JSON documents the step built for the bodies it read go into the
+  # exchange (`json_docs`), for the steps after it to read through. A body
+  # the step replaced loses its document (and a `:not_json` verdict,
+  # `index_always/2`), so the old bytes are not held for it: the frame
+  # `before` the step holds the body the documents were kept for, and a
+  # body no step changed is the very same term after it, so telling the
+  # two apart compares no bytes. A document built over the new body is
+  # checked against it once (`JsonDoc.reads?/2`).
+  defp keep_built_docs(outcome, before, built) do
+    case outcome do
+      {:applied, frame, out} ->
+        {:applied, with_built_docs(frame, before, built), out}
+
+      {:skip, frame, out} ->
+        {:skip, with_built_docs(frame, before, built), out}
+
+      {:respond, answer, frame, out} ->
+        {:respond, answer, with_built_docs(frame, before, built), out}
+
+      {:return, value, frame, out} ->
+        {:return, value, with_built_docs(frame, before, built), out}
+
+      {:failed, error, frame} ->
+        {:failed, error, with_built_docs(frame, before, built)}
+
+      other ->
+        other
+    end
+  end
+
+  defp with_built_docs(%{ex: ex} = frame, before, built) do
+    kept = Map.get(ex, :json_docs) || %{}
+
+    if kept == %{} and built == %{} do
+      frame
+    else
+      docs =
+        Enum.reduce([:request_body, :response_body], kept, fn kind, docs ->
+          body = current_body(frame, kind)
+
+          docs =
+            if body === current_body(before, kind), do: docs, else: Map.delete(docs, kind)
+
+          case built do
+            %{^kind => doc} ->
+              if JsonDoc.reads?(doc, body), do: Map.put(docs, kind, doc), else: docs
+
+            _none ->
+              docs
+          end
+        end)
+
+      %{frame | ex: Map.put(ex, :json_docs, docs)}
+    end
+  end
+
+  # The body a document is kept for: the phase's own as the frame holds
+  # it, the request body the exchange kept otherwise.
+  defp current_body(%{phase: kind} = frame, kind), do: Map.get(frame, :body)
+  defp current_body(%{ex: ex}, kind), do: Map.get(ex, kind)
+
+  # A side's documents leave with its body: after the response body phase
+  # the body goes to the client, and a request body the exchange does not
+  # keep for the response takes its document with it.
+  defp drop_json_doc(exchange, kind) do
+    case Map.get(exchange, :json_docs) do
+      %{^kind => _doc} = docs -> Map.put(exchange, :json_docs, Map.delete(docs, kind))
+      _none -> exchange
+    end
   end
 
   # A step that moved the request's target, or changed its scheme, changed
@@ -5466,7 +5566,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # body (one that follows the body step before it, a neutral one) gets it
   # as the handle it is, unread: its plugin hands it back untouched
   # (`Plugin.CallAdapter`), so a body held past the number for an
-  # all-handle pipeline is never read for it.
+  # all-handle pipeline is never read for it. So does a step that reads a
+  # spooled body only at paths and never writes it (`handed?/3`): each
+  # path read is made from the file (`Plugin.Location`).
   #
   # A step whose plugin says `own_body_handle: true` (Script) gets its own
   # body, held in a file, as the handle, and reads it itself; the rest of
@@ -5474,23 +5576,61 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp run_materialized(step, phase, [body | rest])
        when phase in [:request_body, :response_body] and not is_nil(body) do
     cond do
-      not reads_own_body?(step, phase) -> run_read(step, phase, body, rest, Body.wrap(body))
-      own_handle?(step, body) -> run_read(step, phase, body, rest, body)
-      true -> run_read(step, phase, body, rest)
+      not reads_own_body?(step, phase) or handed?(step, phase, body) ->
+        run_read(step, phase, body, rest, Body.wrap(body))
+
+      own_handle?(step, body) ->
+        run_read(step, phase, body, rest, body)
+
+      true ->
+        run_read(step, phase, body, rest)
     end
   end
 
-  defp run_materialized(step, phase, args),
-    do: run_plugin(step, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
+  defp run_materialized(step, phase, args) do
+    read = Enum.map(args, &materialize_context(&1, step, nil, nil))
+    result = run_plugin(step, phase, read)
+    rehome_built_docs(Enum.zip(read, args))
+    result
+  end
 
   defp own_handle?(step, body), do: Map.get(step, :own_body_handle?) == true and Body.file?(body)
 
   defp run_read(step, phase, body, rest, read \\ nil) do
     read = read || materialize(body)
+    rest_read = Enum.map(rest, &materialize_context(&1, step, body, read))
+    result = step |> run_plugin(phase, [read | rest_read]) |> same_body(read, body)
+    rehome_built_docs([{read, body} | Enum.zip(rest_read, rest)])
+    result
+  end
 
-    step
-    |> run_plugin(phase, [read | Enum.map(rest, &materialize_context(&1, body, read))])
-    |> same_body(read, body)
+  # A document a step built over a body read for it from a handle
+  # (`materialize/1`) is put back on the handle, so that the runner, which
+  # keeps the handle, finds it for the next step (`keep_built_docs/3`).
+  # `pairs` are the step's arguments as it got them and as the runner
+  # held them.
+  defp rehome_built_docs(pairs) do
+    handles =
+      Enum.flat_map(pairs, fn
+        {read, held} when is_binary(read) and is_tuple(held) ->
+          [{read, held}]
+
+        {%{view: %{} = read}, %{view: %{} = held}} ->
+          for key <- [:request_body, :response_body],
+              is_binary(Map.get(read, key)) and is_tuple(Map.get(held, key)),
+              do: {Map.fetch!(read, key), Map.fetch!(held, key)}
+
+        _other ->
+          []
+      end)
+
+    if handles != [] do
+      for {kind, doc} <- JsonDoc.take_built() do
+        JsonDoc.note_built(kind, JsonDoc.on_handle(doc, handles))
+      end
+    end
+
+    :ok
   end
 
   # Whether the step reads or writes its phase's body (`Prepare`'s
@@ -5502,13 +5642,32 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
+  # A spooled body the step reads only at paths and never writes
+  # (`Prepare`'s `path_read_bodies`): it gets the handle, and each path
+  # read claims only the value it reads.
+  defp handed?(step, key, body),
+    do: key in Map.get(step, :path_read_bodies, []) and Body.file?(body)
+
   # The arguments as the step will hold them: its phase's body only when it
-  # reads it (`reads_own_body?/2`).
-  defp loaded(step, phase, [_body | rest] = args) when phase in [:request_body, :response_body] do
-    if reads_own_body?(step, phase), do: args, else: [nil | rest]
+  # reads it (`reads_own_body?/2`), and neither its own nor its view's
+  # bodies it is handed (`handed?/3`).
+  defp loaded(step, phase, [body | rest]) when phase in [:request_body, :response_body] do
+    own = if reads_own_body?(step, phase) and not handed?(step, phase, body), do: body
+    [own | Enum.map(rest, &unhanded(&1, step))]
   end
 
-  defp loaded(_step, _phase, args), do: args
+  defp loaded(step, _phase, args), do: Enum.map(args, &unhanded(&1, step))
+
+  defp unhanded(%{view: %{} = view} = context, step) do
+    view =
+      Enum.reduce([:request_body, :response_body], view, fn key, view ->
+        if handed?(step, key, Map.get(view, key)), do: Map.put(view, key, nil), else: view
+      end)
+
+    %{context | view: view}
+  end
+
+  defp unhanded(other, _step), do: other
 
   # The step's plugin through its adapter (`Plugin.CallAdapter`): its own
   # opts, and beside them the adapter's data Prepare kept (`step.adapter`).
@@ -5526,21 +5685,49 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp materialize(body) when is_tuple(body), do: Body.read(body)
   defp materialize(body), do: body
 
-  defp materialize_context(%{view: %{} = view} = context, body, read),
-    do: %{context | view: materialize_view(view, body, read)}
+  defp materialize_context(%{view: %{} = view} = context, step, body, read),
+    do: %{context | view: materialize_view(view, step, body, read)}
 
-  defp materialize_context(other, _body, _read), do: other
+  defp materialize_context(other, _step, _body, _read), do: other
 
-  # The view's bodies read too; the step's own body, which the view carries
-  # as well, only once.
-  defp materialize_view(view, body \\ nil, read \\ nil) do
+  # The view's bodies read too, but for those the step is handed
+  # (`handed?/3`); the step's own body, which the view carries as well,
+  # only once.
+  defp materialize_view(view, step, body, read) do
     Enum.reduce([:request_body, :response_body], view, fn key, view ->
       case Map.get(view, key) do
-        ^body when is_tuple(body) -> Map.put(view, key, read)
-        held when is_tuple(held) -> Map.put(view, key, Body.read(held))
-        _ -> view
+        ^body when is_tuple(body) and is_binary(read) ->
+          view |> Map.put(key, read) |> doc_in_memory(key, body, read)
+
+        ^body when is_tuple(body) ->
+          Map.put(view, key, read)
+
+        held when is_tuple(held) ->
+          if handed?(step, key, held), do: view, else: materialize_held(view, key, held)
+
+        _ ->
+          view
       end
     end)
+  end
+
+  defp materialize_held(view, key, held) do
+    text = Body.read(held)
+    view |> Map.put(key, text) |> doc_in_memory(key, held, text)
+  end
+
+  # The view's document for a body now read into memory reads it there
+  # (`JsonDoc.in_memory/2`): the view's body is the text from here on.
+  defp doc_in_memory(view, key, held, text) do
+    case Location.docs(view) do
+      %{^key => doc} = docs ->
+        if JsonDoc.reads?(doc, held),
+          do: Map.put(view, :json_docs, Map.put(docs, key, JsonDoc.in_memory(doc, text))),
+          else: view
+
+      _none ->
+        view
+    end
   end
 
   defp same_body({:ok, read, summary}, read, given), do: {:ok, given, summary}
@@ -5575,15 +5762,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
         HeapPeak.done(meter)
         # The step's reductions were spent here, and a Script's sandbox
         # reported its own to this process, not to the one measuring; so
-        # did its peak.
-        {Reductions.now(), {HeapPeak.take(), BodyClaim.take_noted()}, outcome}
+        # did its peak. The JSON documents it built go to the exchange's
+        # process too.
+        {Reductions.now(), {HeapPeak.take(), BodyClaim.take_noted()}, outcome,
+         JsonDoc.take_built()}
       end)
 
     yielded = Task.yield(task, wait) || Task.shutdown(task, :brutal_kill)
     HeapPeak.note(HeapPeak.stop(meter), heap && heap * :erlang.system_info(:wordsize))
 
     case yielded do
-      {:ok, {reductions, {noted, claimed}, {:raised, kind, reason, stacktrace}}} ->
+      {:ok, {reductions, {noted, claimed}, {:raised, kind, reason, stacktrace}, _built}} ->
         # Raised, thrown or exited in the task: re-raised here, so the
         # caller reports it as it reports an inline step's.
         Reductions.add_elsewhere(reductions)
@@ -5591,10 +5780,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
         BodyClaim.note(claimed)
         :erlang.raise(kind, reason, stacktrace)
 
-      {:ok, {reductions, {noted, claimed}, {:returned, result}}} ->
+      {:ok, {reductions, {noted, claimed}, {:returned, result}, built}} ->
         Reductions.add_elsewhere(reductions)
         HeapPeak.note(noted)
         BodyClaim.note(claimed)
+        Enum.each(built, fn {kind, doc} -> JsonDoc.note_built(kind, doc) end)
         result
 
       {:exit, :killed} when heap != nil ->
@@ -5711,6 +5901,100 @@ defmodule AlterneraProxy.Pipelines.Runner do
     kind, reason -> {:raised, kind, reason, __STACKTRACE__}
   end
 
+  # A side whose pipelines say `always` (`json_index/1`) has its body's
+  # JSON document built before its first body step, read or not, when the
+  # body says it is JSON (`json_type?/1`); `auto` leaves it to the first
+  # step that reads a path (`Plugin.Location`). The scan runs in a task
+  # under the step heap limit for the body's size, as a spooled body path
+  # read's does, and within the step's time left, which the step then runs
+  # on less what the scan took (`spent/2`). A body that is not JSON
+  # is kept as such (`JsonDoc.not_json/1`), so the next steps do not scan it again
+  # (`keep_built_docs/3` drops it with the body); a scan stopped at its
+  # time or memory limit keeps nothing, and the next step tries again.
+  defp index_always(%{phase: kind, body: body} = frame, time_left_ms)
+       when kind in [:request_body, :response_body] and not is_nil(body) do
+    docs = Map.get(frame.ex, :json_docs) || %{}
+
+    if Map.fetch!(json_index(frame.ex), kind) == :always and json_type?(frame.content_type) and
+         not indexed?(Map.get(docs, kind), body) do
+      case build_doc(body, time_left_ms) do
+        {:ok, doc} -> put_json_doc(frame, kind, doc)
+        :not_json -> put_json_doc(frame, kind, JsonDoc.not_json(body))
+        :error -> frame
+      end
+    else
+      frame
+    end
+  end
+
+  defp index_always(frame, _time_left_ms), do: frame
+
+  # The step's time left after `index_always/2` scanned its body: the scan
+  # ran on the step's time, so the step has what is left of it.
+  defp spent(%{time_left_ms: left} = context, ms) when is_integer(left) and ms > 0,
+    do: %{context | time_left_ms: max(left - ms, 1)}
+
+  defp spent(context, _ms), do: context
+
+  defp indexed?(nil, _body), do: false
+  defp indexed?(verdict, body), do: JsonDoc.reads?(verdict, body)
+
+  defp put_json_doc(%{ex: ex} = frame, kind, doc),
+    do: %{frame | ex: Map.put(ex, :json_docs, Map.put(Map.get(ex, :json_docs) || %{}, kind, doc))}
+
+  defp json_type?(type) when is_binary(type) do
+    type = String.downcase(type)
+    String.contains?(type, "json") and not String.contains?(type, "ndjson")
+  end
+
+  defp json_type?(_type), do: false
+
+  defp build_doc(body, time_left_ms) do
+    handle = Body.wrap(body)
+    size = Body.size(handle)
+    words = StepHeap.max_words(size)
+
+    task =
+      Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
+        limit_heap(words)
+        JsonDoc.open(handle)
+      end)
+
+    case Task.yield(task, max(time_left_ms, 0)) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:ok, doc}} ->
+        # On the runner's own term rather than the copy the task sent back,
+        # so that later checks find the same binary and compare no bytes.
+        {:ok, %{doc | source: handle}}
+
+      {:ok, {:error, :not_json}} ->
+        Logger.warning(
+          "A #{size}-byte body whose content type says JSON is not JSON; it is not indexed"
+        )
+
+        :not_json
+
+      {:exit, :killed} ->
+        Logger.warning(
+          "Indexing a #{size}-byte JSON body passed its memory limit of " <>
+            "#{div(words * :erlang.system_info(:wordsize), 1_048_576)} MiB"
+        )
+
+        :error
+
+      {:exit, reason} ->
+        Logger.error("Indexing a #{size}-byte JSON body failed: #{inspect(reason, limit: 10)}")
+        :error
+
+      nil ->
+        Logger.warning(
+          "Indexing a #{size}-byte JSON body was stopped at the step's time left of " <>
+            "#{time_left_ms} ms; the step runs without it"
+        )
+
+        :error
+    end
+  end
+
   # The VM checks the limit when the process collects garbage; `kill: true`
   # stops it there. The body counts against it (`include_shared_binaries`),
   # one byte per byte against 16 words per byte, so it never trips on its
@@ -5728,8 +6012,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # step that reads the exchange, the request body kept for the response.
   defp heap_limit_words(step, phase, [body | rest])
        when phase in [:request_body, :response_body] and Body.is_body(body) do
-    own = if reads_own_body?(step, phase), do: Body.size(Body.wrap(body)), else: 0
-    size = own + kept_request_bytes(phase, rest)
+    own =
+      if reads_own_body?(step, phase) and not handed?(step, phase, body),
+        do: Body.size(Body.wrap(body)),
+        else: 0
+
+    size = own + kept_request_bytes(step, phase, rest)
 
     if size > BodyStorage.inline_threshold() and not StepAnalysis.own_heap?(step.module),
       do: StepHeap.max_words(size),
@@ -5738,11 +6026,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp heap_limit_words(_step, _phase, _args), do: nil
 
-  defp kept_request_bytes(:response_body, [_opts, %{view: %{request_body: body}}])
-       when Body.is_body(body),
-       do: Body.size(Body.wrap(body))
+  defp kept_request_bytes(step, :response_body, [_opts, %{view: %{request_body: body}}])
+       when Body.is_body(body) do
+    if handed?(step, :request_body, body), do: 0, else: Body.size(Body.wrap(body))
+  end
 
-  defp kept_request_bytes(_phase, _rest), do: 0
+  defp kept_request_bytes(_step, _phase, _rest), do: 0
 
   # A streaming step's start (`CallAdapter.stream_init/3`, its `call/3`). A
   # tenant-variable reference that does not resolve
@@ -6439,11 +6728,39 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> only_bodies(Map.get(step, :view_bodies, :all), frame)
       |> with_limits(frame)
       |> put_view_vars(context)
+      |> with_json_docs(frame)
 
     Map.put(context, :view, view)
   end
 
   defp with_view(context, _step, _frame, _view_fun), do: context
+
+  # The documents the exchange keeps for the bodies in the view, or the
+  # verdict that a body is not JSON, and how the pipelines want each body
+  # indexed (`Plugin.Location.docs/1`): a body path read goes through a
+  # document only for the very body it was built over
+  # (`JsonDoc.reads?/2`), so one kept for a body a step has since replaced
+  # is never read.
+  defp with_json_docs(view, frame) do
+    docs =
+      for {kind, doc} <- Map.get(frame.ex, :json_docs) || %{},
+          Map.get(view, kind) != nil,
+          into: %{},
+          do: {kind, doc}
+
+    view
+    |> Map.put(:json_docs, docs)
+    |> Map.put(:json_index, json_index(frame.ex))
+  end
+
+  defp json_index(ex) do
+    directives = Map.get(ex, :directives) || %{}
+
+    %{
+      request_body: Map.get(directives, :request_body_index, :auto),
+      response_body: Map.get(directives, :response_body_index, :auto)
+    }
+  end
 
   # The view carries the phase's own body and the bodies the step reads or
   # writes (`Prepare`'s `view_bodies`), no other: a response step that does
@@ -7227,6 +7544,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp runs_bodiless?(_step), do: false
 
   defp call_held_body(step, context, frame) do
+    started = System.monotonic_time(:millisecond)
+    frame = index_always(frame, Map.get(context, :time_left_ms, @default_timeout_ms))
+    context = spent(context, System.monotonic_time(:millisecond) - started)
     body = frame.body || {:inline, <<>>}
 
     # The prepared context is a literal shared by every exchange; the
@@ -7404,7 +7724,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
             view
           )
 
-        body = view |> Map.fetch!(body_key(frame.phase)) |> Body.wrap()
+        body = body_after(view, frame.phase, new_body, writes)
 
         written =
           %{frame | body: body, content_type: new_type, ex: ex}
@@ -7423,6 +7743,18 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp body_key(:request_body), do: :request_body
   defp body_key(:response_body), do: :response_body
+
+  # The body a step leaves: the view's, when one of its writes went to the
+  # body (a path in it); else the one it returned, which hands back the
+  # handle a spooled body came as (`same_body/3`). The view of a scratch
+  # the step handed back holds the body as read for the step, so taking it
+  # would load a spooled body the step did not touch into memory for every
+  # step after, and drop its JSON document (`keep_built_docs/3`).
+  defp body_after(view, phase, new_body, writes) do
+    if Enum.any?(writes, &match?({%{in: ^phase}, _value}, &1)),
+      do: view |> Map.fetch!(body_key(phase)) |> Body.wrap(),
+      else: if(is_nil(new_body), do: new_body, else: Body.wrap(new_body))
+  end
 
   # ── answers and errors from a step ─────────────────────────────────────
 
@@ -8834,7 +9166,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     body = frame.body || {:inline, <<>>}
 
     %{
-      view: materialize_view(body_view(frame, body)),
+      view: materialize_view(body_view(frame, body), %{}, nil, nil),
       current: Body.read(body),
       content_type: frame.content_type
     }

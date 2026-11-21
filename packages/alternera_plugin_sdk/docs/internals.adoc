@@ -333,13 +333,14 @@ The Set step is written so (`Plugins.Set`).
 
 A step asks something of the rest of the exchange with `directives` in
 its result's `extra`: `{:ok, writes, summary, %{directives: map}}`. The
-keys are atoms, those `CallAdapter.directive_keys/0` lists, seventeen:
-Configuration's fifteen overrides (`retry_policy`, `timeout_ms`,
+keys are atoms, those `CallAdapter.directive_keys/0` lists, nineteen:
+Configuration's seventeen overrides (`retry_policy`, `timeout_ms`,
 `protocol_preference`, `spool_threshold_bytes`, `large_body_recording`,
 `record_exchange`, `record_execution`, `response_decompression`,
 `send_server_timing`, `pipeline_calls_send_traceparent`, the four
 redaction lists `redact_headers`, `redact_query_params`,
-`redact_request_body`, `redact_response_body`, and `error_detail`) and
+`redact_request_body`, `redact_response_body`, `error_detail`, and the
+body JSON index keys `request_body_index` and `response_body_index`) and
 `authorization_renewal`, which `Provisional.Credentials` hands Authorize,
 and `plugin_settings`, the values Configuration's `plugins` key sets for
 other plugins (<<plugin-sdk-settings-by-match>>).
@@ -483,12 +484,13 @@ at compile time), kept in `__call__/0`'s `traits` when true
 * `body_handles: true` (`body_handles?`): the runner passes a body held in
   a file as its handle, never read into memory, and `Inputs.read/2` of the
   whole body answers the handle (`Location.read/2`); a read by a JSON
-  path reads the file whole, only within the exchange's body limit the
-  view carries (`limits.body_bytes`), with a claim through
-  `Host.claim_held_bytes/2` at 14 times the body (refused: `{:error,
-  {:claim_refused, kind, message}}`), and in a process of its own under
-  `Provisional.StepHeap.max_words/1`, metered by `Provisional.HeapPeak`,
-  which hands back only the value;
+  path (<<plugin-sdk-json-index-location,through a `JsonDoc`>>) reads
+  only the value from the file, and only within the exchange's body limit
+  the view carries (`limits.body_bytes`), with a claim through
+  `Host.claim_held_bytes/2` at 14 times the value (refused: `{:error,
+  {:claim_refused, kind, message}}`), each part in a process of its own
+  under `Provisional.StepHeap.max_words/1`, metered by
+  `Provisional.HeapPeak`;
 * `own_body_handle: true` (`own_body_handle?`): the runner passes the
   step's own body, when held in a file, as its handle, unread, and reads
   the rest of the view for it; the plugin reads the file itself and may
@@ -554,7 +556,10 @@ writes when it did not (a step whose `exchange?` is false reads an empty
 exchange, which is not the one to adopt), for the runner to write. The
 runner checks each logged write's URL flag, phase and direction, which
 `Location.write/3` does not, and makes the Changes record from the
-views around each write. It does not check a variable's size: the view
+views around each write. The body phase's own body is the view's only
+when a logged write went to it; else it is the body the step returned,
+the handle a spooled body came as, since the view holds the body as read
+for the step (`Runner`'s `body_after/4`). It does not check a variable's size: the view
 the host gives a step carries the tenant's variable cap (`limits`), which
 `Inputs.new/2` keeps, so the scratch's own `Location.write/3` refuses an
 oversized variable; over a view without one (a plugin's own tests) the
@@ -877,7 +882,8 @@ The phase tests skip settings that lack a required configurable field
 `AlterneraProxy.Plugin.*` is the SDK a plugin builds on: `Location`,
 `Body`, `StepOutputs`, `Targets` (the To list), `Error` (the error-type
 rule and the failed-call body cap, which `Runner.Error` delegates to),
-`Input`, `ValueType`, `JsonPath`, `Template`,
+`Input`, `ValueType`, `JsonPath`, `JsonIndex` and `JsonDoc`
+(<<plugin-sdk-json-index>>), `Template`,
 `Variables`, the template language `HttpUtils.resolve_variables/2`
 delegates to, `HeaderCatalogue`, the common request and response headers
 an editor suggests (<<plugin-sdk-header-suggestions>>),
@@ -926,6 +932,74 @@ no new major. Everything else is possible and unsupported. An optional
 callback on the behaviour is stable on arrival, so a new analysis or editor
 callback goes on a behaviour of its own under `Plugin.Provisional`, which the
 proxy dispatches to with `function_exported?/3`.
+
+[[plugin-sdk-json-index]]
+==== Reading JSON through an index
+
+`Plugin.JsonIndex` is a sparse index of a JSON text and `Plugin.JsonDoc`
+reads a text through it, so that a value at a path is found without
+decoding the text. `Location` reads a body path through them
+(<<plugin-sdk-json-index-location>>); nothing else does yet.
+
+`JsonIndex.new/1`, `feed/2` and `finish/1` build it in one pass over the
+text, which may come in pieces cut anywhere (`build/2` is the three for
+a whole text). The pass validates the text with OTP's `:json`
+(`decode_start/3` and `decode_continue/2` over the same pieces, with
+decoders that keep no value), so a text it indexes is one `JsonPath.decode/1`
+decodes too, and `finish/1` answers `{:error, :not_json}` for any other,
+an empty one included. The index is one binary (`"JIX1"`, a 40-byte
+header, 32-byte entries sorted by start, then 64-bit checkpoint offsets)
+and records the root value's start and end, an entry for every value of
+at least `min_entry_bytes` (4,096 by default: object, array, string or
+number), with its end, its number of children and the offset of every
+`checkpoint_every`-th child (32 by default). A smaller value has no entry
+and is found by scanning it, since it lies whole within the next
+`min_entry_bytes` bytes from its start.
+
+`JsonDoc.open/2` builds the document of a binary or of a body handle
+(`{:file, path, size}`, read in 64 KiB pieces). `fetch/2` walks the path
+from the root (an object's members in order, the first of a repeated key
+winning; an array element from the checkpoint before it; a value with an
+entry jumped over to its end) and decodes the value it lands on with
+`JsonPath.decode/1`, so it answers what `JsonPath.fetch/2` answers on the
+decoded text, `:error` included; `locate/2` answers the value's
+`{start, length}` instead and `bytes/3` reads a range. A file is read
+through one 64 KiB block with `:file.pread/3` on a raw descriptor, which
+serves only the process that opened it, so each call opens the file and
+closes it before it returns; a file that cannot be read raises
+`File.Error`. `test/alternera_proxy/plugin/json_doc_test.exs` holds both
+to `JsonPath` and to Jason on generated texts, with small entry sizes and
+cut pieces.
+
+[[plugin-sdk-json-index-location]]
+`Location.read/2` of a body by a path goes through a document: the one
+the view carries for that body (`:json_docs`, `Location.docs/1`), used
+only when `JsonDoc.reads?/2` says it was built over those very bytes or
+that file; otherwise, for a body in memory of 65,536 bytes or more
+(`@doc_min_bytes`), one built for the read in the calling process and
+noted for the host (`JsonDoc.note_built/2`, only in a view that carries
+`:json_index`, which the runner's do, and not when it says `:off` for the
+body), which the runner keeps for the
+steps after (xref:index.adoc#body-json-index[one document per body]); a
+smaller one is decoded whole with `JsonPath.decode/1`, which costs less
+than the scan. A scan that finds the body is not JSON notes the verdict
+in place of a document, on the same terms (`JsonDoc.not_json/1`, a
+`JsonDoc.verdict/0`), and a read of a body whose verdict the view
+carries answers `{:error, "the body is not JSON"}` without a scan. A
+body held in a file (a step with `body_handles: true`, or one whose
+signature reads that body only at paths and never writes it,
+`Signature.path_read_bodies/1`) is read through a document always
+(`read_file_path/4`, private), within the exchange's body limit the view
+carries (`limits.body_bytes`), judged from the handle's size before the
+file is opened, in two processes of its own. The first, under
+`Provisional.StepHeap.max_words/1` for the body's size, scans the file
+and locates the value (the view's document for the file, when it has
+one, locates it in the calling process instead); room for the value's length alone is then claimed
+through `Host.claim_held_bytes/1` (refused: `{:error, {:claim_refused,
+kind, message}}`), and the second, under the heap limit for the value's
+length, reads the value's bytes and decodes them. A process stopped at
+its heap limit fails the read with a warning logged; the body itself is
+never loaded, and a value within the inline threshold claims nothing.
 
 [[plugin-sdk-host]]
 === The host

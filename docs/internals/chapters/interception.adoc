@@ -1261,7 +1261,7 @@ does not name `sdk:`.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, in every edition) holds up to
-  fifteen proxy keys parsed by `Plugins.Configuration.Overrides`, each
+  seventeen proxy keys parsed by `Plugins.Configuration.Overrides`, each
   schema field gated alone by `feature: :configuration_plugin`, and the
   `plugins` key, which no feature gates. Five
   replace a forwarding or storage setting:
@@ -1303,7 +1303,11 @@ does not name `sdk:`.
   step's `Runner.Error` (`error.error_detail`, `with_error_detail/2`; an
   error already stamped keeps its level, so a called pipeline's failure
   keeps the level it failed under), and so does a refusal skipped to
-  After. A failure no step raised carries none. It is written as
+  After. A failure no step raised carries none. `request_body_index` and
+  `response_body_index` (`always` or `off`, parsed to atoms; `auto`, the
+  default, is no override) say when the runner builds the side's JSON
+  index (<<body-json-index>>); across pipelines `always` wins over `off`
+  (`merge_directives/1`). It is written as
   `call/3` and its signature touches nothing, so it runs in the request
   head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
   overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
@@ -7970,17 +7974,21 @@ side's body says `over_limit: "warn"` (`warns?/2`): that pipeline's steps
 run on a body over the number, so the codec must hold it whole up to the
 ceiling, and `stream_or_hold/6` holds every body for such a hold, never
 streaming it, so each one is measured. A Request step whose
-`source` is a JSON path in the body does read it whole
-(`Location.read_file_path/4`, private): only within the number, which
+`source` is a JSON path in the body reads the value it picks from the
+file through a `Plugin.JsonDoc`, never the body whole
+(`Location.read_file_path/4`, private,
+xref:plugins.adoc#plugin-sdk-json-index-location[Reading JSON through an index]):
+only within the number, which
 the runner puts in the step's view (`view.limits.body_bytes`,
 `Runner.with_body_limit/2`), judged from the handle's size before the
-file is opened; with room claimed first through the plugin host as a
-loading step claims it (`Plugin.Host.claim_held_bytes/2`,
-`Pipelines.BodyClaim`, waiting what is left of the wait the runner
-gave the step's task, `BodyClaim.put_wait/1`); and parsed in a
-process of its own under the step heap limit for the body's size
-(`Provisional.StepHeap.max_words/1`), from which only the value the
-path picks comes back. Over the number or stopped at its heap limit,
+file is opened; the file scanned and the value located in a process of
+its own under the step heap limit for the body's size
+(`Provisional.StepHeap.max_words/1`); then room claimed for 14 times the
+value's length through the plugin host as a loading step claims it
+(`Plugin.Host.claim_held_bytes/2`, `Pipelines.BodyClaim`, waiting what
+is left of the wait the runner gave the step's task,
+`BodyClaim.put_wait/1`); and the value decoded in a second process under
+the heap limit for its length. Over the number or stopped at a heap limit,
 the read fails and with it the step (`invalid_source`); with no room
 it is `{:error, {:claim_refused, kind, message}}`, which the Request
 step answers as the runner answers its own refusals
@@ -8419,7 +8427,67 @@ response step that does not read the request body is handed `nil` there,
 even when another step had the exchange keep it. An Implementation's
 steps keep the response body they make, which the runner takes back from
 their view (`building_from_view/2`); a step prepared without a signature
-gets every body.
+gets every body. A body held in a file that a step reads only at JSON
+paths and never writes (`Signature.path_read_bodies/1`, kept on the
+prepared step as `path_read_bodies`) goes to it as its handle, its own
+and its view's alike (`handed?/3` in `run_materialized/3` and
+`materialize_view/4`): each path read is made from the file
+(xref:plugins.adoc#plugin-sdk-json-index-location[Reading JSON through an index]),
+so the runner neither reads that body nor claims or counts it against
+the heap for the step (`loaded/3`, `heap_limit_words/3`).
+
+[[body-json-index]]
+A body is parsed for JSON paths once per exchange. The first read of a
+path out of a body that needs a document (`Plugin.Location`, a body in
+memory of 64 KiB or more or one held in a file,
+xref:plugins.adoc#plugin-sdk-json-index-location[Reading JSON through an index])
+builds a `Plugin.JsonDoc` and notes it in the process that read
+(`JsonDoc.note_built/2`). The runner takes what a step noted after it
+runs (`JsonDoc.take_built/0` in `run_step_ready/6`, after clearing what an
+earlier read left there): from the exchange's process for an inline
+step, and from a step's task with its outcome (`invoke_in_task/5`). A
+document built over bytes the runner read for the step from a handle is
+put back on that handle (`rehome_built_docs/1`, `JsonDoc.on_handle/2`),
+so it reads the file and matches the body the runner keeps.
+`keep_built_docs/3` puts the documents in the exchange (`json_docs`, by
+body): a kept one stays while the step leaves its body the very term it
+was (`===`, so the check compares no bytes), and goes when the step
+replaced the body, so the old bytes are not held for it; a document the
+step built is kept only when `JsonDoc.reads?/2` holds for the body the
+step left (the same file, or the same bytes). At the end of the phase
+`run_body/6` drops the response body's document, and the request body's
+when the request body is not kept for the response
+(`keep_request_body?/1`, `over_number?/2`). `with_view/4` puts the exchange's documents in a step's view
+(`:json_docs`), with how the pipelines want each body indexed
+(`:json_index`), and `materialize_view/4` points a document at the bytes
+read into the view (`JsonDoc.in_memory/2`); `Location` reads through a
+view's document only when `JsonDoc.reads?/2` holds for the body it reads,
+so a document is never read for other bytes, and `Inputs.view/1` hands a
+`reads_any` step the view without either key. The exchange carries the
+documents between phases, so a response step reads the kept request
+body's. A Configuration step's `request_body_index` and
+`response_body_index` directives change when: `:off` keeps none
+(`Location` notes nothing, and each read builds its own), `:always`
+builds the side's document before each body step that finds none for
+its body (`index_always/2` in `call_held_body/3`), for a body whose
+content type names JSON (`json_type?/1`: it contains `json` and not
+`ndjson`), in a task under the step heap limit for the body's size and
+within the step's time left (`build_doc/2`; the document is put on the
+runner's own handle for the body), and the step then runs on its time
+left less what the scan took (`spent/2`). A body that is not JSON is
+kept as a verdict in place of its document (`JsonDoc.not_json/1`,
+which `reads?/2`, `in_memory/2` and `on_handle/2` take as they take a
+document): `index_always/2` logs it and keeps it, `Location` notes it
+when its own scan finds the body is not JSON, and views carry it, so no
+read of that body scans it again until a step replaces it; a path read
+of it answers that the body is not JSON. A scan stopped at its time or
+memory limit is logged and keeps nothing, and the next body step tries
+again.
+The document's index is not claimed from the held-bytes budget: it is a
+few kilobytes on record-shaped bodies, at most 32 bytes per value of
+4 KiB or more plus 8 per 32nd child, beside a body that is claimed
+already. Pipeline match conditions on the body (`Matching.Body`) still
+decode it whole.
 
 The other guard is instance-wide: `Proxy.HeldBytesBudget`
 (<<held-bytes-budget>>). Before holding a body for the steps each codec

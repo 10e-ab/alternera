@@ -109,6 +109,39 @@ defmodule AlterneraProxy.Plugin.SignatureTest do
              [:response_body]
   end
 
+  test "a body read only at paths and never written is a path-read body" do
+    at = fn path -> %{"in" => "response_body", "path" => path} end
+    whole = %{"in" => "response_body"}
+
+    assert Signature.path_read_bodies(
+             signature("response", [
+               %{"to" => var("a"), "from" => at.("a")},
+               %{"to" => var("b"), "from" => at.("b.c")}
+             ])
+           ) == [:response_body]
+
+    # Read whole as well: it is loaded.
+    assert Signature.path_read_bodies(
+             signature("response", [
+               %{"to" => var("a"), "from" => at.("a")},
+               %{"to" => var("b"), "from" => whole}
+             ])
+           ) == []
+
+    # Written as well: it is loaded.
+    assert Signature.path_read_bodies(
+             signature("response", [
+               %{"to" => var("a"), "from" => at.("a")},
+               %{"to" => at.("b"), "value" => "v"}
+             ])
+           ) == []
+
+    assert Signature.path_read_bodies(
+             signature("response", [%{"to" => var("a"), "from" => header("X")}])
+           ) ==
+             []
+  end
+
   test "only_bodies leaves the bodies kept and nils the others" do
     view = %{Location.empty_view() | request_body: "req", response_body: "res"}
 

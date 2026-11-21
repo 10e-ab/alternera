@@ -133,7 +133,7 @@ defmodule AlterneraProxy.Plugin.Inputs do
   """
   @spec view(t()) :: map()
   def view(%__MODULE__{signature: %Signature{reads_any: true}, view: view}),
-    do: Map.delete(view, :limits)
+    do: Map.drop(view, [:limits, :json_docs, :json_index])
 
   def view(%__MODULE__{}),
     do:

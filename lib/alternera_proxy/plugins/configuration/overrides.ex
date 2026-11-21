@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   @moduledoc """
-  Reads the settings of a Configuration step: the fifteen keys that
+  Reads the settings of a Configuration step: the seventeen keys that
   replace or add to a tenant or reverse-site setting for the requests the
   step's pipeline matches.
 
@@ -21,6 +21,8 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   | `redact_request_body` | list of regexes                                | added to the tenant's `redact_body_patterns`, request body only |
   | `redact_response_body` | list of regexes                               | added to the tenant's `redact_body_patterns`, response body only |
   | `error_detail`        | `none`, `pipeline`, `full`                     | the tenant's `pipeline_error_detail`       |
+  | `request_body_index`  | `always`, `off` (`auto` is no override)        | when the request body's JSON index is built |
+  | `response_body_index` | `always`, `off` (`auto` is no override)        | when the response body's JSON index is built |
 
   A boolean reads `true`/`false` and the strings `true`, `false`, `on`,
   `off`, `yes`, `no` in any case. A list reads a list of strings or one
@@ -36,6 +38,14 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   (as a host on the tenant's list would), `truncate` keeps only its first
   inline-threshold bytes (as any other host would). It parses to the
   overflow strategy `BodyStorage.overflow_strategy_for/3` returns.
+
+  `request_body_index` and `response_body_index` say when the runner
+  builds a body's JSON index (`Plugin.JsonDoc`), which every later body
+  path read of the exchange shares: unset (`auto`), at the first read
+  that needs one; `always`, before the first body step of the side,
+  whether a step reads the body or not; `off`, never kept, each read on
+  its own. Across pipelines the stronger value wins, `always` over `off`
+  (`Pipelines.Runner.merge_directives/1`).
 
   `error_detail` replaces the tenant's `pipeline_error_detail` for the
   answer a failed exchange sends (`Pipelines.ErrorAnswer`): `none`,
@@ -81,13 +91,16 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
     "redact_query_params" => :redact_query_params,
     "redact_request_body" => :redact_request_body,
     "redact_response_body" => :redact_response_body,
-    "error_detail" => :error_detail
+    "error_detail" => :error_detail,
+    "request_body_index" => :request_body_index,
+    "response_body_index" => :response_body_index
   }
   # Editor order; also the order invalid entries are reported in.
   @keys ~w(retry_policy timeout_ms protocol_preference spool_threshold_bytes
     large_body_recording record_exchange record_execution response_decompression
     send_server_timing pipeline_calls_send_traceparent redact_headers
-    redact_query_params redact_request_body redact_response_body error_detail)
+    redact_query_params redact_request_body redact_response_body error_detail
+    request_body_index response_body_index)
 
   @boolean_keys ~w(record_exchange record_execution response_decompression send_server_timing
     pipeline_calls_send_traceparent)
@@ -130,6 +143,10 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   # time; `overrides_test.exs` holds the two lists together).
   @error_detail_values %{"none" => :none, "pipeline" => :pipeline, "full" => :full}
 
+  # `auto`, the default, is one of the "use the default" spellings.
+  @index_values %{"always" => :always, "off" => :off}
+  @index_keys ~w(request_body_index response_body_index)
+
   # Stored value -> `BodyStorage` overflow strategy.
   @recording_values %{"file" => :spill_to_file, "truncate" => :truncate}
 
@@ -152,7 +169,9 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
           optional(:redact_query_params) => [String.t()],
           optional(:redact_request_body) => [String.t()],
           optional(:redact_response_body) => [String.t()],
-          optional(:error_detail) => :none | :pipeline | :full
+          optional(:error_detail) => :none | :pipeline | :full,
+          optional(:request_body_index) => :always | :off,
+          optional(:response_body_index) => :always | :off
         }
 
   @typedoc """
@@ -182,6 +201,7 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
   def values("protocol_preference"), do: @protocol_values |> Map.keys() |> Enum.sort()
   def values("large_body_recording"), do: ["file", "truncate"]
   def values("error_detail"), do: ["none", "pipeline", "full"]
+  def values(key) when key in @index_keys, do: ["always", "off"]
 
   @doc """
   The older spellings an enumerated key still reads, each to today's value
@@ -195,6 +215,7 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
 
   def aliases("large_body_recording"), do: %{}
   def aliases("error_detail"), do: %{}
+  def aliases(key) when key in @index_keys, do: %{}
 
   def aliases(key) when key in @boolean_keys,
     do: Map.new(@boolean_aliases, fn {k, v} -> {k, Atom.to_string(v)} end)
@@ -305,6 +326,9 @@ defmodule AlterneraProxy.Plugins.Configuration.Overrides do
     do: lookup(@recording_values, raw)
 
   defp parse_value("error_detail", raw) when is_binary(raw), do: lookup(@error_detail_values, raw)
+
+  defp parse_value(key, raw) when key in @index_keys and is_binary(raw),
+    do: lookup(@index_values, raw)
 
   defp parse_value(key, raw) when is_map_key(@integer_bounds, key) and is_integer(raw) do
     {min, max} = Map.fetch!(@integer_bounds, key)
