@@ -310,6 +310,72 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPoolTest do
       refute_receive {:checkout, _, _}, 50
     end
 
+    test "a checkout a deadline shortened ends there and is no checkout_full" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)
+      meta = %{tenant_id: "tenant-a"}
+
+      holder = hold_worker(pool)
+      started = System.monotonic_time(:millisecond)
+
+      assert {:error, :pool_full} =
+               H1ConnectionPool.transaction(pool, fn conn -> {:ok, :ok, conn} end, 5_000,
+                 checkout_meta: meta,
+                 deadline: started + 100
+               )
+
+      assert System.monotonic_time(:millisecond) - started < 1_000
+      refute_receive {:checkout_full, _}, 50
+      release_worker(holder)
+    end
+
+    test "the checkout after a {:retry, _} gets only what is left of the deadline" do
+      {port, _, _} = accept_only_upstream()
+      {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 2)
+      holder = hold_worker(pool)
+      parent = self()
+      started = System.monotonic_time(:millisecond)
+
+      assert {:error, :pool_full} =
+               H1ConnectionPool.transaction(
+                 pool,
+                 fn _conn ->
+                   # Queue a holder for the worker this run gives back, so the
+                   # retry's checkout finds the pool full.
+                   queued =
+                     spawn(fn ->
+                       H1ConnectionPool.transaction(
+                         pool,
+                         fn conn ->
+                           send(parent, :queued_holds)
+
+                           receive do
+                             :release -> {:ok, :ok, conn}
+                           after
+                             5_000 -> {:ok, :ok, conn}
+                           end
+                         end,
+                         5_000
+                       )
+                     end)
+
+                   send(parent, {:queued, queued})
+                   Process.sleep(800)
+                   {:retry, :stale}
+                 end,
+                 5_000,
+                 deadline: started + 1_000
+               )
+
+      # A retry that waited the first checkout's 1 s again would end after
+      # 1.8 s; what is left of the deadline is ~200 ms.
+      assert System.monotonic_time(:millisecond) - started < 1_500
+      assert_received :queued_holds
+      assert_received {:queued, queued}
+      send(queued, :release)
+      release_worker(holder)
+    end
+
     test "emits nothing without checkout_meta" do
       {port, _, _} = accept_only_upstream()
       {:ok, pool} = H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1)

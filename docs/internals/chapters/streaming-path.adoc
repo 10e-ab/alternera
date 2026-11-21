@@ -316,9 +316,9 @@ microseconds while requests waited hundreds of milliseconds for a worker
 of a full pool. A checkout that times out emits
 `[:alternera_proxy, :streaming, :h1_pool, :checkout_full]` instead, from
 the same place, so the bridge's timeouts count as the forwarder's do. A
-checkout whose wait a Request step's call shortened to its deadline
-carries `deadline_cut?: true` in that meta and emits no `checkout_full`
-when it times out: the deadline ended it, not a full pool.
+checkout whose wait a Request step's call shortened to its deadline (the
+`:deadline` option, recomputed per checkout) emits no `checkout_full` when
+it times out: the deadline ended it, not a full pool.
 
 `transaction/3` checks out an `H1Connection` *struct*, not a process, and
 runs the caller's function in the caller's own process. Every operation on

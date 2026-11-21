@@ -8618,21 +8618,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp transact(pool, state, parsed, pool_key_scheme) do
-    # Honor the tenant's `http1_pool_timeout_ms` for the worker checkout
-    # (was always the 5s default), and a Request step's call's deadline.
-    {checkout_timeout, deadline_cut?} = checkout_timeout_ms(state)
-
     H1ConnectionPool.transaction(
       pool,
       fn %H1Connection{} = conn -> do_proxy_exchange(state, conn, parsed) end,
-      checkout_timeout,
+      # Honor the tenant's `http1_pool_timeout_ms` for the worker checkout
+      # (was always the 5s default).
+      tenant_pool_checkout_timeout_ms(state.tenant_id),
       # The pool can be torn down between `acquire/5` and the checkout
       # (`stop_tenant/1` on a settings save); the pool re-acquires once
       # through this and runs the exchange exactly once.
       reacquire: fn -> acquire_pool(state, parsed, pool_key_scheme) end,
-      # A wait the call's deadline shortened is not a full pool when it
-      # ends: the pool leaves it out of `checkout_full`.
-      checkout_meta: Map.put(base_meta(state, parsed), :deadline_cut?, deadline_cut?)
+      checkout_meta: base_meta(state, parsed),
+      # A Request step's call's checkouts wait no longer than its deadline:
+      # past it the caller stops this handler, and the exchange its step
+      # names is never recorded. Ended there, the wait answers 504 and is
+      # recorded (`answer_checkout_past_deadline/3`).
+      deadline: call_deadline(state)
     )
   end
 
@@ -8681,23 +8682,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
       {:error, reason} ->
         answer_transaction_error(state, parsed, started_us, reason)
-    end
-  end
-
-  # A call's checkout waits no longer than its deadline (`call_deadline/1`):
-  # past it the caller stops this handler, and the exchange its step names
-  # is never recorded. Ended there, the wait answers 504 and is recorded.
-  # Returns the wait and whether the deadline shortened it.
-  defp checkout_timeout_ms(state) do
-    timeout = tenant_pool_checkout_timeout_ms(state.tenant_id)
-
-    case call_deadline(state) do
-      nil ->
-        {timeout, false}
-
-      deadline ->
-        left = max(deadline - System.monotonic_time(:millisecond), 0)
-        if left < timeout, do: {left, true}, else: {timeout, false}
     end
   end
 

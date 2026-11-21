@@ -2626,7 +2626,8 @@ handler was killed while it waited and no exchange row was written,
 leaving the caller's step naming an exchange that did not exist. The
 waits before the request leaves are bounded by it too. The checkout of a
 pool worker waits the least of the tenant's `http1_pool_timeout_ms` and
-the time left (`checkout_timeout_ms/1`). The dial of an unconnected
+the time left (the `:deadline` option of `H1ConnectionPool.transaction/4`,
+recomputed for the checkout after a `{:retry, _}`). The dial of an unconnected
 worker runs under it as a dial deadline
 (`H1Connection.put_dial_deadline/2`), which ends the TCP connect, the
 wait for a TLS connect gate slot (20 s of its own) and the handshake at
