@@ -111,6 +111,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectorTest do
       # each still costs an HPACK decode and a RST_STREAM.
       assert Keyword.get(settings, :enable_push) == 0
 
+      # F14: the cleartext check for an HTTP/1.x answer (`recv_handshake/4`)
+      # holds at any point of the handshake only because a frame header
+      # starting with "HTTP/1." declares a length over 4 MiB, past the
+      # 16 KiB default this frame leaves in force. Advertising a larger
+      # SETTINGS_MAX_FRAME_SIZE would let a real frame start that way.
+      refute Keyword.has_key?(settings, :max_frame_size),
+             "a larger SETTINGS_MAX_FRAME_SIZE breaks the h2c HTTP/1.x check in recv_handshake/4"
+
       :gen_tcp.close(socket)
     end
   end
