@@ -438,9 +438,11 @@ defmodule AlterneraProxy.Pipelines.ApiExamples do
   The tenant's examples for an export, by definition: `{:ok, %{definition
   id => [%{"operation", "key", "labels", "source"}]}}`, each list by
   operation, position and key (an import makes them in the list's order,
-  so a new definition's examples get the same order), or `:error` (logged). With `pins` (`%{id =>
-  revision}`, a pipeline release's), the revisions it pinned, read from
-  the versions, in the order it pinned; with nil, the stored rows.
+  so a new definition's examples get the same order), or `:error`
+  (logged). With `pins` (a pipeline release's, `t:pins/0`: each id with
+  the revision and position it pinned, or the revision alone in a release
+  made before positions were), the revisions it pinned, read from the
+  versions, in the order it pinned; with nil, the stored rows.
   """
   @spec for_export(String.t(), pins() | nil) ::
           {:ok, %{String.t() => [map()]}} | :error
