@@ -190,6 +190,11 @@ defmodule AlterneraProxy.Plugins.PluginHost do
     as: :get
 
   @impl true
+  defdelegate plugin_files_used(tenant_id, plugin_id),
+    to: AlterneraProxy.Plugins.PluginFiles,
+    as: :used_bytes
+
+  @impl true
   defdelegate store_get(tenant, name, key), to: PluginStore, as: :get
 
   @impl true

@@ -409,10 +409,12 @@ functions, a start function, no memory or more than one, a shared or
 64-bit memory, a minimum memory over the node's ceiling, a missing
 export of the interface, and a malformed `alternera.uses` section. A
 file the tenant stored before is taken without compiling. A new one
-counts against the tenant's compiles a minute on this node (an ETS
-sliding window, read and written under a lock per tenant; an attempt
-counts before it compiles, so a module that does not compile still
-counts), compiles, must answer interface version 0 within 5 s,
+must fit the tenant's quota (`Files.used_bytes/2`, read before the
+compile so a tenant at its quota costs none), counts against the
+tenant's compiles a minute on this node (an ETS sliding window, read and
+written under a lock per tenant, a tenant's row dropped once its newest
+compile leaves the window; an attempt counts before it compiles, so a
+module that does not compile still counts), compiles, must answer interface version 0 within 5 s,
 and is stored with `Plugin.Provisional.Files.put/5` (the host keeps
 files by tenant, plugin and SHA-256, and refuses a file past the
 tenant's quota). The plugin gives the guards through `upload_settings/0`.

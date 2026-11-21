@@ -45,6 +45,8 @@ defmodule AlterneraProxy.Plugins.PluginFiles do
         "plugin_files:#{tenant_id}:#{plugin_id}"
       ])
 
+      # A refusal is the transaction's value, not a rollback: the caller
+      # gets `{:error, :quota, used}` as it is, through `{:ok, result}`.
       case within_quota(tenant_id, plugin_id, byte_size(bytes), limit) do
         :ok -> insert(tenant_id, plugin_id, digest, bytes, meta, user)
         refused -> refused
@@ -123,7 +125,8 @@ defmodule AlterneraProxy.Plugins.PluginFiles do
     end
   end
 
-  defp used_bytes(tenant_id, plugin_id) do
+  @doc "`Plugin.Host.plugin_files_used/2`: the bytes the tenant's files of the plugin hold."
+  def used_bytes(tenant_id, plugin_id) do
     PluginFile
     |> Ash.Query.filter(plugin_id == ^plugin_id)
     |> Ash.sum(:size, actor: SystemActor.new(), tenant: tenant_id)

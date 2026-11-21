@@ -23,13 +23,16 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
     7. it exports `memory`, `alternera_abi`, `alternera_alloc`,
        `alternera_run` and `alternera_check`;
     8. its `alternera.uses` section is well formed (`Uses`);
-    9. the tenant has not compiled more than `per_minute` new modules on
+    9. it fits the tenant's share of storage (`max_tenant_bytes`), read
+       before it compiles so a tenant at its quota costs no compile, and
+       checked again as it is stored;
+   10. the tenant has not compiled more than `per_minute` new modules on
        this node in the last minute (a file the tenant stored before is
        taken as it is: it neither compiles here nor counts, and a step
        compiles it when it first runs on a node that lacks it);
-   10. it compiles and answers interface version 0, within 5 s, one
+   11. it compiles and answers interface version 0, within 5 s, one
        compile at a time on the node (`UploadedModules`);
-   11. it fits the tenant's share of storage (`max_tenant_bytes`).
+   12. it is stored (`Files.put/5`).
 
   The rate and the cache are per node.
   """
@@ -88,6 +91,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
          {:ok, file} <- check(bytes),
          {:ok, uses} <- uses(file),
          {:ok, new?} <- stored?(tenant_id, plugin_id, digest),
+         :ok <- if(new?, do: room(tenant_id, plugin_id, bytes, settings), else: :ok),
          :ok <- if(new?, do: rate(tenant_id, settings), else: :ok),
          :ok <- if(new?, do: compiled(bytes, digest, tenant_id), else: :ok),
          {:ok, stored} <- store(tenant_id, plugin_id, user_id, bytes, file, uses, settings) do
@@ -273,14 +277,35 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
         {:ok, stored}
 
       {:error, :quota, %{used: used, limit: limit}} ->
-        {:error,
-         "The tenant's modules hold #{format_bytes(used)} of #{format_bytes(limit)}; " <>
-           "this file (#{format_bytes(byte_size(bytes))}) does not fit."}
+        {:error, no_room(used, limit, bytes)}
 
       {:error, message} ->
         Logger.error("Could not store an uploaded module for tenant #{tenant_id}: #{message}")
         {:error, "The module could not be stored; try again."}
     end
+  end
+
+  # The quota read before the compile; `store/7` checks it again under
+  # the host's lock.
+  defp room(_tenant_id, _plugin_id, _bytes, %{max_tenant_bytes: nil}), do: :ok
+
+  defp room(tenant_id, plugin_id, bytes, %{max_tenant_bytes: limit}) do
+    case Files.used_bytes(tenant_id, plugin_id) do
+      {:ok, used} when used + byte_size(bytes) > limit ->
+        {:error, no_room(used, limit, bytes)}
+
+      {:ok, _used} ->
+        :ok
+
+      {:error, message} ->
+        Logger.error("Could not count tenant #{tenant_id}'s stored modules: #{message}")
+        {:error, "The module could not be stored; try again."}
+    end
+  end
+
+  defp no_room(used, limit, bytes) do
+    "The tenant's modules hold #{format_bytes(used)} of #{format_bytes(limit)}; " <>
+      "this file (#{format_bytes(byte_size(bytes))}) does not fit."
   end
 
   # At most `per_minute` new modules a tenant compiles on this node in a
@@ -310,6 +335,12 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
        "This tenant compiled #{limit} new modules in the last minute; try again in #{wait} s."}
     else
       :ets.insert(@rate_table, {tenant_id, [now | recent]})
+      # Tenants whose newest compile left the window lose their row, so
+      # the table holds only tenants that compiled in the last minute.
+      :ets.select_delete(@rate_table, [
+        {{:_, [:"$1" | :_]}, [{:<, :"$1", now - @window_ms}], [true]}
+      ])
+
       :ok
     end
   end

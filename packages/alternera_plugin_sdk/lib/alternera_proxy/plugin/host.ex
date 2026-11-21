@@ -130,6 +130,8 @@ defmodule AlterneraProxy.Plugin.Host do
               | {:error, String.t()}
   @callback plugin_file_get(String.t() | nil, String.t(), String.t(), :info | :bytes) ::
               {:ok, map() | binary()} | :not_found | {:error, String.t()}
+  @callback plugin_files_used(String.t(), String.t()) ::
+              {:ok, non_neg_integer()} | {:error, String.t()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()

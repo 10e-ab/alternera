@@ -590,6 +590,12 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   end
 
   @impl true
+  def plugin_files_used(tenant_id, plugin_id) do
+    {:ok,
+     for({{^tenant_id, ^plugin_id, _d}, file} <- files(), reduce: 0, do: (sum -> sum + file.size))}
+  end
+
+  @impl true
   def plugin_file_get(tenant_id, plugin_id, digest, what) do
     found =
       Enum.find_value(files(), fn

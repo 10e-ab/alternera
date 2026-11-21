@@ -68,4 +68,12 @@ defmodule AlterneraProxy.Plugin.Provisional.Files do
   @spec any_bytes(String.t(), String.t()) :: {:ok, binary()} | :not_found | {:error, String.t()}
   def any_bytes(plugin_id, digest),
     do: Host.impl().plugin_file_get(nil, plugin_id, digest, :bytes)
+
+  @doc """
+  The bytes the tenant's stored files of `plugin_id` hold together: for
+  refusing a file that cannot fit before costly work on it. `put/5`
+  checks the quota again as it stores.
+  """
+  @spec used_bytes(String.t(), String.t()) :: {:ok, non_neg_integer()} | {:error, String.t()}
+  def used_bytes(tenant_id, plugin_id), do: Host.impl().plugin_files_used(tenant_id, plugin_id)
 end

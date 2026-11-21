@@ -117,7 +117,7 @@ defmodule AlterneraProxy.Plugins.WasmModuleTest do
         id,
         [:alternera_proxy, :wasm_module, :compile],
         fn _event, _m, meta, _c ->
-          send(me, {ref, meta.reason})
+          if meta[:tenant_id] == "stored", do: send(me, {ref, meta.reason})
         end,
         nil
       )
@@ -127,6 +127,40 @@ defmodule AlterneraProxy.Plugins.WasmModuleTest do
                  Upload.accept(WasmModule.language(), "stored", "u2", "b.wasm", bytes)
 
         refute_received {^ref, _reason}
+      after
+        :telemetry.detach(id)
+      end
+    end
+
+    test "a file past the tenant's quota is refused before it compiles" do
+      {:ok, _big} =
+        Files.put("full", "wasm_module", :crypto.strong_rand_bytes(256 * 1_048_576 - 10), %{},
+          uploaded_by: "u1"
+        )
+
+      ref = make_ref()
+      me = self()
+      id = "quota-compile-#{inspect(ref)}"
+
+      :telemetry.attach(
+        id,
+        [:alternera_proxy, :wasm_module, :compile],
+        fn _event, _m, meta, _c -> if meta[:tenant_id] == "full", do: send(me, {ref, meta}) end,
+        nil
+      )
+
+      try do
+        assert {:error, message} =
+                 Upload.accept(
+                   WasmModule.language(),
+                   "full",
+                   "u1",
+                   "a.wasm",
+                   File.read!(@json_fields)
+                 )
+
+        assert message =~ "does not fit"
+        refute_received {^ref, _meta}
       after
         :telemetry.detach(id)
       end
