@@ -515,6 +515,17 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     )
   end
 
+  # F14: a cleartext origin that answered the h2c preface with HTTP/1.x.
+  # Not a failure either: H1PoolForwarder falls back to the H1 pool when
+  # the tenant allows HTTP/1.1 and logs that at :info, and H2AlpnCache
+  # spares the next requests the attempt.
+  defp log_acquire_failure(host, port, :h2c_answered_http1) do
+    Logger.debug(
+      "[H1ToH2Translator] #{host}:#{port} answered the h2c preface with HTTP/1.x; " <>
+        "caller falls back to H1"
+    )
+  end
+
   defp log_acquire_failure(host, port, {tag, _} = reason)
        when tag in @our_fault_acquire_failures do
     Logger.error(

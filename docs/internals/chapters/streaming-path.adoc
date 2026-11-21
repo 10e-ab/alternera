@@ -886,7 +886,25 @@ the coordinator connects; the rest find the holder in `H2HolderRegistry`.
 `H2AlpnCache` is the complement for *sequential* misses: an upstream that
 answered the `["h2", "http/1.1"]` offer with `http/1.1` cannot hold a
 holder, and without the cache every inbound H2 request to it paid a full
-TLS handshake to rediscover that. Entries live for `:h2_alpn_no_h2_ttl_ms`
+TLS handshake to rediscover that. A cleartext upstream has no ALPN to ask,
+so `H2Connector` sends the h2c preface and reads the answer: an
+HTTP/1.1-only origin reads the preface as a malformed request and answers
+with a status line where the server's `SETTINGS` belongs, which fails the
+dial as `:h2c_answered_http1`. The codec treats that like an ALPN refusal:
+nothing of the request has gone out, so it serves the stream over the
+H2-to-H1 bridge (unless `streaming_bridge_h2_to_h1` is `:disabled`, and
+subject to the outbound policy inside the bridge), and the cache remembers
+the origin, keyed with its scheme, so the next request skips the h2c
+attempt. The status line is recognised across reads, from the bytes the
+frame parser has buffered plus the new ones. An origin that speaks h2c
+keeps its holder. Where the request cannot fall back (the bridge
+`:disabled`), the 502 says the upstream answered with HTTP/1.1 and the
+exchange is recorded as `upstream_protocol_error`. Only an answer that
+starts with an `HTTP/1.` status line is recognised: an origin that closes,
+stays silent, or writes an error page without a status line still ends in
+the 502 for an unreachable upstream, and nothing is remembered. Taking any
+non-HTTP/2 answer as HTTP/1.1 would also downgrade an h2c origin that
+merely failed. Entries live for `:h2_alpn_no_h2_ttl_ms`
 (default one minute), a live holder always wins over a cache entry, and a
 read while the table is absent fails open to one real dial.
 

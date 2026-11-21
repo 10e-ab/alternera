@@ -207,6 +207,61 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectorTest do
     end
   end
 
+  # F14: a cleartext dial has no ALPN, so an HTTP/1.1-only origin answers
+  # the h2c preface as a malformed request. The connector names that, so the
+  # codec can bridge the stream and `H2AlpnCache` remember the origin.
+  describe "a cleartext origin that answers the preface with HTTP/1.1" do
+    test "fails the dial as :h2c_answered_http1" do
+      {:ok, listener} =
+        :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+      {:ok, port} = :inet.port(listener)
+
+      server =
+        spawn(fn ->
+          {:ok, sock} = :gen_tcp.accept(listener, 2_000)
+          :gen_tcp.close(listener)
+          _ = :gen_tcp.recv(sock, 24, 2_000)
+          :ok = :gen_tcp.send(sock, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+          Process.sleep(2_000)
+        end)
+
+      assert {:error, :h2c_answered_http1} =
+               H2Connector.open("127.0.0.1", port, :http,
+                 connect_timeout_ms: 2_000,
+                 handshake_timeout_ms: 2_000
+               )
+
+      Process.exit(server, :kill)
+    end
+
+    test "recognises the status line when it arrives split across reads" do
+      {:ok, listener} =
+        :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+      {:ok, port} = :inet.port(listener)
+
+      server =
+        spawn(fn ->
+          {:ok, sock} = :gen_tcp.accept(listener, 2_000)
+          :gen_tcp.close(listener)
+          _ = :gen_tcp.recv(sock, 24, 2_000)
+          :ok = :gen_tcp.send(sock, "HTT")
+          Process.sleep(100)
+          :ok = :gen_tcp.send(sock, "P/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+          Process.sleep(2_000)
+        end)
+
+      assert {:error, :h2c_answered_http1} =
+               H2Connector.open("127.0.0.1", port, :http,
+                 connect_timeout_ms: 2_000,
+                 handshake_timeout_ms: 2_000
+               )
+
+      Process.exit(server, :kill)
+    end
+  end
+
   defp flood_ping(sock) do
     case :gen_tcp.send(sock, encode_frame(0x6, 0, 0, <<0::64>>)) do
       :ok ->

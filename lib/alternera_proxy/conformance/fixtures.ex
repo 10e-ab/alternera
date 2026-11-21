@@ -361,12 +361,12 @@ defmodule AlterneraProxy.Conformance.Fixtures do
 
   Unlike `with_protocols/5`, which only ever WIDENS, this narrows — and it
   exists for one measurement. A forward-proxy H2 request for an `http://`
-  upstream takes the H2 holder's **h2c prior-knowledge** dial whenever the
-  tenant allows any H2 outbound: no ALPN to fall back from, no carve-out
-  like the reverse door's plaintext-site rule, so an HTTP/1.1-only origin
-  answers the preface as a request and the connection 502s (measured
-  2026-08-23; see `docs/CONFORMANCE_FINDINGS.md`). Removing the H2 variants
-  is the tenant-level lever that makes the H2→H1 bridge engage, which is
+  upstream took the H2 holder's **h2c prior-knowledge** dial whenever the
+  tenant allowed any H2 outbound, and 502d against an HTTP/1.1-only origin
+  (F14 in `docs/CONFORMANCE_FINDINGS.md`, fixed 2026-11-21: the codec now
+  falls back to the bridge after one h2c attempt and remembers the origin).
+  Removing the H2 variants still makes the H2→H1 bridge engage from the
+  first request, with no h2c attempt, which is
   the stack the reverse suite measures — so pinning it here is what holds
   the bridge constant across the two doors.
 

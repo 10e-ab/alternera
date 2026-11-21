@@ -10159,9 +10159,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp failure_type({:timeout, _}), do: "timeout"
   defp failure_type(_reason), do: "connection"
 
-  # On a TLS upstream that refuses to negotiate `h2`, the streaming
-  # substrate can still serve the inbound H2 stream by bridging to an
-  # outbound H1 worker. Three surface forms:
+  # On an upstream that does not speak `h2`, the streaming substrate can
+  # still serve the inbound H2 stream by bridging to an outbound H1 worker.
+  # Four surface forms, three from TLS and one from cleartext:
   #
   #   * `:alpn_no_h2` — post-handshake check: peer didn't ALPN at all
   #     (`:protocol_not_negotiated`).
@@ -10171,6 +10171,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   #     mode: server has ALPN configured for a protocol set that
   #     doesn't include our advertised `h2`, so the handshake itself
   #     aborts before `verify_alpn_h2/2` runs.
+  #   * `:h2c_answered_http1` — cleartext (F14): no ALPN exists, so the
+  #     connector sent the h2c preface and the origin answered it with an
+  #     HTTP/1.x status line (`H2Connector`). Nothing of the request was
+  #     sent: the preface is all the origin saw.
   #
   # Any other failure (TCP connect refused, generic TLS handshake error,
   # SETTINGS exchange timeout, bad certificate) means the upstream is
@@ -10179,6 +10183,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp alpn_fallback_eligible?(:alpn_no_h2), do: true
   defp alpn_fallback_eligible?({:alpn_negotiated_other, _}), do: true
   defp alpn_fallback_eligible?({:tls_alert, {:no_application_protocol, _}}), do: true
+  defp alpn_fallback_eligible?(:h2c_answered_http1), do: true
   # H2AlpnCache-served answer: the wrapped reason was one of the above.
   defp alpn_fallback_eligible?({:alpn_no_h2_cached, _}), do: true
   defp alpn_fallback_eligible?(_), do: false

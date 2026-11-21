@@ -3,12 +3,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AlpnCache do
   Short-TTL negative cache for upstream ALPN discovery.
 
   An upstream that answers the connector's `["h2", "http/1.1"]` offer with
-  http/1.1 (or no ALPN at all) cannot serve the H2 holder path — the codec
-  falls back to the H2→H1 bridge. Without this cache, EVERY sequential
-  inbound-H2 request to such an upstream re-paid a full TCP+TLS handshake
-  in `H2ConnectionHolder.acquire/5` just to rediscover that, and re-logged
+  http/1.1 (or no ALPN at all), or a cleartext upstream that answers the
+  h2c preface with an HTTP/1.x status line (`:h2c_answered_http1`, F14),
+  cannot serve the H2 holder path — the codec falls back to the H2→H1
+  bridge. Without this cache, EVERY sequential inbound-H2 request to such
+  an upstream re-paid a full connect (and TLS handshake) in
+  `H2ConnectionHolder.acquire/5` just to rediscover that, and re-logged
   the fallback (the `H2AcquireCoordinator` only dedupes CONCURRENT
-  acquires).
+  acquires). The holder key carries the scheme, so a host's cleartext and
+  TLS answers are remembered apart.
 
   `H2ConnectionHolder.acquire/5` consults this cache after its holder-
   registry miss (an existing live holder always wins — it proves the
@@ -98,6 +101,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AlpnCache do
   def no_h2_reason?(:alpn_no_h2), do: true
   def no_h2_reason?({:alpn_negotiated_other, _}), do: true
   def no_h2_reason?({:tls_alert, {:no_application_protocol, _}}), do: true
+  def no_h2_reason?(:h2c_answered_http1), do: true
   def no_h2_reason?(_), do: false
 
   @doc "Drop every entry (tests)."

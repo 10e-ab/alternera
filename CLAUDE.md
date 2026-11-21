@@ -461,16 +461,16 @@ proxy container COPIES `/etc/hosts` at creation, so recreate it after an
 edit, and never "fix" that with `extra_hosts:` — that key switches docker
 from copying to generating and silently drops the machine's own hostname.
 ⚠️ h2spec-forward NARROWS the tenant's
-`allowed_outbound_protocols` to `[http1]` for the run and restores it —
-without that a forward `http://` dial takes h2c prior knowledge and 502s
-against an H1-only origin (finding F14). ⚠️ The probe's origin
+`allowed_outbound_protocols` to `[http1]` for the run and restores it, so
+the upstream leg is the H2→H1 bridge whatever the tenant allows (before
+F14 was fixed, a forward `http://` dial took h2c prior knowledge and 502d
+against an H1-only origin). ⚠️ The probe's origin
 (`Conformance.ProbeUpstream`) never answers 4xx/5xx by design — a strict origin
 made 11 cases score as OUR pass. See `docs/CONFORMANCE_TESTING.md`.
 ⚠️ The suites FOUND defects; the fixing arc landed on `main` 2026-08-29 (the
 `conformance-fixes` branch is merged and deleted — do not look for it): the register is
-`docs/CONFORMANCE_FINDINGS.md` (FIXED F1–F13, F15–F28, F24 on 2026-11-15;
-OPEN in the proxy: F14 h2c prior knowledge on a cleartext upstream; OPEN in the HARNESS:
-F30, the forward garden needing host port 80)
+`docs/CONFORMANCE_FINDINGS.md` (FIXED F1–F38, F24 on 2026-11-15, F14 h2c
+prior knowledge on a cleartext upstream on 2026-11-21; nothing open)
 — READ IT before touching H1 request parsing or the H2 codec.
 **Every addressable HTTP/1.1 finding is closed at BOTH front doors**, and as
 of 2026-08-24 both normative suites are **0 failed**:

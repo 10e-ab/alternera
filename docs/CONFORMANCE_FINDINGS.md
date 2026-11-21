@@ -1,8 +1,8 @@
 # Open proxy findings from conformance testing
 
-Date: 2026-08-23, last updated 2026-11-15. **Fixed so far: F1–F13,
-F15–F38. Open, in the proxy: F14 (h2c prior knowledge on a cleartext
-upstream). Nothing is open in
+Date: 2026-08-23, last updated 2026-11-21. **Fixed so far: F1–F38**
+(F14, h2c prior knowledge on a cleartext upstream, on 2026-11-21). Nothing
+is open in the proxy, and nothing is open in
 the CONFORMANCE HARNESS: F29, F31, F32 and F33 were all FIXED 2026-08-25,
 the day the first unattended sweep of all ten suites found all five — see
 [2026-08-25](#sweep-2026-08-25) — and F30 (the forward garden needed host
@@ -166,7 +166,7 @@ which is the actual evidence. Reading guide and full baseline:
 | [F11](#f11) | **We send `100 Continue` to an HTTP/1.0 client** (RFC 9110 §10.1.1 MUST NOT) — **FIXED 2026-08-23** | 1 | was Low–Medium |
 | [F12](#f12) | **Forward door:** oversized header names, values, methods and header COUNTS are forwarded, where the reverse listener refuses — **FIXED 2026-08-23** (the limits existed at both doors and were never enforced on a head that had already arrived) | 3 → 5 | was Medium |
 | [F13](#f13) | **Forward door, HTTP/2:** the client's SETTINGS was not ACKed until the first HEADERS arrived — a client that completes the handshake first hung (RFC 9113 §6.5.3 MUST) — **FIXED 2026-08-23** | 43 of 44 `generic` (timeout) | was Medium |
-| [F14](#f14) | **Forward door, HTTP/2:** an `http://` upstream is dialled with **h2c prior knowledge**, so an HTTP/1.1-only origin gets `502` — the reverse door bridges the same shape | preflight; whole suite | Medium |
+| [F14](#f14) | **FIXED 2026-11-21.** **Forward door, HTTP/2:** an `http://` upstream is dialled with **h2c prior knowledge**, so an HTTP/1.1-only origin gets `502` — the reverse door bridges the same shape | preflight; whole suite | Medium |
 | [F15](#f15) | **Forward door, HTTP/2:** the HEADERS peek loop ACKs SETTINGS without validating any parameter, and ignores the connection-level frames it does not need — **FIXED 2026-08-24** (SETTINGS half by `4d0d550f`; the peek also had to take on F23's idle rule) | 9 → 8 → 0 | was Medium |
 | [F16](#f16) | **H2 codec:** a malformed request is refused with `RST_STREAM(INTERNAL_ERROR)` where RFC 9113 says `PROTOCOL_ERROR` — the validator is right, the error code is wrong — **FIXED 2026-08-23** | 8 | was Low (one mapping) |
 | [F17](#f17) | **H2 codec:** an HPACK static-table entry with an empty value decodes as `nil` and crashes the bridge translator — **FIXED 2026-08-23** | 1 | was Medium |
@@ -1151,7 +1151,27 @@ fix deliberately leaves for the suite to measure: plan §3.3.
 
 ---
 
-## F14 — A cleartext upstream is dialled with h2c prior knowledge, so an HTTP/1.1 origin gets a 502 {#f14}
+## F14 — A cleartext upstream is dialled with h2c prior knowledge, so an HTTP/1.1 origin gets a 502 — FIXED {#f14}
+
+**Fixed 2026-11-21**, the way TLS already worked. The holder still dials
+an `http://` upstream with the h2c preface, so an origin that speaks h2c
+(a gRPC service, say) keeps HTTP/2 end to end. When the origin answers
+the preface with an HTTP/1.x status line, `H2Connector` fails the dial as
+`:h2c_answered_http1` rather than as a frame error; the codec treats it as
+it treats an ALPN refusal, serving the stream over the H2→H1 bridge (no
+request byte has gone out yet), and `H2AlpnCache` remembers the origin for
+`:h2_alpn_no_h2_ttl_ms`, so the next request costs one HTTP/1.1 dial.
+`streaming_bridge_h2_to_h1: :disabled` still refuses the fallback, and a
+tenant without `http1` outbound gets the named 502 `protocol_not_allowed`
+instead of "upstream unreachable". Not recognised: an origin that closes,
+stays silent, or answers without an `HTTP/1.` status line (a bare error
+page); those still end in a 502. Tested in
+`ForwardProxyH2cAuthTest` (served after one attempt, then remembered) and
+`H2ConnectorTest`. A static "cleartext means HTTP/1.1" rule was tried first
+and dropped: it downgraded h2c origins. `h2spec-forward` still pins the
+outbound list to `[http1]`, now only to hold the upstream leg constant.
+
+The finding as measured:
 
 **Cases:** the `h2spec-forward` preflight, and — before the runner started
 pinning the tenant — the whole suite. An inbound h2c `GET http://origin/`
@@ -1186,41 +1206,17 @@ with — and where the TLS case is already handled: `H2AlpnCache` remembers
 upstreams that did not negotiate `h2`. There is no equivalent for
 cleartext, so every such connection pays the failure again.
 
-### The blast radius reaches the garden suites — and silently (2026-08-24)
+### Not the cause of the garden canary failures (corrected 2026-11-21)
 
-**Both `http-garden` variants can score 53/53 canary failures for this
-reason, and the failure does not name it.** Measured twice on 2026-08-24
-(runs `170015` and `172520`): every case reported
-`CANARY FAILED: alternera_proxy`, the quirks probe reported
-`Unexpected number of responses from alternera_proxy: 0`, and the bytes the
-echo received were **HTTP/2 frames** — a SETTINGS frame followed by an
-HPACK HEADERS block carrying `:authority a`.
+This entry used to say both `http-garden` variants could score 53/53
+canary failures because of F14. They cannot: the garden sends HTTP/1.1,
+which never reaches the HTTP/2 codec. The HTTP/2 frames its echo received
+on 2026-08-24 came from the HTTP/1.1 door's H1→H2 bridge, engaged by a
+leftover `outbound_protocol_preference: :http2` (found 2026-08-29; see
+`Fixtures.warn_upstream_protocol_steering/2`, which now warns about it
+before a run).
 
-The garden's canary is `GET / HTTP/1.1\r\nHost: a\r\n\r\n` — no body, no
-extensions, nothing exotic. When that cannot round-trip, the suite is not
-measuring HTTP/1.1 conformance at all; it is measuring a dial that spoke
-the wrong protocol, and **every case in the run is scored red regardless of
-what the case did.** The per-case verdicts still look sane in the log
-(`trophy/03-cr-in-chunk-ext: refused`, `ours/trailing-space-chunk-size:
-refused`), which makes the run easy to misread as a mass regression.
-
-**Why it is not caught:** `http_garden_runner` wraps both variants in
-`Fixtures.with_protocols(api, log, [:http1], [:http1], …)`, which
-**only ever WIDENS** — it adds `http1` and leaves `h2c`/`h2` in place. Only
-`h2spec-forward` uses the narrowing `with_outbound_protocols_pinned/4`. The
-tenant row after a garden run confirms it:
-`{http1,https1,h2c,h2}`, `updated_at` equal to the run's own start.
-
-So a garden baseline is only valid if the tenant's outbound list happened to
-exclude `h2`/`h2c` — which is what an *earlier* h2spec-forward run leaves
-behind if it is interrupted before its restore. The 51/2 baselines were
-almost certainly measured in that state. **Fix: give both garden variants
-`with_outbound_protocols_pinned([:http1])`**, the same lever h2spec already
-uses, so the suite states its own precondition instead of inheriting it. Until
-then, pin the tenant by hand before reading a garden run, and treat a run
-whose canaries failed as *no measurement*, not as a regression.
-
-Workaround, and what the suite does: narrowing the tenant's
+Workaround before the fix, and what the suite still does: narrowing the tenant's
 `allowed_outbound_protocols` to `[http1, https1]` engages the bridge and
 the same request returns `200` from the origin, one request, no retries.
 `h2spec-forward` pins that for the duration of a run and records it under
