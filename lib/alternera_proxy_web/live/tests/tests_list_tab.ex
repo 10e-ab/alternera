@@ -6081,17 +6081,18 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   defp attempt_review_join(socket) do
     tenant_id = socket.assigns.tenant_id
 
-    with {:ok, pid} <- ReviewSessions.open(tenant_id),
-         {:ok, client_id, snapshot} <-
-           ReviewSession.join(pid, socket.assigns.current_user, pid: self()) do
-      assign(socket,
-        review_session: pid,
-        review_client_id: client_id,
-        review_clients: snapshot.clients,
-        review_proposals: snapshot.proposals,
-        review_solo_with: nil
-      )
-    else
+    # A session that idles out as it is joined is opened again
+    # (`Review.Sessions.open_and_join/4`).
+    case ReviewSessions.open_and_join(tenant_id, socket.assigns.current_user, pid: self()) do
+      {:ok, pid, client_id, snapshot} ->
+        assign(socket,
+          review_session: pid,
+          review_client_id: client_id,
+          review_clients: snapshot.clients,
+          review_proposals: snapshot.proposals,
+          review_solo_with: nil
+        )
+
       {:error, {:review_cap, names}} ->
         Logger.warning(
           "[TestsListTab] Review of tenant #{tenant_id}: not joined, #{Enum.join(names, ", ")} " <>

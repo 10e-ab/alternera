@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Review.Sessions do
 
   require Logger
 
+  alias AlterneraProxy.Editing.Rejoin
   alias AlterneraProxy.Editing.SessionSupervisor
   alias AlterneraProxy.Review.Session
 
@@ -28,6 +29,26 @@ defmodule AlterneraProxy.Review.Sessions do
   """
   @spec open(String.t(), keyword()) :: {:ok, pid()} | {:error, term()}
   def open(tenant_id, opts \\ []), do: open(tenant_id, opts, 5)
+
+  @doc """
+  Opens the tenant's review session (`open/2`, with `open_opts`) and joins
+  it as `actor` (`Review.Session.join/3`, with `join_opts`):
+  `{:ok, pid, client_id, snapshot}`, or the error of either. A session
+  that stops on its idle timer between the two is opened and joined again
+  (`Editing.Rejoin`); one that keeps stopping gives `{:error, :stopped}`.
+  """
+  @spec open_and_join(String.t(), term(), keyword(), keyword()) ::
+          {:ok, pid(), String.t(), map()} | {:error, term()}
+  def open_and_join(tenant_id, actor, join_opts \\ [], open_opts \\ []) do
+    Rejoin.run(
+      fn -> open(tenant_id, open_opts) end,
+      fn pid ->
+        with {:ok, client_id, snapshot} <- Session.join(pid, actor, join_opts),
+             do: {:ok, pid, client_id, snapshot}
+      end,
+      "Review session of tenant #{tenant_id}"
+    )
+  end
 
   # The registry forgets a stopped session a moment after it stopped, as
   # with `Editing.Sessions.open/2`: tried again a few times, 10 ms apart.
