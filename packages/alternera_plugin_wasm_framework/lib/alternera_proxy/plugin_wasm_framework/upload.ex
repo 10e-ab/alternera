@@ -255,7 +255,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
   defp compile_refusal(message) do
     if String.contains?(message, "timeout"),
       do: "The module did not report its interface version within 5 s.",
-      else: "The module could not be started to report its interface version."
+      else: "The module could not be checked; the proxy's log has the reason."
   end
 
   defp store(tenant_id, plugin_id, user_id, bytes, file, uses, settings) do
@@ -284,8 +284,17 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
   end
 
   # At most `per_minute` new modules a tenant compiles on this node in a
-  # sliding minute.
-  defp rate(tenant_id, %{per_minute: limit}) do
+  # sliding minute. An attempt counts before it compiles, so a module that
+  # does not compile still counts. The read and the write run under a
+  # lock per tenant on this node, so two uploads at once cannot both take
+  # the last place.
+  defp rate(tenant_id, settings) do
+    :global.trans({{__MODULE__, tenant_id}, self()}, fn -> count(tenant_id, settings) end, [
+      node()
+    ])
+  end
+
+  defp count(tenant_id, %{per_minute: limit}) do
     now = System.monotonic_time(:millisecond)
 
     recent =
