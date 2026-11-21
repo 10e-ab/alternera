@@ -138,4 +138,30 @@ defmodule AlterneraProxy.Plugins.JsonPathTest do
       assert_raise Protocol.UndefinedError, fn -> JsonPath.encode!(self()) end
     end
   end
+
+  test "decode/1 keeps key order and repeated keys, as Jason's ordered objects do" do
+    for text <- [~s({"b":1,"a":[{"x":null}],"b":3}), " [1, {}] \n", "-0.0", ~s("\\u00e9")] do
+      assert JsonPath.decode(text) == Jason.decode(text, objects: :ordered_objects)
+    end
+
+    assert {:ok, %OrderedObject{values: [{"b", 1}, {"a", 2}, {"b", 3}]}} =
+             JsonPath.decode(~s({"b":1,"a":2,"b":3}))
+  end
+
+  test "decode/1 names the byte and its offset, past whitespace after the value" do
+    assert {:error, %JSON.DecodeError{offset: 2} = error} = JsonPath.decode("1 2")
+    assert Exception.message(error) == ~S|unexpected byte 0x32 ("2") at position 2|
+
+    assert {:error, error} = JsonPath.decode("invalid")
+    assert Exception.message(error) == ~S|unexpected byte 0x69 ("i") at position 0|
+
+    assert {:error, error} = JsonPath.decode(<<34, 255, 34>>)
+    assert Exception.message(error) == "unexpected byte 0xFF at position 1"
+
+    assert {:error, error} = JsonPath.decode(~s("\\ud800"))
+    assert Exception.message(error) =~ "unpaired surrogate"
+
+    assert {:error, error} = JsonPath.decode("{")
+    assert Exception.message(error) =~ "incomplete JSON"
+  end
 end

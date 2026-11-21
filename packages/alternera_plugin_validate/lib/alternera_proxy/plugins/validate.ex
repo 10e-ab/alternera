@@ -388,7 +388,7 @@ defmodule AlterneraProxy.Plugins.Validate do
   defp whole(inputs, opts, side) do
     checked =
       Inputs.with_text(inputs, own_body(opts.direction), fn body ->
-        case Jason.decode(body) do
+        case JSON.decode(body) do
           {:ok, value} -> validate(opts.schema, value, side)
           {:error, _not_json} -> unchecked("the #{side} body is not JSON")
         end

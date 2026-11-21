@@ -340,7 +340,7 @@ defmodule AlterneraProxy.Plugin.Provisional.JsonSchema do
     do: throw({__MODULE__, :piece_too_large})
 
   defp check_plan(piece, :whole, {start, length}, path, schema) do
-    {:ok, value} = piece.doc |> JsonDoc.bytes(start, length) |> Jason.decode()
+    {:ok, value} = piece.doc |> JsonDoc.bytes(start, length) |> JSON.decode()
     check_piece(piece, schema, value, path)
   end
 

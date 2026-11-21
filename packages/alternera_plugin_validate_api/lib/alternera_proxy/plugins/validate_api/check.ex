@@ -936,7 +936,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
     do: [error("body", "the #{side} body is not JSON")]
 
   defp json_errors(true, schema, body, side) do
-    case Jason.decode(body) do
+    case JSON.decode(body) do
       {:ok, value} -> schema_errors(schema, value, "body")
       {:error, _not_json} -> [error("body", "the #{side} body is not JSON")]
     end

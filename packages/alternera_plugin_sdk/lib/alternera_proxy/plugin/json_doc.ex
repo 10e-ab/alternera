@@ -8,9 +8,9 @@ defmodule AlterneraProxy.Plugin.JsonDoc do
   value at a path, walking the text from the root (an object's members
   in order, an array's elements from the nearest checkpoint, a large
   value jumped over through its entry) and decodes only that value, as
-  `JsonPath.decode/1` would: the result is the same as
-  `JsonPath.fetch(JsonPath.decode!(text), segments)`, the first of a
-  repeated key included.
+  `JsonPath.decode/1` would: the result is the same as `JsonPath.fetch/2`
+  on what `JsonPath.decode(text)` returns, the first of a repeated key
+  included.
 
   A file is read through one 64 KiB block at a time, in the process that
   calls `fetch/2` or `locate/2`: a raw file descriptor serves only the
