@@ -28,15 +28,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
   defp pipelines(tenant), do: Ash.read!(Pipeline, tenant: tenant.id, authorize?: false)
 
   # Client B: joined apart from the view, a colleague or the assistant.
-  defp other_client(key, admin) do
-    pid = Sessions.lookup(key)
-    assert is_pid(pid)
-    {:ok, client, _snapshot} = Session.join(pid, admin, mode: :edit)
-    {pid, client}
+  # By default the view is in the session, so it must be running. With
+  # `hidden: true` the view has left it, and a session no view is in stops
+  # after `:editing_idle_ms` (100 ms in test), which a slow run can pass
+  # before this join: a join that finds it stopped opens it again (from
+  # its stored draft) and joins anew. Any other exit is the test's failure.
+  defp other_client(key, admin, opts) do
+    if Keyword.get(opts, :hidden, false) do
+      join_reopening(key, admin, 5)
+    else
+      pid = Sessions.lookup(key)
+      assert is_pid(pid) and Process.alive?(pid)
+      {:ok, client, _snapshot} = Session.join(pid, admin, mode: :edit)
+      {pid, client}
+    end
   end
 
-  defp other_creates(key, admin) do
-    {pid, client} = other_client(key, admin)
+  defp join_reopening(key, admin, attempts) do
+    {:ok, pid} = Sessions.open(key)
+
+    try do
+      {:ok, client, _snapshot} = Session.join(pid, admin, mode: :edit)
+      {pid, client}
+    catch
+      :exit, {reason, _call} when attempts > 1 and reason in [:normal, :noproc, :shutdown] ->
+        wait_down(pid)
+        join_reopening(key, admin, attempts - 1)
+    end
+  end
+
+  defp other_creates(key, admin, opts \\ []) do
+    {pid, client} = other_client(key, admin, opts)
 
     for {field, value} <- [{"name", "By B"}, {"host_pattern", "b.example.com"}] do
       {:ok, _rev} =
@@ -57,8 +79,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
     to_string(id)
   end
 
-  defp other_discards(key, admin) do
-    {pid, client} = other_client(key, admin)
+  defp other_discards(key, admin, opts \\ []) do
+    {pid, client} = other_client(key, admin, opts)
     assert :ok = Session.discard(pid, client)
     wait_down(pid)
   end
@@ -278,8 +300,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
       stored = hide(view, tenant, admin, key)
       session = session_key(tenant, document_id)
 
-      {:ok, _pid} = Sessions.open(session)
-      id = other_creates(session, admin)
+      id = other_creates(session, admin, hidden: true)
       show(view, key)
 
       assert "pipeline-flow:#{id}" in tab_keys(view)
@@ -294,8 +315,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
 
       hide(view, tenant, admin, key)
       session = session_key(tenant, document_id)
-      {:ok, _pid} = Sessions.open(session)
-      id = other_creates(session, admin)
+      id = other_creates(session, admin, hidden: true)
       show(view, key)
 
       assert "pipeline-flow:#{id}" in tab_keys(view)
@@ -312,8 +332,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowDraftEndedTest do
 
       hide(view, tenant, admin, key)
       session = session_key(tenant, document_id)
-      {:ok, _pid} = Sessions.open(session)
-      other_discards(session, admin)
+      other_discards(session, admin, hidden: true)
       show(view, key)
 
       refute key in tab_keys(view)
