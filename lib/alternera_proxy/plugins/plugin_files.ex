@@ -25,12 +25,33 @@ defmodule AlterneraProxy.Plugins.PluginFiles do
   def put(tenant_id, plugin_id, bytes, meta, opts) do
     digest = :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
 
-    with {:ok, user} <- uploader(Keyword.get(opts, :uploaded_by)) do
+    with {:ok, user} <- uploader(Keyword.get(opts, :uploaded_by)),
+         :ok <- may_store(user, tenant_id) do
       case find(tenant_id, plugin_id, digest, :info) do
         {:ok, _file} -> {:ok, %{digest: digest, size: byte_size(bytes), new?: false}}
         :not_found -> create(tenant_id, plugin_id, digest, bytes, meta, user, opts)
         {:error, message} -> {:error, message}
       end
+    end
+  end
+
+  # The create policy, asked before the file is looked for: a user who
+  # may not store files learns nothing of which ones are stored.
+  defp may_store(user, tenant_id) do
+    case Ash.can({PluginFile, :create, %{tenant_id: tenant_id}}, user, tenant: tenant_id) do
+      {:ok, true} ->
+        :ok
+
+      {:ok, false} ->
+        Logger.warning("User #{user.id} may not store a file for tenant #{tenant_id}")
+        {:error, "you may not edit this tenant's pipelines"}
+
+      {:error, error} ->
+        Logger.error(
+          "Could not check whether user #{user.id} may store a file for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, "the file could not be stored"}
     end
   end
 
@@ -41,7 +62,7 @@ defmodule AlterneraProxy.Plugins.PluginFiles do
     limit = Keyword.get(opts, :max_tenant_bytes)
 
     Repo.transaction(fn ->
-      Repo.query!("SELECT pg_advisory_xact_lock(hashtext($1))", [
+      Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
         "plugin_files:#{tenant_id}:#{plugin_id}"
       ])
 

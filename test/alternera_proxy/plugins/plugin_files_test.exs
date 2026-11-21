@@ -53,6 +53,15 @@ defmodule AlterneraProxy.Plugins.PluginFilesTest do
              Files.put(tenant, @plugin, "x", %{}, uploaded_by: outsider.id)
   end
 
+  test "a user who may not store files learns nothing of a stored one",
+       %{tenant: tenant, admin: admin} do
+    {:ok, _} = Files.put(tenant, @plugin, "kept", %{}, uploaded_by: admin)
+    outsider = TestHelpers.create_user()
+
+    assert {:error, "you may not edit this tenant's pipelines"} =
+             Files.put(tenant, @plugin, "kept", %{}, uploaded_by: outsider.id)
+  end
+
   test "a super admin with no membership may store a file", %{tenant: tenant} do
     AlterneraProxy.TenantDeletionFixtures.enable_super_admin_bypass!()
     super_admin = TestHelpers.create_user(%{is_super_admin: true})

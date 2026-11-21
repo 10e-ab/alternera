@@ -32,8 +32,10 @@ upsert that changes nothing), never changed and never removed yet.
 `Plugins.PluginFiles` writes a row as the uploading user, so the
 resource's policy (a tenant admin, as for a pipeline, or a super admin
 where the licence allows the bypass) decides, and refuses a write with no
-user; it reads as the system. The quota check and the write run in one
-transaction under a Postgres advisory lock on the tenant and plugin, so
+user; it asks that policy before it looks for the file, so a user who
+may not store files learns nothing of which ones are stored, and it
+reads as the system. The quota check and the write run in one
+transaction under a Postgres advisory lock on the tenant and plugin (a 64-bit hash of both), so
 two uploads at once cannot both fit under the quota, and the file is
 looked for again under the lock, so the second of two uploads of one new
 file at once is told it was stored before; a quota that cannot
