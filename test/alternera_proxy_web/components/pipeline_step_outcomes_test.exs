@@ -441,6 +441,37 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
       assert String.trim(text(doc, "#steps-2 [data-step-memory]")) == "3.0 MB"
     end
 
+    test "a step shows what it reserved and how long it waited for it" do
+      doc =
+        render_steps([
+          %{
+            "plugin" => "script",
+            "phase" => "request",
+            "outcome" => "applied",
+            "summary" => %{},
+            "memory_peak_bytes" => 41 * 1_048_576,
+            "memory_factor" => 6,
+            "memory_claim_bytes" => 60 * 1_048_576,
+            "memory_claim_wait_ms" => 1_250
+          },
+          %{
+            "plugin" => "transform",
+            "phase" => "request",
+            "outcome" => "applied",
+            "summary" => %{},
+            "memory_factor" => 8,
+            "memory_claim_bytes" => 8 * 1_048_576
+          }
+        ])
+
+      assert String.trim(text(doc, "#steps-1 [data-step-reserved]")) ==
+               "reserved 6× 60.0 MB, waited 1.3 s"
+
+      # Reserved with no process of its own to meter: the reservation alone.
+      assert String.trim(text(doc, "#steps-2 [data-step-reserved]")) == "reserved 8× 8.0 MB"
+      assert doc |> LazyHTML.query("#steps-2 [data-step-memory]") |> Enum.count() == 0
+    end
+
     test "a step that ran in the exchange's process shows none" do
       doc = render_steps([%{plugin: "rewrite", outcome: :applied, summary: %{}, time_us: 3}])
       assert doc |> LazyHTML.query("[data-step-memory]") |> Enum.count() == 0

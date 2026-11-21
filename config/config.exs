@@ -309,6 +309,14 @@ config :alternera_proxy,
     # system's memory at boot. 0 turns the budget off.
     held_memory_budget_bytes: nil,
 
+    # How long a pipeline step's claim on that budget waits for room, in a
+    # line (`Proxy.HeldBytesBudget`), before the step fails as `memory_limit` (503 with
+    # Retry-After for a request, 502 for a response), and how many claims
+    # may wait at once; one more fails at once (`Pipelines.BodyClaim`). A
+    # step waits at most half its own time. 0 waits not at all.
+    held_memory_claim_wait_ms: 10_000,
+    held_memory_claim_queue_max: 100,
+
     # The most bytes one body a pipeline holds may take, on disk past the
     # spool threshold (`Proxy.HeldDiskBudget.body_max_bytes/0`). A body over
     # it is refused (413 for a request, 502 for a response) whatever the

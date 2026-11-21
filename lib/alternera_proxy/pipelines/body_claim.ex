@@ -28,16 +28,30 @@ defmodule AlterneraProxy.Pipelines.BodyClaim do
   codec's claim for the held body stays as it is, so a body is counted
   twice.
 
-  A claim the budget cannot take is tried again every `@retry_ms` until
-  the wait given runs out (`claim/2`), then refused as the instance's
-  load (`:busy`). A claim larger than the budget's whole limit as set
-  (before memory pressure lowers it, `HeldBytesBudget.scale_limit/2`)
-  never fits and is refused at once as the bodies' size (`:size`).
+  A claim the budget cannot take waits in the budget's line
+  (`HeldBytesBudget.claim_waiting/3`; in order, except that smaller
+  claims may pass a head during its first second), until the wait given
+  runs out (`claim/3`), then is refused as the instance's load (`:busy`);
+  so is one that finds the line full (`HeldBytesBudget.claim_queue_max/0`). A claim
+  larger than the budget's whole limit as set (before memory pressure
+  lowers it, `HeldBytesBudget.scale_limit/2`) never fits and is refused
+  at once as the bodies' size (`:size`).
+
+  Each claim the budget grants is noted for the step the calling
+  process runs (`take_noted/0`): the runner puts the factor, the bytes and
+  the time it waited on the step's outcome (`memory_factor`,
+  `memory_claim_bytes`, `memory_claim_wait_ms`), so an execution shows
+  what the step reserved. A step that claims more than once (a JSON path
+  read per path, a Script run per record and then as written) keeps its
+  largest claim and the waits added up.
 
   The runner gives a step's task the wait it may spend on a claim
-  (`put_wait/1`), at most a second and half the step's time; a claim the
-  plugin host makes for the step (`Plugin.Host.claim_held_bytes/2`) waits
-  what is left of it (`wait_left/0`).
+  (`put_wait/1`), at most `wait_ms/0` and half the step's time; a claim
+  the plugin host makes for the step (`Plugin.Host.claim_held_bytes/2`)
+  waits what is left of it (`wait_left/0`). An inline step, run in the
+  exchange's process, waits at most a second and half its time
+  (`put_inline_wait/1`), and so does a claim where no wait was set: that
+  process may carry other exchanges, which a wait would stall.
   """
 
   alias AlterneraProxy.BodyStorage
@@ -45,7 +59,6 @@ defmodule AlterneraProxy.Pipelines.BodyClaim do
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
 
   @default_factor 10
-  @retry_ms 25
 
   @typedoc "Why a claim was refused, with what it asked and the limit it met."
   @type refusal :: %{
@@ -70,48 +83,89 @@ defmodule AlterneraProxy.Pipelines.BodyClaim do
       else: 0
   end
 
+  @doc "The most a claim waits for room (`HeldBytesBudget.claim_wait_ms/0`)."
+  @spec wait_ms() :: non_neg_integer()
+  defdelegate wait_ms, to: HeldBytesBudget, as: :claim_wait_ms
+
   @doc """
   Claims for bodies of `loaded` bytes at `factor` (`bytes/2`) in the
-  calling process, waiting up to `wait_ms` for room. `{:ok, nil}` when
-  nothing is claimed.
+  calling process, waiting up to `wait_ms` in the budget's line for room.
+  `{:ok, nil}` when nothing is claimed.
   """
   @spec claim(non_neg_integer(), non_neg_integer(), pos_integer() | nil) ::
           {:ok, HeldBytesBudget.claim()} | {:error, refusal()}
   def claim(loaded, wait_ms, factor \\ nil) do
     case bytes(loaded, factor) do
       0 -> {:ok, nil}
-      bytes -> claim_until(bytes, loaded, System.monotonic_time(:millisecond) + wait_ms)
+      bytes -> claim_waiting(bytes, loaded, wait_ms, factor)
     end
   end
 
-  defp claim_until(bytes, loaded, deadline) do
-    case HeldBytesBudget.claim(bytes) do
+  # Whether it could ever fit is judged against the limit as set, not the
+  # share of it memory pressure leaves in force: a claim refused only while
+  # the instance is short is its load, never the size.
+  defp claim_waiting(bytes, loaded, wait_ms, factor) do
+    started = System.monotonic_time(:millisecond)
+    claimed = HeldBytesBudget.claim_waiting(bytes, wait_ms)
+
+    case claimed do
+      # Noted only when reserved: a refusal is the step's error, and a
+      # budget that is off reserved nothing.
+      {:ok, nil} ->
+        {:ok, nil}
+
       {:ok, claim} ->
+        note(factor || @default_factor, bytes, System.monotonic_time(:millisecond) - started)
         {:ok, claim}
 
-      # Whether it could ever fit is judged against the limit as set, not
-      # the share of it memory pressure leaves in force: a claim refused
-      # only while the instance is short is its load, never the size.
-      {:error, :budget_exhausted} ->
+      {:error, reason} ->
         stats = HeldBytesBudget.stats()
         limit = Map.get(stats, :base_limit_bytes, stats.limit_bytes)
-
-        cond do
-          limit > 0 and bytes > limit ->
-            {:error, %{kind: :size, bytes: bytes, loaded: loaded, limit: limit}}
-
-          System.monotonic_time(:millisecond) + @retry_ms > deadline ->
-            {:error, %{kind: :busy, bytes: bytes, loaded: loaded, limit: limit}}
-
-          true ->
-            Process.sleep(@retry_ms)
-            claim_until(bytes, loaded, deadline)
-        end
+        kind = if reason == :too_large, do: :size, else: :busy
+        {:error, %{kind: kind, bytes: bytes, loaded: loaded, limit: limit}}
     end
   end
 
+  @noted_key {__MODULE__, :noted}
+
+  @typedoc "What a step claimed (`take_noted/0`)."
+  @type noted :: %{factor: pos_integer(), bytes: pos_integer(), wait_ms: non_neg_integer()}
+
+  # The largest claim keeps its factor and bytes; the waits add up.
+  defp note(factor, bytes, wait_ms) do
+    noted =
+      case Process.get(@noted_key) do
+        %{bytes: seen} = before when seen >= bytes ->
+          %{before | wait_ms: before.wait_ms + wait_ms}
+
+        before ->
+          %{factor: factor, bytes: bytes, wait_ms: wait_ms + ((before && before.wait_ms) || 0)}
+      end
+
+    Process.put(@noted_key, noted)
+    :ok
+  end
+
+  @doc """
+  What the calling process claimed since the last call, cleared: the
+  largest claim's factor and bytes and the milliseconds all its claims
+  waited; nil when it claimed nothing. The runner reads it around a step
+  (`Pipelines.Runner`).
+  """
+  @spec take_noted() :: noted() | nil
+  def take_noted, do: Process.delete(@noted_key)
+
+  @doc "Notes what `take_noted/0` returned in another process (nil: nothing)."
+  @spec note(noted() | nil) :: :ok
+  def note(nil), do: :ok
+  def note(%{factor: factor, bytes: bytes, wait_ms: wait_ms}), do: note(factor, bytes, wait_ms)
+
   @wait_key {__MODULE__, :wait_until}
-  @default_wait_ms 1_000
+
+  # The most a claim waits in a process that may carry more than one
+  # exchange (an inline step, in the connection's process, or one the
+  # runner set no wait for): waiting there stalls the others.
+  @inline_wait_ms 1_000
 
   @doc """
   Sets how long claims in the calling process may wait for room, from
@@ -124,13 +178,43 @@ defmodule AlterneraProxy.Pipelines.BodyClaim do
   end
 
   @doc """
-  What is left of the wait `put_wait/1` set in the calling process, or a
-  second when none was set.
+  Sets the wait of an inline step, run in the exchange's process
+  (`put_wait/1`): at most a second and half its `time_left_ms`, since that
+  process may carry other exchanges. Returns what was set before, for
+  `restore_wait/1`.
+  """
+  @spec put_inline_wait(non_neg_integer()) :: integer() | nil
+  def put_inline_wait(time_left_ms) do
+    before = Process.get(@wait_key)
+    put_wait(min(min(wait_ms(), @inline_wait_ms), div(time_left_ms, 2)))
+    before
+  end
+
+  @doc "Puts back the wait `put_inline_wait/1` replaced."
+  @spec restore_wait(integer() | nil) :: :ok
+  def restore_wait(nil),
+    do:
+      (
+        Process.delete(@wait_key)
+        :ok
+      )
+
+  def restore_wait(until),
+    do:
+      (
+        Process.put(@wait_key, until)
+        :ok
+      )
+
+  @doc """
+  What is left of the wait `put_wait/1` set in the calling process, or,
+  when none was set, a second at most (`wait_ms/0` if lower): a process
+  the runner set no wait for may carry other exchanges.
   """
   @spec wait_left() :: non_neg_integer()
   def wait_left do
     case Process.get(@wait_key) do
-      nil -> @default_wait_ms
+      nil -> min(wait_ms(), @inline_wait_ms)
       until -> max(until - System.monotonic_time(:millisecond), 0)
     end
   end

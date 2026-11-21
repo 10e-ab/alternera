@@ -2000,9 +2000,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       |> Map.put(:spool, spool_opts(state, parsed, :request))
 
     # The body is held only when the instance's held-bytes budget takes the
-    # claim; it is released once the steps ran (the rewritten body is then
-    # the one forwarded, and goes with the request).
-    case BodyRewrite.claim_hold(hold, Map.get(parsed, :content_length)) do
+    # claim, waiting in its line for room (this process carries this one
+    # exchange); it is released once the steps ran (the rewritten body is
+    # then the one forwarded, and goes with the request).
+    case BodyRewrite.claim_hold(hold, Map.get(parsed, :content_length), wait: true) do
       {:ok, claim, hold} ->
         try do
           rewrite_held_request_body(state, parsed, pipelines, hold)
@@ -10846,8 +10847,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # The response body is held for the steps only when the instance's
-  # held-bytes budget takes the claim (`BodyRewrite.claim_hold/2`); the
-  # claim is released when the buffered response is done
+  # held-bytes budget takes the claim (`BodyRewrite.claim_hold/3`), waiting
+  # in its line for room: the origin's bytes wait in the socket meanwhile.
+  # The claim is released when the buffered response is done
   # (`recv_phase_continue/7`).
   defp claim_response_hold(state, parsed, pipelines, resp_headers) do
     hold =
@@ -10857,7 +10859,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     declared = BodyRewrite.declared_length(resp_headers)
 
-    case BodyRewrite.claim_hold(hold, declared) do
+    case BodyRewrite.claim_hold(hold, declared, wait: true) do
       # A declared length over a refusing hold: refused before a byte of
       # the body is read (the connection is not reused).
       {:ok, claim, hold}

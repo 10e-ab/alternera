@@ -226,6 +226,28 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
     assert factor.(%{"plugin" => "fail", "settings" => %{}}) == nil
   end
 
+  test "a step's outcome records the factor it reserved at and the bytes it came to",
+       %{dir: dir} do
+    step = Map.put(probe(), :memory_factor, 3)
+
+    result =
+      Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, file_body(dir, @large))
+
+    assert [[outcome]] = result.outcomes
+    assert outcome.memory_factor == 3
+    assert outcome.memory_claim_bytes == 3 * byte_size(@large)
+    # It did not wait for the memory.
+    refute Map.has_key?(outcome, :memory_claim_wait_ms)
+  end
+
+  test "a step on a small inline body reserves nothing and records no factor" do
+    result =
+      Runner.run_body([pipeline(%{on_receive: [probe()]})], :request_body, {:inline, "small"})
+
+    assert [[outcome]] = result.outcomes
+    refute Map.has_key?(outcome, :memory_factor)
+  end
+
   test "a step whose plugin declares a memory factor claims that factor", %{dir: dir} do
     base = held_bytes()
     step = Map.put(probe(), :memory_factor, 2)
@@ -274,6 +296,8 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
     assert result.body == body
     assert waited >= 900
     refute_received {:ran, _held}
+    # Refused, it reserved nothing.
+    refute Enum.any?(List.flatten(result.outcomes), &Map.has_key?(&1, :memory_factor))
   end
 
   test "on the response side a claim the budget cannot take fails at 502, with no Retry-After",
@@ -319,6 +343,9 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
 
     assert result.status == :cont
     assert_received {:ran, _held}
+    # How long it waited in line for the memory is on its outcome.
+    assert [[%{memory_claim_wait_ms: waited}]] = result.outcomes
+    assert waited >= 150
   end
 
   test "a claim larger than the whole budget fails at once as the body's size", %{dir: dir} do
@@ -446,5 +473,26 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
     # 3 MB of bodies claim 30 MB: over the 20 MB in force, within the 200 MB set.
     assert {:error, %{kind: :busy, limit: 200_000_000}} = BodyClaim.claim(3_000_000, 0)
     assert {:error, %{kind: :size}} = BodyClaim.claim(30_000_000, 0)
+    # Refused claims are not noted as reserved.
+    assert BodyClaim.take_noted() == nil
+  end
+
+  test "an inline step's claims wait at most a second and half its time, and the wait before comes back" do
+    Process.delete({BodyClaim, :wait_until})
+    assert BodyClaim.wait_left() <= 1_000
+
+    before = BodyClaim.put_inline_wait(60_000)
+    assert BodyClaim.wait_left() in 900..1_000
+    BodyClaim.restore_wait(before)
+
+    before = BodyClaim.put_inline_wait(400)
+    assert BodyClaim.wait_left() <= 200
+    BodyClaim.restore_wait(before)
+    assert Process.get({BodyClaim, :wait_until}) == nil
+
+    BodyClaim.put_wait(5_000)
+    before = BodyClaim.put_inline_wait(60_000)
+    BodyClaim.restore_wait(before)
+    assert BodyClaim.wait_left() > 1_000
   end
 end

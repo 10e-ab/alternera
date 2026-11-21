@@ -64,6 +64,10 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers do
   def format_number(n) when is_float(n), do: scaled(n, 1_000, ["", "K", "M"])
   def format_number(_), do: "0"
 
+  @doc "A wait in milliseconds: `840 ms`, `1.3 s`."
+  def format_wait_ms(ms) when is_integer(ms) and ms < 1_000, do: "#{ms} ms"
+  def format_wait_ms(ms) when is_integer(ms), do: "#{Float.round(ms / 1_000, 1)} s"
+
   # `n` with one decimal in the first unit it stays under `base` in once
   # rounded, so 1023.96 KB reads 1.0 MB.
   defp scaled(n, base, [unit | bigger]) do

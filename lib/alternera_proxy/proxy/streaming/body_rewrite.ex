@@ -299,18 +299,31 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   the buffer. The budget logs a refusal itself, once a second, and emits
   one telemetry event per refusal; the execution's reason is the
   per-exchange record.
+
+  `wait: true` waits for room in the budget's line up to `HeldBytesBudget.claim_wait_ms/0`
+  (`HeldBytesBudget.claim_waiting/3`): an HTTP/1.1 connection's codec,
+  whose process carries one exchange at a time, so waiting stalls no
+  other. Without it, a codec that carries other streams (HTTP/2) is
+  refused at once.
   """
-  @spec claim_hold(hold(), non_neg_integer() | nil) ::
+  @spec claim_hold(hold(), non_neg_integer() | nil, keyword()) ::
           {:ok, HeldBytesBudget.claim(), hold()} | {:error, :budget_exhausted}
-  def claim_hold(hold, content_length) do
+  def claim_hold(hold, content_length, opts \\ []) do
     known? = is_integer(content_length) and content_length >= 0
     cap = cap_bytes(hold)
     bytes = if known?, do: min(content_length, cap), else: cap
     bytes = min(bytes, in_memory_bytes(hold, known?))
 
-    case HeldBytesBudget.claim(bytes) do
+    claimed =
+      if Keyword.get(opts, :wait, false),
+        do: HeldBytesBudget.claim_waiting(bytes, HeldBytesBudget.claim_wait_ms()),
+        else: HeldBytesBudget.claim(bytes)
+
+    case claimed do
       {:ok, claim} -> {:ok, claim, with_memory_claim(hold, claim, bytes)}
-      {:error, :budget_exhausted} -> {:error, :budget_exhausted}
+      # Larger than the whole budget or a full line: not held, as a claim
+      # the budget had no room for.
+      {:error, _not_taken} -> {:error, :budget_exhausted}
     end
   end
 

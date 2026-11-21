@@ -1373,6 +1373,52 @@ given back once. `set_limit/2` replaces the limit of a running instance.
 The limit in force is a share of the one set (`scale_limit/2`, at least
 1 byte so a lowered budget never turns off), which `MemoryPressure`
 lowers under memory pressure (below); `set_limit/2` keeps the share.
+A pipeline step's claim (`Pipelines.BodyClaim`) may wait for room
+(`claim_waiting/3`): with nobody waiting it is taken as a codec's is,
+without a call; else, or when it does not fit, it calls this process,
+which keeps a line of waiting claims. A newcomer joins the end even
+when it would fit. A head that fits is granted; a head that does not
+fit may be passed during its first `@pass_ms` (1 s), when every claim
+behind it that fits is granted in order and the rest keep their places,
+so one huge claim does not hold up all the small ones behind it. After
+that nobody passes the head and the memory given back goes to it, so a
+large claim is not passed over by smaller ones again and again. A head
+larger than the limit memory pressure leaves in force cannot fit until
+the pressure is gone and may be passed all that while. The line is
+tried on every release while anyone waits (the release reads the
+waiters from a second `:atomics` counter and casts), on a changed
+limit, and every `@serve_ms` (25 ms) besides. A claimant adds itself to
+that counter before its call, so a claim that fits does not take its
+room on the fast path past one joining the line; each serve sets the
+true count. A granted claim is the waiter's own row, under a ref the
+claimant made, monitored as any claimant's; a claim still waiting at
+its deadline is refused, one past the line's `:max_waiting` is refused
+at once, and a claimant that dies while waiting leaves the line. A
+claimant whose call gives up first (5 s past its wait) casts `{:cancel,
+ref}`: the line drops it, or, granted meanwhile, its row is taken and
+its bytes given back. Only those final refusals emit the exhausted
+event and the warning, not each try. A claim over the limit as set is
+refused at once as `:too_large`, reported as such (`reason:
+:too_large`), and one that asks no wait while others wait is refused
+at once and reported as `claim/2` reports. A codec's claim to hold a body
+(`BodyRewrite.claim_hold/3`) waits in the same line only on HTTP/1.1
+(`H1PoolForwarder`'s request and response holds, `wait: true`), whose
+connection process carries one exchange at a time, so the wait stalls
+nothing else; the origin's response waits in its socket meanwhile. An
+HTTP/2 codec, and the H1-to-H2 bridge, carry other streams and never
+wait: refused, the body goes through untouched. The wait and the line's
+size are `claim_wait_ms/0` and `claim_queue_max/0`
+(`held_memory_claim_wait_ms`, 10 s, and `held_memory_claim_queue_max`,
+100). A hold that waits keeps nothing while it waits, but a waiting step
+already holds its body, so when every byte held belongs to waiters the
+head waits for a deadline, not a release; a claim refused at its
+deadline gives the next its chance. The budget emits
+`[:alternera_proxy, :held_bytes_budget, :waited]` (`wait_ms`,
+`requested_bytes`; `outcome: :granted | :timed_out`) as a claim leaves
+the line, the exhausted event carries a `reason` (`:refused`,
+`:timed_out`, `:line_full`), and `stats/1` counts both since start
+(`waiting`, `waited`, `wait_ms_total`, `wait_ms_max`, `timed_out`,
+`line_full`, `refused`) for the metrics tab and MCP `get_stream_budget`.
 A restart recreates the tables empty, and until it is up a claim succeeds
 uncounted rather than raising in the codec. MCP `get_stream_budget` and
 the metrics tab show the limit, the bytes held and the open holds.

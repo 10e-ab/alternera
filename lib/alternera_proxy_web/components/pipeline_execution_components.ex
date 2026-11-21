@@ -3599,20 +3599,29 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
 
   # The most memory the step's own process reached and the limit it ran
   # under (`memory_peak_bytes`, `memory_limit_bytes`, from
-  # `Plugin.Provisional.HeapPeak`), or nil for a step that ran in the
-  # exchange's process.
+  # `Plugin.Provisional.HeapPeak`), and what it reserved on the held-bytes
+  # budget (`memory_factor`, `memory_claim_bytes`, `memory_claim_wait_ms`,
+  # `Pipelines.BodyClaim`); nil when there is neither, a step that ran in
+  # the exchange's process and reserved nothing.
   defp step_memory_of(%{} = entry) do
-    case detail(entry, :memory_peak_bytes) do
-      peak when is_integer(peak) and peak > 0 ->
-        limit = detail(entry, :memory_limit_bytes)
-        %{peak: peak, limit: if(is_integer(limit) and limit > 0, do: limit)}
+    peak = positive(detail(entry, :memory_peak_bytes))
+    factor = positive(detail(entry, :memory_factor))
 
-      _ ->
-        nil
+    if peak || factor do
+      %{
+        peak: peak,
+        limit: peak && positive(detail(entry, :memory_limit_bytes)),
+        factor: factor,
+        claim: factor && positive(detail(entry, :memory_claim_bytes)),
+        wait_ms: factor && positive(detail(entry, :memory_claim_wait_ms))
+      }
     end
   end
 
   defp step_memory_of(_entry), do: nil
+
+  defp positive(n) when is_integer(n) and n > 0, do: n
+  defp positive(_n), do: nil
 
   # A step entry's own time (`time_us`, `Pipelines.StepOutcomes`), or nil
   # for an entry recorded before steps were timed (or a container).
@@ -3667,11 +3676,12 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   attr :class, :string, default: nil
 
   # A step's peak memory beside its time: `41 MiB of 128 MiB`, the share
-  # of its limit in the title.
+  # of its limit in the title; then what it reserved, `reserved 6× 300 MB`,
+  # and the time it waited for that, `waited 1.2 s`.
   defp step_memory(assigns) do
     ~H"""
     <span
-      :if={@memory}
+      :if={@memory && @memory.peak}
       data-step-memory
       title={step_memory_title(@phase, @memory)}
       class={["font-mono text-xs text-gray-500 dark:text-gray-300", @class]}
@@ -3679,7 +3689,27 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       {FormatHelpers.format_bytes(@memory.peak)}{if @memory.limit,
         do: " of #{FormatHelpers.format_bytes(@memory.limit)}"}
     </span>
+    <span
+      :if={@memory && @memory.factor}
+      data-step-reserved
+      title={step_reserved_title(@memory)}
+      class={["font-mono text-xs text-gray-500 dark:text-gray-300", @class]}
+    >
+      reserved {@memory.factor}×{if @memory.claim,
+        do: " #{FormatHelpers.format_bytes(@memory.claim)}"}{if @memory.wait_ms,
+        do: ", waited #{FormatHelpers.format_wait_ms(@memory.wait_ms)}"}
+    </span>
     """
+  end
+
+  defp step_reserved_title(memory) do
+    "The proxy reserved #{memory.factor} times the bytes of the bodies this step reads " <>
+      "from its memory for pipelines, its estimate of what the step needs (the factor " <>
+      "depends on the plugin and on what the step does)" <>
+      if(memory.wait_ms,
+        do: "; it waited in line for that memory",
+        else: ""
+      )
   end
 
   defp step_memory_title(phase, %{peak: peak, limit: limit}) do

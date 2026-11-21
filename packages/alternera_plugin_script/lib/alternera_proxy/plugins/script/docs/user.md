@@ -720,11 +720,26 @@ return json.encode(output)
 ```
 
 It may also return `json.encode(map(input, …))` directly, or decode
-inside the `map`. The body is still held whole, but its records are
+inside the `map`. A loop that edits each record in place and encodes
+the same array runs per record too:
+
+```lua
+local records = json.decode(res.body)
+for _, r in ipairs(records) do
+  r.seen = true
+end
+return json.encode(records)
+```
+
+as long as the loop always runs to its end (no `break`, no `return`),
+never replaces its record (`r = …`) and does not use the index. The
+body is still held whole, but its records are
 decoded one at a time and the script's memory goes back to where it was
 every 50 records, which on a large body is faster and takes far less
-memory. The result is the one the script gives run once: the same
-bytes, the same errors and lines, no record counts.
+memory: the proxy reserves about 6 times the body for such a run,
+against 22 times for a script that decodes the whole body. The result
+is the one the script gives run once: the same bytes, the same errors
+and lines, no record counts.
 
 It only happens when nothing can differ: the step writes its own body
 and has no **To** rows, the script does nothing else at its top level

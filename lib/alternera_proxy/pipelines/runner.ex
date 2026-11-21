@@ -5027,14 +5027,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # written what it meant to.
     frame = note_secret_parts(frame, step, context)
 
-    # A peak a step before this one left unread is not this step's.
+    # A peak or a claim a step before this one left unread is not this step's.
     _ = HeapPeak.take()
+    _ = BodyClaim.take_noted()
     reductions = Reductions.now()
     started = System.monotonic_time(:microsecond)
     {outcome, called} = step |> call_step(context, frame) |> pop_called()
     elapsed_us = System.monotonic_time(:microsecond) - started
     reductions = Reductions.now() - reductions
     memory = HeapPeak.take()
+    claimed = BodyClaim.take_noted()
 
     # A call step's callee charged its own steps to the same budget, and
     # so did the pipelines a script called (`pipeline.call`). Their
@@ -5045,7 +5047,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         else: {elapsed_us - called.us, max(reductions - called.reductions, 0)}
 
     frame = charge(frame, charged_us)
-    spent = %{us: charged_us, reductions: own_reductions, memory: memory}
+    spent = %{us: charged_us, reductions: own_reductions, memory: memory, claimed: claimed}
 
     outcome
     |> refresh_upstream_url()
@@ -5100,8 +5102,25 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp charge_outcome({:failed, error, frame}, spent),
     do: {:failed, error, charge(frame, spent.us)}
 
-  defp put_spent(out, %{us: us, reductions: reductions} = spent),
-    do: out |> Map.put(:time_us, us) |> Map.put(:reductions, reductions) |> put_memory(spent)
+  defp put_spent(out, %{us: us, reductions: reductions} = spent) do
+    out
+    |> Map.put(:time_us, us)
+    |> Map.put(:reductions, reductions)
+    |> put_memory(spent)
+    |> put_claimed(spent)
+  end
+
+  # What the step reserved on the held-bytes budget (`Pipelines.BodyClaim`):
+  # the memory factor, the bytes it came to and how long the step waited
+  # in line for them; nothing for a step that reserved nothing.
+  defp put_claimed(out, %{claimed: %{factor: factor, bytes: bytes, wait_ms: wait_ms}}) do
+    out
+    |> Map.put(:memory_factor, factor)
+    |> Map.put(:memory_claim_bytes, bytes)
+    |> then(&if(wait_ms > 0, do: Map.put(&1, :memory_claim_wait_ms, wait_ms), else: &1))
+  end
+
+  defp put_claimed(out, _spent), do: out
 
   # The most memory the step's process reached and the limit it ran
   # under (`Plugin.Provisional.HeapPeak`), for a step that ran in a
@@ -5358,17 +5377,27 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # with the process, and the owner answers for it
   # (`killed_step_stop/2`). Nothing is armed where a kill would take a
   # connection or a page, nor for a step that stops itself.
+  #
+  # A claim on the held-bytes budget it makes waits at most a second and
+  # half its time (`BodyClaim.put_inline_wait/1`): this process may carry
+  # other exchanges.
   defp invoke_watched(step, phase, args, context) do
-    case StepWatchdog.arm(step, phase, context) do
-      nil ->
-        run_materialized(step, phase, args)
+    waited = BodyClaim.put_inline_wait(Map.get(context, :time_left_ms, @default_timeout_ms))
 
-      armed ->
-        try do
+    try do
+      case StepWatchdog.arm(step, phase, context) do
+        nil ->
           run_materialized(step, phase, args)
-        after
-          StepWatchdog.disarm(armed)
-        end
+
+        armed ->
+          try do
+            run_materialized(step, phase, args)
+          after
+            StepWatchdog.disarm(armed)
+          end
+      end
+    after
+      BodyClaim.restore_wait(waited)
     end
   end
 
@@ -5467,10 +5496,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end)
   end
 
-  # The most of a step's time a claim for its bodies waits for room
-  # (`run_claimed/3`).
-  @claim_wait_ms 1_000
-
   defp invoke_in_task(step, phase, args, context, heap) do
     wait = Map.get(context, :time_left_ms, @default_timeout_ms)
     pdict = SettingsCache.instance_pdict_entries()
@@ -5486,29 +5511,31 @@ defmodule AlterneraProxy.Pipelines.Runner do
         HeapPeak.watch(meter, self())
         Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
         if heap, do: limit_heap(heap)
-        BodyClaim.put_wait(min(@claim_wait_ms, div(wait, 2)))
+        BodyClaim.put_wait(min(BodyClaim.wait_ms(), div(wait, 2)))
         outcome = run_claimed(step, phase, args)
         HeapPeak.done(meter)
         # The step's reductions were spent here, and a Script's sandbox
         # reported its own to this process, not to the one measuring; so
         # did its peak.
-        {Reductions.now(), HeapPeak.take(), outcome}
+        {Reductions.now(), {HeapPeak.take(), BodyClaim.take_noted()}, outcome}
       end)
 
     yielded = Task.yield(task, wait) || Task.shutdown(task, :brutal_kill)
     HeapPeak.note(HeapPeak.stop(meter), heap && heap * :erlang.system_info(:wordsize))
 
     case yielded do
-      {:ok, {reductions, noted, {:raised, kind, reason, stacktrace}}} ->
+      {:ok, {reductions, {noted, claimed}, {:raised, kind, reason, stacktrace}}} ->
         # Raised, thrown or exited in the task: re-raised here, so the
         # caller reports it as it reports an inline step's.
         Reductions.add_elsewhere(reductions)
         HeapPeak.note(noted)
+        BodyClaim.note(claimed)
         :erlang.raise(kind, reason, stacktrace)
 
-      {:ok, {reductions, noted, {:returned, result}}} ->
+      {:ok, {reductions, {noted, claimed}, {:returned, result}}} ->
         Reductions.add_elsewhere(reductions)
         HeapPeak.note(noted)
+        BodyClaim.note(claimed)
         result
 
       {:exit, :killed} when heap != nil ->
@@ -5548,11 +5575,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # claims through the plugin host when it reads a path
   # (`Plugin.Host.claim_held_bytes/2`).
   #
-  # A claim the budget cannot take is tried again for up to
-  # `@claim_wait_ms` of the step's time (at most half of it, set on the
-  # task by `invoke_in_task/5` with `BodyClaim.put_wait/1`, so a claim the
-  # plugin host makes for the step waits no longer either), then fails
-  # the step as `memory_limit`, the instance's load: 503 with a
+  # A claim the budget cannot take waits in the budget's line (smaller
+  # claims may pass a head during its first second), for up to `BodyClaim.wait_ms/0` of the step's time (at
+  # most half of it, set on the task by `invoke_in_task/5` with
+  # `BodyClaim.put_wait/1`, so a claim the plugin host makes for the step
+  # waits no longer either), then fails the step as `memory_limit`, the instance's load: 503 with a
   # `Retry-After` on the request side, 502 on the response side. A claim
   # larger than the whole budget never fits and fails at once as the
   # body's size (`body_too_large`, 413 or 502). Either way nothing was

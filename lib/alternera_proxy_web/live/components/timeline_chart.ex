@@ -664,6 +664,36 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
                   label="H2 window"
                   chart_id={@id}
                 />
+              <% "held_memory" -> %>
+                <.legend_button
+                  series="0"
+                  color="border-[#0072B2]"
+                  dash="border-solid"
+                  label="Held"
+                  chart_id={@id}
+                />
+                <%!-- Dashed here as on the chart: the line Held is judged against. --%>
+                <.legend_button
+                  series="1"
+                  color="border-[#9CA3AF]"
+                  dash="border-dashed"
+                  label="Limit"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="2"
+                  color="border-[#E69F00]"
+                  dash="border-solid"
+                  label="Waiting"
+                  chart_id={@id}
+                />
+                <.legend_button
+                  series="3"
+                  color="border-[#D55E00]"
+                  dash="border-solid"
+                  label="Refused"
+                  chart_id={@id}
+                />
               <% "cpu" -> %>
                 <.legend_button
                   series="0"

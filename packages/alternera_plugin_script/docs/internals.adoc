@@ -37,7 +37,12 @@ whole body runs on the same held path (`Script.AutoStream`).
 `Settings.init/1` recognises it by its parse tree: `local input =
 json.decode(res.body)` (any options table), a `map(input, function(r)
 … end)` into a `local output` or straight into the encode, and `return
-json.encode(…)`, or the decode inlined into the `map`, with nothing else
+json.encode(…)`, or the decode inlined into the `map`; or the loop form,
+the same decode, `for _, r in ipairs(input) do … end` and `return
+json.encode(input)` (`AutoStream.loop_shape/2`), whose body is taken as
+the function of `r` and must hold no `break`, no `return` outside a
+function of its own and no assignment to `r` itself
+(`loop_body?/3`); with nothing else
 at the top level (`;` aside) and no `pipeline.call`, on a step whose
 target is its own whole body and that has no To rows. The function takes
 exactly one parameter and is walked with its scopes: it names only its
@@ -48,7 +53,13 @@ nor the exchange and keeps nothing from one record to the next; a global
 settings then carry `auto_stream: %{source, hash}`, a source that runs
 the original inside a local function with `map` and `json` standing in
 (the decode gives an empty table, `map` keeps its function, the encode
-gives an empty string) and then sets that function as `each`; the
+gives an empty string) and then sets that function as `each`. The loop
+form's source instead defines an `each` that runs the whole original
+for its record, with a `json` whose first decode gives `{record}` and
+whose encode of that table hands back its element (every other call
+goes to the real `json`); what one record's run keeps is local to its
+`each` call, since an upvalue of the setup assigned per record would
+fail the shared-state check below. Either way the
 stand-ins and the wrapper sit on the source's first line, so an error
 names the line the user wrote. `Script.run/3` runs it with `records:
 true` and `auto: true` on a binary whole body and no presized heap.
@@ -596,7 +607,11 @@ edit every record and encode it again); and 52 for one that calls `upper`,
 `lower` or `reverse`, or `gsub` with a function on the same line, which
 Luerl runs on a list of characters (27 to 51). The heaviest thing the
 source names decides; the factor is read from the source text, so a
-script that builds a call's name at run time is not seen. The
+script that builds a call's name at run time is not seen. A Full body
+script run per record (`Script.AutoStream`) claims `@record_factor` (6)
+instead, whatever its source: it peaked at 4.2 to 4.8 times the body on
+10 and 50 MB of records; when that run skips and the script runs as
+written, the second run claims the source's factor. The
 proxy sizes the claim as it sizes a loading step's
 (`Pipelines.BodyClaim`: nothing within the inline threshold, no floor)
 and waits for room

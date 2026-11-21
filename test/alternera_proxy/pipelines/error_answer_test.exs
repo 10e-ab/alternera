@@ -243,6 +243,19 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
       answer = ErrorAnswer.build(error, :none, "req-1", "application/json")
       assert {"Retry-After", "2"} in answer.headers
     end
+
+    test "memory_limit keeps 503, a claim the budget refused for its load, with Retry-After" do
+      error = Error.new("memory_limit", "x", status: 503, retry_after_ms: 2_000)
+      assert ErrorAnswer.status(error) == 503
+
+      answer = ErrorAnswer.build(error, :none, "req-1", "application/json")
+      assert answer.status == 503
+      assert {"Retry-After", "2"} in answer.headers
+
+      # Stopped at its own memory limit: the pipeline's failure.
+      assert ErrorAnswer.status(Error.new("memory_limit", "x")) == 500
+      assert ErrorAnswer.status(Error.new("memory_limit", "x", status: 502)) == 500
+    end
   end
 
   describe "the upstream's code (FR-008, D7)" do

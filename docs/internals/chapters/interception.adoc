@@ -8105,9 +8105,24 @@ a sandbox's reductions do; a step that holds both keeps the larger. A
 meter costs three calls to the collector and a message per collection (a
 step that parses tens of megabytes collects a few hundred times), so a
 step on a small body, in the exchange's process or in a Request's task,
-is not metered. A claim the budget cannot take is tried again every
-`@claim_retry_ms` (25 ms) for up to `@claim_wait_ms` (1 s), at most half
-the step's time left, and then fails the step as `memory_limit`: 503
+is not metered. A claim the budget cannot take waits in the budget's
+line, where smaller claims may pass it only during its first second
+(`HeldBytesBudget.claim_waiting/3`,
+<<held-bytes-budget>>), for up to `BodyClaim.wait_ms/0` (the
+`held_memory_claim_wait_ms` proxy setting, 10 s), at most half the
+step's time left, and then fails the step as `memory_limit`; so does one
+that finds `HeldBytesBudget.claim_queue_max/0` claims waiting
+(`held_memory_claim_queue_max`, 100). An inline step, run in the
+exchange's process, which may carry other exchanges, waits at most a
+second and half its time (`BodyClaim.put_inline_wait/1`, set around
+`invoke_watched/4`), and so does a claim in a process the runner set no
+wait for. Each claim the budget grants is noted for the step
+(`BodyClaim.take_noted/0`, read around the step as `HeapPeak`'s peak
+is, and handed back from a step's task): the step's outcome gets
+`memory_factor`, `memory_claim_bytes` and, when it waited,
+`memory_claim_wait_ms`, the largest of its claims and their waits added
+up, shown on the step's line and in MCP `explain_exchange_performance`
+(`Explore.StepCosts`). Refused, it is answered 503
 with the budget's `Retry-After` (`Unheld.retry_after_ms/2`, 2 s) in a
 request phase, 502 in a response phase, since it is the instance's load.
 A claim larger than the budget's whole limit never fits and fails at

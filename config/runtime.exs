@@ -672,6 +672,12 @@ body_storage_overrides =
     if(val = env_int.("ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES"),
       do: {:held_memory_budget_bytes, val}
     ),
+    if(val = env_int.("ALTERNERA_PROXY_HELD_MEMORY_CLAIM_WAIT_MS"),
+      do: {:held_memory_claim_wait_ms, val}
+    ),
+    if(val = env_int.("ALTERNERA_PROXY_HELD_MEMORY_CLAIM_QUEUE_MAX"),
+      do: {:held_memory_claim_queue_max, val}
+    ),
     if(val = env_int.("ALTERNERA_PROXY_HELD_BODY_MAX_BYTES"),
       do: {:held_body_max_bytes, val}
     ),

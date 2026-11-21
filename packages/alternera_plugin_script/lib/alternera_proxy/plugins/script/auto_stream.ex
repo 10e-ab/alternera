@@ -18,7 +18,16 @@ defmodule AlterneraProxy.Plugins.Script.AutoStream do
 
       return json.encode(map(json.decode(res.body[, options]), function(r) … end))
 
-  and nothing else at the top level. The function takes one parameter
+  or a loop that edits the records in place:
+
+      local input = json.decode(res.body[, options])
+      for _, r in ipairs(input) do … end
+      return json.encode(input)
+
+  and nothing else at the top level. The loop's body is taken as the
+  function of its record; it must leave the loop only at its end (no
+  `break`, no `return` outside a function of its own) and never assign
+  the record's name, and the index is not given to it. The function takes one parameter
   (`map` also passes the index, which `each` does not get) and must not
   carry anything from one record to the next or read the body: it may name
   only its own locals and the helpers and libraries in `@free_names`, and
@@ -31,8 +40,11 @@ defmodule AlterneraProxy.Plugins.Script.AutoStream do
   original, run once at setup with `map` and `json` standing in for
   capture (the decode returns an empty table, `map` keeps its function,
   the encode returns an empty string), then the real ones put back. The
-  original's lines keep their numbers, so an error in a record names the
-  line the user wrote.
+  loop form's `each` runs the whole original for each record instead,
+  with a `json` whose first decode gives a one-record array and whose
+  encode of that array hands back its record; every other `json` call is
+  the real one's. The original's lines keep their numbers, so an error in
+  a record names the line the user wrote.
   """
 
   alias AlterneraProxy.Plugins.Script.Reads
@@ -53,6 +65,23 @@ defmodule AlterneraProxy.Plugins.Script.AutoStream do
   @postlude "\nend; __alternera_script(); " <>
               "map, json, each = __alternera_map, __alternera_json, __alternera_each\n"
 
+  # The loop form runs the whole original once per record, with a `json`
+  # whose first decode gives a one-record array and whose encode of that
+  # array keeps the record; any other call of `json` is the real one's.
+  # What a record's run keeps is local to its `each` call: an upvalue of
+  # the setup assigned per record would read as state carried between
+  # records (`Script.Lua`'s check after each reset).
+  @loop_prelude "local __alternera_json = json; local function __alternera_script() "
+
+  @loop_postlude "\nend; function each(__alternera_r) " <>
+                   "local rows, out, first = nil, nil, true; " <>
+                   "json = setmetatable({decode = function(...) " <>
+                   "if first then first = false; rows = {__alternera_r}; return rows end " <>
+                   "return __alternera_json.decode(...) end, encode = function(t, ...) " <>
+                   "if t == rows then out = t[1]; return \"\" end " <>
+                   "return __alternera_json.encode(t, ...) end}, {__index = __alternera_json}); " <>
+                   "__alternera_script(); json = __alternera_json; return out end\n"
+
   @doc """
   The per-record source of a mapping script on its own body, `base` being
   `"res"` or `"req"`; `:none` for any other script.
@@ -62,11 +91,19 @@ defmodule AlterneraProxy.Plugins.Script.AutoStream do
     do: derive({source, Reads.parsed(source)}, base)
 
   def derive({source, {:parsed, {:ok, {:functiondef, _line, _params, statements}}}}, base) do
-    with {:ok, fun} <- statements |> Enum.reject(&match?({:";", _line}, &1)) |> shape(base),
-         true <- record_function?(fun) do
-      {:ok, @prelude <> source <> @postlude}
+    statements = Enum.reject(statements, &match?({:";", _line}, &1))
+
+    with :none <- shape(statements, base),
+         :none <- loop_shape(statements, base) do
+      :none
     else
-      _other -> :none
+      {:ok, fun} ->
+        if record_function?(fun), do: {:ok, @prelude <> source <> @postlude}, else: :none
+
+      {:loop, fun} ->
+        if record_function?(fun),
+          do: {:ok, @loop_prelude <> source <> @loop_postlude},
+          else: :none
     end
   end
 
@@ -111,6 +148,57 @@ defmodule AlterneraProxy.Plugins.Script.AutoStream do
   end
 
   defp shape(_statements, _base), do: :none
+
+  # The loop form: the records decoded, each edited in place by a
+  # `for _, r in ipairs(…)` loop, the same array encoded. Its body, as a
+  # function of the record, is the record function; it must leave the
+  # loop only at its end (no `break`, no `return` outside a function of
+  # its own) and never assign the record's name, which `each` hands back.
+  defp loop_shape(
+         [
+           {:local, _l1, {:assign, _a1, [{:NAME, _n1, input}], [decode]}},
+           {:for, line, [{:NAME, _il, _index}, {:NAME, _rl, record} = var], [ipairs], body},
+           {:return, _l3, [encode]}
+         ],
+         base
+       ) do
+    with true <- decoded?(decode, base),
+         true <-
+           match?({:., _, {:NAME, _, "ipairs"}, {:functioncall, _, [{:NAME, _, ^input}]}}, ipairs),
+         {:ok, {:NAME, _l, ^input}} <- encoded(encode),
+         true <- loop_body?(body, record, false) do
+      {:loop, {:functiondef, line, [var], body}}
+    else
+      _mismatch -> :none
+    end
+  end
+
+  defp loop_shape(_statements, _base), do: :none
+
+  # Whether a loop body leaves the loop only at its end and keeps the
+  # record's name: walked through every node, a function of its own free
+  # to return and break.
+  defp loop_body?({:functiondef, _line, _params, body}, record, _in_function),
+    do: loop_body?(body, record, true)
+
+  defp loop_body?({:functiondef, _line, _name, _params, body}, record, _in_function),
+    do: loop_body?(body, record, true)
+
+  defp loop_body?({:return, _line, _values}, _record, false), do: false
+  defp loop_body?({:break, _line}, _record, false), do: false
+
+  defp loop_body?({:assign, _line, targets, values}, record, in_function) do
+    not Enum.any?(targets, &match?({:NAME, _l, ^record}, &1)) and
+      loop_body?(values, record, in_function) and loop_body?(targets, record, in_function)
+  end
+
+  defp loop_body?(node, record, in_function) when is_tuple(node),
+    do: node |> Tuple.to_list() |> loop_body?(record, in_function)
+
+  defp loop_body?(nodes, record, in_function) when is_list(nodes),
+    do: Enum.all?(nodes, &loop_body?(&1, record, in_function))
+
+  defp loop_body?(_leaf, _record, _in_function), do: true
 
   # `json.encode(<value>)`: the value.
   defp encoded(

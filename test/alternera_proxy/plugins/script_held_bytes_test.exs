@@ -120,6 +120,35 @@ defmodule AlterneraProxy.Plugins.ScriptHeldBytesTest do
     end)
   end
 
+  @mapping """
+  local records = json.decode(res.body)
+  return json.encode(map(records, function(r) r.seen = true return r end))
+  """
+
+  defp records(count),
+    do: Jason.encode!(for(i <- 1..count, do: %{"id" => i, "pad" => "xxxxxxxxxxxxxxxxxxxx"}))
+
+  test "a mapping script run per record claims six times its body, not its decoding factor" do
+    body = records(25_000)
+    assert byte_size(body) in 900_000..1_100_000
+    # Room for 6 times the body, not 22.
+    HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + 9 * byte_size(body))
+
+    assert {:ok, out, _summary, _extras} = run("response", body, :response_body, @mapping)
+    assert [%{"id" => 1, "seen" => true} | _] = Jason.decode!(out)
+  end
+
+  test "a mapping script on a body that is no array claims its decoding factor again" do
+    body = Jason.encode!(%{"pad" => :binary.copy("x", 1_000_000)})
+    # Room for the per-record run's claim, not for the script as written.
+    HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + 9 * byte_size(body))
+
+    capture_log(fn ->
+      assert {:error, "body_too_large", _message, %{status: 502}} =
+               run("response", body, :response_body, @mapping)
+    end)
+  end
+
   test "the factor follows the source" do
     factor = &Script.memory_factor(%{"source" => &1})
 

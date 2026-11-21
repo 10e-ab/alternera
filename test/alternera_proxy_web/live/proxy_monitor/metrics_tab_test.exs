@@ -717,6 +717,33 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
       assert has_element?(view, "#held-bytes-budget-claims", "3")
     end
 
+    test "the held-bytes card shows the waiting line and the refusals by reason", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = mount_metrics_tab(conn)
+
+      payload =
+        Map.put(broadcast_payload(tenant.id, :no_update), :held_bytes_budget, %{
+          limit_bytes: 268_435_456,
+          held_bytes: 1_048_576,
+          claims: 3,
+          waiting: 2,
+          waited: 4,
+          wait_ms_total: 6_000,
+          wait_ms_max: 9_800,
+          timed_out: 3,
+          line_full: 1,
+          refused: 0
+        })
+
+      send_pool_stats_update(view, payload)
+
+      assert has_element?(view, "#held-bytes-budget-waiting", "2")
+      assert has_element?(view, "#held-bytes-budget-waited", "avg 1.5 s, max 9.8 s")
+      assert has_element?(view, "#held-bytes-budget-refused", "3 timed out, 1 line full")
+    end
+
     test "the held-bytes budget reads off when its limit is 0", %{conn: conn, tenant: tenant} do
       view = mount_metrics_tab(conn)
 
@@ -871,6 +898,25 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
       assert_push_event(view, "timeline:append", %{
         graph_type: "stream_budget",
         bucket: %{active: 7, budget: 100, initial: 100}
+      })
+    end
+
+    test "held_memory appends the budget's bytes, limit and line", %{conn: conn, tenant: tenant} do
+      view = select_graph(conn, "held_memory")
+
+      payload =
+        Map.put(broadcast_payload(tenant.id, :no_update), :held_bytes_budget, %{
+          limit_bytes: 2_048,
+          held_bytes: 512,
+          claims: 2,
+          waiting: 3
+        })
+
+      send_pool_stats_update(view, payload)
+
+      assert_push_event(view, "timeline:append", %{
+        graph_type: "held_memory",
+        bucket: %{held: 512, limit: 2_048, waiting: 3, refused: nil}
       })
     end
 
@@ -1794,6 +1840,66 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
       assert bucket.ws_message == 1
     end
 
+    test "held_memory adds the nodes' budgets and counts every refusal" do
+      a =
+        system_node_row("node-a@127.0.0.1", %{
+          held_memory_held_max: 300,
+          held_memory_held_avg: 200.0,
+          held_memory_limit_min: 1_000,
+          held_memory_waiting_max: 4,
+          held_memory_timed_out: 2,
+          held_memory_line_full: 1
+        })
+
+      b =
+        system_node_row("node-b@127.0.0.1", %{
+          held_memory_held_max: 100,
+          held_memory_limit_min: 1_000,
+          held_memory_waiting_max: 1,
+          held_memory_refused: 3
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("held_memory", [a, b])
+      assert bucket.held == 400
+      assert bucket.limit == 2_000
+      assert bucket.waiting == 5
+      assert bucket.refused == 6
+    end
+
+    test "held_memory takes a node's peak when it flushed twice in a minute, not their sum" do
+      first =
+        system_node_row("node-a@127.0.0.1", %{
+          held_memory_held_max: 300,
+          held_memory_limit_min: 1_000,
+          held_memory_waiting_max: 4,
+          held_memory_timed_out: 2
+        })
+
+      second =
+        system_node_row("node-a@127.0.0.1", %{
+          held_memory_held_max: 500,
+          held_memory_limit_min: 800,
+          held_memory_waiting_max: 1,
+          held_memory_timed_out: 1
+        })
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("held_memory", [first, second])
+      assert bucket.held == 500
+      assert bucket.limit == 800
+      assert bucket.waiting == 4
+      # Refusals are each row's own interval: they add up.
+      assert bucket.refused == 3
+    end
+
+    test "held_memory gaps a minute with the budget off instead of drawing zero" do
+      off = system_node_row("node-a@127.0.0.1", %{})
+
+      assert [bucket] = MetricsTab.format_snapshots_as_buckets("held_memory", [off])
+      assert is_nil(bucket.held)
+      assert is_nil(bucket.limit)
+      assert bucket.refused == 0
+    end
+
     test "memory_window reports the most constrained node, never the sum" do
       roomy =
         system_node_row("node-a@127.0.0.1", %{
@@ -2286,7 +2392,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
                "expected the timeline selector to offer #{key}"
       end
 
-      assert length(MetricsTab.timeline_graphs()) == 16
+      assert length(MetricsTab.timeline_graphs()) == 17
     end
 
     test "every series names its lines in the legend", %{conn: conn} do

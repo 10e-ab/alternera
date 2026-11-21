@@ -694,7 +694,7 @@ by who failed:
 | Status | When | Types |
 |---|---|---|
 | 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit`, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed` and the store errors |
-| 503 | nothing was available to serve it | `unavailable`, `store_unavailable` |
+| 503 | nothing was available to serve it | `unavailable`, `store_unavailable`, and `memory_limit` when the proxy had no memory to spare for a request's step (with a `Retry-After`) |
 | 504 | the upstream or the pipeline ran out of time | `timeout`, `deadline` |
 | 502 | the upstream failed or answered badly | `connection`, `tls`, `response_too_large`, `auth_failed`, a response body the proxy could not read, and a type a plugin raises of its own (a Camel step's `operation_failed`) |
 
@@ -2214,11 +2214,22 @@ them: 6 times for a **Script** that keeps the body text, 8 for a
 **Transform** that edits the text, 22 for a **Script** that decodes the
 body as JSON or XML, 52 for one that runs it through `upper`, `lower`,
 `reverse` or a `gsub` with a function, and 10 for a plugin that names
-none. The step's line in an
+none (a **Script** that runs per record reserves 6, see the Script page). The step's line in an
 execution shows the most memory it reached and its limit, `41 MB of
-128 MB`, so you can see how close a step runs to being stopped. When the proxy has no room for it, the step waits up to a second
-and then fails with `memory_limit`: 503 with a `Retry-After` of 2 seconds
-for a request, 502 for a response. A step that could never fit, its
+128 MB`, so you can see how close a step runs to being stopped, and what
+the proxy reserved for it, `reserved 6× 60 MB`, with `waited 1.2 s` when
+it had to wait for that memory. When the proxy has no room for it, the step waits its turn, up to 10 seconds and at most half the step's own
+time (the operator can change the 10 seconds; a light step that runs on
+the connection itself, rather than on its own, waits a second at most,
+so it does not hold up the connection's other requests), and then fails with
+`memory_limit`: 503 with a `Retry-After` of 2 seconds for a request,
+502 for a response. A step that finds 100 others waiting already fails
+the same way at once. A body on an HTTP/1.1 connection waits in the same
+line before it is held; one on HTTP/2 is not held when there is no room.
+Steps get their memory in the order they asked, except that a small one
+may go ahead of a large one during that one's first second of waiting,
+so one large body does not hold up all the small ones behind it.
+A step that could never fit, its
 reservation larger than the whole bound, fails at once with
 `body_too_large`. And the proxy bounds the bodies it holds in
 memory for body steps across all tenants (a quarter of the machine's

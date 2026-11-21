@@ -194,6 +194,30 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
       HeldBytesBudget.set_limit(1_000)
       assert {:error, :budget_exhausted} = BodyRewrite.claim_hold(hold(1_000_000), 500_000)
     end
+
+    test "wait: true waits in the budget's line for room (an HTTP/1.1 connection's hold)" do
+      HeldBytesBudget.set_limit(HeldBytesBudget.stats().held_bytes + 100_000)
+      in_memory = Map.delete(hold(1_000_000), :spool)
+      test = self()
+
+      holder =
+        spawn(fn ->
+          {:ok, taken} = HeldBytesBudget.claim(80_000)
+          send(test, :taken)
+
+          receive do
+            :release -> HeldBytesBudget.release(taken)
+          end
+        end)
+
+      assert_receive :taken
+      # Without wait it is refused at once; with it, it gets the room the
+      # holder gives back.
+      assert {:error, :budget_exhausted} = BodyRewrite.claim_hold(in_memory, 50_000)
+      Process.send_after(holder, :release, 100)
+      assert {:ok, claim, _hold} = BodyRewrite.claim_hold(in_memory, 50_000, wait: true)
+      HeldBytesBudget.release(claim)
+    end
   end
 
   defp script_type_only do

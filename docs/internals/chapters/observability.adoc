@@ -517,6 +517,17 @@ otherwise overwrite.
 | `h2_window_bytes_*`, `memory_available_*`, `memory_total_bytes`
 
 | 500 ms
+| The held-bytes budget: bytes held against the limit in force, and its
+  waiting line (nothing while the budget is off)
+| `held_memory_held_max`, `held_memory_held_avg`,
+  `held_memory_limit_min`, `held_memory_waiting_max`
+
+| Each flush
+| What the budget's waiting line did in the interval
+| `held_memory_waited`, `held_memory_wait_ms`, `held_memory_wait_ms_max`,
+  `held_memory_timed_out`, `held_memory_line_full`, `held_memory_refused`
+
+| 500 ms
 | Scheduler utilisation, host load, runtime memory, port and process
   counts
 | `cpu_*`, `load_per_core_*`, `cpu_count`, `beam_memory_*`,
@@ -530,6 +541,16 @@ otherwise overwrite.
 | The memory limit the runtime is bound by
 | `memory_ceiling_bytes`, `memory_ceiling_source`
 |===
+
+The held-bytes budget's interval columns come from
+`HeldBytesBudget.take_interval/1`, a second set of its counters that the
+flush reads and zeroes in one exchange per counter, so a refusal between
+two flushes lands in exactly one row; the since-boot counts in
+`HeldBytesBudget.stats/1`, which the metrics tab's card shows, are kept
+apart and never reset. The timeline's **Body Memory** graph
+(`held_memory`) adds the nodes' bytes, limits, line lengths and refusals
+together, since each node has a budget of its own, and draws a minute no
+node sampled as a gap.
 
 `stream_budget_reclaimed` is the per-interval delta of `StreamBudget`'s
 since-boot reclaim counter, seeded from the live counter at start so the

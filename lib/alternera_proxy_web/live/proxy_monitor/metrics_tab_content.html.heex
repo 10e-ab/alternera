@@ -1324,6 +1324,38 @@
               </p>
             </div>
           </div>
+          <%!-- The waiting line (`HeldBytesBudget.claim_waiting/3`): counts since this instance started. --%>
+          <div class="flex flex-wrap items-baseline gap-x-4 gap-y-2 mt-3">
+            <div title="Pipeline steps and HTTP/1.1 bodies waiting in line for memory right now.">
+              <span class="text-xs text-teal-700 dark:text-teal-400">Waiting</span>
+              <p
+                id="held-bytes-budget-waiting"
+                class="text-lg font-semibold text-teal-700 dark:text-teal-300 font-mono"
+              >
+                {format_number(Map.get(@held_bytes_budget, :waiting, 0))}
+              </p>
+            </div>
+            <div title="Claims that waited in line and got their memory, since this instance started, with their average and longest wait.">
+              <span class="text-xs text-teal-700 dark:text-teal-400">Waited</span>
+              <p
+                id="held-bytes-budget-waited"
+                class="text-lg font-semibold text-teal-700 dark:text-teal-300 font-mono"
+              >
+                {format_number(Map.get(@held_bytes_budget, :waited, 0))}
+                <span class="text-xs font-normal">{format_held_waits(@held_bytes_budget)}</span>
+              </p>
+            </div>
+            <div title="Claims refused since this instance started: their wait ran out, the line was full, or they could not wait (an HTTP/2 body is passed through untouched). A refused step answers 503 for a request, 502 for a response.">
+              <span class="text-xs text-teal-700 dark:text-teal-400">Refused</span>
+              <p
+                id="held-bytes-budget-refused"
+                class="text-lg font-semibold text-teal-700 dark:text-teal-300 font-mono"
+              >
+                {format_number(held_refused(@held_bytes_budget))}
+                <span class="text-xs font-normal">{format_held_refusals(@held_bytes_budget)}</span>
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     </div>

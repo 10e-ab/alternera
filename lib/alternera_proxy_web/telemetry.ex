@@ -81,6 +81,19 @@ defmodule AlterneraProxyWeb.Telemetry do
       summary("vm.total_run_queue_lengths.cpu"),
       summary("vm.total_run_queue_lengths.io"),
 
+      # Held-bytes budget (`Proxy.HeldBytesBudget`): claims refused by
+      # reason, and claims that waited in its line for room
+      counter("alternera_proxy.held_bytes_budget.exhausted.requested_bytes",
+        tags: [:reason],
+        tag_values: &%{reason: Map.get(&1, :reason, :grow)},
+        description: "Claims on the held-bytes budget refused, by reason"
+      ),
+      summary("alternera_proxy.held_bytes_budget.waited.wait_ms",
+        tags: [:outcome],
+        unit: :millisecond,
+        description: "How long claims waited in the held-bytes budget's line"
+      ),
+
       # StreamBuffer Metrics
       counter("alternera_proxy.stream_buffer.message_added.count",
         tags: [:stream_type],

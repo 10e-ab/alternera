@@ -107,7 +107,13 @@ defmodule AlterneraProxy.Mcp.MetricsTools do
       the instance's held-bytes budget (held_bytes): the bytes of request and
       response bodies held in memory for pipelines' body steps, the limit on
       their sum (0 = off) and the number of open holds. A hold past the limit
-      is not taken; the body goes through untouched.
+      is not taken; the body goes through untouched. Pipeline steps and
+      HTTP/1.1 holds wait in line for room, in order (a smaller claim may
+      pass a larger one during its first second of waiting):
+      waiting is the line now; since the instance started, waited claims
+      got their room after a wait (wait_ms_total over them, wait_ms_max the
+      longest wait), and timed_out, line_full and refused count the claims
+      turned away (wait ran out, line full, refused at once).
       """
 
       run fn _input, _context ->

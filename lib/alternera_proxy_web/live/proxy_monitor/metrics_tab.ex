@@ -61,7 +61,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   import AlterneraProxyWeb.DerivedAssigns, only: [derive: 4]
 
   import AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers,
-    only: [format_bytes: 1, format_number: 1]
+    only: [format_bytes: 1, format_number: 1, format_wait_ms: 1]
 
   @default_per_page 10
   @valid_sort_fields ~w(host port http1_count http1_registered http2_count http2_registered total_pools)a
@@ -218,6 +218,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
     {"pools", "Pools", "hero-square-3-stack-3d"},
     {"stream_budget", "Stream Budget", "hero-scale"},
     {"memory_window", "Memory / Window", "hero-cpu-chip"},
+    {"held_memory", "Body Memory", "hero-inbox-stack"},
     {"cpu", "CPU", "hero-bolt"},
     {"reductions", "Reductions", "hero-cog-6-tooth"},
     {"beam_memory", "Runtime Memory", "hero-circle-stack"},
@@ -226,12 +227,12 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
 
   # Series read from `SystemMetricSnapshot` (per node) rather than from the
   # tenant's rows.
-  @system_timeline_graphs ~w(recording_depth queue_pressure memory_window cpu reductions beam_memory ports_processes)
+  @system_timeline_graphs ~w(recording_depth queue_pressure memory_window held_memory cpu reductions beam_memory ports_processes)
 
   # Series whose current-minute point comes from live node/tenant STATE —
   # pool registries, budget counters, RAM — rather than from the aggregator's
   # in-memory traffic window.
-  @live_state_graphs ~w(recording_depth queue_pressure pools stream_budget memory_window cpu reductions beam_memory ports_processes)
+  @live_state_graphs ~w(recording_depth queue_pressure pools stream_budget memory_window held_memory cpu reductions beam_memory ports_processes)
 
   @timeline_graph_keys Enum.map(@timeline_graphs, &elem(&1, 0))
   @default_timeline_graph "response_time"
@@ -315,6 +316,15 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
           "recovers gradually, so a dip below the dashed starting value is the " <>
           "proxy backing off under pressure. Across all nodes the budget shown " <>
           "is the most constrained one.",
+      "held_memory" =>
+        "Memory held for pipelines: the bodies they hold and what their steps " <>
+          "reserve to work on them, against the limit in force (dashed; it " <>
+          "falls under memory pressure). A step with no room waits in line, " <>
+          "in order, though a smaller one may pass a larger one in its first " <>
+          "second of waiting; Waiting is the longest the line got in the " <>
+          "minute, Refused the steps and bodies turned away (503 or 502, or a " <>
+          "body passed through untouched). Shared by every tenant on this node; " <>
+          "across nodes the bytes and counts are added together.",
       "memory_window" =>
         "Available system RAM and the HTTP/2 inbound window it sets, for this " <>
           "node. The window follows RAM in fixed steps — when RAM falls past a " <>
@@ -1971,6 +1981,35 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   # Format helpers for templates
   # ------------------------------------------------------------------
 
+  @doc "All refusals of the held-bytes budget's claims, by every reason."
+  def held_refused(budget) do
+    Map.get(budget, :timed_out, 0) + Map.get(budget, :line_full, 0) +
+      Map.get(budget, :refused, 0)
+  end
+
+  @doc "The average and longest wait of the claims that waited: `avg 1.2 s, max 9.8 s`."
+  def format_held_waits(budget) do
+    case Map.get(budget, :waited, 0) do
+      0 ->
+        ""
+
+      waited ->
+        avg = div(Map.get(budget, :wait_ms_total, 0), waited)
+        "avg #{format_wait_ms(avg)}, max #{format_wait_ms(Map.get(budget, :wait_ms_max, 0))}"
+    end
+  end
+
+  @doc "The refusals by reason, when any: `3 timed out, 1 line full, 2 at once`."
+  def format_held_refusals(budget) do
+    [
+      {Map.get(budget, :timed_out, 0), "timed out"},
+      {Map.get(budget, :line_full, 0), "line full"},
+      {Map.get(budget, :refused, 0), "at once"}
+    ]
+    |> Enum.reject(fn {count, _what} -> count == 0 end)
+    |> Enum.map_join(", ", fn {count, what} -> "#{count} #{what}" end)
+  end
+
   @doc """
   The held-bytes figure of the "Held for pipeline bodies" card: held / limit,
   or "off" when the limit is 0 (the budget is off and counts nothing).
@@ -2740,6 +2779,21 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
 
   defp live_bucket("memory_window", _stats), do: nil
 
+  # The current minute's point is the budget now; its refusals are the
+  # flush's to count, so none is drawn until the minute is written.
+  defp live_bucket("held_memory", %{held_bytes_budget: %{limit_bytes: limit} = budget})
+       when is_integer(limit) and limit > 0 do
+    %{
+      held: Map.get(budget, :held_bytes, 0),
+      limit: limit,
+      waiting: Map.get(budget, :waiting, 0),
+      refused: nil
+    }
+    |> provisional_at()
+  end
+
+  defp live_bucket("held_memory", _stats), do: nil
+
   # No sample yet, or the scheduler counters have nothing to say — either way
   # there is no current-minute point to draw. A zero would be a claim.
   defp live_bucket("cpu", %{instance_health: %{cpu: %{available: false}}}), do: nil
@@ -3002,6 +3056,30 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
     end)
   end
 
+  def format_snapshots_as_buckets("held_memory", snapshots) do
+    snapshots
+    |> group_by_minute()
+    |> Enum.map(fn {at, rows} ->
+      # One budget per node, so the installation's is the nodes' added
+      # together: each node's peak (and lowest limit) in the minute first,
+      # since a node that flushed more than once in it (a reset) has more
+      # than one row, then their sum. The counts are deltas and add up as
+      # they are. A minute no node sampled (budget off) is a gap, not 0.
+      sampled = Enum.reject(rows, &is_nil(Map.get(&1, :held_memory_held_max)))
+
+      %{
+        t: DateTime.to_iso8601(at),
+        held: if(sampled != [], do: sum_node_peaks(sampled, :held_memory_held_max, &max/2)),
+        limit: if(sampled != [], do: sum_node_peaks(sampled, :held_memory_limit_min, &min/2)),
+        waiting: sum_node_peaks(rows, :held_memory_waiting_max, &max/2),
+        refused:
+          sum_across_nodes(rows, :held_memory_timed_out) +
+            sum_across_nodes(rows, :held_memory_line_full) +
+            sum_across_nodes(rows, :held_memory_refused)
+      }
+    end)
+  end
+
   def format_snapshots_as_buckets("cpu", snapshots) do
     snapshots
     |> group_by_minute()
@@ -3167,6 +3245,17 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
     do: DateTime.compare(minute_of(Map.fetch!(row, :snapshot_at)), minute) == :eq
 
   defp sum_across_nodes(rows, field), do: Enum.reduce(rows, 0, &(num(&1, field) + &2))
+
+  # Each node's rows folded with `pick` (its peak, or its low-water mark),
+  # then the nodes added together.
+  defp sum_node_peaks(rows, field, pick) do
+    rows
+    |> Enum.group_by(&Map.get(&1, :node))
+    |> Enum.map(fn {_node, node_rows} ->
+      node_rows |> Enum.map(&num(&1, field)) |> Enum.reduce(pick)
+    end)
+    |> Enum.sum()
+  end
 
   # nil is "this node did not measure it", not zero — one silent node must not
   # drag the cluster's low-water mark down to nothing.

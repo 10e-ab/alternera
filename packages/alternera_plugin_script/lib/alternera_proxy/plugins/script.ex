@@ -163,9 +163,16 @@ defmodule AlterneraProxy.Plugins.Script do
   # The source decides which (`memory_factor/1`), so a script is claimed by
   # the heaviest thing it may do. The sandbox claims this much before it
   # runs (`Plugin.Host.claim_held_bytes/2`).
+  #
+  # A Full body script run per record (`Script.AutoStream`) never holds the
+  # body as tables: on 10 and 50 MB of records it peaked at 4.2 and 4.7
+  # times the body, whatever its source, so that run claims
+  # `@record_factor`. When the body turns out not to suit it and the script
+  # runs as written, that run claims the source's factor again.
   @string_factor 6
   @decoding_factor 22
   @char_list_factor 52
+  @record_factor 6
 
   @decoding ["json.decode", "xml."]
   @char_list ~r/\b(upper|lower|reverse)\s*\(|gsub\s*\([^\n]*\bfunction\b/
@@ -602,7 +609,11 @@ defmodule AlterneraProxy.Plugins.Script do
       })
 
     started = System.monotonic_time(:millisecond)
-    auto_limits = Keyword.put(limits, :presize_heap, false)
+
+    auto_limits =
+      limits
+      |> Keyword.put(:presize_heap, false)
+      |> Keyword.put(:claim_factor, @record_factor)
 
     case Sandbox.run_with_calls(source, hash, records_env, auto_limits, calls) do
       {{:skip, _reason}, calls} ->

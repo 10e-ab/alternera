@@ -110,6 +110,16 @@ defmodule AlterneraProxy.Telemetry.SystemMetricSnapshot do
         :memory_available_avg,
         :memory_total_bytes,
         :stream_budget_reclaimed,
+        :held_memory_held_max,
+        :held_memory_held_avg,
+        :held_memory_limit_min,
+        :held_memory_waiting_max,
+        :held_memory_waited,
+        :held_memory_wait_ms,
+        :held_memory_wait_ms_max,
+        :held_memory_timed_out,
+        :held_memory_line_full,
+        :held_memory_refused,
         # Instance health (036)
         :cpu_normal_avg,
         :cpu_normal_max,
@@ -439,6 +449,42 @@ defmodule AlterneraProxy.Telemetry.SystemMetricSnapshot do
       default: 0,
       public?: true,
       constraints: [min: 0]
+
+    # The held-bytes budget (`Proxy.HeldBytesBudget`) over the interval:
+    # the bytes held for pipelines' bodies and steps (peak and average)
+    # against the lowest limit in force, nil when the budget is off; the
+    # longest its waiting line got; and what the line did in the interval,
+    # deltas of its since-boot counts: claims granted after a wait, the
+    # milliseconds they waited and the longest wait, and the refusals by
+    # reason (wait ran out, line full, refused at once).
+    attribute :held_memory_held_max, :integer, public?: true, constraints: [min: 0]
+    attribute :held_memory_held_avg, :float, public?: true, constraints: [min: 0]
+    attribute :held_memory_limit_min, :integer, public?: true, constraints: [min: 0]
+
+    attribute :held_memory_waiting_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :held_memory_waited, :integer, default: 0, public?: true, constraints: [min: 0]
+    attribute :held_memory_wait_ms, :integer, default: 0, public?: true, constraints: [min: 0]
+
+    attribute :held_memory_wait_ms_max, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :held_memory_timed_out, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :held_memory_line_full, :integer,
+      default: 0,
+      public?: true,
+      constraints: [min: 0]
+
+    attribute :held_memory_refused, :integer, default: 0, public?: true, constraints: [min: 0]
 
     # Instance health (036) — the runtime's own load, sampled on the same
     # 500ms tick as the queue gauges above.

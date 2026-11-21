@@ -33,6 +33,18 @@ defmodule AlterneraProxy.Plugins.ScriptAutoStreamTest do
   return json.encode(output)
   """
 
+  @loop """
+  local records = json.decode(res.body)
+
+  for _, record in ipairs(records) do
+    record.lt = "res"
+    record.tags = json.decode(json.encode(record.tags or {}))
+    if record.drop then record.dropped = true end
+  end
+
+  return json.encode(records)
+  """
+
   defp settings(source, extra),
     do: Map.merge(%{"direction" => "response", "language" => "lua", "source" => source}, extra)
 
@@ -92,6 +104,42 @@ defmodule AlterneraProxy.Plugins.ScriptAutoStreamTest do
             # not a map at all, or a map that is not what is returned
             "return res.body",
             "local input = json.decode(res.body)\nlocal h = input.h or {}\nreturn json.encode(obj(\"a\", 1))"
+          ] do
+        refute init!(source).auto_stream, "expected #{inspect(source)} to run as written"
+      end
+    end
+
+    test "a loop that edits the records in place runs per record" do
+      assert init!(@loop).auto_stream
+
+      assert init!(
+               """
+               local rows = json.decode(req.body, {lazy = false})
+               for i, row in ipairs(rows) do
+                 local note = json.encode(row.tags or {})
+                 row.note = note
+               end
+               return json.encode(rows)
+               """,
+               %{"direction" => "request"}
+             ).auto_stream
+    end
+
+    test "a loop that may stop early, replace its record or look past it runs as written" do
+      for source <- [
+            # leaves the loop early
+            "local t = json.decode(res.body)\nfor _, r in ipairs(t) do if r.stop then break end r.x = 1 end\nreturn json.encode(t)",
+            "local t = json.decode(res.body)\nfor _, r in ipairs(t) do if r.stop then return \"\" end end\nreturn json.encode(t)",
+            # replaces its record, which the loop would not keep
+            "local t = json.decode(res.body)\nfor _, r in ipairs(t) do r = {a = 1} end\nreturn json.encode(t)",
+            # the index, the whole array, a count kept across records
+            "local t = json.decode(res.body)\nfor i, r in ipairs(t) do r.i = i end\nreturn json.encode(t)",
+            "local t = json.decode(res.body)\nfor _, r in ipairs(t) do r.n = #t end\nreturn json.encode(t)",
+            "local t = json.decode(res.body)\nlocal n = 0\nfor _, r in ipairs(t) do n = n + 1 end\nreturn json.encode(t)",
+            # pairs, another table encoded, the other side's body
+            "local t = json.decode(res.body)\nfor _, r in pairs(t) do r.x = 1 end\nreturn json.encode(t)",
+            "local t = json.decode(res.body)\nfor _, r in ipairs(t) do r.x = 1 end\nreturn json.encode({})",
+            "local t = json.decode(req.body)\nfor _, r in ipairs(t) do r.x = 1 end\nreturn json.encode(t)"
           ] do
         refute init!(source).auto_stream, "expected #{inspect(source)} to run as written"
       end
@@ -259,6 +307,39 @@ defmodule AlterneraProxy.Plugins.ScriptAutoStreamTest do
 
       assert {:ok, "[1,2,3,4,5]", _summary} = auto
       assert auto == whole
+    end
+
+    test "the loop form, past several state resets, with json used inside the loop" do
+      body =
+        records(Lua.records_per_reset() * 2 + 3, fn i ->
+          ~s({"id":#{i},"tags":["a","b"],"drop":#{rem(i, 7) == 0},"n":null})
+        end)
+
+      assert {:ok, {:records, _json, _counts}, _type} = per_record(@loop, body)
+
+      {auto, whole} = both(@loop, body)
+      assert {:ok, out, _summary} = auto
+      assert auto == whole
+
+      assert [%{"id" => 1, "lt" => "res", "tags" => ["a", "b"]} | _] = Jason.decode!(out)
+    end
+
+    test "the loop form on odd bodies and an error in a record" do
+      for body <- [~s({"a":1}), "nope", "[]", ~s([1,2]), ~s([{},{}])] do
+        source =
+          "local t = json.decode(res.body)\nfor _, r in ipairs(t) do r.x = 1 end\nreturn json.encode(t)"
+
+        {auto, whole} = both(source, body)
+        assert auto == whole, "differs on #{inspect(body)}"
+      end
+
+      source =
+        "local t = json.decode(res.body)\nfor _, r in ipairs(t) do\n  r.x = r.missing.field\nend\nreturn json.encode(t)"
+
+      {auto, whole} = both(source, ~s([{"id":1}]))
+      assert auto == whole
+      # Luerl names the loop's line for an error in its body, as written too.
+      assert {:error, :script_error, "line 2: " <> _message} = auto
     end
 
     test "an error in a record fails the step as written, with the user's line" do

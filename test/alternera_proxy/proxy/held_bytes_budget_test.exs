@@ -31,6 +31,286 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudgetTest do
     assert {:ok, _} = HeldBytesBudget.claim(100, budget)
   end
 
+  describe "claim_waiting/3" do
+    # Claims from a process of its own, which keeps what it got until told.
+    defp claimant(budget, bytes, wait_ms, opts \\ []) do
+      test = self()
+
+      spawn_link(fn ->
+        result = HeldBytesBudget.claim_waiting(bytes, wait_ms, [budget: budget] ++ opts)
+        send(test, {:claimed, self(), bytes, result})
+
+        receive do
+          :release ->
+            with {:ok, claim} <- result, do: HeldBytesBudget.release(claim)
+            send(test, {:released, self()})
+        end
+      end)
+    end
+
+    defp waiting(budget, count) do
+      Enum.find_value(1..200, fn _try ->
+        :sys.get_state(budget).line |> :queue.len() == count or (Process.sleep(5) && false)
+      end)
+    end
+
+    test "a claim that fits is taken at once" do
+      budget = start_budget(100)
+      assert {:ok, claim} = HeldBytesBudget.claim_waiting(60, 1_000, budget: budget)
+      assert %{held_bytes: 60} = HeldBytesBudget.stats(budget)
+      HeldBytesBudget.release(claim)
+    end
+
+    test "a waiting claim gets its room when a claim is released" do
+      budget = start_budget(100)
+      first = claimant(budget, 80, 0)
+      assert_receive {:claimed, ^first, 80, {:ok, _}}
+
+      second = claimant(budget, 50, 2_000)
+      assert waiting(budget, 1)
+      refute_received {:claimed, ^second, _, _}
+
+      send(first, :release)
+      assert_receive {:claimed, ^second, 50, {:ok, _}}, 1_000
+      assert %{held_bytes: 50} = HeldBytesBudget.stats(budget)
+    end
+
+    test "a claim that fits passes a head that has waited under a second" do
+      budget = start_budget(100)
+      holder = claimant(budget, 90, 0)
+      assert_receive {:claimed, ^holder, 90, {:ok, _}}
+
+      # 80 waits at the head; 5 behind it fits beside the 90 held and is
+      # granted at once, 20 does not fit and keeps its place.
+      big = claimant(budget, 80, 3_000)
+      assert waiting(budget, 1)
+      bigger = claimant(budget, 20, 3_000)
+      assert waiting(budget, 2)
+      small = claimant(budget, 5, 3_000)
+      assert_receive {:claimed, ^small, 5, {:ok, _}}, 1_000
+      assert waiting(budget, 2)
+      refute_received {:claimed, ^bigger, _, _}
+
+      send(small, :release)
+      send(holder, :release)
+      assert_receive {:claimed, ^big, 80, {:ok, _}}, 1_000
+      assert_receive {:claimed, ^bigger, 20, {:ok, _}}, 1_000
+    end
+
+    test "after its first second nobody passes the head, and the line is served in order" do
+      budget = start_budget(100)
+      holder = claimant(budget, 90, 0)
+      assert_receive {:claimed, ^holder, 90, {:ok, _}}
+
+      big = claimant(budget, 80, 5_000)
+      assert waiting(budget, 1)
+      Process.sleep(1_050)
+
+      # 5 would fit beside the 90 held, but the head has waited too long.
+      small = claimant(budget, 5, 5_000)
+      assert waiting(budget, 2)
+      Process.sleep(60)
+      refute_received {:claimed, ^small, _, _}
+
+      send(holder, :release)
+      assert_receive {:claimed, ^big, 80, {:ok, _}}, 1_000
+      assert_receive {:claimed, ^small, 5, {:ok, _}}, 1_000
+    end
+
+    test "a claim still waiting at its deadline is refused, and reported once" do
+      budget = start_budget(100)
+      holder = claimant(budget, 100, 0)
+      assert_receive {:claimed, ^holder, 100, {:ok, _}}
+
+      ref = :telemetry_test.attach_event_handlers(self(), [@exhausted])
+      started = System.monotonic_time(:millisecond)
+      assert {:error, :budget_exhausted} = HeldBytesBudget.claim_waiting(10, 150, budget: budget)
+      assert System.monotonic_time(:millisecond) - started >= 150
+
+      assert_received {@exhausted, ^ref, %{requested_bytes: 10}, _meta}
+      refute_received {@exhausted, ^ref, _, _}
+      assert waiting(budget, 0)
+    end
+
+    test "a full line refuses a new claim at once" do
+      budget = start_budget(100)
+      holder = claimant(budget, 100, 0)
+      assert_receive {:claimed, ^holder, 100, {:ok, _}}
+
+      _waiter = claimant(budget, 10, 5_000, max_waiting: 1)
+      assert waiting(budget, 1)
+
+      assert {:error, :queue_full} =
+               HeldBytesBudget.claim_waiting(10, 5_000, budget: budget, max_waiting: 1)
+    end
+
+    test "the stats count the waits and the refusals by reason, with telemetry" do
+      budget = start_budget(100)
+      events = [@exhausted, [:alternera_proxy, :held_bytes_budget, :waited]]
+      ref = :telemetry_test.attach_event_handlers(self(), events)
+
+      holder = claimant(budget, 100, 0)
+      assert_receive {:claimed, ^holder, 100, {:ok, _}}
+
+      # Refused at once, then a wait that runs out, then a full line.
+      assert {:error, :budget_exhausted} = HeldBytesBudget.claim(10, budget)
+      assert {:error, :budget_exhausted} = HeldBytesBudget.claim_waiting(10, 60, budget: budget)
+      waiter = claimant(budget, 30, 5_000, max_waiting: 1)
+      assert waiting(budget, 1)
+
+      assert {:error, :queue_full} =
+               HeldBytesBudget.claim_waiting(10, 5_000, budget: budget, max_waiting: 1)
+
+      assert %{waiting: 1, refused: 1, timed_out: 1, line_full: 1, waited: 0} =
+               HeldBytesBudget.stats(budget)
+
+      Process.sleep(40)
+      send(holder, :release)
+      assert_receive {:claimed, ^waiter, 30, {:ok, _}}, 1_000
+
+      assert %{waiting: 0, waited: 1, wait_ms_total: total, wait_ms_max: longest} =
+               HeldBytesBudget.stats(budget)
+
+      assert total >= 40 and longest >= total
+
+      assert_received {@exhausted, ^ref, _, %{reason: :refused}}
+      assert_received {@exhausted, ^ref, _, %{reason: :timed_out}}
+      assert_received {@exhausted, ^ref, _, %{reason: :line_full}}
+
+      assert_received {[:alternera_proxy, :held_bytes_budget, :waited], ^ref,
+                       %{wait_ms: _, requested_bytes: 10}, %{outcome: :timed_out}}
+
+      assert_received {[:alternera_proxy, :held_bytes_budget, :waited], ^ref,
+                       %{wait_ms: ^total, requested_bytes: 30}, %{outcome: :granted}}
+    end
+
+    test "take_interval/1 gives the counts since it was last called, and zeroes them" do
+      budget = start_budget(100)
+      holder = claimant(budget, 100, 0)
+      assert_receive {:claimed, ^holder, 100, {:ok, _}}
+
+      assert {:error, :budget_exhausted} = HeldBytesBudget.claim(10, budget)
+      assert {:error, :budget_exhausted} = HeldBytesBudget.claim_waiting(10, 40, budget: budget)
+
+      assert %{refused: 1, timed_out: 1, line_full: 0, waited: 0, wait_ms_max: longest} =
+               HeldBytesBudget.take_interval(budget)
+
+      assert longest >= 40
+
+      assert %{refused: 0, timed_out: 0, wait_ms_max: 0} = HeldBytesBudget.take_interval(budget)
+      # The since-start counts in the stats stay.
+      assert %{refused: 1, timed_out: 1} = HeldBytesBudget.stats(budget)
+    end
+
+    test "a claim over the whole limit is refused at once as too large, and reported" do
+      budget = start_budget(100)
+      ref = :telemetry_test.attach_event_handlers(self(), [@exhausted])
+      assert {:error, :too_large} = HeldBytesBudget.claim_waiting(101, 5_000, budget: budget)
+      assert_received {@exhausted, ^ref, %{requested_bytes: 101}, %{reason: :too_large}}
+      assert %{refused: 1} = HeldBytesBudget.stats(budget)
+    end
+
+    test "a claim with no wait behind a waiting line is refused at once, and reported" do
+      budget = start_budget(100)
+      holder = claimant(budget, 90, 0)
+      assert_receive {:claimed, ^holder, 90, {:ok, _}}
+      _waiter = claimant(budget, 50, 5_000)
+      assert waiting(budget, 1)
+
+      ref = :telemetry_test.attach_event_handlers(self(), [@exhausted])
+      assert {:error, :budget_exhausted} = HeldBytesBudget.claim_waiting(5, 0, budget: budget)
+      assert_received {@exhausted, ^ref, %{requested_bytes: 5}, %{reason: :refused}}
+      assert %{refused: 1} = HeldBytesBudget.stats(budget)
+    end
+
+    test "a cancelled claim leaves the line, or gives its bytes back if granted meanwhile" do
+      budget = start_budget(100)
+      holder = claimant(budget, 90, 0)
+      assert_receive {:claimed, ^holder, 90, {:ok, _}}
+
+      # Still in line: cancelled, it leaves it.
+      Process.flag(:trap_exit, true)
+      stuck = claimant(budget, 50, 5_000)
+      assert waiting(budget, 1)
+      [%{ref: stuck_ref}] = :queue.to_list(:sys.get_state(budget).line)
+      GenServer.cast(budget, {:cancel, stuck_ref})
+      assert waiting(budget, 0)
+      Process.exit(stuck, :kill)
+
+      # Granted before the cancel came: its bytes go back.
+      late = claimant(budget, 20, 5_000)
+      assert waiting(budget, 1)
+      send(holder, :release)
+      assert_receive {:claimed, ^late, 20, {:ok, {_name, late_ref}}}, 1_000
+      assert %{held_bytes: 20} = HeldBytesBudget.stats(budget)
+      GenServer.cast(budget, {:cancel, late_ref})
+      # The cast handled before the stats are read.
+      _ = :sys.get_state(budget)
+      assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats(budget)
+    end
+
+    test "a head larger than the limit memory pressure leaves may be passed past its first second" do
+      budget = start_budget(100)
+      :ok = HeldBytesBudget.scale_limit(50, budget)
+      holder = claimant(budget, 40, 0)
+      assert_receive {:claimed, ^holder, 40, {:ok, _}}
+
+      # 60 fits the limit as set (100), never the 50 in force.
+      big = claimant(budget, 60, 5_000)
+      assert waiting(budget, 1)
+      Process.sleep(1_050)
+
+      small = claimant(budget, 5, 5_000)
+      assert_receive {:claimed, ^small, 5, {:ok, _}}, 1_000
+      refute_received {:claimed, ^big, _, _}
+    end
+
+    test "a claimant that dies while waiting leaves the line" do
+      budget = start_budget(100)
+      holder = claimant(budget, 100, 0)
+      assert_receive {:claimed, ^holder, 100, {:ok, _}}
+
+      Process.flag(:trap_exit, true)
+      waiter = claimant(budget, 50, 5_000)
+      assert waiting(budget, 1)
+      Process.exit(waiter, :kill)
+      assert waiting(budget, 0)
+
+      send(holder, :release)
+      assert_receive {:released, ^holder}
+      assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats(budget)
+    end
+
+    test "a raised limit lets the head in without a release" do
+      budget = start_budget(100)
+      holder = claimant(budget, 100, 0)
+      assert_receive {:claimed, ^holder, 100, {:ok, _}}
+
+      waiter = claimant(budget, 50, 2_000)
+      assert waiting(budget, 1)
+      HeldBytesBudget.set_limit(200, budget)
+      assert_receive {:claimed, ^waiter, 50, {:ok, _}}, 1_000
+    end
+
+    test "a granted claim is the waiter's: it goes back when the waiter dies" do
+      budget = start_budget(100)
+      holder = claimant(budget, 100, 0)
+      assert_receive {:claimed, ^holder, 100, {:ok, _}}
+
+      Process.flag(:trap_exit, true)
+      waiter = claimant(budget, 40, 2_000)
+      assert waiting(budget, 1)
+      send(holder, :release)
+      assert_receive {:claimed, ^waiter, 40, {:ok, _}}, 1_000
+
+      Process.exit(waiter, :kill)
+
+      assert Enum.find_value(1..200, fn _try ->
+               HeldBytesBudget.stats(budget).held_bytes == 0 or (Process.sleep(5) && false)
+             end)
+    end
+  end
+
   test "grow/2 adds to a claim, refuses past the limit and release gives all back" do
     budget = start_budget(100)
     {:ok, claim} = HeldBytesBudget.claim(30, budget)
