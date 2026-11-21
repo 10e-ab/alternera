@@ -54,6 +54,19 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxyWeb.XmlFormatter
   alias Phoenix.LiveView.JS
 
+  # The list's name with what started its executions, which the collapsed
+  # filter panel would otherwise hide along with the "Started by" select.
+  defp executions_heading(%{"source" => "triggered"}),
+    do: "Pipeline executions started by a trigger"
+
+  defp executions_heading(%{"source" => "async"}),
+    do: "Pipeline executions started by an Async step"
+
+  defp executions_heading(%{"source" => "traffic"}),
+    do: "Pipeline executions started by traffic"
+
+  defp executions_heading(_filters), do: "Pipeline executions"
+
   # Helper to check if an Ash relationship is loaded
   defp loaded?(%Ash.NotLoaded{}), do: false
   defp loaded?(nil), do: false
@@ -99,6 +112,9 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     doc:
       "MapSet of expanded row ids. Passing it switches the table to server-driven expansion, which is what lets an expanded row survive a re-render (the client-side hook cannot)."
 
+  slot :help,
+    doc: "A help link for the filter card's header, shown collapsed and expanded alike"
+
   def pipeline_executions_table(assigns) do
     ~H"""
     <div class="space-y-6">
@@ -126,10 +142,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
               <%= if @loading do %>
                 Loading...
               <% else %>
-                Pipeline executions
+                {executions_heading(@pipelines_filters)}
               <% end %>
             </span>
           </.collapse_toggle>
+          {render_slot(@help)}
           <.clear_filters_button
             :if={@filters_collapsed}
             disabled={@pipelines_active_filter_count == 0}
@@ -164,7 +181,22 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           phx-target={@target}
           id="pipeline-executions-filter-form"
         >
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-4">
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-7 gap-4">
+            <%!-- What started the run: proxied traffic, a trigger or an Async step --%>
+            <.alternera_filter_select
+              label="Started by"
+              id="pipeline-executions-source"
+              name="pipelines_filters[source]"
+              value={Map.get(@pipelines_filters, "source") || "all"}
+              default="all"
+              options={[
+                {"All", "all"},
+                {"Traffic", "traffic"},
+                {"Trigger", "triggered"},
+                {"Async step", "async"}
+              ]}
+            />
+
             <%!-- Pipeline Name Search --%>
             <.alternera_filter_text_input
               label="Pipeline Name"
@@ -278,7 +310,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
               <%= if @loading do %>
                 Loading...
               <% else %>
-                Pipeline executions
+                {executions_heading(@pipelines_filters)}
               <% end %>
             </div>
             <div class="flex items-center gap-2">
@@ -366,7 +398,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       >
         <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:inserted_at}>
         </:col>
-        <:col :let={execution} label="Pipeline">
+        <%!-- Pipeline and Path share what the fixed columns leave, each with a
+             floor: without one the fixed columns took the whole row at widths
+             just above a breakpoint and these two shrank to nothing. For the
+             same reason Host and Method wait for xl, Caller and Mode for 2xl
+             and Reductions for 1700px: each step leaves the two their floors.
+             Pipeline takes twice Path's share: its name shares the cell with
+             its pills. --%>
+        <:col :let={execution} label="Pipeline" class="flex-[2] min-w-48">
           <div class="flex items-center gap-2 min-w-0">
             <span class="font-medium truncate" title={get_pipeline_name(execution)}>
               {get_pipeline_name(execution)}
@@ -410,15 +449,15 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           </div>
           <span :if={!RecordedCallerFields.caller_label(execution)} class="text-gray-400">-</span>
         </:col>
-        <:col :let={execution} label="Host" class="hidden lg:block w-48">
+        <:col :let={execution} label="Host" class="hidden xl:block w-48">
           <div class="truncate font-mono">
             {get_host_from_url(execution.original_url)}
           </div>
         </:col>
-        <:col :let={execution} label="Method" class="hidden sm:block w-24">
+        <:col :let={execution} label="Method" class="hidden xl:block w-24">
           <.method_badge method={execution.method || "GET"} />
         </:col>
-        <:col :let={execution} label="Path" class="hidden lg:block">
+        <:col :let={execution} label="Path" class="hidden lg:block flex-1 min-w-32">
           <div
             class="truncate font-mono"
             title={get_path_from_url(shown_url(execution, :original_url))}
@@ -426,7 +465,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             {get_path_from_url(shown_url(execution, :original_url))}
           </div>
         </:col>
-        <:col :let={execution} label="Status" class="w-32">
+        <:col :let={execution} label="Status" class="w-28">
           <%!-- Literal spans rather than <.icon>: this renders inside a
                stream row, where a static class is shared across the diff. --%>
           <span
@@ -443,7 +482,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             <span class="hero-x-circle w-3 h-3 mr-1" /> Failed
           </span>
         </:col>
-        <:col :let={execution} label="Mode" class="hidden lg:block w-40">
+        <:col :let={execution} label="Mode" class="hidden 2xl:block w-40">
           <.execution_mode_badge
             mode={execution_evaluation_mode(execution)}
             version={execution_compiled_version(execution)}
@@ -462,7 +501,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         </:col>
         <%!-- This pipeline's own steps, unlike the engine time: the work
              counter (`Plugin.Provisional.Reductions`) builds are compared on. --%>
-        <:col :let={execution} label="Reductions" class="hidden lg:block w-28">
+        <:col :let={execution} label="Reductions" class="hidden min-[1700px]:block w-28">
           <span
             :if={execution_reductions(execution)}
             class="font-mono"

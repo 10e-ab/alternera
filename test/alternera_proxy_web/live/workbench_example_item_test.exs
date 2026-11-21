@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
   @moduledoc """
   API examples in the Workbench: an example's own tab (`Workbench.ExampleItem`)
   saves its text, creates a new one under a checked key and takes its
-  key, shows what does not fit and deletes it; the definition's Examples
+  key, renames a saved one, shows what does not fit and deletes it; the definition's Examples
   sub-tab lists them with their fit and Try, the Drift sub-tab counts them
   per operation, the flow's API section and the editor's count and list them, and Try opens a Replay tab (`Workbench.ReplayItem`) on the
   example's request, from the API view and through a pipeline.
@@ -21,6 +21,7 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
 
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiExample
+  alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.SettingsCache
@@ -175,7 +176,8 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
 
       assert has_element?(view, "#workbench-tab-0-select", "GET /orders/{id} · found")
       assert has_element?(view, "#p0-api-example-operation", "GET /orders/{id}")
-      assert has_element?(view, "#p0-api-example-key", "found")
+      assert has_element?(view, ~s(#p0-api-example-key-input[value="found"]))
+      assert has_element?(view, "#p0-api-example-revision", "Revision 1")
       assert has_element?(view, "#p0-api-example-summary", "An order that exists")
       assert has_element?(view, "#p0-api-example-checks-ok")
       assert has_element?(view, "#p0-api-example-body[data-language=yaml]")
@@ -294,6 +296,139 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
     end
   end
 
+  describe "renaming" do
+    defp stored(ctx, example \\ nil),
+      do:
+        Ash.get!(ApiExample, (example || ctx.found).id, tenant: ctx.tenant.id, authorize?: false)
+
+    defp save(view), do: view |> element("#wb-example-save") |> render_click()
+
+    test "a changed key is unsaved work; Save renames, and the tab is named after it", ctx do
+      view = mount_workbench(ctx.conn, ExampleItem.key(ctx.tenant.id, ctx.found.id))
+      assert has_element?(view, "#wb-example-save[disabled]")
+
+      change(view, %{"key" => "found-order"})
+      assert has_element?(view, "#wb-example-save:not([disabled])")
+      assert has_element?(view, "#wb-example-discard:not([disabled])")
+      # Try sends the saved example, so not while the key is unsaved either.
+      assert has_element?(view, "#wb-example-try[disabled]")
+
+      save(view)
+
+      assert %{key: "found-order", revision: 2, source: source} = stored(ctx)
+      assert source == ctx.found.source
+      assert has_element?(view, "#workbench-tab-0-select", "GET /orders/{id} · found-order")
+      assert has_element?(view, ~s(#p0-api-example-key-input[value="found-order"]))
+      assert has_element?(view, "#p0-api-example-revision", "Revision 2")
+      assert has_element?(view, "#wb-example-save[disabled]")
+      assert has_element?(view, "#wb-example-try:not([disabled])")
+      # The tab is the same one: its key is the example's id.
+      assert tab_keys(view) == [ExampleItem.key(ctx.tenant.id, ctx.found.id)]
+    end
+
+    test "Close asks first while the key is unsaved", ctx do
+      key = ExampleItem.key(ctx.tenant.id, ctx.found.id)
+      view = mount_workbench(ctx.conn, key)
+
+      change(view, %{"key" => "found-order"})
+      render_hook(view, "close", %{"key" => key})
+
+      assert has_element?(view, "#wb-example-close-warning")
+      assert tab_keys(view) == [key]
+    end
+
+    test "a key outside the rule shows the rule and writes nothing", ctx do
+      view = mount_workbench(ctx.conn, ExampleItem.key(ctx.tenant.id, ctx.found.id))
+
+      change(view, %{"key" => "not a key", "source" => "summary: Changed\n"})
+      save(view)
+
+      assert has_element?(view, "#p0-api-example-head", "letters, digits")
+      refute has_element?(view, "#p0-api-example-error")
+      assert %{key: "found", revision: 1} = stored(ctx)
+    end
+
+    test "a key another example of the operation has is refused under the field", ctx do
+      example!(ctx, "missing")
+      view = mount_workbench(ctx.conn, ExampleItem.key(ctx.tenant.id, ctx.found.id))
+
+      change(view, %{"key" => "missing"})
+      save(view)
+
+      assert has_element?(
+               view,
+               "#p0-api-example-head",
+               "already used by another example of this operation"
+             )
+
+      refute has_element?(view, "#p0-api-example-error")
+      assert %{key: "found", revision: 1} = stored(ctx)
+      # Still unsaved, with what was typed.
+      assert has_element?(view, ~s(#p0-api-example-key-input[value="missing"]))
+      assert has_element?(view, "#wb-example-save:not([disabled])")
+    end
+
+    test "Discard puts the saved key back", ctx do
+      view = mount_workbench(ctx.conn, ExampleItem.key(ctx.tenant.id, ctx.found.id))
+
+      change(view, %{"key" => "found-order"})
+      view |> element("#wb-example-discard") |> render_click()
+
+      assert has_element?(view, ~s(#p0-api-example-key-input[value="found"]))
+      assert has_element?(view, "#wb-example-save[disabled]")
+      assert %{key: "found"} = stored(ctx)
+    end
+
+    test "a reader sees the key as text", ctx do
+      reader = create_user()
+      create_membership(reader, ctx.tenant, "log_viewer")
+
+      view =
+        mount_workbench(
+          log_in_user(build_conn(), reader),
+          ExampleItem.key(ctx.tenant.id, ctx.found.id)
+        )
+
+      assert has_element?(view, "#p0-api-example-key", "found")
+      refute has_element?(view, "#p0-api-example-key-input")
+      refute has_element?(view, "#wb-example-save")
+    end
+
+    test "a key outside the rule that was left alone still saves its text", ctx do
+      # As an imported document's named example may be keyed.
+      odd = example!(ctx, "odd key!")
+      view = mount_workbench(ctx.conn, ExampleItem.key(ctx.tenant.id, odd.id))
+      assert has_element?(view, ~s(#p0-api-example-key-input[value="odd key!"]))
+
+      change(view, %{"source" => "summary: Changed\n"})
+      save(view)
+
+      refute has_element?(view, "#p0-api-example-head", "letters, digits")
+      assert %{key: "odd key!", revision: 2, body: %{"summary" => "Changed"}} = stored(ctx, odd)
+    end
+
+    test "the definition's Examples list shows the new key without a reload", ctx do
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+
+      view
+      |> element("#p0-api-definition-tabs button[phx-value-tab=examples]")
+      |> render_click()
+
+      row = "#p0-api-definition-examples-table-#{ctx.found.id}"
+      assert has_element?(view, row, "found")
+
+      # The save's own broadcast (`ApiExample.saved/3`), not one sent here.
+      {:ok, _renamed} =
+        ApiExample.update(ctx.found, %{key: "renamed-order"},
+          actor: ctx.user,
+          tenant: ctx.tenant.id
+        )
+
+      _state = :sys.get_state(view.pid)
+      assert has_element?(view, row, "renamed-order")
+    end
+  end
+
   describe "the definition's tab" do
     test "the Examples sub-tab lists them with fit and Try, and opens New example", ctx do
       view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
@@ -304,7 +439,7 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
 
       row = "#p0-api-definition-examples-table-#{ctx.found.id}"
       assert has_element?(view, row, "An order that exists")
-      assert has_element?(view, "#p0-api-definition-examples-table-fit-#{ctx.found.id}", "Fits")
+      assert has_element?(view, "#p0-api-definition-examples-table-fit-#{ctx.found.id}", "Valid")
 
       assert has_element?(
                view,
@@ -380,6 +515,109 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
 
       view |> element("#p0-api-definition-examples-generate-cancel") |> render_click()
       refute has_element?(view, plan)
+    end
+
+    defp examples_view(conn, ctx) do
+      view = mount_workbench(conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+
+      view
+      |> element("#p0-api-definition-tabs button[phx-value-tab=examples]")
+      |> render_click()
+
+      view
+    end
+
+    # The examples' keys as the table lists them.
+    defp listed_keys(view) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(
+        ~s(#p0-api-definition-examples-table [id^="p0-api-definition-examples-table-open-"])
+      )
+      |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
+    end
+
+    defp move_button(direction, example),
+      do: "#p0-api-definition-examples-table-move-#{direction}-#{example.id}"
+
+    test "a lone example has no arrows", ctx do
+      view = examples_view(ctx.conn, ctx)
+
+      assert has_element?(view, "#p0-api-definition-examples-table-#{ctx.found.id}")
+      refute has_element?(view, move_button("up", ctx.found))
+      refute has_element?(view, move_button("down", ctx.found))
+    end
+
+    test "a writer moves an example with its arrows, off at the edges", ctx do
+      # "absent" sorts first by key and lands last all the same.
+      absent = example!(ctx, "absent")
+      view = examples_view(ctx.conn, ctx)
+
+      assert listed_keys(view) == ~w(found absent)
+
+      assert has_element?(
+               view,
+               move_button("up", ctx.found) <>
+                 ~s([disabled][aria-label="Move found up"][title="Move found up"])
+             )
+
+      assert has_element?(view, move_button("down", ctx.found) <> ":not([disabled])")
+      assert has_element?(view, move_button("up", absent) <> ":not([disabled])")
+
+      assert has_element?(
+               view,
+               move_button("down", absent) <> ~s([disabled][aria-label="Move absent down"])
+             )
+
+      view |> element(move_button("up", absent)) |> render_click()
+
+      assert listed_keys(view) == ~w(absent found)
+      assert has_element?(view, move_button("up", absent) <> "[disabled]")
+      assert has_element?(view, move_button("down", ctx.found) <> "[disabled]")
+
+      assert [%{key: "absent", position: 0}, %{key: "found", position: 1}] =
+               examples(ctx.tenant, ctx.definition)
+
+      view |> element(move_button("down", absent)) |> render_click()
+      assert listed_keys(view) == ~w(found absent)
+    end
+
+    test "a move made elsewhere reaches the list", ctx do
+      absent = example!(ctx, "absent")
+      view = examples_view(ctx.conn, ctx)
+      assert listed_keys(view) == ~w(found absent)
+
+      # The broadcast a move makes, as the page hears it.
+      assert {:ok, :moved} = ApiExamples.move(absent, :up, actor: ctx.user)
+      _state = :sys.get_state(view.pid)
+
+      assert listed_keys(view) == ~w(absent found)
+    end
+
+    test "a reader has no arrows", ctx do
+      absent = example!(ctx, "absent")
+      reader = create_user()
+      create_membership(reader, ctx.tenant, "log_viewer")
+
+      view = examples_view(log_in_user(build_conn(), reader), ctx)
+
+      assert listed_keys(view) == ~w(found absent)
+      refute has_element?(view, move_button("up", absent))
+      refute has_element?(view, move_button("down", ctx.found))
+    end
+
+    test "the Drift sub-tab's example rows have the arrows too", ctx do
+      absent = example!(ctx, "absent")
+      view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+
+      view |> element("#p0-api-definition-op-0-toggle") |> render_click()
+      up = ~s([id$="-example-table-move-up-#{absent.id}"])
+      assert has_element?(view, up <> ":not([disabled])")
+
+      view |> element(up) |> render_click()
+      assert has_element?(view, up <> "[disabled]")
+      assert [%{key: "absent"}, %{key: "found"}] = examples(ctx.tenant, ctx.definition)
     end
 
     test "the Drift sub-tab counts an operation's examples on its line", ctx do

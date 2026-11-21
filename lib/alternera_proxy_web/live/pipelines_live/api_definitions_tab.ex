@@ -7,18 +7,75 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   its schemas live under in the registry.
 
   A table lists the definitions as the Tests table lists tests
-  (`<.alternera_expandable_table>`): each with its name, namespace and
-  description, its hosts (the site's name, or the list; "schemas only",
-  and a Library badge by the name, for a definition with no operation and
-  no hosts, `ApiDefinitionForm.schemas_only?/1`), how many operations its
-  document has, how many registry schemas it owns (the ones directly under
-  its namespace, `ApiDefinitions.namespace_of/1`, from one read of the
-  tenant's schema names), its revision, its labels and when it was last
-  saved. Name, Operations, Schemas, Revision and Updated sort (`sort`,
-  by name on ties); a row's Edit pencil opens the editor, and a click on
-  the row opens its details in place (`toggle_expand`, `expanded_ids`):
-  Edit, History and Delete, its hosts, its operations, its labels, its id
-  and its times. The
+  (`<.alternera_expandable_table>`), in five columns:
+
+    * **Name**, which takes the free width: the name (a Library badge
+      beside it for a definition with no operation and no hosts,
+      `ApiDefinitionForm.schemas_only?/1`), its namespace and description,
+      a line of counts ("4 operations · 3 examples · 2 schemas": the
+      document's operations, `ApiDefinition.example_count`, and the
+      registry schemas directly under its namespace,
+      `ApiDefinitions.namespace_of/1`, from one read of the tenant's schema
+      names; a library says only its schemas), and its labels;
+    * **Hosts**, from the `lg` width up: the site's name, or the list, and
+      the base path ("schemas only" for a library); below it they are a
+      line of the Name cell;
+    * **Drift**: a pill in words, "Drift in 2 of 4" (orange) or "In step"
+      (sky), the colours of the editor's Drift sub-tab
+      (`PipelinesLive.ApiDefinitionComponents`); "-" for a library, "…"
+      until it is read and "?" when it could not be;
+    * **Version**, from the `md` width up: the highest released version
+      and the revision, or the revision alone before a release;
+    * **Updated**, on a wide window only.
+
+  The list never waits for the last two: once it is read, one task
+  (`:releases`) reads the tenant's releases in one query
+  (`newest_releases/3`: the fields the list shows, not the pinned
+  documents) and another (`:drifts`) makes the drift report
+  (`ApiDefinitions.Drift.report/2`, the saved side, kept as
+  `drift_summary/1`: the counts and each operation's row) of each
+  definition whose held one is not fresh
+  (`PipelinesLive.ApiDefinitionDrifts`, which has the rule): the list
+  read again after an example was saved or moved makes no report. The
+  old values show until the new ones arrive.
+
+  A pipeline written in the tenant reaches the tab from the page
+  (`pipelines_changed: true`, only while the tab is shown): every drift
+  is read again, once, half a second after the first of a burst
+  (`drift_refresh`), the definitions list as it is. A schema written
+  makes them all stale too (`reload: true, drift: :stale`). The opened
+  rows' drift facts are the list's, and follow.
+
+  Name and Updated sort (`sort`, by name on ties); a row's Edit pencil opens
+  the editor. **A click on the row opens the definition to read**
+  (`toggle_expand`, `expanded_ids`); the editor is only for changing it.
+  The opened row (`PipelinesLive.ApiDefinitionDetails`) is the same for
+  everyone who may read the definition and writes nothing:
+
+    * the namespace, what it depends on (`Versions.dependencies/1`) and its
+      newest release, with Edit, History and Delete beside them;
+    * its **operations**, one line each: method, path, summary and
+      whether it drifts ("Not implemented" when no
+      pipeline answers it). A line unfolds in place (`toggle_api_operation`,
+      `open_operations`): its summary and description, its examples (one is named
+      in plain text; two to four are a segmented control and more a
+      select, `select_example`, `selected_examples`, the first when none
+      is picked) with the picked example's request
+      (`ExampleRequest.build/3`: method, path, headers, body) beside the
+      responses it expects, its fit in words (`example_fit/1`) and, with
+      the Workbench on, Open (its editor) and Try (the Replay tab, as the
+      editor's Try), and the drift facts that differ (`fact_table/1`);
+    * the examples of operations the document no longer has;
+    * the **schemas** it owns, each opening its tab in the Workbench.
+
+  A row's examples are read when it is opened (`{:details, id}`, a task
+  per row: `ApiExamples.Listing.list/3`, which compiles the document), and
+  its drift report with them when the one held is not fresh (not read
+  yet, or failed: opening the row tries again). A result for a row closed
+  meanwhile is dropped. A read that fails is logged and that part says it
+  could not be read.
+
+  The
   schemas that no definition owns (a name stored before names took a
   namespace, or a namespace without a definition) are listed below the
   table, each opening its tab in the Workbench (`Workbench.SchemaItem`). A
@@ -83,27 +140,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   require Ash.Query
 
   import AlterneraProxyWeb.AlterneraEmptyState
+  import AlterneraProxyWeb.PipelinesLive.ApiDefinitionComponents
 
+  alias AlterneraProxy.Accounts.User
+  alias AlterneraProxy.Pipelines.ApiDefinitionRelease
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.Infer
   alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
+  alias AlterneraProxy.Pipelines.ApiExamples.Listing
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Schema
+  alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxyWeb.NotificationHelpers
+  alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails
+  alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionDrifts
   alias AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm
   alias AlterneraProxyWeb.PipelineWriteAccess
-  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench
-  alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
 
   @log "[PipelinesLive.ApiDefinitionsTab]"
+
+  # How long after a pipeline write the drift is read again: a burst (an
+  # import writes hundreds) is read once, as the definition's editor does.
+  @drift_refresh_ms 500
 
   @impl true
   def mount(socket) do
@@ -115,8 +182,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
      |> assign(:sort_field, :name)
      |> assign(:sort_direction, :asc)
      |> assign(:expanded_ids, MapSet.new())
-     |> assign(:schema_counts, %{})
+     |> assign(:schemas_by_namespace, %{})
      |> assign(:example_counts, %{})
+     # What the `:drifts` and `:releases` tasks bring after the list: each
+     # definition's drift (`drift/1`, held with what it was read on) and
+     # newest release (`newest_releases/3`), by its id; a definition with
+     # no entry is still being read.
+     |> assign(:drifts, ApiDefinitionDrifts.new())
+     |> assign(:releases, %{})
+     # `:scheduled` while a drift read waits for a burst of pipeline
+     # writes to end (`schedule_drift_refresh/1`).
+     |> assign(:drift_refresh, nil)
+     # An opened row's examples, by definition id (`{:details, id}`).
+     |> assign(:details, %{})
+     # The operations unfolded in each opened row (definition id => a
+     # MapSet of operation keys) and the example picked in each
+     # (`{definition id, operation key}` => example id).
+     |> assign(:open_operations, %{})
+     |> assign(:selected_examples, %{})
      |> assign(:loose_schemas, [])
      |> assign(:sites, [])
      |> assign(:error, nil)
@@ -139,8 +222,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   end
 
   @impl true
-  # A definition saved or deleted anywhere, handed on by the page.
-  def update(%{reload: true}, socket), do: {:ok, load(socket)}
+  # A definition or an example saved or deleted anywhere, handed on by the
+  # page; with `drift: :stale` a schema, which every drift report may read.
+  def update(%{reload: true} = assigns, socket) do
+    socket =
+      if Map.get(assigns, :drift) == :stale,
+        do: assign(socket, :drifts, ApiDefinitionDrifts.expire(socket.assigns.drifts)),
+        else: socket
+
+    {:ok, load(socket)}
+  end
+
+  # A pipeline saved or deleted in the tenant, handed on by the page.
+  def update(%{pipelines_changed: true}, socket), do: {:ok, schedule_drift_refresh(socket)}
+
+  # The read scheduled above: every drift, the list as it is.
+  def update(%{drift_refresh: true}, socket) do
+    {:ok,
+     socket
+     |> assign(:drift_refresh, nil)
+     |> assign(:drifts, ApiDefinitionDrifts.expire(socket.assigns.drifts))
+     |> load_drifts()}
+  end
 
   def update(assigns, socket) do
     tenant_changed? = assigns.tenant_id != socket.assigns.tenant_id
@@ -171,8 +274,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
           |> load(),
         else: socket
 
-    {:ok, open_generate_for(socket, Map.get(assigns, :generate_host))}
+    {:ok,
+     socket
+     |> open_generate_for(Map.get(assigns, :generate_host))
+     |> open_definition_for(Map.get(assigns, :open_definition))}
   end
+
+  # `api_definition` in the page's URL (the send chooser's "more in the API
+  # view"): that definition's row opened, once per id the tab is given.
+  defp open_definition_for(socket, id) when is_binary(id) and id != "" do
+    cond do
+      socket.assigns[:definition_opened] == id ->
+        socket
+
+      Enum.any?(socket.assigns.definitions, &(to_string(&1.id) == id)) ->
+        # The page drops it from its address (`PipelinesLive.Index`).
+        send(self(), :api_definition_opened)
+
+        if MapSet.member?(socket.assigns.expanded_ids, id) do
+          assign(socket, :definition_opened, id)
+        else
+          socket
+          |> assign(:definition_opened, id)
+          |> assign(:expanded_ids, MapSet.put(socket.assigns.expanded_ids, id))
+          |> load_details(id)
+        end
+
+      true ->
+        Logger.warning(
+          "#{@log} no API definition #{inspect(id)} to open in tenant #{socket.assigns.tenant_id}"
+        )
+
+        assign(socket, :definition_opened, id)
+    end
+  end
+
+  defp open_definition_for(socket, _id), do: socket
 
   # `generate_host` in the page's URL (a pipeline editor's API menu): the
   # Generate dialog, its hosts that host, once per host the tab is given.
@@ -298,13 +435,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     end)
   end
 
-  @sort_fields %{
-    "name" => :name,
-    "operations" => :operations,
-    "schemas" => :schemas,
-    "revision" => :revision,
-    "updated_at" => :updated_at
-  }
+  @sort_fields %{"name" => :name, "updated_at" => :updated_at}
 
   def handle_event("sort", %{"field" => field, "direction" => direction}, socket) do
     case {Map.fetch(@sort_fields, field), direction} do
@@ -323,13 +454,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   def handle_event("toggle_expand", %{"id" => id}, socket) do
     expanded = socket.assigns.expanded_ids
 
-    expanded =
-      if MapSet.member?(expanded, id),
-        do: MapSet.delete(expanded, id),
-        else: MapSet.put(expanded, id)
-
-    {:noreply, assign(socket, :expanded_ids, expanded)}
+    if MapSet.member?(expanded, id) do
+      # Closed: its examples are read again when it is opened again.
+      {:noreply,
+       socket
+       |> assign(:expanded_ids, MapSet.delete(expanded, id))
+       |> assign(:details, Map.delete(socket.assigns.details, id))}
+    else
+      {:noreply, socket |> assign(:expanded_ids, MapSet.put(expanded, id)) |> load_details(id)}
+    end
   end
+
+  # An operation's line in an opened row: unfolds it, or folds it again.
+  def handle_event("toggle_api_operation", %{"id" => id, "operation" => key}, socket) do
+    open = Map.get(socket.assigns.open_operations, id, MapSet.new())
+
+    open =
+      if MapSet.member?(open, key), do: MapSet.delete(open, key), else: MapSet.put(open, key)
+
+    {:noreply,
+     assign(socket, :open_operations, Map.put(socket.assigns.open_operations, id, open))}
+  end
+
+  # An unfolded operation's example picker: its buttons, or its select.
+  def handle_event(
+        "select_example",
+        %{"id" => id, "operation" => key, "example" => example_id},
+        socket
+      ) do
+    selected = Map.put(socket.assigns.selected_examples, {id, key}, example_id)
+    {:noreply, assign(socket, :selected_examples, selected)}
+  end
+
+  # The select's form names the definition `definition_id`: an input named
+  # `id` would shadow the form's own id. It matches everything the clause
+  # above reads, so it is handed on once.
+  def handle_event(
+        "select_example",
+        %{"definition_id" => id, "operation" => _key, "example" => _example_id} = params,
+        socket
+      ),
+      do: handle_event("select_example", Map.put(params, "id", id), socket)
 
   def handle_event("edit", %{"id" => id}, socket) do
     with_write(socket, "edit an API definition", fn socket ->
@@ -343,16 +508,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     end)
   end
 
+  # An event this tab does not know, or one without what its clause reads.
+  def handle_event(event, params, socket) do
+    Logger.warning(
+      "#{@log} ignored event #{inspect(event)} with #{inspect(params, limit: 20)} in tenant " <>
+        inspect(socket.assigns.tenant_id)
+    )
+
+    {:noreply, socket}
+  end
+
   ## Loading
 
   defp load(%{assigns: %{tenant_id: nil}} = socket),
     do:
       socket
       |> assign(:definitions, [])
-      |> assign(:schema_counts, %{})
+      |> assign(:schemas_by_namespace, %{})
       |> assign(:example_counts, %{})
       |> assign(:loose_schemas, [])
       |> assign(:sites, [])
+      |> forget_gone()
 
   defp load(socket) do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
@@ -377,6 +553,233 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     |> assign_schemas()
     |> assign_example_counts()
     |> assign(:sites, ApiDefinitionForm.sites(tenant_id, user))
+    |> forget_gone()
+    |> load_releases()
+    |> load_drifts()
+    |> reload_details()
+  end
+
+  # What is kept per definition, less the definitions that are gone. What
+  # is kept of the others shows until it is read again.
+  defp forget_gone(socket) do
+    ids = Enum.map(socket.assigns.definitions, & &1.id)
+    id_set = MapSet.new(ids)
+
+    socket
+    |> assign(:drifts, ApiDefinitionDrifts.keep(socket.assigns.drifts, ids))
+    |> assign(:releases, Map.take(socket.assigns.releases, ids))
+    |> assign(:details, Map.take(socket.assigns.details, ids))
+    |> assign(:open_operations, Map.take(socket.assigns.open_operations, ids))
+    |> assign(:expanded_ids, MapSet.intersection(socket.assigns.expanded_ids, id_set))
+    |> assign(
+      :selected_examples,
+      Map.filter(socket.assigns.selected_examples, fn {{id, _operation}, _example} ->
+        MapSet.member?(id_set, id)
+      end)
+    )
+  end
+
+  ## What the list does not wait for
+
+  # Every definition's newest release, read in one task after the list (a
+  # second read drops the first one's result).
+  defp load_releases(%{assigns: %{definitions: []}} = socket), do: socket
+
+  defp load_releases(socket) do
+    %{tenant_id: tenant_id, current_user: user, definitions: definitions} = socket.assigns
+    start_async(socket, :releases, fn -> newest_releases(definitions, tenant_id, user) end)
+  end
+
+  # The drift of each definition whose held one is not fresh
+  # (`ApiDefinitionDrifts`), in one task: none after a list read that
+  # changed nothing a report reads. A second read drops the first one's
+  # result, and reads again what the first had not brought.
+  defp load_drifts(socket) do
+    %{drifts: drifts, definitions: definitions, sites: sites} = socket.assigns
+
+    case ApiDefinitionDrifts.stale(drifts, definitions, sites) do
+      [] ->
+        socket
+
+      stale ->
+        start_async(socket, :drifts, fn ->
+          Enum.map(stale, fn {definition, basis} -> {definition.id, drift(definition), basis} end)
+        end)
+    end
+  end
+
+  # A pipeline was written: every drift is read again @drift_refresh_ms
+  # after the first write of a burst. The page's process takes the timer's
+  # message for this component (`send_update_after/3`); one for a tab no
+  # longer shown is dropped there.
+  defp schedule_drift_refresh(%{assigns: %{drift_refresh: :scheduled}} = socket), do: socket
+
+  defp schedule_drift_refresh(socket) do
+    send_update_after(
+      __MODULE__,
+      [id: socket.assigns.id, drift_refresh: true],
+      @drift_refresh_ms
+    )
+
+    assign(socket, :drift_refresh, :scheduled)
+  end
+
+  # A definition's drift on the saved side: `:library` (nothing to
+  # compare), `{:ok, drift_summary}` or `:error` (logged).
+  defp drift(definition) do
+    if ApiDefinitionForm.schemas_only?(definition) do
+      :library
+    else
+      case Drift.report(definition, side: :saved) do
+        {:ok, report} ->
+          {:ok, drift_summary(report)}
+
+        {:error, message} ->
+          # `Drift.report/2` logged the failed read; this is what the list does with it.
+          Logger.warning(
+            "#{@log} no drift report of API definition #{definition.id} of tenant " <>
+              "#{definition.tenant_id}, shown as unknown: #{message}"
+          )
+
+          :error
+      end
+    end
+  end
+
+  # What the tab keeps of a drift report: how many operations it has, how
+  # many drift, and each operation's row by its key, with only what its
+  # pills and its fact table read (a report's chains hold whole pipelines).
+  defp drift_summary(report) do
+    %{
+      total: length(report.operations),
+      drifting: Enum.count(report.operations, & &1.drift?),
+      rows:
+        Map.new(report.operations, fn row ->
+          {row.operation.key,
+           %{drift?: row.drift?, link: %{kind: row.link.kind}, facts: differing_facts(row)}}
+        end)
+    }
+  end
+
+  # The highest release of each definition, by its id (nil with none):
+  # `%{version:, by:, at:}`. One read of the tenant's releases, of the
+  # fields shown and not the documents they pin, and one of the users who
+  # made them. Every definition is `:error` when the read fails (logged).
+  defp newest_releases(definitions, tenant_id, user) do
+    ApiDefinitionRelease
+    |> Ash.Query.for_read(:for_tenant, %{tenant_id: tenant_id})
+    |> Ash.Query.select([
+      :id,
+      :api_definition_id,
+      :version,
+      :released_by_id,
+      :imported,
+      :inserted_at
+    ])
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, releases} ->
+        newest =
+          releases
+          |> Enum.group_by(& &1.api_definition_id)
+          |> Map.new(fn {id, list} ->
+            {id, Enum.max_by(list, &Semver.sort_key(&1.version))}
+          end)
+
+        emails = released_by(Map.values(newest))
+
+        Map.new(definitions, fn definition ->
+          case Map.get(newest, definition.id) do
+            nil ->
+              {definition.id, nil}
+
+            release ->
+              {definition.id,
+               %{
+                 version: release.version,
+                 by: released_by_label(release, emails),
+                 at: release.inserted_at
+               }}
+          end
+        end)
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} releases of the API definitions of tenant #{tenant_id} not read for " <>
+            "#{user_id(user)}: #{inspect(error)}"
+        )
+
+        Map.new(definitions, &{&1.id, :error})
+    end
+  end
+
+  # The emails of the users who made `releases`, by user id.
+  defp released_by(releases) do
+    case releases |> Enum.map(& &1.released_by_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+      [] ->
+        %{}
+
+      ids ->
+        User
+        |> Ash.Query.filter(id in ^ids)
+        |> Ash.Query.select([:id, :email])
+        |> Ash.read(authorize?: false)
+        |> case do
+          {:ok, users} ->
+            Map.new(users, &{&1.id, to_string(&1.email)})
+
+          {:error, error} ->
+            Logger.error(
+              "#{@log} the users who made releases #{inspect(ids)} not read: #{inspect(error)}"
+            )
+
+            %{}
+        end
+    end
+  end
+
+  defp released_by_label(%{released_by_id: nil, imported: true}, _emails), do: "import"
+  defp released_by_label(%{released_by_id: nil}, _emails), do: "system"
+  defp released_by_label(%{released_by_id: id}, emails), do: Map.get(emails, id, "a removed user")
+
+  # The opened rows' examples read again, after the list was.
+  defp reload_details(socket),
+    do: Enum.reduce(socket.assigns.expanded_ids, socket, &load_details(&2, &1))
+
+  # An opened row's examples, read in a task of its own (the listing
+  # compiles the document), and its drift when the one held is not fresh:
+  # the list's task has not brought it yet, or it failed.
+  defp load_details(socket, id) do
+    %{current_user: user, drifts: drifts, sites: sites} = socket.assigns
+
+    case Enum.find(socket.assigns.definitions, &(to_string(&1.id) == id)) do
+      nil ->
+        Logger.warning(
+          "#{@log} no API definition #{inspect(id)} to open in tenant #{socket.assigns.tenant_id}"
+        )
+
+        socket
+
+      definition ->
+        basis =
+          if not ApiDefinitionDrifts.fresh?(drifts, definition, sites),
+            do: ApiDefinitionDrifts.basis(drifts, definition, sites)
+
+        start_async(socket, {:details, definition.id}, fn ->
+          %{
+            examples: examples(definition, user),
+            drift: if(basis, do: {drift(definition), basis})
+          }
+        end)
+    end
+  end
+
+  # `Listing.list/3` logged a failed read.
+  defp examples(definition, user) do
+    case Listing.list(definition, user) do
+      {:ok, rows} -> rows
+      :error -> :error
+    end
   end
 
   # How many examples each definition has, by its id, counted in the
@@ -406,7 +809,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   defp example_count(counts, id), do: Map.get(counts, id, 0)
 
   # One read of the tenant's schemas (names and what the list shows, not
-  # their bodies): how many each namespace holds, and the ones no
+  # their bodies): the ones each namespace holds, and the ones no
   # definition owns.
   defp assign_schemas(socket) do
     %{tenant_id: tenant_id, current_user: user, definitions: definitions} = socket.assigns
@@ -422,7 +825,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
         by_namespace = Enum.group_by(schemas, &ApiDefinitions.namespace_of(&1.name))
 
         socket
-        |> assign(:schema_counts, Map.new(by_namespace, fn {ns, list} -> {ns, length(list)} end))
+        |> assign(:schemas_by_namespace, by_namespace)
         |> assign(
           :loose_schemas,
           Enum.reject(schemas, fn schema ->
@@ -438,7 +841,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
         )
 
         socket
-        |> assign(:schema_counts, :unknown)
+        |> assign(:schemas_by_namespace, :unknown)
         |> assign(:loose_schemas, [])
     end
   end
@@ -610,6 +1013,75 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     end
   end
 
+  # The list's releases.
+  def handle_async(:releases, {:ok, releases}, socket) do
+    ids = Enum.map(socket.assigns.definitions, & &1.id)
+
+    {:noreply,
+     assign(socket, :releases, Map.merge(socket.assigns.releases, Map.take(releases, ids)))}
+  end
+
+  def handle_async(:releases, {:exit, reason}, socket) do
+    Logger.error(
+      "#{@log} releases of the API definitions of tenant #{socket.assigns.tenant_id} " <>
+        "stopped: #{inspect(reason)}"
+    )
+
+    {:noreply, assign(socket, :releases, Map.new(socket.assigns.definitions, &{&1.id, :error}))}
+  end
+
+  # The list's drifts, each taken while what it was read on still stands
+  # (`ApiDefinitionDrifts.put/5`).
+  def handle_async(:drifts, {:ok, results}, socket) do
+    {:noreply,
+     Enum.reduce(results, socket, fn {id, drift, basis}, socket ->
+       put_drift(socket, id, drift, basis)
+     end)}
+  end
+
+  def handle_async(:drifts, {:exit, reason}, socket) do
+    %{drifts: drifts, definitions: definitions, sites: sites, tenant_id: tenant_id} =
+      socket.assigns
+
+    Logger.error(
+      "#{@log} drift of the API definitions of tenant #{tenant_id} stopped: #{inspect(reason)}"
+    )
+
+    {:noreply, assign(socket, :drifts, ApiDefinitionDrifts.fail(drifts, definitions, sites))}
+  end
+
+  # An opened row's examples and, when it read one, its drift, which
+  # replaces the one held (a failed one too). The examples of a row closed
+  # meanwhile are dropped: it reads them again when it is opened.
+  def handle_async({:details, id}, {:ok, %{examples: examples, drift: drift}}, socket) do
+    socket =
+      case drift do
+        {drift, basis} -> put_drift(socket, id, drift, basis)
+        nil -> socket
+      end
+
+    if MapSet.member?(socket.assigns.expanded_ids, id) do
+      {:noreply,
+       assign(socket, :details, Map.put(socket.assigns.details, id, %{examples: examples}))}
+    else
+      Logger.debug("#{@log} examples of API definition #{id} arrived after its row was closed")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_async({:details, id}, {:exit, reason}, socket) do
+    Logger.error(
+      "#{@log} reading the examples of API definition #{id} of tenant " <>
+        "#{socket.assigns.tenant_id} stopped: #{inspect(reason)}"
+    )
+
+    if MapSet.member?(socket.assigns.expanded_ids, id),
+      do:
+        {:noreply,
+         assign(socket, :details, Map.put(socket.assigns.details, id, %{examples: :error}))},
+      else: {:noreply, socket}
+  end
+
   def handle_async(:infer_traffic, {:exit, reason}, socket) do
     Logger.error("#{@log} From traffic stopped: #{inspect(reason)}")
 
@@ -617,6 +1089,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
      socket
      |> assign(:inferring, false)
      |> assign(:form_error, "The traffic could not be read and inferred.")}
+  end
+
+  # A drift read on `basis`, held for definition `id` when the definition
+  # is still listed.
+  defp put_drift(socket, id, drift, basis) do
+    %{drifts: drifts, definitions: definitions, sites: sites} = socket.assigns
+
+    case Enum.find(definitions, &(&1.id == id)) do
+      nil ->
+        socket
+
+      definition ->
+        assign(
+          socket,
+          :drifts,
+          ApiDefinitionDrifts.put(drifts, definition, sites, drift, basis)
+        )
+    end
   end
 
   defp created_from_traffic(socket, params, text, summary) do
@@ -833,30 +1323,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
 
   defp sorted_labels(definition), do: Enum.sort(definition.labels || %{})
 
+  # A count in words: "1 operation", "4 operations", "? examples".
+  defp counted(1, noun), do: "1 " <> noun
+  defp counted(count, noun), do: "#{count} #{noun}s"
+
   defp schema_count(:unknown, _namespace), do: "?"
-  defp schema_count(counts, namespace), do: Map.get(counts, namespace, 0)
+  defp schema_count(by_namespace, namespace), do: length(Map.get(by_namespace, namespace, []))
+
+  # The schemas a definition owns (the ones directly under its namespace),
+  # or `:unknown` when the schema names could not be read.
+  defp schemas_of(:unknown, _namespace), do: :unknown
+  defp schemas_of(by_namespace, namespace), do: Map.get(by_namespace, namespace, [])
 
   # The table's rows in the chosen order; ties by name.
-  defp sorted_definitions(definitions, counts, field, direction) do
+  defp sorted_definitions(definitions, field, direction) do
     definitions
     |> Enum.sort_by(&String.downcase(&1.name))
-    |> Enum.sort_by(&sort_key(&1, field, counts), sorter(field, direction))
+    |> Enum.sort_by(&sort_key(&1, field), sorter(field, direction))
   end
 
-  defp sort_key(definition, :name, _counts), do: String.downcase(definition.name)
-
-  defp sort_key(definition, :operations, _counts),
-    do: ApiDefinitionForm.operation_count(definition.document)
-
-  defp sort_key(definition, :schemas, counts) do
-    case schema_count(counts, definition.namespace) do
-      count when is_integer(count) -> count
-      _unknown -> -1
-    end
-  end
-
-  defp sort_key(definition, :revision, _counts), do: definition.revision || 0
-  defp sort_key(definition, :updated_at, _counts), do: definition.updated_at
+  defp sort_key(definition, :name), do: String.downcase(definition.name)
+  defp sort_key(definition, :updated_at), do: definition.updated_at
 
   defp sorter(:updated_at, direction), do: {direction, DateTime}
   defp sorter(_field, direction), do: direction
@@ -892,140 +1379,77 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     """
   end
 
-  attr :definition, :map, required: true
-  attr :sites, :list, required: true
-  attr :can_write, :boolean, required: true
-  attr :workbench?, :boolean, required: true
-  attr :history?, :boolean, required: true
-  attr :tenant_id, :string, required: true
-  attr :timezone, :string, required: true
-  attr :myself, :any, required: true
+  attr :id, :string, required: true
+  attr :drift, :any, required: true, doc: "`drift/1`'s result, nil until it is read"
 
-  # An opened row, as a test's: its actions, where it answers, its
-  # operations and labels, and its id and times.
-  defp definition_details(assigns) do
-    assigns =
-      assign(
-        assigns,
-        :operations,
-        if(is_map(assigns.definition.document),
-          do: ApiDefinitions.Operations.list(assigns.definition.document),
-          else: []
-        )
-      )
-
+  # The Drift cell: the definition's drift in words.
+  defp drift_cell(assigns) do
     ~H"""
-    <div id={"pipelines-api-details-#{@definition.id}"} class="space-y-3 text-sm">
-      <div :if={@definition.description not in [nil, ""]} class="text-gray-700 dark:text-gray-200">
-        {@definition.description}
-      </div>
-
-      <div class="flex flex-wrap items-center gap-2">
-        <.alternera_button
-          :if={@can_write and @workbench?}
-          id={"pipelines-api-details-edit-#{@definition.id}"}
-          size="sm"
-          phx-click="edit"
-          phx-value-id={@definition.id}
-          phx-target={@myself}
+    <%= case @drift do %>
+      <% nil -> %>
+        <span id={@id} class="text-gray-400 dark:text-gray-500" title="Reading the drift…">…</span>
+      <% :library -> %>
+        <span
+          id={@id}
+          class="text-gray-400 dark:text-gray-500"
+          title="A schema library has no operations to compare"
         >
-          <.icon name="hero-pencil-square" class="mr-1 h-4 w-4" /> Edit
-        </.alternera_button>
-        <%!-- The definition's versions (`Workbench.ApiDefinitionHistoryItem`),
-             for everyone who may read it; restoring asks for write access
-             there. --%>
-        <.alternera_button
-          :if={@history?}
-          id={"pipelines-api-history-#{@definition.id}"}
-          variant="secondary"
-          size="sm"
-          data-workbench-open={ApiDefinitionHistoryItem.key(@tenant_id, @definition.id)}
-        >
-          <.icon name="hero-clock" class="mr-1 h-4 w-4" /> History
-        </.alternera_button>
-        <.alternera_button
-          :if={@can_write}
-          id={"pipelines-api-delete-#{@definition.id}"}
-          variant="danger-outline"
-          size="sm"
-          phx-click="delete"
-          phx-value-id={@definition.id}
-          phx-target={@myself}
-          data-confirm={"Delete the API definition #{@definition.name}? Its schemas stay in the registry, and its revisions stay readable for the releases that pinned them."}
-        >
-          <.icon name="hero-trash" class="mr-1 h-4 w-4" /> Delete
-        </.alternera_button>
-      </div>
-
-      <.alternera_detail_list layout="rows">
-        <:item label="Namespace" class="font-mono">{@definition.namespace}</:item>
-        <:item label="Hosts">
-          <.definition_hosts definition={@definition} sites={@sites} />
-        </:item>
-        <:item label="Revision">{@definition.revision}</:item>
-      </.alternera_detail_list>
-
-      <div :if={@operations != []} class="space-y-1">
-        <h4 class="font-medium text-gray-900 dark:text-white">
-          Operations ({length(@operations)})
-        </h4>
-        <%!-- Columns, so that every path and summary starts at the same
-             place: a path never wraps, and a summary is cut to one line
-             with the whole of it in its tooltip (`max-w-0` lets the cell
-             shrink below its text). --%>
-        <div class="max-h-56 overflow-auto rounded border border-gray-200 dark:border-gray-700">
-          <table
-            id={"pipelines-api-details-operations-#{@definition.id}"}
-            class="alternera-table alternera-table-compact text-xs"
-          >
-            <thead>
-              <tr>
-                <th class="w-16">Method</th>
-                <th>Path</th>
-                <th class="w-full">Summary</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr :for={operation <- @operations}>
-                <td class="font-mono font-semibold whitespace-nowrap">
-                  {String.upcase(operation.method)}
-                </td>
-                <td class="font-mono whitespace-nowrap">{operation.path}</td>
-                <td
-                  class="max-w-0 truncate text-gray-500 dark:text-gray-400"
-                  title={operation.summary}
-                >
-                  {operation.summary}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div :if={sorted_labels(@definition) != []} class="space-y-1">
-        <h4 class="font-medium text-gray-900 dark:text-white">Labels</h4>
-        <.label_pills
-          id={"pipelines-api-details-labels-#{@definition.id}"}
-          labels={sorted_labels(@definition)}
-        />
-      </div>
-
-      <div class="flex flex-wrap items-center gap-x-1 text-xs text-gray-600 dark:text-gray-300">
-        <span>ID</span>
-        <span class="font-mono">{@definition.id}</span>
-        <.copy_button
-          id={"copy-api-definition-id-#{@definition.id}"}
-          text={@definition.id}
-          size={:sm}
-        />
-        <span :if={@definition.inserted_at}>
-          · Created {FormatHelpers.format_timestamp(@definition.inserted_at, @timezone)}
+          -
         </span>
-        <span :if={@definition.updated_at}>
-          · Updated {FormatHelpers.format_timestamp(@definition.updated_at, @timezone)}
+      <% :error -> %>
+        <span
+          id={@id}
+          class="text-gray-500 dark:text-gray-300"
+          title="The drift report could not be made"
+        >
+          ?
         </span>
-      </div>
+      <% {:ok, %{total: 0}} -> %>
+        <span id={@id} class="text-xs text-gray-500 dark:text-gray-300">No operations</span>
+      <% {:ok, %{drifting: 0}} -> %>
+        <.alternera_badge id={@id} color="sky" title="Every operation agrees with its pipeline">
+          In step
+        </.alternera_badge>
+      <% {:ok, summary} -> %>
+        <.alternera_badge
+          id={@id}
+          color="orange"
+          title="Operations whose pipeline differs from the definition, or that no pipeline answers"
+        >
+          Drift in {summary.drifting} of {summary.total}
+        </.alternera_badge>
+    <% end %>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :definition, :map, required: true
+  attr :release, :any, required: true, doc: "`newest_releases/3`'s entry, `:pending` until read"
+
+  # The Version cell: the highest released version over the revision.
+  defp version_cell(assigns) do
+    ~H"""
+    <div class="tabular-nums">
+      <span :if={is_map(@release)} id={@id <> "-release"} class="block font-mono">
+        {@release.version}
+      </span>
+      <span
+        :if={@release == :error}
+        id={@id <> "-release"}
+        class="block text-gray-500 dark:text-gray-300"
+        title="The releases could not be read"
+      >
+        ?
+      </span>
+      <span
+        id={@id}
+        class={[
+          "block",
+          @release != nil && @release != :pending && "text-xs text-gray-500 dark:text-gray-300"
+        ]}
+      >
+        rev {@definition.revision}
+      </span>
     </div>
     """
   end
@@ -1227,7 +1651,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
         <div id="pipelines-apis-card" data-palette-section="APIs">
           <.alternera_expandable_table
             id="pipelines-apis-table"
-            rows={sorted_definitions(@definitions, @schema_counts, @sort_field, @sort_direction)}
+            rows={sorted_definitions(@definitions, @sort_field, @sort_direction)}
             row_id={& &1.id}
             row_label={& &1.name}
             timezone={@timezone}
@@ -1238,12 +1662,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
             expanded_ids={@expanded_ids}
             expand_event="toggle_expand"
             expand_target={@myself}
-            expanded_title="API Details"
           >
-            <:col :let={definition} label="Name / Description" field={:name} sortable={true}>
-              <div id={"pipelines-api-#{definition.id}"} class="min-w-0">
+            <:col
+              :let={definition}
+              label="Name"
+              field={:name}
+              sortable={true}
+              class="flex-1 min-w-64"
+            >
+              <div id={"pipelines-api-#{definition.id}"} class="min-w-0 space-y-0.5">
                 <div class="flex items-center gap-2 font-medium text-gray-900 dark:text-white">
-                  <span class="truncate">{definition.name}</span>
+                  <span class="truncate" title={definition.name}>{definition.name}</span>
                   <.alternera_badge
                     :if={ApiDefinitionForm.schemas_only?(definition)}
                     id={"pipelines-api-library-#{definition.id}"}
@@ -1254,46 +1683,71 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
                     Library
                   </.alternera_badge>
                 </div>
-                <div class="truncate text-xs text-gray-500 dark:text-gray-300">
+                <div
+                  class="truncate text-xs text-gray-500 dark:text-gray-300"
+                  title={definition.description}
+                >
                   <span class="font-mono">{definition.namespace}</span>
                   <span :if={definition.description not in [nil, ""]}>
                     · {definition.description}
                   </span>
                 </div>
+                <%!-- Where it answers, on a window too narrow for the Hosts
+                     column. --%>
+                <div
+                  :if={not ApiDefinitionForm.schemas_only?(definition)}
+                  class="lg:hidden truncate font-mono text-xs text-gray-500 dark:text-gray-300"
+                >
+                  {ApiDefinitionForm.hosts_text(definition, @sites)}{definition.base_path}
+                </div>
+                <%!-- The counts the columns used to hold; a library has
+                     only schemas. --%>
+                <div
+                  id={"pipelines-api-counts-#{definition.id}"}
+                  class="truncate text-xs text-gray-600 dark:text-gray-300 tabular-nums"
+                >
+                  <%= if not ApiDefinitionForm.schemas_only?(definition) do %>
+                    <span id={"pipelines-api-operations-#{definition.id}"}>{counted(
+                      ApiDefinitionForm.operation_count(definition.document),
+                      "operation"
+                    )}</span>
+                    ·
+                    <span id={"pipelines-api-examples-#{definition.id}"}>{counted(
+                      example_count(@example_counts, definition.id),
+                      "example"
+                    )}</span>
+                    ·
+                  <% end %>
+                  <span id={"pipelines-api-schemas-#{definition.id}"}>{counted(
+                    schema_count(@schemas_by_namespace, definition.namespace),
+                    "schema"
+                  )}</span>
+                </div>
+                <.label_pills
+                  id={"pipelines-api-labels-#{definition.id}"}
+                  labels={sorted_labels(definition)}
+                />
               </div>
             </:col>
-            <:col :let={definition} label="Hosts">
+            <:col :let={definition} label="Hosts" class="hidden lg:block w-64">
               <div
                 id={"pipelines-api-hosts-#{definition.id}"}
-                class="text-gray-700 dark:text-gray-200"
+                class="break-words text-gray-700 dark:text-gray-200"
               >
                 <.definition_hosts definition={definition} sites={@sites} />
               </div>
             </:col>
-            <:col :let={definition} label="Operations" field={:operations} sortable={true}>
-              <span id={"pipelines-api-operations-#{definition.id}"} class="tabular-nums">
-                {ApiDefinitionForm.operation_count(definition.document)}
-              </span>
+            <:col :let={definition} label="Drift" class="w-40">
+              <.drift_cell
+                id={"pipelines-api-drift-#{definition.id}"}
+                drift={ApiDefinitionDrifts.get(@drifts, definition.id)}
+              />
             </:col>
-            <:col :let={definition} label="Schemas" field={:schemas} sortable={true}>
-              <span id={"pipelines-api-schemas-#{definition.id}"} class="tabular-nums">
-                {schema_count(@schema_counts, definition.namespace)}
-              </span>
-            </:col>
-            <:col :let={definition} label="Examples">
-              <span id={"pipelines-api-examples-#{definition.id}"} class="tabular-nums">
-                {example_count(@example_counts, definition.id)}
-              </span>
-            </:col>
-            <:col :let={definition} label="Revision" field={:revision} sortable={true}>
-              <span id={"pipelines-api-revision-#{definition.id}"} class="tabular-nums">
-                {definition.revision}
-              </span>
-            </:col>
-            <:col :let={definition} label="Labels">
-              <.label_pills
-                id={"pipelines-api-labels-#{definition.id}"}
-                labels={sorted_labels(definition)}
+            <:col :let={definition} label="Version" class="hidden md:block w-28">
+              <.version_cell
+                id={"pipelines-api-revision-#{definition.id}"}
+                definition={definition}
+                release={Map.get(@releases, definition.id, :pending)}
               />
             </:col>
             <:col
@@ -1302,6 +1756,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
               type="datetime"
               field={:updated_at}
               sortable={true}
+              class="hidden 2xl:block w-52"
             >
             </:col>
 
@@ -1325,9 +1780,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
             </:row_action>
 
             <:expanded :let={definition}>
-              <.definition_details
+              <ApiDefinitionDetails.definition_details
                 definition={definition}
-                sites={@sites}
+                drift={ApiDefinitionDrifts.get(@drifts, definition.id)}
+                release={Map.get(@releases, definition.id, :pending)}
+                details={Map.get(@details, definition.id)}
+                schemas={schemas_of(@schemas_by_namespace, definition.namespace)}
+                open={Map.get(@open_operations, definition.id, MapSet.new())}
+                selected={@selected_examples}
                 can_write={@can_write}
                 workbench?={@workbench?}
                 history?={@history?}

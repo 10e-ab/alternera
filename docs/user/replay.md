@@ -43,15 +43,18 @@ first send, the send icon in the empty **Response** column sends too.
 The [flow's Executions](pipelines.md#executions-in-the-flow) offer
 **Replay this request…** in the **Execution** panel and a send icon on
 the selected row. **Send request** in the flow's heading, in every
-layout, opens the picked
-execution, else the connected exchange, else the last match. In the
-[pipelines list](app:/pipelines) a row's send icon, or **Send a
-request…** in the table's **Actions** menu, lists the connected exchange
-and the five newest executions of the last day, with **New request** and
-**All executions** below them. A private pipeline offers none of these,
-since no request reaches it, and neither does an exchange that is no
-longer stored, except the connected one while the pipeline keeps its
-copy.
+layout, sends the picked execution while the Executions tab is shown,
+and on any other tab, or with nothing picked, opens a chooser with two
+tabs: **Recent**, the connected exchange and the five newest executions
+of the last day, and **Examples**, the pipeline's
+[examples](#trying-an-example); **New request** and **All executions**
+are below both. It opens on Recent, or on Examples when nothing is
+recorded and the pipeline has examples. In the [pipelines
+list](app:/pipelines) a row's send icon, or **Send a request…** in the
+table's **Actions** menu, opens the same chooser. A private pipeline
+offers none of these, since no request reaches it, and neither does an
+exchange that is no longer stored, except the connected one while the
+pipeline keeps its copy.
 
 It is the same screen, with the pipeline named above the request. A
 warning says what the send does: a method other than GET, HEAD or
@@ -97,16 +100,15 @@ The copy holds what was recorded, so redacted values are not real:
 
 #### A new request
 
-**New request** in the list, or **Send request** in the flow's heading
-when nothing is recorded, opens a tab named **New request** and the
-pipeline, with no headers and no body. The method is the first one the
-pipeline's method condition allows, else GET. The URL has the pipeline's
-host and the path of its path condition, over https except at a reverse
-site with no certificate, which takes only http; a reverse site's
-pipeline sends through the site. A wildcard host leaves `<host>` in the
-URL and a path template its `{id}`, and **Send** is refused until they
-are filled in. What the pipeline did shows as for a replay, without
-**Replay of**.
+**New request**, in the list a send icon or the flow's **Send request**
+opens, opens a tab named **New request** and the pipeline, with no
+headers and no body. The method is the first one the pipeline's method
+condition allows, else GET. The URL has the pipeline's host and the path
+of its path condition, over https except at a reverse site with no
+certificate, which takes only http; a reverse site's pipeline sends
+through the site. A wildcard host leaves `<host>` in the URL and a path
+template its `{id}`, and **Send** is refused until they are filled in.
+What the pipeline did shows as for a replay, without **Replay of**.
 
 ### Trying an example
 
@@ -124,13 +126,16 @@ given only as an external URL, which the proxy does not fetch.
 
 From the definition's Examples or Drift tab, or the example's own tab,
 the host is the definition's first host without a wildcard; with none,
-`<host>` stays in the URL. From a pipeline (the send icon's **Examples**
-in the [pipelines list](app:/pipelines), which lists the first five
-examples of the operations the pipeline implements or wraps, or an
-operation's examples pill in the flow's **API** section) the host and
-scheme are the pipeline's, as for a new request, and what the pipeline
-did shows as for a replay. **Send** is refused while `<host>` or a
-`{name}` is in the URL. Nothing of the example is masked: you wrote it.
+`<host>` stays in the URL. From a pipeline (the **Examples** tab of the
+chooser a send icon in the [pipelines list](app:/pipelines) or the
+flow's **Send request** opens, or an operation's examples pill in the
+flow's **API** section; the tab holds the first twenty examples of the
+operations the pipeline implements or wraps, each operation's in the
+order set for them, and its link to the rest opens the definition's row
+on the APIs tab) the host and scheme are the pipeline's, as for a new
+request, and what the pipeline did shows as for a replay. **Send** is
+refused while `<host>` or a `{name}` is in the URL. Nothing of the
+example is masked: you wrote it.
 
 A box named **Expected** lists the responses the example expects, each
 as its status and media type. After **Send** it checks what came back

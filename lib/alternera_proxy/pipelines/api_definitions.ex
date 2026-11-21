@@ -212,15 +212,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   end
 
   # The examples written in as Example Objects (`Examples.expand/2`), the
-  # rest of the text as it was (`SourceText.put_examples/3`). A detached
-  # example is left out.
+  # rest of the text as it was (`SourceText.put_examples/4`), an
+  # operation's in the order the examples have (`Examples.order/2`). A
+  # detached example is left out.
   defp with_examples(text, []), do: text
 
   defp with_examples(text, examples) do
     case YamlSource.read(text) do
       {:ok, document, text} ->
         {expanded, _detached} = Examples.expand(document, examples)
-        {text, _rewritten?} = SourceText.put_examples(text, document, expanded)
+        order = Examples.order(expanded, examples)
+        {text, _rewritten?} = SourceText.put_examples(text, document, expanded, order)
         text
 
       {:error, message} ->

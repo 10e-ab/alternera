@@ -227,11 +227,12 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     end
   end
 
-  # Every API example at its revision now, or a rollback's release's: what
+  # Every API example at its revision and position now
+  # (`ApiExamples.pin/0`), or a rollback's release's as it pinned them: what
   # a Serve API step publishes with the definition (`ApiExamples`).
   defp pinned_examples(changeset, tenant_id) do
     case Ash.Changeset.get_argument(changeset, :from_release_id) do
-      nil -> ApiExamples.current_revisions(tenant_id)
+      nil -> ApiExamples.current_pins(tenant_id)
       release_id -> earlier_pins(release_id, tenant_id, "pinned_examples")
     end
   end

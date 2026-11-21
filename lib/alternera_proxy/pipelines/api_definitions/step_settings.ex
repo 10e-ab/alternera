@@ -198,8 +198,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   has none) written in as Example Objects (`Examples.expand/2`), and
   `servers` the base path when the document gives none: `{:ok,
   %{"name", "revision", "version", "base_path", "document"}}` (`version`
-  the release's, nil for a draft), or `{:error, reason}`
-  for a registry schema `lookup` cannot find.
+  the release's, nil for a draft), or `{:error, reason}` for a registry
+  schema `lookup` cannot find.
+
+  A map has no key order, and an operation's named examples have one, the
+  order the read's examples come in: each `examples` map that holds two
+  or more of them is a `Jason.OrderedObject` in that order
+  (`Examples.in_order/2` of `Examples.order/2`), which Jason and
+  `YamlSource.write/1` write as it stands. The step that serves the
+  document so needs no code for the order.
   """
   @spec document(map(), String.t(), Closure.lookup()) :: {:ok, map()} | {:error, String.t()}
   def document(
@@ -211,7 +218,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
     case OpenApi.merge(document, namespace, lookup) do
       {merged, []} ->
         # A detached example is left out (`Examples.expand/2`).
-        {merged, _detached} = Examples.expand(merged, Map.get(read, :examples, []))
+        examples = Map.get(read, :examples, [])
+        {merged, _detached} = Examples.expand(merged, examples)
 
         merged =
           if base_path && not Map.has_key?(merged, "servers"),
@@ -224,7 +232,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
            "revision" => revision,
            "version" => Map.get(read, :version),
            "base_path" => base_path,
-           "document" => merged
+           "document" => Examples.in_order(merged, Examples.order(merged, examples))
          }}
 
       {_merged, missing} ->

@@ -21,8 +21,9 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   ## The tab
 
   At the top, the operation (a link that opens the definition's tab), the
-  key (typed for a new example, from `[A-Za-z0-9._-]`), and the saved
-  summary and description. Then the scenario's YAML in the shared code
+  key (a field for whoever may write: typed for a new example, changed to
+  rename a saved one, from `[A-Za-z0-9._-]`; text for a reader), and the
+  saved summary and description. Then the scenario's YAML in the shared code
   editor (the LuaEditor hook in its `yaml` language), filling the tab's
   height; a new example starts from values made from its operation's
   schemas (`ApiDefinitions.ExampleGenerate`): every path parameter and
@@ -33,13 +34,16 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   save is refused until it fits again), the values that do not fit their
   schemas (a warning, never a refusal), and what Try could not fill in.
 
-  The text and the new key are the tab's state, sent as
+  The text and the typed key are the tab's state, sent as
   `{:example_item, key, state, effects}` after every change, so switching
   tabs keeps unsaved edits. The footer's Save writes the text with
   `expected_updated_at` (a save made elsewhere since refuses it; Discard
-  reads it again); **Try** opens the saved example's Replay tab
+  reads it again), and the key with it when it was changed: a changed key
+  is checked as a new one's, one left alone never is, so an imported
+  example whose key is outside the rule still saves its text. A key
+  another example of the operation has is refused under the field. **Try** opens the saved example's Replay tab
   (`Workbench.ReplayItem`, `"replay:example:<id>"`), disabled while the
-  text has unsaved changes; Delete asks first and closes the tab. Close
+  text or the key has unsaved changes; Delete asks first and closes the tab. Close
   with unsaved changes asks first. A definition, example or registry
   schema saved elsewhere reads the definition again, and the example too
   while the tab has no unsaved changes, so the checks stay current.
@@ -374,7 +378,11 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
   defp dirty?(%{example: nil} = state),
     do: state.source != state.saved_source or String.trim(state.key_text) != ""
 
-  defp dirty?(state), do: state.source != state.saved_source
+  defp dirty?(state), do: state.source != state.saved_source or renamed?(state)
+
+  # Whether a saved example's Key field holds another key than the saved one.
+  defp renamed?(%{example: example, key_text: key_text}),
+    do: String.trim(key_text) != example.key
 
   @doc """
   A new example's text for `operation` of `definition`: made from the
@@ -497,6 +505,8 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
         push_state(socket, %{
           state
           | source: state.saved_source,
+            key_text: state.example.key,
+            key_error: nil,
             error:
               "The saved example could not be read again; this shows it as the tab opened it."
         })
@@ -577,16 +587,37 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
     else
       push_state(socket, %{
         state
-        | key_error: ApiExample.new_key_rule()
+        | key_error: ApiExample.new_key_rule("name")
       })
     end
   end
 
+  # A saved example: the key goes along only when it was changed, and only
+  # a changed key is held to the rule for new ones (an imported example's
+  # may be any).
   defp save(socket, state) do
+    key = String.trim(state.key_text)
+
+    cond do
+      not renamed?(state) ->
+        write_saved(socket, state, %{})
+
+      ApiExample.valid_new_key?(key) ->
+        write_saved(socket, state, %{key: key})
+
+      true ->
+        push_state(socket, %{state | key_error: ApiExample.new_key_rule("name")})
+    end
+  end
+
+  defp write_saved(socket, state, rename) do
     write(socket, state, fn user ->
       ApiExample.update(
         state.example,
-        %{source: state.source, expected_updated_at: state.example.updated_at},
+        Map.merge(
+          %{source: state.source, expected_updated_at: state.example.updated_at},
+          rename
+        ),
         actor: user,
         tenant: state.tenant_id
       )
@@ -617,9 +648,24 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
             "not saved: #{inspect(error)}"
         )
 
-        push_state(socket, %{state | error: ErrorMessage.human(error)})
+        {key_error, other} = split_errors(error)
+        push_state(socket, %{state | key_error: key_error, error: other})
     end
   end
+
+  # What a refused save says of the key, for its field, and the rest in one
+  # sentence (nil for none).
+  defp split_errors(%Ash.Error.Invalid{errors: errors}) do
+    {of_key, rest} = Enum.split_with(errors, &match?(%{field: :key}, &1))
+
+    {if(of_key != [], do: Enum.map_join(of_key, "; ", &key_message/1)),
+     if(rest != [], do: Enum.map_join(rest, "; ", &ErrorMessage.human/1))}
+  end
+
+  defp split_errors(error), do: {nil, ErrorMessage.human(error)}
+
+  defp key_message(error),
+    do: "The name " <> ErrorMessage.field_message(error) <> "."
 
   # ---- Render ----------------------------------------------------------------
 
@@ -673,11 +719,26 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
             <.help_link topic={:api_definition_examples} />
           </p>
           <%= if @state.example do %>
-            <p class="text-gray-500 dark:text-gray-300">
-              Key
-              <span id={@dom_prefix <> "api-example-key"} class="font-mono">{@state.example.key}</span>
-              · revision {@state.example.revision}
-            </p>
+            <%= if @state.can_write? do %>
+              <.input
+                field={@form[:key]}
+                id={@dom_prefix <> "api-example-key-input"}
+                label="Name"
+                placeholder="open-orders"
+                autocomplete="off"
+                control_size="sm"
+                class="mt-1 block w-64 font-mono"
+              />
+              <p id={@dom_prefix <> "api-example-revision"} class="text-gray-500 dark:text-gray-300">
+                Revision {@state.example.revision}
+              </p>
+            <% else %>
+              <p class="text-gray-500 dark:text-gray-300">
+                Name
+                <span id={@dom_prefix <> "api-example-key"} class="font-mono">{@state.example.key}</span>
+                · revision {@state.example.revision}
+              </p>
+            <% end %>
             <p
               :if={@state.row && @state.row.summary}
               id={@dom_prefix <> "api-example-summary"}
@@ -696,7 +757,7 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
             <.input
               field={@form[:key]}
               id={@dom_prefix <> "api-example-key-input"}
-              label="Key"
+              label="Name"
               placeholder="open-orders"
               autocomplete="off"
               control_size="sm"
@@ -809,7 +870,7 @@ defmodule AlterneraProxyWeb.Workbench.ExampleItem do
         kind={:warning}
         size={:sm}
       >
-        <:title>Detached: the definition no longer has</:title>
+        <:title>Out of date: the definition no longer has</:title>
         <ul class="list-disc pl-5">
           <li :for={what <- @row.missing}>{what}</li>
         </ul>

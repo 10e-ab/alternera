@@ -95,6 +95,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.PipelinesLive.OtherPipelines
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.RenameWizard
+  alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.PipelineWriteAccess
@@ -477,8 +478,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       # The flow's Parallel layout (`FlowParallel`): its tabs hold the flow,
       # History and Tests, and it folds a column per tab.
       |> assign_new(:embedded, fn -> false end)
-      # The flow's Send request in the heading line, `%{id, target}` from
-      # `FlowParallelEditor`; nil where the flow offers none.
+      # The flow's Send request in the heading line, `%{id, target, picker, current_user}`
+      # from `FlowParallelEditor` (`picker`: its chooser while open,
+      # `PipelinesLive.ReplayPicker`); nil where the flow offers none.
       |> assign_new(:send_request, fn -> nil end)
       # The Workbench tab the editor is drawn in (`notify_host/2`); nil on a page.
       |> assign_new(:host_tag, fn -> nil end)
@@ -1408,17 +1410,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
             />
             <%!-- The flow's event, so the flow's target (nil on the page:
                its LiveView). --%>
-            <.alternera_button
-              :if={@send_request}
-              id={@send_request.id}
-              size="sm"
-              variant="secondary"
-              class="shrink-0"
-              phx-click="flow_execution_replay"
-              phx-target={@send_request.target}
-            >
-              <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send request
-            </.alternera_button>
+            <span :if={@send_request} class="relative inline-flex shrink-0">
+              <.alternera_button
+                id={@send_request.id}
+                size="sm"
+                variant="secondary"
+                phx-click="flow_execution_replay"
+                phx-target={@send_request.target}
+              >
+                <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send request
+              </.alternera_button>
+              <ReplayPicker.popover
+                :if={@send_request.picker}
+                id={"#{@send_request.id}-picker"}
+                picker={@send_request.picker}
+                current_user={@send_request.current_user}
+                target={@send_request.target}
+              />
+            </span>
           </:tools>
         </Heading.heading>
 

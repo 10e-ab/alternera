@@ -51,7 +51,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       Tests mode (`FlowTests`); the host starts the run.
     * `flow_execution_pick`, `flow_execution_connect` and
       `flow_execution_replay` (`exchange`; for the last, none is the heading's
-      Send request, `FlowExecutions.replay/3`),
+      Send request, `FlowExecutions.replay/3`, whose chooser sends
+      `replay_picker_close`, `replay_picker_pick` (`exchange`),
+      `replay_picker_example` (`example`) and `replay_picker_new`),
       `flow_execution_panel` (`tab`), `flow_execution_range` (`time_range`),
       `flow_execution_step` (`dir`), `flow_execution_dates` (`date_from`,
       `date_to`), `flow_execution_page` (`page`) and
@@ -104,6 +106,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              flow_history_restore flow_history_panel flow_execution_pick flow_execution_connect flow_execution_replay flow_execution_panel
              flow_execution_range flow_execution_step flow_execution_dates flow_execution_page flow_execution_refresh
              flow_execution_mode flow_execution_preview
+             replay_picker_close replay_picker_pick replay_picker_example replay_picker_new
              flow_history_page flow_tests_page
              add_parameter remove_parameter
              declare_parameters parameter_change add_context remove_context context_change
@@ -324,6 +327,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_execution_replay", _params, state, user),
     do: FlowExecutions.replay(state, nil, user)
+
+  # The chooser Send request opens with no execution picked
+  # (`PipelinesLive.ReplayPicker`, the pipelines list's).
+  def handle("replay_picker_close", _params, state, _user),
+    do: FlowExecutions.close_replay_picker(state)
+
+  def handle("replay_picker_pick", %{"exchange" => id}, state, user),
+    do: FlowExecutions.replay_pick(state, {:exchange, id}, user)
+
+  def handle("replay_picker_example", %{"example" => id}, state, user),
+    do: FlowExecutions.replay_pick(state, {:example, id}, user)
+
+  def handle("replay_picker_new", _params, state, user),
+    do: FlowExecutions.replay_pick(state, :new, user)
 
   def handle("flow_execution_panel", %{"tab" => panel}, state, _user),
     do: FlowExecutions.show_panel(state, panel)

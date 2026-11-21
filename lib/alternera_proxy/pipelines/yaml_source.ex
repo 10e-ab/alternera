@@ -18,7 +18,10 @@ defmodule AlterneraProxy.Pipelines.YamlSource do
       they are read in (`$schema`, `type`, `properties`, …; `openapi`,
       `info`, `paths`, …), the rest alphabetically; under a key whose
       children are names (`properties`, `paths`, `responses`, …) every
-      name alphabetically.
+      name alphabetically. A `Jason.OrderedObject` anywhere in the map
+      keeps the order it has (its values ranked as a map's are): how a
+      caller that knows an order the ranking does not gives it
+      (`ApiDefinitions.Examples.in_order/2`, an operation's examples).
 
   A text whose value is not a map, or holds a value JSON cannot hold (a
   YAML `.inf`, a binary), is refused: the map is JSON Schema or OpenAPI,
@@ -272,6 +275,15 @@ defmodule AlterneraProxy.Pipelines.YamlSource do
       |> Enum.sort_by(fn {k, _v} -> position(k, named?) end)
 
     %OrderedMap{pairs: pairs}
+  end
+
+  # Ordered by the caller: the pairs as they are, each value ranked.
+  defp rank(%Jason.OrderedObject{values: []}, _named?), do: %{}
+
+  defp rank(%Jason.OrderedObject{values: pairs}, named?) do
+    %OrderedMap{
+      pairs: Enum.map(pairs, fn {k, v} -> {k, rank(v, not named? and k in @named)} end)
+    }
   end
 
   defp rank(list, _named?) when is_list(list), do: Enum.map(list, &rank(&1, false))

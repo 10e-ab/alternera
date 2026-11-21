@@ -95,11 +95,11 @@ start no run. A run of the step's own steps is recorded as one execution
 of this pipeline, holding those steps, so the flow's **As recorded**
 view of the exchange that started it shows what each of them did, read
 from the run, once it has finished. That execution is marked **async
-run** in the pipeline's executions and in the
-[**Async runs**](app:/pipelines?pipelines_tab=executions&pipelines_source=async)
-sub-tab of **Executions**, which lists every Async step's runs apart
-from traffic; it names the step and links to the exchange that started
-it.
+run** in the pipeline's executions and on the **Executions** tab with
+**Started by** set to
+[**Async step**](app:/pipelines?pipelines_tab=executions&pipelines_source=async),
+which lists every Async step's runs apart from traffic; it names the
+step and links to the exchange that started it.
 
 The [**Metrics**](app:/monitor?monitor_tab=metrics) tab counts, per
 pipeline, the runs its Async steps started (**Async runs**), the steps

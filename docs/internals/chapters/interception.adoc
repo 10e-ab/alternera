@@ -3212,8 +3212,9 @@ or an unrecorded one. The marked row carries an **async run** pill and
 a **Starting exchange** link (`PipelineExecutionComponents`,
 `PipelineExecution.async_by/1`), and the flow's executions list loads
 the `async_by` calculation to badge it. The Executions tab's
-`pipelines_source=async` sub-tab lists the exchanges under
-`AsyncRun.url_prefix/0`; **Traffic** leaves out both run prefixes.
+**Started by** filter set to `pipelines_source=async` lists the
+exchanges under `AsyncRun.url_prefix/0`; **Traffic** leaves out both
+run prefixes.
 
 Each start, and each step that finds no slot, emits
 `[:alternera_proxy, :pipelines, :async]` (`Runner`'s `async_counted/2`)
@@ -6980,16 +6981,17 @@ leaves it detached, kept and left out whole of what is written
 put them back (`Examples.expand/2`), copying a `$ref`'d parameter, body
 or response into the operation before they write an Example Object
 under its key: `whole_source/1` (Download) through
-`SourceText.put_examples/3`, which inserts only the new `examples:`
+`SourceText.put_examples/4`, which inserts only the new `examples:`
 blocks into the merged text and writes the text from the map when the
 two documents differ in anything else; the Serve API document through
 `StepSettings.document/3`. Which revisions they write follows the
 schemas: the stored rows (`ApiExamples.stored/2`) for Download,
 `:newest` traffic and live traffic without release control; under
 release control the revisions the active release pinned in
-`PipelineRelease.pinned_examples` (`ApiExamples.current_revisions/1`,
-written by `Changes.ApplyRelease` as for schemas, a rollback copying the
-earlier release's), read from `pipeline_api_examples_versions` by the pinned ids
+`PipelineRelease.pinned_examples` (`ApiExamples.current_pins/1`, each
+example's revision and its position at the release, written by
+`Changes.ApplyRelease` as for schemas, a rollback copying the earlier
+release's), read from `pipeline_api_examples_versions` by the pinned ids
 (indexed on `version_source_id`); a release that pinned none falls back
 to the stored rows. A definition
 release holds its examples' bodies in `ApiDefinitionRelease.examples`,
@@ -7044,6 +7046,40 @@ implements or wraps (`ApiDefinitions.PipelineStatus.of/3`). Compiling
 the document is its costly part, so `list/3` takes `compile/1`'s result
 from a caller that lists the same revision again: the definition's tab
 keeps it per revision and drops it when a registry schema changes.
+
+An operation's examples have an order of their own,
+`ApiExample.position`, with the key as the tie-break: `Listing`, the
+`:for_definition` read, an export (`ApiExamples.for_export/2`) and a
+definition release's rows follow it. A create takes the next position of
+its operation (`ApiExamples.LandLast`), under a transaction advisory
+lock on the definition and operation so that two creates at once take
+two positions; an importer places the examples it makes itself and
+passes each its position, so `LandLast` reads nothing for them. A create
+under a key the operation has is refused by the `unique_scenario`
+identity, under the `key` field; a rename is checked by a read first
+(`ApiExamples.Validate`). `ApiExamples.move/3` and `reorder/5` rewrite
+the positions of one operation to 0 and up in one transaction, under a
+row lock, with a plain SQL update and not the resource's `update`: a
+move takes no revision, writes no version and leaves `updated_at` alone,
+so an open example tab's locked save is not refused for it. They ask
+`Ash.can?` for the example's `update` as the actor first, announce the
+change as a save does (`ApiDefinitions.saved/1`), and `move/3` answers
+`{:error, :not_found}` for an example no longer among its operation's.
+The order reaches the document beside `Examples.expand/2`, whose result
+stays plain maps: `Examples.order/2` lists, for each `examples` map
+holding two or more of an operation's keys, its path in the document and
+those keys in order, and `Examples.in_order/2` turns the map at each
+path into a `Jason.OrderedObject`, which `Jason` and
+`YamlSource.write/1` both write in its order. Download passes the order
+to `SourceText.put_examples/4`, for the inserted `examples:` blocks and
+for the text written from the map; `StepSettings.document/3` hands a
+Serve API step the document with those maps already ordered, so the
+plugin writes either format as it is given. A path item two paths share
+by `$ref` takes the order of the last path that has one. A pipeline
+release pins each example's position beside its revision, so a later
+move does not change what it serves; a release that pinned revisions
+alone reads the position of the version snapshot, the one at the
+example's last save.
 
 `ApiDefinitions.ExampleGenerate.scenario/4` makes a scenario from an
 operation of the compiled definition: every path parameter and each
@@ -7124,7 +7160,10 @@ already holds unsaved text.
 `Mcp.ApiExampleTools` gives the assistant `list_api_examples`,
 `get_api_example`, `generate_api_example` (the text above, unsaved),
 `save_api_example` (create or update by operation and
-key, through the resource's checks; misfits come back in the answer; a
+key, so it cannot rename: the example tab does, by sending `key` to the
+resource's `update`, which takes the next revision for it and refuses a
+key another example of the operation has, `ApiExamples.Validate`;
+through the resource's checks; misfits come back in the answer; a
 new key must pass `ApiExample.valid_new_key?/1`, the example tab's rule,
 while a stored one keeps the name an imported document gave it; an
 `expected_updated_at` makes it a locked save, refused when the example

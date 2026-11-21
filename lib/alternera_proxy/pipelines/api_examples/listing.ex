@@ -8,7 +8,8 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.Listing do
   it is worked out when read and never stored.
 
   `list/3` reads the rows as the viewer, so the resource policies decide
-  what is listed; detached examples come first, then by operation and key.
+  what is listed; detached examples come first, then by operation and,
+  within one, by `position` (the order set by hand), the key breaking a tie.
   Compiling the document is the costly part: a caller that lists the same
   revision again passes `compile/1`'s result back in.
   """
@@ -60,14 +61,16 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.Listing do
 
     examples
     |> Enum.map(&row(definition, compiled, &1))
-    |> Enum.sort_by(&{&1.missing == [], &1.example.operation, &1.example.key})
+    |> Enum.sort_by(
+      &{&1.missing == [], &1.example.operation, &1.example.position, &1.example.key}
+    )
   end
 
   @doc """
   The examples of the operations a pipeline implements or wraps, by its
   `ApiDefinitions.PipelineStatus.of/3` entries, read as `actor` in
   `tenant_id`: `%{{definition id, operation} => [ApiExample]}`, sorted by
-  key; `%{}` when they could not be read (logged).
+  position, then key; `%{}` when they could not be read (logged).
   """
   @spec for_status([map()], term(), String.t()) :: %{
           {String.t(), String.t()} => [ApiExample.t()]
@@ -87,7 +90,7 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.Listing do
     else
       ApiExample
       |> Ash.Query.filter(api_definition_id in ^ids)
-      |> Ash.Query.sort(operation: :asc, key: :asc)
+      |> Ash.Query.sort(operation: :asc, position: :asc, key: :asc)
       |> Ash.read(actor: actor, tenant: tenant_id)
       |> case do
         {:ok, examples} ->

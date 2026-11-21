@@ -18,10 +18,18 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
 
   `source` is the example as the user wrote it, in YAML (`YamlSource`),
   and `body` the map read from it at every save, as on a schema.
-  `revision` counts the saves that changed either, from 1; every save is
-  kept as a version, so a release that pinned a revision
-  (`PipelineRelease.pinned_examples`, `ApiDefinitionRelease.examples`)
-  reads it back after later edits (`ApiExamples`).
+  `revision` counts the saves that changed either, or the key (a rename),
+  from 1; every save is kept as a version, so a release that pinned a
+  revision (`PipelineRelease.pinned_examples`, `ApiDefinitionRelease.examples`)
+  reads it back after later edits (`ApiExamples`), under the key it had
+  then.
+
+  `position` is where the example stands among its operation's, the order
+  they are listed in everywhere (the key breaks a tie). A new example
+  lands last (`ApiExamples.LandLast`); `ApiExamples.move/3` and
+  `ApiExamples.reorder/5` change it, outside the update action: a move
+  takes no revision, makes no version and leaves `updated_at`, so an
+  editor open on the example still saves.
 
   A save drops the tenant's prepared pipelines and tells the pages listing
   definitions (`ApiDefinitions.saved/1`): a Serve API step serves the
@@ -57,9 +65,15 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
   def valid_new_key?(key) when is_binary(key), do: Regex.match?(~r/\A[A-Za-z0-9._-]+\z/, key)
 
   @doc "What `valid_new_key?/1` refuses, in words."
-  @spec new_key_rule() :: String.t()
-  def new_key_rule,
-    do: "A key is letters, digits, dots, dashes and underscores (open-orders)."
+  @spec new_key_rule(String.t()) :: String.t()
+  def new_key_rule(noun \\ "key"),
+    do: "A #{noun} is letters, digits, dots, dashes and underscores (open-orders)."
+
+  @key_taken_message "is already used by another example of this operation"
+
+  @doc "What a key another example of the operation has is refused with, under `key`."
+  @spec key_taken_message() :: String.t()
+  def key_taken_message, do: @key_taken_message
 
   postgres do
     table "pipeline_api_examples"
@@ -109,7 +123,7 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
     read :for_definition do
       argument :api_definition_id, :uuid, allow_nil?: false
       filter expr(api_definition_id == ^arg(:api_definition_id))
-      prepare build(sort: [operation: :asc, key: :asc])
+      prepare build(sort: [operation: :asc, position: :asc, key: :asc])
     end
 
     read :by_key do
@@ -130,13 +144,14 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
       accept [:tenant_id, :api_definition_id, :operation, :key, :source, :body, :labels]
       change {YamlSource.Change, value: :body, max_bytes: @max_source_bytes}
       validate {ApiExamples.Validate, []}, before_action?: true
+      change ApiExamples.LandLast
       change after_transaction(&__MODULE__.saved/3)
     end
 
     update :update do
       primary? true
       require_atomic? false
-      accept [:source, :body, :labels]
+      accept [:key, :source, :body, :labels]
 
       argument :expected_updated_at, :utc_datetime_usec do
         allow_nil? true
@@ -147,7 +162,9 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
 
       change {YamlSource.Change, value: :body, max_bytes: @max_source_bytes}
       validate {ApiExamples.Validate, []}, before_action?: true
-      change {LockedSave, versioned: [:body, :source], noun: "example"}
+      # A rename takes the next revision too: a release that pinned the
+      # one before reads the example back under the key it had.
+      change {LockedSave, versioned: [:body, :source, :key], noun: "example"}
       change after_transaction(&__MODULE__.saved/3)
     end
 
@@ -246,7 +263,19 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
       allow_nil? false
       default 1
       public? true
-      description "Counts the saves that changed the text, a comment included, from 1."
+
+      description "Counts the saves that changed the text, a comment included, or the key, " <>
+                    "from 1."
+    end
+
+    attribute :position, :integer do
+      allow_nil? false
+      default 0
+      public? true
+
+      description "Where the example stands among its operation's, from 0: the order they " <>
+                    "are listed and written out in (the key breaks a tie). A new example " <>
+                    "lands last; ApiExamples.move/3 changes it."
     end
 
     timestamps()
@@ -267,7 +296,12 @@ defmodule AlterneraProxy.Pipelines.ApiExample do
   end
 
   identities do
-    identity :unique_scenario, [:tenant_id, :api_definition_id, :operation, :key]
+    # The refusal is the save check's (`ApiExamples.Validate`), which
+    # leaves a create's key to this.
+    identity :unique_scenario, [:tenant_id, :api_definition_id, :operation, :key] do
+      field_names [:key]
+      message @key_taken_message
+    end
   end
 
   @doc false

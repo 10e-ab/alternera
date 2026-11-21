@@ -26,6 +26,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
   """
 
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.YamlSource
   alias AlterneraProxy.YamlText
@@ -149,19 +150,35 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
   an operation to carry its example), or the result does not read back as
   `expanded`, the text is written from `expanded` instead. `{text,
   rewritten?}`.
+
+  `order` (`Examples.order/2` of `expanded`) is the order of the keys of
+  each `examples` map, in a block written in and in a text written from
+  `expanded` alike; a map it does not name has its keys alphabetically.
   """
-  @spec put_examples(String.t(), map(), map()) :: {String.t(), boolean()}
-  def put_examples(text, document, expanded) do
+  @spec put_examples(String.t(), map(), map(), Examples.order()) :: {String.t(), boolean()}
+  def put_examples(text, document, expanded, order \\ []) do
     if document == expanded do
       {text, false}
     else
+      keys = Map.new(order, &{&1["path"], &1["keys"]})
+
       with {:ok, inserts} <- inserts(document, expanded, []),
            lines = String.split(text, "\n"),
-           {:ok, lines} <- insert_all(lines, nodes(lines), inserts) do
-        checked(Enum.join(lines, "\n"), expanded)
+           {:ok, lines} <- insert_all(lines, nodes(lines), inserts, keys),
+           {:ok, text} <- reads_as(Enum.join(lines, "\n"), expanded) do
+        {text, false}
       else
-        :incompatible -> {YamlSource.write(expanded), true}
+        :incompatible -> {YamlSource.write(Examples.in_order(expanded, order)), true}
       end
+    end
+  end
+
+  defp reads_as(text, expected) do
+    text = if String.ends_with?(text, "\n"), do: text, else: text <> "\n"
+
+    case YamlSource.read(text) do
+      {:ok, ^expected, text} -> {:ok, text}
+      _other -> :incompatible
     end
   end
 
@@ -208,7 +225,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
 
   # Each block written after the last line of its object, bottom first so
   # the indexes above stay put.
-  defp insert_all(lines, nodes, inserts) do
+  defp insert_all(lines, nodes, inserts, keys) do
     by_path = Map.new(nodes, &{&1.path, &1})
 
     inserts
@@ -216,8 +233,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
       case Map.fetch(by_path, path) do
         {:ok, %{inline?: false} = node} ->
           case child_column(lines, node) do
-            nil -> {:halt, :incompatible}
-            col -> {:cont, {:ok, [{node_end(lines, node), col, examples} | acc]}}
+            nil ->
+              {:halt, :incompatible}
+
+            col ->
+              examples = ordered(examples, path, keys)
+              {:cont, {:ok, [{node_end(lines, node), col, examples} | acc]}}
           end
 
         _flow_or_missing ->
@@ -237,6 +258,21 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
 
       :incompatible ->
         :incompatible
+    end
+  end
+
+  # The `examples` map of the object at `path` with its keys in the order
+  # `keys` has for it (a list item is `{:item, n}` here, `n` there).
+  defp ordered(examples, path, keys) do
+    at =
+      Enum.map(path, fn
+        {:item, n} -> n
+        key -> key
+      end)
+
+    case Map.fetch(keys, at ++ ["examples"]) do
+      {:ok, order} -> Examples.keyed(examples, order)
+      :error -> examples
     end
   end
 

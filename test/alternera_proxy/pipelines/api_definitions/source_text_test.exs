@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceTextTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.ApiDefinitions.{OpenApi, SourceText}
+  alias AlterneraProxy.Pipelines.ApiDefinitions.{Examples, OpenApi, SourceText}
   alias AlterneraProxy.Pipelines.YamlSource
 
   @file_text """
@@ -246,6 +246,203 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceTextTest do
       paths = read!(text)["paths"]
       assert paths["/a"]["get"] == @operation
       assert paths["/b"] == %{"get" => %{"responses" => %{}}}
+    end
+  end
+
+  describe "put_examples/4 writes an operation's examples in their order" do
+    @orders """
+    openapi: 3.1.0
+    info:
+      title: Orders
+      version: "1"
+    paths:
+      /orders:
+        # Lists the orders.
+        get:
+          parameters:
+            - name: status
+              in: query
+              schema:
+                type: string
+          responses:
+            "200":
+              description: ok
+              headers:
+                X-Total:
+                  schema:
+                    type: integer
+              content:
+                application/json:
+                  schema:
+                    type: array
+        post:
+          parameters:
+            - name: status
+              in: query
+              schema:
+                type: string
+          requestBody:
+            content:
+              application/json:
+                schema:
+                  type: object
+          responses:
+            "200":
+              description: ok
+              headers:
+                X-Total:
+                  schema:
+                    type: integer
+              content:
+                application/json:
+                  schema:
+                    type: array
+    """
+
+    @scenario %{
+      "request" => %{"query" => %{"status" => "open"}},
+      "responses" => [
+        %{
+          "status" => "200",
+          "mediaType" => "application/json",
+          "value" => [],
+          "headers" => %{"X-Total" => 1}
+        }
+      ]
+    }
+    @with_body put_in(@scenario, ["request", "body"], %{
+                 "mediaType" => "application/json",
+                 "value" => %{}
+               })
+
+    # As `ApiExamples.stored/2` lists them: by operation, then position.
+    # POST has OK first, against its keys' order; GET the same keys the
+    # other way round.
+    @examples [
+      %{operation: "GET /orders", key: "Down", body: @scenario},
+      %{operation: "GET /orders", key: "OK", body: @scenario},
+      %{operation: "POST /orders", key: "OK", body: @with_body},
+      %{operation: "POST /orders", key: "Down", body: @with_body}
+    ]
+
+    # The keys under each `examples:` of `text`, in the order written.
+    defp example_keys(text) do
+      lines = String.split(text, "\n")
+      leading = &(byte_size(&1) - byte_size(String.trim_leading(&1)))
+
+      for {line, index} <- Enum.with_index(lines),
+          [_all, pad] <- [Regex.run(~r/\A(\s*)examples:\s*\z/, line)] do
+        indent = String.length(pad)
+
+        lines
+        |> Enum.drop(index + 1)
+        |> Enum.take_while(&(String.trim(&1) == "" or leading.(&1) > indent))
+        |> Enum.filter(&(leading.(&1) == indent + 2))
+        |> Enum.map(&(&1 |> String.trim() |> String.trim_trailing(":")))
+      end
+    end
+
+    defp written(text) do
+      document = read!(text)
+      {expanded, []} = Examples.expand(document, @examples)
+      order = Examples.order(expanded, @examples)
+      {out, rewritten?} = SourceText.put_examples(text, document, expanded, order)
+      assert read!(out) == expanded
+      [get, post] = String.split(out, "    post:\n")
+      {example_keys(get), example_keys(post), out, rewritten?}
+    end
+
+    test "in the blocks written into the text, each operation its own" do
+      {get, post, out, rewritten?} = written(@orders)
+
+      refute rewritten?
+      assert out =~ "# Lists the orders."
+      # The parameter, the response header and the response.
+      assert get == List.duplicate(~w(Down OK), 3)
+      # Those and the request body.
+      assert post == List.duplicate(~w(OK Down), 4)
+    end
+
+    test "without an order the keys are alphabetical" do
+      document = read!(@orders)
+      {expanded, []} = Examples.expand(document, @examples)
+      {out, false} = SourceText.put_examples(@orders, document, expanded)
+
+      assert example_keys(out) == List.duplicate(~w(Down OK), 7)
+    end
+
+    test "in a text written from the map, when a shared parameter is copied in" do
+      shared =
+        @orders
+        |> String.replace(
+          """
+                  - name: status
+                    in: query
+                    schema:
+                      type: string
+          """,
+          "        - $ref: '#/components/parameters/Status'\n"
+        )
+        |> Kernel.<>("""
+        components:
+          parameters:
+            Status:
+              name: status
+              in: query
+              schema:
+                type: string
+        """)
+
+      {get, post, out, rewritten?} = written(shared)
+
+      assert rewritten?
+      refute out =~ "# Lists the orders."
+      assert get == List.duplicate(~w(Down OK), 3)
+      assert post == List.duplicate(~w(OK Down), 4)
+    end
+
+    test "order/2 names the examples maps of an operation, the keys they hold" do
+      document = read!(@orders)
+
+      examples =
+        @examples ++
+          [
+            # No response: only the parameter holds this one.
+            %{
+              operation: "POST /orders",
+              key: "Alone",
+              body: %{"request" => %{"query" => %{"status" => "x"}}}
+            },
+            # Detached: not written, so not ordered.
+            %{operation: "GET /gone", key: "OK", body: @scenario}
+          ]
+
+      {expanded, [_detached]} = Examples.expand(document, examples)
+      order = Examples.order(expanded, examples)
+
+      assert %{"path" => ["paths", "/orders", "post", "parameters", 0, "examples"]} =
+               parameter =
+               Enum.find(order, &("parameters" in &1["path"] and "post" in &1["path"]))
+
+      assert parameter["keys"] == ~w(OK Down Alone)
+
+      assert %{"keys" => ~w(OK Down)} =
+               Enum.find(
+                 order,
+                 &(&1["path"] ==
+                     ~w(paths /orders post requestBody content) ++
+                       ["application/json", "examples"])
+               )
+
+      assert length(order) == 7
+
+      ordered = Examples.in_order(expanded, order)
+      assert Jason.decode!(Jason.encode!(ordered)) == expanded
+
+      assert %Jason.OrderedObject{values: [{"OK", _}, {"Down", _}, {"Alone", _}]} =
+               get_in(ordered, ["paths", "/orders", "post", "parameters"])
+               |> hd()
+               |> Map.fetch!("examples")
     end
   end
 end

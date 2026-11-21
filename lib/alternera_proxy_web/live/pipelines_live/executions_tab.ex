@@ -284,7 +284,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       "exchange_id" => Map.get(filters, "exchange_id", ""),
       "status" => Map.get(filters, "status", "all"),
       "path" => Map.get(filters, "path", ""),
-      "source" => socket.assigns.pipelines_filters["source"] || "traffic"
+      "source" => source_filter(filters["source"], socket.assigns.pipelines_filters["source"])
     }
 
     active_count = count_active_filters(normalized_filters)
@@ -304,28 +304,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       |> assign(:pipelines_page, 1)
       |> load_pipeline_executions()
 
-    {:noreply, socket}
-  end
-
-  # The Traffic | Triggered | Async runs sub-tab: which executions the list
-  # holds, kept apart from the filters (Clear leaves it, it counts as none).
-  def handle_event("set_source", %{"tab" => source}, socket)
-      when source in ["traffic", "triggered", "async"] do
-    filters = Map.put(socket.assigns.pipelines_filters, "source", source)
-
-    notify_parent(
-      {:url_params_changed, filters |> filters_to_url_params() |> Map.put(@page_param, "")}
-    )
-
-    {:noreply,
-     socket
-     |> assign(:pipelines_filters, filters)
-     |> assign(:pipelines_page, 1)
-     |> load_pipeline_executions()}
-  end
-
-  def handle_event("set_source", params, socket) do
-    Logger.warning("Ignoring set_source with #{inspect(params)}")
     {:noreply, socket}
   end
 
@@ -432,9 +410,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
 
   # Private functions
 
+  # The "Started by" select's value: one of its four options, else the one
+  # the list already shows (a collapsed panel posts no select, a stale client
+  # may post anything).
+  defp source_filter(source, _current) when source in ["traffic", "triggered", "async", "all"],
+    do: source
+
+  defp source_filter(_source, current), do: current || "all"
+
+  # Clear resets every filter, "Started by" included (back to All).
   defp do_clear_pipelines_filters(socket) do
-    initial_filters =
-      Map.put(default_filters(), "source", socket.assigns.pipelines_filters["source"])
+    initial_filters = default_filters()
 
     notify_parent(
       {:url_params_changed,
@@ -444,6 +430,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
          "pipelines_exchange_id" => "",
          "pipelines_status" => "",
          "pipelines_path" => "",
+         "pipelines_source" => "",
          @page_param => ""
        }}
     )
@@ -463,15 +450,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       "exchange_id" => "",
       "status" => "all",
       "path" => "",
-      "source" => "traffic"
+      "source" => "all"
     }
   end
 
+  # "source" (the "Started by" select) counts as a filter when it is not the
+  # default, All, so Clear is offered and resets it.
   defp count_active_filters(filters) do
     filters
     |> Enum.count(fn
       {"status", "all"} -> false
-      {"source", _source} -> false
+      {"source", source} -> source in ["traffic", "triggered", "async"]
       {_key, value} -> value != nil and value != ""
     end)
   end
@@ -487,7 +476,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       "pipelines_status" => if(filters["status"] == "all", do: "", else: filters["status"]),
       "pipelines_path" => filters["path"],
       "pipelines_source" =>
-        if(filters["source"] in ["triggered", "async"], do: filters["source"], else: "")
+        if(filters["source"] in ["traffic", "triggered", "async"],
+          do: filters["source"],
+          else: ""
+        )
     }
   end
 
@@ -637,6 +629,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
     do: true
 
   defp source_match?(execution, source, _exchange_id), do: source_match?(execution, source)
+
+  defp source_match?(_execution, "all"), do: true
 
   defp source_match?(execution, "triggered"),
     do: Enum.any?(Triggers.run_url_prefixes(), &run_of?(execution, &1))
@@ -1048,14 +1042,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
   end
 
   # Trigger runs are recorded under `Triggers.run_url_prefixes/0`, Async
-  # steps' runs under `AsyncRun.url_prefix/0`; the Traffic sub-tab leaves
-  # both out, the Triggered and Async runs ones keep only theirs. An
-  # exchange ID names its executions whichever sub-tab is open (a link
-  # from a run's exchange lands on the default, Traffic).
+  # steps' runs under `AsyncRun.url_prefix/0`; Started by Traffic leaves
+  # both out, Trigger and Async step keep only theirs. An exchange ID names
+  # its executions whichever of them is selected (a link from a run's
+  # exchange needs no choice). All, the default, applies no filter.
   defp apply_source_filter(query, _source, exchange_id) when exchange_id not in [nil, ""],
     do: query
 
   defp apply_source_filter(query, source, _exchange_id), do: apply_source_filter(query, source)
+
+  defp apply_source_filter(query, "all"), do: query
 
   defp apply_source_filter(query, "triggered") do
     [current, before] = Enum.map(Triggers.run_url_prefixes(), &(&1 <> "%"))

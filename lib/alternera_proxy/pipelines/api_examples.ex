@@ -12,18 +12,26 @@ defmodule AlterneraProxy.Pipelines.ApiExamples do
       the tenant at the moment the release was made), read from the
       examples' versions, so an edit reaches what a Serve API step
       publishes only with a release; an example made after it is not in
-      it. A release made before examples were pinned pins none: the stored
-      rows stand in;
+      it. A release pins each example's position too (`pin/0`), which no
+      version has as of the release: a move writes none. So a release
+      serves the order the examples had when it was made, and a later
+      move does not change it. A release made before examples were pinned
+      pins none: the stored rows stand in;
     * a definition release holds its own (`ApiDefinitionRelease.examples`).
 
   Each comes as `%{operation:, key:, body:}`, what
-  `ApiDefinitions.Examples.expand/2` writes. `current_revisions/1` is what
+  `ApiDefinitions.Examples.expand/2` writes. `current_pins/1` is what
   a pipeline release pins.
+
+  An operation's examples have an order set by hand
+  (`ApiExample.position`), which every list here follows; `move/3` and
+  `reorder/5` write it.
   """
 
   require Ash.Query
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Pipelines.ApiExample
   alias AlterneraProxy.Pipelines.PipelineRelease
@@ -34,15 +42,25 @@ defmodule AlterneraProxy.Pipelines.ApiExamples do
 
   @type example :: %{operation: String.t(), key: String.t(), body: map()}
 
+  @typedoc """
+  What a pipeline release keeps of one example: `%{"revision" =>
+  revision, "position" => position}`, both as they were when the release
+  was made. A release made before positions were pinned kept the revision
+  alone, an integer: its order is the one the pinned versions hold
+  (`position` as of each example's last save, 0 before examples had one).
+  """
+  @type pin :: %{String.t() => non_neg_integer()} | pos_integer()
+  @type pins :: %{String.t() => pin()}
+
   @doc """
   The examples of definition `definition_id` as stored, sorted by
-  operation and key: `{:ok, [ApiExample]}` or `{:error, error}` (logged).
+  operation, position and key: `{:ok, [ApiExample]}` or `{:error, error}` (logged).
   """
   @spec rows(String.t(), String.t()) :: {:ok, [ApiExample.t()]} | {:error, term()}
   def rows(tenant_id, definition_id) do
     ApiExample
     |> Ash.Query.filter(api_definition_id == ^definition_id)
-    |> Ash.Query.sort(operation: :asc, key: :asc)
+    |> Ash.Query.sort(operation: :asc, position: :asc, key: :asc)
     |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
     |> case do
       {:ok, rows} ->
@@ -108,18 +126,22 @@ defmodule AlterneraProxy.Pipelines.ApiExamples do
   end
 
   @doc """
-  Every example of the tenant at its revision now, `%{id => revision}`:
-  what a pipeline release pins. `{:ok, pins}` or `{:error, error}` (logged).
+  Every example of the tenant at its revision and its position now,
+  `%{id => pin}` (`t:pin/0`): what a pipeline release pins. `{:ok, pins}`
+  or `{:error, error}` (logged).
   """
-  @spec current_revisions(String.t()) :: {:ok, %{String.t() => pos_integer()}} | {:error, term()}
-  def current_revisions(tenant_id) do
+  @spec current_pins(String.t()) :: {:ok, pins()} | {:error, term()}
+  def current_pins(tenant_id) do
     case SQL.query(
            Repo,
-           "SELECT id, revision FROM pipeline_api_examples WHERE tenant_id = $1",
+           "SELECT id, revision, position FROM pipeline_api_examples WHERE tenant_id = $1",
            [Ecto.UUID.dump!(tenant_id)]
          ) do
       {:ok, %{rows: rows}} ->
-        {:ok, Map.new(rows, fn [id, revision] -> {Ecto.UUID.load!(id), revision} end)}
+        {:ok,
+         Map.new(rows, fn [id, revision, position] ->
+           {Ecto.UUID.load!(id), %{"revision" => revision, "position" => position}}
+         end)}
 
       {:error, error} ->
         Logger.error("Failed to read the API examples of tenant #{tenant_id}: #{inspect(error)}")
@@ -128,11 +150,11 @@ defmodule AlterneraProxy.Pipelines.ApiExamples do
   end
 
   @doc """
-  What release control serves: `{:ok, %{id => revision}}` from the active
-  release, `{:ok, nil}` without release control or with an active release
-  that pinned no examples, or `:error` (logged).
+  What release control serves: `{:ok, %{id => pin}}` (`t:pin/0`) from the
+  active release, `{:ok, nil}` without release control or with an active
+  release that pinned no examples, or `:error` (logged).
   """
-  @spec pinned(String.t()) :: {:ok, %{String.t() => pos_integer()} | nil} | :error
+  @spec pinned(String.t()) :: {:ok, pins() | nil} | :error
   def pinned(tenant_id) do
     if Releases.control?(tenant_id), do: active_pins(tenant_id), else: {:ok, nil}
   end
@@ -177,9 +199,11 @@ defmodule AlterneraProxy.Pipelines.ApiExamples do
     end
   end
 
-  # The version snapshot of each pinned `%{id => revision}`, sorted by
-  # operation and key: `{:ok, [changes]}` or `:error` (logged). Read by the
-  # examples' ids, which the versions are indexed by.
+  # The version snapshot of each pinned `%{id => pin}`, sorted by
+  # operation, the pinned position and key: `{:ok, [changes]}` or `:error`
+  # (logged). Read by the examples' ids, which the versions are indexed
+  # by. A pin without a position (`t:pin/0`) takes the version's own, 0 in
+  # a version from before examples had one.
   defp pinned_versions(_tenant_id, pins) when map_size(pins) == 0, do: {:ok, []}
 
   defp pinned_versions(tenant_id, pins) do
@@ -195,12 +219,13 @@ defmodule AlterneraProxy.Pipelines.ApiExamples do
       {:ok, %{rows: rows}} ->
         {:ok,
          rows
-         |> Enum.filter(fn [id, changes] ->
-           Map.get(pins, Ecto.UUID.load!(id)) == changes["revision"]
+         |> Enum.map(fn [id, changes] -> {id, Map.get(pins, Ecto.UUID.load!(id)), changes} end)
+         |> Enum.filter(fn {_id, pin, changes} -> pin_revision(pin) == changes["revision"] end)
+         |> Enum.uniq_by(fn {id, _pin, _changes} -> id end)
+         |> Enum.sort_by(fn {_id, pin, changes} ->
+           {changes["operation"], pin_position(pin, changes), changes["key"]}
          end)
-         |> Enum.uniq_by(fn [id, _changes] -> id end)
-         |> Enum.map(fn [_id, changes] -> changes end)
-         |> Enum.sort_by(&{&1["operation"], &1["key"]})}
+         |> Enum.map(fn {_id, _pin, changes} -> changes end)}
 
       {:error, error} ->
         Logger.error(
@@ -211,20 +236,219 @@ defmodule AlterneraProxy.Pipelines.ApiExamples do
     end
   end
 
+  defp pin_revision(%{"revision" => revision}), do: revision
+  defp pin_revision(revision), do: revision
+
+  defp pin_position(%{"position" => position}, _changes) when is_integer(position), do: position
+  defp pin_position(_pin, changes), do: changes["position"] || 0
+
+  # ---- Order ----------------------------------------------------------------------
+
+  @doc """
+  `example` moved one place `:up` or `:down` among its operation's
+  examples, as `opts[:actor]`: `{:ok, :moved}`, `{:ok, :unchanged}` at
+  the edge it was moved towards, or as `reorder/5` refuses.
+
+  An example that is no longer among its operation's (deleted since it
+  was read) is `{:error, :not_found}` (logged as a warning) and nothing is
+  written: the caller holds a row that is gone, which "unchanged" would
+  hide. When it was the operation's last example there is no row left to
+  check the actor against, and the answer is `reorder/5`'s
+  `{:error, :forbidden}`.
+  """
+  @spec move(ApiExample.t(), :up | :down, keyword()) ::
+          {:ok, :moved | :unchanged} | {:error, :forbidden | :not_found | term()}
+  def move(%ApiExample{} = example, direction, opts) when direction in [:up, :down] do
+    step = if direction == :up, do: -1, else: 1
+
+    renumber(example.tenant_id, example.api_definition_id, example.operation, opts, fn ids ->
+      case Enum.find_index(ids, &(&1 == example.id)) do
+        nil ->
+          {:error, :not_found}
+
+        at when at + step < 0 or at + step >= length(ids) ->
+          ids
+
+        at ->
+          ids |> List.delete_at(at) |> List.insert_at(at + step, example.id)
+      end
+    end)
+  end
+
+  @doc """
+  The examples of `operation` of definition `definition_id` put in the
+  order of `ordered_ids`, as `opts[:actor]`: their positions are written
+  as 0..n-1 in one transaction, under a lock on the operation's rows. An
+  example of the operation the list leaves out (made since it was read)
+  follows the listed ones in the order it had; an id that is not the
+  operation's is passed over.
+
+  `{:ok, :moved}`, `{:ok, :unchanged}` when that is the order they have
+  (nothing is written or announced), `{:error, :forbidden}` for an actor
+  who may not update the operation's examples (the `update` policy), or
+  `{:error, error}` when the write failed (logged).
+
+  Only `position` is written: no revision is taken, no version is made
+  and `updated_at` stays, so a save from an editor that was open on one of
+  the examples is not refused as stale. The pages are told as after a save
+  (`ApiExample.saved/3`).
+  """
+  @spec reorder(String.t(), String.t(), String.t(), [String.t()], keyword()) ::
+          {:ok, :moved | :unchanged} | {:error, :forbidden | term()}
+  def reorder(tenant_id, definition_id, operation, ordered_ids, opts) when is_list(ordered_ids) do
+    renumber(tenant_id, definition_id, operation, opts, fn ids ->
+      listed = Enum.filter(Enum.uniq(ordered_ids), &(&1 in ids))
+      listed ++ (ids -- listed)
+    end)
+  end
+
+  # The operation's ids in their order now, given to `fun` for the order
+  # they are to have, or `{:error, :not_found}` to write nothing.
+  defp renumber(tenant_id, definition_id, operation, opts, fun) do
+    if may_move?(tenant_id, definition_id, operation, opts[:actor]) do
+      fn -> write_order(tenant_id, definition_id, operation, fun) end
+      |> Repo.transaction()
+      |> case do
+        {:ok, :moved} ->
+          ApiDefinitions.saved(tenant_id)
+          ApiDefinitions.changed(tenant_id, definition_id, :changed)
+          {:ok, :moved}
+
+        {:ok, :unchanged} ->
+          {:ok, :unchanged}
+
+        {:error, :not_found} ->
+          Logger.warning(
+            "Example of #{operation} of API definition #{definition_id} of tenant " <>
+              "#{tenant_id} not moved: it is no longer among the operation's examples"
+          )
+
+          {:error, :not_found}
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to reorder the examples of #{operation} of API definition " <>
+              "#{definition_id} of tenant #{tenant_id}: #{inspect(error)}"
+          )
+
+          {:error, error}
+      end
+    else
+      Logger.warning(
+        "Examples of #{operation} of API definition #{definition_id} of tenant #{tenant_id} " <>
+          "not reordered: the actor may not update them"
+      )
+
+      {:error, :forbidden}
+    end
+  end
+
+  # A move is an update of the operation's examples: whoever may update
+  # one may (the policy reads the tenant and the actor, the same for each).
+  defp may_move?(tenant_id, definition_id, operation, actor) do
+    ApiExample
+    |> Ash.Query.filter(api_definition_id == ^definition_id and operation == ^operation)
+    |> Ash.Query.limit(1)
+    |> Ash.read_one(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, %ApiExample{} = example} ->
+        Ash.can?({example, :update}, actor, tenant: tenant_id)
+
+      {:ok, nil} ->
+        false
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read an example of #{operation} of API definition #{definition_id} of " <>
+            "tenant #{tenant_id} to move one: #{inspect(error)}"
+        )
+
+        false
+    end
+  end
+
+  defp write_order(tenant_id, definition_id, operation, fun) do
+    with {:ok, %{rows: rows}} <-
+           SQL.query(
+             Repo,
+             """
+             SELECT id, position FROM pipeline_api_examples
+             WHERE tenant_id = $1 AND api_definition_id = $2 AND operation = $3
+             ORDER BY position, key
+             FOR UPDATE
+             """,
+             [Ecto.UUID.dump!(tenant_id), Ecto.UUID.dump!(definition_id), operation]
+           ),
+         ids = Enum.map(rows, fn [id, _position] -> Ecto.UUID.load!(id) end),
+         ordered when is_list(ordered) <- fun.(ids),
+         false <- unchanged?(rows, ids, ordered),
+         {:ok, _result} <-
+           SQL.query(
+             Repo,
+             """
+             UPDATE pipeline_api_examples AS examples
+             SET position = placed.place - 1
+             FROM unnest($1::uuid[]) WITH ORDINALITY AS placed(id, place)
+             WHERE examples.id = placed.id
+             """,
+             [Enum.map(ordered, &Ecto.UUID.dump!/1)]
+           ) do
+      :moved
+    else
+      true -> :unchanged
+      {:error, error} -> Repo.rollback(error)
+    end
+  end
+
+  # The same order, already numbered 0..n-1.
+  defp unchanged?(rows, ids, ordered) do
+    ids == ordered and
+      rows |> Enum.with_index() |> Enum.all?(fn {[_id, position], n} -> position == n end)
+  end
+
+  @doc """
+  Where the next new example of each operation lands, from `rows` (the
+  stored examples of one definition, anything with `operation` and
+  `position`): `%{operation => position}`, one past the operation's
+  highest; an operation without a row is not in it and starts at 0. For a
+  caller that makes many examples in one transaction and places them
+  itself (`place/2`, `ApiExamples.LandLast`).
+  """
+  @spec next_positions(Enumerable.t()) :: %{String.t() => non_neg_integer()}
+  def next_positions(rows) do
+    Enum.reduce(rows, %{}, fn %{operation: operation, position: position}, next ->
+      Map.update(next, operation, position + 1, &max(&1, position + 1))
+    end)
+  end
+
+  @doc """
+  The position a new example of `operation` takes from `next`
+  (`next_positions/1`) and `next` after it: `{position, next}`.
+  """
+  @spec place(%{String.t() => non_neg_integer()}, String.t()) ::
+          {non_neg_integer(), %{String.t() => non_neg_integer()}}
+  def place(next, operation) do
+    position = Map.get(next, operation, 0)
+    {position, Map.put(next, operation, position + 1)}
+  end
+
   # ---- Export ---------------------------------------------------------------------
 
   @doc """
   The tenant's examples for an export, by definition: `{:ok, %{definition
   id => [%{"operation", "key", "labels", "source"}]}}`, each list by
-  operation and key, or `:error` (logged). With `pins` (`%{id =>
-  revision}`, a pipeline release's), the revisions it pinned, read from
-  the versions; with nil, the stored rows.
+  operation, position and key (an import makes them in the list's order,
+  so a new definition's examples get the same order), or `:error`
+  (logged). With `pins` (a pipeline release's, `t:pins/0`: each id with
+  the revision and position it pinned, or the revision alone in a release
+  made before positions were), the revisions it pinned, read from the
+  versions, in the order it pinned; with nil, the stored rows.
   """
-  @spec for_export(String.t(), %{String.t() => pos_integer()} | nil) ::
+  @spec for_export(String.t(), pins() | nil) ::
           {:ok, %{String.t() => [map()]}} | :error
   def for_export(tenant_id, nil) do
     ApiExample
-    |> Ash.Query.sort(operation: :asc, key: :asc)
+    |> Ash.Query.sort(operation: :asc, position: :asc, key: :asc)
     |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
     |> case do
       {:ok, rows} ->

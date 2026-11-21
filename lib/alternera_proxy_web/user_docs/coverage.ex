@@ -89,7 +89,6 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
   @monitor_bar "proxy_monitor_live.html.heex"
   @search_bar "search_live.html.heex"
   @pipelines_bar "pipelines_live/index.html.heex"
-  @pipelines_executions_bar "pipelines_live/executions_tab.html.heex"
   @tests_bar "tests_live.html.heex"
   @settings_bar "settings_live.html.heex"
   @admin_bar "admin_live.html.heex"
@@ -300,32 +299,6 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       @pipelines_bar,
       "executions",
       "/pipelines?tab=executions",
-      :pipelines_executions,
-      "pipelines_live/executions_tab.html.heex"
-    ),
-    # The Executions tab's Traffic | Triggered | Async runs sub-tab, all in
-    # its section.
-    tab.(
-      :pipelines_executions_traffic,
-      @pipelines_executions_bar,
-      "traffic",
-      "/pipelines?pipelines_tab=executions",
-      :pipelines_executions,
-      "pipelines_live/executions_tab.html.heex"
-    ),
-    tab.(
-      :pipelines_executions_triggered,
-      @pipelines_executions_bar,
-      "triggered",
-      "/pipelines?pipelines_tab=executions&pipelines_source=triggered",
-      :pipelines_executions,
-      "pipelines_live/executions_tab.html.heex"
-    ),
-    tab.(
-      :pipelines_executions_async,
-      @pipelines_executions_bar,
-      "async",
-      "/pipelines?pipelines_tab=executions&pipelines_source=async",
       :pipelines_executions,
       "pipelines_live/executions_tab.html.heex"
     ),

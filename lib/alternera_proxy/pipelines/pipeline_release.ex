@@ -324,9 +324,11 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
     end
 
     attribute :pinned_examples, :map do
-      description "Every API example of the tenant when it was made: example id => revision " <>
-                    "(`ApiExamples`), what a Serve API step publishes on live traffic while it " <>
-                    "is active. Nil for a release made before examples were pinned."
+      description "Every API example of the tenant when it was made: example id => its " <>
+                    "revision and position (`ApiExamples.pin/0`; the revision alone in a " <>
+                    "release made before positions were pinned), what a Serve API step " <>
+                    "publishes on live traffic while it is active. Nil for a release made " <>
+                    "before examples were pinned."
     end
 
     attribute :pinned_definitions, :map do

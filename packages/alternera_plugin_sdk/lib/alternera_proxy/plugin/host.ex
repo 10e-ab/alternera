@@ -204,7 +204,8 @@ defmodule AlterneraProxy.Plugin.Host do
 
   @doc """
   `map` as YAML text, as the application writes YAML: `{:ok, text}`, or
-  `{:error, reason}` for a map it cannot write.
+  `{:error, reason}` for a map it cannot write. A `Jason.OrderedObject`
+  anywhere in `map` is written with its keys in the order it has.
   """
   @spec write_yaml(map()) :: {:ok, String.t()} | {:error, String.t()}
   def write_yaml(map), do: impl().write_yaml(map)
