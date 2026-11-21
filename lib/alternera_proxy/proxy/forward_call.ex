@@ -82,6 +82,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
+  alias AlterneraProxy.Proxy.GrantedProxyUsers
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Grammar, H1PoolForwarder}
   alias AlterneraProxy.Proxy.TraceContext
@@ -409,9 +410,12 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
     end
   end
 
-  # A grant removed after the step was saved fails the call (FR-045a).
+  # A grant removed after the step was saved fails the call (FR-045a). The
+  # grant is checked on every call against a per-node cache
+  # (`GrantedProxyUsers`): a revocation drops this node's entry at once;
+  # another node's entry stands until its `auth_cache_ttl_ms` runs out.
   defp granted_user(call) do
-    case ProxyUser.fetch_granted_proxy_user(call.tenant_id, call.proxy_user_id) do
+    case GrantedProxyUsers.fetch(call.tenant_id, call.proxy_user_id) do
       {:ok, user} ->
         {:ok, user}
 

@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runtime
   alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.SingleFlight
   # Evaluation-mode cache timings.
   #
   # `@eval_mode_ttl_ms` is a *revalidation trigger*, not a request-path cost:
@@ -233,21 +234,22 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   defp schedule_eval_mode_refresh(tenant_id, cache_key, expected_entry, now) do
     lock_key = {tenant_id, :eval_mode_refreshing}
 
-    if not in_error_retry_window?(tenant_id, now) and claim_refresh_slot(lock_key, now) do
-      start_refresh_task(tenant_id, cache_key, expected_entry, lock_key, now)
+    with false <- in_error_retry_window?(tenant_id, now),
+         {:ok, claim} <- claim_refresh_slot(lock_key, tenant_id) do
+      start_refresh_task(tenant_id, cache_key, expected_entry, claim, now)
     end
 
     :ok
   end
 
-  defp start_refresh_task(tenant_id, cache_key, expected_entry, lock_key, now) do
+  defp start_refresh_task(tenant_id, cache_key, expected_entry, claim, now) do
     start =
       try do
         Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, fn ->
           try do
             run_eval_mode_refresh(tenant_id, cache_key, expected_entry)
           after
-            :ets.delete(:pipelines_cache, lock_key)
+            SingleFlight.release(:pipelines_cache, claim)
           end
         end)
       catch
@@ -268,7 +270,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
       {:error, reason} ->
         # Release the slot so the next request can try again instead of
         # serving stale until the lock times out.
-        :ets.delete(:pipelines_cache, lock_key)
+        SingleFlight.release(:pipelines_cache, claim)
 
         Logger.warning(
           "Failed to start evaluation mode refresh for tenant #{tenant_id}: #{inspect(reason)}"
@@ -286,26 +288,17 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
 
   # Single-flight guard. Under load every concurrent request sees the same
   # expired entry; exactly one of them should turn that into a DB read.
-  #
-  # Probe with a read first: `:pipelines_cache` is read-concurrent with no
-  # write concurrency, so a failing `insert_new` on a held slot would still
-  # take the table-wide write lock — on every request, for the whole refresh
-  # window, stalling the pipelines/regex lookups that share the table.
-  defp claim_refresh_slot(lock_key, now) do
-    case :ets.lookup(:pipelines_cache, lock_key) do
-      [] ->
-        # `insert_new` still arbitrates racers on the absent case.
-        :ets.insert_new(:pipelines_cache, {lock_key, now})
-
-      [{^lock_key, started_at}] when now - started_at > @eval_mode_refresh_lock_ms ->
-        # Previous holder died without releasing. Two racers can both steal
-        # here; a duplicate refresh is idempotent, a wedged tenant is not.
-        :ets.insert(:pipelines_cache, {lock_key, now})
-        true
-
-      _ ->
-        false
-    end
+  # The claim has no owner: the request that takes it ends at once, and the
+  # refresh runs in a task started after it. A task killed before its
+  # `after` leaves the claim, taken over after `@eval_mode_refresh_lock_ms`.
+  # `SingleFlight` reads the row before `insert_new`, so a held slot does not
+  # take `:pipelines_cache`'s write lock on every request.
+  defp claim_refresh_slot(lock_key, tenant_id) do
+    SingleFlight.claim(:pipelines_cache, lock_key,
+      owner: nil,
+      max_age_ms: @eval_mode_refresh_lock_ms,
+      label: "tenant #{tenant_id}'s evaluation mode"
+    )
   end
 
   defp run_eval_mode_refresh(tenant_id, cache_key, expected_entry) do

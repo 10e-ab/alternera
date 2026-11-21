@@ -1533,6 +1533,18 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
     refute_received {:upstream_request, _}
   end
 
+  test "a grant removed after a call cached it fails the next call", ctx do
+    assert {{:ok, %{status: _}}, _} = via_call(ctx, "/cached")
+    assert_receive {:upstream_request, _}, 2_000
+
+    ctx.user
+    |> Ash.Changeset.for_update(:update, %{pipelines_may_act_as: false})
+    |> Ash.update!(authorize?: false)
+
+    assert {{:error, "not_found", _}, _} = via_call(ctx, "/revoked-after-cache")
+    refute_received {:upstream_request, _}
+  end
+
   test "a call as the exchange's own user (an Async step's run) needs no grant", ctx do
     ctx.user
     |> Ash.Changeset.for_update(:update, %{pipelines_may_act_as: false})

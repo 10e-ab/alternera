@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Proxy.IntrospectionCache
   alias AlterneraProxy.Proxy.JwksCache
+  alias AlterneraProxy.Proxy.TtlCache
   alias AlterneraProxy.Settings.Defaults
 
   @table :proxy_jwt_sign_in
@@ -79,15 +80,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
 
   @doc "Creates the cache table if it does not exist. Called with `Authenticator.init_cache/0`."
   @spec init_cache() :: :ok
-  def init_cache do
-    if :ets.info(@table, :size) == :undefined do
-      :ets.new(@table, [:set, :public, :named_table, {:read_concurrency, true}])
-    end
-
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
+  def init_cache, do: TtlCache.init(@table)
 
   @doc "The algorithms a token may be signed with."
   @spec algorithms() :: [String.t()]
@@ -495,10 +488,8 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   @doc "Drops one issuer's cached settings, mapped subjects and key set."
   @spec forget_issuer(String.t()) :: :ok
   def forget_issuer(issuer_id) do
-    if table?() do
-      :ets.delete(@table, {:issuer, issuer_id})
-      :ets.match_delete(@table, {{:subject, issuer_id, :_}, :_, :_})
-    end
+    TtlCache.delete(@table, {:issuer, issuer_id})
+    TtlCache.match_delete(@table, {{:subject, issuer_id, :_}, :_, :_})
 
     JwksCache.forget(issuer_id)
     IntrospectionCache.forget(issuer_id)
@@ -510,29 +501,21 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   """
   @spec forget_user(String.t()) :: :ok
   def forget_user(proxy_user_id) do
-    if table?() do
-      :ets.match_delete(@table, {{:subject, :_, :_}, %{proxy_user_id: proxy_user_id}, :_})
-      :ets.match_delete(@table, {{:subject, :_, :_}, nil, :_})
-    end
-
-    :ok
+    TtlCache.match_delete(@table, {{:subject, :_, :_}, %{proxy_user_id: proxy_user_id}, :_})
+    TtlCache.match_delete(@table, {{:subject, :_, :_}, nil, :_})
   end
 
   @doc "Drops what is cached for one tenant."
   @spec forget_tenant(String.t()) :: :ok
   def forget_tenant(tenant_id) do
-    if table?() do
-      :ets.match_delete(@table, {:_, %{tenant_id: tenant_id}, :_})
-      :ets.match_delete(@table, {{:subject, :_, :_}, nil, :_})
-    end
-
-    :ok
+    TtlCache.match_delete(@table, {:_, %{tenant_id: tenant_id}, :_})
+    TtlCache.match_delete(@table, {{:subject, :_, :_}, nil, :_})
   end
 
   @doc "Drops everything cached."
   @spec clear() :: :ok
   def clear do
-    if table?(), do: :ets.delete_all_objects(@table)
+    TtlCache.clear(@table)
     JwksCache.clear()
     IntrospectionCache.clear()
   end
@@ -597,28 +580,17 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   end
 
   defp cached(key, load) do
-    now = System.monotonic_time(:millisecond)
-
-    case table?() && :ets.lookup(@table, key) do
-      [{^key, value, expires_at}] when expires_at > now ->
+    case TtlCache.fetch(@table, key, Defaults.client_api_key_cache_ttl_ms(), load) do
+      {:ok, value} ->
         {:ok, value}
 
-      _ ->
-        case load.() do
-          {:ok, value} ->
-            if table?(),
-              do: :ets.insert(@table, {key, value, now + Defaults.client_api_key_cache_ttl_ms()})
+      {:error, error} ->
+        Logger.error(
+          "Could not read #{inspect(elem(key, 0))} to sign a request in with a JWT; " <>
+            "refused: #{inspect(error)}"
+        )
 
-            {:ok, value}
-
-          {:error, error} ->
-            Logger.error(
-              "Could not read #{inspect(elem(key, 0))} to sign a request in with a JWT; " <>
-                "refused: #{inspect(error)}"
-            )
-
-            {:unavailable, "lookup failed"}
-        end
+        {:unavailable, "lookup failed"}
     end
   rescue
     error ->
@@ -629,6 +601,4 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
 
       {:unavailable, "lookup failed"}
   end
-
-  defp table?, do: :ets.info(@table, :size) != :undefined
 end

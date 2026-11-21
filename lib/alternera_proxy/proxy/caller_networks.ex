@@ -29,21 +29,14 @@ defmodule AlterneraProxy.Proxy.CallerNetworks do
 
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.IpBlock
+  alias AlterneraProxy.Proxy.TtlCache
   alias AlterneraProxy.Settings.Defaults
 
   @table :proxy_caller_networks
 
   @doc "Creates the cache table if it does not exist. Called with `Authenticator.init_cache/0`."
   @spec init_cache() :: :ok
-  def init_cache do
-    if :ets.info(@table, :size) == :undefined do
-      :ets.new(@table, [:set, :public, :named_table, {:read_concurrency, true}])
-    end
-
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
+  def init_cache, do: TtlCache.init(@table)
 
   @doc """
   Whether proxy user `proxy_user_id` may call from `client_ip` (a string or
@@ -108,28 +101,19 @@ defmodule AlterneraProxy.Proxy.CallerNetworks do
 
   @doc "Drops the cached list of one proxy user."
   @spec forget_user(String.t()) :: :ok
-  def forget_user(proxy_user_id) do
-    if table?(), do: :ets.delete(@table, proxy_user_id)
-    :ok
-  end
+  def forget_user(proxy_user_id), do: TtlCache.delete(@table, proxy_user_id)
 
   @doc "Drops every cached list."
   @spec clear() :: :ok
-  def clear do
-    if table?(), do: :ets.delete_all_objects(@table)
-    :ok
-  end
+  def clear, do: TtlCache.clear(@table)
 
   defp entry(proxy_user_id) do
-    now = System.monotonic_time(:millisecond)
-
-    case table?() && :ets.lookup(@table, proxy_user_id) do
-      [{^proxy_user_id, entry, expires_at}] when expires_at > now -> {:ok, entry}
-      _ -> load(proxy_user_id, now)
-    end
+    TtlCache.fetch(@table, proxy_user_id, Defaults.client_api_key_cache_ttl_ms(), fn ->
+      load(proxy_user_id)
+    end)
   end
 
-  defp load(proxy_user_id, now) do
+  defp load(proxy_user_id) do
     ProxyUser
     |> Ash.Query.filter(id == ^proxy_user_id)
     |> Ash.Query.select([
@@ -163,13 +147,6 @@ defmodule AlterneraProxy.Proxy.CallerNetworks do
                 match: :any
               }
           end
-
-        if table?(),
-          do:
-            :ets.insert(
-              @table,
-              {proxy_user_id, entry, now + Defaults.client_api_key_cache_ttl_ms()}
-            )
 
         {:ok, entry}
 
@@ -210,6 +187,4 @@ defmodule AlterneraProxy.Proxy.CallerNetworks do
 
     if blocks == [] and entries != [], do: [:none], else: blocks
   end
-
-  defp table?, do: :ets.info(@table, :size) != :undefined
 end

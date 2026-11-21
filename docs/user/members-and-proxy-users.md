@@ -334,7 +334,8 @@ Three further switches, all off by default:
   pipeline made](recording.md#calls-a-pipeline-made)). Grant it to a user
   made for the purpose rather than to one a person or a client uses,
   because whoever writes a pipeline can then send requests with that
-  user's reach. Turning it off takes effect on the next call.
+  user's reach. Turning it off takes effect on the next call on the node
+that made the change, and on the other nodes within five minutes.
 
 ### Groups
 

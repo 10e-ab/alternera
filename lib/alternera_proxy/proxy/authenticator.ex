@@ -24,6 +24,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
   alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.CallerGroups
   alias AlterneraProxy.Proxy.CallerNetworks
+  alias AlterneraProxy.Proxy.GrantedProxyUsers
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.Settings.Defaults
@@ -89,6 +90,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
     create_named_table(auth_table)
     create_named_table(ip_table)
     CallerGroups.init_cache()
+    GrantedProxyUsers.init_cache()
     ApiKeySignIn.init_cache()
     CallerNetworks.init_cache()
     JwtSignIn.init_cache()
@@ -1207,8 +1209,8 @@ defmodule AlterneraProxy.Proxy.Authenticator do
 
   @doc """
   Invalidates all auth caches for a specific proxy user, its cached groups
-  (`CallerGroups`), API keys (`ApiKeySignIn`) and JWT subjects
-  (`JwtSignIn`) included.
+  (`CallerGroups`), pipeline grant (`GrantedProxyUsers`), API keys
+  (`ApiKeySignIn`) and JWT subjects (`JwtSignIn`) included.
   Forces re-authentication on next request to pick up version changes.
   """
   def invalidate_proxy_user_cache(proxy_user_id) do
@@ -1246,6 +1248,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
     end
 
     CallerGroups.forget(proxy_user_id)
+    GrantedProxyUsers.forget(proxy_user_id)
     ApiKeySignIn.forget_user(proxy_user_id)
     CallerNetworks.forget_user(proxy_user_id)
     JwtSignIn.forget_user(proxy_user_id)
@@ -1262,14 +1265,15 @@ defmodule AlterneraProxy.Proxy.Authenticator do
   be treated the same way.
 
   Node-local, like `invalidate_proxy_user_cache/1`. The cached groups
-  (`CallerGroups`), API keys (`ApiKeySignIn`) and JWT sign-in
-  (`JwtSignIn`) go with it.
+  (`CallerGroups`), pipeline grants (`GrantedProxyUsers`), API keys
+  (`ApiKeySignIn`) and JWT sign-in (`JwtSignIn`) go with it.
   """
   @spec clear_auth_cache() :: :ok | {:error, :no_auth_cache}
   def clear_auth_cache do
     auth_table = auth_table_name()
 
     CallerGroups.clear()
+    GrantedProxyUsers.clear()
     ApiKeySignIn.clear()
     CallerNetworks.clear()
     JwtSignIn.clear()
@@ -1335,7 +1339,8 @@ defmodule AlterneraProxy.Proxy.Authenticator do
 
   @doc """
   Invalidates all auth caches for every proxy user of a tenant, its cached
-  API keys (`ApiKeySignIn`) and JWT sign-in (`JwtSignIn`) included.
+  pipeline grants (`GrantedProxyUsers`), API keys (`ApiKeySignIn`) and JWT
+  sign-in (`JwtSignIn`) included.
 
   Called when a tenant's `disabled` flag flips (see
   `AlterneraProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange`) so the
@@ -1349,6 +1354,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
   the basic-auth per-request DB re-check (immediate) and the IP cache TTL.
   """
   def invalidate_tenant_cache(tenant_id) do
+    GrantedProxyUsers.forget_tenant(tenant_id)
     ApiKeySignIn.forget_tenant(tenant_id)
     JwtSignIn.forget_tenant(tenant_id)
     ip_table = ip_table_name()

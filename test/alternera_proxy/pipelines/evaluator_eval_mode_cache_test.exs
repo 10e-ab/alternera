@@ -46,6 +46,10 @@ defmodule AlterneraProxy.Pipelines.EvaluatorEvalModeCacheTest do
      retry: {tenant.id, :eval_mode_retry_after}}
   end
 
+  # A refresh claim (`SingleFlight`) taken `age_ms` ago, with no owner.
+  defp claim_row(lock, age_ms),
+    do: {lock, nil, System.monotonic_time(:millisecond) - age_ms, make_ref()}
+
   # Plant an entry aged `age_ms` in the past.
   defp plant(key, mode, age_ms) do
     :ets.insert(@table, {key, {mode, System.monotonic_time(:millisecond) - age_ms}})
@@ -117,7 +121,7 @@ defmodule AlterneraProxy.Pipelines.EvaluatorEvalModeCacheTest do
 
       # Hold the slot so the refresh cannot complete and re-arm the entry
       # between our calls; the entry therefore stays stale for all 20.
-      :ets.insert(@table, {ctx.lock, System.monotonic_time(:millisecond)})
+      :ets.insert(@table, claim_row(ctx.lock, 0))
       plant(ctx.key, @sentinel, @ttl_ms + 1_000)
 
       for _ <- 1..20 do
@@ -131,7 +135,7 @@ defmodule AlterneraProxy.Pipelines.EvaluatorEvalModeCacheTest do
       attach_refresh_telemetry()
 
       # A lock left behind by a task that was killed before its `after`.
-      :ets.insert(@table, {ctx.lock, System.monotonic_time(:millisecond) - @lock_ms - 1_000})
+      :ets.insert(@table, claim_row(ctx.lock, @lock_ms + 1_000))
       plant(ctx.key, @sentinel, @ttl_ms + 1_000)
 
       assert Pipelines.Evaluator.get_evaluation_mode(ctx.tenant.id) == @sentinel
@@ -220,7 +224,7 @@ defmodule AlterneraProxy.Pipelines.EvaluatorEvalModeCacheTest do
   describe "invalidation" do
     test "drops the entry and any in-flight refresh's slot", ctx do
       plant(ctx.key, @sentinel, 0)
-      :ets.insert(@table, {ctx.lock, System.monotonic_time(:millisecond)})
+      :ets.insert(@table, claim_row(ctx.lock, 0))
 
       Pipelines.Evaluator.invalidate_eval_mode_cache(ctx.tenant.id)
 

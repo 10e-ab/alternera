@@ -3229,7 +3229,12 @@ depth header among them; the proxy's framing headers are also written
 first, so `call_depth/1`, which takes the first, reads the proxy's), and
 the grant
 (`ProxyUser.fetch_granted_proxy_user/2`: of the tenant, active, with
-`pipelines_may_act_as`; otherwise `not_found`). A plugin's own call to a name it
+`pipelines_may_act_as`; otherwise `not_found`; read through
+`Proxy.GrantedProxyUsers`, which caches a granted user per tenant and user
+for `auth_cache_ttl_ms` (`Proxy.TtlCache`) and is dropped with the proxy
+user's and the tenant's auth caches, so a revoked grant fails the next
+call on this node and, on another node, once its entry expires). A plugin's
+own call to a name it
 claims (`upstream`, `Pipelines.OutboundCall`) has no grant: its `upstream` is
 checked instead, it acts as no proxy user, and the forwarder dials it where
 the plugin says
@@ -5644,7 +5649,8 @@ fetch.
 
 After an invalidation every request in flight misses at once, so one of
 them builds (`Engine.fill_pipelines/2`): it takes the lock row
-`{tenant_id, :pipelines_storing}` with `insert_new`, reads and prepares
+`{tenant_id, :pipelines_storing}` (`SingleFlight.claim/3`, owned by its
+pid, read before `insert_new` so a held lock costs no write lock), reads and prepares
 the list, stores it under a new key and casts `{:sweep_pipelines, key}`
 to the engine, which erases the tenant's keys stored before that one. Keys
 are numbered in the order they are stored and the row only moves to a
@@ -5654,7 +5660,10 @@ The others poll every 2 ms for the stored list, and one that waited
 2,000 ms takes the list last served to the tenant on this node, logged
 at warning, and only with none reads a list of its own and stores
 nothing (every waiter reading at once was the herd a slow build made); a
-lock a builder left behind is taken over after 5,000 ms. A read that
+lock a builder left behind is taken over by the next waiter that finds the
+builder dead, and after 5,000 ms whatever the builder (one
+`:ets.select_replace/2` on the row seen, so one waiter takes it and logs
+the takeover at warning). A read that
 fails is logged and not cached, so a database blip during a fill cannot
 stand as "no pipelines" until the tenant's next write; the lock is freed,
 and the next waiter tries.
@@ -5901,8 +5910,9 @@ it is still served immediately while a supervised task rebuilds it off
 the request path, and only past fifteen minutes, a tenant idle that long,
 does the caller pay for the compilation-status read, falling back to the
 stale mode if that read fails. One refresh at a time per tenant, through
-a slot that becomes stealable after thirty seconds so a killed task
-cannot wedge the tenant, and the refresh writes only if the entry it set
+a `SingleFlight` claim with no owner (the request that takes it ends at
+once; the task starts after it) that is taken over after thirty seconds
+so a killed task cannot wedge the tenant, and the refresh writes only if the entry it set
 out to replace is still the one in the table, so an activation that
 landed meanwhile is never overwritten by an older read. A mode that
 actually changed also drops the per-host "any pipeline matches" verdicts,
@@ -9476,7 +9486,17 @@ bounded exactly as a migrated one; else under any host. The index is its
 own tuple element so the interpreted path reads it with
 `:ets.lookup_element/4` and asks `Index.any_for?/2` before copying the
 list: a host no test can match answers `:no_host_tests` without reading a
-test. The generation counter and the loading slot guard the row as before.
+test. The generation counter and the loading slot guard the row: on a
+miss one process claims `{:loading, tenant_id}` (`SingleFlight.claim/3`,
+owned by its pid), reads the list and stores it unless the generation
+moved while it read; the others poll every 2 ms until 500 ms after their
+first try, then read the list themselves and store it the same way. A
+step timeout kills the task a request runs in, and a claimer killed
+mid-read never runs the `after` that frees its claim: a waiter that finds
+the claimer dead takes the claim over and loads the list. A waiter that
+finds no claim and no list (the claimer's list went stale) claims and
+loads itself; one that loses that claim to another waiter goes on waiting
+against the same 500 ms deadline.
 
 The per-host no-match cache, `:test_no_match_cache`, keyed
 `{tenant_id, host, version_override}`, is checked first on every request

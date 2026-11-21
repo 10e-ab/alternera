@@ -50,6 +50,7 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Proxy.Interceptors.TestHook
+  alias AlterneraProxy.SingleFlight
 
   alias AlterneraProxy.Testing.{
     ConditionEvaluator,
@@ -339,53 +340,73 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   end
 
   # Load the test list and its host index with thundering herd protection.
-  # Only one process per tenant queries the DB; others wait for the cached result.
+  # Only one process per tenant queries the DB (it claims `{:loading,
+  # tenant_id}` through `SingleFlight`); the others wait for the cached
+  # result. A claimer killed mid-read (a step timeout kills the task a
+  # request runs in) leaves its claim behind, since its `after` does not
+  # run; `SingleFlight` hands such a claim to the next waiter that finds its
+  # owner dead. A waiter whose claimer finished without caching (its list
+  # went stale) finds no claim and loads itself. Every waiter keeps the one
+  # deadline it started with, 500 ms on, however often it tries to claim:
+  # past it, it reads the list itself.
+  @test_list_wait_ms 500
+
   defp load_test_list(tenant_id) do
     ensure_test_list_cache()
+    load_test_list(tenant_id, System.monotonic_time(:millisecond) + @test_list_wait_ms)
+  end
+
+  defp load_test_list(tenant_id, deadline) do
+    case :ets.lookup(@test_list_cache, tenant_id) do
+      [{^tenant_id, tests, index}] when is_list(tests) ->
+        {tests, index}
+
+      _ ->
+        case SingleFlight.claim(@test_list_cache, {:loading, tenant_id},
+               label: "tenant #{tenant_id}'s test list"
+             ) do
+          {:ok, claim} ->
+            try do
+              fetch_and_store_test_list(tenant_id)
+            after
+              SingleFlight.release(@test_list_cache, claim)
+            end
+
+          :held ->
+            await_test_list_cache(tenant_id, deadline)
+        end
+    end
+  end
+
+  # The generation is read BEFORE the read: if a write invalidates the tenant
+  # while the query runs, this list predates the commit and must not become
+  # the cache.
+  defp fetch_and_store_test_list(tenant_id) do
+    gen = current_generation(tenant_id)
+    entry = fetch_test_list(tenant_id)
+    _ = store_test_list_if_current(tenant_id, gen, entry)
+    entry
+  end
+
+  # Wait for the claimer to cache the list, until `deadline`.
+  defp await_test_list_cache(tenant_id, deadline) do
+    Process.sleep(2)
 
     case :ets.lookup(@test_list_cache, tenant_id) do
       [{^tenant_id, tests, index}] when is_list(tests) ->
         {tests, index}
 
       _ ->
-        # Try to claim the loading slot for this tenant
-        loading_key = {:loading, tenant_id}
+        cond do
+          System.monotonic_time(:millisecond) >= deadline ->
+            fetch_and_store_test_list(tenant_id)
 
-        if :ets.insert_new(@test_list_cache, {loading_key, true}) do
-          # We won the race - fetch from DB. The generation is read BEFORE the
-          # read: if a write invalidates the tenant while the query runs, this
-          # list predates the commit and must not become the cache.
-          gen = current_generation(tenant_id)
+          SingleFlight.claimed?(@test_list_cache, {:loading, tenant_id}) ->
+            await_test_list_cache(tenant_id, deadline)
 
-          try do
-            entry = fetch_test_list(tenant_id)
-            _ = store_test_list_if_current(tenant_id, gen, entry)
-            entry
-          after
-            :ets.delete(@test_list_cache, loading_key)
-          end
-        else
-          # Another process is loading - wait for cached result
-          await_test_list_cache(tenant_id, _remaining_ms = 500)
+          true ->
+            load_test_list(tenant_id, deadline)
         end
-    end
-  end
-
-  # Wait for another process to populate the test list cache
-  defp await_test_list_cache(tenant_id, remaining) when remaining <= 0 do
-    # Timed out - check once more, then query DB directly as last resort
-    case :ets.lookup(@test_list_cache, tenant_id) do
-      [{^tenant_id, tests, index}] when is_list(tests) -> {tests, index}
-      _ -> fetch_test_list(tenant_id)
-    end
-  end
-
-  defp await_test_list_cache(tenant_id, remaining) do
-    Process.sleep(2)
-
-    case :ets.lookup(@test_list_cache, tenant_id) do
-      [{^tenant_id, tests, index}] when is_list(tests) -> {tests, index}
-      _ -> await_test_list_cache(tenant_id, remaining - 2)
     end
   end
 

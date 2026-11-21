@@ -24,6 +24,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   alias AlterneraProxy.Proxy.CallerGroups
   alias AlterneraProxy.Proxy.RecordingRetry
   alias AlterneraProxy.Proxy.RecordingTasks
+  alias AlterneraProxy.SingleFlight
   alias AlterneraProxy.TrafficRepo
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -623,12 +624,13 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # erase makes the VM scan every process, and a request that had just read
   # the row found its list gone and missed again, so the burst fed itself.
   #
-  # The lock is a row of its own, `{tenant_id, :pipelines_storing}`, taken
-  # with `insert_new` and holding the builder's token; one a builder left
-  # behind (it died between taking and freeing it) is taken over after
-  # 5,000 ms. `Pipelines.Cache.clear/2` deletes the lock before
+  # The lock is a row of its own, `{tenant_id, :pipelines_storing}`, a
+  # `SingleFlight` claim owned by the builder; one a builder left behind (it
+  # was killed between taking and freeing it) is taken over as soon as a
+  # waiter finds the builder dead, and after 5,000 ms whatever its builder.
+  # `Pipelines.Cache.clear/2` deletes the lock before
   # the list's row, so a builder that read the database before a save
-  # finds its token gone once it has stored, and takes its list back out:
+  # finds its claim gone once it has stored, and takes its list back out:
   # it never stands for pipelines a save has changed. A waiter that sees
   # neither a list nor a lock (the build failed, or was cleared) tries to
   # build itself; one that waited 2,000 ms takes the list last stored, and
@@ -640,29 +642,26 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # request is refused (`:unread`): a tenant's auth and routing pipelines
   # are never all skipped at once.
   defp fill_pipelines(tenant_id, deadline) do
-    lock = {tenant_id, :pipelines_storing}
-    token = make_ref()
-
     # The wait loops through `await_pipelines/2` and back here, so neither
     # function rescues around the call that continues it.
-    case take_store_lock(lock, token, System.monotonic_time(:millisecond)) do
-      :taken -> build_and_store(tenant_id, lock, token)
+    case take_store_lock(tenant_id) do
+      {:ok, claim} -> build_and_store(tenant_id, claim)
       :held -> await_pipelines(tenant_id, deadline)
       :no_table -> build_pipelines(tenant_id)
     end
   end
 
-  defp build_and_store(tenant_id, lock, token) do
+  defp build_and_store(tenant_id, claim) do
     case read_pipelines(tenant_id) do
       {:ok, prepared} ->
-        store_pipelines(tenant_id, prepared, lock, token)
+        store_pipelines(tenant_id, prepared, claim)
         prepared
 
       :error ->
         last_served(tenant_id)
     end
   after
-    :ets.match_delete(:pipelines_cache, {lock, :_, token})
+    SingleFlight.release(:pipelines_cache, claim)
   end
 
   defp await_pipelines(tenant_id, deadline) do
@@ -810,26 +809,14 @@ defmodule AlterneraProxy.Pipelines.Engine do
     ArgumentError -> true
   end
 
-  defp take_store_lock(lock, token, now) do
-    cond do
-      :ets.insert_new(:pipelines_cache, {lock, now, token}) ->
-        :taken
-
-      match?(
-        [{^lock, taken, _held_by}] when now - taken > @store_lock_ms,
-        :ets.lookup(:pipelines_cache, lock)
-      ) ->
-        :ets.insert(:pipelines_cache, {lock, now, token})
-        :taken
-
-      true ->
-        :held
-    end
+  defp take_store_lock(tenant_id) do
+    SingleFlight.claim(:pipelines_cache, {tenant_id, :pipelines_storing},
+      max_age_ms: @store_lock_ms,
+      label: "tenant #{tenant_id}'s pipelines"
+    )
   rescue
     ArgumentError ->
-      Logger.error(
-        "Pipelines cache table is missing; tenant #{elem(lock, 0)}'s list is not cached"
-      )
+      Logger.error("Pipelines cache table is missing; tenant #{tenant_id}'s list is not cached")
 
       :no_table
   end
@@ -840,22 +827,21 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # the requests that missed together after an invalidation.
   #
   # Stored first, then checked: a clear deletes the lock before the row, so
-  # a lock still holding `token` after the row is in means no clear came in
-  # between, and a lock gone means one did and the row goes again.
-  defp store_pipelines(tenant_id, prepared, lock, token) do
+  # a lock still holding `claim` after the row is in means no clear came in
+  # between, and a lock gone (or taken over) means one did and the row goes
+  # again.
+  defp store_pipelines(tenant_id, prepared, claim) do
     key = {__MODULE__, :pipelines, tenant_id, System.unique_integer([:positive, :monotonic])}
     row = {{tenant_id, :pipelines}, {:persistent_term, key}}
     :persistent_term.put(key, prepared)
     :ets.insert(:pipelines_cache, row)
 
-    case :ets.lookup(:pipelines_cache, lock) do
-      [{^lock, _taken, ^token}] ->
-        :ets.insert(:pipelines_cache, {{tenant_id, :pipelines_served}, key})
-        GenServer.cast(server_name(), {:sweep_pipelines, key})
-
-      _cleared ->
-        :ets.delete_object(:pipelines_cache, row)
-        :persistent_term.erase(key)
+    if SingleFlight.held?(:pipelines_cache, claim) do
+      :ets.insert(:pipelines_cache, {{tenant_id, :pipelines_served}, key})
+      GenServer.cast(server_name(), {:sweep_pipelines, key})
+    else
+      :ets.delete_object(:pipelines_cache, row)
+      :persistent_term.erase(key)
     end
   end
 

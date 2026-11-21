@@ -48,7 +48,8 @@ settings that the rest of the system reads.
   with that role, may change it) is one a pipeline's Request step may
   call the forward side as, in process and without its credential
   (<<request-steps>>); `ProxyUser.granted_proxy_users/1` and
-  `fetch_granted_proxy_user/2` read the grant.
+  `fetch_granted_proxy_user/2` read the grant; a Request step's call reads
+  it through `Proxy.GrantedProxyUsers`, cached like the groups below.
   `groups` (default `[]`, at most 32 names of the form
   `^[a-z0-9][a-z0-9._-]{0,63}$`) are what a pipeline's `caller_group`
   condition matches; `Proxy.CallerGroups` caches them per user and
@@ -574,6 +575,10 @@ case differs per cache:
 | The `SiteCache` periodic reload, `cache_refresh_ms`, thirty seconds by
   default.
 
+| Caller groups and the pipeline grant (`Proxy.CallerGroups`,
+  `Proxy.GrantedProxyUsers`)
+| `auth_cache_ttl_ms`, as IP authentication.
+
 | Reverse-site API keys, trusted issuers and token subjects
   (`Proxy.ApiKeySignIn`, `Proxy.JwtSignIn`)
 | `client_api_key_cache_ttl_ms` under `:cache_ttls`, thirty seconds by
@@ -598,6 +603,17 @@ case differs per cache:
 | `settings_refresh_ms`, five minutes by default, plus the forward
   listener's thirty-second sweep. See below.
 |===
+
+`Proxy.CallerGroups`, `Proxy.GrantedProxyUsers`, `Proxy.CallerNetworks`,
+`Proxy.ApiKeySignIn` and `Proxy.JwtSignIn` keep their entries in
+`Proxy.TtlCache`, one named ETS table each, rows `{key, value,
+expires_at}`. A hook's drop can land while a request is reading the row it
+changes: the drop finds nothing, and the request would then store what it
+read before the write, for a whole TTL on this node too. Each table
+therefore keeps a generation row that every drop bumps before it deletes;
+`TtlCache.fetch/4` reads it before the load, stores, and reads it again,
+and takes its row back out if it moved. A drop that bumps after that
+second read deletes after it, so it removes the row itself.
 
 Re-enabling propagates the same way.
 

@@ -10,8 +10,8 @@ defmodule AlterneraProxy.Proxy.CallerGroups do
   HTTP/2 handler), and a request's groups are needed only where pipelines
   run.
 
-  The groups are read from `ProxyUser` and cached per proxy user in an ETS
-  table for `auth_cache_ttl_ms`, as the authentication decisions are.
+  The groups are read from `ProxyUser` and cached per proxy user (`TtlCache`)
+  for `auth_cache_ttl_ms`, as the authentication decisions are.
   `Authenticator.invalidate_proxy_user_cache/1` drops a user's entry when the
   user changes, so a group taken away applies on the next request on this
   node. Other nodes keep their entry until the TTL runs out, as they keep
@@ -29,22 +29,14 @@ defmodule AlterneraProxy.Proxy.CallerGroups do
 
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Proxy.TtlCache
   alias AlterneraProxy.Settings.Defaults
 
   @table :proxy_caller_groups_cache
 
   @doc "Creates the cache table if it does not exist. Called with `Authenticator.init_cache/0`."
   @spec init_cache() :: :ok
-  def init_cache do
-    if :ets.info(@table, :size) == :undefined do
-      :ets.new(@table, [:set, :public, :named_table, {:read_concurrency, true}])
-    end
-
-    :ok
-  rescue
-    # Two callers racing to create the table: the loser finds it made.
-    ArgumentError -> :ok
-  end
+  def init_cache, do: TtlCache.init(@table)
 
   @doc """
   `request` with `auth_info.groups` set: the groups of its proxy user, `[]`
@@ -74,41 +66,32 @@ defmodule AlterneraProxy.Proxy.CallerGroups do
 
   @doc "Drops the cached groups of one proxy user."
   @spec forget(String.t()) :: :ok
-  def forget(proxy_user_id) do
-    if table?(), do: :ets.delete(@table, proxy_user_id)
-    :ok
-  end
+  def forget(proxy_user_id), do: TtlCache.delete(@table, proxy_user_id)
 
   @doc "Drops every cached entry."
   @spec clear() :: :ok
-  def clear do
-    if table?(), do: :ets.delete_all_objects(@table)
-    :ok
-  end
+  def clear, do: TtlCache.clear(@table)
 
   defp cached(proxy_user_id) do
-    now = System.monotonic_time(:millisecond)
-
-    case table?() && :ets.lookup(@table, proxy_user_id) do
-      [{^proxy_user_id, groups, expires_at}] when expires_at > now ->
-        groups
-
-      _ ->
-        load(proxy_user_id, now)
+    case TtlCache.fetch(@table, proxy_user_id, Defaults.auth_cache_ttl_ms(), fn ->
+           load(proxy_user_id)
+         end) do
+      {:ok, groups} -> groups
+      :unread -> []
     end
   end
 
-  defp load(proxy_user_id, now) do
+  defp load(proxy_user_id) do
     case Ash.get(ProxyUser, proxy_user_id,
            actor: AlterneraProxy.SystemActor.new(),
            authorize?: false,
            not_found_error?: false
          ) do
       {:ok, %ProxyUser{groups: groups}} ->
-        put(proxy_user_id, groups, now)
+        {:ok, groups}
 
       {:ok, nil} ->
-        put(proxy_user_id, [], now)
+        {:ok, []}
 
       {:error, error} ->
         Logger.error(
@@ -116,7 +99,7 @@ defmodule AlterneraProxy.Proxy.CallerGroups do
             "the request has none: #{inspect(error)}"
         )
 
-        []
+        :unread
     end
   rescue
     error ->
@@ -125,16 +108,6 @@ defmodule AlterneraProxy.Proxy.CallerGroups do
           "the request has none: #{Exception.message(error)}"
       )
 
-      []
+      :unread
   end
-
-  defp put(proxy_user_id, groups, now) do
-    if table?() do
-      :ets.insert(@table, {proxy_user_id, groups, now + Defaults.auth_cache_ttl_ms()})
-    end
-
-    groups
-  end
-
-  defp table?, do: :ets.info(@table, :size) != :undefined
 end

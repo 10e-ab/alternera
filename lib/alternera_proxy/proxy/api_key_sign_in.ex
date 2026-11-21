@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   `reverse_site_ids`).
 
   Keys are looked up by their SHA-256 and cached in the ETS table
-  `:proxy_api_key_sign_in` for `client_api_key_cache_ttl_ms` (30 seconds by
+  `:proxy_api_key_sign_in` (`TtlCache`) for `client_api_key_cache_ttl_ms` (30 seconds by
   default): shorter than the forward door's `auth_cache_ttl_ms`, because
   that is how long another node keeps signing in a revoked key. `forget_user/1`
   (through `Authenticator.invalidate_proxy_user_cache/1`, which every change
@@ -38,6 +38,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   require Ash.Query
 
   alias AlterneraProxy.Accounts.ProxyUserApiKey
+  alias AlterneraProxy.Proxy.TtlCache
   alias AlterneraProxy.Settings.Defaults
 
   @table :proxy_api_key_sign_in
@@ -53,15 +54,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
 
   @doc "Creates the cache table if it does not exist. Called with `Authenticator.init_cache/0`."
   @spec init_cache() :: :ok
-  def init_cache do
-    if :ets.info(@table, :size) == :undefined do
-      :ets.new(@table, [:set, :public, :named_table, {:read_concurrency, true}])
-    end
-
-    :ok
-  rescue
-    ArgumentError -> :ok
-  end
+  def init_cache, do: TtlCache.init(@table)
 
   @doc """
   The API key a request with `headers` (lower-case names) presents at the
@@ -102,24 +95,17 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
 
   @doc "Drops the cached keys of one proxy user."
   @spec forget_user(String.t()) :: :ok
-  def forget_user(proxy_user_id) do
-    if table?(), do: :ets.match_delete(@table, {:_, %{proxy_user_id: proxy_user_id}, :_})
-    :ok
-  end
+  def forget_user(proxy_user_id),
+    do: TtlCache.match_delete(@table, {:_, %{proxy_user_id: proxy_user_id}, :_})
 
   @doc "Drops the cached keys of every proxy user of one tenant."
   @spec forget_tenant(String.t()) :: :ok
-  def forget_tenant(tenant_id) do
-    if table?(), do: :ets.match_delete(@table, {:_, %{tenant_id: tenant_id}, :_})
-    :ok
-  end
+  def forget_tenant(tenant_id),
+    do: TtlCache.match_delete(@table, {:_, %{tenant_id: tenant_id}, :_})
 
   @doc "Drops every cached key."
   @spec clear() :: :ok
-  def clear do
-    if table?(), do: :ets.delete_all_objects(@table)
-    :ok
-  end
+  def clear, do: TtlCache.clear(@table)
 
   # The key the request presents in `header`, or nil. From Authorization only
   # a Bearer credential is read; from any header only a value carrying the
@@ -254,31 +240,22 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
 
   # Keyed by the key's hash, or by `{:key_id, id}` for a token's key.
   defp cached(cache_key) do
-    now = System.monotonic_time(:millisecond)
-
-    case table?() && :ets.lookup(@table, cache_key) do
-      [{^cache_key, entry, expires_at}] when expires_at > now -> {:ok, entry}
-      _ -> load(cache_key, now)
-    end
+    TtlCache.fetch(@table, cache_key, Defaults.client_api_key_cache_ttl_ms(), fn ->
+      load(cache_key)
+    end)
   end
 
   defp key_query({:key_id, id}), do: Ash.Query.filter(ProxyUserApiKey, id == ^id)
   defp key_query(hash), do: Ash.Query.filter(ProxyUserApiKey, key_hash == ^hash)
 
-  defp load(cache_key, now) do
+  defp load(cache_key) do
     cache_key
     |> key_query()
     |> Ash.Query.load(proxy_user: [:tenant])
     |> Ash.read(actor: AlterneraProxy.SystemActor.new(), authorize?: false)
     |> case do
       {:ok, [key]} ->
-        entry = entry_of(key)
-
-        if table?(),
-          do:
-            :ets.insert(@table, {cache_key, entry, now + Defaults.client_api_key_cache_ttl_ms()})
-
-        {:ok, entry}
+        {:ok, entry_of(key)}
 
       {:ok, []} ->
         {:error, "unknown key"}
@@ -311,6 +288,4 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
       token_scopes: user.token_scopes || []
     }
   end
-
-  defp table?, do: :ets.info(@table, :size) != :undefined
 end

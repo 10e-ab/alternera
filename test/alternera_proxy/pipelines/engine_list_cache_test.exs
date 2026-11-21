@@ -137,7 +137,7 @@ defmodule AlterneraProxy.Pipelines.EngineListCacheTest do
 
   test "a request waits for the list another is building", %{tenant_id: tenant_id} do
     lock = {tenant_id, :pipelines_storing}
-    :ets.insert(:pipelines_cache, {lock, System.monotonic_time(:millisecond), make_ref()})
+    :ets.insert(:pipelines_cache, {lock, self(), System.monotonic_time(:millisecond), make_ref()})
     waiter = in_task(fn -> Engine.tenant_pipelines(tenant_id) end)
 
     Process.sleep(20)
@@ -151,7 +151,7 @@ defmodule AlterneraProxy.Pipelines.EngineListCacheTest do
 
   test "a clear drops the lock of a build in flight, and a waiter builds", %{tenant_id: tenant_id} do
     lock = {tenant_id, :pipelines_storing}
-    :ets.insert(:pipelines_cache, {lock, System.monotonic_time(:millisecond), make_ref()})
+    :ets.insert(:pipelines_cache, {lock, self(), System.monotonic_time(:millisecond), make_ref()})
     waiter = in_task(fn -> Engine.tenant_pipelines(tenant_id) end)
 
     Process.sleep(20)
@@ -218,7 +218,12 @@ defmodule AlterneraProxy.Pipelines.EngineListCacheTest do
       # Another builder holds the lock and never stores: after its wait this
       # request reads a list of its own, which no cache row stands for.
       lock = {tenant_id, :pipelines_storing}
-      :ets.insert(:pipelines_cache, {lock, System.monotonic_time(:millisecond), make_ref()})
+
+      :ets.insert(
+        :pipelines_cache,
+        {lock, self(), System.monotonic_time(:millisecond), make_ref()}
+      )
+
       on_exit(fn -> :ets.delete(:pipelines_cache, lock) end)
 
       assert Pipelines.Evaluator.has_pipelines_for_host?(tenant_id, "cached.example.com") ==
