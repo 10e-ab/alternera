@@ -277,21 +277,27 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
       out emits `[:alternera_proxy, :streaming, :h1_pool, :checkout_full]`
       instead, the retry's included, so every caller of the pool counts the
       requests a full pool turned away.
+    * `:deadline` — monotonic ms by which each checkout must end, a Request
+      step's call's (`H1PoolForwarder`). Every checkout, the one after a
+      `{:retry, _}` included, waits the least of `checkout_timeout_ms` and the
+      time left to it, and one the deadline shortened emits no
+      `checkout_full` when it times out: the deadline ended it, not the pool.
   """
   @spec transaction(pid(), (H1Connection.t() -> fun_result()), pos_integer(), keyword()) ::
           {:ok, term()} | {:error, :pool_full | :noproc | term()}
   def transaction(pool_pid, fun, checkout_timeout_ms \\ @default_checkout_timeout_ms, opts \\ [])
       when is_function(fun, 1) do
     meta = Keyword.get(opts, :checkout_meta)
+    wait = {checkout_timeout_ms, Keyword.get(opts, :deadline)}
 
-    case do_transaction(pool_pid, fun, checkout_timeout_ms, _retries_left = 1, meta) do
+    case do_transaction(pool_pid, fun, wait, _retries_left = 1, meta) do
       {:error, :noproc} = error ->
         case Keyword.get(opts, :reacquire) do
           nil ->
             error
 
           reacquire when is_function(reacquire, 0) ->
-            reacquire_and_run(reacquire, fun, checkout_timeout_ms, meta)
+            reacquire_and_run(reacquire, fun, wait, meta)
         end
 
       other ->
@@ -299,7 +305,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
     end
   end
 
-  defp reacquire_and_run(reacquire, fun, checkout_timeout_ms, meta) do
+  defp reacquire_and_run(reacquire, fun, wait, meta) do
     case reacquire.() do
       {:ok, fresh_pool} ->
         Logger.warning(
@@ -307,14 +313,24 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
             "and running the exchange once"
         )
 
-        do_transaction(fresh_pool, fun, checkout_timeout_ms, _retries_left = 1, meta)
+        do_transaction(fresh_pool, fun, wait, _retries_left = 1, meta)
 
       {:error, _} = error ->
         error
     end
   end
 
-  defp do_transaction(pool_pid, fun, checkout_timeout_ms, retries_left, meta) do
+  # The wait for this checkout, recomputed per checkout so a retry's gets
+  # only what is left of a deadline, and whether the deadline shortened it.
+  defp checkout_wait({timeout, nil}), do: {timeout, false}
+
+  defp checkout_wait({timeout, deadline}) do
+    left = max(deadline - System.monotonic_time(:millisecond), 0)
+    if left < timeout, do: {left, true}, else: {timeout, false}
+  end
+
+  defp do_transaction(pool_pid, fun, wait, retries_left, meta) do
+    {checkout_timeout_ms, deadline_cut?} = checkout_wait(wait)
     H1PoolSweeper.mark_activity(pool_pid)
     H1PoolSweeper.mark_busy(pool_pid)
     queued_at = System.monotonic_time(:microsecond)
@@ -344,7 +360,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
           case do_transaction(
                  pool_pid,
                  fun,
-                 checkout_timeout_ms,
+                 wait,
                  retries_left - 1,
                  retry_meta(meta)
                ) do
@@ -369,7 +385,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
       # pool is gone. Collapse the latter to `:noproc` so callers have ONE
       # shape that means "nothing was sent — re-acquire and retry".
       :exit, {:timeout, {NimblePool, :checkout, _}} ->
-        emit_checkout_full(meta)
+        # A wait a deadline shortened ended on that deadline, not on a full
+        # pool. `NimblePool.checkout!/4` with 0 left times out at once.
+        unless deadline_cut?, do: emit_checkout_full(meta)
         {:error, :pool_full}
 
       :exit, {pool_gone, {NimblePool, :checkout, _}} ->

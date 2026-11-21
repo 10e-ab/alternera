@@ -81,6 +81,84 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionGateTest do
     assert {:ok, :held} = Task.await(holder)
   end
 
+  # A Request step's call dials under its deadline (`put_dial_deadline/2`):
+  # the wait for a slot ends there, well before the gate's own wait.
+  test "a dial deadline ends the wait for a slot before the gate's own wait" do
+    put_gate_env(1, 5_000)
+    test = self()
+
+    holder =
+      Task.async(fn ->
+        H1Connection.with_tls_connect_gate(fn ->
+          send(test, :holding)
+
+          receive do
+            :release -> {:ok, :held}
+          end
+        end)
+      end)
+
+    assert_receive :holding
+    handler = "gate-dial-deadline-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:alternera_proxy, :streaming, :tls_connect_gate, :shed],
+      fn _event, _measurements, _meta, pid -> send(pid, :gate_shed) end,
+      test
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+    started = System.monotonic_time(:millisecond)
+
+    log =
+      capture_log(fn ->
+        assert {:error, :connect_gate_timeout} =
+                 H1Connection.with_tls_connect_gate(
+                   fn -> {:ok, :never_runs} end,
+                   nil,
+                   started + 100
+                 )
+      end)
+
+    assert System.monotonic_time(:millisecond) - started < 1_000
+    # The dial's deadline ended the wait, not the gate: no shed counted.
+    refute_received :gate_shed
+    refute log =~ "shedding connect"
+
+    send(holder.pid, :release)
+    assert {:ok, :held} = Task.await(holder)
+  end
+
+  test "a dial deadline is the dial's own: a connected worker takes none" do
+    conn = H1Connection.new(host: "example.test", port: 443, scheme: :https)
+    deadline = System.monotonic_time(:millisecond) + 1_000
+
+    assert %H1Connection{dial_deadline: ^deadline} =
+             H1Connection.put_dial_deadline(conn, deadline)
+
+    assert %H1Connection{dial_deadline: nil} = H1Connection.put_dial_deadline(conn, nil)
+
+    connected = %{conn | socket: :a_socket}
+    assert %H1Connection{dial_deadline: nil} = H1Connection.put_dial_deadline(connected, deadline)
+  end
+
+  test "the dial clears its deadline, whatever its outcome" do
+    {:ok, closed} = :gen_tcp.listen(0, [:binary])
+    {:ok, port} = :inet.port(closed)
+    :gen_tcp.close(closed)
+
+    conn =
+      [host: "127.0.0.1", port: port, scheme: :http]
+      |> H1Connection.new()
+      |> H1Connection.put_dial_deadline(System.monotonic_time(:millisecond) + 1_000)
+
+    capture_log(fn ->
+      assert {:error, _reason, %H1Connection{dial_deadline: nil}} =
+               H1Connection.send_request_head(conn, "GET / HTTP/1.1\r\n", "Host: x\r\n\r\n")
+    end)
+  end
+
   test "releases the slot when the connect fun raises" do
     put_gate_env(1, 200)
 

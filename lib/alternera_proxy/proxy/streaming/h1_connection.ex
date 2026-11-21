@@ -90,7 +90,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     # (a middlebox may have silently reaped it without a FIN), and (b) let
     # the forwarder distinguish a reused connection from a fresh one so it
     # can retry an idempotent request on a half-open-connection timeout.
-    idle_since_ms: nil
+    idle_since_ms: nil,
+    # When the next dial must be done, in monotonic ms (`put_dial_deadline/2`),
+    # or `nil`. Bounds the TCP connect, the wait for a TLS connect gate slot
+    # and the handshake, each below its own timeout; cleared by the dial.
+    dial_deadline: nil
   ]
 
   @type t :: %__MODULE__{}
@@ -609,15 +613,31 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   @spec connect(t()) :: {:ok, t()} | {:error, term(), t()}
   def connect(%__MODULE__{} = conn), do: ensure_connected(conn)
 
+  @doc """
+  Bounds the next dial of an unconnected `conn` by `deadline` (monotonic
+  ms): its TCP connect, its wait for a TLS connect gate slot and its
+  handshake end there at the latest, whatever their own timeouts allow.
+  A Request step's call (`Proxy.ForwardCall`) dials under its deadline,
+  so a dial that would outlast the call fails while the forward side can
+  still answer and record it. No-op for a connected `conn` or a `nil`
+  deadline; the dial clears it, so a pooled worker keeps none.
+  """
+  @spec put_dial_deadline(t(), integer() | nil) :: t()
+  def put_dial_deadline(%__MODULE__{socket: nil} = conn, deadline) when is_integer(deadline),
+    do: %{conn | dial_deadline: deadline}
+
+  def put_dial_deadline(%__MODULE__{} = conn, _deadline), do: conn
+
   ## ── lazy connect ─────────────────────────────────────────────────────
 
   defp ensure_connected(%__MODULE__{socket: socket} = conn) when not is_nil(socket),
     do: {:ok, conn}
 
-  defp ensure_connected(%__MODULE__{socket: nil} = conn) do
+  defp ensure_connected(%__MODULE__{socket: nil, dial_deadline: deadline} = conn) do
     started_us = System.monotonic_time(:microsecond)
+    conn = %{conn | dial_deadline: nil}
 
-    case connect_upstream(conn.connect_opts) do
+    case connect_upstream(Keyword.put(conn.connect_opts, :dial_deadline, deadline)) do
       {:ok, sock, transport, tcp_connect_us, preread} ->
         handshake_us = System.monotonic_time(:microsecond) - started_us
         record_id = record_outbound_open(conn, sock, transport, handshake_us, tcp_connect_us)
@@ -738,7 +758,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     host = Keyword.fetch!(opts, :host)
     port = Keyword.fetch!(opts, :port)
     scheme = Keyword.get(opts, :scheme, :http)
-    timeout = Keyword.get(opts, :connect_timeout_ms, @connect_timeout_default)
+    deadline = Keyword.get(opts, :dial_deadline)
+
+    timeout =
+      opts
+      |> Keyword.get(:connect_timeout_ms, @connect_timeout_default)
+      |> within_deadline(deadline)
 
     # SECURITY (self-loop): refuse a target that points back at one of the
     # proxy's own listeners (forward port by port alone; reverse ingress ports
@@ -795,8 +820,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     tenant_id = Keyword.get(opts, :tenant_id)
     explicit_tls_opts = Keyword.get(opts, :tls_opts, [])
     expected_fp = Keyword.get(opts, :client_identity_fp)
-    connect_tls(host, targets, port, timeout, tenant_id, explicit_tls_opts, expected_fp)
+    deadline = Keyword.get(opts, :dial_deadline)
+
+    connect_tls(
+      host,
+      targets,
+      port,
+      {timeout, deadline},
+      tenant_id,
+      explicit_tls_opts,
+      expected_fp
+    )
   end
+
+  # A timeout cut to what is left before `deadline`, at least 1 ms (a
+  # zero would not wait at all, and the failure is a timeout either way).
+  defp within_deadline(timeout, nil), do: timeout
+
+  defp within_deadline(timeout, deadline),
+    do: max(min(timeout, deadline - System.monotonic_time(:millisecond)), 1)
 
   # Socket options for every upstream dial, plain and TLS alike. They belong
   # on `:gen_tcp.connect/4`: `:ssl.connect/3` on an already-connected socket
@@ -948,10 +990,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   # blaming a nonexistent boot-ordering problem.
   #
   # `tenant` is whose dial this is, for the tenant share; `nil` is a tenant
-  # of its own.
+  # of its own. `until` (monotonic ms) ends the wait for a slot earlier than
+  # `tls_connect_gate_wait_ms` when it comes first: a dial deadline.
   @doc false
-  def with_tls_connect_gate(fun, tenant \\ nil) do
-    deadline = System.monotonic_time(:millisecond) + tls_connect_gate_wait_ms()
+  def with_tls_connect_gate(fun, tenant \\ nil, until \\ nil) do
+    gate_deadline = System.monotonic_time(:millisecond) + tls_connect_gate_wait_ms()
+
+    # Ended by `until`, the wait is the dial's to end, not a shed of the
+    # gate's: no `:shed` event and no shed warning (`acquire_tls_gate/4`).
+    deadline =
+      if is_integer(until) and until < gate_deadline,
+        do: {:dial, until},
+        else: {:gate, gate_deadline}
 
     case acquire_tls_gate(tls_connect_gate_max(), deadline, tenant) do
       :acquired ->
@@ -969,7 +1019,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     end
   end
 
-  defp acquire_tls_gate(max, deadline, tenant) do
+  defp acquire_tls_gate(max, {ended_by, deadline} = limit, tenant) do
     # Claim optimistically, then check: the insert makes this process's
     # claim visible before the size read, so concurrent claimers can
     # over-count (and back off) but never under-count past the cap.
@@ -983,18 +1033,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
 
       now >= deadline ->
         :ets.delete(@tls_gate_table, self())
-
-        :telemetry.execute(
-          [:alternera_proxy, :streaming, :tls_connect_gate, :shed],
-          %{count: 1},
-          %{in_flight: count - 1, max: max}
-        )
-
-        Logger.warning(
-          "[H1Connection] TLS connect gate timed out after #{tls_connect_gate_wait_ms()}ms " <>
-            "(#{count - 1} handshakes in flight, cap #{max}) — shedding connect"
-        )
-
+        report_gate_timeout(ended_by, count - 1, max)
         {:error, :connect_gate_timeout}
 
       true ->
@@ -1002,7 +1041,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
         stamp_tenant_waiting(tenant, now)
         reclaim_dead_gate_slots()
         Process.sleep(@tls_gate_retry_sleep_ms)
-        acquire_tls_gate(max, deadline, tenant)
+        acquire_tls_gate(max, limit, tenant)
     end
   rescue
     ArgumentError ->
@@ -1011,6 +1050,28 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
       # against herds, not a correctness boundary.
       Logger.warning("[H1Connection] TLS connect gate table missing — dialing ungated")
       :ungated
+  end
+
+  defp report_gate_timeout(:gate, in_flight, max) do
+    :telemetry.execute(
+      [:alternera_proxy, :streaming, :tls_connect_gate, :shed],
+      %{count: 1},
+      %{in_flight: in_flight, max: max}
+    )
+
+    Logger.warning(
+      "[H1Connection] TLS connect gate timed out after #{tls_connect_gate_wait_ms()}ms " <>
+        "(#{in_flight} handshakes in flight, cap #{max}) — shedding connect"
+    )
+  end
+
+  # The dial's deadline came first: the caller answers and logs it
+  # (`H1PoolForwarder.answer_past_call_deadline/5`).
+  defp report_gate_timeout(:dial, in_flight, max) do
+    Logger.info(
+      "[H1Connection] TLS connect gate had no slot before the dial's deadline " <>
+        "(#{in_flight} handshakes in flight, cap #{max})"
+    )
   end
 
   # The tenant share (see the gate's header). With no other tenant waiting
@@ -1099,7 +1160,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     reclaimed
   end
 
-  defp connect_tls(host, targets, port, timeout, tenant_id, explicit_tls_opts, expected_fp) do
+  defp connect_tls(
+         host,
+         targets,
+         port,
+         {timeout, deadline},
+         tenant_id,
+         explicit_tls_opts,
+         expected_fp
+       ) do
     base_opts = [
       :binary,
       {:active, false},
@@ -1146,7 +1215,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
         case SsrfProtection.connect_tcp(targets, port, @tcp_connect_opts, timeout) do
           {:ok, tcp_socket} ->
             tcp_us = System.monotonic_time(:microsecond) - started
-            upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp, tenant_id)
+
+            upgrade_to_tls(
+              tcp_socket,
+              host,
+              opts,
+              {timeout, deadline},
+              tcp_us,
+              expected_fp,
+              tenant_id
+            )
 
           {:error, reason} ->
             {:error, {:connect_failed, reason}}
@@ -1176,13 +1254,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   # let one dial hold a checked-out pool worker for ~2× the configured
   # connect timeout. Gate wait is excluded: it is bounded separately by
   # tls_connect_gate_wait_ms, and a caller that waited for a slot still
-  # deserves a real handshake window.
-  defp upgrade_to_tls(tcp_socket, host, opts, timeout, tcp_us, expected_fp, tenant_id) do
+  # deserves a real handshake window. A dial deadline (`put_dial_deadline/2`)
+  # is the exception: the gate wait ends there too, and the handshake gets
+  # what is left of it at most.
+  defp upgrade_to_tls(tcp_socket, host, opts, {timeout, deadline}, tcp_us, expected_fp, tenant_id) do
     tls_timeout = timeout - div(tcp_us, 1000)
 
     gated =
       if tls_timeout > 0 do
-        with_tls_connect_gate(fn -> :ssl.connect(tcp_socket, opts, tls_timeout) end, tenant_id)
+        with_tls_connect_gate(
+          fn -> :ssl.connect(tcp_socket, opts, within_deadline(tls_timeout, deadline)) end,
+          tenant_id,
+          deadline
+        )
       else
         {:error, :timeout}
       end
