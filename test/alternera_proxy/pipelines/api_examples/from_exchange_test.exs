@@ -26,7 +26,10 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchangeTest do
             %{"name" => "session", "in" => "cookie", "schema" => %{"type" => "string"}}
           ],
           "requestBody" => %{
-            "content" => %{"application/json" => %{"schema" => %{"type" => "object"}}}
+            "content" => %{
+              "application/json" => %{"schema" => %{"type" => "object"}},
+              "application/octet-stream" => %{}
+            }
           },
           "responses" => %{
             "200" => %{
@@ -145,5 +148,47 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchangeTest do
     assert body["responses"] == [%{"status" => "200"}]
     assert "the request body (not text)" in left_out
     assert "the response body (not valid JSON under application/json)" in left_out
+  end
+
+  test "a body of a type the operation does not list is left out, and named",
+       %{compiled: compiled} do
+    exchange =
+      exchange(%{
+        headers: [{"content-type", "text/plain"}],
+        body: "hello",
+        response: %{status: 200, headers: [{"content-type", "text/html"}], body: "<p>ok</p>"}
+      })
+
+    assert {:ok, %{body: body, left_out: left_out}} = FromExchange.scenario(compiled, exchange)
+    refute Map.has_key?(body["request"], "body")
+    assert body["responses"] == [%{"status" => "200"}]
+    assert "the request body (the operation takes none as text/plain)" in left_out
+    assert "the response body (response 200 has no content as text/html)" in left_out
+  end
+
+  test "a status is written as the document keys the response that describes it",
+       %{compiled: compiled} do
+    compiled =
+      update_in(compiled, ["operations", Access.at(0), "responses"], fn responses ->
+        Map.put(responses, "4XX", %{"description" => "Refused"})
+      end)
+
+    exchange = exchange(%{response: %{status: 409, headers: [], body: nil}})
+
+    assert {:ok, %{body: %{"responses" => [%{"status" => "4XX"}]}}} =
+             FromExchange.scenario(compiled, exchange)
+  end
+
+  test "a body sent without a content type is named so", %{compiled: compiled} do
+    exchange =
+      exchange(%{
+        headers: [],
+        body: ~s({"note": "x"}),
+        response: %{status: 200, headers: [], body: "{}"}
+      })
+
+    assert {:ok, %{left_out: left_out}} = FromExchange.scenario(compiled, exchange)
+    assert "the request body (the request names no content type)" in left_out
+    assert "the response body (the response names no content type)" in left_out
   end
 end

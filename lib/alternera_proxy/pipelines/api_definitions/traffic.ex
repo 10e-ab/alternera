@@ -1,8 +1,9 @@
 defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
   @moduledoc """
   The recorded traffic to an API definition's hosts, read on demand for
-  the drift report's traffic check (`TrafficDrift`) and for a definition
-  inferred from traffic (`Infer`).
+  the drift report's traffic check (`TrafficDrift`), for a definition
+  inferred from traffic (`Infer`) and, without bodies (`heads/3`), for
+  examples made from traffic (`ApiExamples.FromTraffic`).
 
   It reads the top-level exchanges (`parent_exchange_id` nil) of the
   definition's tenant to any of its hosts (an exact host, or a `*.suffix`
@@ -131,6 +132,85 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
     {:error, "The recorded traffic could not be read"}
   end
 
+  @typedoc """
+  A recorded exchange without its bodies: `whole` is false when a body
+  was cut by the recording (`*_is_truncated`, a capture that failed) or
+  is recorded larger than the tenant inspects.
+  """
+  @type head :: %{
+          id: String.t(),
+          requested_at: DateTime.t(),
+          method: String.t(),
+          path: String.t(),
+          status: integer() | nil,
+          whole: boolean()
+        }
+
+  @doc """
+  The exchanges `samples/4` would read, newest first, without their
+  bodies, for a caller that picks a few and reads those in full
+  (`ApiExamples.FromTraffic`): `{:ok, [head]}` or `{:error, message}`
+  (logged). Same `opts`.
+  """
+  @spec heads(String.t(), [String.t()], keyword()) :: {:ok, [head()]} | {:error, String.t()}
+  def heads(tenant_id, hosts, opts \\ [])
+
+  def heads(_tenant_id, [], _opts), do: {:ok, []}
+
+  def heads(tenant_id, hosts, opts) do
+    now = Keyword.get(opts, :now, DateTime.utc_now())
+    limit = Keyword.get(opts, :limit, @limit)
+    since = Keyword.get(opts, :since) || DateTime.add(now, -@window_days * 86_400, :second)
+    max_bytes = Settings.get_body_inspect_max_bytes(tenant_id)
+
+    query =
+      from(e in recorded(tenant_id, hosts, since, limit),
+        select: %{
+          id: e.id,
+          requested_at: e.requested_at,
+          method: e.method,
+          url: e.url,
+          status: e.status_code,
+          whole:
+            fragment(
+              """
+              NOT (coalesce(?, false) OR coalesce(?, false)
+                OR coalesce(? = 'capture_failed', false) OR coalesce(? = 'capture_failed', false)
+                OR coalesce(?, 0) > ? OR coalesce(?, 0) > ?)
+              """,
+              e.request_is_truncated,
+              e.response_is_truncated,
+              e.request_storage_type,
+              e.response_storage_type,
+              e.request_body_size,
+              ^max_bytes,
+              e.response_body_size,
+              ^max_bytes
+            )
+        }
+      )
+
+    try do
+      rows = query |> before(Keyword.get(opts, :until)) |> Repo.all(timeout: :timer.minutes(1))
+
+      {:ok,
+       Enum.map(rows, fn row ->
+         path = URI.parse(row.url || "").path
+
+         %{
+           id: row.id,
+           requested_at: row.requested_at,
+           method: String.upcase(row.method || "GET"),
+           path: if(path in [nil, ""], do: "/", else: path),
+           status: row.status,
+           whole: row.whole
+         }
+       end)}
+    rescue
+      error -> failed(tenant_id, hosts, Exception.message(error))
+    end
+  end
+
   # The window's end, when the caller names one; else up to now.
   defp before(query, nil), do: query
   defp before(query, until), do: where(query, [e], e.requested_at <= ^until)
@@ -156,6 +236,43 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
   end
 
   defp query(tenant_id, hosts, since, limit, max_bytes) do
+    from(e in recorded(tenant_id, hosts, since, limit),
+      # A cut body, or one over the inspection limit, is skipped
+      # (`body/4`), so it is not read at all.
+      select:
+        merge(
+          map(e, [
+            :id,
+            :requested_at,
+            :method,
+            :url,
+            :query_params,
+            :status_code,
+            :request_body_file_path,
+            :request_body_size,
+            :request_storage_type,
+            :request_is_truncated,
+            :request_content_type,
+            :response_body_file_path,
+            :response_body_size,
+            :response_storage_type,
+            :response_is_truncated,
+            :response_content_type
+          ]),
+          %{
+            request_text_body: held(e, :request, :text_body, ^max_bytes),
+            request_binary_body: held(e, :request, :binary_body, ^max_bytes),
+            response_text_body: held(e, :response, :text_body, ^max_bytes),
+            response_binary_body: held(e, :response, :binary_body, ^max_bytes)
+          }
+        )
+    )
+  end
+
+  # The exchanges a check reads: the tenant's top-level ones to `hosts`
+  # since `since`, newest first, with an operation's method and not
+  # answered by a Serve API step.
+  defp recorded(tenant_id, hosts, since, limit) do
     {exact, suffixes} = split_hosts(hosts)
 
     from(e in HttpExchange,
@@ -191,36 +308,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Traffic do
             ^suffixes
           ),
       order_by: [desc: e.requested_at],
-      limit: ^limit,
-      # A cut body, or one over the inspection limit, is skipped
-      # (`body/4`), so it is not read at all.
-      select:
-        merge(
-          map(e, [
-            :id,
-            :requested_at,
-            :method,
-            :url,
-            :query_params,
-            :status_code,
-            :request_body_file_path,
-            :request_body_size,
-            :request_storage_type,
-            :request_is_truncated,
-            :request_content_type,
-            :response_body_file_path,
-            :response_body_size,
-            :response_storage_type,
-            :response_is_truncated,
-            :response_content_type
-          ]),
-          %{
-            request_text_body: held(e, :request, :text_body, ^max_bytes),
-            request_binary_body: held(e, :request, :binary_body, ^max_bytes),
-            response_text_body: held(e, :response, :text_body, ^max_bytes),
-            response_binary_body: held(e, :response, :binary_body, ^max_bytes)
-          }
-        )
+      limit: ^limit
     )
   end
 
