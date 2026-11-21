@@ -4,22 +4,28 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   the plugin hosts' steps: a language plugin holds a `%Language{}` naming
   itself and its module, and delegates its callbacks here.
 
-      @language %Language{
-        plugin: __MODULE__,
-        name: "JavaScript",
-        module_path: Application.app_dir(:alternera_plugin_javascript, "priv/javascript.wasm"),
-        editor_mode: "javascript",
-        starter: %{request: "return req.body", response: "return res.body"},
-        editor: AlterneraProxy.Plugins.JavaScript.Editor,
-        help: &AlterneraProxy.Plugins.JavaScript.Editor.help/1,
-        format_worker: "/assets/js/js_format_worker.js"
-      }
+      def language do
+        %Language{
+          plugin: __MODULE__,
+          name: "JavaScript",
+          module_path: Application.app_dir(:alternera_plugin_javascript, "priv/javascript.wasm"),
+          editor_mode: "javascript",
+          starter: %{request: "return req.body", response: "return res.body"},
+          editor: AlterneraProxy.Plugins.Javascript.Editor,
+          help: &AlterneraProxy.Plugins.Javascript.Editor.help/1,
+          format_worker: "/assets/js/js_format_worker.js",
+          body_factor: 12
+        }
+      end
 
-      def language, do: @language
-      def init(settings), do: Language.init(@language, settings)
-      def load(settings), do: Language.load_step(@language, settings)
-      def call(inputs, opts, context), do: Language.call(@language, inputs, opts, context)
-      def editor, do: @language.editor
+      def init(settings), do: Language.init(language(), settings)
+      def load(settings), do: Language.load_step(language(), settings)
+      def call(inputs, opts, context), do: Language.call(language(), inputs, opts, context)
+      def editor, do: AlterneraProxy.Plugins.Javascript.Editor
+
+  `language/0` builds the struct per call rather than holding it in a
+  module attribute, so `module_path` is the installation's path, not the
+  build machine's.
 
   The plugin declares `directional: true, stoppable: true, run_in_task:
   true, body_handles: true` and no `streams:`. It also implements
@@ -31,26 +37,26 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   Its editor is a LiveComponent of its own that hands the language and
   its callbacks to the shared `PluginWasmFramework.StepEditor`:
 
-      defmodule AlterneraProxy.Plugins.JavaScript.Editor do
+      defmodule AlterneraProxy.Plugins.Javascript.Editor do
         use Phoenix.LiveComponent
 
-        alias AlterneraProxy.Plugins.JavaScript
+        alias AlterneraProxy.Plugins.Javascript
         alias AlterneraProxy.PluginWasmFramework.StepEditor
 
         @impl true
         def update(assigns, socket),
-          do: StepEditor.update(JavaScript.language(), assigns, socket)
+          do: StepEditor.update(Javascript.language(), assigns, socket)
 
         @impl true
         def handle_event(event, params, socket),
-          do: StepEditor.handle_event(JavaScript.language(), event, params, socket)
+          do: StepEditor.handle_event(Javascript.language(), event, params, socket)
 
         @impl true
         def handle_async(name, result, socket),
-          do: StepEditor.handle_async(JavaScript.language(), name, result, socket)
+          do: StepEditor.handle_async(Javascript.language(), name, result, socket)
 
         @impl true
-        def render(assigns), do: StepEditor.render(JavaScript.language(), assigns)
+        def render(assigns), do: StepEditor.render(Javascript.language(), assigns)
 
         # What the Help disclosure shows; `direction` and `prefix` given.
         def help(assigns), do: ~H"<p>The script reads req and, on the response, res.</p>"
