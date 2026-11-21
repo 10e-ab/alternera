@@ -5,12 +5,13 @@ defmodule AlterneraProxy.Pipelines.LoopOrphans do
   For each to call or its Async to start, so a discard would leave it
   behind, used by nothing.
 
-  `clear/3` deletes one only when all of it holds: it carries `label/1`, so
-  the action made it; it was made after the draft started (`made_after`),
-  so this draft's action made it, not an earlier draft's that a step of
-  this one was pointed at; it was never changed since; and no stored
-  pipeline calls it (`Pipelines.Callers`). A pipeline in doubt stays: a failed check
-  is logged and deletes nothing.
+  `clear/3` deletes one only when all of it holds: it carries `label/1`,
+  so the action made it; it was made after the round being dropped began
+  (`made_after`, `Editing.DraftDiff.round_started_at/2`), so this round's
+  action made it, not an earlier round's that a step of this one was
+  pointed at; it was never changed since; and no stored pipeline calls it
+  (`Pipelines.Callers`). A pipeline in doubt stays: a failed check is
+  logged and deletes nothing.
   """
 
   require Ash.Query
@@ -37,8 +38,8 @@ defmodule AlterneraProxy.Pipelines.LoopOrphans do
 
   @doc """
   Deletes the unused pipelines the For each and Async steps of `document`
-  were pointed at, of those made after `made_after` (the draft's start; nil
-  for no limit).
+  were pointed at, of those made after `made_after` (the start of the round
+  being dropped; nil for no limit).
   """
   @spec clear(map() | nil, term(), made_after: DateTime.t() | nil) :: :ok
   def clear(document, tenant_id, opts \\ [])
