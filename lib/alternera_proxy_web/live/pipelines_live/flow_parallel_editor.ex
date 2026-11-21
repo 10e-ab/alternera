@@ -29,7 +29,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelEditor do
       |> Map.put(
         :send_request,
         if(FlowExecutions.replay_offered?(assigns.flow),
-          do: %{id: "#{assigns.flow_id}-send-request", target: assigns[:target]}
+          do: %{
+            id: "#{assigns.flow_id}-send-request",
+            target: assigns[:target],
+            picker: FlowExecutions.replay_picker(assigns.flow),
+            current_user: assigns.current_user
+          }
         )
       )
       # Who is in the draft goes in the Workbench's title row when unsplit.

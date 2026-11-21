@@ -36,8 +36,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       draft.
     * `replay/3` asks the host to open the Replay dialog on an exchange the
       flow offers (`take_replay/1`, `PipelinesLive.ReplayHost`), or with none
-      named the picked execution's, else the connected one, else the last
-      match's, else on a new request (`PipelinesLive.ReplayRequest`). The
+      named, on Executions, the picked execution's; on another tab or with
+      none picked it opens the chooser
+      of the pipelines list (`PipelinesLive.ReplayPicker`: the connected
+      exchange, the newest requests, the API examples, a new request), and
+      `replay_pick/3` asks for what is picked there. The
       connected exchange, once gone, goes from the pipeline's copy. Not for
       a private pipeline, which no request reaches, nor another exchange no
       longer stored. `show_run/3` is the dialog's Show on the flow.
@@ -77,8 +80,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
-  alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
+  alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
   alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
   alias AlterneraProxyWeb.ProxyMonitor.FilterHelpers
   alias AlterneraProxyWeb.ProxyMonitor.PaginationHelpers
@@ -573,8 +576,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   @doc """
   Asks the host to open the Replay dialog on the exchange `id`, which the
   browser named, so it must be one the flow offers; nil is the heading's Send
-  request, which takes the picked execution's, else the connected one, else
-  the last match's. The role is read again. `take_replay/1` hands it over.
+  request, which on Executions sends the picked execution's, and on another
+  tab, or with none picked (or one no longer stored), opens the chooser the
+  pipelines list has
+  (`PipelinesLive.ReplayPicker`, read here, kept in `:replay_picker`). The
+  role is read again. `take_replay/1` hands the ask over.
   """
   @spec replay(FlowState.t(), String.t() | nil, term()) :: FlowState.t()
   def replay(state, id, user) do
@@ -601,15 +607,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
     end
   end
 
-  # The heading's Send request: the first candidate there is something of to
-  # send, else a new request.
+  # The heading's Send request: the picked execution's exchange, else the
+  # chooser. A pick counts on Executions, where it shows: the list keeps
+  # it when another tab is opened, and there it would hide the chooser for
+  # as long as the flow is open.
   defp ask_replay(state, nil, user) do
-    state
-    |> replay_candidates(user)
-    |> Enum.find_value(&replay_source(state, &1, user))
-    |> case do
-      nil -> asked(state, %{request: ReplayRequest.new(state.pipeline, state.tenant_id)})
-      source -> asked(state, source)
+    picked = state.details_tab == :executions && state.executions && state.executions.picked
+
+    case is_binary(picked) && replay_source(state, picked, user) do
+      %{} = source -> asked(state, source)
+      _none -> open_replay_picker(state, user)
     end
   end
 
@@ -617,6 +624,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
     case replay_source(state, id, user) do
       nil -> %{state | edit_notice: {:info, "That exchange is no longer stored."}}
       source -> asked(state, source)
+    end
+  end
+
+  defp open_replay_picker(state, user) do
+    case ReplayPicker.read(to_string(state.pipeline.id), user, state.tenant_id) do
+      {:ok, picker} ->
+        Map.put(state, :replay_picker, picker)
+
+      {:refused, reason} ->
+        Logger.warning("Pipeline flow: Send request refused: #{reason}")
+        %{state | edit_notice: {:error, "That pipeline offers no request to send."}}
+    end
+  end
+
+  @doc "The chooser Send request opened, nil while closed."
+  @spec replay_picker(FlowState.t()) :: ReplayPicker.t() | nil
+  def replay_picker(state), do: Map.get(state, :replay_picker)
+
+  @doc "Closes the chooser."
+  @spec close_replay_picker(FlowState.t()) :: FlowState.t()
+  def close_replay_picker(state), do: Map.delete(state, :replay_picker)
+
+  @doc """
+  A pick in the chooser (`ReplayPicker.ask/5`: it must be one the chooser
+  holds, and the role is read again): the ask for the host, as `replay/3`'s.
+  """
+  @spec replay_pick(FlowState.t(), ReplayPicker.pick(), term()) :: FlowState.t()
+  def replay_pick(state, pick, user) do
+    picker = if replay_offered?(state), do: replay_picker(state)
+
+    case ReplayPicker.ask(picker, pick, user, state.tenant_id,
+           who: "Pipeline flow replay",
+           draft?: open_draft?(state)
+         ) do
+      {:ok, ask} -> state |> close_replay_picker() |> Map.put(:replay_asked, ask)
+      {:refused, message} -> %{state | edit_notice: {:error, message}}
+      :ignored -> state
     end
   end
 
@@ -660,25 +704,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
 
     Map.put(state, :replay_asked, ask)
   end
-
-  defp replay_candidates(state, user) do
-    picked = state.executions && state.executions.picked
-
-    [picked, FlowState.linked_exchange_id(state), last_match_exchange(state, user)]
-    |> Enum.filter(&is_binary/1)
-    |> Enum.uniq()
-  end
-
-  defp last_match_exchange(%{last_match: {:ok, %{exchange_id: id}}}, _user), do: id
-
-  defp last_match_exchange(%{last_match: nil} = state, user) do
-    case LastMatch.fetch(to_string(state.pipeline.id), user, state.tenant_id) do
-      {:ok, %{exchange_id: id}} -> id
-      _none_or_logged -> nil
-    end
-  end
-
-  defp last_match_exchange(_state, _user), do: nil
 
   defp open_draft?(state) do
     state.unseen_draft? or (is_map(state.draft) and Map.get(state.draft, :dirty?, false) == true)

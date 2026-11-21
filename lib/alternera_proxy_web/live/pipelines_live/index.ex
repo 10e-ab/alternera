@@ -199,6 +199,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       # `PipelineExecutionsModal` as it is; only an :index URL carries it.
       |> assign(:pipeline_executions_param, nil)
       |> assign(:apis_generate_host, nil)
+      |> assign(:apis_open_definition, nil)
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
       |> assign(:available_versions, [])
@@ -318,6 +319,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       # The APIs tab's Generate, opened for a host (a pipeline's API
       # section, `PipelinesLive.ApiSection`).
       |> assign(:apis_generate_host, params["generate_host"])
+      # The APIs tab's row to open (the send chooser's "more in the API
+      # view", `PipelinesLive.ReplayPicker`).
+      |> assign(:apis_open_definition, params["api_definition"])
       |> assign(:sort_field, sort_field)
       |> assign(:sort_direction, sort_direction)
       |> assign(:filters_collapsed, filters_collapsed)
@@ -722,60 +726,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   def handle_event("replay_picker_close", _params, socket),
     do: {:noreply, assign(socket, :replay_picker, nil)}
 
-  # A pick: the id came from the browser, so it must be one the popover holds.
-  def handle_event("replay_picker_pick", %{"exchange" => id}, socket) do
-    picker = socket.assigns.replay_picker
-
-    if picker && ReplayPicker.offered?(picker, id) do
-      case test_write(socket, "replay_picker_pick", "replay a request") do
-        :granted ->
-          source = ReplayPicker.source(picker, id)
-          {:noreply, socket |> assign(:replay_picker, nil) |> open_replay(picker, source)}
-
-        {:refused, message} ->
-          {:noreply, notify_error(socket, message)}
-      end
-    else
-      Logger.warning("PipelinesLive: ignored the pick of exchange #{inspect(id)} for a replay")
-      {:noreply, socket}
-    end
-  end
+  # A pick: the id came from the browser, so it must be one the popover
+  # holds, and the role is read again (`ReplayPicker.ask/5`).
+  def handle_event("replay_picker_pick", %{"exchange" => id}, socket),
+    do: {:noreply, replay_picked(socket, "replay_picker_pick", {:exchange, id})}
 
   # An example in the popover: its Try through the pipeline.
-  def handle_event("replay_picker_example", %{"example" => id}, socket) do
-    picker = socket.assigns.replay_picker
-
-    if picker && ReplayPicker.example_offered?(picker, id) do
-      case test_write(socket, "replay_picker_example", "try an example") do
-        :granted ->
-          source = %{example: %{example_id: id}}
-          {:noreply, socket |> assign(:replay_picker, nil) |> open_replay(picker, source)}
-
-        {:refused, message} ->
-          {:noreply, notify_error(socket, message)}
-      end
-    else
-      Logger.warning("PipelinesLive: ignored the pick of example #{inspect(id)} for a Try")
-      {:noreply, socket}
-    end
-  end
+  def handle_event("replay_picker_example", %{"example" => id}, socket),
+    do: {:noreply, replay_picked(socket, "replay_picker_example", {:example, id})}
 
   # New request in the popover: the pipeline was read when it opened.
-  def handle_event("replay_picker_new", _params, socket) do
-    case {socket.assigns.replay_picker,
-          test_write(socket, "replay_picker_new", "replay a request")} do
-      {nil, _access} ->
-        Logger.warning("PipelinesLive: ignored New request with no popover open")
-        {:noreply, socket}
-
-      {picker, :granted} ->
-        source = %{request: picker.request}
-        {:noreply, socket |> assign(:replay_picker, nil) |> open_replay(picker, source)}
-
-      {_picker, {:refused, message}} ->
-        {:noreply, notify_error(socket, message)}
-    end
-  end
+  def handle_event("replay_picker_new", _params, socket),
+    do: {:noreply, replay_picked(socket, "replay_picker_new", :new)}
 
   def handle_event("test_pipeline", %{"id" => id}, socket) do
     pipeline = Pipeline.get_pipeline!(id, actor: socket.assigns.current_user)
@@ -1782,6 +1744,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # it, so a reload, a link or a return to the tab does not open it again.
   @impl true
   def handle_info(:generate_host_used, socket) do
+    {:noreply, push_patch(socket, to: socket.assigns.current_uri, replace: true)}
+  end
+
+  # The same for the row it opened for `api_definition`.
+  def handle_info(:api_definition_opened, socket) do
     {:noreply, push_patch(socket, to: socket.assigns.current_uri, replace: true)}
   end
 
@@ -4177,16 +4144,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     end
   end
 
-  defp open_replay(socket, picker, source) do
-    %{tenant_id: tenant_id, pipeline_drafts: drafts} = socket.assigns
+  defp replay_picked(socket, event, pick) do
+    %{replay_picker: picker, current_user: user, tenant_id: tenant_id} = socket.assigns
+    draft? = picker != nil and Map.has_key?(socket.assigns.pipeline_drafts, picker.pipeline.id)
 
-    ask =
-      Map.merge(source, %{
-        pipeline: picker.pipeline,
-        draft?: Map.has_key?(drafts, picker.pipeline.id)
-      })
+    case ReplayPicker.ask(picker, pick, user, tenant_id,
+           who: "PipelinesLive #{event}",
+           draft?: draft?
+         ) do
+      {:ok, ask} ->
+        socket
+        |> assign(:replay_picker, nil)
+        |> ReplayHost.ask("pipelines-replay-modal", ask, tenant_id)
 
-    ReplayHost.ask(socket, "pipelines-replay-modal", ask, tenant_id)
+      {:refused, message} ->
+        notify_error(socket, message)
+
+      :ignored ->
+        socket
+    end
   end
 
   # The dialog's Show on the flow: the flow's Executions on the exchange, a
@@ -5117,12 +5093,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp build_pipelines_uri(params) do
     # Filter out params that are used for routing (like "id") and keep other
     # params like filters from other pages; `preview`, `step` and `exchange`
-    # belong to a pipeline's flow, not to the list, and `generate_host` is
-    # asked once (`:generate_host_used`).
+    # belong to a pipeline's flow, not to the list, and `generate_host` and
+    # `api_definition` are asked once (`:generate_host_used`,
+    # `:api_definition_opened`).
     # Note: Exclude lists and maps as URI.encode_query doesn't support them
     query_params =
       params
-      |> Map.drop(["id", "preview", "step", "exchange", "generate_host"])
+      |> Map.drop(["id", "preview", "step", "exchange", "generate_host", "api_definition"])
       |> Enum.filter(fn
         {_key, value} when is_map(value) -> false
         {_key, list} when is_list(list) -> false

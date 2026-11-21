@@ -1348,131 +1348,131 @@ and headers stack under them (`--alternera-editor-top`), or at the top
 edge itself where the rows scroll away. In fullscreen nothing scrolls
 them, and they are static.
 
-The
-layout
-switch's third choice, Parallel (`PipelinesLive.FlowParallel`, the
-state's `layout` and `parallel`), draws the pipeline editor
-(`PipelinesLive.Editor`) in the flow's frame in place of the canvas,
-which stays, hidden, for its hook; Horizontal and Vertical stay the
-browser's (`FlowCanvas` pushes `flow_layout` back to the canvas). Both
-hosts take the editor's messages as the Pipelines page and the editor
-tab do, through `PipelineEditorHost.message/2` (`FlowParallel.message/3`:
-forwarded session messages, a save that reads the flow again, the
-preview's choice, and `{:step, id}`: an embedded editor reports the
-node the `EditingFocus` hook names, a step's stored id, and back on the
-canvas `FlowParallel` selects that step), and the footer is its
-`save_bar`. The editor runs
-`embedded` (its heading drops Flow, History and Tests, which the
-flow's tabs are, and keeps the API menu) and with `force_collapsed`, the column a tab folds
-(Preview in History, Details in Tests), which `EditorColumns` adds to
-the user's own from `data-forced-collapsed` without storing it; the tab's
-list is the first column, left of the editor. History's comparison
-reaches it as `diff_marks` (`FlowHistory.diff/3`'s node marks by step
-id, and the sections holding one): `Editor.NodeCard` and the section
-carry `data-diff`; as text, the diff takes the editor's place and the
-editor stays, hidden. The Workbench tab
-answers `editing_key/1` while it draws the editor, and leaves the
-editor's session in `deactivate/1`. `FlowParallelEditor` wraps the
-editor so a flow change that does not touch what it follows
-(`FlowParallel.editor_assigns/4`, assigned whole) does not run its
-preview again. A private pipeline (`Pipelines.Private`,
-`FlowState.private?/1`) is drawn as a call: `data-private` on the
-flow, a band, its callers under the card (`FlowState`'s `callers`,
+The layout switch's third choice, Parallel
+(`PipelinesLive.FlowParallel`, the state's `layout` and `parallel`),
+draws the pipeline editor (`PipelinesLive.Editor`) in the flow's frame
+in place of the canvas, which stays, hidden, for its hook; Horizontal
+and Vertical stay the browser's (`FlowCanvas` pushes `flow_layout` back
+to the canvas). Both hosts take the editor's messages as the Pipelines
+page and the editor tab do, through `PipelineEditorHost.message/2`
+(`FlowParallel.message/3`: forwarded session messages, a save that reads
+the flow again, the preview's choice, and `{:step, id}`: an embedded
+editor reports the node the `EditingFocus` hook names, a step's stored
+id, and back on the canvas `FlowParallel` selects that step), and the
+footer is its `save_bar`. The editor runs `embedded` (its heading drops
+Flow, History and Tests, which the flow's tabs are, and keeps the API
+menu) and with `force_collapsed`, the column a tab folds (Preview in
+History, Details in Tests), which `EditorColumns` adds to the user's own
+from `data-forced-collapsed` without storing it; the tab's list is the
+first column, left of the editor. History's comparison reaches it as
+`diff_marks` (`FlowHistory.diff/3`'s node marks by step id, and the
+sections holding one): `Editor.NodeCard` and the section carry
+`data-diff`; as text, the diff takes the editor's place and the editor
+stays, hidden. The Workbench tab answers `editing_key/1` while it draws
+the editor, and leaves the editor's session in `deactivate/1`.
+`FlowParallelEditor` wraps the editor so a flow change that does not
+touch what it follows (`FlowParallel.editor_assigns/4`, assigned whole)
+does not run its preview again. A private pipeline (`Pipelines.Private`,
+`FlowState.private?/1`) is drawn as a call: `data-private` on the flow,
+a band, its callers under the card (`FlowState`'s `callers`,
 `Pipelines.Callers.callers_in/2` over the tenant's other pipelines,
-`Pipelines.StepAnalysis.pipelines_called/1` reading a Script's literal names), Call
-in and Return ends and a Parameters box in the Match box's place
-(`FlowComponents.call_params/1`). The box opens `FlowMatchPanel` headed
-Parameters: the declared parameters first (in edit mode the editor's
-`Panels.parameters_panel/1`, the Pipeline panel's, `headed={false}` as
-the panel's own heading says Parameters, with what the call passes listed
-under it; otherwise one box each with type, default, description and the
-passed value), the match under them. The passed value is what the
-preview's call runs with (`FlowInputs.parameter_rows_by_name/1`): typed
-in the Inputs, else recorded, else the default, masked as the Inputs
-mask it, and marked with where it came from. Its
-Preview's last option is the last call into it
-(`LastMatch.fetch_call/4`: the callers' newest 50 executions in the day,
-the first whose recorded steps hold a call that ran it, a Call or For
-each step's or a Script's `pipeline.call`: `Pipelines.RecordedCalls`). The fourth choice, Text (`layout: :text`), is the
-same editor with `text_mode` on (`Editor.TextMode`): in place of the
-form's fields and cards it draws the pipeline as YAML
-(`ExportImport.PipelineText.render/2`, the export's map without its header
-and tests) in a CodeMirror editor (the `YamlTextEditor` component on the
-`YamlText` hook, `data-events="pipeline_text"`, the `lua_editor.js`
-bundle's `pipeline_yaml` mode: YAML with a `source: |` block coloured as
-Lua), and a hidden form holding the pipeline's fields for Save. The hook sends the text 400 ms after the last change
-(`pipeline_text_change`); text that `PipelineText.parse/2` reads becomes a
-document (`Editing.Document.from_stored/1`, each branch's, catch's and
+`Pipelines.StepAnalysis.pipelines_called/1` reading a Script's literal
+names), Call in and Return ends and a Parameters box in the Match box's
+place (`FlowComponents.call_params/1`). The box opens `FlowMatchPanel`
+headed Parameters: the declared parameters first (in edit mode the
+editor's `Panels.parameters_panel/1`, the Pipeline panel's,
+`headed={false}` as the panel's own heading says Parameters, with what
+the call passes listed under it; otherwise one box each with type,
+default, description and the passed value), the match under them. The
+passed value is what the preview's call runs with
+(`FlowInputs.parameter_rows_by_name/1`): typed in the Inputs, else
+recorded, else the default, masked as the Inputs mask it, and marked
+with where it came from. Its Preview's last option is the last call into
+it (`LastMatch.fetch_call/4`: the callers' newest 50 executions in the
+day, the first whose recorded steps hold a call that ran it, a Call or
+For each step's or a Script's `pipeline.call`:
+`Pipelines.RecordedCalls`). The fourth choice, Text (`layout: :text`),
+is the same editor with `text_mode` on (`Editor.TextMode`): in place of
+the form's fields and cards it draws the pipeline as YAML
+(`ExportImport.PipelineText.render/2`, the export's map without its
+header and tests) in a CodeMirror editor (the `YamlTextEditor` component
+on the `YamlText` hook, `data-events="pipeline_text"`, the
+`lua_editor.js` bundle's `pipeline_yaml` mode: YAML with a `source: |`
+block coloured as Lua), and a hidden form holding the pipeline's fields
+for Save. The hook sends the text 400 ms after the last change
+(`pipeline_text_change`); text that `PipelineText.parse/2` reads becomes
+a document (`Editing.Document.from_stored/1`, each branch's, catch's and
 condition's `_eid` taken from the session's document at the same place,
-a node by its id) that `SessionBridge.show_document/2` puts in the editor,
-and the editor's own event path syncs it to the session and runs the
-preview. The save check (`Pipelines.Validation.validate/2`) runs on it,
-and its errors, like a parse's, go back as `pipeline_text:diagnostics`,
-each on the line `PipelineText.diagnostics/2` finds (a node's `id`, a
-field's key); they do not stop the change. The banner over the text
-(`text_column/1`) reads the errors of the last change (`text_errors`),
-one in its own words and several as a count of the lines marked, because
-the session's save check never sees text that does not read; until a
-change, and after the text is replaced, it shows the session's check.
-Text that does not read is in the browser alone, so `text_unreadable`
-draws the `UnsavedGuard` hook in `YamlTextEditor` until a change reads or
-the text is replaced; the test editor and the flow's test text do the same.
-The hook asks once for a click when two are drawn. Closing a Workbench tab
-does not leave the page, so this guard does not cover it.
-Another client's operations
-(`{:ops, …}`, `{:resync, …}`) replace the text with
-`pipeline_text:set`. Completion and hover read the text's indentation
-for where the cursor is (`assets/js/lua_editor/yaml_text.js`, the core
-both Text layouts share, under the pipeline dialect of
-`pipeline_completions.js`, so a text YAML cannot read yet still has a
-place) and offer what
-`TextMode.schema/1` sends once, on the hook's `pipeline_text_open` (which also
-sends the draft's text: the element's first render can predate the
-session and is never patched):
-each mapping's keys (the pipeline's attribute descriptions, a node's, a
-container's, a branch's, a catch's, a parameter's), the plugins with their
-settings and sides (`Catalogue.plugins/0`), the condition and error types
+a node by its id) that `SessionBridge.show_document/2` puts in the
+editor, and the editor's own event path syncs it to the session and runs
+the preview. The save check (`Pipelines.Validation.validate/2`) runs on
+it, and its errors, like a parse's, go back as
+`pipeline_text:diagnostics`, each on the line
+`PipelineText.diagnostics/2` finds (a node's `id`, a field's key); they
+do not stop the change. The banner over the text (`text_column/1`) reads
+the errors of the last change (`text_errors`), one in its own words and
+several as a count of the lines marked, because the session's save check
+never sees text that does not read; until a change, and after the text
+is replaced, it shows the session's check. Text that does not read is in
+the browser alone, so `text_unreadable` draws the `UnsavedGuard` hook in
+`YamlTextEditor` until a change reads or the text is replaced; the test
+editor and the flow's test text do the same. The hook asks once for a
+click when two are drawn. Closing a Workbench tab does not leave the
+page, so this guard does not cover it. Another client's operations
+(`{:ops, …}`, `{:resync, …}`) replace the text with `pipeline_text:set`.
+Completion and hover read the text's indentation for where the cursor is
+(`assets/js/lua_editor/yaml_text.js`, the core both Text layouts share,
+under the pipeline dialect of `pipeline_completions.js`, so a text YAML
+cannot read yet still has a place) and offer what `TextMode.schema/1`
+sends once, on the hook's `pipeline_text_open` (which also sends the
+draft's text: the element's first render can predate the session and is
+never patched): each mapping's keys (the pipeline's attribute
+descriptions, a node's, a container's, a branch's, a catch's, a
+parameter's), the plugins with their settings and sides
+(`Catalogue.plugins/0`), the condition and error types
 (`Catalogue.vocabulary/0`) and the tenant's pipeline names; inside a
 `source: |` block they hand over to the Lua editor's own. A new list
-item's dash also offers whole entries as snippets
-(`entryTemplates/2`). A parse error the YAML parser places where it gave
-up (an unclosed bracket or quote) is put back on the line that opened it
+item's dash also offers whole entries as snippets (`entryTemplates/2`).
+A parse error the YAML parser places where it gave up (an unclosed
+bracket or quote) is put back on the line that opened it
 (`AlterneraProxy.YamlText.read/2`'s `open_line/1`, block scalars
 skipped; without a line from the parser, the text's end). The parser's
 message names its tokens, so it goes to the log at warning level and the
-diagnostic says what to check, with the line when one is known. A script's
-compile error goes on the line of its `source:` block it names; the editor
-writes each diagnostic at its line's end as well as in the lint gutter.
-`?pipeline_layout=` is the layout drawn, one of the app's carried
-parameters: the flow page applies `parallel` or `text` at mount
+diagnostic says what to check, with the line when one is known. A
+script's compile error goes on the line of its `source:` block it names;
+the editor writes each diagnostic at its line's end as well as in the
+lint gutter. `?pipeline_layout=` is the layout drawn, one of the app's
+carried parameters: the flow page applies `parallel` or `text` at mount
 (`FlowParallel.set_layout/3`) and hands `horizontal` or `vertical` to
 `FlowCanvas` (`data-url-orientation`); the hook reports each pick
 (`flow_url_layout`), which the page patches into its address, its
 `current_uri` keeping every other page's parameters for the navbar. A
-Workbench flow tab opens with the page's address's
-(`Workbench.Item`'s `ctx.page_url`) and the hook writes a pick into the
-browser's address itself (`data-sync-url="browser"`, then
-`workbench:address` so the Workbench reads it again). `LiveLinkUrls`
-copies the address's `pipeline_layout` and `pipeline_tab` into a navbar
-link and a link to a flow at the click, the tab not onto a link naming an
-`exchange` or a `revision`.  `pipeline_tab` is kept the same way: in the
-Workbench `FlowCanvas.syncTab` writes the flow root's `data-pipeline-tab`
-to the browser's address in every layout (`data-sync-tab="browser"`) (Configuration deletes it, and
-then `workbench:address`), and `PipelineFlowItem.load/2` opens the tab
-from `ctx.page_url`, unless its key names an exchange or a revision. A flow without Parallel or Text (an
+Workbench flow tab opens with the page's address's (`Workbench.Item`'s
+`ctx.page_url`) and the hook writes a pick into the browser's address
+itself (`data-sync-url="browser"`, then `workbench:address` so the
+Workbench reads it again). `LiveLinkUrls` copies the address's
+`pipeline_layout` and `pipeline_tab` into a navbar link and a link to a
+flow at the click, the tab not onto a link naming an `exchange` or a
+`revision`. `pipeline_tab` is kept the same way: in the Workbench
+`FlowCanvas.syncTab` writes the flow root's `data-pipeline-tab` to the
+browser's address in every layout (`data-sync-tab="browser"`)
+(Configuration deletes it, and then `workbench:address`), and
+`PipelineFlowItem.load/2` opens the tab from `ctx.page_url`, unless its
+key names an exchange or a revision. A flow without Parallel or Text (an
 earlier revision) leaves the address alone. The session's echo of this
 client's own change does not rewrite the text
 (`TextMode.after_session_message/3` compares the document before and
 after). **Suggest** (`Alt+\`) is `Assistant.Completion.suggest/5` (kind
 `:pipeline`) under `start_async(:text_suggestion, …)`, by
-`AlterneraProxyWeb.TextSuggestions`: one request without tools or effort to
-the user's API backend, the answer shown as ghost text until Tab takes it;
-one runs at a time per editor (`text_suggesting`): a request while one is
-on its way is answered at once, without a call, as each call is billed;
-it is offered (`TextSuggestions.assign_ai/1`, `Completion.available?/2`) only
-where both switches are on, the tenant's (`Assistant.TenantSettings`'s
-`pipeline_suggestions`, on its Assistant card) and the user's own
-(`User`'s `pipeline_suggestions`, on their Settings' Assistant card). In History a comparison is always text there
+`AlterneraProxyWeb.TextSuggestions`: one request without tools or effort
+to the user's API backend, the answer shown as ghost text until Tab
+takes it; one runs at a time per editor (`text_suggesting`): a request
+while one is on its way is answered at once, without a call, as each
+call is billed; it is offered (`TextSuggestions.assign_ai/1`,
+`Completion.available?/2`) only where both switches are on, the tenant's
+(`Assistant.TenantSettings`'s `pipeline_suggestions`, on its Assistant
+card) and the user's own (`User`'s `pipeline_suggestions`, on their
+Settings' Assistant card). In History a comparison is always text there
 (`FlowHistory.as_text/1`, `toggle_text/1` a no-op). Its History mode
 (`PipelinesLive.FlowHistory`, the state's `history`) reads
 `Pipeline.Version` rows 20 a page (`history_page`,
@@ -1481,57 +1481,58 @@ what its last row compares with and the sign of a next page, and a page
 past the end counts them and shows the last), keeps ticks by revision so
 they outlive a page change, reads the drawn revision's version by itself
 when it is off the page (`history.off_page`, for the panel's This save),
-and draws a picked revision by replacing the
-whole state with `FlowState.read_revision/5`'s (the current one with
-`read/4`), carrying `history` over; the revision the flow was opened at
-stays `history.home`, so the Workbench tab keeps its key, and leaving
-History draws that one again; a step picked is picked again in the
-revision drawn by its step id. History edits nothing: entering it stops
-edit mode (`FlowEditing.stand_down/1`) and `flow_edit` is ignored there. With
-something picked the details column holds two tabs (`history.panel`:
-the revision's panel or the pick's details). Two revisions compared draw the newer one
-with `FlowHistory.diff/3`: steps matched by step id across both
-`FlowGraph` builds, `:changed` when their plugin, settings, description,
-enabled state, error policy or timeout differ (a container's kind and
-lane labels), `:moved` when the list they sit in did; the text diff is
-`DiffHelper.numbered_diff/2` over both revisions' `Exporter` YAML,
-tests left out. Restore is `Revisions.restore/5`, the version's fields
-the update accepts saved as a new revision. Its Executions mode
-(`PipelinesLive.FlowExecutions`, the state's `executions`) reads, every
-time it is shown and on the sidebar's Refresh (`FlowExecutions.refresh/2`),
-the pipeline's `PipelineExecution` rows in a time range
-(`executions_window`: `range_select`, Today by default; `time_range`,
-`time_at`, `date_from`, `date_to`) a page of 20 at a time
+and draws a picked revision by replacing the whole state with
+`FlowState.read_revision/5`'s (the current one with `read/4`), carrying
+`history` over; the revision the flow was opened at stays
+`history.home`, so the Workbench tab keeps its key, and leaving History
+draws that one again; a step picked is picked again in the revision
+drawn by its step id. History edits nothing: entering it stops edit mode
+(`FlowEditing.stand_down/1`) and `flow_edit` is ignored there. With
+something picked the details column holds two tabs (`history.panel`: the
+revision's panel or the pick's details). Two revisions compared draw the
+newer one with `FlowHistory.diff/3`: steps matched by step id across
+both `FlowGraph` builds, `:changed` when their plugin, settings,
+description, enabled state, error policy or timeout differ (a
+container's kind and lane labels), `:moved` when the list they sit in
+did; the text diff is `DiffHelper.numbered_diff/2` over both revisions'
+`Exporter` YAML, tests left out. Restore is `Revisions.restore/5`, the
+version's fields the update accepts saved as a new revision. Its
+Executions mode (`PipelinesLive.FlowExecutions`, the state's
+`executions`) reads, every time it is shown and on the sidebar's Refresh
+(`FlowExecutions.refresh/2`), the pipeline's `PipelineExecution` rows in
+a time range (`executions_window`: `range_select`, Today by default;
+`time_range`, `time_at`, `date_from`, `date_to`) a page of 20 at a time
 (`pipelines_exec_page`, offset paging with one row past the page as
 sentinel, a count only for a page past the end) and the status codes of
 their exchanges in one query. The window is the app's shared time range:
 the flow page keeps it in its address; a Workbench tab reads it from the
 page under it when it opens (`ctx.page_url`), holds it in the state and
 writes it back from the `FlowCanvas` hook (`data-time-window`,
-`FlowExecutions.shared_params/1`) without patching that page, and an open
-tab shown again keeps its own. `?pipeline_tab=` (`tests`,
+`FlowExecutions.shared_params/1`) without patching that page, and an
+open tab shown again keeps its own. `?pipeline_tab=` (`tests`,
 `executions`, `history`; none for Configuration) is the tab shown on the
 flow page: `handle_params` applies it after the window, through
 `FlowState.show_details_tab/3` and only when it differs from the tab
-showing, in the dead render as well, so Executions reads its list once per
-render; the page patches every tab change in with `replace: true` (a Workbench tab
-writes it from the hook, as above). An
-unknown value, or a tab the flow does not offer (a new pipeline, Tests or
-Executions at an earlier revision, History without `version_history`),
-shows Configuration and the connected page patches the parameter away.
-History stays offered at an earlier revision. The window is an id floor and
+showing, in the dead render as well, so Executions reads its list once
+per render; the page patches every tab change in with `replace: true` (a
+Workbench tab writes it from the hook, as above). An unknown value, or a
+tab the flow does not offer (a new pipeline, Tests or Executions at an
+earlier revision, History without `version_history`), shows
+Configuration and the connected page patches the parameter away. History
+stays offered at an earlier revision. The window is an id floor and
 ceiling, and as `pipeline_id` has no index the walk is held by `ScanCap`
-and a 5-second read timeout, as in the pipelines Executions tab. One row is
-always picked while there is one (`ensure_pick/2`, after entering and after
-every read): the pick if still listed, else the exchange the preview shows,
-else the first row. A link from an exchange carries `pipeline_tab=executions`
-(`FlowComponents.flow_path/3`, `workbench_key/3`, the option `tab: :executions`),
-as does a link to another flow (a caller, a callee, a wrapper) from
-Executions, which the linking flow's tab passed as the third argument says;
-from the other tabs such a link opens Configuration. The exchange open on
-entering is kept as `executions.arrived`, pinned over the list when the
-window does not hold it, badged Connected when it is the connected exchange
-and Opened otherwise (`FlowExecutions.pinned/1`'s `connected?`). Pinned, a
+and a 5-second read timeout, as in the pipelines Executions tab. One row
+is always picked while there is one (`ensure_pick/2`, after entering and
+after every read): the pick if still listed, else the exchange the
+preview shows, else the first row. A link from an exchange carries
+`pipeline_tab=executions` (`FlowComponents.flow_path/3`,
+`workbench_key/3`, the option `tab: :executions`), as does a link to
+another flow (a caller, a callee, a wrapper) from Executions, which the
+linking flow's tab passed as the third argument says; from the other
+tabs such a link opens Configuration. The exchange open on entering is
+kept as `executions.arrived`, pinned over the list when the window does
+not hold it, badged Connected when it is the connected exchange and
+Opened otherwise (`FlowExecutions.pinned/1`'s `connected?`). Pinned, a
 called pipeline's run takes its revision from the calling step
 (`FlowState.called_revision/2`): the exchange's executions the preview
 reads leave called rows out (`ExchangeExecutions`), and without it
@@ -1559,164 +1560,178 @@ sections, the step or the key change and on its refresh button, with
 read, under the cache's own key in a named store (`CacheKey.entry_key/3`)
 and not at all in a secret one; a body in a file up to `in_memory_hold_max_bytes`, decoded with
 `PreviewUpstream.decoded_body/3`, the headers masked and folded as the
-answer's are (`details_kv_list` with `fold`).
-As recorded, `FlowState.own_response/2` adds `FlowExchangeDetails` with
+answer's are (`details_kv_list` with `fold`). As recorded,
+`FlowState.own_response/2` adds `FlowExchangeDetails` with
 `own_response` to two nodes: an Upstream the run shown recorded as
 applied (`:upstream`, the exchange's own response body, the one before
-the pipelines, since the step's entry holds the head only), and a response
-cache it recorded as a hit (`:cache`, the answer it gave: the status and
-headers before the response steps, `OriginalResponse` when a step changed
-them, masked under the tenant's list, and the body).
-The preview keeps the exchange and
-its executions without a dry run (`FlowState.without_dry/1`, and
-`read_exchange` skips it while `FlowState.recorded_view?/1`);
-`take_dry_run/2`, `redo_dry_run` and `dry_ran/2` drop one. The readers
-switch on `recorded_view?/1`: `scope_runs` takes the pipeline's own
-recorded run (`recorded_root/3`) as it does the wrappers', `dry_match/1`
-answers `%{matched?: conditions_matched, us: nil, recorded?: true}`,
-`canvas_changes/1` draws each step's recorded `written` record and the
-first failed phase's error (`FlowStepChanges.recorded_rows/2`, masked
-under the tenant through `PipelineExecutionComponents.step_changes/2`, as
-the step's details and the executions views mask it), `context_values/1` and
-`call_inputs/1` are empty, and `FlowTimings.build/1` takes the
-exchange's `status_code` and the execution's `step_time_us`.
-`{:preview, :draft | :current | revision}` (the bar's toggle,
-`flow_execution_mode`, and Preview against, `flow_execution_preview`)
-runs the dry run on that revision: the draft, and the current revision
-when no draft is drawn, are the flow as it was opened; the current one
-under a drawn draft is read read only; an earlier one is read from its
-version, its dry run as Configuration's. The choices list the draft (when
-dirty), the current revision and the newest 50 revisions
-(`FlowHistory.revisions/2`, behind `:version_history`, read when Preview
-is first chosen and selecting only each version's time and the revision
-out of its `changes`). The mode is
+the pipelines, since the step's entry holds the head only), and a
+response cache it recorded as a hit (`:cache`, the answer it gave: the
+status and headers before the response steps, `OriginalResponse` when a
+step changed them, masked under the tenant's list, and the body). The
+preview keeps the exchange and its executions without a dry run
+(`FlowState.without_dry/1`, and `read_exchange` skips it while
+`FlowState.recorded_view?/1`); `take_dry_run/2`, `redo_dry_run` and
+`dry_ran/2` drop one. The readers switch on `recorded_view?/1`:
+`scope_runs` takes the pipeline's own recorded run (`recorded_root/3`)
+as it does the wrappers', `dry_match/1` answers `%{matched?:
+conditions_matched, us: nil, recorded?: true}`, `canvas_changes/1` draws
+each step's recorded `written` record and the first failed phase's error
+(`FlowStepChanges.recorded_rows/2`, masked under the tenant through
+`PipelineExecutionComponents.step_changes/2`, as the step's details and
+the executions views mask it), `context_values/1` and `call_inputs/1`
+are empty, and `FlowTimings.build/1` takes the exchange's `status_code`
+and the execution's `step_time_us`. `{:preview, :draft | :current |
+revision}` (the bar's toggle, `flow_execution_mode`, and Preview
+against, `flow_execution_preview`) runs the dry run on that revision:
+the draft, and the current revision when no draft is drawn, are the flow
+as it was opened; the current one under a drawn draft is read read only;
+an earlier one is read from its version, its dry run as Configuration's.
+The choices list the draft (when dirty), the current revision and the
+newest 50 revisions (`FlowHistory.revisions/2`, behind
+`:version_history`, read when Preview is first chosen and selecting only
+each version's time and the revision out of its `changes`). The mode is
 `?execution_preview=` (`draft`, `current`, a number; none for As
 recorded), kept on every tab (`url_params/1` reads `executions.mode`
-whatever the tab): the page applies it after `?pipeline_tab=` and patches
-the address only after both, a Workbench tab reads it from the page's
-address on load and the `FlowCanvas` hook writes it with the time window
-(`shared_params/1`), leaving it in place outside Executions. The mode
-holds for every pick (`FlowExecutions.pick/3` keeps it) and across
+whatever the tab): the page applies it after `?pipeline_tab=` and
+patches the address only after both, a Workbench tab reads it from the
+page's address on load and the `FlowCanvas` hook writes it with the time
+window (`shared_params/1`), leaving it in place outside Executions. The
+mode holds for every pick (`FlowExecutions.pick/3` keeps it) and across
 leaving the tab (`FlowExecutions.enter/2` carries it, a draft preview
 turning into the current revision's once the draft has no unsaved
 changes). `syncTab` keys on `data-sync-tab` (the host's `sync_url`), not
 on `data-sync-url`, which is off while an execution is shown, when no
-layout can be picked. A revision other than
-the flow's own replaces the state as History's does, carrying the
-switches, the list, `can_write?`, `can_replay?` and `saved`;
-`executions.home` keeps the revision, layout and linked exchange the
-flow had (`linked_exchange_id/1` answers from it), Parallel and Text are
-left for the canvas on the way out, and `FlowExecutionMode.go_home/2`
-draws the flow as opened again, which `show_details_tab/3` does before
-any other tab, and Connect and `FlowEditing.open_to_edit/2` around their
-work; entering Executions again reads the list and keeps the drawing
-(`FlowExecutionMode.reenter/3`). An execution with no revision,
-or one no version holds (`missing?`), is drawn on the current pipeline,
-read only, and `FlowExecutionMode.gap/1` names the recorded steps whose
-path the drawing holds no node of the same step id at. Drawn around a
+layout can be picked. A revision other than the flow's own replaces the
+state as History's does, carrying the switches, the list, `can_write?`,
+`can_replay?` and `saved`; `executions.home` keeps the revision, layout
+and linked exchange the flow had (`linked_exchange_id/1` answers from
+it), Parallel and Text are left for the canvas on the way out, and
+`FlowExecutionMode.go_home/2` draws the flow as opened again, which
+`show_details_tab/3` does before any other tab, and Connect and
+`FlowEditing.open_to_edit/2` around their work; entering Executions
+again reads the list and keeps the drawing
+(`FlowExecutionMode.reenter/3`). An execution with no revision, or one
+no version holds (`missing?`), is drawn on the current pipeline, read
+only, and `FlowExecutionMode.gap/1` names the recorded steps whose path
+the drawing holds no node of the same step id at. Drawn around a
 Preview, each wrapper frame says `recorded`: the dry run runs this
-pipeline alone. With something selected the details
-column holds two tabs (`executions.panel`: the execution's panel or the
-selection's details): a click on the diagram shows the selection's, a
-picked row the execution's, and a redraw keeps the one showing. In Parallel
-and Text the editor is read-only on History and on an Executions Preview
-of the flow as opened, its `read_only`
-following `FlowParallel.can_save?/1`, with no Save in the footer. Executions draws no exchange selector;
-Configuration's "Preview against" offers the pick as `:selected`
-beside the exchange the flow came by (`FlowExecutions.link_and_pick/1`). Connect sets `source_exchange_id` at once
-with the pipeline's `:connect_exchange` action (no revision, no version),
-which copies the exchange and its executions, or as a draft operation
-when a draft is open, whose Save would otherwise be refused as moved. An
-exchange the pipeline is connected to that the list does not hold is
-pinned over it and previews from that copy once it is gone.
-`FlowExecutions.replay/3` is the offer of a replay: `flow_execution_replay`
-names an exchange, which must be `offered?/2`, or none, for the heading's
-Send request (the pick, the connected exchange, the last match, and with none
-of them a new request). It reads `TestWriteAccess` again, refuses a private
-pipeline and an exchange no longer stored, except the connected one while the
-pipeline keeps its copy, and leaves the ask in the state for the host, which
-takes it (`take_replay/1`) as it takes a run. An ask names an `:exchange_id`, a
-`:copy`, a `:request` or an `:example`, which `ReplayHost.ask/4` opens: as a Replay tab with the Workbench on
+pipeline alone. With something selected the details column holds two
+tabs (`executions.panel`: the execution's panel or the selection's
+details): a click on the diagram shows the selection's, a picked row the
+execution's, and a redraw keeps the one showing. In Parallel and Text
+the editor is read-only on History and on an Executions Preview of the
+flow as opened, its `read_only` following `FlowParallel.can_save?/1`,
+with no Save in the footer. Executions draws no exchange selector;
+Configuration's "Preview against" offers the pick as `:selected` beside
+the exchange the flow came by (`FlowExecutions.link_and_pick/1`).
+Connect sets `source_exchange_id` at once with the pipeline's
+`:connect_exchange` action (no revision, no version), which copies the
+exchange and its executions, or as a draft operation when a draft is
+open, whose Save would otherwise be refused as moved. An exchange the
+pipeline is connected to that the list does not hold is pinned over it
+and previews from that copy once it is gone. `FlowExecutions.replay/3`
+is the offer of a replay: `flow_execution_replay` names an exchange,
+which must be `offered?/2`, or none, for the heading's Send request: the
+pick while the Executions tab is shown, else the pipelines list's
+chooser (`ReplayPicker.read/3`, held in the state as `replay_picker` and
+drawn under the button with `ReplayPicker.popover/1`), whose picks
+arrive as `replay_picker_pick`, `replay_picker_example` and
+`replay_picker_new` and are checked against the offer by
+`ReplayPicker.ask/5`, which the pipelines list calls too
+(`replay_pick/3`; `replay_picker_close` drops the offer). The chooser's
+link to an API's further examples carries `api_definition=<id>`, which
+`PipelinesLive.Index` hands the APIs tab as `open_definition`: the tab
+opens that row once and the page takes the parameter out of the address.
+It reads `TestWriteAccess` again, refuses a private pipeline and an
+exchange no longer stored, except the connected one while the pipeline
+keeps its copy, and leaves the ask in the state for the host, which
+takes it (`take_replay/1`) as it takes a run. An ask names an
+`:exchange_id`, a `:copy`, a `:request` or an `:example`, which
+`ReplayHost.ask/4` opens: as a Replay tab with the Workbench on
 (`ReplayItem.key_for/1`; an example is `replay:example:<id>`, with
-`?pipeline=<id>` from a pipeline), else in the dialog, whose `open_exchange`, `open_copy`
-or `open_request` come from `ReplayHost.opening/1`; with the Workbench off an
-example is read when asked (`ReplayRequest.read_example/4`) and opened as a
-`:request`, and one that cannot be read opens nothing, logged, with a flash. `ReplayRequest.new/2` builds the
-last from the pipeline: the first method of its method condition else `GET`,
-https, a literal host else `<host>`, the path of `PathLabel.condition_path/1`
-else `/`, and `:reverse` for any `SiteUpstream.site/2` but `:forward`. With the
-Workbench off the flow page and the pipelines list draw `ReplayModal` only while
-`@replay` is set (`ReplayHost`). The list's send icon reads `ReplayPicker.read/3` on the click,
-one day of `pipeline_executions` held to 5 seconds, its Connected row reads the
-copy once the exchange is gone, and its pick must be one the popover holds.
-Its Examples group is the first five examples of the operations the pipeline
-implements or wraps (`ApiExamples.Listing.for_status/3`), with how many more
-there are. The status query
-also reads the exchanges' `metadata`, for the `replay_of` a row shows. To redraw as the draft changes it observes the
-session (`Session.observe/2`, a cast, so a busy session never holds up
-a mount): an observer is sent
-`{:editing_observed, key}` on every operation, resync, commit, discard,
-divergence, join and leave (not on a focus or typing), is no participant (no presence, no lease, no hold
-on the idle stop) and is dropped when it goes down or calls
-`Session.unobserve/2`. The flow draws a burst of those once, when it
-stops: the first message sets a timer (`FlowState.schedule_follow/1`,
-`flow_follow_draft_ms`, 300 ms by default) and the draft is read and
-dry-run again when it fires; the callees inside the Call steps are
-found again only when the draft's Call steps moved or changed. A save
-of a pipeline the flow draws (itself, a wrapper, a callee) comes on
-`"pipelines:<tenant_id>"`, which the page subscribes to and the
-Workbench too, for its page tenant (`route_to_items/2` offers it to every
-tab, and a shown flow tab takes it; a hidden one reads itself again when
-shown). `FlowState.follow_saved/4` observes the editing session opened
-since and reads the flow again (`refresh/2`). When the save is of this
-pipeline, made from another page than this one (the meta's `origin`),
-and the flow now draws the saved version, with no unsaved changes in
-front of it, an `edit_notice` says who saved it: "The assistant" for
-`via: :assistant`, "You … on another page" when the actor is the viewer,
-else the actor's name (a display name with a capital first letter, an
-email address as written). A draft with unsaved changes
-stays on its base; the edit bar names who saved and offers *Take theirs*
-and *Overwrite* (`DivergenceChoice`, the editors' callouts' component),
-each asked again in place (`resolve_confirm`, forgotten when a drawn
-draft is no longer diverged), in whichever layout is open
-(`FlowEditing.resolve/3`): Take theirs is
-`Session.resolve_divergence/3` and draws the draft again, Overwrite is
-Save with `force: true` (`overwrite?`), so the rename question and a
-refusal's step marks come with it. Where Parallel is not offered (As
-recorded, a past revision) the bar says to leave the view instead. A flow
-opened at an earlier revision (`?revision=` on the page,
+`?pipeline=<id>` from a pipeline), else in the dialog, whose
+`open_exchange`, `open_copy` or `open_request` come from
+`ReplayHost.opening/1`; with the Workbench off an example is read when
+asked (`ReplayRequest.read_example/4`) and opened as a `:request`, and
+one that cannot be read opens nothing, logged, with a flash.
+`ReplayRequest.new/2` builds the last from the pipeline: the first
+method of its method condition else `GET`, https, a literal host else
+`<host>`, the path of `PathLabel.condition_path/1` else `/`, and
+`:reverse` for any `SiteUpstream.site/2` but `:forward`. With the
+Workbench off the flow page and the pipelines list draw `ReplayModal`
+only while `@replay` is set (`ReplayHost`). The list's send icon reads
+`ReplayPicker.read/3` on the click, one day of `pipeline_executions`
+held to 5 seconds, its Connected row reads the copy once the exchange is
+gone, and its pick must be one the popover holds. Its two tabs, Recent
+and Examples, are switched in the browser (`select_tab/2`, a `JS` chain
+that pushes nothing), the one shown first being
+`ReplayPicker.first_tab/1`: Examples only when nothing is recorded, no
+read failed and there is an example. The Examples tab holds the first
+twenty examples of the operations the pipeline implements or wraps
+(`ApiExamples.Listing.for_status/3`), with how many more there are. The
+status query also reads the exchanges' `metadata`, for the `replay_of` a
+row shows. To redraw as the draft changes it observes the session
+(`Session.observe/2`, a cast, so a busy session never holds up a mount):
+an observer is sent `{:editing_observed, key}` on every operation,
+resync, commit, discard, divergence, join and leave (not on a focus or
+typing), is no participant (no presence, no lease, no hold on the idle
+stop) and is dropped when it goes down or calls `Session.unobserve/2`.
+The flow draws a burst of those once, when it stops: the first message
+sets a timer (`FlowState.schedule_follow/1`, `flow_follow_draft_ms`, 300
+ms by default) and the draft is read and dry-run again when it fires;
+the callees inside the Call steps are found again only when the draft's
+Call steps moved or changed. A save of a pipeline the flow draws
+(itself, a wrapper, a callee) comes on `"pipelines:<tenant_id>"`, which
+the page subscribes to and the Workbench too, for its page tenant
+(`route_to_items/2` offers it to every tab, and a shown flow tab takes
+it; a hidden one reads itself again when shown).
+`FlowState.follow_saved/4` observes the editing session opened since and
+reads the flow again (`refresh/2`). When the save is of this pipeline,
+made from another page than this one (the meta's `origin`), and the flow
+now draws the saved version, with no unsaved changes in front of it, an
+`edit_notice` says who saved it: "The assistant" for `via: :assistant`,
+"You … on another page" when the actor is the viewer, else the actor's
+name (a display name with a capital first letter, an email address as
+written). A draft with unsaved changes stays on its base; the edit bar
+names who saved and offers *Take theirs* and *Overwrite*
+(`DivergenceChoice`, the editors' callouts' component), each asked again
+in place (`resolve_confirm`, forgotten when a drawn draft is no longer
+diverged), in whichever layout is open (`FlowEditing.resolve/3`): Take
+theirs is `Session.resolve_divergence/3` and draws the draft again,
+Overwrite is Save with `force: true` (`overwrite?`), so the rename
+question and a refusal's step marks come with it. Where Parallel is not
+offered (As recorded, a past revision) the bar says to leave the view
+instead. A flow opened at an earlier revision (`?revision=` on the page,
 `"pipeline-flow:<id>?revision=<n>"` in the Workbench, a tab of its own;
-`FlowState.read_revision/5`) draws the version that holds it and
-neither reads nor observes a draft (`observe_draft/2` answers `:none`,
-`follow_draft/2` keeps the state).
-`Sessions.list/1` finds the drafts people are in from the
-live `editing_clients` rows (any instance) and the local sessions, and
-`Sessions.participants/3` is what makes `update_pipeline` (and
-`update_test`) refuse with `editing_session_open` unless `force: true`,
-or unless every participant is a client of the local session that the
-caller's own user joined and the draft has no unsaved changes
-(`Session.only_user_clean?/3`): that draft takes the saved document as
-its new base without asking. `apply_editing_text`
+`FlowState.read_revision/5`) draws the version that holds it and neither
+reads nor observes a draft (`observe_draft/2` answers `:none`,
+`follow_draft/2` keeps the state). `Sessions.list/1` finds the drafts
+people are in from the live `editing_clients` rows (any instance) and
+the local sessions, and `Sessions.participants/3` is what makes
+`update_pipeline` (and `update_test`) refuse with `editing_session_open`
+unless `force: true`, or unless every participant is a client of the
+local session that the caller's own user joined and the draft has no
+unsaved changes (`Session.only_user_clean?/3`): that draft takes the
+saved document as its new base without asking. `apply_editing_text`
 (`Mcp.EditingTools`) reads a pipeline's text, lays it over the session's
 document (`Editing.Document.from_fields/2`, which the editor's Text
 layout uses too) and applies `Editing.Diff.diff/2` of the two as the
-agent's operations. When `apply_editing_text` changed a saved
-pipeline's draft, its answer carries `tests` (`apply_editing_ops`, an
-operation or a few at a time, leaves them to `get_editing_changes` with
-`tests: true`):
-`Testing.PipelineTestApi.draft_summary/3` runs the pipeline's enabled
-tests with `Document.to_stored/1` of the draft laid over the stored
-pipeline among the tenant's (as the flow's Tests tab lays it), in the
-tool's process after the session call, from the tests' stubs, storing
-nothing: `total`, `passed` and the failing ones with their failures,
-masked as `run_pipeline_tests_on_draft` masks them. More than 50 enabled
-tests, or a key that may not run tests, answer `skipped` with the reason.
-The assistant's conversation key at `:config_only` gets each failure's
-assertion type only (`values` says so), since the expected and actual
-values come from recorded traffic. `get_editing_changes` with
-`tests: true` answers the same on demand. An exit in the run (a step's task timing out) answers
-`skipped` with the reason, never `editing_session_gone`: the edit has
-landed by then.
+agent's operations. When `apply_editing_text` changed a saved pipeline's
+draft, its answer carries `tests` (`apply_editing_ops`, an operation or
+a few at a time, leaves them to `get_editing_changes` with `tests:
+true`): `Testing.PipelineTestApi.draft_summary/3` runs the pipeline's
+enabled tests with `Document.to_stored/1` of the draft laid over the
+stored pipeline among the tenant's (as the flow's Tests tab lays it), in
+the tool's process after the session call, from the tests' stubs,
+storing nothing: `total`, `passed` and the failing ones with their
+failures, masked as `run_pipeline_tests_on_draft` masks them. More than
+50 enabled tests, or a key that may not run tests, answer `skipped` with
+the reason. The assistant's conversation key at `:config_only` gets each
+failure's assertion type only (`values` says so), since the expected and
+actual values come from recorded traffic. `get_editing_changes` with
+`tests: true` answers the same on demand. An exit in the run (a step's
+task timing out) answers `skipped` with the reason, never
+`editing_session_gone`: the edit has landed by then.
 
 *Tests.* A test (`Testing.Test`) is edited in the same kind of session,
 keyed `{tenant_id, :test, document_id}`. What differs is the kind's

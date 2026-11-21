@@ -1,8 +1,8 @@
 defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
   @moduledoc """
-  What the pipelines list's send icon offers: the connected exchange and the
-  pipeline's newest recorded executions, read when the icon is clicked, never
-  per row.
+  What the pipelines list's send icon and the flow's **Send request** offer:
+  the connected exchange and the pipeline's newest recorded executions, read
+  when the button is clicked, never per row.
 
   ## The query
 
@@ -20,9 +20,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
 
   **Examples** lists the API examples of the operations the pipeline
   implements or wraps (`ApiDefinitions.PipelineStatus.of/3`,
-  `ApiExamples.Listing.for_status/3`), the first five by definition name,
-  operation and key, with how many more the API view has; a pick opens
-  the example's Try through this pipeline (`:example`).
+  `ApiExamples.Listing.for_status/3`), the first twenty by definition name and
+  operation, then in the listing's order (the order set by hand,
+  `ApiExample.position`, then key), with how many more the API view has (a
+  link to the APIs tab with the first example's definition opened); a pick
+  opens the example's Try through this pipeline (`:example`).
+
+  `list/1` draws the two as tabs, **Recent** and **Examples**, switched in
+  the browser.
+
+  ## Two hosts
+
+  The pipelines list keeps the offer in an assign, the flow in its state
+  (`FlowExecutions.replay/3`); both hand a pick to `ask/5`, which checks it
+  against the offer, reads the role again and builds the host's ask
+  (`PipelinesLive.ReplayHost`). The flow draws it with an `id` of its own (a
+  Workbench tab may be open over the list) and a `target` (the tab's
+  component).
   """
 
   use AlterneraProxyWeb, :html
@@ -43,9 +57,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
   alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
+  alias AlterneraProxyWeb.TestWriteAccess
 
   @newest 5
-  @examples 5
+  @examples 20
   @window_seconds 86_400
   @read_ms 5_000
 
@@ -54,7 +69,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
           connected: map() | nil,
           rows: [FlowExecutions.row()],
           request: ReplayRequest.t(),
-          examples: [%{id: String.t(), key: String.t(), operation: String.t(), summary: term()}],
+          examples: [
+            %{
+              id: String.t(),
+              definition_id: String.t(),
+              key: String.t(),
+              operation: String.t(),
+              summary: term()
+            }
+          ],
           more_examples: non_neg_integer(),
           error: String.t() | nil
         }
@@ -97,6 +120,56 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
          Enum.any?(rows, &(&1.exchange_id == id)))
   end
 
+  @type pick :: {:exchange, term()} | {:example, term()} | :new
+
+  @doc """
+  The ask (`ReplayHost.ask/4`) of a pick in the offer `picker`, nil with none
+  open: `:ignored` (logged) for a pick the offer does not hold, `{:refused,
+  message}` (logged) for a member who may not replay. `opts`: `:who`, the
+  host in the log, and `:draft?`, whether a draft of the pipeline is open.
+  """
+  @spec ask(t() | nil, pick(), term(), String.t(), keyword()) ::
+          {:ok, map()} | {:refused, String.t()} | :ignored
+  def ask(picker, pick, user, tenant_id, opts) do
+    who = Keyword.fetch!(opts, :who)
+
+    case picked(picker, pick) do
+      {:ok, source, action} ->
+        case TestWriteAccess.check(user, tenant_id) do
+          :granted ->
+            {:ok,
+             Map.merge(source, %{
+               pipeline: picker.pipeline,
+               draft?: Keyword.get(opts, :draft?, false)
+             })}
+
+          access ->
+            TestWriteAccess.log_refusal(who, user, tenant_id, access)
+            {:refused, TestWriteAccess.refusal_message(access, action)}
+        end
+
+      :ignored ->
+        Logger.warning("#{who}: ignored the pick #{inspect(pick)}, which the offer does not hold")
+        :ignored
+    end
+  end
+
+  defp picked(nil, _pick), do: :ignored
+
+  defp picked(picker, {:exchange, id}) do
+    if offered?(picker, id),
+      do: {:ok, source(picker, id), "replay a request"},
+      else: :ignored
+  end
+
+  defp picked(picker, {:example, id}) do
+    if example_offered?(picker, id),
+      do: {:ok, %{example: %{example_id: id}}, "try an example"},
+      else: :ignored
+  end
+
+  defp picked(picker, :new), do: {:ok, %{request: picker.request}, "replay a request"}
+
   defp offer(pipeline, user, tenant_id) do
     id = to_string(pipeline.id)
     summary = %{id: id, name: pipeline.name, revision: pipeline.revision}
@@ -136,7 +209,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
   end
 
   # The first @examples examples of the operations it implements or wraps,
-  # by definition name, operation and key, and how many more there are.
+  # by definition name and operation, each operation's in the listing's
+  # order (position, then key), and how many more there are.
   defp examples(pipeline, user, tenant_id) do
     entries = PipelineStatus.of(pipeline, tenant_id, user)
     names = Map.new(entries, &{to_string(&1.id), &1.name})
@@ -149,6 +223,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
       |> Enum.map(fn example ->
         %{
           id: to_string(example.id),
+          definition_id: to_string(example.api_definition_id),
           key: example.key,
           operation: example.operation,
           summary: (example.body || %{})["summary"]
@@ -232,92 +307,171 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
 
   attr :picker, :map, required: true
   attr :current_user, :any, required: true
+  attr :id, :string, default: "replay-picker", doc: "its DOM id, and the prefix of its parts'"
+  attr :target, :any, default: nil, doc: "the `phx-target` of its events; nil is the LiveView"
 
-  @doc "The popover under the send icon of a tree row, on a `relative` wrapper."
+  @doc "The popover under the send button, on a `relative` wrapper."
   def popover(assigns) do
     ~H"""
     <.popover_panel
-      id="replay-picker"
-      on_close="replay_picker_close"
+      id={@id}
+      on_close={
+        if(@target,
+          do: JS.push("replay_picker_close", target: @target),
+          else: "replay_picker_close"
+        )
+      }
       class="w-96 max-w-[90vw] overflow-hidden text-left"
     >
       <h3 class="px-3 py-2 text-sm font-semibold text-gray-900 dark:text-white">Send a request</h3>
-      <.list picker={@picker} current_user={@current_user} />
+      <.list picker={@picker} current_user={@current_user} id={@id} target={@target} />
     </.popover_panel>
     """
   end
 
   attr :picker, :map, required: true
   attr :current_user, :any, required: true
+  attr :id, :string, default: "replay-picker", doc: "the prefix of its parts' DOM ids"
+  attr :target, :any, default: nil, doc: "the `phx-target` of its events; nil is the LiveView"
 
-  @doc "The offer: picks and the way to all executions."
+  @doc """
+  The offer: two tabs, **Recent** (the connected exchange and the newest
+  executions) and **Examples**, over the way to a new request and to all
+  executions. Recent shows first, Examples when nothing is recorded and the
+  pipeline has examples.
+
+  The tabs switch in the browser (`select_tab/2`), with no event and no
+  state in the hosts: LiveView keeps what a `JS` command set on an element
+  across patches, so a re-render leaves the chosen tab. Both panels are in
+  the DOM, the other one `hidden`.
+  """
   def list(assigns) do
+    assigns =
+      assigns
+      |> assign(:shown, first_tab(assigns.picker))
+      |> assign(
+        :recent_count,
+        length(assigns.picker.rows) + if(assigns.picker.connected, do: 1, else: 0)
+      )
+      |> assign(
+        :example_count,
+        length(assigns.picker.examples) + assigns.picker.more_examples
+      )
+
     ~H"""
-    <div
-      id="replay-picker-list"
-      class="divide-y divide-gray-200 dark:divide-gray-700 border-t border-gray-200 dark:border-gray-700"
-    >
-      <p
-        :if={@picker.error}
-        id="replay-picker-error"
-        class="px-3 py-2 text-xs text-red-600 dark:text-red-400"
+    <div id={"#{@id}-list"} class="border-t border-gray-200 dark:border-gray-700">
+      <div
+        id={"#{@id}-tabs"}
+        role="tablist"
+        aria-label="Requests to send"
+        class="flex items-center gap-x-0.5 border-b border-gray-200 dark:border-gray-700 px-1"
       >
-        {@picker.error}
-      </p>
-      <p
-        :if={is_nil(@picker.error) and is_nil(@picker.connected) and @picker.rows == []}
-        id="replay-picker-empty"
-        class="px-3 py-2 text-xs text-gray-500 dark:text-gray-300"
+        <button
+          :for={
+            {tab, label, count} <- [
+              {:recent, "Recent", @recent_count},
+              {:examples, "Examples", @example_count}
+            ]
+          }
+          type="button"
+          id={"#{@id}-tab-#{tab}"}
+          role="tab"
+          aria-selected={to_string(@shown == tab)}
+          aria-controls={panel_id(@id, tab)}
+          phx-click={select_tab(@id, tab)}
+          class={[
+            "alternera-tab alternera-tab-sm -mb-px px-3 py-1.5",
+            @shown == tab && "alternera-tab-active"
+          ]}
+        >
+          {counted(label, count)}
+        </button>
+      </div>
+      <div
+        id={"#{@id}-recent"}
+        role="tabpanel"
+        aria-labelledby={"#{@id}-tab-recent"}
+        class={[
+          "divide-y divide-gray-200 dark:divide-gray-700",
+          @shown != :recent && "hidden"
+        ]}
       >
-        No recorded requests yet.
-      </p>
-      <button
-        :if={@picker.connected}
-        type="button"
-        id="replay-picker-connected"
-        phx-click="replay_picker_pick"
-        phx-value-exchange={@picker.connected.exchange_id}
-        class="block w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50"
-      >
-        <span class="flex items-center gap-1.5">
-          <.alternera_badge color="sky">Connected</.alternera_badge>
-          <span class="truncate font-mono text-xs text-gray-900 dark:text-white">
-            {@picker.connected.method} {@picker.connected.path}
+        <p
+          :if={@picker.error}
+          id={"#{@id}-error"}
+          class="px-3 py-2 text-xs text-red-600 dark:text-red-400"
+        >
+          {@picker.error}
+        </p>
+        <p
+          :if={is_nil(@picker.error) and is_nil(@picker.connected) and @picker.rows == []}
+          id={"#{@id}-empty"}
+          class="px-3 py-2 text-xs text-gray-500 dark:text-gray-300"
+        >
+          No recorded requests yet.
+        </p>
+        <button
+          :if={@picker.connected}
+          type="button"
+          id={"#{@id}-connected"}
+          phx-click="replay_picker_pick"
+          phx-target={@target}
+          phx-value-exchange={@picker.connected.exchange_id}
+          class="block w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50"
+        >
+          <span class="flex items-center gap-1.5">
+            <.alternera_badge color="sky">Connected</.alternera_badge>
+            <span class="truncate font-mono text-xs text-gray-900 dark:text-white">
+              {@picker.connected.method} {@picker.connected.path}
+            </span>
           </span>
-        </span>
-        <span class="block text-xs text-gray-500 dark:text-gray-300">
-          {join([
-            time(@picker.connected.at, @current_user),
-            status_text(@picker.connected.status),
-            @picker.connected.copy && "from the stored copy"
-          ])}
-        </span>
-      </button>
-      <button
-        :for={row <- @picker.rows}
-        type="button"
-        id={"replay-picker-row-#{row.id}"}
-        phx-click="replay_picker_pick"
-        phx-value-exchange={row.exchange_id}
-        class="block w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50"
+          <span class="block text-xs text-gray-500 dark:text-gray-300">
+            {join([
+              time(@picker.connected.at, @current_user),
+              status_text(@picker.connected.status),
+              @picker.connected.copy && "from the stored copy"
+            ])}
+          </span>
+        </button>
+        <button
+          :for={row <- @picker.rows}
+          type="button"
+          id={"#{@id}-row-#{row.id}"}
+          phx-click="replay_picker_pick"
+          phx-target={@target}
+          phx-value-exchange={row.exchange_id}
+          class="block w-full px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50"
+        >
+          <span class="block truncate font-mono text-xs text-gray-900 dark:text-white">
+            {row.method} {row.path}
+          </span>
+          <span class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-300">
+            {time(row.at, @current_user)}
+            <.alternera_badge color={if row.success? == false, do: "orange", else: "sky"}>
+              {outcome(row)}
+            </.alternera_badge>
+          </span>
+        </button>
+      </div>
+      <div
+        id={"#{@id}-examples"}
+        role="tabpanel"
+        aria-labelledby={"#{@id}-tab-examples"}
+        class={["max-h-72 overflow-y-auto py-1", @shown != :examples && "hidden"]}
       >
-        <span class="block truncate font-mono text-xs text-gray-900 dark:text-white">
-          {row.method} {row.path}
-        </span>
-        <span class="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-300">
-          {time(row.at, @current_user)}
-          <.alternera_badge color={if row.success? == false, do: "orange", else: "sky"}>
-            {outcome(row)}
-          </.alternera_badge>
-        </span>
-      </button>
-      <div :if={@picker.examples != []} id="replay-picker-examples" class="py-1">
-        <p class="px-3 pt-1 text-xs font-medium text-gray-700 dark:text-gray-200">Examples</p>
+        <p
+          :if={@picker.examples == []}
+          id={"#{@id}-examples-empty"}
+          class="px-3 py-1 text-xs text-gray-500 dark:text-gray-300"
+        >
+          This pipeline has no examples.
+        </p>
         <button
           :for={example <- @picker.examples}
           type="button"
-          id={"replay-picker-example-#{example.id}"}
+          id={"#{@id}-example-#{example.id}"}
           phx-click="replay_picker_example"
+          phx-target={@target}
           phx-value-example={example.id}
           class="block w-full px-3 py-1.5 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50"
         >
@@ -333,24 +487,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
         </button>
         <.link
           :if={@picker.more_examples > 0}
-          id="replay-picker-examples-more"
-          navigate={~p"/pipelines?#{[pipelines_tab: "apis"]}"}
+          id={"#{@id}-examples-more"}
+          navigate={
+            ~p"/pipelines?#{[pipelines_tab: "apis", api_definition: hd(@picker.examples).definition_id]}"
+          }
           class="block px-3 py-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
         >
           {@picker.more_examples} more in the API view
         </.link>
       </div>
-      <div class="flex items-center justify-between gap-2 px-3 py-2">
+      <div class={[
+        "flex items-center justify-between gap-2 px-3 py-2",
+        "border-t border-gray-200 dark:border-gray-700"
+      ]}>
         <.alternera_button
-          id="replay-picker-new"
+          id={"#{@id}-new"}
           size="xs"
           variant="secondary"
           phx-click="replay_picker_new"
+          phx-target={@target}
         >
           New request
         </.alternera_button>
         <.link
-          id="replay-picker-all"
+          id={"#{@id}-all"}
           navigate={FlowComponents.flow_path(@picker.pipeline.id, nil, tab: :executions)}
           data-workbench-open={
             FlowComponents.workbench_key(@picker.pipeline.id, nil, tab: :executions)
@@ -363,6 +523,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayPicker do
     </div>
     """
   end
+
+  @doc """
+  The tab the chooser opens on: `:examples` when nothing is recorded (no
+  connected exchange, no rows, no failed read to say) and there are
+  examples, else `:recent`.
+  """
+  @spec first_tab(t()) :: :recent | :examples
+  def first_tab(%{connected: nil, rows: [], error: nil, examples: [_ | _]}), do: :examples
+  def first_tab(_picker), do: :recent
+
+  # Shows `tab`'s panel and marks its tab, in the chooser `id` alone: two
+  # choosers can be on a page (a Workbench flow tab over the list).
+  defp select_tab(id, tab) do
+    other = if tab == :recent, do: :examples, else: :recent
+
+    JS.remove_class("hidden", to: "##{panel_id(id, tab)}")
+    |> JS.add_class("hidden", to: "##{panel_id(id, other)}")
+    |> JS.add_class("alternera-tab-active", to: "##{id}-tab-#{tab}")
+    |> JS.remove_class("alternera-tab-active", to: "##{id}-tab-#{other}")
+    |> JS.set_attribute({"aria-selected", "true"}, to: "##{id}-tab-#{tab}")
+    |> JS.set_attribute({"aria-selected", "false"}, to: "##{id}-tab-#{other}")
+  end
+
+  defp panel_id(id, tab), do: "#{id}-#{tab}"
+
+  defp counted(label, 0), do: label
+  defp counted(label, count), do: "#{label} #{count}"
 
   defp time(nil, _user), do: nil
   defp time(at, user), do: LastMatch.absolute_time(at, user)

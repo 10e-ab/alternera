@@ -4251,12 +4251,16 @@ pipelines have it. A new pipeline, or one at an earlier revision, has no
 Executions.
 
 **Replay this request…**, the send icon on the selected row, and **Send
-request** in the flow's heading (on any tab) open the [Replay
-screen](replay.md#replaying-from-a-pipeline) on that exchange, on a
+request** in the flow's heading while this tab is shown open the [Replay
+screen](replay.md#replaying-from-a-pipeline) on that exchange, or on a
 connected exchange's [stored copy](replay.md#from-the-stored-copy) once
-it is gone, or on a [new request](replay.md#a-new-request) with nothing
-recorded. They need the `test_admin` or `tenant_admin` role, and a
-private pipeline has none of them. A replay's row has a **replay** badge.
+it is gone. On another tab, or with nothing picked, **Send request**
+opens the chooser a row's send icon opens in the pipelines list: a
+**Recent** tab with the connected exchange and the newest executions, an
+**Examples** tab with the pipeline's API examples, and a [new
+request](replay.md#a-new-request) below them. They need the `test_admin`
+or `tenant_admin` role, and a private pipeline has none of them. A
+replay's row has a **replay** badge.
 
 ### History in the flow
 

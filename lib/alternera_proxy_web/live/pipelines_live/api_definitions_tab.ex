@@ -274,8 +274,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
           |> load(),
         else: socket
 
-    {:ok, open_generate_for(socket, Map.get(assigns, :generate_host))}
+    {:ok,
+     socket
+     |> open_generate_for(Map.get(assigns, :generate_host))
+     |> open_definition_for(Map.get(assigns, :open_definition))}
   end
+
+  # `api_definition` in the page's URL (the send chooser's "more in the API
+  # view"): that definition's row opened, once per id the tab is given.
+  defp open_definition_for(socket, id) when is_binary(id) and id != "" do
+    cond do
+      socket.assigns[:definition_opened] == id ->
+        socket
+
+      Enum.any?(socket.assigns.definitions, &(to_string(&1.id) == id)) ->
+        # The page drops it from its address (`PipelinesLive.Index`).
+        send(self(), :api_definition_opened)
+
+        if MapSet.member?(socket.assigns.expanded_ids, id) do
+          assign(socket, :definition_opened, id)
+        else
+          socket
+          |> assign(:definition_opened, id)
+          |> assign(:expanded_ids, MapSet.put(socket.assigns.expanded_ids, id))
+          |> load_details(id)
+        end
+
+      true ->
+        Logger.warning(
+          "#{@log} no API definition #{inspect(id)} to open in tenant #{socket.assigns.tenant_id}"
+        )
+
+        assign(socket, :definition_opened, id)
+    end
+  end
+
+  defp open_definition_for(socket, _id), do: socket
 
   # `generate_host` in the page's URL (a pipeline editor's API menu): the
   # Generate dialog, its hosts that host, once per host the tab is given.

@@ -322,6 +322,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     refute has_element?(view, "#pipelines-api-details-#{definition.id}")
   end
 
+  test "api_definition in the address opens that definition's row, once", ctx do
+    definition = definition!(ctx)
+    other = definition!(ctx, %{name: "Other", namespace: "other", hosts: ["other.example.com"]})
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path <> "&api_definition=#{definition.id}")
+    render_async(view)
+
+    assert has_element?(view, "#pipelines-api-details-#{definition.id}")
+    refute has_element?(view, "#pipelines-api-details-#{other.id}")
+    # The address loses it, so a reload does not open the row again.
+    assert_patch(view, @tab_path)
+  end
+
+  test "an api_definition the tenant has not opens nothing", ctx do
+    definition = definition!(ctx)
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path <> "&api_definition=#{Ecto.UUID.generate()}")
+    render_async(view)
+
+    refute has_element?(view, "#pipelines-api-details-#{definition.id}")
+    assert MapSet.size(tab_assigns(view).expanded_ids) == 0
+  end
+
   test "what is kept of a definition goes when the definition does", ctx do
     definition = definition!(ctx)
     kept = definition!(ctx, %{name: "Other", namespace: "other", hosts: ["other.example.com"]})

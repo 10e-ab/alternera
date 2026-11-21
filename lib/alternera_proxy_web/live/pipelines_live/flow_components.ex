@@ -67,6 +67,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.RenameWizard
+  alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
   alias AlterneraProxyWeb.PipelinesLive.ResponsesList
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.PipelinesLive.TriggersTab
@@ -694,17 +695,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               aria-label="Show the selected step's result on the exchange under it"
             /> Inline diff
           </label>
-          <.alternera_button
+          <%!-- The picked execution's request, else the chooser of the
+             pipelines list (`FlowExecutions.replay/3`). --%>
+          <span
             :if={FlowExecutions.replay_offered?(@state)}
-            id={"#{@id}-send-request"}
-            size="sm"
-            variant="secondary"
-            class="ml-auto"
-            phx-click="flow_execution_replay"
-            phx-target={@target}
+            class="relative inline-flex ml-auto"
           >
-            <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send request
-          </.alternera_button>
+            <.alternera_button
+              id={"#{@id}-send-request"}
+              size="sm"
+              variant="secondary"
+              phx-click="flow_execution_replay"
+              phx-target={@target}
+            >
+              <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Send request
+            </.alternera_button>
+            <ReplayPicker.popover
+              :if={FlowExecutions.replay_picker(@state)}
+              id={"#{@id}-replay-picker"}
+              picker={FlowExecutions.replay_picker(@state)}
+              current_user={@current_user}
+              target={@target}
+            />
+          </span>
         </div>
 
         <%!-- Parallel has no preview bar: there the private tag is a

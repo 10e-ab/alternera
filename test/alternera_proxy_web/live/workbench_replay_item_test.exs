@@ -808,7 +808,9 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=executions")
       expected = "replay:new?pipeline=#{pipeline.id}"
 
+      # Nothing picked: the chooser, and its New request.
       view |> element("[id$='-send-request']") |> render_click()
+      view |> element("[id$='-replay-picker-new']") |> render_click()
 
       assert_push_event(view, "workbench:open", %{item: ^expected})
       refute :sys.get_state(view.pid).socket.assigns.replay
@@ -830,6 +832,7 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       render(view)
 
       view |> element("[id$='-send-request']") |> render_click()
+      view |> element("[id$='-replay-picker-new']") |> render_click()
       render(view)
 
       assert "replay:new?pipeline=#{pipeline.id}" in tab_keys(view)
