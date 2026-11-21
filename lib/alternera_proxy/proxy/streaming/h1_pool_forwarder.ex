@@ -447,6 +447,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   ## ── main loop ──────────────────────────────────────────────────────────
 
+  # Returns what `handle_connection/2` closes the connection on: `:ok`,
+  # `:hijacked`, `{:error, reason}`, or `:idle` for a keep-alive connection
+  # that sent no next request. `:idle` exists only to pick the plain close
+  # there, which hands its caller `:ok`; nothing outside should match on it.
   defp loop(state) do
     case read_request_head(state) do
       {:ok, parsed, state} ->
