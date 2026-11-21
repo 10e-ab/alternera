@@ -1007,8 +1007,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp acc_spool({:failed, spool, _other}, _spool), do: spool
   defp acc_spool(_other, spool), do: spool
 
-  # A write that failed spent the spool already.
-  defp give_up(_spool, {:claim_refused, _kind, _message} = refused), do: refused
+  # A write that failed spent the spool already (`write_spool/2`'s
+  # `{:spent, refused}`); every other failure, a record's refused claim
+  # included, leaves it open with its file and disk claim, and discards it.
+  defp give_up(_spool, {:spent, refused}), do: refused
   defp give_up(spool, {:failed, _spool, other}), do: give_up(spool, other)
 
   defp give_up(spool, other) do
@@ -1089,7 +1091,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
     case write_spool(acc.spool, iodata) do
       {:ok, spool} -> {:ok, %{acc | spool: spool, first?: first?}}
-      refused -> {:failed, acc.spool, refused}
+      {:spent, _refused} = spent -> spent
     end
   end
 
@@ -1098,7 +1100,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp write_spool(spool, iodata) do
     case Host.write_body_spool(spool, iodata) do
       {:ok, spool} -> {:ok, spool}
-      {:error, _cause, message} -> {:claim_refused, :busy, message}
+      {:error, _cause, message} -> {:spent, {:claim_refused, :busy, message}}
     end
   end
 
