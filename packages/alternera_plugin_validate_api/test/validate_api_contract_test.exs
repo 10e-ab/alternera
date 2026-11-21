@@ -110,11 +110,145 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
             "explode" => true
           },
           %{
+            "name" => "prefs",
+            "in" => "cookie",
+            "required" => false,
+            "schema" => %{"type" => "object", "properties" => %{"dark" => %{"type" => "boolean"}}},
+            "style" => "form",
+            "explode" => true
+          },
+          %{
             "name" => "lines",
             "in" => "cookie",
             "required" => false,
             "schema" => %{"type" => "array", "items" => %{"type" => "integer"}},
             "style" => "form",
+            "explode" => false
+          }
+        ],
+        "request_body" => nil,
+        "responses" => %{}
+      },
+      %{
+        "method" => "GET",
+        "path" => "/products",
+        "parameters" => [
+          %{
+            "name" => "filter",
+            "in" => "query",
+            "required" => true,
+            "schema" => %{
+              "type" => "object",
+              "properties" => %{
+                "size" => %{"type" => "integer"},
+                "tags" => %{"type" => "array", "items" => %{"type" => "string"}}
+              },
+              "additionalProperties" => %{"type" => "string", "enum" => ["red", "blue"]}
+            },
+            "style" => "deepObject",
+            "explode" => true
+          },
+          %{
+            "name" => "color",
+            "in" => "query",
+            "required" => false,
+            "schema" => %{
+              "$ref" => "#/$defs/rgb",
+              "$defs" => %{
+                "rgb" => %{
+                  "type" => "object",
+                  "properties" => %{"r" => %{"type" => "integer"}, "g" => %{"type" => "integer"}}
+                }
+              }
+            },
+            "style" => "form",
+            "explode" => true
+          },
+          %{
+            "name" => "point",
+            "in" => "query",
+            "required" => false,
+            "schema" => %{
+              "type" => "object",
+              "properties" => %{"x" => %{"type" => "number"}, "y" => %{"type" => "number"}},
+              "required" => ["x", "y"]
+            },
+            "style" => "form",
+            "explode" => false
+          },
+          %{
+            "name" => "range",
+            "in" => "query",
+            "required" => false,
+            "schema" => %{
+              "properties" => %{"min" => %{"type" => "integer"}},
+              "additionalProperties" => false
+            },
+            "style" => "deepObject",
+            "explode" => true
+          },
+          %{
+            "name" => "extra",
+            "in" => "query",
+            "required" => true,
+            "schema" => %{"type" => "object", "additionalProperties" => %{"type" => "string"}},
+            "style" => "form",
+            "explode" => true
+          },
+          %{
+            "name" => "where",
+            "in" => "query",
+            "required" => false,
+            "schema" => %{"type" => "object", "required" => ["sku"]},
+            "style" => "form",
+            "explode" => true,
+            "content" => "application/json"
+          },
+          %{
+            "name" => "X-Dims",
+            "in" => "header",
+            "required" => false,
+            "schema" => %{"type" => "object", "properties" => %{"w" => %{"type" => "integer"}}},
+            "style" => "simple",
+            "explode" => true
+          },
+          %{
+            "name" => "X-Box",
+            "in" => "header",
+            "required" => false,
+            "schema" => %{"type" => "object", "properties" => %{"w" => %{"type" => "integer"}}},
+            "style" => "simple",
+            "explode" => false
+          }
+        ],
+        "request_body" => nil,
+        "responses" => %{
+          "200" => %{
+            "content" => %{},
+            "headers" => [
+              %{
+                "name" => "X-Dims",
+                "required" => true,
+                "schema" => %{"type" => "object", "properties" => %{"w" => %{"type" => "integer"}}},
+                "explode" => true
+              }
+            ]
+          }
+        }
+      },
+      %{
+        "method" => "GET",
+        "path" => "/tiles/{pos}",
+        "parameters" => [
+          %{
+            "name" => "pos",
+            "in" => "path",
+            "required" => true,
+            "schema" => %{
+              "type" => "object",
+              "properties" => %{"x" => %{"type" => "integer"}, "y" => %{"type" => "integer"}}
+            },
+            "style" => "simple",
             "explode" => false
           }
         ],
@@ -479,6 +613,150 @@ defmodule AlterneraProxy.Plugins.ValidateApiContractTest do
         }).adapter.signature.reads
 
       assert Enum.any?(reads, &(&1.location.in == :request_headers))
+    end
+  end
+
+  describe "object parameters" do
+    defp products(query, headers \\ []),
+      do: request("GET", "/v1/products", query: query, headers: headers)
+
+    @head_only %{"direction" => "request", "body" => false}
+
+    test "a deepObject is read from its name[property] pairs, each typed by its property" do
+      assert %{validated: true} =
+               summary(
+                 run(@head_only, products("filter%5Bsize%5D=3&filter[tags]=a&filter[tags]=b&filter[shade]=red"))
+               )
+
+      assert {:error, "validation", message, %{status: 400}} =
+               run(@head_only, products("filter[size]=big&filter[shade]=green"))
+
+      assert message =~ "query filter.size:"
+      assert message =~ "query filter.shade:"
+    end
+
+    test "a required deepObject sent as pairs is there; one not sent is missing" do
+      assert %{validated: true} = summary(run(@head_only, products("filter[size]=1")))
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, products("filters[size]=1&filter=1&filter[]=2"))
+
+      assert message =~ "query filter: is required and missing"
+    end
+
+    test "a deepObject property sent twice that is no array is refused" do
+      assert {:error, "validation", message, _} =
+               run(@head_only, products("filter[size]=1&filter[size]=2"))
+
+      assert message =~ "query filter.size:"
+    end
+
+    test "an exploded form object is read from a pair for each property its schema names" do
+      assert %{validated: true} = summary(run(@head_only, products("filter[size]=1&r=10&g=20")))
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, products("filter[size]=1&r=10&g=x"))
+
+      assert message =~ "query color.g:"
+    end
+
+    test "a form object without explode alternates names and values" do
+      assert %{validated: true} =
+               summary(run(@head_only, products("filter[size]=1&point=x,1.5,y,2")))
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, products("filter[size]=1&point=x,1,y,z"))
+
+      assert message =~ "query point.y:"
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, products("filter[size]=1&point=x,1,y"))
+
+      assert message =~ "query point:"
+    end
+
+    test "a JSON content parameter is decoded and checked" do
+      assert %{validated: true} =
+               summary(run(@head_only, products(~s(filter[size]=1&where={"sku":"a"}))))
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, products("filter[size]=1&where=%7B%7D"))
+
+      assert message =~ "query where:"
+    end
+
+    test "a simple header object reads name=value pairs exploded, alternating ones not" do
+      ok = [{"x-dims", "w=3"}, {"x-box", "w,4"}]
+      assert %{validated: true} = summary(run(@head_only, products("filter[size]=1", ok)))
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, products("filter[size]=1", [{"x-dims", "w=a"}, {"x-box", "w,b"}]))
+
+      assert message =~ "header x-dims.w:"
+      assert message =~ "header x-box.w:"
+    end
+  end
+
+  describe "object parameters, edge cases" do
+    test "a deepObject is read as one whatever its schema's type says" do
+      assert %{validated: true} =
+               summary(run(@head_only, products("filter[size]=1&range[min]=2")))
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, products("filter[size]=1&range[min]=x&range[max]=3"))
+
+      assert message =~ "query range.min:"
+      assert message =~ "max"
+    end
+
+    test "a nested deepObject key is the property a[b], which the schema names" do
+      assert {:error, "validation", message, _} =
+               run(@head_only, products("filter[size]=1&range[a][b]=1"))
+
+      assert message =~ "a[b]"
+    end
+
+    test "an empty value is the empty object" do
+      assert %{validated: true} =
+               summary(run(@head_only, products("filter[size]=1", [{"x-box", ""}])))
+    end
+
+    test "a required exploded form object naming no properties is not checked" do
+      assert %{validated: true} = summary(run(@head_only, products("filter[size]=1")))
+    end
+
+    test "a cookie object is read from a cookie for each property" do
+      cookies = fn value -> [{"Cookie", "session=abc; " <> value}] end
+
+      assert %{validated: true} =
+               summary(run(@head_only, request("GET", "/v1/baskets", headers: cookies.("dark=true"))))
+
+      assert {:error, "validation", message, _} =
+               run(@head_only, request("GET", "/v1/baskets", headers: cookies.("dark=maybe")))
+
+      assert message =~ "cookie prefs.dark:"
+    end
+
+    test "a simple path object alternates names and values" do
+      assert %{validated: true} = summary(run(@head_only, request("GET", "/v1/tiles/x,1,y,2")))
+
+      assert {:error, "validation", message, %{status: 400}} =
+               run(@head_only, request("GET", "/v1/tiles/x,1,y,b"))
+
+      assert message =~ "path pos.y:"
+    end
+
+    test "a response header is read with its own explode" do
+      response = fn dims -> %{status: 200, headers: %{"x-dims" => dims}} end
+      products = products("filter[size]=1")
+
+      assert %{validated: true} =
+               summary(run(%{"direction" => "response"}, products, %{response: response.("w=3")}))
+
+      assert {:error, "validation", message, %{status: 502}} =
+               run(%{"direction" => "response"}, products, %{response: response.("w=x")})
+
+      assert message =~ "header x-dims.w:"
     end
   end
 

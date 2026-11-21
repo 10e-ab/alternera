@@ -30,10 +30,20 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   `array` splits as its `style` does (a query in `form` style with
   `explode`, the default, takes each value its name is sent with; without
   explode, and `simple` style, on commas; `pipeDelimited` on `|`,
-  `spaceDelimited` on spaces), each item read by the items' schema. A
-  parameter whose schema is an `object`, or has no `type` (a `oneOf`, say),
-  is checked for being there, not against its schema. A required
-  parameter that is missing is a mismatch; a path parameter always is.
+  `spaceDelimited` on spaces), each item read by the items' schema. An
+  `object` is read into its properties as its style writes them, each by
+  its property's schema (or `additionalProperties`'): `deepObject`
+  (whatever its schema's type) from the query's `name[property]` pairs,
+  `form` with explode from a pair for each property the schema names (not
+  checked when it names none), `form` without explode and `simple`
+  without it from alternating names and values (`r,1,g,2`), `simple` with
+  explode from `r=1,g=2`; an empty value is the empty object, and a
+  property sent more than once is a list. A
+  parameter given by `content` (the host names its media type) is decoded
+  as JSON when that type is JSON, and not checked otherwise. A parameter
+  whose schema has no `type` (a `oneOf`, say) is checked for being there,
+  not against its schema. A required parameter that is missing is a
+  mismatch; a path parameter always is.
 
   ## Bodies
 
@@ -346,14 +356,81 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   defp values(%{"in" => "path", "name" => name}, request, _read),
     do: List.wrap(Map.get(request.path_params, name))
 
-  defp values(%{"in" => "query", "name" => name}, _request, read),
-    do: Map.get(read.query, name, [])
+  defp values(%{"in" => "query"} = parameter, _request, read),
+    do: place_values(parameter, read.query)
 
   defp values(%{"in" => "header", "name" => name}, request, _read),
     do: header_values(request.headers, name)
 
-  defp values(%{"in" => "cookie", "name" => name}, _request, read),
-    do: Map.get(read.cookies, name, [])
+  defp values(%{"in" => "cookie"} = parameter, _request, read),
+    do: place_values(parameter, read.cookies)
+
+  # A query's or cookies' values of the parameter: those sent under its
+  # name, or, for an object spread over several names (`spread_object?/1`),
+  # `{:pairs, [{property, value}]}`, each property's name decoded and its
+  # value as sent.
+  defp place_values(%{"name" => name} = parameter, source) do
+    cond do
+      not spread_object?(parameter) ->
+        Map.get(source, name, [])
+
+      parameter["style"] == "deepObject" ->
+        pairs =
+          for {key, values} <- Enum.sort(source),
+              property = deep_property(key, name),
+              property != nil,
+              value <- values,
+              do: {property, value}
+
+        {:pairs, pairs}
+
+      true ->
+        case properties(parameter["schema"]) do
+          [] ->
+            :unchecked
+
+          properties ->
+            pairs =
+              for property <- properties,
+                  value <- Map.get(source, property, []),
+                  do: {property, value}
+
+            {:pairs, pairs}
+        end
+    end
+  end
+
+  # An object sent as several pairs rather than under its own name:
+  # `deepObject` (`color[r]=1&color[g]=2`, an object whatever its schema
+  # says), or an object in `form` with `explode` (`r=1&g=2`, a pair for
+  # each property the schema names; one that names none is not checked,
+  # as its pairs cannot be told from the query's others).
+  defp spread_object?(%{"schema" => %{} = schema} = parameter) do
+    not Map.has_key?(parameter, "content") and
+      (parameter["style"] == "deepObject" or
+         (parameter["style"] == "form" and parameter["explode"] == true and object?(schema)))
+  end
+
+  defp spread_object?(_parameter), do: false
+
+  # `name[property]`'s property, or nil for another name or an empty one.
+  # OpenAPI does not say how a nested key reads; `name[a][b]` is kept as
+  # the property `a[b]`, so a schema that does not allow it names it so.
+  defp deep_property(key, name) do
+    prefix = name <> "["
+
+    with true <- String.starts_with?(key, prefix),
+         rest = binary_part(key, byte_size(prefix), byte_size(key) - byte_size(prefix)),
+         true <- String.ends_with?(rest, "]"),
+         inner when inner != "" <- binary_part(rest, 0, byte_size(rest) - 1) do
+      case String.split(inner, "][", parts: 2) do
+        [property] -> property
+        [property, nested] -> property <> "[" <> nested <> "]"
+      end
+    else
+      _other -> nil
+    end
+  end
 
   # The query's pairs by decoded name, each value as sent: it is decoded
   # after a list is split on its separator (`decode/2`), so an encoded
@@ -424,7 +501,10 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
     end
   end
 
-  defp parameter_errors(%{"in" => place, "name" => name} = parameter, []) do
+  defp parameter_errors(_parameter, :unchecked), do: []
+
+  defp parameter_errors(%{"in" => place, "name" => name} = parameter, missing)
+       when missing in [[], {:pairs, []}] do
     if parameter["required"],
       do: [error(where(place, name), "is required and missing")],
       else: []
@@ -447,6 +527,24 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   defp where(place, name), do: "#{place} #{name}"
 
   # The text of a parameter as its schema's type reads it, or `:unchecked`.
+  defp read(schema, {:pairs, pairs}, parameter), do: object(schema, pairs, parameter["in"])
+
+  # A parameter given by `content` rather than a style: a JSON media type
+  # is decoded (text that is not JSON stays text, so the schema says why);
+  # any other is not checked.
+  defp read(_schema, raw, %{"content" => media_type} = parameter) do
+    if json_type?(media_type) do
+      text = decode(parameter["in"], hd(raw))
+
+      case Jason.decode(text) do
+        {:ok, value} -> value
+        {:error, _not_json} -> text
+      end
+    else
+      :unchecked
+    end
+  end
+
   defp read(schema, raw, parameter) do
     case type(schema, schema) do
       "array" ->
@@ -455,10 +553,10 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
         Enum.map(split(raw, parameter), &scalar(item_type, decode(parameter["in"], &1)))
 
       "object" ->
-        :unchecked
+        read_object(schema, raw, parameter)
 
       nil ->
-        :unchecked
+        if object?(schema), do: read_object(schema, raw, parameter), else: :unchecked
 
       type ->
         scalar(type, decode(parameter["in"], hd(raw)))
@@ -494,6 +592,130 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
     separators = separators(parameter["style"], parameter["in"])
     raw |> Enum.join(hd(separators)) |> String.split(separators)
   end
+
+  defp read_object(schema, raw, parameter) do
+    case object_pairs(raw, parameter) do
+      {:ok, pairs} -> object(schema, pairs, parameter["in"])
+      :text -> decode(parameter["in"], Enum.join(raw, ","))
+      :unchecked -> :unchecked
+    end
+  end
+
+  # An object schema: its type says so, or it has none and describes
+  # properties (a `$defs` reference followed).
+  defp object?(schema) do
+    case type(schema, schema) do
+      "object" ->
+        true
+
+      nil ->
+        object = resolve(schema, schema)
+        Map.has_key?(object, "properties") or Map.has_key?(object, "additionalProperties")
+
+      _other ->
+        false
+    end
+  end
+
+  # An object sent under its own name, as its style writes it, cut before
+  # its parts are decoded (an encoded `,` or `=` stays in its part):
+  # `form` without explode and `simple` without it alternate names and
+  # values (`r,1,g,2`), `simple` with explode writes `r=1,g=2`; an empty
+  # value is the empty object. Text that is not of that shape is `:text`
+  # (the schema says it is not an object); any other style, `:unchecked`.
+  defp object_pairs(raw, %{"style" => style} = parameter) do
+    place = parameter["in"]
+    parts = raw |> Enum.join(",") |> String.split(",")
+
+    cond do
+      style not in ["form", "simple"] ->
+        :unchecked
+
+      parts == [""] ->
+        {:ok, []}
+
+      parameter["explode"] != true ->
+        if rem(length(parts), 2) == 0,
+          do:
+            {:ok,
+             for([key, value] <- Enum.chunk_every(parts, 2), do: {decode(place, key), value})},
+          else: :text
+
+      style == "simple" ->
+        pairs = Enum.map(parts, &String.split(&1, "=", parts: 2))
+
+        if Enum.all?(pairs, &match?([_key, _value], &1)),
+          do: {:ok, for([key, value] <- pairs, do: {decode(place, key), value})},
+          else: :text
+
+      true ->
+        :unchecked
+    end
+  end
+
+  defp object_pairs(_raw, _parameter), do: :unchecked
+
+  # The object `pairs` (`{property, value as sent}`) make, each value read
+  # by its property's schema: a property sent more than once is a list,
+  # which an `array` property reads item by item and any other type's
+  # schema refuses.
+  defp object(schema, pairs, place) do
+    pairs
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {property, values} ->
+      property_schema = property_schema(schema, property)
+
+      value =
+        case {type(property_schema, schema), values} do
+          {"array", values} ->
+            item_type = type(property_schema["items"] || %{}, schema)
+            Enum.map(values, &scalar(item_type, decode(place, &1)))
+
+          {type, [value]} ->
+            scalar(type, decode(place, value))
+
+          {type, values} ->
+            Enum.map(values, &scalar(type, decode(place, &1)))
+        end
+
+      {property, value}
+    end)
+  end
+
+  # The names an object schema gives its properties (a `$defs` reference
+  # followed), sorted.
+  defp properties(schema) do
+    case resolve(schema, schema)["properties"] do
+      %{} = properties -> properties |> Map.keys() |> Enum.sort()
+      _none -> []
+    end
+  end
+
+  # A property's schema (a `$defs` reference followed): its own, else
+  # `additionalProperties` when that is one, else none.
+  defp property_schema(schema, property) do
+    object = resolve(schema, schema)
+
+    case object["properties"] do
+      %{^property => %{} = property_schema} ->
+        resolve(property_schema, schema)
+
+      _other ->
+        case object["additionalProperties"] do
+          %{} = additional -> resolve(additional, schema)
+          _none -> %{}
+        end
+    end
+  end
+
+  defp resolve(%{"$ref" => "#/$defs/" <> name} = schema, root) do
+    case get_in(root, ["$defs", unescape(name)]) do
+      %{} = target -> target
+      _missing -> schema
+    end
+  end
+
+  defp resolve(schema, _root), do: schema
 
   defp separators("spaceDelimited", "query"), do: [" ", "%20", "+"]
   defp separators("spaceDelimited", _place), do: [" "]
@@ -558,7 +780,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
       do:
         Enum.flat_map(declared["headers"] || [], fn header ->
           parameter_errors(
-            Map.merge(header, %{"in" => "header", "style" => "simple", "explode" => false}),
+            Map.merge(%{"explode" => false}, header)
+            |> Map.merge(%{"in" => "header", "style" => "simple"}),
             header_values(response.headers, header["name"])
           )
         end),

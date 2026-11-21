@@ -26,8 +26,10 @@ step's schema lookup. The compiled form is `%{"name", "revision",
 "version", "base_path", "operations"}`, the operations carrying their path, query,
 header and cookie parameters (the path item's merged under the
 operation's by `in` and name, OpenAPI's ignored headers left out, `style`
-and `explode` defaulted: `form` with explode for a query or a cookie),
-the request body and each response's content and headers.
+and `explode` defaulted: `form` with explode for a query or a cookie; one
+given by `content` names that media type as its `content`),
+the request body and each response's content and headers (their
+`explode` and `content` carried the same way).
 Each schema is made self-contained: the `#/components/schemas/<name>` it
 reaches, transitively, are embedded under the root's `$defs` as
 `openapi:<name>` and its references rewritten to them, `$schema` is set to
@@ -76,7 +78,20 @@ decoded then (`URI.decode_www_form/1` for a query, `URI.decode/1` for a
 cookie, one that does not decode kept as sent), so an encoded `,` stays
 inside its item. A query's `spaceDelimited` list splits at a space, `%20`
 or `+`, and its `pipeDelimited` list at `|` or `%7C`, the forms a
-separator arrives in.
+separator arrives in. An object parameter spread over several pairs is
+gathered from the query or cookies before that: a `deepObject`, whatever
+its schema's `type`, from every `name[property]` (the name decoded, so
+`%5B` and `%5D` count; `name[a][b]` is the property `a[b]`), an exploded
+`form` object from the pairs named after its schema's `properties` (a
+`$defs` reference followed), and not at all when it names none. A schema
+with no `type` but `properties` or `additionalProperties` counts as an
+object. An object sent under its own name is cut at `,` first (and at
+`=` for exploded `simple`), names and values decoded after; an empty
+value is the empty object, and an odd number of parts is checked as the
+text it was, so the schema refuses it as no object. `Check.object/3` types each property by
+its own schema or `additionalProperties`; a property sent more than once
+becomes a list. A `content` parameter whose media type is JSON is
+`Jason.decode/1`d, and one of another media type is not checked.
 The plugin says `checks_head: true`, so such a step runs in its side's
 head phase too, first (`CallAdapter.requirements/3`).
 
