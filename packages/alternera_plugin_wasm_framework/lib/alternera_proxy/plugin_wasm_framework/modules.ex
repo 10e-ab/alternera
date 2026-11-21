@@ -10,8 +10,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Modules do
   A digest's entry is never replaced: a new build of a language is a new
   file with a new digest. `load/2` also remembers the entry by path, so a
   step's call does not read and hash the file each time; a file replaced
-  in place is picked up when the node restarts. Two processes that miss at the same moment both
-  compile and the second write wins, which is harmless.
+  in place is picked up when the node restarts. Two processes that miss at
+  the same moment compile once: the second waits for the first's entry.
   """
 
   alias AlterneraProxy.PluginWasmFramework.Runtime
@@ -55,6 +55,22 @@ defmodule AlterneraProxy.PluginWasmFramework.Modules do
   def prepare(wasm, runtime \\ Runtime.impl()) when is_binary(wasm) do
     digest = digest(wasm)
 
+    case :persistent_term.get(key(runtime, digest), nil) do
+      nil ->
+        :global.trans(
+          {key(runtime, digest), self()},
+          fn -> compile_once(wasm, digest, runtime) end,
+          [node()]
+        )
+
+      entry ->
+        {:ok, entry}
+    end
+  end
+
+  # Under the digest's lock: a process that waited on another's compile
+  # finds its entry instead of compiling again.
+  defp compile_once(wasm, digest, runtime) do
     case :persistent_term.get(key(runtime, digest), nil) do
       nil -> compile(wasm, digest, runtime)
       entry -> {:ok, entry}

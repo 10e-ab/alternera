@@ -12,6 +12,8 @@ nothing of the proxy.
 
 - `PluginWasmFramework.Runtime`, `Runtime.Wasmex`: the runtime behaviour
   and its implementation, a fresh instance per call;
+- `Runtime.Wasmex.Slots`: the node's limit on guests running at once,
+  started by the package's application;
 - `PluginWasmFramework.Modules`: compiled modules, once per node;
 - `PluginWasmFramework.Frame`, `c_src/alternera_guest.h`: the guest
   interface, version 0, from both sides;

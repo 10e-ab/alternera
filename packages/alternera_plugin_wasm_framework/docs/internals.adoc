@@ -35,9 +35,14 @@ calls `Language.load/1` from its application's `start/2`, so no request
 waits for the compile; `Modules.load/2` also remembers the entry by the
 file's path, so a step's call neither reads nor hashes the file. A digest's
 entry is never replaced: a new build is a new digest, and a file replaced
-in place is read again when the node restarts.
+in place is read again when the node restarts. A compile runs under a
+node-local lock on its digest (`:global.trans/3` on `[node()]`), so two
+first loads at once compile once and the second gets the first's entry.
 
-`Runtime.Wasmex` makes one engine per node (Cranelift at `:speed`). Every
+`Runtime.Wasmex` makes one engine per node (Cranelift at `:speed`), under
+the same kind of lock: a module compiled with a second engine could not be
+instantiated in the first's stores, and the engine left over would stop
+its epoch ticker when it is collected. Every
 call runs in a worker process of its own, in a fresh store and instance
 that are never reused, so nothing a script leaves in its memory or
 globals reaches the next call, and the worker's exit frees them at once.
@@ -57,6 +62,29 @@ come. A `body_read` asks for no more than fits in the guest's memory from
 the buffer it names, so a script cannot have the proxy read a whole body
 it has no room for. The worker writes the answer into
 the guest through `alternera_alloc` called back through the caller.
+
+wasmex runs every guest on one runtime of as many threads as the
+machine's available parallelism, and a guest keeps its thread until the
+next epoch tick, which is itself a task on that runtime. When every
+thread is inside a guest nothing ticks, and a guest that loops, or was
+interrupted at its deadline and waits for the tick to stop, never lets
+go: on two threads, two endless scripts at once stopped every language
+step on the node. `Runtime.Wasmex.Slots`, started by the package's
+application, therefore lets one guest fewer run than there are threads
+(the processors the node may use, held to a container's CPU quota; the
+package's `max_running_calls` env replaces the number, and it is at
+least one).
+A call takes a slot for its worker before the worker starts, waiting
+within its deadline (waiting counts against its time, and a call that
+gets none is a time-out); the slot goes back when the worker exits, so a
+killed worker leaks none. The calling process gives the slot back while
+it serves a host call, since the guest waits off its thread and a
+`pipeline.call` may run another language step, and takes one again
+before it answers. A worker whose call timed out keeps its slot until a
+store request queued behind the interrupted guest is answered, for at
+most 5,000 ms, so a guest still unwinding counts. On a one-thread node
+the limit is still one, and an endless script can hold that thread past
+its deadline; the application logs a warning when it starts there.
 
 The time limit is wasmex's: the call is given what is left of
 `timeout_ms`, and on a timeout wasmex interrupts the guest at its next

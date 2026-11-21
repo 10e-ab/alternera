@@ -12,10 +12,14 @@ defmodule AlterneraPluginWasmFramework.MixProject do
     ]
   end
 
-  # No application module: each language plugin compiles its own module
-  # when its package starts (`PluginWasmFramework.Modules.prepare/2`).
+  # The application holds the node's limit on guests running at once
+  # (`Runtime.Wasmex.Slots`); each language plugin compiles its own module
+  # when its package starts (`PluginWasmFramework.Modules.load/2`).
   def application do
-    [extra_applications: [:logger, :crypto]]
+    [
+      mod: {AlterneraProxy.PluginWasmFramework.Application, []},
+      extra_applications: [:logger, :crypto]
+    ]
   end
 
   # The test guest's step (`test/support/`) is a plugin of the package's

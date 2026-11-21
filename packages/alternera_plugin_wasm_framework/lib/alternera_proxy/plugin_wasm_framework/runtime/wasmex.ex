@@ -7,7 +7,9 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
   One engine per node (`engine/0`, Cranelift optimising for speed), every
   module compiled with it once (`prepare/1`). A call (`call/5`):
 
-    1. spawns a worker process, which creates a WASI store with nothing
+    1. spawns a worker process and takes a slot for it
+       (`Runtime.Wasmex.Slots`, the node's limit on guests running at
+       once); the worker then creates a WASI store with nothing
        granted (no directories, no environment, no arguments; standard
        streams go nowhere) and the store memory limit `memory_bytes`, and
        instantiates the module in it, with `alternera.host_call` and
@@ -47,6 +49,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
   require Logger
 
   alias AlterneraProxy.PluginWasmFramework.Runtime
+  alias AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots
   alias Wasmex.Engine
   alias Wasmex.EngineConfig
   alias Wasmex.Instance
@@ -61,6 +64,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
   @grace_ms 50
   # How long past the worker's deadline the caller waits for its answer.
   @caller_slack_ms 1_000
+  # How long a timed-out worker keeps its slot waiting for the guest to stop.
+  @settle_ms 5_000
 
   @engine_key {__MODULE__, :engine}
   @required_exports ~w(alternera_abi alternera_alloc alternera_run memory)
@@ -72,9 +77,21 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
   @typedoc "A compiled module: the wasmex module and whether it needs `_initialize`."
   @type t :: %__MODULE__{module: Module.t(), initialize?: boolean()}
 
-  @doc "The node's engine, made on first use."
+  @doc """
+  The node's engine, made on first use. Two first calls at once make it
+  once: a module compiled with an engine that lost the race cannot be
+  instantiated in a store of the winner, and its epoch ticker stops when
+  it is collected.
+  """
   @spec engine() :: Engine.t()
   def engine do
+    case :persistent_term.get(@engine_key, nil) do
+      nil -> :global.trans({@engine_key, self()}, &make_engine/0, [node()])
+      engine -> engine
+    end
+  end
+
+  defp make_engine do
     case :persistent_term.get(@engine_key, nil) do
       nil ->
         {:ok, engine} = Engine.new(%EngineConfig{cranelift_opt_level: :speed})
@@ -141,12 +158,29 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
         # A worker outlives no caller: a host call it waits on would never
         # be answered, and it would hold its store until the node stops.
         watch = Process.monitor(caller)
+
+        receive do
+          {^ref, :go} -> :ok
+          {:DOWN, ^watch, :process, ^caller, _reason} -> exit(:normal)
+        end
+
         link = %{caller: caller, ref: ref, watch: watch}
-        outcome = work(prepared, export, input, limits, link, deadline)
+        {outcome, unwinding} = work(prepared, export, input, limits, link, deadline)
         send(caller, {ref, :done, outcome})
+        settle(unwinding)
       end)
 
-    serve(%{ref: ref, worker: worker, monitor: monitor, host: host}, deadline + @caller_slack_ms)
+    call = %{ref: ref, worker: worker, monitor: monitor, host: host, deadline: deadline}
+
+    # The slot is the worker's: it goes back when the worker exits.
+    case Slots.acquire(worker, deadline) do
+      {:ok, slot} ->
+        send(worker, {ref, :go})
+        serve(Map.put(call, :slot, slot), deadline + @caller_slack_ms)
+
+      :busy ->
+        stop(call)
+    end
   end
 
   # The calling process: serves the worker's host requests until it
@@ -154,9 +188,20 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
   defp serve(%{ref: ref, worker: worker, monitor: monitor} = call, deadline) do
     receive do
       {^ref, :host, request} ->
+        # The guest waits off its thread while the host call runs, which
+        # may run another language step.
+        Slots.release(call.slot)
         {reply, state} = host_reply(call.host, request)
-        send(worker, {ref, :host_reply, reply})
-        serve(%{call | host: %{call.host | state: state}}, deadline)
+        call = %{call | host: %{call.host | state: state}}
+
+        case Slots.acquire(worker, call.deadline) do
+          {:ok, slot} ->
+            send(worker, {ref, :host_reply, reply})
+            serve(%{call | slot: slot}, deadline)
+
+          :busy ->
+            stop(call)
+        end
 
       {^ref, :done, {result, stats}} ->
         Process.demonitor(monitor, [:flush])
@@ -169,16 +214,21 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
 
         {{:error, {:trap, "the runtime stopped unexpectedly"}}, no_stats(), call.host.state}
     after
-      max(deadline - now(), 0) ->
-        Process.exit(worker, :kill)
-
-        receive do
-          {:DOWN, ^monitor, :process, ^worker, _reason} -> :ok
-        end
-
-        flush(ref)
-        {:timeout, no_stats(), call.host.state}
+      max(deadline - now(), 0) -> stop(call)
     end
+  end
+
+  # A time-out: the worker is killed, and what it sent before it went is
+  # dropped.
+  defp stop(%{ref: ref, worker: worker, monitor: monitor} = call) do
+    Process.exit(worker, :kill)
+
+    receive do
+      {:DOWN, ^monitor, :process, ^worker, _reason} -> :ok
+    end
+
+    flush(ref)
+    {:timeout, no_stats(), call.host.state}
   end
 
   defp host_reply(host, {:call, op, arg}) do
@@ -210,25 +260,52 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
 
   ## The worker
 
+  # The outcome, and the store and memory of a guest that may still be
+  # unwinding from its interrupt.
   defp work(prepared, export, input, limits, link, deadline) do
     store_limits = %StoreLimits{memory_size: limits.memory_bytes}
 
     with {:ok, store} <- Store.new_wasi(%WasiOptions{}, store_limits, engine()),
          {:ok, instance} <- instantiate(store, prepared.module),
-         call = Map.merge(link, %{store: store, instance: instance, deadline: deadline}),
-         :ok <- initialize(call, prepared),
          {:ok, memory} <- Instance.memory(store, instance) do
-      call = Map.put(call, :memory, memory)
+      call =
+        Map.merge(link, %{store: store, instance: instance, memory: memory, deadline: deadline})
 
-      case run(call, export, input) do
+      case start(call, prepared, export, input) do
         # The store may still be unwinding the interrupted guest: its size
         # is not asked for.
-        :timeout -> {:timeout, no_stats()}
-        outcome -> {outcome, %{memory_bytes: Memory.size(store, memory)}}
+        :timeout -> {{:timeout, no_stats()}, {store, memory}}
+        outcome -> {{outcome, %{memory_bytes: Memory.size(store, memory)}}, nil}
       end
     else
-      {:error, _reason} = error -> {runtime_error(error), no_stats()}
-      other -> {other, no_stats()}
+      {:error, _reason} = error -> {{runtime_error(error), no_stats()}, nil}
+    end
+  end
+
+  defp start(call, prepared, export, input) do
+    case initialize(call, prepared) do
+      :ok -> run(call, export, input)
+      {:error, _reason} = error -> runtime_error(error)
+      other -> other
+    end
+  end
+
+  # wasmex sends nothing when an interrupted guest has stopped, and the
+  # guest holds a runtime thread until the next epoch tick: the worker,
+  # which owns the slot, waits for a store request queued behind it.
+  defp settle(nil), do: :ok
+
+  defp settle({%Wasmex.StoreOrCaller{resource: store}, %Memory{resource: memory}}) do
+    tag = make_ref()
+    :ok = Wasmex.Native.memory_size(store, memory, {self(), tag})
+
+    receive do
+      {^tag, _size} -> :ok
+    after
+      @settle_ms ->
+        Logger.warning(
+          "A language module's guest was still running #{@settle_ms} ms past its time-out"
+        )
     end
   end
 
