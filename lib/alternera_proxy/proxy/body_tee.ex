@@ -403,6 +403,19 @@ defmodule AlterneraProxy.Proxy.BodyTee do
   end
 
   @doc """
+  Lowers the threshold of a tee still in memory to `bytes`, no lower than
+  what it holds: the next capture past it spills (`:spill_to_file`) or
+  truncates. A holder whose memory ran out moves the body to its file
+  early (`Proxy.BodySpool`). A tee in any other state is returned as it is.
+  """
+  @spec spill_at(t(), non_neg_integer()) :: t()
+  def spill_at(%__MODULE__{mode: :memory, truncated?: false} = tee, bytes)
+      when is_integer(bytes) and bytes >= 0,
+      do: %{tee | threshold: min(tee.threshold, max(bytes, tee.acc_size))}
+
+  def spill_at(%__MODULE__{} = tee, _bytes), do: tee
+
+  @doc """
   Account for bytes that crossed the wire but were never fed through
   `capture/2` — for bridge paths that forward bytes directly to the peer
   socket and only hand the recorder a bounded prefix (e.g. the H1→H2
@@ -462,6 +475,21 @@ defmodule AlterneraProxy.Proxy.BodyTee do
   def finalize(%__MODULE__{mode: :memory} = tee) do
     {:inline, IO.iodata_to_binary(tee.acc), tee.total_size, tee.truncated?}
   end
+
+  @doc """
+  Stops a spilled tee's file where it is, as if it had reached `:max_size`
+  there: the file is closed, later bytes are only counted, and `finalize/1`
+  gives the file cut at what it holds (`{:file_truncated, path, total}`).
+  For a tee whose file may not grow (a disk budget that is full). A tee
+  not writing a file is returned as it is.
+  """
+  @spec stop_here(t()) :: t()
+  def stop_here(%__MODULE__{mode: :file, fd: fd, total_size: total} = tee) do
+    _ = File.close(fd)
+    %{tee | mode: :capped, fd: nil, max_size: total}
+  end
+
+  def stop_here(%__MODULE__{} = tee), do: tee
 
   @doc """
   Release any open file descriptor and remove the partial file. Use on

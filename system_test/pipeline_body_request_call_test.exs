@@ -19,6 +19,13 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyRequestCallTest do
       upstream; under an 8 MiB limit the step fails.
     * B-29: a Call step, and a Script's `pipeline.call`, on a 5 MiB body
       held on disk: the called pipeline's body step runs on it.
+    * B-30: a pipeline whose body steps all take the body as a handle (a
+      Request whose source is the whole body), with no limit of its own,
+      holds up to the instance's ceiling: a 20 MB body over the tenant's
+      1 MiB cap reaches the service whole.
+    * B-31: a Request whose source is a JSON path in the body reads it
+      within the exchange's body limit (the tenant's 1 MiB cap here): on a
+      3 MiB body the step fails, the message naming the limit.
 
   The service is the file's upstream. Every test ends with
   `ProxyProbe.await_baseline!/3`.
@@ -43,25 +50,34 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyRequestCallTest do
 
   setup_all ctx do
     ctx = PipelineMatrix.setup!(ctx, "ST047 BodyRequestCall")
-    PipelineMatrix.put_tenant_settings!(ctx, %{body_transformations_enabled: true})
+    # The tenant's cap is pinned for B-30 and B-31; every other pipeline
+    # here sets a limit of its own.
+    PipelineMatrix.put_tenant_settings!(ctx, %{
+      body_transformations_enabled: true,
+      body_inspect_max_bytes: @mib
+    })
+
     caller = H.caller!(ctx)
     service = "http://localhost:#{ctx.upstreams.plain.port}/service"
 
+    # A Request to the service's echo that sends `source` as its body.
+    source_call = fn id, source ->
+      Map.put(
+        H.request_as(caller, %{
+          "method" => "POST",
+          "url" => "#{service}/echo",
+          "source" => source,
+          "target" => %{"in" => "vars", "name" => "svc"},
+          "timeout_ms" => 60_000
+        }),
+        "id",
+        id
+      )
+    end
+
     H.create_pipeline!(ctx, "b28 source", "/rc-source/", %{
       body_max_bytes: 0,
-      on_receive: [
-        Map.put(
-          H.request_as(caller, %{
-            "method" => "POST",
-            "url" => "#{service}/echo",
-            "source" => %{"in" => "request_body"},
-            "target" => %{"in" => "vars", "name" => "svc"},
-            "timeout_ms" => 60_000
-          }),
-          "id",
-          "call-source"
-        )
-      ],
+      on_receive: [source_call.("call-source", %{"in" => "request_body"})],
       on_send: [H.respond(200, "${var.svc}", %{"content_type" => "application/json"})]
     })
 
@@ -100,6 +116,16 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyRequestCallTest do
           )
         ]
       })
+
+    H.create_pipeline!(ctx, "b30 raised", "/rc-raised/", %{
+      on_receive: [source_call.("raised-source", %{"in" => "request_body"})],
+      on_send: [H.respond(200, "${var.svc}", %{"content_type" => "application/json"})]
+    })
+
+    H.create_pipeline!(ctx, "b31 path", "/rc-path/", %{
+      on_receive: [source_call.("path-source", %{"in" => "request_body", "path" => "$.id"})],
+      on_error: [H.respond(500, "${error.type}")]
+    })
 
     H.create_pipeline!(ctx, "b29 call", "/rc-call/", %{
       body_max_bytes: 8 * @mib,
@@ -186,6 +212,34 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyRequestCallTest do
              "#{ctx.label} #{path}: the callee's rewrite did not reach the upstream"
     end
 
+    settle(ctx)
+  end
+
+  @tag :large_body
+  test "B-30: a handle-only pipeline holds a 20 MB body past the tenant's cap", ctx do
+    size = 20_000_000
+    response = post(ctx, "/rc-raised/x", {:gen, size, 63, :binary})
+    service = echo(ctx, response)
+    assert service["body_bytes"] == size
+    assert service["body_sha256"] == hex(BodyGen.sha256(size, 63, :binary))
+
+    step = H.step!(H.execution!(ctx, response.test_id), "raised-source")
+    assert %{"outcome" => "applied"} = step["request_body"], "#{ctx.label}: #{inspect(step)}"
+
+    settle(ctx)
+  end
+
+  test "B-31: a JSON path read past the exchange's body limit fails the step", ctx do
+    body = ~s({"id":1,"pad":") <> String.duplicate("x", 3 * @mib) <> ~s("})
+    response = post(ctx, "/rc-path/x", body)
+
+    assert response.status == 500,
+           "#{ctx.label}: #{inspect(response.status)} #{inspect(response.body)}"
+
+    step = H.step!(H.execution!(ctx, response.test_id), "path-source")
+    body_step = step["request_body"] || step
+    assert body_step["outcome"] == "failed", "#{ctx.label}: #{inspect(step)}"
+    assert inspect(step) =~ "over the exchange's body limit", "#{ctx.label}: #{inspect(step)}"
     settle(ctx)
   end
 end

@@ -66,6 +66,91 @@ defmodule AlterneraProxy.Plugin.JsonPath do
   def decode(text), do: Jason.decode(text, objects: :ordered_objects)
 
   @doc """
+  Encodes `json` as `Jason.encode/1` does, byte for byte, appending each
+  key and scalar to one binary instead of building the whole text as
+  iodata first. On a body of records Jason's iodata is twelve to thirteen
+  times the text it becomes (a list cell and a small binary for every
+  quote, comma and value), and it is all alive until the last byte is
+  written; here the binary under construction is all there is, which the
+  VM grows in place. Objects (`Jason.OrderedObject`, plain maps), arrays,
+  and their keys are walked here; every other value is encoded by Jason,
+  so a struct with a `Jason.Encoder` of its own comes out as before.
+  """
+  @spec encode(term()) :: {:ok, binary()} | {:error, Exception.t()}
+  def encode(json) do
+    {:ok, encode!(json)}
+  rescue
+    error in [Jason.EncodeError, Protocol.UndefinedError] -> {:error, error}
+  end
+
+  @doc "`encode/1`, raising `Jason.EncodeError` or `Protocol.UndefinedError`."
+  @spec encode!(term()) :: binary()
+  def encode!(json), do: write(json, <<>>)
+
+  defp write(%OrderedObject{values: pairs}, acc), do: write_pairs(pairs, <<acc::binary, ?{>>)
+
+  defp write(%{} = map, acc) when not is_struct(map),
+    do: write_pairs(:maps.to_list(map), <<acc::binary, ?{>>)
+
+  defp write([], acc), do: <<acc::binary, "[]">>
+  defp write([first | rest], acc), do: write_items(rest, write(first, <<acc::binary, ?[>>))
+
+  defp write(value, acc), do: <<acc::binary, scalar_text(value)::binary>>
+
+  defp write_items([], acc), do: <<acc::binary, ?]>>
+  defp write_items([item | rest], acc), do: write_items(rest, write(item, <<acc::binary, ?,>>))
+
+  defp write_pairs([], acc), do: <<acc::binary, ?}>>
+  defp write_pairs([pair | rest], acc), do: write_more_pairs(rest, write_pair(pair, acc))
+
+  defp write_more_pairs([], acc), do: <<acc::binary, ?}>>
+
+  defp write_more_pairs([pair | rest], acc),
+    do: write_more_pairs(rest, write_pair(pair, <<acc::binary, ?,>>))
+
+  defp write_pair({key, value}, acc) do
+    key = scalar_text(key_text(key))
+    write(value, <<acc::binary, key::binary, ?:>>)
+  end
+
+  @doc """
+  A JSON scalar's text as `Jason.encode!/1` writes it. A string, a
+  number, a boolean and nil are written by Erlang's `:json`, whose text for
+  them is Jason's byte for byte (the same escapes, the same shortest float)
+  in about two thirds of the time, since Jason builds its options for
+  every call; anything else (a `Decimal`, a date, a struct with an encoder of its
+  own) is written by Jason. Text that is not UTF-8, a character cut short
+  included, raises `Jason.EncodeError`, as Jason does.
+  """
+  @spec scalar_text(term()) :: binary()
+  def scalar_text(nil), do: "null"
+  def scalar_text(true), do: "true"
+  def scalar_text(false), do: "false"
+
+  def scalar_text(value) when is_binary(value) do
+    IO.iodata_to_binary(:json.encode_binary(value))
+  catch
+    # Jason's own error for text that is not UTF-8, which callers rescue.
+    :error, {:invalid_byte, byte} ->
+      raise Jason.EncodeError,
+            "invalid byte 0x#{Integer.to_string(byte, 16)} in #{inspect(value)}"
+
+    # Text cut inside a character (a body cut at a size limit).
+    :error, reason when reason == :unexpected_end or elem(reason, 0) == :unexpected_sequence ->
+      raise Jason.EncodeError, "incomplete UTF-8 sequence in #{inspect(value)}"
+  end
+
+  def scalar_text(value) when is_integer(value), do: Integer.to_string(value)
+  def scalar_text(value) when is_float(value), do: IO.iodata_to_binary(:json.encode(value))
+  def scalar_text(value), do: IO.iodata_to_binary(Jason.encode_to_iodata!(value))
+
+  # Jason's own key rule: a string as it is, an atom by its name, anything
+  # else through `String.Chars`.
+  defp key_text(key) when is_binary(key), do: key
+  defp key_text(key) when is_atom(key), do: Atom.to_string(key)
+  defp key_text(key), do: String.Chars.to_string(key)
+
+  @doc """
   The value at `segments` under `json`: `{:ok, value}`, or `:error` when a
   key or an index along the path does not exist. The first occurrence of a
   key that appears twice is read.

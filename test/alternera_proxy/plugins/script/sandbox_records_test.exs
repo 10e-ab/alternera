@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Plugins.Script.SandboxRecordsTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Plugin.Provisional.Reductions
+  alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
 
@@ -71,14 +72,15 @@ defmodule AlterneraProxy.Plugins.Script.SandboxRecordsTest do
     assert :ok = Sandbox.stop_records(worker)
   end
 
-  test "goes back to the state after setup every 1 000 records" do
+  test "goes back to the state after setup every Lua.records_per_reset() records" do
     {:ok, worker} = start(@counting)
-    batch = for i <- 1..500, do: %{"id" => i}
+    half = div(Lua.records_per_reset(), 2)
+    batch = for i <- 1..half, do: %{"id" => i}
 
     assert {:ok, outputs} = Sandbox.records(worker, batch)
-    assert outputs |> List.last() |> Jason.decode!() |> Map.fetch!("calls") == 500
+    assert outputs |> List.last() |> Jason.decode!() |> Map.fetch!("calls") == half
     assert {:ok, outputs} = Sandbox.records(worker, batch)
-    assert outputs |> List.last() |> Jason.decode!() |> Map.fetch!("calls") == 1000
+    assert outputs |> List.last() |> Jason.decode!() |> Map.fetch!("calls") == 2 * half
 
     # The reset happened after that batch: the counter starts over.
     assert {:ok, [next]} = Sandbox.records(worker, [%{"id" => 1}])

@@ -19,8 +19,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
   checks them on every write and `Pipelines.Runner` runs them. `deadline_ms` is the
   pipeline's budget of step time per exchange. `body_max_bytes` is the
   largest body its body steps take and `over_limit` what happens to a
-  body over it (refuse or bypass; bypass only up to 16 MiB, since it
-  sends on what was read from memory).
+  body over it (refuse, bypass or warn).
   """
 
   use Ash.Resource,
@@ -341,6 +340,9 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
 
       # Clear pipeline cache after update
       change {AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange, []}
+
+      # A raised body limit clears the pipeline's "over its limit" notice
+      change AlterneraProxy.Pipelines.Changes.ResolveOverLimitNotice
 
       # Validate conditions and steps (skip if prior validations failed)
       change {AlterneraProxy.Pipelines.Changes.ValidateConditions, []} do
@@ -712,9 +714,8 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
     validate AlterneraProxy.Pipelines.Validations.HostPattern
     validate AlterneraProxy.Matching.Validations.NoHostConditions
     validate numericality(:priority, greater_than: 0, less_than_or_equal_to: 1000)
-    validate one_of(:over_limit, ["refuse", "bypass"])
+    validate one_of(:over_limit, ["refuse", "bypass", "warn"])
     validate one_of(:failure_log_level, ["off", "debug", "info", "warning", "error"])
-    validate AlterneraProxy.Pipelines.Validations.BypassBodyLimit
   end
 
   multitenancy do
@@ -838,7 +839,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       public? true
       constraints min: 0
 
-      description "The largest request or response body, in bytes, this pipeline's body steps take; 0 is no limit. Unset, the tenant's body inspection cap applies. When several matched pipelines set one, the largest applies to the exchange (0 above all). Past the tenant's spool threshold a held body is written to the body storage directory while the steps run. Over the limit, over_limit decides; a limit above 16777216 bytes (16 MiB) must refuse."
+      description "The largest request or response body, in bytes, this pipeline's body steps take; 0 is the instance's ceiling on a held body (1 GiB by default), past which a body is always refused; a larger limit holds up to the ceiling too. Unset, the tenant's body inspection cap applies. When several matched pipelines set one, the largest applies to the exchange (0 above all). Past the tenant's spool threshold a held body is written to the body storage directory while the steps run. Over the limit, over_limit decides."
     end
 
     attribute :over_limit, :string do
@@ -846,7 +847,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       default "refuse"
       public? true
 
-      description "What this pipeline's body steps do with a body the proxy cannot hold: one over body_max_bytes or the tenant's body inspection cap, or one it cannot hold for another reason (body transformations off for the tenant, a coding it cannot decode, an event stream, a 206, the held-bytes budget, a failed spool). refuse (default) fails the first body step the walk reaches, with body_too_large for a size (413 for a request body, 502 for a response body) and body_unavailable otherwise (502), which a catch or On error can answer; bypass skips the body steps and sends the body on untouched. A message without a body (a request without one, a HEAD, 204 or 304 response) is never refused. bypass is only allowed with a body_max_bytes of at most 16777216 bytes (16 MiB): bypassing sends on what was read of the body from memory."
+      description "What this pipeline's body steps do with a body the proxy cannot hold: one over body_max_bytes or the tenant's body inspection cap, or one it cannot hold for another reason (body transformations off for the tenant, a coding it cannot decode, an event stream, a 206, the held-bytes or held-disk budget, a failed spool). refuse (default) fails the first body step the walk reaches, with body_too_large for a size (413 for a request body, 502 for a response body) and body_unavailable otherwise (502; 503 when a budget is full), which a catch or On error can answer; bypass skips the body steps and sends the body on untouched; warn holds the body whole up to the instance's ceiling, never streamed, and runs every body step on a body over the limit as on any other, and lets a body a step leaves past the limit go on, with a line on each such step in the execution, a log line and a tenant notification at most once a minute (a body it cannot hold for another reason is refused as under refuse, and a body a step leaves past the ceiling fails body_too_large). A trigger's message run never bypasses: it refuses where bypass would skip, and refuses a body a step leaves past the limit even under warn. A message without a body (a request without one, a HEAD, 204 or 304 response) is never refused. A body past the instance's ceiling (which a body_max_bytes of 0, or one at or above it, holds up to) is refused whatever over_limit says."
     end
 
     attribute :failure_log_level, :string do

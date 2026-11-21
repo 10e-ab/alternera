@@ -1627,6 +1627,13 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       h2_window_bytes: new_gauge(),
       memory_available: new_gauge(),
       memory_total_bytes: 0,
+      # The held-bytes budget (`Proxy.HeldBytesBudget`): what pipelines'
+      # bodies and steps hold against the limit in force, and its waiting
+      # line; the minute's waits and refusals are taken from the budget at
+      # the flush (`HeldBytesBudget.take_interval/1`).
+      held_memory_held: new_gauge(),
+      held_memory_limit: new_gauge(),
+      held_memory_waiting: new_gauge(),
       # Instance health (036) — the runtime's own load.
       cpu_normal: new_gauge(),
       cpu_dirty_cpu: new_gauge(),
@@ -1698,6 +1705,17 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
     |> bump(:outbound_http2_streams, snapshot.outbound_http2_streams)
     |> bump(:h2_window_bytes, FlowControlConfig.effective_window_bytes())
     |> fold_memory(MemoryPressure.read_system_memory())
+    |> fold_held_memory(HeldBytesBudget.stats())
+  end
+
+  # A budget that is off (limit 0) has nothing to plot.
+  defp fold_held_memory(system, %{limit_bytes: 0}), do: system
+
+  defp fold_held_memory(system, stats) do
+    system
+    |> bump(:held_memory_held, stats.held_bytes)
+    |> bump(:held_memory_limit, stats.limit_bytes)
+    |> bump(:held_memory_waiting, Map.get(stats, :waiting, 0))
   end
 
   # Reads the runtime's own load and folds it into the same minute window the
@@ -2352,6 +2370,9 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
     outbound_http2 = fold_gauge(system.outbound_http2_streams)
     h2_window = fold_gauge(system.h2_window_bytes)
     memory = fold_gauge(system.memory_available)
+    held = fold_gauge(system.held_memory_held)
+    held_waiting = fold_gauge(system.held_memory_waiting)
+    held_line = HeldBytesBudget.take_interval()
 
     attrs =
       %{
@@ -2397,6 +2418,18 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
         memory_available_avg: memory.avg,
         memory_total_bytes: system.memory_total_bytes,
         stream_budget_reclaimed: reclaimed_delta,
+        # nil when the budget is off or the minute held no sample: 0 would
+        # claim nothing was held, or that the limit was 0.
+        held_memory_held_max: if(system.held_memory_held.count > 0, do: held.max),
+        held_memory_held_avg: if(system.held_memory_held.count > 0, do: held.avg),
+        held_memory_limit_min: gauge_min_or_nil(system.held_memory_limit),
+        held_memory_waiting_max: held_waiting.max,
+        held_memory_waited: held_line.waited,
+        held_memory_wait_ms: held_line.wait_ms_total,
+        held_memory_wait_ms_max: held_line.wait_ms_max,
+        held_memory_timed_out: held_line.timed_out,
+        held_memory_line_full: held_line.line_full,
+        held_memory_refused: held_line.refused,
         recording_errors: system.recording_errors
       }
       |> Map.merge(depth_attrs(system.depth))

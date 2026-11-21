@@ -32,16 +32,74 @@ values**, as copies to a variable, an outer pipeline parameter, context
 or the response status; the default place is stored as no key. `Reads.output_names/1` lists the
 `outputs.<name> =` names a source assigns, for the editor's suggestions.
 
+A Full body script that does nothing but map the records of its own
+whole body runs on the same held path (`Script.AutoStream`).
+`Settings.init/1` recognises it by its parse tree: `local input =
+json.decode(res.body)` (any options table), a `map(input, function(r)
+… end)` into a `local output` or straight into the encode, and `return
+json.encode(…)`, or the decode inlined into the `map`; or the loop form,
+the same decode, `for _, r in ipairs(input) do … end` and `return
+json.encode(input)` (`AutoStream.loop_shape/2`), whose body is taken as
+the function of `r` and must hold no `break`, no `return` outside a
+function of its own and no assignment to `r` itself
+(`loop_body?/3`); with nothing else
+at the top level (`;` aside) and no `pipeline.call`, on a step whose
+target is its own whole body and that has no To rows. The function takes
+exactly one parameter and is walked with its scopes: it names only its
+own locals and the helpers and libraries in `@free_names`, and assigns
+only to its own locals or to fields of them, so it reads neither the body
+nor the exchange and keeps nothing from one record to the next; a global
+`function`, a `goto` or a node the walk does not know refuses it. The
+settings then carry `auto_stream: %{source, hash}`, a source that runs
+the original inside a local function with `map` and `json` standing in
+(the decode gives an empty table, `map` keeps its function, the encode
+gives an empty string) and then sets that function as `each`. The loop
+form's source instead defines an `each` that runs the whole original
+for its record, with a `json` whose first decode gives `{record}` and
+whose encode of that table hands back its element (every other call
+goes to the real `json`); what one record's run keeps is local to its
+`each` call, since an upvalue of the setup assigned per record would
+fail the shared-state check below. Either way the
+stand-ins and the wrapper sit on the source's first line, so an error
+names the line the user wrote. `Script.run/3` runs it with `records:
+true` and `auto: true` on a binary whole body and no presized heap.
+`Lua.run_root_records/5` with `auto` skips the XML check, and
+`run_json_records/5` first splits only the body's first
+`@auto_sample_bytes` (64 KiB): `{:skip, :large_records}` when the
+elements whole there average more than `@auto_max_record_bytes`
+(1 024), or none is whole there, since on large records a lazy
+`json.decode` builds only what the script reads, which a record handed
+to `each` whole does not; `{:skip, :not_json}` for anything but an
+array. The walk cannot see every write a record makes to what all
+records share: a decoded null is the one `json.null` table, and a field
+of a local that holds `string` is a field of `string`. So the setup's
+tables and function environments (`#luerl.tabs` and `envs`) are kept
+(`guarded/2`), and before each reset every one of them is compared with
+what it is now (`changed_since_setup?/1`): a change answers `{:skip,
+:shared_state}`, since the reset would lose it where the script run
+once keeps it. Tables a record made are new and not compared, and no
+reset follows the last record. A skip of any kind runs the original
+source as written, with the time the attempt took off its
+`timeout_ms` (`less_time/2`), so a body `each` would not take gives the
+error or result the script gives; otherwise the counts are dropped
+(`without_counts/1`), and the step's result, summary and errors are the
+ones the original gives. `map` drops a nil result as `call_each` does,
+and both encode with `json.encode`'s rules, so the bytes agree.
+
 A record script defines a top-level global `each`
 (`Script.Reads.each?/1`: `function each(r)` or `each = function(r)` in
 the chunk, never a `local` one or `M.each`); `Settings.init/1` records
 it as `records: true` and refuses one that also names `pipeline.call`
 (`Reads.calls_pipeline?/1`), which would run a pipeline per record. On a
 held body (`context.body_held?`) `Script.call/3` passes `records: true` in the env and the
-sandbox call runs `Lua.run_records/3`: the body decoded as a JSON array
-(`:not_json` or `:each_not_an_array` skip otherwise), the top-level code
-run once with the body hidden (`Lua.setup_records/3`), `each` called per
-element (`Lua.call_each/2`, nil dropping it), the results joined into an
+sandbox call runs `Lua.run_records/3`: the body split into its elements'
+texts by `JsonArrayStream` (`:not_json` or `:each_not_an_array` skip
+otherwise), the top-level code run once with the body hidden
+(`Lua.setup_records/3`), each element decoded only when its turn comes
+and `each` called on it (`Lua.call_each/2`, nil dropping it), the state
+going back to the one after setup every `@records_per_reset` (50)
+records as the streamed worker's does, with the marks of a secret read
+carried across (`StoreApi.carry_secrets/2`), and the results joined into an
 array marked as `json.encode` output, so the content type follows that
 rule; the summary adds `records` and `dropped`. A record script on its
 own whole body that reads no body as a whole streams (`stream_hold/1`
@@ -56,7 +114,7 @@ body, not per call),
 monitors its caller, exits after `:idle_ms` without a batch (the
 stream's total, the tenant's `read_timeout_ms`, as `Script` starts it;
 `@records_idle_ms`, 120 s, otherwise), and goes back to the state just after setup at the end of the
-batch that reaches every `@records_per_reset` (1 000) records. A batch
+batch that reaches every `@records_per_reset` (50) records. A batch
 has the step's time left; the stream as a whole the tenant's
 `read_timeout_ms`. An aborted stream (the client gone, a later step
 failed) stops the worker (`Script.Filter.abort/2`). A failure after records went out is the filter's
@@ -141,7 +199,7 @@ with. `Lua.setup_records/3` calls `head` (only when `hooks` names it
 and the global is a function, so a variable of that name is never
 called) after the top-level code,
 inside the setup, so what it sets is in the state the worker goes back
-to every 1 000 records; the handle's `head_out` is what it returned. The
+to every 50 records; the handle's `head_out` is what it returned. The
 setup keeps the object for `Lua.call_tail/3`, which passes it as
 `tail`'s third argument. With `tail` the filter sends `]` when the array
 closes but holds what follows, to the end of the body (same cap);
@@ -398,8 +456,84 @@ immutable term. Every call runs on the prepared one and drops what it
 leaves, so a global one call sets is not there for the next, and one
 tenant's data is never in another's state.
 
-`json.decode` (`Script.Lua.lua_json_decode/2`) converts the decoded JSON
-straight into Luerl tables, with no intermediate maps: an object becomes a table of `{key, value}` entries,
+`json.decode` (`Script.Lua.lua_json_decode/2`, `decode_lazy/3`) builds
+the tables as the script touches them. `:json` reads the whole text first
+with decoders that keep nothing, so a malformed body is refused at the
+call as before. An object or array then comes back as an empty table with
+a lazy metatable, named `json.object` or `json.array` like the marker,
+its text (a part of the body, not a copy) recorded in the state's private
+`json_lazy` map by table reference. The lazy metatables carry `__index`,
+`__newindex`, `__len`, `__pairs` and `__ipairs`; the first of them a lazy
+table meets builds its one level
+(`materialise/2`, `Script.JsonLevel.level/1`, a byte scan that does not
+read inside the values): scalars as values, each object or array under
+it as another lazy table, except one under 1,024 bytes
+(`@lazy_min_bytes`), which is built at once by the eager decode, since a
+lazy table's record, scan and hook calls cost more than a record of a
+few fields. An array of small records, its first eight elements all
+under that size and one of them an object or array (`batch?/1`), is
+built with every record left as a lazy table, however small
+(`build_records/4`), so a script that reads one record builds one; the
+records point back at their array in the private `json_batches` map, and
+the sixteenth record touched (`@batch_after`) builds all the others by
+one eager decode of the array's text (`build_batch/3`), into the tables
+the script already has, so a record held in a local stays the array's,
+and a record already built, and maybe edited, is kept. A built
+level gets the marker metatable in place of the lazy one, so built
+tables, and the tables `obj`, `arr` and the eager decode make, carry no
+hooks. Functions that read a table's own entries or its metatable past
+the metamethods are wrapped when the state is prepared
+(`wrap_raw_functions/1`): `next`, `rawget`, `rawset`, `rawlen`,
+`unpack`, `setmetatable`, `getmetatable` (which so always answers with
+the marker), `map`, `os.time` (which reads its table with
+`:luerl.decode/2`) and `table.*` build the level of their first argument
+first, and `merge`,
+which reads through to the bottom, has every lazy table among its
+arguments built whole by the eager decode. The text is kept in the Luerl
+state rather than the process dictionary, so a `pcall` that rolls the
+state back rolls it back with the tables. `json.encode` and `from_lua/4`
+read an untouched table from its text: `encode_lua/4` writes it through
+`:json` with decoders that append each value to the text so far
+(`lazy_text/2`: compact, Jason's escapes and numbers, the first of a
+repeated key, so the output is the bytes the built tables would give),
+and `from_lua/4` decodes it to the JSON term (`lazy_term/1`); both count
+the bytes of its strings and keys against the string budget, as they are
+counted in tables, so spacing and numbers in the text cost nothing. An
+options table (`json.encode`'s, `json.decode`'s, `xml.encode`'s) that is
+still lazy is read from its level built in a copy of the state, and an
+option that is itself a table is then an error. Measured
+on 9 MB of records, a script that returns the body after decoding it
+peaks at 1.0 times the body, one that reads a field at 3.3, a round trip
+at 4.1, one that edits a record at 4.6, and one that edits every record
+at 15 (19 eagerly). On 10 MB of 64,000 records of about 150 bytes, a
+script that reads one field of the first record takes 0.2 seconds, and
+one that rebuilds every record about 1.4 times the eager time (4.4
+against 3.2 seconds); on records that also hold a 3 KB array the script
+leaves out, the rebuild takes about half the eager time (0.36 against
+0.64) and a fifth of its memory.
+
+`json.decode(s, {lazy = false})` and `merge` use the eager decode
+(`decode_to_lua/3`), which parses the text with Erlang's `:json` and
+builds each Luerl table in the parser's callbacks as its object or array closes, so the decoded value
+never exists as an Elixir term beside its tables (decoded first with
+Jason and converted, the term was about six times the text and stayed
+alive while the tables, about fourteen, were built). `:json` threads no
+state through its callbacks but the containers' own, so the Lua state
+they allocate in is kept in the process dictionary for the length of the
+call and taken back out whether the text parses or not. Text after the
+value is an error, as Jason made it. What a body of records repeats is
+shared rather than copied per table: the empty array part of an object's
+table (Luerl's `alloc_table/2` gives each a fresh one, 27 words; the
+table is written with `:luerl_heap.set_table/3` instead), each key name,
+and each key order, one list for all objects with the same keys in the
+same order. At most 4,096 of each are shared, so a body whose keys are
+data does not grow the maps without end; a key past the cap is still
+copied out of the text. The shared parts are kept in the Lua state's
+private `json_shared` map, for both decodes and every level the lazy one
+builds, and go with the call's state; `obj` shares its key orders in the
+same map, keyed by the keys as it was given them, so a script that
+builds a record per element keeps one order per shape too. On 5,000
+records of ten fields the tables went from 13.3 times the text to 6.5. An object becomes a table of `{key, value}` entries,
 an array one of `{1, v1}, {2, v2}, …`, null the `json.null` sentinel
 table. Each table gets a marker metatable (`json.object` or `json.array`)
 so `{}` and `[]` survive, and since Lua tables do not keep key order,
@@ -412,7 +546,15 @@ with keys exactly 1..n, is an array; anything else is an object, its
 recorded keys first and keys the script added after; `json.null` is
 null. A function, userdata or a boolean key cannot be JSON and is a Lua
 error in `json.encode`; a table nested deeper than 512 levels is taken
-to contain itself. Runtime errors come back as `:lua_error`, and the message gets
+to contain itself. It writes the text straight from the tables
+(`Script.Lua.encode_lua/4`), appending to one binary, so neither a JSON
+term rebuilt from them (about six times the text) nor Jason's iodata
+(about twelve) is built beside them; the output is byte for byte what
+encoding the rebuilt term would give. Strings and numbers are written
+by `:json` (`Plugin.JsonPath.scalar_text/1`), whose text for them is
+Jason's. With `omit_nulls` or `omit_empty`
+it still rebuilds the term (`from_lua/4`), prunes it (`Script.Omit`) and
+writes it with `Plugin.JsonPath.encode!/1`. Runtime errors come back as `:lua_error`, and the message gets
 the line of the innermost Lua frame of `:luerl.get_stacktrace/1`. A call
 of what is not a function (`{:undefined_function, value}`) puts a frame
 of its own on top, named after the value and always at line 1, so that
@@ -428,8 +570,8 @@ of "undefined function nil".
 with an event function and builds the element tree from the events: an
 element is a `Jason.OrderedObject` of `name`, `attrs` (an ordered object)
 and `children` (a list of elements and strings), the shape
-`json.decode` hands `to_lua/3`, which turns it into marked, ordered Lua
-tables the same way. `:xmerl_scan` is not used: it makes every name an
+`to_lua/3` turns into marked, ordered Lua tables as `json.decode` builds
+them. `:xmerl_scan` is not used: it makes every name an
 atom, and atoms are never collected. The SAX parser hands names and
 text over as character lists, which become UTF-8 binaries, so a
 document creates no atom whatever it holds. As in `AlterneraProxy.SafeXml`
@@ -454,6 +596,42 @@ writes; `xml.encode` checks its result against the cap like
 `:luerl_heap.raw_get_table_key/3`, lazily, so `find` stops at the first
 match and both return the tables themselves.
 
+Before a call starts, `Script.Sandbox.run_with_calls/5` claims room in
+the application's memory for what the call takes in
+(`Sandbox.input_bytes/1`: its bodies, variables, step outputs, `input`
+and `context`) through `Plugin.Host.claim_held_bytes/2`, in the request
+process, and gives it back when the call ends, at the Script's own
+memory factor (`Script.memory_factor/1`, passed as the `:claim_factor`
+limit), measured with `Plugin.Provisional.HeapPeak` in the sandbox on
+9.6 MB of JSON records: 6 times the bytes for a source that hands the
+body on as a string, slices, finds, matches or rewrites it with `gsub`
+and a string (1 to 5); 22 for one that decodes it (`json.decode`, the
+`xml` table) or a call whose body reaches it as Lua values (1 to 5 to
+read or edit a few records of a lazily decoded body, 15 to 20 to decode,
+edit every record and encode it again); and 52 for one that calls `upper`,
+`lower` or `reverse`, or `gsub` with a function on the same line, which
+Luerl runs on a list of characters (27 to 51). The heaviest thing the
+source names decides; the factor is read from the source text, so a
+script that builds a call's name at run time is not seen. A Full body
+script run per record (`Script.AutoStream`) claims `@record_factor` (6)
+instead, whatever its source: it peaked at 4.2 to 4.8 times the body on
+10 and 50 MB of records; when that run skips and the script runs as
+written, the second run claims the source's factor. The
+proxy sizes the claim as it sizes a loading step's
+(`Pipelines.BodyClaim`: nothing within the inline threshold, no floor)
+and waits for room
+what is left of the wait the runner gave the step's task (at most a
+second and half the step's time). The runner claims nothing for a Script step itself
+(`StepAnalysis.own_heap?/1`). A refused claim runs nothing:
+`{:claim_refused, kind, message}` becomes the error
+`Plugin.Host.claim_refusal/2` gives for the phase, as the runner answers
+its own refusals: `memory_limit` with no room now (503 with the budget's
+`Retry-After` in a request phase, 502 in a response phase) or
+`body_too_large` for a claim larger than the whole budget as set (413 or
+502), both in `raises/1`. Record scripts (`start_records/4`) do not
+claim: their heap is the floor and a record's size is not known up
+front.
+
 `Script.Sandbox.run/4` runs each call in a process of its own, spawned
 with:
 
@@ -466,10 +644,19 @@ with:
   strings: one over 64 bytes is a reference-counted binary off the
   process heap, and without the flag `s = s .. s` grows without the
   limit ever seeing it.
-* `min_heap_size` of two words per body byte, at least 4,096 words and at
-  most half the limit. A fresh process otherwise starts small and
-  collects garbage repeatedly while the decoded JSON and the Lua tables
-  grow; sized up front, decoding alone takes about 40% less time.
+* `min_heap_size` of a word per four body bytes, at least 4,096 words
+  and at most half the limit, for a call that builds the whole body as
+  Lua values up front (the `:presize_heap` limit, which `Plugins.Script`
+  sets for a source that calls the `xml` table or
+  `json.decode(s, {lazy = false})`, and for a call whose body reaches it
+  as values); any other call, a lazy `json.decode` included, gets the
+  floor. A fresh process
+  otherwise starts small and collects garbage again and again while the
+  Lua tables grow, and the size is memory the process holds from the
+  start: on 9.6 MB of JSON decoded and encoded again, a word per byte
+  peaked at 24 times the body in 0.6 s, a word per four bytes at 17 in
+  1.0 s, none at 16 in 1.4 s. At two words per byte a call that only
+  returned the body peaked at 19 times it.
 
 The VM checks `max_heap_size` only when the process collects garbage,
 and Luerl's `..` is `<<S1/binary, S2/binary>>`, which the VM can grow in
@@ -477,10 +664,16 @@ place without a collection: measured, a doubling string sometimes ran
 past the limit into gigabytes, and the kill then waited for a copy of
 several seconds to finish. So the request process that started the call
 process, which waits for its result anyway, polls the call's heap and its
-binaries (`Process.info/2` `:total_heap_size` and `:binary`) every 10 ms
-(`Sandbox.await/2`), killing it past the limit, and kills it at the
+binaries every 10 ms (`Sandbox.await/2`), killing it past the limit, and kills it at the
 wall-clock deadline (`@timeout_ms`, 10 s, unless the step passes its
-time left). It monitors rather than links, so a call killed for its
+time left). The binaries are the process's virtual binary heap
+(`Process.info/2` `:garbage_collection_info`, `bin_vheap_size` plus
+`bin_old_vheap_size`), a counter the VM keeps up as binaries are made
+and that a doubled, appended or `string.rep` string moves without a
+collection, the same total the list of binaries (`:binary`) sums. That
+list is built by the call process itself, a tuple per binary, and on a
+body of 64,000 records (73,000 binaries) reading it every 10 ms took a
+quarter of a call's time. It monitors rather than links, so a call killed for its
 memory cannot take the request process with it, and the call process
 sends its result straight to it. A watchdog process per call did this
 before; its spawn, and the result's hop through it, made every call wait

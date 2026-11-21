@@ -57,6 +57,9 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
     * `release_candidate` — that the exchange making the call is a release
       preview (`Pipelines.Releases`): the call's request is one as well, so
       the forward side runs the stored pipelines, not the released ones;
+    * `no_bypass` — a source trigger's message run (`Pipelines.Triggers.MessageRun`):
+      no pipeline of the call's exchange bypasses a body it cannot take, and
+      none continues past such a refusal (`Pipelines.Runner`'s `no_bypass?`);
     * `report` — where the handler sends the error type when it fails the
       request with nothing to answer, so a timeout or a refused dial reaches
       the step as such and not as a 502 (FR-055). The forward retry policy is
@@ -123,6 +126,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
           optional(:depth) => non_neg_integer(),
           optional(:record_exchange) => boolean() | {:unless_empty_receive, module()},
           optional(:candidates) => [map()],
+          optional(:no_bypass) => boolean(),
           optional(:as_own_user) => boolean()
         }
 
@@ -546,7 +550,8 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         deadline: handler_deadline(deadline, call.timeout_ms),
         # A trigger's run (`Pipelines.Triggers.Run`): the pipelines the
         # exchange runs in place of the ones its host matches.
-        candidates: Map.get(call, :candidates)
+        candidates: Map.get(call, :candidates),
+        no_bypass: Map.get(call, :no_bypass) == true
       }
     ]
 
@@ -714,8 +719,8 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         {:ok, spool} ->
           read_to_close(socket, spool, deadline, cap)
 
-        {:error, :spool_failed, _recovered} ->
-          {:error, "unavailable", "the response could not be held: spool failed", spool}
+        {:error, cause, _recovered} ->
+          {:error, "unavailable", not_held(cause), spool}
       end
     end
   end
@@ -988,6 +993,9 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         BodySpool.discard(spool)
         {:error, "response_too_large", "the response is larger than #{read.cap} bytes"}
 
+      {:error, cause} when cause in [:spool_failed, :disk_budget] ->
+        {:error, "unavailable", not_held(cause)}
+
       {:error, reason} ->
         BodySpool.discard(spool)
         {:error, reason}
@@ -1004,6 +1012,12 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
       true -> {:length, rest}
     end
   end
+
+  # Why a spool could not hold the response (`BodySpool.feed/2`).
+  defp not_held(:disk_budget),
+    do: "the response could not be held: the disk budget for held bodies is full"
+
+  defp not_held(:spool_failed), do: "the response could not be held: spool failed"
 
   defp spooled_result(spool) do
     case BodySpool.to_body(spool) do
@@ -1059,14 +1073,14 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
       end
     else
       false -> {:halt, {:error, :too_large}}
-      {:error, :spool_failed, _recovered} -> {:halt, {:error, :spool_failed}}
+      {:error, cause, _recovered} -> {:halt, {:error, cause}}
     end
   end
 
   defp feed(spool, chunk) do
     case BodySpool.feed(spool, chunk) do
       {:ok, spool} -> {:cont, {:ok, spool}}
-      {:error, :spool_failed, _recovered} -> {:halt, {:error, :spool_failed}}
+      {:error, cause, _recovered} -> {:halt, {:error, cause}}
     end
   end
 

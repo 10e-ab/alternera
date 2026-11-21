@@ -2281,13 +2281,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         state = capture_for_recording(state, bytes)
         %{state | spy_buffer: %{sb | spool: spool, size: new_size}}
 
-      {:error, :spool_failed, recovered} when is_binary(recovered) ->
+      {:error, cause, recovered} when is_binary(recovered) ->
         held = byte_size(recovered) - byte_size(bytes)
         <<prefix::binary-size(^held), _::binary>> = recovered
-        sb = %{sb | spool: nil, buf: [prefix], skip_reason: Unheld.spool_failed()}
+        sb = %{sb | spool: nil, buf: [prefix], skip_reason: Unheld.spool(cause)}
         spy_flush_over_cap(state, bytes, end_stream?, sb, new_size)
 
-      {:error, :spool_failed, nil} ->
+      {:error, _cause, nil} ->
         exit({:shutdown, :spool_failed})
     end
   end
@@ -2370,8 +2370,6 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     framing = if http10_client?(state), do: :close, else: :chunked
     head = build_buffered_response_head(sb.status, head_headers, framing: framing)
 
-    buffered = buffered_prefix(sb)
-
     # Enrich BEFORE the multi-part flush so an inbound close mid-write aborts
     # with the evaluated spy result + chunked framing + the size we are
     # flushing — not the pre-flush snapshot. Each throwing send below is fed
@@ -2388,7 +2386,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         throw({:inbound_closed, reason, state})
 
       _ok ->
-        send_chunk_or_abort(state, buffered)
+        send_buffered_prefix(state, sb)
         send_chunk_or_abort(state, bytes)
     end
 
@@ -2413,21 +2411,26 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
-  # What was held before the overflow: the spool's bytes read back (bounded
-  # by the hold's cap; the file then removed), or the in-memory buffer.
-  defp buffered_prefix(%{spool: %BodySpool{} = spool}) do
+  # What was held before the overflow goes out first: the spool's bytes
+  # read from its file a chunk at a time (never whole into memory; the hold
+  # may be large), or the in-memory buffer. The file is removed after, also
+  # when the client went away mid-write.
+  defp send_buffered_prefix(state, %{spool: %BodySpool{} = spool}) do
     case BodySpool.to_body(spool) do
       {:ok, body} ->
-        bytes = Body.read(body)
-        Body.release(body)
-        bytes
+        try do
+          body |> Body.stream() |> Enum.each(&send_chunk_or_abort(state, &1))
+        after
+          BodySpool.release_body(body)
+        end
 
       {:error, :spool_failed} ->
-        <<>>
+        :ok
     end
   end
 
-  defp buffered_prefix(sb), do: sb.buf |> Enum.reverse() |> IO.iodata_to_binary()
+  defp send_buffered_prefix(state, sb),
+    do: send_chunk_or_abort(state, sb.buf |> Enum.reverse() |> IO.iodata_to_binary())
 
   # Stream ended while still under the cap: evaluate the spy on the full
   # buffered body and flush head + body + terminator in one write. `held`,
@@ -2463,7 +2466,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     Enum.each([body, sent], &release_if_file/1)
   end
 
-  defp release_if_file({:file, _path, _size} = body), do: Body.release(body)
+  defp release_if_file({:file, _path, _size} = body), do: BodySpool.release_body(body)
   defp release_if_file(_body), do: :ok
 
   defp body_bytes(body) when is_binary(body), do: byte_size(body)
@@ -2626,12 +2629,12 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     case BodyRewrite.claim_hold(hold, declared) do
       # A declared length over a refusing hold: refused before the body is
       # read; `handle_transformed_response_headers/4` answers the stop.
-      {:ok, claim}
+      {:ok, claim, hold}
       when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
         HeldBytesBudget.release(claim)
         refused_response(state, transformations, hold, h1_headers)
 
-      {:ok, claim} ->
+      {:ok, claim, hold} ->
         %{
           state
           | response_rewrite: transformations,
@@ -2658,7 +2661,12 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         if String.downcase(to_string(k)) == "content-type", do: to_string(v)
       end)
 
-    spool = opts |> Keyword.put(:side, :response) |> Keyword.put(:content_type, content_type)
+    spool =
+      opts
+      |> Keyword.put(:side, :response)
+      |> Keyword.put(:content_type, content_type)
+      |> Keyword.put(:declared, BodyRewrite.declared_length(h1_headers))
+
     Map.put(hold, :spool, spool)
   end
 

@@ -265,7 +265,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 id={@dom_prefix <> "pipeline_body_max_bytes-hint"}
                 align="right"
               >
-                The largest body this pipeline's body steps take; 0 for no limit, empty for the tenant's body inspection cap. A body past the tenant's spool threshold is written to disk while the steps run. A limit above 16 MiB must refuse.
+                The largest body this pipeline's body steps take; 0 for the proxy's ceiling on a held body (1 GiB unless the operator set another), empty for the tenant's body inspection cap. A body past the tenant's spool threshold is written to disk while the steps run.
               </Panels.field_hint>
             </div>
             <input
@@ -322,7 +322,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
               id={@dom_prefix <> "pipeline_over_limit-hint"}
               align="right"
             >
-              What the body steps do with a body the proxy cannot hold: over this limit or the tenant's cap, body transformations off, a coding it cannot decode, an event stream or a 206.
+              What the body steps do with a body the proxy cannot hold: over this limit or the tenant's cap, body transformations off, a coding it cannot decode, an event stream or a 206. Warn holds every body whole (never streamed) and runs the steps on one over the limit, with a notice; a very large body can still fail on memory.
             </Panels.field_hint>
           </div>
           <select
@@ -336,7 +336,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
             {Phoenix.HTML.Form.options_for_select(
               [
                 {"Refuse — fail the body step", "refuse"},
-                {"Bypass — send the body on unchanged", "bypass"}
+                {"Bypass — send the body on unchanged", "bypass"},
+                {"Warn — run the steps anyway and notify", "warn"}
               ],
               @form[:over_limit].value || "refuse"
             )}

@@ -8,6 +8,8 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
+  alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.HeldDiskBudget
 
   @tenant_id "11111111-2222-4333-8444-555555555555"
   @threshold 1024
@@ -298,6 +300,228 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
 
       assert log =~ "spool failed"
       assert Path.wildcard(Path.join(scratch, "**/*-held-*")) == []
+    end
+  end
+
+  describe "the disk budget" do
+    setup do
+      budget = :"spool_disk_budget_#{System.unique_integer([:positive])}"
+      start_supervised!({HeldDiskBudget, name: budget, limit_bytes: 10 * 1024 * 1024})
+      Logger.put_module_level(BodySpool, :warning)
+      {:ok, budget: budget}
+    end
+
+    test "a spilled file claims a step at a time as it grows", %{budget: budget} do
+      spool = open(disk_budget: budget) |> feed_all([:binary.copy("x", 2000)])
+      step = HeldDiskBudget.step_bytes()
+      assert %{held_bytes: ^step, files: 1} = HeldDiskBudget.stats(budget)
+
+      {:ok, body} = BodySpool.to_body(spool)
+      Body.release(body)
+      BodySpool.discard(spool)
+      assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
+    end
+
+    test "a declared length is claimed whole at the spill", %{budget: budget} do
+      spool =
+        open(disk_budget: budget, declared: 6_000_000) |> feed_all([:binary.copy("x", 2000)])
+
+      assert %{held_bytes: 6_000_000} = HeldDiskBudget.stats(budget)
+      BodySpool.discard(spool)
+    end
+
+    test "the sweep keeps the claims of a live spool: its file exists before it claims" do
+      budget = :"spool_swept_budget_#{System.unique_integer([:positive])}"
+
+      start_supervised!(
+        {HeldDiskBudget, name: budget, limit_bytes: 10 * 1024 * 1024, sweep_ms: 5},
+        id: budget
+      )
+
+      spool = open(disk_budget: budget) |> feed_all([:binary.copy("x", 2000)])
+      {:ok, spool} = BodySpool.feed(spool, :binary.copy("y", 2000))
+      Process.sleep(50)
+
+      step = HeldDiskBudget.step_bytes()
+      assert %{held_bytes: ^step, files: 1} = HeldDiskBudget.stats(budget)
+      BodySpool.discard(spool)
+      assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
+    end
+
+    test "a declared length under a step claims its own size", %{budget: budget} do
+      spool = open(disk_budget: budget, declared: 3000) |> feed_all([:binary.copy("x", 3000)])
+
+      assert %{held_bytes: 3000, files: 1} = HeldDiskBudget.stats(budget)
+      BodySpool.discard(spool)
+      assert %{held_bytes: 0} = HeldDiskBudget.stats(budget)
+    end
+
+    test "a full budget at the spill hands every byte back as :disk_budget",
+         %{budget: budget, scratch: scratch} do
+      HeldDiskBudget.set_limit(1, budget)
+
+      log =
+        capture_log(fn ->
+          {:ok, spool} = BodySpool.feed(open(disk_budget: budget), "abc")
+          more = :binary.copy("x", 2000)
+          assert BodySpool.feed(spool, more) == {:error, :disk_budget, "abc" <> more}
+        end)
+
+      assert log =~ "disk budget"
+      assert Path.wildcard(Path.join(scratch, "**/*-held-*")) == []
+      assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
+    end
+
+    test "a budget full mid-file loses the bytes written: nothing is recovered",
+         %{budget: budget, scratch: scratch} do
+      HeldDiskBudget.set_limit(HeldDiskBudget.step_bytes(), budget)
+      spool = open(disk_budget: budget) |> feed_all([:binary.copy("x", 2000)])
+
+      capture_log(fn ->
+        more = :binary.copy("y", HeldDiskBudget.step_bytes())
+        assert BodySpool.feed(spool, more) == {:error, :disk_budget, nil}
+      end)
+
+      assert Path.wildcard(Path.join(scratch, "**/*-held-*")) == []
+      assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
+    end
+
+    test "an open file's next bytes are claimed before they are written", %{budget: budget} do
+      step = HeldDiskBudget.step_bytes()
+      HeldDiskBudget.set_limit(step, budget)
+
+      capture_log(fn ->
+        spool =
+          open(
+            disk_budget: budget,
+            recording: true,
+            max_size: 2 * step,
+            side: "streamed-response"
+          )
+          |> feed_all([:binary.copy("a", 2000), :binary.copy("b", step)])
+
+        # The second write would pass the one step claimed at the spill: it
+        # is refused unwritten, and the file keeps the 2000 bytes it has.
+        assert {:ok, {:file, path, 2000}, _size} = BodySpool.to_recorded_body(spool)
+        assert File.stat!(path).size == 2000
+        File.rm!(path)
+      end)
+    end
+
+    test "release_body/2 gives a released body's claim back at once", %{budget: budget} do
+      spool = open(disk_budget: budget) |> feed_all([:binary.copy("x", 2000)])
+      assert %{files: 1} = HeldDiskBudget.stats(budget)
+
+      {:ok, {:file, path, _size} = body} = BodySpool.to_body(spool)
+      BodySpool.release_body(body, budget)
+      refute File.exists?(path)
+      assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
+    end
+
+    test "a recording spool stops where the budget is full and keeps its start",
+         %{budget: budget} do
+      HeldDiskBudget.set_limit(1, budget)
+
+      capture_log(fn ->
+        spool =
+          open(
+            disk_budget: budget,
+            recording: true,
+            max_size: 1_000_000,
+            side: "streamed-response"
+          )
+          |> feed_all([:binary.copy("a", 2000), :binary.copy("b", 3000)])
+
+        assert BodySpool.size(spool) == 5000
+        assert {:ok, {:file, path, 2000}, 5000} = BodySpool.to_recorded_body(spool)
+        assert File.read!(path) == :binary.copy("a", 2000)
+
+        # The start the spill wrote before it could claim is on disk, so it
+        # is counted, over the limit, and a claim after it is refused.
+        assert %{held_bytes: 2000, files: 1} = HeldDiskBudget.stats(budget)
+        HeldDiskBudget.set_limit(10_000, budget)
+        assert {:error, :budget_exhausted} = HeldDiskBudget.grow("other", 9_000, budget)
+
+        HeldDiskBudget.release(path, budget)
+        assert %{held_bytes: 0, files: 0} = HeldDiskBudget.stats(budget)
+        File.rm!(path)
+      end)
+    end
+  end
+
+  describe "the held-bytes budget" do
+    # A held body of unknown length claims memory a step at a time
+    # (`:memory_claim`); a step the budget refuses spills the spool early.
+    setup do
+      memory = :"spool_memory_budget_#{System.unique_integer([:positive])}"
+      start_supervised!({HeldBytesBudget, name: memory, limit_bytes: 200_000})
+      disk = :"spool_disk_budget_#{System.unique_integer([:positive])}"
+      start_supervised!({HeldDiskBudget, name: disk, limit_bytes: 10 * 1024 * 1024})
+      Logger.put_module_level(BodySpool, :warning)
+      {:ok, memory: memory, disk: disk}
+    end
+
+    defp memory_spool(memory, disk, first, threshold) do
+      {:ok, claim} = HeldBytesBudget.claim(first, memory)
+      spool = open(threshold: threshold, disk_budget: disk, memory_claim: {claim, first})
+      {spool, claim}
+    end
+
+    test "grows its claim in steps as the body comes, never past the threshold",
+         %{memory: memory, disk: disk} do
+      {spool, claim} = memory_spool(memory, disk, 1000, 150_000)
+
+      spool = feed_all(spool, [:binary.copy("a", 900)])
+      assert %{held_bytes: 1000} = HeldBytesBudget.stats(memory)
+
+      # Past the claim: a step of at least 64 KiB, not the bytes alone.
+      spool = feed_all(spool, [:binary.copy("b", 200)])
+      assert %{held_bytes: 66_536} = HeldBytesBudget.stats(memory)
+
+      # The next step doubles what it has, cut at the threshold.
+      spool = feed_all(spool, [:binary.copy("c", 70_000)])
+      assert %{held_bytes: 133_072} = HeldBytesBudget.stats(memory)
+      spool = feed_all(spool, [:binary.copy("d", 70_000)])
+      assert %{held_bytes: 150_000} = HeldBytesBudget.stats(memory)
+      refute BodySpool.spilled?(spool)
+
+      BodySpool.discard(spool)
+      HeldBytesBudget.release(claim)
+      assert %{held_bytes: 0} = HeldBytesBudget.stats(memory)
+    end
+
+    test "a step the budget refuses spills to the file, byte for byte",
+         %{memory: memory, disk: disk} do
+      {spool, claim} = memory_spool(memory, disk, 1000, 150_000)
+      {:ok, other} = HeldBytesBudget.claim(150_000, memory)
+
+      spool = feed_all(spool, [:binary.copy("a", 900), :binary.copy("b", 5000)])
+      assert BodySpool.spilled?(spool)
+      assert %{held_bytes: 151_000} = HeldBytesBudget.stats(memory)
+      assert %{files: 1} = HeldDiskBudget.stats(disk)
+
+      {:ok, {:file, path, 5900} = body} = BodySpool.to_body(spool)
+      assert File.read!(path) == :binary.copy("a", 900) <> :binary.copy("b", 5000)
+      BodySpool.release_body(body, disk)
+
+      HeldBytesBudget.release(other)
+      HeldBytesBudget.release(claim)
+    end
+
+    test "with the disk budget full too, the feed hands every byte back",
+         %{memory: memory, disk: disk} do
+      {spool, claim} = memory_spool(memory, disk, 1000, 150_000)
+      {:ok, other} = HeldBytesBudget.claim(150_000, memory)
+      HeldDiskBudget.set_limit(1, disk)
+
+      capture_log(fn ->
+        {:ok, spool} = BodySpool.feed(spool, "abc")
+        more = :binary.copy("x", 5000)
+        assert BodySpool.feed(spool, more) == {:error, :disk_budget, "abc" <> more}
+      end)
+
+      HeldBytesBudget.release(other)
+      HeldBytesBudget.release(claim)
     end
   end
 end

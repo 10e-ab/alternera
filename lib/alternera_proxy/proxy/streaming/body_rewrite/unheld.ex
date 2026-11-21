@@ -11,8 +11,14 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
       with `body_too_large`;
     * `:unavailable` — every other reason (body transformations off, a
       coding the proxy cannot decode, an event stream, a `206`, the
-      held-bytes budget, a spool that failed): a refusing pipeline's body
-      step fails with `body_unavailable`.
+      held-bytes budget or the disk budget, a spool that failed): a
+      refusing pipeline's body step fails with `body_unavailable`.
+
+  A refusal asks for 413 for a request body over a size and 502
+  otherwise (`status/2`), except that a request refused because a budget
+  is full (`:budget`, `:disk_budget`) asks for 503 with a `Retry-After`
+  of a few seconds (`retry_after_ms/1`): it is the instance's load, not
+  the request, and the same request may pass a moment later.
 
   `reason` is what an execution records for a skipped step or body, the
   wording the proxy has always recorded; `message` is the error's, naming
@@ -29,12 +35,14 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
           | :transformations_off
           | :tenant_cap
           | :pipeline_limit
+          | :ceiling
           | :matching_cap
           | :coding
           | :undecodable
           | :event_stream
           | :partial
           | :budget
+          | :disk_budget
           | :spool_failed
           | :other
 
@@ -47,6 +55,10 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
 
   @transformations_off "body transformations are off for this tenant"
 
+  # A budget that is full: the instance's load, gone a moment later.
+  @busy [:budget, :disk_budget]
+  @busy_retry_after_ms 2_000
+
   @doc "A message without a body: the request has none, or the response has none by the protocol."
   @spec no_body(:request | :response) :: t()
   def no_body(side) when side in [:request, :response],
@@ -58,11 +70,20 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
     do: unavailable(:transformations_off, @transformations_off, @transformations_off)
 
   @doc """
-  A body over a hold (`BodyRewrite.hold_cap/3`): the tenant's body
-  inspection cap, or a pipeline's `body_max_bytes` when the hold is a
-  pipeline's.
+  A body over a hold (`BodyRewrite.hold_cap/3`): the instance's ceiling
+  on a held body when the hold is at it (`ceiling?`), else the tenant's
+  body inspection cap, or a pipeline's `body_max_bytes` when the hold is
+  a pipeline's.
   """
   @spec over_hold(map() | non_neg_integer() | nil, :request | :response) :: t()
+  def over_hold(%{ceiling?: true, cap: cap}, side),
+    do:
+      size(
+        :ceiling,
+        "body over the ceiling",
+        "the #{side} body is over the instance's ceiling on a held body#{of_bytes(cap)}"
+      )
+
   def over_hold(%{source: {:pipeline, _name}, cap: cap}, side),
     do:
       size(
@@ -74,12 +95,12 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
   # A codec holding no hold map (a spy's buffer cap) names the tenant's cap.
   def over_hold(cap, side) when is_integer(cap) or is_nil(cap), do: over_hold(%{cap: cap}, side)
 
-  def over_hold(%{cap: cap}, side),
+  def over_hold(%{} = hold, side),
     do:
       size(
         :tenant_cap,
         "body over the cap",
-        "the #{side} body is over the tenant's body inspection cap#{of_bytes(cap)}"
+        "the #{side} body is over the tenant's body inspection cap#{of_bytes(Map.get(hold, :cap))}"
       )
 
   @doc "A body held to match on that is over the body matching cap."
@@ -128,6 +149,21 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
   def spool_failed,
     do: unavailable(:spool_failed, "spool failed", "the body could not be spooled to disk")
 
+  @doc "The instance's disk budget for held bodies was full (`Proxy.HeldDiskBudget`)."
+  @spec disk_budget() :: t()
+  def disk_budget,
+    do:
+      unavailable(
+        :disk_budget,
+        "held-disk budget",
+        "the proxy's disk budget for held bodies is full"
+      )
+
+  @doc "Why a spool's `feed/2` failed (`Proxy.BodySpool`): `:spool_failed` or `:disk_budget`."
+  @spec spool(:spool_failed | :disk_budget) :: t()
+  def spool(:disk_budget), do: disk_budget()
+  def spool(:spool_failed), do: spool_failed()
+
   @doc """
   The reason a codec gave as a string, classified: the wordings the proxy
   records (`no_body/1`, `transformations_off/0`, …) map to their kind. A
@@ -136,32 +172,50 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
   """
   @spec from_reason(t() | String.t()) :: t()
   def from_reason(%__MODULE__{} = unheld), do: unheld
-  def from_reason("request has no body"), do: no_body(:request)
-  def from_reason("the request has no body"), do: no_body(:request)
-  def from_reason("response has no body"), do: no_body(:response)
-  def from_reason("the response has no body"), do: no_body(:response)
-  def from_reason(@transformations_off), do: transformations_off()
-  def from_reason("held-bytes budget"), do: budget()
-  def from_reason("spool failed"), do: spool_failed()
-  def from_reason("partial content"), do: partial()
-  def from_reason("event stream"), do: event_stream()
 
-  def from_reason("body over the cap" = reason),
+  def from_reason(reason) when is_binary(reason) do
+    case Enum.find(fixed(), &(&1.reason == reason)) do
+      %__MODULE__{} = unheld -> unheld
+      nil -> classify(reason)
+    end
+  end
+
+  # The reasons that carry no specifics, made by their constructors: each
+  # wording is written once, where the reason is made.
+  defp fixed,
+    do: [
+      no_body(:request),
+      no_body(:response),
+      transformations_off(),
+      budget(),
+      spool_failed(),
+      disk_budget(),
+      partial(),
+      event_stream()
+    ]
+
+  defp classify("the request has no body"), do: no_body(:request)
+  defp classify("the response has no body"), do: no_body(:response)
+
+  defp classify("body over the cap" = reason),
     do: size(:tenant_cap, reason, "the body is over the tenant's body inspection cap")
 
-  def from_reason("body over the limit" = reason),
+  defp classify("body over the limit" = reason),
     do: size(:pipeline_limit, reason, "the body is over the pipeline's body limit")
 
-  def from_reason("body over the body matching cap" = reason),
+  defp classify("body over the ceiling" = reason),
+    do: size(:ceiling, reason, "the body is over the instance's ceiling on a held body")
+
+  defp classify("body over the body matching cap" = reason),
     do: size(:matching_cap, reason, "the body is over the tenant's body matching cap")
 
-  def from_reason("content-encoding " <> _rest = reason),
+  defp classify("content-encoding " <> _rest = reason),
     do: unavailable(:coding, reason, "the body's #{reason}")
 
-  def from_reason("body cannot be decoded" <> _rest = reason),
+  defp classify("body cannot be decoded" <> _rest = reason),
     do: unavailable(:undecodable, reason, "the #{reason}")
 
-  def from_reason(reason) when is_binary(reason),
+  defp classify(reason),
     do: unavailable(:other, reason, "the body was not held: #{reason}")
 
   @doc "The error type a refusal for this reason fails a body step with; nil when nothing is refused."
@@ -170,10 +224,24 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
   def error_type(%__MODULE__{kind: :unavailable}), do: "body_unavailable"
   def error_type(%__MODULE__{kind: :absent}), do: nil
 
-  @doc "The status a refusal asks for: 413 for a request body over a size, 502 otherwise."
-  @spec status(t(), :request | :response) :: 413 | 502
+  @doc """
+  The status a refusal asks for: 413 for a request body over a size, 503
+  for a request refused because a budget is full, 502 otherwise.
+  """
+  @spec status(t(), :request | :response) :: 413 | 502 | 503
   def status(%__MODULE__{kind: :size}, :request), do: 413
+  def status(%__MODULE__{cause: cause}, :request) when cause in @busy, do: 503
   def status(%__MODULE__{}, _side), do: 502
+
+  @doc """
+  The `Retry-After` a refusal asks for, in milliseconds: a few seconds for
+  a request refused because a budget is full, else nil.
+  """
+  @spec retry_after_ms(t(), :request | :response) :: pos_integer() | nil
+  def retry_after_ms(%__MODULE__{cause: cause}, :request) when cause in @busy,
+    do: @busy_retry_after_ms
+
+  def retry_after_ms(%__MODULE__{}, _side), do: nil
 
   defp size(cause, reason, message),
     do: %__MODULE__{kind: :size, cause: cause, reason: reason, message: message}

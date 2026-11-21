@@ -146,6 +146,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Access
   alias AlterneraProxy.Pipelines.AsyncRun
   alias AlterneraProxy.Pipelines.AsyncRuns
+  alias AlterneraProxy.Pipelines.BodyClaim
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Constructs
@@ -157,6 +158,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.OutboundCall
+  alias AlterneraProxy.Pipelines.OverLimitNotices
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runner.Fill
@@ -179,6 +181,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.HeapPeak
   alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.StepHeap
@@ -187,8 +190,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugin.UnresolvedVariableError
   alias AlterneraProxy.Proxy.ExchangeMetadata
-  alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.HeldDiskBudget
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.LocalAnswer
   alias AlterneraProxy.Proxy.TraceContext
@@ -878,6 +882,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       var_scopes: %{},
       var_owner: nil,
       test_run?: false,
+      no_bypass?: false,
       call_ordinals: %{},
       directives: %{},
       carried: %{}
@@ -902,7 +907,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
           :pipeline_store_scope,
           :pipeline_test_run,
           :pipeline_call_targets,
-          :pipeline_trace_steps
+          :pipeline_trace_steps,
+          :pipeline_no_bypass
         ]),
       # A dry run (the match tester's request): every step that reaches
       # outside says what it would do instead (`run_step_within/5`), in the
@@ -936,6 +942,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
       # (`recorded_output/3`, `call_ordinals`), or fails `no_stub`; its
       # step failures log at debug (`failure_level/2`).
       test_run?: Map.get(request, :pipeline_test_run) == true,
+      # A source trigger's message run (`Triggers.MessageRun`): no pipeline in
+      # the exchange bypasses, a called one and an On error handler's
+      # included, and a refusal over a body is never gone on past
+      # (`refusing?/2`, `unheld_refusal/3`, `body_refusal?/2`), so a step
+      # left out can never end in a 2xx that deletes the message
+      # unprocessed.
+      no_bypass?: Map.get(request, :pipeline_no_bypass) == true,
       call_ordinals: Map.get(state, :call_ordinals, %{}),
       call_targets: Map.get(request, :pipeline_call_targets),
       request_body: nil,
@@ -1668,14 +1681,24 @@ defmodule AlterneraProxy.Pipelines.Runner do
   run, since there is no body for a step that requires one
   to check.
 
-  `refused: %{type:, message:, status:, pipelines: ids}` with `unheld:` runs
+  `refused: %{type:, message:, status:, retry_after_ms:, pipelines: ids}`
+  with `unheld:` runs
   the phase for a body the codec could not hold, in pipelines that refuse
   that (`over_limit` not `"bypass"`, `Streaming.BodyRewrite.unheld/5`): in
   each pipeline whose id is in `ids`, every step that holds the body
   (`holds_body?/2`) fails with that error (`body_too_large`, 413 or 502,
-  for a size; `body_unavailable`, 502, for any other reason), so its
+  for a size; `body_unavailable`, 502, for any other reason, or 503 with
+  `Retry-After` for a request refused because a budget is full), so its
   policy, a try or On error decides what the client gets; the other steps,
   and every other pipeline, run as for `unheld:`.
+
+  `number: %{bytes:, reason:, type:, message:, status:}` is the exchange's
+  number when the codec held the body past it (a hold raised for a
+  pipeline whose body steps all take handles, `handles_only?/2`): in every
+  other pipeline a body over `bytes` is one the codec did not hold, so
+  under `"refuse"` the first step that holds it fails with the refusal
+  (`type`, `message`, `status`) and under `"bypass"` its body steps are
+  skipped for `reason`, as for `unheld:` and `refused:`.
 
   `cap: bytes` bounds the body each step leaves, as the hold bounds the
   body read: in a pipeline that refuses (`refuses_unheld?/1`) a step that
@@ -1706,6 +1729,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     absent? = bodiless? or Keyword.get(opts, :absent, false) == true
     refused = Keyword.get(opts, :refused)
     cap = Keyword.get(opts, :cap)
+    number = Keyword.get(opts, :number)
 
     result =
       run_phase(pipelines, phase, exchange, fn frame ->
@@ -1716,16 +1740,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
           bodiless?: bodiless?,
           absent?: absent?,
           refused: refused,
-          cap: cap
+          cap: cap,
+          number: number
         })
       end)
 
     result = closing_fills(%{result | body: result.body |> client_body(phase) |> in_form(body)})
 
+    # A request body over the exchange's number is not kept: the response
+    # steps that read it are in a pipeline it is over for, as an unheld
+    # body is not kept.
     exchange =
-      if phase == :request_body and keep_request_body?(pipelines),
-        do: %{result.exchange | request_body: result.body},
-        else: result.exchange
+      if phase == :request_body and keep_request_body?(pipelines) and
+           not over_number?(number, result.body),
+         do: %{result.exchange | request_body: result.body},
+         else: result.exchange
 
     %{result | exchange: exchange}
   end
@@ -2196,7 +2225,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
             pipeline
             |> new_frame(phase, :flow, acc.ex)
             |> Map.merge(%{msg: acc.msg, body: acc.body, content_type: acc.content_type})
-            |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :absent?, :refused, :cap]))
+            |> Map.merge(Map.take(acc, [:unheld, :bodiless?, :absent?, :refused, :cap, :number]))
             |> enter_vars()
 
           {status, value, frame} = walk(section_nodes(pipeline, phase), frame)
@@ -2259,7 +2288,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
         body_opts =
           acc
-          |> Map.take([:unheld, :bodiless?, :absent?, :refused, :cap])
+          |> Map.take([:unheld, :bodiless?, :absent?, :refused, :cap, :number])
           |> Map.put(:failing_type, acc.content_type)
 
         handled = handle_error(candidates, acc.value, phase, acc.body, acc.ex, body_opts)
@@ -2364,7 +2393,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       body: start.body,
       content_type: start.content_type,
       ex: start.ex,
-      opts: Map.take(start, [:unheld, :bodiless?, :absent?, :refused, :cap]),
+      opts: Map.take(start, [:unheld, :bodiless?, :absent?, :refused, :cap, :number]),
       per: %{},
       status: :cont,
       answer: nil,
@@ -3452,6 +3481,34 @@ defmodule AlterneraProxy.Pipelines.Runner do
     outcomes = Enum.reverse(frame.outcomes)
     handler_id = pipeline_id(handler)
 
+    case passing_refusal(status, value, error, frame) do
+      # An answer of 2xx or 3xx to a body refusal in a run that never
+      # bypasses (`body_refusal?/2`, a message run's): On error's steps
+      # ran, but the refusal goes on outward, as from a catch
+      # (`caught/3`), or the run would pass for a message nothing
+      # processed.
+      :refused ->
+        Logger.warning(
+          "Pipeline #{inspect(Map.get(handler, :name))} (#{handler_id}): On error answered " <>
+            "#{value.status} to #{error.type} from step #{inspect(error.step_id)} in a run " <>
+            "that never bypasses a body; the error goes on outward"
+        )
+
+        {:error, error, outcomes, left_vars(frame)}
+
+      status ->
+        on_error_result(status, value, error, outcomes, frame, handler)
+    end
+  end
+
+  defp passing_refusal(:respond, %{status: answered}, error, frame),
+    do: if(body_refusal?(error, frame) and answered in 200..399, do: :refused, else: :respond)
+
+  defp passing_refusal(status, _value, _error, _frame), do: status
+
+  defp on_error_result(status, value, error, outcomes, frame, handler) do
+    handler_id = pipeline_id(handler)
+
     case status do
       # `step_id` is On error's step that answered, not the step that
       # failed: that one is the error's own (`error.step_id`).
@@ -3964,6 +4021,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
     }
   end
 
+  # A catch's result, unless it would carry a run that never bypasses
+  # past a body refusal (`body_refusal?/2`): its steps ran, but the
+  # refusal goes on outward, as when it propagates.
+  defp caught(result, error, frame) do
+    if body_refusal?(error, frame) and passes?(result),
+      do: {:error, error, elem(result, tuple_size(result) - 1)},
+      else: result
+  end
+
+  defp passes?({:cont, _frame}), do: true
+  defp passes?({:return, _value, _frame}), do: true
+  defp passes?({:respond, %{status: status}, _frame}) when status in 200..399, do: true
+  defp passes?(_result), do: false
+
   defp visit_try(%{disabled: true} = node, frame),
     do: {:cont, record_container(frame, node, :disabled, %{})}
 
@@ -3998,7 +4069,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
         readable = with_answer(error, request, failing, frame.content_type)
         handling = %{frame | ex: %{frame.ex | error: readable}, handler?: true}
 
-        case walk_nodes(handler.steps, handling) do
+        handler.steps
+        |> walk_nodes(handling)
+        |> case do
           {:cont, _value, frame} ->
             frame = restore(frame, saved)
             if handler.then == :propagate, do: {:error, error, frame}, else: {:cont, frame}
@@ -4012,6 +4085,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           {:error, own_error, frame} ->
             {:error, own_error, restore(frame, saved)}
         end
+        |> caught(error, frame)
     end
   end
 
@@ -4953,11 +5027,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # written what it meant to.
     frame = note_secret_parts(frame, step, context)
 
+    # A peak or a claim a step before this one left unread is not this step's.
+    _ = HeapPeak.take()
+    _ = BodyClaim.take_noted()
     reductions = Reductions.now()
     started = System.monotonic_time(:microsecond)
     {outcome, called} = step |> call_step(context, frame) |> pop_called()
     elapsed_us = System.monotonic_time(:microsecond) - started
     reductions = Reductions.now() - reductions
+    memory = HeapPeak.take()
+    claimed = BodyClaim.take_noted()
 
     # A call step's callee charged its own steps to the same budget, and
     # so did the pipelines a script called (`pipeline.call`). Their
@@ -4968,7 +5047,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         else: {elapsed_us - called.us, max(reductions - called.reductions, 0)}
 
     frame = charge(frame, charged_us)
-    spent = %{us: charged_us, reductions: own_reductions}
+    spent = %{us: charged_us, reductions: own_reductions, memory: memory, claimed: claimed}
 
     outcome
     |> refresh_upstream_url()
@@ -5023,8 +5102,37 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp charge_outcome({:failed, error, frame}, spent),
     do: {:failed, error, charge(frame, spent.us)}
 
-  defp put_spent(out, %{us: us, reductions: reductions}),
-    do: out |> Map.put(:time_us, us) |> Map.put(:reductions, reductions)
+  defp put_spent(out, %{us: us, reductions: reductions} = spent) do
+    out
+    |> Map.put(:time_us, us)
+    |> Map.put(:reductions, reductions)
+    |> put_memory(spent)
+    |> put_claimed(spent)
+  end
+
+  # What the step reserved on the held-bytes budget (`Pipelines.BodyClaim`):
+  # the memory factor, the bytes it came to and how long the step waited
+  # in line for them; nothing for a step that reserved nothing.
+  defp put_claimed(out, %{claimed: %{factor: factor, bytes: bytes, wait_ms: wait_ms}}) do
+    out
+    |> Map.put(:memory_factor, factor)
+    |> Map.put(:memory_claim_bytes, bytes)
+    |> then(&if(wait_ms > 0, do: Map.put(&1, :memory_claim_wait_ms, wait_ms), else: &1))
+  end
+
+  defp put_claimed(out, _spent), do: out
+
+  # The most memory the step's process reached and the limit it ran
+  # under (`Plugin.Provisional.HeapPeak`), for a step that ran in a
+  # process of its own: one on a body over the inline threshold, a
+  # Request, a Script call.
+  defp put_memory(out, %{memory: %{peak_bytes: peak, limit_bytes: limit}}) do
+    out
+    |> Map.put(:memory_peak_bytes, peak)
+    |> then(&if(limit, do: Map.put(&1, :memory_limit_bytes, limit), else: &1))
+  end
+
+  defp put_memory(out, _spent), do: out
 
   # A step that ran past its time has its result discarded: `timeout` when
   # its own timeout was the limit, `deadline` when the pipeline's budget was.
@@ -5121,10 +5229,27 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     frame = record(frame, out) |> put_carry(step, :failed)
 
-    if Map.get(step, :policy, :fail) == :continue,
+    if continues?(step, error, frame),
       do: {:cont, frame},
       else: {:error, error, frame}
   end
+
+  defp continues?(step, error, frame),
+    do: Map.get(step, :policy, :fail) == :continue and not body_refusal?(error, frame)
+
+  # Whether `error` refuses the body in a run that never bypasses (a
+  # source trigger's message run, `no_bypass?`): over its size or not held
+  # (`Unheld`, `within_cap/3`), or past a step's memory limit in a body
+  # phase, where the body is what the step loaded. Such a run never goes
+  # on past one as if the step had done its work: not by a step's
+  # `continue` (`continues?/3`), nor by a catch that continues, returns or
+  # answers 2xx or 3xx (`caught/4`).
+  defp body_refusal?(%Error{type: type}, %{ex: %{no_bypass?: true}} = frame) do
+    type in ["body_too_large", "body_unavailable"] or
+      (type == "memory_limit" and frame.phase in [:request_body, :response_body])
+  end
+
+  defp body_refusal?(_error, _frame), do: false
 
   # The error answer's detail level the exchange's Configuration steps set
   # so far (`error_detail`, the last to set it winning,
@@ -5142,12 +5267,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp with_error_detail(%Error{} = error, _frame), do: error
 
-  defp step_error(step, frame, type, message, status \\ nil) do
+  defp step_error(step, frame, type, message, status \\ nil, opts \\ []) do
     Error.new(type, message,
       step_id: Map.get(step, :id),
       pipeline_id: pipeline_id(frame.pipeline),
       status: status,
-      step: failed_step(step, frame)
+      step: failed_step(step, frame),
+      retry_after_ms: Keyword.get(opts, :retry_after_ms)
     )
   end
 
@@ -5217,8 +5343,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # The body and the bodies in the step's view are `Plugin.Body` handles
   # until here: they are read where the step runs (`run_materialized/3`),
   # and a file-backed one always runs the step in a task, so the exchange's
-  # process never holds a spooled body; the task claims the bytes it will
-  # read from the held-bytes budget first (`run_claimed/3`). A step whose plugin says
+  # process never holds a spooled body; the task claims room for the
+  # bodies it loads from the held-bytes budget first (`run_claimed/3`,
+  # `Pipelines.BodyClaim`). A step whose plugin says
   # `body_handles: true` (the Request step) gets them as handles, unread: it
   # reads what it needs itself (`Plugin.Location.read/2`).
   # Whether a step ran in this process since `forget_step_ran/0`: the
@@ -5238,9 +5365,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
     Process.put(@step_ran_key, true)
     heap = heap_limit_words(step, phase, args)
 
-    if Map.get(step, :run_in_task?) == true or heap != nil or holds_file?(args),
-      do: invoke_in_task(step, phase, args, context, heap),
-      else: invoke_watched(step, phase, args, context)
+    if Map.get(step, :run_in_task?) == true or heap != nil or
+         holds_file?(loaded(step, phase, args)),
+       do: invoke_in_task(step, phase, args, context, heap),
+       else: invoke_watched(step, phase, args, context)
   end
 
   # An inline step under the watchdog (`Pipelines.StepWatchdog`): armed
@@ -5249,17 +5377,27 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # with the process, and the owner answers for it
   # (`killed_step_stop/2`). Nothing is armed where a kill would take a
   # connection or a page, nor for a step that stops itself.
+  #
+  # A claim on the held-bytes budget it makes waits at most a second and
+  # half its time (`BodyClaim.put_inline_wait/1`): this process may carry
+  # other exchanges.
   defp invoke_watched(step, phase, args, context) do
-    case StepWatchdog.arm(step, phase, context) do
-      nil ->
-        run_materialized(step, phase, args)
+    waited = BodyClaim.put_inline_wait(Map.get(context, :time_left_ms, @default_timeout_ms))
 
-      armed ->
-        try do
+    try do
+      case StepWatchdog.arm(step, phase, context) do
+        nil ->
           run_materialized(step, phase, args)
-        after
-          StepWatchdog.disarm(armed)
-        end
+
+        armed ->
+          try do
+            run_materialized(step, phase, args)
+          after
+            StepWatchdog.disarm(armed)
+          end
+      end
+    after
+      BodyClaim.restore_wait(waited)
     end
   end
 
@@ -5273,17 +5411,45 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp run_materialized(%{body_handles?: true} = step, phase, args),
     do: run_plugin(step, phase, args)
 
+  # A step whose signature names neither reads nor writes of its phase's
+  # body (one that follows the body step before it, a neutral one) gets it
+  # as the handle it is, unread: its plugin hands it back untouched
+  # (`Plugin.CallAdapter`), so a body held past the number for an
+  # all-handle pipeline is never read for it.
   defp run_materialized(step, phase, [body | rest])
-       when phase in [:request_body, :response_body] do
-    read = materialize(body)
+       when phase in [:request_body, :response_body] and not is_nil(body) do
+    if reads_own_body?(step, phase),
+      do: run_read(step, phase, body, rest),
+      else: run_read(step, phase, body, rest, Body.wrap(body))
+  end
+
+  defp run_materialized(step, phase, args),
+    do: run_plugin(step, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
+
+  defp run_read(step, phase, body, rest, read \\ nil) do
+    read = read || materialize(body)
 
     step
     |> run_plugin(phase, [read | Enum.map(rest, &materialize_context(&1, body, read))])
     |> same_body(read, body)
   end
 
-  defp run_materialized(step, phase, args),
-    do: run_plugin(step, phase, Enum.map(args, &materialize_context(&1, nil, nil)))
+  # Whether the step reads or writes its phase's body (`Prepare`'s
+  # `view_bodies`); one prepared without the list does.
+  defp reads_own_body?(step, phase) do
+    case Map.get(step, :view_bodies, :all) do
+      :all -> true
+      bodies -> phase in bodies
+    end
+  end
+
+  # The arguments as the step will hold them: its phase's body only when it
+  # reads it (`reads_own_body?/2`).
+  defp loaded(step, phase, [_body | rest] = args) when phase in [:request_body, :response_body] do
+    if reads_own_body?(step, phase), do: args, else: [nil | rest]
+  end
+
+  defp loaded(_step, _phase, args), do: args
 
   # The step's plugin through its adapter (`Plugin.CallAdapter`): its own
   # opts, and beside them the adapter's data Prepare kept (`step.adapter`).
@@ -5334,29 +5500,50 @@ defmodule AlterneraProxy.Pipelines.Runner do
     wait = Map.get(context, :time_left_ms, @default_timeout_ms)
     pdict = SettingsCache.instance_pdict_entries()
 
+    # The task's peak is metered from here, so a task killed at its limit
+    # still leaves it (`Plugin.Provisional.HeapPeak`): only under a heap
+    # limit, a step on a body over the inline threshold. A Request's task
+    # on a small exchange is not; a Script's sandbox meters itself.
+    meter = if heap, do: HeapPeak.start()
+
     task =
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
+        HeapPeak.watch(meter, self())
         Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
         if heap, do: limit_heap(heap)
+        BodyClaim.put_wait(min(BodyClaim.wait_ms(), div(wait, 2)))
         outcome = run_claimed(step, phase, args)
+        HeapPeak.done(meter)
         # The step's reductions were spent here, and a Script's sandbox
-        # reported its own to this process, not to the one measuring.
-        {Reductions.now(), outcome}
+        # reported its own to this process, not to the one measuring; so
+        # did its peak.
+        {Reductions.now(), {HeapPeak.take(), BodyClaim.take_noted()}, outcome}
       end)
 
-    case Task.yield(task, wait) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {reductions, {:raised, kind, reason, stacktrace}}} ->
+    yielded = Task.yield(task, wait) || Task.shutdown(task, :brutal_kill)
+    HeapPeak.note(HeapPeak.stop(meter), heap && heap * :erlang.system_info(:wordsize))
+
+    case yielded do
+      {:ok, {reductions, {noted, claimed}, {:raised, kind, reason, stacktrace}}} ->
         # Raised, thrown or exited in the task: re-raised here, so the
         # caller reports it as it reports an inline step's.
         Reductions.add_elsewhere(reductions)
+        HeapPeak.note(noted)
+        BodyClaim.note(claimed)
         :erlang.raise(kind, reason, stacktrace)
 
-      {:ok, {reductions, {:returned, result}}} ->
+      {:ok, {reductions, {noted, claimed}, {:returned, result}}} ->
         Reductions.add_elsewhere(reductions)
+        HeapPeak.note(noted)
+        BodyClaim.note(claimed)
         result
 
       {:exit, :killed} when heap != nil ->
-        mib = div(heap * :erlang.system_info(:wordsize), 1_048_576)
+        bytes = heap * :erlang.system_info(:wordsize)
+        mib = div(bytes, 1_048_576)
+        # The VM killed it past its limit: the trace ends a collection
+        # before (`Plugin.Provisional.HeapPeak`).
+        HeapPeak.note(bytes, bytes)
 
         Logger.error(
           "Pipeline step #{inspect(Map.get(step, :id))} (#{step.plugin}) passed its " <>
@@ -5378,52 +5565,85 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  # The bytes a file-backed body takes once read (`run_materialized/3`) are
-  # claimed from the instance's held-bytes budget first, here in the task
-  # that will hold them. The codec's claim covered what the hold keeps in
-  # memory, at most its spool threshold (`BodyRewrite.claim_hold/2`); the
-  # rest went to disk, and under an unlimited hold that is the whole body.
-  # A refused claim fails the step as `memory_limit` with nothing read; the
-  # budget logs the refusal itself, once a second, so this adds no line. A
-  # step that takes handles (`body_handles: true`) reads what it needs itself
-  # and claims nothing.
-  defp run_claimed(%{body_handles?: true} = step, phase, args), do: run_caught(step, phase, args)
+  # A step that loads bodies (`run_materialized/3`) claims what it will
+  # hold from the instance's held-bytes budget first, here in the task
+  # that will hold them (`Pipelines.BodyClaim`): its plugin's memory
+  # factor (`Plugin.memory_factor/1`, `step.memory_factor`, the default
+  # without one) times the bytes of every body it loads, inline or
+  # spooled. A step that
+  # takes handles (`body_handles: true`) reads what it needs itself and
+  # claims through the plugin host when it reads a path
+  # (`Plugin.Host.claim_held_bytes/2`).
+  #
+  # A claim the budget cannot take waits in the budget's line (smaller
+  # claims may pass a head during its first second), for up to `BodyClaim.wait_ms/0` of the step's time (at
+  # most half of it, set on the task by `invoke_in_task/5` with
+  # `BodyClaim.put_wait/1`, so a claim the plugin host makes for the step
+  # waits no longer either), then fails the step as `memory_limit`, the instance's load: 503 with a
+  # `Retry-After` on the request side, 502 on the response side. A claim
+  # larger than the whole budget never fits and fails at once as the
+  # body's size (`body_too_large`, 413 or 502). Either way nothing was
+  # read; the budget logs a refusal itself, once a second, so this adds no
+  # line.
 
-  defp run_claimed(step, phase, args) do
-    case file_bytes(args) do
-      0 ->
+  defp run_claimed(%{body_handles?: true} = step, phase, args),
+    do: run_caught(step, phase, args)
+
+  # A plugin with a heap of its own (the Script sandbox) claims for all it
+  # takes in itself (`Plugin.Host.claim_held_bytes/2`).
+  defp run_claimed(%{module: module} = step, phase, args)
+       when is_atom(module) and not is_nil(module) do
+    if StepAnalysis.own_heap?(module),
+      do: run_caught(step, phase, args),
+      else: run_loading_claimed(step, phase, args)
+  end
+
+  defp run_claimed(step, phase, args), do: run_loading_claimed(step, phase, args)
+
+  defp run_loading_claimed(step, phase, args) do
+    loaded = loaded_bytes(loaded(step, phase, args))
+
+    case BodyClaim.claim(loaded, BodyClaim.wait_left(), Map.get(step, :memory_factor)) do
+      {:ok, nil} ->
         run_caught(step, phase, args)
 
-      bytes ->
-        case HeldBytesBudget.claim(bytes) do
-          {:ok, claim} ->
-            try do
-              run_caught(step, phase, args)
-            after
-              HeldBytesBudget.release(claim)
-            end
-
-          {:error, :budget_exhausted} ->
-            {:returned,
-             {:error, "memory_limit",
-              "the held-bytes budget could not take the #{bytes} bytes the step reads"}}
+      {:ok, claim} ->
+        try do
+          run_caught(step, phase, args)
+        after
+          BodyClaim.release(claim)
         end
+
+      {:error, refusal} ->
+        {:returned, {:claim_refused, refusal}}
     end
   end
 
-  # The size of every file-backed body the step reads, each file once: its
-  # own and the bodies of its view.
-  defp file_bytes(args) do
+  # The bytes of every body the step loads, each once: its own and the
+  # bodies of its view.
+  defp loaded_bytes(args) do
     args
     |> Enum.flat_map(fn
       body when is_tuple(body) -> [body]
       %{view: %{} = view} -> [view.request_body, view.response_body]
       _other -> []
     end)
-    |> Enum.filter(&Body.file?/1)
+    |> Enum.filter(&Body.is_body/1)
+    |> Enum.map(&Body.wrap/1)
     |> Enum.uniq()
     |> Enum.map(&Body.size/1)
     |> Enum.sum()
+  end
+
+  # A refused claim (`run_claimed/3`) as the step's error: a claim over
+  # the whole budget is the body's size, any other the instance's load.
+  defp claim_refused(step, frame, refusal) do
+    answer = BodyClaim.answer(refusal.kind, frame.phase)
+    message = BodyClaim.message(refusal, "the step")
+
+    step_error(step, frame, answer.type, message, answer.status,
+      retry_after_ms: answer[:retry_after_ms]
+    )
   end
 
   defp run_caught(step, phase, args) do
@@ -5449,7 +5669,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # step that reads the exchange, the request body kept for the response.
   defp heap_limit_words(step, phase, [body | rest])
        when phase in [:request_body, :response_body] and Body.is_body(body) do
-    size = Body.size(Body.wrap(body)) + kept_request_bytes(phase, rest)
+    own = if reads_own_body?(step, phase), do: Body.size(Body.wrap(body)), else: 0
+    size = own + kept_request_bytes(phase, rest)
 
     if size > BodyStorage.inline_threshold() and not StepAnalysis.own_heap?(step.module),
       do: StepHeap.max_words(size),
@@ -5705,6 +5926,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # error, or (`describe` says how the shape is shown) an invalid result.
   defp step_result(result, step, frame, describe) do
     case result do
+      {:claim_refused, refusal} ->
+        {:failed, claim_refused(step, frame, refusal), frame}
+
       {:respond, answer, %{} = extras} ->
         responded(step, frame, answer, extras)
 
@@ -6150,10 +6374,32 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # tenant's variable cap (`with_limits/2`): the step's scratch holds its
   # variables to it, since the runner adopts a scratch the step hands back
   # without writing it again (`adopt_all/4`).
-  defp with_view(context, %{exchange?: true}, frame, view_fun),
-    do: Map.put(context, :view, view_fun.() |> with_limits(frame) |> put_view_vars(context))
+  defp with_view(context, %{exchange?: true} = step, frame, view_fun) do
+    view =
+      view_fun.()
+      |> only_bodies(Map.get(step, :view_bodies, :all), frame)
+      |> with_limits(frame)
+      |> put_view_vars(context)
+
+    Map.put(context, :view, view)
+  end
 
   defp with_view(context, _step, _frame, _view_fun), do: context
+
+  # The view carries the phase's own body and the bodies the step reads or
+  # writes (`Prepare`'s `view_bodies`), no other: a response step that does
+  # not read the request body is not handed it, so the runner neither reads
+  # it nor claims its bytes for the step (`run_claimed/3`) nor counts it
+  # against the step's heap (`heap_limit_words/3`). An Implementation's
+  # steps keep the response they make, which the runner takes back from
+  # their view (`building_from_view/2`).
+  defp only_bodies(view, :all, _frame), do: view
+
+  defp only_bodies(view, bodies, frame) do
+    own = if frame.phase in [:request_body, :response_body], do: [frame.phase], else: []
+    building = if building_frame?(frame), do: [:response_body], else: []
+    Location.only_bodies(view, bodies ++ own ++ building)
+  end
 
   defp put_view_vars(view, %{tenant_vars: %{} = scope}), do: Map.put(view, :tenant_vars, scope)
   defp put_view_vars(view, _context), do: view
@@ -6217,6 +6463,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     }
     |> Map.put(:error, frame.ex.error)
     |> put_scope(frame)
+    |> with_body_limit(frame)
     |> with_building(frame)
   end
 
@@ -6231,7 +6478,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
     }
     |> Map.put(:error, frame.ex.error)
     |> put_scope(frame)
+    |> with_body_limit(frame)
   end
+
+  # The exchange's body limit for the phase's own body (`run_body/6`'s
+  # `cap:`, the number), for a JSON path that reads a spooled body whole
+  # (`Plugin.Location.read/2`). The request body a response step reads was
+  # kept only within its own.
+  defp with_body_limit(view, %{cap: cap, phase: phase}) when is_integer(cap),
+    do: Map.put(view, :limits, %{body_bytes: %{phase => cap}})
+
+  defp with_body_limit(view, _frame), do: view
 
   # An Implementation of own steps sees the response it is
   # making as the response (`building`): its steps write it there.
@@ -6321,49 +6578,259 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # or On error decides what the client gets. Every other step, and every
   # other pipeline's, runs as for a body that was not held.
   defp call_body(step, context, %{refused: %{} = refused} = frame) do
-    if refusing?(frame, refused) and
-         holds_body?(step, frame.phase, frame_callees(frame), Map.get(frame.ex, :directives)),
-       do:
-         {:failed, step_error(step, frame, refused.type, refused.message, refused.status), frame},
-       else: call_unheld(step, context, frame, Map.get(frame, :unheld))
+    refuse_holding(step, frame, refused, refusing?(frame, refused), fn ->
+      call_unheld(step, context, frame, Map.get(frame, :unheld))
+    end)
   end
 
   # A body the codec could not hold: a step that answers or fails where the
   # walk reaches it runs, and so does a step that requires the body, unless
   # the message has none by the protocol; every other step is skipped.
-  defp call_body(step, context, %{unheld: reason} = frame) when is_binary(reason),
-    do: call_unheld(step, context, frame, reason)
+  defp call_body(step, context, %{unheld: reason} = frame) when is_binary(reason) do
+    case unheld_refusal(step, frame, reason) do
+      nil -> call_unheld(step, context, frame, reason)
+      error -> {:failed, error, frame}
+    end
+  end
 
-  defp call_body(step, context, frame),
-    do: step |> call_held_body(context, frame) |> within_cap(step, frame)
+  defp call_body(step, context, frame) do
+    frame = Map.put(frame, :over_counts?, counts_over?(context, frame.ex))
 
-  # The hold's cap bounds every body a step leaves, as it bounds the body
-  # read (`run_body/6`'s `cap:`): in a pipeline that refuses a body over
+    case over_number(frame) do
+      nil ->
+        step |> call_held_body(context, frame) |> within_cap(step, frame)
+
+      over ->
+        if warns_over_limit?(frame.pipeline),
+          do: call_warned(step, context, frame, over),
+          else: call_over_number(step, context, frame, over)
+    end
+  end
+
+  # A pipeline whose `over_limit` is "warn" runs its body steps on a body
+  # over the exchange's number as on any other, in a trigger's message run
+  # too (it skips nothing). Each step that holds the body says so in its
+  # summary (`over_limit`), and the body counts once per pipeline and
+  # side towards the pipeline's notice (`OverLimitNotices`).
+  defp call_warned(step, context, frame, over) do
+    if holds_body?(step, frame.phase, frame_callees(frame), Map.get(frame.ex, :directives)) do
+      size = Body.size(Body.wrap(frame.body))
+      frame = note_over_limit(frame, size, over.bytes)
+      side = phase_side_word(frame.phase)
+
+      note =
+        "the #{side} body is #{size} bytes, over the #{over.bytes}-byte limit; " <>
+          "the step ran on it (over limit: warn)"
+
+      # The note goes on first, so that `within_cap/3` adds its own after
+      # it when the step also leaves a body over the limit.
+      step
+      |> call_held_body(context, frame)
+      |> put_over_note(note)
+      |> within_cap(step, frame)
+    else
+      step |> call_held_body(context, frame) |> within_cap(step, frame)
+    end
+  end
+
+  # Traffic counts towards the notice; a preview (its dry-run steps and the
+  # one step it plays, `play?`), a pipeline test run or a match test does
+  # not.
+  defp counts_over?(context, ex),
+    do:
+      Map.get(context, :dry_run?) != true and Map.get(context, :play?) != true and
+        Map.get(ex, :dry_run?) != true and Map.get(ex, :test_run?) != true
+
+  # Once per pipeline and phase of an exchange: the frame remembers it.
+  defp note_over_limit(frame, size, number) do
+    key = {pipeline_id(frame.pipeline), frame.phase}
+    noted = Map.get(frame, :over_noted, MapSet.new())
+
+    if MapSet.member?(noted, key) or Map.get(frame, :over_counts?) == false do
+      frame
+    else
+      OverLimitNotices.note(
+        pipeline_identity(frame.pipeline),
+        phase_side_word(frame.phase),
+        size,
+        number
+      )
+
+      Map.put(frame, :over_noted, MapSet.put(noted, key))
+    end
+  end
+
+  defp phase_side_word(:request_body), do: :request
+  defp phase_side_word(_phase), do: :response
+
+  # The step's line in the execution: its summary's `over_limit`, a
+  # second note joined to the first.
+  defp put_over_note({tag, frame, outcome}, note) when tag in [:applied, :skip],
+    do: {tag, frame, over_note(outcome, note)}
+
+  defp put_over_note({tag, value, frame, outcome}, note) when tag in [:respond, :return],
+    do: {tag, value, frame, over_note(outcome, note)}
+
+  defp put_over_note(result, _note), do: result
+
+  defp over_note(%{summary: %{} = summary} = outcome, note),
+    do: %{outcome | summary: Map.update(summary, :over_limit, note, &(&1 <> "; " <> note))}
+
+  defp over_note(outcome, note), do: Map.put(outcome, :summary, %{over_limit: note})
+
+  # The body is over the exchange's number (`run_body/6`'s `number:`) in a
+  # pipeline whose body steps do not all take handles: it is a body this
+  # pipeline cannot take, as one the codec did not hold. A step that holds
+  # it fails with the size refusal where the pipeline refuses; otherwise
+  # the step runs or is skipped as for an unheld body, never on this body
+  # read whole (`call_unheld_over/4` hands a step that requires it an empty
+  # one).
+  defp over_number(%{number: %{bytes: _} = number, body: body} = frame) do
+    if over_number?(number, body) and not exempt?(frame), do: number
+  end
+
+  defp over_number(_frame), do: nil
+
+  defp over_number?(%{bytes: bytes}, body) when is_integer(bytes) and not is_nil(body),
+    do: Body.size(Body.wrap(body)) > bytes
+
+  defp over_number?(_number, _body), do: false
+
+  # An On error handler is never exempt: its steps are not the flow's.
+  defp exempt?(%{section: :flow} = frame), do: handles_only?(frame.pipeline, frame.phase)
+  defp exempt?(_frame), do: false
+
+  defp call_over_number(step, context, frame, over) do
+    refuse_holding(step, frame, over, refuses_in?(frame.pipeline, frame.ex), fn ->
+      call_unheld_over(step, context, frame, over.reason)
+    end)
+  end
+
+  # A refusal (`type`, `message`, `status`, a `retry_after_ms` when a
+  # budget refused) fails a step that holds the body where the pipeline
+  # refuses; every other step runs `otherwise`.
+  defp refuse_holding(step, frame, refusal, refuses?, otherwise) do
+    if refuses? and
+         holds_body?(step, frame.phase, frame_callees(frame), Map.get(frame.ex, :directives)) do
+      {:failed,
+       step_error(step, frame, refusal.type, refusal.message, refusal.status,
+         retry_after_ms: Map.get(refusal, :retry_after_ms)
+       ), frame}
+    else
+      otherwise.()
+    end
+  end
+
+  # As `call_unheld/4`, but the frame still carries the body for the
+  # pipelines after this one: a step that requires it runs on an empty one
+  # and the body is put back after it.
+  defp call_unheld_over(step, context, frame, reason) do
+    if body_required?(step) and not (phase_free?(step) or Map.get(step, :follows?) == true) do
+      step
+      |> call_held_body(Map.put(context, :unheld, reason), %{frame | body: {:inline, <<>>}})
+      |> put_frame_body(frame.body)
+    else
+      call_unheld(step, context, frame, reason)
+    end
+  end
+
+  # Every shape a body step's call ends in (`call_held_body/3`): an
+  # answer or a return carries the frame too, and its body is the one the
+  # client or the caller gets when the walk ends there.
+  defp put_frame_body({tag, %{body: _} = frame, outcome}, body) when tag in [:applied, :skip],
+    do: {tag, %{frame | body: body}, outcome}
+
+  defp put_frame_body({:failed, error, %{body: _} = frame}, body),
+    do: {:failed, error, %{frame | body: body}}
+
+  defp put_frame_body({tag, value, %{body: _} = frame, outcome}, body)
+       when tag in [:respond, :return],
+       do: {tag, value, %{frame | body: body}, outcome}
+
+  @doc """
+  Whether every step of `pipeline`'s flow that holds `phase`'s body takes
+  it as a handle (`body_handles: true`, Request), with at least one such
+  step, and, for the request body, no response step reads it: such a
+  pipeline never loads the body, so the codec may hold it up to the
+  instance's ceiling for it (`Streaming.BodyRewrite.hold_cap/3`), and the
+  exchange's number does not apply to it (`run_body/6`'s `number:`).
+  A Request step whose `source` is a JSON path in the body still reads
+  it whole, within the number the view carries (`with_body_limit/2`),
+  with a claim and under a heap limit (`Plugin.Location.read/2`).
+  """
+  @spec handles_only?(map(), :request_body | :response_body) :: boolean()
+  def handles_only?(pipeline, phase) when phase in [:request_body, :response_body] do
+    handle_steps?(pipeline, phase) and all_handles?(pipeline, phase)
+  end
+
+  # Prepare's flag (`Prepare.prepare/2`'s `handle_steps`): a side with no
+  # step that takes handles answers without a walk. A pipeline built
+  # without it (a test's, an older compiled payload's) is walked.
+  defp handle_steps?(%{handle_steps: %{} = flags}, phase),
+    do: Map.fetch!(flags, phase_side(phase))
+
+  defp handle_steps?(_pipeline, _phase), do: true
+
+  defp all_handles?(pipeline, phase) do
+    callees = Map.get(pipeline, :callees)
+    holding = Enum.filter(section_steps(pipeline, phase), &holds_body?(&1, phase, callees))
+
+    holding != [] and Enum.all?(holding, &(Map.get(&1, :body_handles?) == true)) and
+      not (phase == :request_body and keep_request_body?([pipeline]))
+  end
+
+  # The cap (`run_body/6`'s `cap:`, the exchange's number) bounds every
+  # body a step changes, as it bounds the body read; a body a step leaves
+  # as it was given passes, so an all-handle pipeline's steps pass a body
+  # held past the number on: in a pipeline that refuses a body over
   # it (`over_limit` not `"bypass"`) a step that leaves a larger one fails
   # `body_too_large`, so its policy, a try or On error decides what the
   # client gets. In a pipeline that bypasses, the codec sends the original
   # body on (`Streaming.BodyRewrite`). The step has run by then: the walk
   # goes on from the frame before it, dropping what it wrote to the
   # exchange, but not what it did outside (a call it made).
-  defp within_cap({:applied, %{body: body}, _out} = result, step, %{cap: cap} = frame)
+  defp within_cap({:applied, %{body: body} = after_step, out} = result, step, %{cap: cap} = frame)
        when is_integer(cap) do
-    if Body.size(body) > cap and refuses_unheld?(frame.pipeline) do
-      side = if frame.phase == :request_body, do: :request, else: :response
+    size = if body != frame.body, do: Body.size(body), else: 0
+    side = phase_side_word(frame.phase)
 
-      {:failed,
-       step_error(
-         step,
-         frame,
-         "body_too_large",
-         "the #{side} body this step left is #{Body.size(body)} bytes, over the #{cap}-byte cap",
-         if(side == :request, do: 413, else: 502)
-       ), frame}
-    else
-      result
+    cond do
+      size <= cap ->
+        result
+
+      warns_on_write?(frame) and size <= HeldDiskBudget.body_max_bytes() ->
+        note =
+          "the #{side} body this step left is #{size} bytes, over the #{cap}-byte limit; " <>
+            "it goes on (over limit: warn)"
+
+        {:applied, note_over_limit(after_step, size, cap), over_note(out, note)}
+
+      refuses_in?(frame.pipeline, frame.ex) ->
+        {:failed,
+         step_error(
+           step,
+           frame,
+           "body_too_large",
+           "the #{side} body this step left is #{size} bytes, over the #{cap}-byte cap",
+           if(side == :request, do: 413, else: 502)
+         ), frame}
+
+      true ->
+        result
     end
   end
 
   defp within_cap(result, _step, _frame), do: result
+
+  # A pipeline that warns lets a larger body a step leaves go on, but not
+  # in a trigger's message run, where a body past the limit is refused.
+  defp warns_on_write?(%{ex: %{no_bypass?: true}}), do: false
+  defp warns_on_write?(frame), do: warns_over_limit?(frame.pipeline)
+
+  # Whether `pipeline` refuses a body it cannot take in an exchange `ex`:
+  # by its own `over_limit`, or always in a run that never bypasses.
+  defp refuses_in?(_pipeline, %{no_bypass?: true}), do: true
+  defp refuses_in?(pipeline, _ex), do: refuses_unheld?(pipeline)
 
   defp call_plan_body(step, context, frame, plan) do
     case Map.get(step, :streams?) || StepKinds.streams(step.module, step.opts) do
@@ -6457,6 +6924,35 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp put_stream_plan(frame, plan), do: %{frame | ex: Map.put(frame.ex, :stream_plan, plan)}
 
+  # A body not held that no matched pipeline refuses (the door found no
+  # step holding it, as when the only one is in a pipeline a script calls
+  # by name): in a run that never bypasses, a step that holds it fails
+  # with the refusal all the same, unless the message has no body.
+  defp unheld_refusal(step, %{ex: %{no_bypass?: true}} = frame, reason) do
+    case Unheld.from_reason(reason) do
+      %Unheld{kind: :absent} ->
+        nil
+
+      unheld ->
+        side = if frame.phase == :request_body, do: :request, else: :response
+
+        if Map.get(frame, :bodiless?) != true and
+             holds_body?(step, frame.phase, frame_callees(frame)),
+           do:
+             step_error(
+               step,
+               frame,
+               Unheld.error_type(unheld),
+               unheld.message,
+               Unheld.status(unheld, side),
+               retry_after_ms: Unheld.retry_after_ms(unheld, side)
+             )
+    end
+  end
+
+  defp unheld_refusal(_step, _frame, _reason), do: nil
+
+  defp refusing?(%{ex: %{no_bypass?: true}}, %{}), do: true
   defp refusing?(frame, %{pipelines: ids}), do: pipeline_id(frame.pipeline) in ids
   defp refusing?(_frame, _refused), do: false
 
@@ -6497,6 +6993,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
       end
 
     value != "bypass"
+  end
+
+  @doc """
+  Whether a pipeline runs its body steps on a body over its limit and
+  says so (`over_limit` `"warn"`) rather than refusing or bypassing it.
+  """
+  @spec warns_over_limit?(map()) :: boolean()
+  def warns_over_limit?(pipeline) when is_map(pipeline) do
+    value =
+      case Map.fetch(pipeline, :over_limit) do
+        {:ok, value} -> value
+        :error -> Map.get(pipeline, "over_limit")
+      end
+
+    value == "warn"
   end
 
   @doc """
@@ -8580,8 +9091,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # tenant's `body_inspect_max_bytes` with `Location.max_var_bytes/0` as
   # its floor (and the floor alone without a tenant). Only a step that
   # writes pays for the settings read.
-  defp with_limits(view, frame),
-    do: Map.put(view, :limits, %{var_bytes: var_bytes(tenant_of(frame))})
+  defp with_limits(view, frame) do
+    limits = Map.get(view, :limits) || %{}
+    Map.put(view, :limits, Map.put(limits, :var_bytes, var_bytes(tenant_of(frame))))
+  end
 
   defp var_bytes(nil), do: Location.max_var_bytes()
 

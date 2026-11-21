@@ -231,6 +231,15 @@ parameter checks the rest (`id`, `attributes` and the others): a message
 that does not match it is rejected without a run, and the trigger's last
 runs say why.
 
+A message run never skips a step for its body. **Over the limit** set
+to Bypass acts as Refuse here, in the pipeline and in the pipelines it
+calls. Set to Warn, the steps still run on a body over the limit, but a
+body a step leaves past the limit fails that step as under Refuse. A step set to continue on error does not carry the run past a
+body it could not take, and neither does a try whose catch goes on,
+returns or answers with a success, nor an **On error** that answers
+with a success: their steps run, then the run fails. A skipped step could otherwise end the run with a 2xx, and the
+message would be deleted without being processed.
+
 How the run ends decides what becomes of the message:
 
 | The run answers | The message |

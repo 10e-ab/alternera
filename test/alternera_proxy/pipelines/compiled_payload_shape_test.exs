@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
     :directives,
     :failure_log_level,
     :flow,
+    :handle_steps,
     :id,
     :inner_parameters,
     :name,

@@ -550,9 +550,9 @@ threshold. Emptying the box writes the default back; a value under
 65,536 or over 1,073,741,824 (1 GiB) is refused when you save. A
 pipeline's Configuration step can set another threshold for the requests
 it matches. If the body cannot be written (a full disk, a folder the
-proxy may not write), the steps are skipped and the body goes on
-untouched, with `spool failed` in the pipeline's execution; see [body
-size](pipelines.md#body-size).
+proxy may not write), or the proxy's bound on held bodies on disk is
+reached, the body is not held: `spool failed` or `held-disk budget` in
+the pipeline's execution; see [body size](pipelines.md#body-size).
 
 **Script cache (scripts)** is how many Script steps the tenant keeps
 compiled. A script is compiled the first time it runs and kept, so later

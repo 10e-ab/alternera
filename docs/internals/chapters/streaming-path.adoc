@@ -1374,18 +1374,30 @@ long-running node leaked one slot per such kill.
 [[held-bytes-budget]]
 `HeldBytesBudget` bounds the bodies held in memory for pipelines' body
 steps, summed over the instance rather than per tenant: a pipeline's
-`body_max_bytes` raises a hold past the tenant's cap, without a maximum,
-so the tenant caps alone no longer bound a burst (<<body-hold>>). A codec
+`body_max_bytes` raises a hold past the tenant's cap, up to the
+instance's ceiling on one held body (1 GiB by default), so the tenant
+caps alone no longer bound a burst (<<body-hold>>). A codec
 claims the bytes a hold may keep in memory before it holds the body
 (`BodyRewrite.claim_hold/2`): the declared length or the cap, and for a
 hold that spools no more than its spool threshold, since the rest of the
-body goes to a file; a claim that would pass the
-limit is refused, the body goes through untouched and the pipelines
-record "held-bytes budget";
+body goes to a file. With no length declared, a hold that spools claims
+only a first step, 64 KiB or its threshold when that is less
+(`BodySpool.first_memory_step/1`), and hands the claim to its spool
+(`:memory_claim`), which grows it (`grow/2`) before it keeps bytes past
+it: by as much again as it has, at least 64 KiB and at most 1 MiB a step,
+never past the threshold. A body of unknown length thus claims about
+what it holds, not the whole threshold. A step the budget refuses moves
+the body to its file at once (`BodyTee.spill_at/2`), so it goes on under
+the disk budget below; with that full too the spool fails as for any
+full disk budget and the body is not held. The claim stays the codec's
+to release. A claim that would pass the
+limit is refused and the pipelines record "held-bytes budget": a
+bypassing pipeline's body goes through untouched, a refusing pipeline's
+request is answered 503 with `Retry-After: 2` and its response 502;
 `[:alternera_proxy, :held_bytes_budget, :exhausted]` is emitted for every
 refusal and a warning is logged for at most one a second. The limit
-is the proxy setting `held_bytes_budget_bytes`
-(`ALTERNERA_PROXY_HELD_BYTES_BUDGET_BYTES`), by default a quarter of the
+is the proxy setting `held_memory_budget_bytes`
+(`ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES`), by default a quarter of the
 system's memory read from `:memsup` when the process starts, 1 GiB when
 that reads zero; 0 turns it off. Claims are counted by the claiming
 process, the sum in an `:atomics` counter for the reason the stream
@@ -1394,9 +1406,96 @@ reference, the references kept in a `persistent_term`; this
 process monitors each claimant and gives a dead one's bytes back, and a
 release and the janitor both take the claim's ledger row, so a claim is
 given back once. `set_limit/2` replaces the limit of a running instance.
+The limit in force is a share of the one set (`scale_limit/2`, at least
+1 byte so a lowered budget never turns off), which `MemoryPressure`
+lowers under memory pressure (below); `set_limit/2` keeps the share.
+A pipeline step's claim (`Pipelines.BodyClaim`) may wait for room
+(`claim_waiting/3`): with nobody waiting it is taken as a codec's is,
+without a call; else, or when it does not fit, it calls this process,
+which keeps a line of waiting claims. A newcomer joins the end even
+when it would fit. A head that fits is granted; a head that does not
+fit may be passed during its first `@pass_ms` (1 s), when every claim
+behind it that fits is granted in order and the rest keep their places,
+so one huge claim does not hold up all the small ones behind it. After
+that nobody passes the head and the memory given back goes to it, so a
+large claim is not passed over by smaller ones again and again. A head
+larger than the limit memory pressure leaves in force cannot fit until
+the pressure is gone and may be passed all that while. The line is
+tried on every release while anyone waits (the release reads the
+waiters from a second `:atomics` counter and casts), on a changed
+limit, and every `@serve_ms` (25 ms) besides. A claimant adds itself to
+that counter before its call, so a claim that fits does not take its
+room on the fast path past one joining the line; each serve sets the
+true count. A granted claim is the waiter's own row, under a ref the
+claimant made, monitored as any claimant's; a claim still waiting at
+its deadline is refused, one past the line's `:max_waiting` is refused
+at once, and a claimant that dies while waiting leaves the line. A
+claimant whose call gives up first (5 s past its wait) casts `{:cancel,
+ref}`: the line drops it, or, granted meanwhile, its row is taken and
+its bytes given back. Only those final refusals emit the exhausted
+event and the warning, not each try. A claim over the limit as set is
+refused at once as `:too_large`, reported as such (`reason:
+:too_large`), and one that asks no wait while others wait is refused
+at once and reported as `claim/2` reports. A codec's claim to hold a body
+(`BodyRewrite.claim_hold/3`) waits in the same line only on HTTP/1.1
+(`H1PoolForwarder`'s request and response holds, `wait: true`), whose
+connection process carries one exchange at a time, so the wait stalls
+nothing else; the origin's response waits in its socket meanwhile. An
+HTTP/2 codec, and the H1-to-H2 bridge, carry other streams and never
+wait: refused, the body goes through untouched. The wait and the line's
+size are `claim_wait_ms/0` and `claim_queue_max/0`
+(`held_memory_claim_wait_ms`, 10 s, and `held_memory_claim_queue_max`,
+100). A hold that waits keeps nothing while it waits, but a waiting step
+already holds its body, so when every byte held belongs to waiters the
+head waits for a deadline, not a release; a claim refused at its
+deadline gives the next its chance. The budget emits
+`[:alternera_proxy, :held_bytes_budget, :waited]` (`wait_ms`,
+`requested_bytes`; `outcome: :granted | :timed_out`) as a claim leaves
+the line, the exhausted event carries a `reason` (`:refused`,
+`:timed_out`, `:line_full`), and `stats/1` counts both since start
+(`waiting`, `waited`, `wait_ms_total`, `wait_ms_max`, `timed_out`,
+`line_full`, `refused`) for the metrics tab and MCP `get_stream_budget`.
 A restart recreates the tables empty, and until it is up a claim succeeds
 uncounted rather than raising in the codec. MCP `get_stream_budget` and
 the metrics tab show the limit, the bytes held and the open holds.
+
+[[held-disk-budget]]
+`HeldDiskBudget` bounds the bytes of held bodies on disk the same way:
+every `Proxy.BodySpool` file claims its bytes as it grows (`grow/3`):
+at the spill what the file then holds, after that what the next write
+will make it hold, before the write; the body's declared length at once
+when it is known, else `step_bytes/0` (4 MiB) at a time. Only the spill
+writes before it claims (the file has no name before it), at most the
+spool threshold and one chunk. A claim past the limit fails the
+spool (<<body-hold>>): a body the steps read is not held ("held-disk
+budget", a refusing pipeline's request answered 503 with `Retry-After:
+2`, a response 502, a bypassing pipeline's body untouched), and a spool
+kept for the recording alone stops writing and keeps its start, the
+bytes its file holds and has not claimed (a spill's start) counted all
+the same (`HeldDiskBudget.count/3`), since they are on disk.
+`[:alternera_proxy, :held_disk_budget, :exhausted]` is emitted for every
+refusal and a warning is logged for at most one a second. The limit is
+the proxy setting `held_disk_budget_bytes`
+(`ALTERNERA_PROXY_HELD_DISK_BUDGET_BYTES`), by default half the free
+space of the body storage directory read from `:disksup` when the
+process starts, off when that cannot be read; 0 turns it off. A claim is
+keyed by its file's path, the sum in an `:atomics` counter and each
+file's bytes a row of an ETS ledger; the sum is checked before the row
+is written, so a refused claim never touches the ledger. It goes back
+when the spool is discarded, and when the codecs release the files an
+exchange held (`BodySpool.release_body/2`); a held body's file removed
+anywhere else (by a step, or renamed by the recorder, which keeps it) is
+found by a sweep that every 2 seconds gives back the claims of files
+that are gone. The recording's own files (`Proxy.BodyTee` captures
+outside a spool) and a response cache's copies are stored bodies, kept
+until retention removes them, and are not counted. `set_limit/2`
+replaces the limit of a running instance, in the budget's own process so
+two changes at once cannot lose one; a restart recreates the tables
+empty, so the files claimed before it go uncounted until they are
+removed, and claims made while the process is down succeed uncounted.
+`HeldDiskBudget.body_max_bytes/0` is the ceiling on one held body
+(`held_body_max_bytes`, `ALTERNERA_PROXY_HELD_BODY_MAX_BYTES`, 1 GiB by
+default), which bounds every hold.
 
 `MemoryPressure` polls available RAM every five seconds and publishes an
 HTTP/2 receive-window size in a `persistent_term`, from 4 MiB with more
@@ -1406,6 +1505,38 @@ than 6 GB available down to the protocol default of 65,535 bytes under
 reading the dashboard shows lives in a second `persistent_term`, which is
 rewritten whenever free memory has moved by more than 1 MiB since the last
 write; on a busy node that is most ticks.
+
+On the same tick `MemoryPressure` compares the VM's own memory
+(`:erlang.memory(:total)`) with the memory the instance may use: the
+cgroup's limit, read once at start from `/sys/fs/cgroup/memory.max` (v2)
+or `/sys/fs/cgroup/memory/memory.limit_in_bytes` (v1) when it is set and
+below the system's total, else the total from `:memsup`. The VM's own
+memory is the measure because it is what the budget can act on: a
+cgroup also counts page cache and anything else in the container, which
+this share does not see, so the budget is lowered later rather than
+sooner under that pressure, and never for memory the VM does not hold.
+A change of the container's limit is seen only after a restart. As the VM's
+share passes 70, 80 and 90 % it puts 50, 25 and 10 % of the held-bytes
+budget's limit in force (`budget_scale/1`, `HeldBytesBudget.scale_limit/2`),
+100 % below 70, so codecs and steps are refused room before the VM runs
+out of it rather than after (`rescale_budget/3`). It compares the tier's
+share with the budget's own share in force (`HeldBytesBudget.stats/1`'s
+`scale_percent`), not one it remembers, so a budget that restarted, back
+at 100 %, is lowered again on the next tick. A lower share comes in as
+soon as the VM's share reaches its tier, but a share is given back only
+once the VM's share is 5 points below the tier's threshold
+(`budget_scale/2`, `@hysteresis_percent`), so a VM hovering at a
+threshold does not flip the limit, a `:persistent_term` write and a
+global GC, on every poll. The budget's own process makes each change
+(`set_limit/2` and `scale_limit/2` call it), so an operator's
+`set_limit/2` and the poll's `scale_limit/2` never overwrite each
+other. It logs each change (a
+warning while lowered), and leaves a budget that is not running (it
+starts after this process) for the next tick. A step's claim that could
+never fit (`Pipelines.BodyClaim`'s `:size`) is judged against the limit
+as set, not the share in force, so a claim refused only while memory is
+short is the instance's load (`memory_limit`), never the body's size. `pool_internals: [memory_pressure_budget: false]` leaves the budget
+alone; the test config sets it, so a test's limit stays its own.
 
 The tier is read once per connection, at establishment, and fixed for
 that connection's life: HTTP/2 cannot retroactively shrink a window it has

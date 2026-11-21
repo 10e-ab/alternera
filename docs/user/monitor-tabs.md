@@ -528,7 +528,13 @@ The cards, top to bottom:
   instance against its limit (**off** when there is none), and the open
   holds; a body that would pass the limit is not held, which fails the
   body steps of a pipeline set to Refuse and lets the body through
-  untouched for one set to Bypass ([body size](pipelines.md#body-size)). Live.
+  untouched for one set to Bypass ([body size](pipelines.md#body-size)).
+  Steps, and bodies on HTTP/1.1 connections, wait in line for memory
+  first: **Waiting** is the line now, **Waited** how many got their
+  memory after a wait since the proxy started (with the average and the
+  longest wait), and **Refused** how many were turned away, by reason:
+  the wait ran out, the line was full, or they could not wait (a body on
+  an HTTP/2 connection). Live.
 - **Instance Health** — CPU (normal, dirty CPU and dirty IO
   schedulers), host load per core, **Reductions** (the rate so far this
   minute and the cost per request, which waits for 100 requests in the
@@ -559,7 +565,7 @@ The cards, top to bottom:
 The timeline chart draws one graph at a time, chosen from the picker:
 **Req/sec**, **Response Time**, **Errors**, **WebSocket**, **TLS
 Handshake**, **Proxy Overhead**, **Pipelines**, **Recording Queue**, **Queues**,
-**Pools**, **Stream Budget**, **Memory / Window**, **CPU**,
+**Pools**, **Stream Budget**, **Memory / Window**, **Body Memory**, **CPU**,
 **Reductions**, **Runtime Memory** and **Ports / Processes**. **Proxy Overhead** draws one line
 per stage (authentication, pipelines, test matching): the average time
 each took per minute before the upstream call, with its p95 in the
@@ -657,6 +663,14 @@ port, process and memory limits are on the card and not on the graphs,
 because a limit orders of magnitude above the reading would flatten every
 line.
 
+**Body Memory** draws the memory held for pipelines (their bodies and
+what their steps reserve) against the limit in force, dashed, which
+falls while the machine runs short of memory; and on its right-hand axis
+the longest the waiting line got in each minute and the steps and bodies
+refused in it. Held running along the limit while Waiting rises is a
+proxy busy but keeping up; Refused rising means requests got 503 (or
+502 on the response side).
+
 **Two memory graphs, two ceilings.** **Memory / Window** shows the
 *host's* available RAM, because that is what sets the HTTP/2 inbound
 window; the window is drawn as steps because it moves between fixed
@@ -683,7 +697,8 @@ nobody watched can still be read afterwards.
 **All nodes.** With several instances, each minute is one point per
 graph, and how the nodes combine depends on the figure. Counts and
 queues are summed, as are **Pools**, **Runtime Memory** and **Ports /
-Processes**. **Memory / Window** takes the lowest node and **Stream
+Processes**, and **Body Memory** (each node has a budget of its own).
+**Memory / Window** takes the lowest node and **Stream
 Budget** the most constrained budget, since free RAM does not add up
 across machines. **CPU** takes the busiest node: two nodes at 60 % are
 not a cluster at 120 %. **Reductions** adds the nodes' rates together,

@@ -23,6 +23,13 @@ defmodule AlterneraProxy.SystemTest.PipelineBodySpoolTest do
       read-only for the test: the spool fails and, with `over_limit:
       bypass`, the step is skipped with "spool failed" and the bytes go on
       untouched.
+    * B-15: a body of unknown length (chunked, or h2c without a length)
+      under a 64 MiB spool threshold claims memory a step at a time: with
+      the held-bytes budget at 512 KiB, far under the threshold a claim of
+      the whole hold would take, it is still held for the slow step, spills
+      to disk when a step does not fit and goes on whole; with the budget
+      as configured the same body stays in memory. The slow step sends the
+      body by its handle, so the step itself claims nothing.
 
   The slow step is a Request step that sends the held body to the file's
   upstream, which waits 2.5 s before answering. Every test ends with
@@ -100,6 +107,10 @@ defmodule AlterneraProxy.SystemTest.PipelineBodySpoolTest do
       on_receive: [rewrite("b14-req")]
     })
 
+    H.create_pipeline!(ctx, "b15 steps", "/spool-b15/", %{
+      on_receive: [H.configuration(%{"spool_threshold_bytes" => 64 * @mib}), slow]
+    })
+
     {:ok, ctx}
   end
 
@@ -115,13 +126,11 @@ defmodule AlterneraProxy.SystemTest.PipelineBodySpoolTest do
         id
       )
 
-  defp post(ctx, path, bytes),
+  defp post(ctx, path, bytes, opts \\ []),
     do:
-      PipelineMatrix.send!(ctx,
-        method: "POST",
-        path: path,
-        body: {:gen, bytes, 31, :binary},
-        read: :full
+      PipelineMatrix.send!(
+        ctx,
+        [method: "POST", path: path, body: {:gen, bytes, 31, :binary}, read: :full] ++ opts
       )
 
   defp rewritten_sha(bytes, seed) do
@@ -147,8 +156,8 @@ defmodule AlterneraProxy.SystemTest.PipelineBodySpoolTest do
 
   # Sends the request in a task and samples the tenant's spool files until
   # it is answered: the largest new file seen, or nil.
-  defp send_watching_spool(ctx, path, bytes) do
-    task = Task.async(fn -> post(ctx, path, bytes) end)
+  defp send_watching_spool(ctx, path, bytes, opts \\ []) do
+    task = Task.async(fn -> post(ctx, path, bytes, opts) end)
     watch(ctx, task, nil, System.monotonic_time(:millisecond) + 120_000)
   end
 
@@ -225,11 +234,41 @@ defmodule AlterneraProxy.SystemTest.PipelineBodySpoolTest do
     assert echo(ctx, lowered)["body_sha256"] == hex(rewritten_sha(size, 31))
     assert spooled != nil, "#{ctx.label}: a 200 KB body over a 64 KiB threshold was not spooled"
 
+    # The first file goes once that exchange is recorded: until then the
+    # watch below would take it for the second one's.
+    settle(ctx)
+
     {default, kept} = send_watching_spool(ctx, "/spool-b12d/echo", size)
     assert echo(ctx, default)["body_sha256"] == hex(rewritten_sha(size, 31))
 
     assert kept == nil,
            "#{ctx.label}: a 200 KB body under the 1 MiB default was spooled: #{inspect(kept)}"
+
+    settle(ctx)
+  end
+
+  test "B-15: a body of unknown length claims memory in steps and spills when one does not fit",
+       ctx do
+    size = 2 * @mib
+
+    # Claimed whole, the 64 MiB threshold would not fit; the first step
+    # does, and the step after 512 KiB is refused, so the body moves to disk.
+    {stepped, spooled} =
+      ProxyProbe.with_budget!(512 * 1024, fn ->
+        send_watching_spool(ctx, "/spool-b15/echo", size, chunked: true)
+      end)
+
+    assert echo(ctx, stepped)["body_sha256"] == hex(BodyGen.sha256(size, 31, :binary))
+
+    assert spooled != nil,
+           "#{ctx.label}: a body the held-bytes budget could not take in memory was not spooled"
+
+    settle(ctx)
+
+    # The budget as configured: 2 MiB under the 64 MiB threshold stays in memory.
+    {kept, none} = send_watching_spool(ctx, "/spool-b15/echo", size, chunked: true)
+    assert echo(ctx, kept)["body_sha256"] == hex(BodyGen.sha256(size, 31, :binary))
+    assert none == nil, "#{ctx.label}: a 2 MiB body under a 64 MiB threshold was spooled"
 
     settle(ctx)
   end

@@ -159,12 +159,24 @@ defmodule AlterneraProxy.Pipelines.RaisesTest do
       """
 
       assert Script.raises(%{"source" => source}) ==
-               ["script_error", "not_here", "partner_down", :others]
+               [
+                 "script_error",
+                 "memory_limit",
+                 "body_too_large",
+                 "not_here",
+                 "partner_down",
+                 :others
+               ]
     end
 
-    test "a script without fail raises script_error only" do
-      assert Script.raises(%{"source" => "return 1"}) == ["script_error"]
-      assert Script.raises(%{}) == ["script_error"]
+    test "a script without fail raises script_error and the claim refusals only" do
+      assert Script.raises(%{"source" => "return 1"}) == [
+               "script_error",
+               "memory_limit",
+               "body_too_large"
+             ]
+
+      assert Script.raises(%{}) == ["script_error", "memory_limit", "body_too_large"]
     end
   end
 end

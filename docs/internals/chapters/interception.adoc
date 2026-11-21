@@ -7633,13 +7633,14 @@ wrote. The kinds:
   limit", "body over the body matching cap"), and `:unavailable`, every
   other reason: body transformations off for the tenant, a coding the
   proxy cannot decode or a body that does not decode, an event stream, a
-  `206`, the held-bytes budget, a spool that failed with every byte
-  still in memory. Each applied pipeline that refuses
+  `206`, the held-bytes budget or the disk budget, a spool that failed
+  with every byte still in memory. Each applied pipeline that refuses
   (`Runner.refuses_unheld?/1`: its `over_limit` is not `"bypass"`) and
   has a step that holds the body (`Runner.holding_body_steps?/2`) is
   named in `run_body/6`'s `refused:`, and the first such step the walk
   reaches fails: `body_too_large` (413 for a request body, 502 for a
-  response body) for a size, `body_unavailable` (502) otherwise, the
+  response body) for a size, `body_unavailable` (502) otherwise, or 503
+  with `Retry-After: 2` for a request body a full budget left unheld, the
   message naming the reason (`Unheld`'s `message`: the cap or limit in
   bytes where the codec passes the hold, the coding, the content type).
   Its policy, a try or On error decides what the client gets, as for any
@@ -7655,7 +7656,16 @@ wrote. The kinds:
   A handler's step that holds the body fails the same way
   (its error goes on outward, the exchange failing closed when no
   handler answers), a bypassing handler's is skipped, and a Respond or
-  Fail in On error still answers or fails. A
+  Fail in On error still answers or fails. In an exchange that says
+  `no_bypass?` (a message run of a source trigger, `Triggers.MessageRun`) every
+  frame refuses whatever its pipeline's `over_limit`, a called
+  pipeline's and a handler's included (`refusing?/2`), a step that
+  holds a body not held fails even when no pipeline was named refusing
+  (`unheld_refusal/3`), and neither a step's `continue` policy
+  (`continues?/3`) nor a catch that continues, returns or answers 2xx
+  or 3xx (`caught/3`), nor an On error that answers 2xx or 3xx
+  (`passing_refusal/4`), goes past `body_too_large`, `body_unavailable`, or
+  `memory_limit` in a body phase (`body_refusal?/2`). A
   step holds the body (`Runner.holds_body?/2`) when it asks for that
   phase's body and is neither phase-free (Respond, Fail, a phase-neutral
   step) nor one that follows the body step before it (`follows?`); a
@@ -7730,7 +7740,7 @@ recorded in part, stored compressed, unreadable, or over the preview's
 in-memory bound under a limit of 0) is never traffic's: it refuses
 nothing, and the phase runs without the body only for the steps that
 must (`runs_unheld?/3`), else is `{:skipped, reason}`. `ApiActions.preview/3` refuses an `over_limit`
-other than `refuse` or `bypass` and a `body_max_bytes` outside the
+other than `refuse`, `bypass` or `warn` and a `body_max_bytes` outside the
 attribute's range, since `hold_cap/3` reads anything but `"bypass"` as a
 refusal. The body of an answer the request side
 gave (a Respond, the fail-closed answer) that no response body step runs on
@@ -7834,14 +7844,21 @@ opens the upstream stream, on the holder or through the H2→H1 bridge.
 
 The cap above is the tenant's. A pipeline may raise it for the exchanges
 it matches: `Pipeline.body_max_bytes` (nullable, `min: 0` and no
-maximum) and `over_limit` (`"refuse"`, the default, or `"bypass"`).
+maximum) and `over_limit` (`"refuse"`, the default, `"bypass"` or
+`"warn"`).
 `BodyRewrite.hold_cap/3` gives each codec the hold for one side: the
 tenant's cap, unless a pipeline in `pipelines_for/2` for that side sets a
-larger limit, in which case the largest one. A limit of 0 is no limit:
-the hold's cap is `:infinity`, which wins over every other limit, and
-every codec comparison is `size > cap`, which an integer never passes
-against the atom. A limit at or below the tenant's cap leaves the
-tenant's.
+larger limit, in which case the largest one. A limit at or below the
+tenant's cap leaves the tenant's.
+
+No hold is larger than the instance's ceiling on one held body,
+`Proxy.HeldDiskBudget.body_max_bytes/0` (the `:held_body_max_bytes`
+proxy setting, `ALTERNERA_PROXY_HELD_BODY_MAX_BYTES`, 1 GiB by default).
+A limit of 0 holds up to it, and so does any limit at or above it
+(`within_ceiling/2`): the hold's cap is the ceiling, its `over_limit`
+`:refuse` whatever the pipelines say, and it carries `ceiling?: true`.
+A limit of 0 wins over every other limit, as `raised_hold/3` ranks it
+above any number before the ceiling applies.
 The hold refuses (`over_limit: :refuse`) when any pipeline whose limit
 raised it says `"refuse"`, and bypasses when all of them say `"bypass"`;
 a hold that is the tenant's cap bypasses. That flag decides only what a
@@ -7853,16 +7870,115 @@ decides (`unheld/5`, above), so a pipeline without a limit of its own
 refuses a body over the tenant's cap and still streams one whose steps
 all stream. The reasons name which hold a body was over: "body over the
 cap" for the tenant's, "body over the limit" (and "rewritten body over
-the limit") for a pipeline's.
+the limit") for a pipeline's, "body over the ceiling" for the instance's
+(`Unheld.over_hold/2`).
 
-The hold bounds what the steps leave too. `rewrite/7` hands the cap to
-`run_body/6` (`cap:`): in a refusing pipeline a step that leaves a body
-over it fails `body_too_large` as it runs, its policy, a try or On error
+The hold so worked out is the exchange's number. It rises to the ceiling
+when a pipeline asking for the side's body takes it only as handles
+(`Runner.handles_only?/2`: every flow step that holds the body has
+`body_handles?`, a Request step, there is at least one, and on the
+request side no response step reads the request body): such a pipeline
+never loads the body, so no number bounds it. It rises the same way,
+the raised hold saying `warn?: true`, when a pipeline asking for the
+side's body says `over_limit: "warn"` (`warns?/2`): that pipeline's steps
+run on a body over the number, so the codec must hold it whole up to the
+ceiling, and `stream_or_hold/6` holds every body for such a hold, never
+streaming it, so each one is measured. A Request step whose
+`source` is a JSON path in the body does read it whole
+(`Location.read_file_path/4`, private): only within the number, which
+the runner puts in the step's view (`view.limits.body_bytes`,
+`Runner.with_body_limit/2`), judged from the handle's size before the
+file is opened; with room claimed first through the plugin host as a
+loading step claims it (`Plugin.Host.claim_held_bytes/2`,
+`Pipelines.BodyClaim`, waiting what is left of the wait the runner
+gave the step's task, `BodyClaim.put_wait/1`); and parsed in a
+process of its own under the step heap limit for the body's size
+(`Provisional.StepHeap.max_words/1`), from which only the value the
+path picks comes back. Over the number or stopped at its heap limit,
+the read fails and with it the step (`invalid_source`); with no room
+it is `{:error, {:claim_refused, kind, message}}`, which the Request
+step answers as the runner answers its own refusals
+(`Plugin.Host.claim_refusal/2`, `BodyClaim.answer/2`: `memory_limit`
+503 with a `Retry-After` or 502, `body_too_large` 413 or 502).
+The raised hold is a
+ceiling hold (`ceiling?: true`, `:refuse`) that carries the number as
+`number`; a hold already at the ceiling carries none. A spy evaluates
+at most the number, never the raised hold: on a body past it
+(`BodyRewrite.past_number?/2`) both codecs score the spy on no body and
+emit its truncated event, as for a body they did not hold
+(`H1PoolForwarder.spy_body/3`, `H2HolderCodec.spy_body/4`); within it a
+spooled body is read for the spy up to the spool threshold as before.
+`stream_or_hold/6` decides by the number, so a refusing pipeline's
+streaming steps still hold the body to measure it. `rewrite/7` hands the
+runner the refusal a body over the number is (`run_body/6`'s `number:`,
+from `Unheld.over_hold/2` of the number): in a pipeline that is not
+all-handle (an On error handler never is) a body over it is one the
+codec did not hold. Under `"refuse"` the first step that holds it fails
+with the size refusal (413 for a request body, 502 for a response body),
+under `"bypass"` its body steps are skipped for the same reason, and a
+step that requires the body runs on an empty one, the body put back
+after it for the pipelines that follow (`Runner.call_over_number/4`).
+Under `"warn"` the steps run on the body as on any other
+(`Runner.call_warned/4`), in a trigger's message run too: each step that
+holds it gets `over_limit` in its outcome's summary (the body's size
+and the number; a step that also leaves a body past the cap gets that
+line joined after it), and the body is counted once per pipeline and phase of
+the exchange (the frame's `over_noted`) towards the pipeline's notice
+(`Pipelines.OverLimitNotices.note/5`); a dry run (a preview, the step
+it plays (`play?`) included, a pipeline test run, a match test) marks
+its steps but counts nothing (`Runner.counts_over?/2`). That process keeps the counts in
+memory and, once a minute (`@flush_ms`), logs one warning per pipeline
+and raises or refreshes one tenant notification per pipeline
+(`Monitoring.SystemNotifications`, reference
+`pipeline_body_over_limit:<id>`), adding its count to the one the
+notification carries and keeping the largest body. A count not yet
+written is lost when the process stops, and one whose write failed is
+kept for the next minute. The number the message names is the one in
+force for the last body counted: the largest `body_max_bytes` of the
+pipelines asking for the body, or the tenant's cap, not necessarily
+this pipeline's own. The notification clears when acknowledged, or
+when the pipeline's live settings stop warning on the largest body it
+names: an `over_limit` other than `"warn"`, or a `body_max_bytes` of 0
+or at least that body (an empty one is judged by the tenant's
+`body_inspect_max_bytes`). Without release control that is an update
+that changes either field (`Pipelines.Changes.ResolveOverLimitNotice`,
+after the transaction, `OverLimitNotices.pipeline_saved/1`); under it a
+save changes only the draft, so `Releases.activate/3` checks each
+pipeline the release made live at its revision instead
+(`OverLimitNotices.release_activated/2`). A clear is broadcast on
+`pipelines:over_limit_notices`, and every node's process drops its
+unwritten count for the pipeline. `over_limit_notices:
+false` leaves the process unstarted (the test configuration); a note
+is a cast, so a step never waits on it. A body a `"warn"` pipeline
+cannot hold for another reason is refused as under `"refuse"`
+(`refuses_unheld?/1` is anything but `"bypass"`).
+A request body over the number is not kept for the response, as an
+unheld one is not. `BodyRewrite.run_opts/2` gives the runner these
+options (`cap:` and `number:`), for the codecs, a preview
+(`Pipelines.Preview`) and a pipeline test run (`Pipelines.TestRun`)
+alike, so the two show a cascade's steps as traffic runs them. A step whose signature names neither a read nor a
+write of its phase's body (one that follows the body step before it, a
+neutral one) gets it as the handle it is, unread, so it is not read,
+claimed or counted against a heap for it (`Runner.run_materialized/3`);
+its plugin hands it back untouched.
+
+The hold bounds what the steps leave too, by the number, never by a hold
+raised past it. `rewrite/7` hands the number to `run_body/6` (`cap:`),
+and only a body a step changed is measured against it, so an all-handle
+pipeline passes a body held past the number on as it came. In a
+refusing pipeline a step that leaves a body over it fails
+`body_too_large` as it runs, its policy, a try or On error
 deciding what follows. The check comes after the step ran
 (`Runner.within_cap/3` reads its `{:applied, …}`): the walk goes on from
 the frame as it was before the step, so the body, the content type and
 the variables and head writes the step made are dropped, but what it did
-outside the exchange (a call it made) has happened. A bypassing pipeline's steps that made the body
+outside the exchange (a call it made) has happened. In a pipeline that
+warns a step that leaves a larger body passes, with `over_limit` in its
+summary and the body counted, up to the ceiling, past which it fails
+`body_too_large`; in a trigger's message run it fails as in a refusing
+pipeline (`Runner.warns_on_write?/1`). The codec then sends such a body
+on when a warning pipeline's step made the last change
+(`BodyRewrite.warned_change?/3`). A bypassing pipeline's steps that made the body
 larger are undone, the original sent and the steps recorded as skipped
 ("rewritten body over the cap"). Two failures come only after every
 step ran, a request body over the cap once its secret references
@@ -7904,9 +8020,11 @@ what a dead process left (<<recording>>).
 
 A coded body is decoded into a spool of its own when the hold has one
 (`BodyRewrite.decode/3`): chunk by chunk, each input chunk's output
-capped at what the hold leaves, and at `Defaults.in_memory_hold_max_bytes/0`
-(16 MiB) under an unlimited hold, past which the body is not decoded
-(`:inflates_too_far`). A small entity that inflates past the threshold
+capped at what the hold leaves and at most
+`Defaults.in_memory_hold_max_bytes/0` (16 MiB), since a chunk's output
+is in memory until it is fed to the spool: a chunk that inflates past
+16 MiB with more of the hold left is not decoded (`:inflates_too_far`),
+one that reaches what the hold leaves is over it (`:over_cap`). A small entity that inflates past the threshold
 spools too. The decoded file is released unless the result returns it
 or the exchange keeps it as its request body. Without `hold.spool` the
 body is decoded in memory (`Compression.decompress_capped/3`).
@@ -7923,25 +8041,51 @@ the codec until it is written, up to the hold's cap. The spool bounds
 the held input, not the output.
 
 Where a hold cannot spool, its body stays in memory and
-`BodyRewrite.cap_bytes/1` bounds it: an `:infinity` cap stays unlimited
-only with `hold.spool`, and is `Defaults.in_memory_hold_max_bytes/0`
-(16 MiB) otherwise. That covers a mock's answer
-(`MockResponseSteps.apply/4`), a bridge started without `spool:`, and
+`BodyRewrite.cap_bytes/1` bounds it: a hold at the ceiling holds up to
+the ceiling only with `hold.spool`, and up to
+`Defaults.in_memory_hold_max_bytes/0` (16 MiB) otherwise. That covers a
+bridge started without `spool:` (the forwarder always passes one) and
 the preview, which shows a recorded body over that bound as not held,
-never as refused. `claim_hold/2` and the bridge's spy cap read
-`cap_bytes/1` too.
+never as refused. A mock's answer or a response cache's hit
+(`MockResponseSteps.apply/4`) is held with a spool named for the
+exchange the codec records (its `:exchange_id`), so a compressed one
+decodes into a file and a hold at the ceiling reaches it, and the hold
+claims from the held-bytes budget (`claim_hold/2`) as a codec's does: a
+refused claim leaves the body not held for "held-bytes budget". A decoded
+file the steps hand back for the recording (a step that set only the
+content type) is released by the door once the recording is emitted
+(`MockResponseSteps.rewritten_file/2`: the H1 forwarder after sending a
+pipeline's answer, the H2 codec with the answer's `held_bodies`); one
+read back into a binary (`rewrite/7` given a binary, as a mock's body
+is) is released there. A decoded spool goes with its disk claim
+(`BodySpool.release_body/2`). `claim_hold/2` and the bridge's spy cap
+read `cap_bytes/1` too.
 
-A `body_max_bytes` above `Defaults.in_memory_hold_max_bytes/0` must
-refuse: `Pipelines.Validations.BypassBodyLimit` refuses
-`over_limit: "bypass"` with it (an error on `:over_limit`, both values
-read as they will be after the write), and `ApiActions.preview/3` refuses
-the same pair. A bypass sends on what was read of the body before it
-crossed the hold, and four holds read that prefix back into memory to
-send it ahead of the rest: the H1 chunked request (pushed back into
-`recv_buffer`), the H2 request (`held_prefix/1`), the H2 response
-(`held_spool_bytes/1`) and the bridge (`buffered_prefix/1`); the H1
-response streams it from the spool (`send_buffered/2`). An all-bypass
-hold is therefore at most 16 MiB, and a hold of 0 never crosses.
+Any `body_max_bytes` may bypass. A hold at the ceiling (0, or a limit at
+or above it) refuses a body over it whatever `over_limit` says
+(`hold_cap/3`): that is the codec's refusal. A body that crosses its
+hold and goes on (under a bypassing hold, a refusing one whose steps
+left no stop, or a Request step's call body) sends what was read of it ahead of the rest, and a
+spooled one is never read whole into memory for it. The H1 request
+reads it from the spool's file before the socket: `put_back_held/2`
+opens the file, removes it, and keeps the descriptor in the connection's
+`inbound_prefix`, which `do_recv_inbound/3` reads ahead of the socket
+until its end (a spool still in memory goes back into `recv_buffer`).
+The H2 request uploads it paced (`flush_overcap_body/4`, `start_upload/6`
+with `follow`), the client's live DATA and trailers waiting behind it in
+the upload's `tail` and `trailers`. The H2 response feeds the chunk that
+crossed into the spool and hands the spool's body to
+`send_spy_buffer/7` (`held_data/1`), which sends it as the stream's
+source; `send_data_with_flow_control/4` keeps the upstream's later DATA
+in the source's `tail` until the source is read to its end. The bridge
+writes it from the file a chunk at a time (`send_buffered_prefix/2`),
+and the H1 response streams it from the spool (`send_buffered/2`). A
+hold at the ceiling never sends its prefix: it always refuses (below),
+and the H1 request drops its spool (`BodySpool.discard/1`). A Request
+step's call body read for its secret references
+(`resolve_forward_call_body/3`) is the exception: its hold drops
+`ceiling?`, so a call body past the ceiling streams on as it came, from
+its spool's file first, or fails closed when it carries references.
 
 A held body goes to an HTTP/2 peer paced by the peer's window.
 `H2HolderCodec` and `H2ConnectionHolder` reset a stream once more than
@@ -7956,7 +8100,7 @@ refills the stream's send queue `@source_chunk` (64 KiB) at a time while
 less than the high water is queued; `drain_pending_for_stream/2` pumps
 again as the window opens, `stream_fully_drained?/2` counts an
 unfinished source, and `release_stream/3` drops it. To the upstream,
-`start_upload/5` does the same against `{:holder, handle}`, continued on
+`start_upload/6` does the same against `{:holder, handle}`, continued on
 the holder's `{:data_sent, n}`, or against `{:bridge, translator}`,
 continued on the H2→H1 translator's `{:ack_recv, n}`, so at most the high
 water waits in the holder's queue or the translator's mailbox; END_STREAM
@@ -7966,8 +8110,9 @@ recorded before the upload starts. Over the H1→H2 bridge,
 pieces under the bridge's upload pause (streaming-path chapter), whose
 high mark is the same quarter of the cap. A source closes its file descriptor
 when done; the file is released with the stream's `held_bodies`. The
-over-the-hold prefixes above still go whole, since they must precede the
-live DATA, and the 16 MiB rule bounds them. The 4 MiB receive windows
+over-the-hold prefixes above go the same way, what arrives after them
+queued behind, unsent and so uncredited: the peer's window bounds it.
+The 4 MiB receive windows
 are no bound: every hold credits what it consumes (the request hold on
 receipt, the response holds on accumulation), so a hold larger than the
 window still fills.
@@ -7986,6 +8131,28 @@ sent, an H2 stream is reset with `INTERNAL_ERROR`, and the bridge
 translator exits `{:shutdown, :spool_failed}`, which its owner answers
 as for a translator that died.
 
+A spool's file also claims the instance's disk budget as it grows
+(`Proxy.HeldDiskBudget.grow/3`, <<held-disk-budget>>): at the spill the
+body's declared length (`:declared`, from the `Content-Length` the
+codecs' `spool_opts` read) when it is known, else
+`HeldDiskBudget.step_bytes/0` (4 MiB) at a time, each claim made after
+the write it covers, so a file passes its claim by one feed at most. A
+claim the budget refuses fails the feed as a failed write does, with
+`:disk_budget` in place of `:spool_failed`: at the spill every byte is
+recovered and the body is not held for the reason "held-disk budget"
+(`Unheld.disk_budget/0`); past it the bytes are lost, and the H1 request
+is answered 503 with `Retry-After: 2` (`fail_request_body_read/4` with
+`:disk_budget`, recorded as `{:proxy_refused, :refused_capacity}`), the
+H2 request is answered in place of the held stream with the same 503
+(`BodyRewrite.codec_refusal/3`), and a response fails as for a failed
+write. A spool kept for the recording alone (`:recording`, the
+`<exchange>-held-streamed-<side>` spools) does not fail: it stops where
+it is (`BodyTee.stop_here/1`) and the recording keeps the start, as at
+its cap. An H1 chunked request unwrapped into its `request-entity`
+spool fails the read (`fail_request_body_read/4` with the spool's
+cause) when that spool gives up, rather than hand on a file that is
+gone.
+
 One buffer serves the spy and the response-body pipelines on H1, H2 and
 the bridge: its cap is the response hold (`response_hold/2` in each
 codec), so a spy on an exchange whose pipeline raised the hold evaluates
@@ -8000,10 +8167,19 @@ them, and its body steps fail with `body_too_large`, status 413 for a
 request body and 502 for a response body; a bypassing pipeline runs as
 for a body not held. An unanswered refusal fails closed through
 `LocalAnswer.for_stop/1`, which keeps the 413 or 502 of a
-`body_too_large` error (any other error's status, `body_unavailable`'s
-502 included, stays in the execution record and the wire gets 502). When
+`body_too_large` error and the 503 of a `body_unavailable` one, with its
+`Retry-After` (`ErrorAnswer.status/1`; any other status stays in the
+execution record and the wire gets 502). When
 every refusing step is under `continue` the refusal leaves no stop and
-the body goes on as for a bypass. Where each codec refuses:
+the body goes on as for a bypass.
+
+Past the ceiling (`ceiling?`) the codec refuses whatever the steps did:
+`refused/5` runs the phase as above, so an On error or a catch may
+shape the answer, but when the steps leave no stop, or one that answers
+2xx or 3xx, `past_ceiling/4` replaces it with the refusal's own
+(`codec_refusal/3`, through `PipelineHook.refused_phase/5`): 413 for a
+request, 502 for a response. What was read of the body is gone, so
+nothing can go on. Where each codec refuses:
 
 * A declared `Content-Length` over the hold is refused before a byte of
   the body is read: H1 `read_request_entity/3` (`{:over_hold, …}`) and
@@ -8013,7 +8189,7 @@ the body goes on as for a bypass. Where each codec refuses:
   an H1 upstream connection whose response was refused is not reused.
 * A chunked or `Content-Length`-less body that crosses the hold while it
   is held: H1 request `read_chunked_raw` (`{:over_hold, …}`, the prefix
-  pushed back), H1 response `spy_collect_chunk/7`, which stops the receive
+  put back, or the spool discarded at the ceiling), H1 response `spy_collect_chunk/7`, which stops the receive
   with `{:response_body_refused, parsed}` for `recv_spy_buffered_body/6`
   to answer, H2 request `flush_deferred_overcap/3` (`refused_held_stream/4`
   serves the answer in place of the held stream; with no stop it records
@@ -8023,6 +8199,9 @@ the body goes on as for a bypass. Where each codec refuses:
   the upstream stream reset).
 * A body that only decoding shows to be over (a compressed body):
   `rewrite/7` itself refuses, so a mock's answer and every codec get it.
+  Past the ceiling that goes through `unheld/5`, whose `:ceiling` case
+  runs `refuse_unheld` and `past_ceiling/4` as `refused/5` does, so a
+  body that decodes past the ceiling is refused as one read past it is.
 
 Two guards bound what a raised hold costs. A body step whose body is
 over the inline threshold (`BodyStorage.inline_threshold/0`, 64 KiB) runs
@@ -8037,12 +8216,78 @@ response body step whose view carries the request body the exchange
 kept, that body's size (`heap_limit_words/3`), so a file-backed body is
 sized without being read. The bodies are read inside the task
 (`run_materialized/3`), the step's own body and the bodies of its view,
-the step's own only once. Before it reads them the task claims their
-bytes, each file once, from the held-bytes budget below
-(`run_claimed/3`): the codec's claim covered at most the spool
-threshold, and under an unlimited hold the file is the whole body. A
-refused claim fails the step as `memory_limit` with nothing read (the
-budget logs the refusal, once a second), and a granted one is given
+the step's own only once. Before it reads them the task claims from the
+held-bytes budget below what the step will hold (`run_claimed/4`):
+the step's memory factor times the bytes of every body it loads, each
+once, inline or spooled, with no floor (`Pipelines.BodyClaim`). The
+factor is the plugin's `memory_factor/1` for the step's settings, which
+`Runner.Prepare` keeps as the step's `memory_factor`, and
+`BodyClaim.default_factor/0` (10, the factor before plugins declared
+one) for a plugin that declares none: Transform 8 for actions on the
+bytes and 16 with a JSON action, Set and Validate JSON 14, Map 16,
+Script 6, 22 for a source that decodes the body and 52 for one that
+runs it through a Luerl string function built on a character list
+(`Plugins.Script.memory_factor/1`). Each was measured as below on 8 to
+10 MB of JSON and rounded up. A step that writes into a JSON body
+encodes it with `Plugin.JsonPath.encode!/1`, which appends to one
+binary, its strings and numbers written by `:json`
+(`Plugin.JsonPath.scalar_text/1`): Jason's iodata, about twelve times
+the text, took a `json_set` from 14 to 25 times the body and a Set write
+to 29. The factor is read from
+the stored settings, so it depends only on fields a Configuration step
+cannot set.
+Bodies within the inline threshold claim nothing, and a step that takes
+handles claims nothing here. The claim is an estimate of what the step
+takes at its peak, not a bound (the heap limit is the bound), and the
+codec's claim for the held body stays, so a body is counted twice.
+
+A task under a heap limit has its peak measured
+(`Plugin.Provisional.HeapPeak`): a meter started in the exchange's
+process before the task has the task's garbage collections traced (the
+task puts itself under it before anything else) and keeps the largest
+size any of them reports, as `max_heap_size` with
+`include_shared_binaries` counts it, and the task's size when it
+returns. The collections of every metered process go to one process,
+`HeapPeak.Collector`, which the SDK's application starts
+(`AlterneraProxy.Plugin.Supervisor`) and which keeps one trace session
+for the node: a meter turns that session's trace on for its process and
+off again. The peak outlives a task killed
+at its limit, and the VM reports no collection for the one it kills at,
+so for a kill the runner notes the limit itself. The outcome of a step
+that ran under a heap limit gets `memory_peak_bytes` and
+`memory_limit_bytes`, kept on the
+recorded step entry (`StepOutcomes`) and shown on the step's line beside
+its time. A Script call that takes in more than the inline threshold
+(`Plugin.Host.inline_threshold_bytes/0`) and a JSON path read of a
+spooled body are metered the same way, in their own processes, and their peak, noted in the process
+that waited for them (`HeapPeak.note/2`), reaches the step's outcome as
+a sandbox's reductions do; a step that holds both keeps the larger. A
+meter costs three calls to the collector and a message per collection (a
+step that parses tens of megabytes collects a few hundred times), so a
+step on a small body, in the exchange's process or in a Request's task,
+is not metered. A claim the budget cannot take waits in the budget's
+line, where smaller claims may pass it only during its first second
+(`HeldBytesBudget.claim_waiting/3`,
+<<held-bytes-budget>>), for up to `BodyClaim.wait_ms/0` (the
+`held_memory_claim_wait_ms` proxy setting, 10 s), at most half the
+step's time left, and then fails the step as `memory_limit`; so does one
+that finds `HeldBytesBudget.claim_queue_max/0` claims waiting
+(`held_memory_claim_queue_max`, 100). An inline step, run in the
+exchange's process, which may carry other exchanges, waits at most a
+second and half its time (`BodyClaim.put_inline_wait/1`, set around
+`invoke_watched/4`), and so does a claim in a process the runner set no
+wait for. Each claim the budget grants is noted for the step
+(`BodyClaim.take_noted/0`, read around the step as `HeapPeak`'s peak
+is, and handed back from a step's task): the step's outcome gets
+`memory_factor`, `memory_claim_bytes` and, when it waited,
+`memory_claim_wait_ms`, the largest of its claims and their waits added
+up, shown on the step's line and in MCP `explain_exchange_performance`
+(`Explore.StepCosts`). Refused, it is answered 503
+with the budget's `Retry-After` (`Unheld.retry_after_ms/2`, 2 s) in a
+request phase, 502 in a response phase, since it is the instance's load.
+A claim larger than the budget's whole limit never fits and fails at
+once as `body_too_large` (413 or 502). Nothing is read either way (the
+budget logs the refusal, once a second), and a granted claim is given
 back when the step returns. A raise, throw or exit in the task is re-raised
 in the exchange's process, so it is reported as an inline step's is. A
 Script step gets no heap limit, since its call already runs in a limited
@@ -8050,14 +8295,39 @@ process of its own; it runs inline unless its body or a view body is a
 file, which always puts the step in a task. The task gets the caller's
 `SettingsCache.instance_pdict_entries/0`.
 
+A step's view carries only the bodies the step uses: its phase's own and
+those its signature reads or writes (`Plugin.Signature.bodies/1`, kept as
+`Runner.Prepare`'s `view_bodies` and applied in `Runner.with_view/4` by
+`Plugin.Location.only_bodies/2`, which the SDK's `Plugin.Test.run/5`
+applies too). A step reads only what its signature names (strict
+`Plugin.Inputs` holds it to that), and a `reads_any` signature names each
+body it reads as well (Script names `req.body`, and its own
+body whenever `Script.Reads` cannot follow the source), so the runner
+reads, claims and counts against the heap no body a step cannot read: a
+response step that does not read the request body is handed `nil` there,
+even when another step had the exchange keep it. An Implementation's
+steps keep the response body they make, which the runner takes back from
+their view (`building_from_view/2`); a step prepared without a signature
+gets every body.
+
 The other guard is instance-wide: `Proxy.HeldBytesBudget`
 (<<held-bytes-budget>>). Before holding a body for the steps each codec
 claims `min(Content-Length, cap)`, or the cap when the length is not
 declared, and a hold that spools claims no more than its spool
 threshold, the most it keeps in memory (`BodyRewrite.claim_hold/2`; the
-cap is `cap_bytes/1`'s, so an unlimited hold without a spool claims at
-most 16 MiB); a refused claim skips the phase
-with the reason "held-bytes budget" and the body goes on untouched. The
+cap is `cap_bytes/1`'s, so a hold at the ceiling without a spool claims at
+most 16 MiB). A hold that spools a body of unknown length claims a first
+step instead and its spool grows the claim as the body comes; a step
+the budget refuses spills the spool to its file there and then, so the
+body is held on disk, under the disk budget, rather than given up. A
+refused claim leaves the body not held for the reason
+"held-bytes budget" (`Unheld.budget/0`): a bypassing pipeline's steps
+are skipped and the body goes on untouched, a refusing pipeline's fail
+`body_unavailable`, which a request answers 503 with `Retry-After: 2`
+(`Unheld.status/2`, `Unheld.retry_after_ms/2`, carried on the error to
+`ErrorAnswer`), the instance's load rather than the request's fault; a
+response answers 502. A full disk budget ("held-disk budget") answers
+the same. The
 bytes past the threshold are claimed later, by the step's task as it
 reads the spooled body (above). The
 claim is released where the codec drops the buffer: on H1 when
@@ -8426,12 +8696,11 @@ abort the filters of a body they abandon:
 Before it holds a side's body, each codec asks
 `BodyRewrite.stream_or_hold/6`. It holds a coded body (there is no
 streaming encoder to put the coding back) and one whose hold refuses a
-body over a pipeline's finite limit (a streamed body is never measured);
-an unlimited refusing hold (`cap: :infinity`, a `body_max_bytes` of 0)
-streams, since no body is over it. Its refusal only covers a held body
-over `cap_bytes/1`'s in-memory bound, which a streamed body never is.
-Since the largest limit sets the hold, a pipeline at 0 lifts the limit
-of every other pipeline on that side, refusing ones included. Otherwise
+body over a pipeline's limit (a streamed body is never measured); a
+hold at the instance's ceiling (`ceiling?`, a `body_max_bytes` of 0)
+streams, since the ceiling bounds what is held, not what streams
+through. Since the largest limit sets the hold, a pipeline at 0 lifts
+the limit of every other pipeline on that side, refusing ones included. Otherwise
 it calls `Runner.plan_body/4`, which walks the side's body phase as
 `run_body/6` would (the exchange's head, variables and choices), with
 `:stream_plan` on the exchange. A step that streams adds its filter and
@@ -8527,9 +8796,10 @@ A body the proxy does not hold fails a refusing pipeline's body steps
 and is forwarded untouched through a bypassing one (`unheld/5`,
 <<body-transformations>>): over the cap or a limit, or with a result the
 transformations would make so (a bypassing pipeline's), when the
-held-bytes budget refused the hold ("held-bytes budget"), when the spool
-could not write it and every byte read was still in memory ("spool
-failed", <<body-hold>>), when its coding cannot be decoded (an unknown
+held-bytes budget refused the hold ("held-bytes budget"), when the disk
+budget could not take its spool and every byte read was still in memory
+("held-disk budget"), when the spool could not write it and every byte
+read was still in memory ("spool failed", <<body-hold>>), when its coding cannot be decoded (an unknown
 coding or several), when it is not a complete encoded stream, and for a
 206 or a `text/event-stream` response. A request without a body and a
 HEAD, 204 or 304 response are forwarded as they are, their body steps
@@ -8577,10 +8847,12 @@ Script has a chapter of its own, xref:plugins.adoc#script-plugin[the Script
 plugin], in the plugins guide.
 
 Both run in a body phase on the decoded body the codec holds within
-`body_inspect_max_bytes` (<<body-transformations>>). Map decodes it, and
-a Script's `json.decode` decodes what the script hands it, with
-`Jason.decode(body, objects: :ordered_objects)` (Map skips a body that
-does not decode; `json.decode` raises a Lua error): objects stay
+`body_inspect_max_bytes` (<<body-transformations>>). Map decodes it
+with `Jason.decode(body, objects: :ordered_objects)` and skips a body
+that does not decode; a Script's `json.decode` parses what the script
+hands it with Erlang's `:json` straight into Lua tables, built as the
+script touches them, and raises a Lua error on text that is not JSON
+(xref:plugins.adoc#script-plugin[the Script plugin]). Map's objects stay
 `Jason.OrderedObject`, which keeps key order and a key that appears twice,
 and decoding into ordered objects is faster than
 into maps. `Plugin.JsonPath` holds what they share with Transform: a

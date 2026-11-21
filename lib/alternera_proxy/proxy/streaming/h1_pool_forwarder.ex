@@ -427,6 +427,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       body_min_rate: tenant_body_min_rate(Keyword.get(opts, :tenant_id)),
       body_floor: nil,
       recv_buffer: initial,
+      # The held start of a request body that streams on after all, read
+      # before the socket (`put_back_held/2`): a file descriptor, or nil.
+      inbound_prefix: nil,
       pool_counters: counters,
       # Anchor for the time-to-first-request / idle-at-close diagnostics.
       conn_start_mono: System.monotonic_time(:microsecond)
@@ -1445,6 +1448,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       after
         LocalAnswer.release(stop)
         if served_body != stop_body(stop), do: release_if_file(served_body)
+        release_if_file(MockResponseSteps.rewritten_file(meta_of(parsed), served_body))
       end
 
     :telemetry.execute(
@@ -1687,7 +1691,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
               status: answer.status,
               method: parsed.method,
               cap: inspection_buf_cap(state),
-              label: "H1PoolForwarder"
+              label: "H1PoolForwarder",
+              exchange_id: exchange_record_id(parsed)
             )
 
           case LocalAnswer.for_stop(PipelineHook.stop(meta.exchange)) do
@@ -1845,7 +1850,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       termination_phase: :request_body
     )
 
-    send_error_safe(state, status, prebuffer_failure_body(reason))
+    send_error_safe(
+      state,
+      status,
+      prebuffer_failure_body(reason),
+      @text_error_headers ++ prebuffer_failure_headers(reason)
+    )
+
     incr_counter(state, @ctr_requests, 1)
     :failed
   end
@@ -1990,10 +2001,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       |> Map.put(:spool, spool_opts(state, parsed, :request))
 
     # The body is held only when the instance's held-bytes budget takes the
-    # claim; it is released once the steps ran (the rewritten body is then
-    # the one forwarded, and goes with the request).
-    case BodyRewrite.claim_hold(hold, Map.get(parsed, :content_length)) do
-      {:ok, claim} ->
+    # claim, waiting in its line for room (this process carries this one
+    # exchange); it is released once the steps ran (the rewritten body is
+    # then the one forwarded, and goes with the request).
+    case BodyRewrite.claim_hold(hold, Map.get(parsed, :content_length), wait: true) do
+      {:ok, claim, hold} ->
         try do
           rewrite_held_request_body(state, parsed, pipelines, hold)
         after
@@ -2036,7 +2048,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       threshold: BodySpool.threshold(meta_of(parsed), state.tenant_id),
       tenant_id: state.tenant_id,
       url: "#{parsed.host}#{parsed.target}",
-      content_type: header_value(headers || parsed.headers, "content-type")
+      content_type: header_value(headers || parsed.headers, "content-type"),
+      declared: BodyRewrite.declared_length(headers || parsed.headers)
     ]
   end
 
@@ -2048,6 +2061,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     state
     |> spool_opts(parsed, side, headers)
     |> Keyword.put(:max_size, BodySpool.recording_limit(state.tenant_id))
+    |> Keyword.put(:recording, true)
   end
 
   defp apply_request_rewrite(state, parsed, entity, pipelines, hold) do
@@ -2125,9 +2139,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
          pipelines
        )
        when mode != :none do
+    # A call body over the ceiling is not refused for it: it streams on as
+    # it came, or fails closed when it carries references.
     hold =
       pipelines
       |> BodyRewrite.hold_cap(:request, inspection_buf_cap(state))
+      |> Map.delete(:ceiling?)
       |> Map.put(:spool, spool_opts(state, parsed, :request))
 
     case read_call_body(state, parsed, hold) do
@@ -2137,7 +2154,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         case BodyRewrite.resolve_secrets(
                entity,
                encoding,
-               BodyRewrite.cap_bytes(%{cap: hold.cap}),
+               secrets_cap(hold),
                state.tenant_id,
                Map.get(parsed, :secret_token)
              ) do
@@ -2171,6 +2188,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp resolve_forward_call_body(state, parsed, _pipelines), do: {:ok, state, parsed}
+
+  # The secrets scan reads the decoded body whole, with no claim: it is
+  # bounded by the exchange's number, never by a hold raised past it for an
+  # all-handle pipeline (`BodyRewrite.hold_cap/3`). A body over it fails
+  # the call closed when it carries references, as before the raise.
+  defp secrets_cap(%{number: number}), do: BodyRewrite.cap_bytes(%{cap: number.cap})
+  defp secrets_cap(hold), do: BodyRewrite.cap_bytes(%{cap: hold.cap})
 
   # The call body as it would go upstream: the one a step rewrote
   # (`put_rewritten_request_body/4`), else the one the call sent.
@@ -2379,25 +2403,32 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, state, spool} ->
         held_request_entity(state, parsed, spool, spool_opts)
 
+      # Past the instance's ceiling on a held body the request is refused
+      # whatever its pipelines say (`BodyRewrite.refused/5`) and the
+      # connection closes: what was read is dropped, never read back into
+      # memory.
+      {:over_cap, state, spool} when is_map_key(hold, :ceiling?) ->
+        BodySpool.discard(spool)
+        {:over_hold, state, Unheld.over_hold(hold, :request)}
+
       {:over_cap, state, spool} ->
         # Put the consumed prefix back; the body streams on unread.
-        prefix_raw = spooled_bytes(spool)
+        {:over_hold, put_back_held(state, spool), Unheld.over_hold(hold, :request)}
 
-        {:over_hold, %{state | recv_buffer: prefix_raw <> state.recv_buffer},
-         Unheld.over_hold(hold, :request)}
+      {:spool_failed, cause, state, recovered} when is_binary(recovered) ->
+        # The spool could not take the body (it failed, or the disk budget
+        # is full); what was read goes back, and the body streams on
+        # untouched, unless a refusing pipeline fails it.
+        {:skip, %{state | recv_buffer: recovered <> state.recv_buffer}, Unheld.spool(cause)}
 
-      {:spool_failed, state, recovered} when is_binary(recovered) ->
-        # The spool could not take the body; what was read goes back, and
-        # the body streams on untouched.
-        {:skip, %{state | recv_buffer: recovered <> state.recv_buffer}, Unheld.spool_failed()}
-
-      {:spool_failed, state, nil} ->
+      {:spool_failed, cause, state, nil} ->
         # Bytes written to the spool's file before it failed are lost: the
-        # request cannot be forwarded as it came.
-        fail_request_body_read(state, parsed, :spool_failed, <<>>)
+        # request cannot be forwarded as it came. 503 either way, with a
+        # `Retry-After` when the disk budget was full.
+        fail_request_body_read(state, parsed, cause, <<>>)
 
       {:error, reason, state, spool} ->
-        partial_raw = spooled_bytes(spool)
+        partial_raw = spooled_bytes(spool, Defaults.in_memory_hold_max_bytes())
 
         partial =
           if parsed.body_mode == :chunked, do: unwrap_chunked_body(partial_raw), else: partial_raw
@@ -2407,13 +2438,24 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp held_request_entity(state, parsed, spool, spool_opts) do
-    with {:ok, raw} <- BodySpool.to_body(spool),
-         parsed = held_raw(parsed, raw),
-         {:ok, entity} <- request_entity(parsed, raw, spool_opts) do
-      parsed = parsed |> Map.put(:request_entity, entity) |> hold_body(entity)
-      {:ok, state, parsed, recordable_request_body(parsed, raw)}
-    else
-      {:error, :spool_failed} -> fail_request_body_read(state, parsed, :spool_failed, <<>>)
+    case BodySpool.to_body(spool) do
+      {:ok, raw} ->
+        parsed = held_raw(parsed, raw)
+
+        case request_entity(parsed, raw, spool_opts) do
+          {:ok, entity} ->
+            parsed = parsed |> Map.put(:request_entity, entity) |> hold_body(entity)
+            {:ok, state, parsed, recordable_request_body(parsed, raw)}
+
+          # The entity's own spool failed, or the disk budget was full: the
+          # raw body is read off the socket, so the request cannot go on.
+          {:error, cause} ->
+            Body.release(raw)
+            fail_request_body_read(state, parsed, cause, <<>>)
+        end
+
+      {:error, :spool_failed} ->
+        fail_request_body_read(state, parsed, :spool_failed, <<>>)
     end
   end
 
@@ -2440,8 +2482,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         {:error, _reason} -> {:halt, {:done, spool}}
       end
     end)
-    |> elem(1)
-    |> BodySpool.to_body()
+    |> case do
+      {:failed, cause} -> {:error, cause}
+      {_dec, spool} -> BodySpool.to_body(spool)
+    end
   end
 
   defp request_entity(%{body_mode: :chunked}, raw, _spool_opts),
@@ -2453,18 +2497,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     case BodySpool.feed(spool, decoded) do
       {:ok, spool} when next == :done -> {:halt, {:done, spool}}
       {:ok, spool} -> {:cont, {next, spool}}
-      {:error, :spool_failed, _recovered} -> {:halt, {:done, spool}}
+      # The spool gave itself up (`BodySpool.feed/2`): no entity.
+      {:error, cause, _recovered} -> {:halt, {:failed, cause}}
     end
   end
 
-  # A spool's bytes as one binary, the spool given up: what was read of a
-  # body that is not held after all (over the hold, a failed read). Bounded
-  # by the hold's cap.
-  defp spooled_bytes(%BodySpool{} = spool) do
+  # The start of a spool's bytes as one binary, at most `max`, the spool
+  # given up: what the recording keeps of a body whose read failed.
+  defp spooled_bytes(%BodySpool{} = spool, max) do
     case BodySpool.to_body(spool) do
       {:ok, body} ->
-        bytes = Body.read(body)
-        Body.release(body)
+        bytes = Body.read_prefix(body, max)
+        BodySpool.release_body(body)
         bytes
 
       {:error, :spool_failed} ->
@@ -2472,6 +2516,65 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         <<>>
     end
   end
+
+  # What was read of a body that goes on unheld after all (over a hold
+  # that lets it stream on), put back ahead of the socket's bytes: a spool
+  # in memory into `recv_buffer`, one in a file read from the file as the
+  # body streams (`do_recv_inbound/3`), so a body held up to a large limit
+  # is never read whole into memory. The file is removed once open; its
+  # bytes stay readable through the descriptor, which closes when read to
+  # its end, at the next request head, or with the connection.
+  defp put_back_held(%{recv_buffer: <<>>} = state, %BodySpool{} = spool) do
+    case BodySpool.to_body(spool) do
+      {:ok, {:file, path, _size} = body} ->
+        case :file.open(path, [:read, :raw, :binary]) do
+          {:ok, fd} ->
+            BodySpool.release_body(body)
+            %{close_inbound_prefix(state) | inbound_prefix: fd}
+
+          {:error, reason} ->
+            Logger.error(
+              "[H1PoolForwarder] the held start of a request body cannot be read back " <>
+                "(#{inspect(reason)}); it is sent on from memory"
+            )
+
+            %{state | recv_buffer: Body.read(body)}
+        end
+
+      {:ok, body} ->
+        %{state | recv_buffer: Body.read(body)}
+
+      {:error, :spool_failed} ->
+        BodySpool.discard(spool)
+        state
+    end
+  end
+
+  # The chunked reader leaves `recv_buffer` empty at an overflow; were
+  # anything in it, it must follow the held bytes, read into memory then.
+  defp put_back_held(state, %BodySpool{} = spool) do
+    held =
+      case BodySpool.to_body(spool) do
+        {:ok, body} ->
+          bytes = Body.read(body)
+          BodySpool.release_body(body)
+          bytes
+
+        {:error, :spool_failed} ->
+          BodySpool.discard(spool)
+          <<>>
+      end
+
+    %{state | recv_buffer: held <> state.recv_buffer}
+  end
+
+  # Closes the descriptor of a held body start put back by `put_back_held/2`.
+  defp close_inbound_prefix(%{inbound_prefix: fd} = state) when fd != nil do
+    _ = :file.close(fd)
+    %{state | inbound_prefix: nil}
+  end
+
+  defp close_inbound_prefix(state), do: state
 
   # A body this exchange holds on disk, released with it.
   defp hold_body(parsed, {:file, _path, _size} = body),
@@ -2486,7 +2589,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     Enum.each([kept | Map.get(parsed, :held_bodies, [])], &release_if_file/1)
   end
 
-  defp release_if_file({:file, _path, _size} = body), do: Body.release(body)
+  defp release_if_file({:file, _path, _size} = body), do: BodySpool.release_body(body)
   defp release_if_file(_body), do: :ok
 
   # The recording is the last reader of the files an exchange held: it links
@@ -2558,7 +2661,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # the clause below takes only `remaining`, leaving pipelined bytes in place.
   #
   # `acc` is iodata, or a `BodySpool` the bytes are fed to (a body held for
-  # the steps); a spool that fails returns `{:spool_failed, state,
+  # the steps); a spool that fails returns `{:spool_failed, cause, state,
   # recovered}` (`BodySpool.feed/2`).
   defp read_n_raw(state, 0, acc), do: {:ok, state, acc_done(acc)}
 
@@ -2568,8 +2671,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     rest = binary_part(state.recv_buffer, take, byte_size(state.recv_buffer) - take)
 
     case acc_add(acc, chunk) do
-      {:ok, acc} -> read_n_raw(%{state | recv_buffer: rest}, remaining - take, acc)
-      {:error, recovered} -> {:spool_failed, %{state | recv_buffer: rest}, recovered}
+      {:ok, acc} ->
+        read_n_raw(%{state | recv_buffer: rest}, remaining - take, acc)
+
+      {:error, cause, recovered} ->
+        {:spool_failed, cause, %{state | recv_buffer: rest}, recovered}
     end
   end
 
@@ -2590,7 +2696,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp acc_add(%BodySpool{} = spool, bytes) do
     case BodySpool.feed(spool, bytes) do
       {:ok, spool} -> {:ok, spool}
-      {:error, :spool_failed, recovered} -> {:error, recovered}
+      {:error, cause, recovered} -> {:error, cause, recovered}
     end
   end
 
@@ -2606,8 +2712,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     case H1ChunkedDecoder.feed(decoder, buffer) do
       {:done, consumed, leftover, _trailers} ->
         case acc_add(acc, consumed) do
-          {:ok, acc} -> {:ok, %{state | recv_buffer: leftover}, acc_done(acc)}
-          {:error, recovered} -> {:spool_failed, %{state | recv_buffer: leftover}, recovered}
+          {:ok, acc} ->
+            {:ok, %{state | recv_buffer: leftover}, acc_done(acc)}
+
+          {:error, cause, recovered} ->
+            {:spool_failed, cause, %{state | recv_buffer: leftover}, recovered}
         end
 
       {:more, consumed, new_decoder} ->
@@ -2620,8 +2729,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp read_chunked_more(state, decoder, acc, consumed, new_size, cap) do
     case acc_add(acc, consumed) do
-      {:error, recovered} ->
-        {:spool_failed, %{state | recv_buffer: <<>>}, recovered}
+      {:error, cause, recovered} ->
+        {:spool_failed, cause, %{state | recv_buffer: <<>>}, recovered}
 
       # Over the inspection cap. Stop buffering and hand the consumed RAW
       # prefix back (framing-on mode forwards every input byte verbatim, so
@@ -3011,6 +3120,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # proxy's failure, not the client's.
   defp prebuffer_failure_status(:spool_failed), do: 503
 
+  # The disk budget for held bodies was full mid-body: the instance's load,
+  # which a retry may find gone (`Unheld.disk_budget/0`).
+  defp prebuffer_failure_status(:disk_budget), do: 503
+
   defp prebuffer_failure_status(reason)
        when reason in [:inbound_body_timeout, :inbound_body_too_slow],
        do: BodyRateFloor.refusal_status()
@@ -3031,6 +3144,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     do: "Bad gateway - a secret reference in the request could not be resolved: #{reason}"
 
   defp prebuffer_failure_body(_reason), do: nil
+
+  defp prebuffer_failure_headers(:disk_budget) do
+    ms = Unheld.retry_after_ms(Unheld.disk_budget(), :request)
+    [{"Retry-After", Integer.to_string(div(ms + 999, 1000))}]
+  end
+
+  defp prebuffer_failure_headers(_reason), do: []
 
   # Build the rule-engine request map from the parsed H1 head with an
   # empty body. URL/header-only matchers don't need the body; body-matcher
@@ -3084,6 +3204,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # A preview's call is a preview: the engine runs the stored pipelines
       # for it (`Pipelines.Releases.preview/2`) whatever its proxy user.
       release_candidate: release_candidate?(state),
+      # A source trigger's message run: its pipelines never bypass
+      # (`Pipelines.Runner`'s `no_bypass?`).
+      pipeline_no_bypass: match?(%{forward_call: %{no_bypass: true}}, state),
       # What the head declares, for the `has_request_body` condition: a
       # Content-Length above zero or a chunked transfer coding. The body
       # itself has not arrived, and a chunked one may still turn out empty.
@@ -3311,7 +3434,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         status: status,
         method: parsed.method,
         cap: inspection_buf_cap(state),
-        label: "H1PoolForwarder"
+        label: "H1PoolForwarder",
+        exchange_id: exchange_record_id(parsed)
       )
 
     # A response step that answered or failed (a body step refused for a
@@ -5007,7 +5131,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           # stamped secret references.
           |> Map.put(:metadata, ExchangeMetadata.new(secrets: forward_call_secrets(state)))
 
-        {:ok, parsed, %{forward_call_id_used(state) | recv_buffer: rest}}
+        {:ok, parsed, %{close_inbound_prefix(forward_call_id_used(state)) | recv_buffer: rest}}
 
       {:error, reason} ->
         {:error, reason}
@@ -10182,7 +10306,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
       # The client still gets every byte: only the recording loses the body
       # as sent (the spool logged why).
-      {:error, :spool_failed, _recovered} ->
+      {:error, _cause, _recovered} ->
         {:ok, nil}
     end
   end
@@ -10282,11 +10406,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
              size: fold.size + byte_size(bytes)
          }}
 
-      {:error, :spool_failed, recovered} when is_binary(recovered) ->
-        fold = %{fold | spool: nil, buf: [], skip_reason: Unheld.spool_failed()}
+      {:error, cause, recovered} when is_binary(recovered) ->
+        fold = %{fold | spool: nil, buf: [], skip_reason: Unheld.spool(cause)}
         spy_overflow(state, parsed, resp_headers, status, recovered, fold)
 
-      {:error, :spool_failed, nil} ->
+      {:error, _cause, nil} ->
         {:error, :spool_failed}
     end
   end
@@ -10487,6 +10611,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   # What a spy evaluates of a body sent from a spool: its first `threshold`
   # bytes, the most of a body the exchange keeps in memory.
+  # A body past the exchange's number, held for an all-handle pipeline
+  # (`BodyRewrite.past_number?/2`), is one the spy takes as truncated.
+  defp spy_body(state, parsed, body) do
+    if BodyRewrite.past_number?(Map.get(parsed, :response_hold), body) do
+      if Map.get(parsed, :spy_info), do: emit_spy_body_truncated(state, parsed, body_bytes(body))
+      <<>>
+    else
+      spy_view(parsed, body)
+    end
+  end
+
   defp spy_view(_parsed, body) when is_binary(body), do: body
   defp spy_view(_parsed, {:inline, body}), do: body
 
@@ -10500,7 +10635,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         acc,
         eval_headers,
         status,
-        spy_view(parsed, elem(sent_body, 1))
+        spy_body(state, parsed, elem(sent_body, 1))
       )
 
     head_headers =
@@ -10713,8 +10848,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # The response body is held for the steps only when the instance's
-  # held-bytes budget takes the claim (`BodyRewrite.claim_hold/2`); the
-  # claim is released when the buffered response is done
+  # held-bytes budget takes the claim (`BodyRewrite.claim_hold/3`), waiting
+  # in its line for room: the origin's bytes wait in the socket meanwhile.
+  # The claim is released when the buffered response is done
   # (`recv_phase_continue/7`).
   defp claim_response_hold(state, parsed, pipelines, resp_headers) do
     hold =
@@ -10724,15 +10860,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     declared = BodyRewrite.declared_length(resp_headers)
 
-    case BodyRewrite.claim_hold(hold, declared) do
+    case BodyRewrite.claim_hold(hold, declared, wait: true) do
       # A declared length over a refusing hold: refused before a byte of
       # the body is read (the connection is not reused).
-      {:ok, claim}
+      {:ok, claim, hold}
       when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
         HeldBytesBudget.release(claim)
         {refused_response_body(parsed, pipelines, hold, resp_headers), []}
 
-      {:ok, claim} ->
+      {:ok, claim, hold} ->
         {parsed |> Map.put(:response_held_claim, claim) |> Map.put(:response_hold, hold),
          pipelines}
 
@@ -11676,6 +11812,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # client's, not an upstream's.
   defp body_read_termination(:body_too_large), do: {:proxy_refused, :request_too_large}
   defp body_read_termination(:spool_failed), do: {:proxy_error, :internal_error}
+  defp body_read_termination(:disk_budget), do: {:proxy_refused, :refused_capacity}
   defp body_read_termination(:timeout), do: {:client_aborted, :inbound_body_timeout}
 
   defp body_read_termination(reason) when reason in [:closed, :econnreset, :tls_closed, :epipe],
@@ -12348,6 +12485,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp iodata_byte_size(data) when is_binary(data), do: byte_size(data)
   defp iodata_byte_size(data) when is_list(data), do: IO.iodata_length(data)
   defp iodata_byte_size(_), do: 0
+
+  # A body's held start put back (`put_back_held/2`) is read before the
+  # socket, and not counted again: its bytes were counted as they arrived.
+  # At its end the descriptor closes and the socket follows.
+  defp do_recv_inbound(%{inbound_prefix: fd} = state, n, t) when fd != nil do
+    case :file.read(fd, if(n == 0, do: @body_read_chunk, else: n)) do
+      {:ok, data} when n == 0 or byte_size(data) == n ->
+        {:ok, data}
+
+      {:ok, data} ->
+        with {:ok, more} <-
+               do_recv_inbound(%{state | inbound_prefix: nil}, n - byte_size(data), t),
+             do: {:ok, data <> more}
+
+      _eof_or_closed ->
+        _ = :file.close(fd)
+        do_recv_inbound(%{state | inbound_prefix: nil}, n, t)
+    end
+  end
 
   defp do_recv_inbound(%{inbound_socket: s, inbound_transport: :tcp} = state, n, t) do
     case :gen_tcp.recv(s, n, t) do

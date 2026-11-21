@@ -433,8 +433,13 @@ cannot: `reads_any`, a step that reads the exchange as a whole (Script,
 whose code reads what it names at run time), which may then name whole
 parts among its reads (`:steps` too, every step output) for the ordering
 they give, gets the whole view from `Inputs.view/1` and counts as
-`exchange?`; and `secret_references`, a step whose settings name a
-secret where no template holds it (a Script's `tenant.secret("…")`),
+`exchange?`, but must still name each body it reads, since the host
+hands a step only the bodies its signature reads or writes besides its
+phase's own (`Signature.bodies/1`, `Location.only_bodies/2`,
+xref:index.adoc#body-hold[the body hold]; `Plugin.Test.run/5` does the
+same, and strict inputs refuse a body neither named nor handed over);
+and `secret_references`, a step whose settings name a secret where no
+template holds it (a Script's `tenant.secret("…")`),
 which the generated `secret_references?/1` answers. A part
 entry is a declaration: the write check and strict mode accept any write
 of its kind, masking covers the part (`Signature.parts/1`), and a write
@@ -477,7 +482,13 @@ at compile time), kept in `__call__/0`'s `traits` when true
   task it kills (Request);
 * `body_handles: true` (`body_handles?`): the runner passes a body held in
   a file as its handle, never read into memory, and `Inputs.read/2` of the
-  whole body answers the handle (`Location.read/2`);
+  whole body answers the handle (`Location.read/2`); a read by a JSON
+  path reads the file whole, only within the exchange's body limit the
+  view carries (`limits.body_bytes`), with a claim through
+  `Host.claim_held_bytes/2` at 14 times the body (refused: `{:error,
+  {:claim_refused, kind, message}}`), and in a process of its own under
+  `Provisional.StepHeap.max_words/1`, metered by `Provisional.HeapPeak`,
+  which hands back only the value;
 * `exchange: true` (`exchange?`): the step reads the exchange as a whole,
   beyond what its signature names, so it gets the view and counts as
   using the exchange (Authorize; a Rate limit keyed on the client
@@ -923,7 +934,14 @@ proxy run against the stand-in. Its callbacks are the tenant variables
 `${allowed_methods}` (`allowed_methods/1`, `allowed_method_list/1`), the
 limits a step reads (`in_memory_hold_max_bytes/0`, `read_timeout_ms/1`,
 `script_cache_max_entries/1`, `saved_body_max_bytes/0`,
-`max_header_size_bytes/0`), `error_map/1`, the
+`max_header_size_bytes/0`), the claim on the application's memory for
+work on a body loaded whole, a JSON path read of a spooled body or a
+Script call (`claim_held_bytes/2`, the bytes and the caller's memory
+factor, nil for the application's default, sized by the application,
+`{:error, :busy | :size, message}` when refused;
+`release_held_bytes/1`; `claim_refusal/2`, the step error a refusal is
+in a phase, so a plugin answers it as the application answers its own),
+`error_map/1`, the
 named stores (`store_get/3`, `store_put/5`, `store_update/5`,
 `store_delete/4`, `store_entries/3`, with `store_valid_name?/1`,
 `store_plain?/1`, `store_secret?/2` and a cache container's entries
@@ -1109,7 +1127,22 @@ callback `Plugin.Host` declares.
 * `Provisional.Calls` runs a pipeline of the tenant from inside a step
   (xref:index.adoc#pipeline-calls[Pipeline calls]).
 * `Provisional.Reductions` and `StepHeap` are a step's work counter and the
-  heap limit of a body step.
+  heap limit of a body step. `Provisional.HeapPeak` is the most memory a
+  step's process reached: a meter (`start/0`, `watch/2`, `done/1`,
+  `stop/1`) has the process's garbage collections traced on the one
+  trace session `HeapPeak.Collector` keeps for the node, and that process
+  keeps the largest size per meter. It is the SDK's only process, started
+  by the SDK's application (`AlterneraProxy.Plugin.Application`), so a
+  package's tests have it too; a trace session per meter took about
+  15 ms a step to take down. The waiting process notes the peak with its limit
+  (`note/2`) for the runner to take (`take/0`) onto the step's outcome
+  as `memory_peak_bytes` and `memory_limit_bytes`.
+* `memory_factor/1` (optional) is the bytes a step takes at its peak per
+  byte of the bodies it loads, for the stored settings, which the runner
+  claims from the application's held-bytes budget before the step runs;
+  without it the application's default (10) is claimed. It reads only
+  fields a Configuration step cannot set, since the runner reads it once
+  from the stored settings.
 * `Provisional.JsonSchema` is the JSON Schema check of Validate JSON and the
   proxy's `json_schema` test assertions. `$schema` names the dialect, and a
   schema without one is draft 7: 2020-12 and draft 7 are read by `JSV`,

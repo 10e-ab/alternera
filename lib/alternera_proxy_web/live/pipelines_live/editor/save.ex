@@ -35,14 +35,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PreviewUpstream
-  alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   @default_deadline_ms 10_000
-  @over_limit_values ["refuse", "bypass"]
+  @over_limit_values ["refuse", "bypass", "warn"]
   @failure_log_level_values ["off", "debug", "info", "warning", "error"]
 
   @doc """
@@ -412,7 +411,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
     |> Ecto.Changeset.validate_number(:body_max_bytes, greater_than_or_equal_to: 0)
     |> Ecto.Changeset.validate_inclusion(:over_limit, @over_limit_values)
     |> Ecto.Changeset.validate_inclusion(:failure_log_level, @failure_log_level_values)
-    |> validate_bypass_limit()
     |> validate_access()
   end
 
@@ -495,29 +493,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       message: "at most %{count} scopes"
     )
   end
-
-  # Bypass sends the held body on untouched, so it is held in memory: a
-  # limit above the in-memory hold must refuse.
-  defp validate_bypass_limit(changeset) do
-    limit = Ecto.Changeset.get_field(changeset, :body_max_bytes)
-
-    if Ecto.Changeset.get_field(changeset, :over_limit) == "bypass" and is_integer(limit) and
-         limit > in_memory_hold_max_bytes() do
-      Ecto.Changeset.add_error(
-        changeset,
-        :over_limit,
-        "must be refuse for a limit above 16 MiB"
-      )
-    else
-      changeset
-    end
-  end
-
-  # The largest body limit that may bypass: past it a body is spooled while
-  # the steps run, and only refuse is accepted (the resource's rule, checked
-  # here too so the select shows it before Save). A call, not a module
-  # attribute, so an edit to `Settings.Defaults` does not recompile this file.
-  defp in_memory_hold_max_bytes, do: Defaults.in_memory_hold_max_bytes()
 
   defp prepare_params(params, tenant_id) do
     # The checkbox sends "on" when checked, nothing when unchecked (but the form ensures it's always present)

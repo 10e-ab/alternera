@@ -73,8 +73,11 @@ of the service.
 A From that is a whole body the pipeline holds on disk (over the
 [spool threshold](pipelines.md#body-size)) is sent from there, so a
 large body costs the step no memory; a From with a JSON path reads the
-body, at most 16 MiB, and fails the step with `invalid_source` above
-that.
+body whole, within the exchange's [body limit](pipelines.md#body-size),
+and fails the step with `invalid_source` on a larger one. When the proxy
+has no memory to spare for the read the step fails with `memory_limit`
+(503 with a `Retry-After` for a request, 502 for a response), and with
+`body_too_large` when the read could never fit.
 
 ## Where the response goes
 

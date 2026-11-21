@@ -307,7 +307,27 @@ config :alternera_proxy,
     # steps, summed over the instance (`Proxy.HeldBytesBudget`). A hold past it
     # is not taken: the body goes through untouched. nil: a quarter of the
     # system's memory at boot. 0 turns the budget off.
-    held_bytes_budget_bytes: nil,
+    held_memory_budget_bytes: nil,
+
+    # How long a pipeline step's claim on that budget waits for room, in a
+    # line (`Proxy.HeldBytesBudget`), before the step fails as `memory_limit` (503 with
+    # Retry-After for a request, 502 for a response), and how many claims
+    # may wait at once; one more fails at once (`Pipelines.BodyClaim`). A
+    # step waits at most half its own time. 0 waits not at all.
+    held_memory_claim_wait_ms: 10_000,
+    held_memory_claim_queue_max: 100,
+
+    # The most bytes one body a pipeline holds may take, on disk past the
+    # spool threshold (`Proxy.HeldDiskBudget.body_max_bytes/0`). A body over
+    # it is refused (413 for a request, 502 for a response) whatever the
+    # pipeline's `over_limit`, and what was spooled of it is dropped. A
+    # pipeline's `body_max_bytes` of 0 means up to it.
+    held_body_max_bytes: 1_073_741_824,
+
+    # Bytes of held bodies on disk, summed over the instance
+    # (`Proxy.HeldDiskBudget`). nil: half the free space of the body storage
+    # directory at boot. 0 turns the budget off.
+    held_disk_budget_bytes: nil,
 
     # Security hardening (pre-authentication protection)
     # Per-IP connection limit before authentication (prevents single-IP flood).
@@ -465,7 +485,10 @@ config :alternera_proxy,
     drain_timeout_ms: 30_000,
     drain_poll_interval_ms: 100,
     # Memory pressure check interval
-    memory_pressure_poll_ms: 5_000
+    memory_pressure_poll_ms: 5_000,
+    # Whether memory pressure lowers the held-bytes budget's limit in force
+    # (`Proxy.MemoryPressure`)
+    memory_pressure_budget: true
   ],
   # TLS configuration
   tls: [

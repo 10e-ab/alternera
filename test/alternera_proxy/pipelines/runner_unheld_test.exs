@@ -373,6 +373,19 @@ defmodule AlterneraProxy.Pipelines.RunnerUnheldTest do
                Runner.stop(exchange)
     end
 
+    # A coded body that decodes past the instance's ceiling is refused as
+    # one read past it is: the codec's 413 stands over On error's 200.
+    test "past the ceiling the body is refused whatever On error answers" do
+      pipeline = prepared_as("p", %{on_receive: [@append], on_error: [@respond]})
+      unheld = Unheld.over_hold(%{ceiling?: true, cap: 100}, :request)
+
+      assert {:unchanged, [[%{outcome: :failed, error_type: "body_too_large"} | _]], exchange} =
+               BodyRewrite.unheld([pipeline], :request, unheld)
+
+      assert %{status: :error, error: %{type: "body_too_large", status: 413}} =
+               Runner.stop(exchange)
+    end
+
     test "a bypassing handler's body step is skipped and its Respond answers" do
       pipelines = [handling("bypass", [@append, @fail], [@append, @respond])]
       result = Runner.run_body(pipelines, :request_body, <<>>, nil, nil, refusal([]))
@@ -444,6 +457,24 @@ defmodule AlterneraProxy.Pipelines.RunnerUnheldTest do
 
       assert result.status == :cont
       assert result.body == "abc0123456789"
+    end
+
+    test "a warning pipeline's step that leaves a body over the cap goes on, marked" do
+      pipelines = [capped("warn", [grow("0123456789")])]
+      result = Runner.run_body(pipelines, :request_body, "abc", nil, nil, cap: 8)
+
+      assert result.status == :cont
+      assert result.body == "abc0123456789"
+      assert [[%{outcome: :applied, summary: %{over_limit: note}}]] = result.outcomes
+      assert note =~ "the request body this step left is 13 bytes, over the 8-byte limit"
+    end
+
+    test "in a message run a warning pipeline's step that leaves a body over the cap fails" do
+      pipelines = [capped("warn", [grow("0123456789")])]
+      exchange = Runner.exchange(%{method: "POST", path: "/", pipeline_no_bypass: true})
+      result = Runner.run_body(pipelines, :request_body, "abc", nil, exchange, cap: 8)
+
+      assert result.error.type == "body_too_large"
     end
 
     test "a body within the cap goes on" do

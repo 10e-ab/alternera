@@ -35,6 +35,8 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @callback decision_failed(map(), String.t(), String.t()) :: map()
   @callback stopped_phase(pid(), exchange() | nil) :: {:ok, exchange()} | :none
   @callback phase_failed(exchange() | nil, String.t(), String.t()) :: exchange()
+  @callback refused_phase(exchange() | nil, String.t(), String.t(), 100..599, keyword()) ::
+              exchange()
 
   # The response.
   @callback run_response([map()], map(), exchange() | nil) :: map()
@@ -46,7 +48,9 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @callback run_body([map()], phase(), term(), String.t() | nil, exchange() | nil, keyword()) ::
               term()
   @callback refuses_unheld?(map()) :: boolean()
+  @callback warns_over_limit?(map()) :: boolean()
   @callback holding_body_steps?([map()], phase()) :: boolean()
+  @callback handles_only?(map(), phase()) :: boolean()
   @callback runs_unheld?([map()], phase(), keyword()) :: boolean()
   @callback stream_start(term()) :: term()
   @callback stream_chunk(term(), iodata()) :: term()
@@ -202,6 +206,15 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   """
   def phase_failed(exchange, type, message), do: impl().phase_failed(exchange, type, message)
 
+  @doc """
+  The exchange a body the codec refuses itself answers with (one over the
+  instance's ceiling, one whose spool lost bytes to a full disk budget):
+  the stop that fails it closed with an error of `type`, `message` and
+  `status`, and `retry_after_ms:` for its `Retry-After`.
+  """
+  def refused_phase(exchange, type, message, status, opts),
+    do: impl().refused_phase(exchange, type, message, status, opts)
+
   def run_response(pipelines, response, exchange),
     do: impl().run_response(pipelines, response, exchange)
 
@@ -215,7 +228,9 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
     do: impl().run_body(pipelines, phase, body, content_type, exchange, opts)
 
   def refuses_unheld?(pipeline), do: impl().refuses_unheld?(pipeline)
+  def warns_over_limit?(pipeline), do: impl().warns_over_limit?(pipeline)
   def holding_body_steps?(pipelines, phase), do: impl().holding_body_steps?(pipelines, phase)
+  def handles_only?(pipeline, phase), do: impl().handles_only?(pipeline, phase)
   def runs_unheld?(pipelines, phase, opts), do: impl().runs_unheld?(pipelines, phase, opts)
   def stream_start(filters), do: impl().stream_start(filters)
   def stream_chunk(filters, chunk), do: impl().stream_chunk(filters, chunk)

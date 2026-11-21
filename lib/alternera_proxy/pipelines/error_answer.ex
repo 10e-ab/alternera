@@ -105,9 +105,14 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   `circuit_open`, 504 for `cache_miss`), when it can carry the answer's
   body (not 1xx, 204, 205 or 304); for `http_status`, an upstream 4xx as
   it is and anything else 502; for `body_too_large`, 413 for a request
-  body and 502 for a response body; for `pipelines_unavailable`, 503 (the
-  proxy could not read the tenant's pipelines, and the client may retry);
-  for `forbidden`, 403 (a pipeline's access block refused the caller,
+  body and 502 for a response body; 503 for `body_unavailable` when a
+  full budget refused a request body (`Unheld.status/2`, with its
+  `Retry-After`); 503 for `memory_limit` when the budget refused a step's
+  claim for the instance's load (`Pipelines.BodyClaim.answer/2`, with its
+  `Retry-After`; a step stopped at its own memory limit has no status and
+  is 500); for `pipelines_unavailable`, 503 (the proxy could not
+  read the tenant's pipelines, and the client may retry); for
+  `forbidden`, 403 (a pipeline's access block refused the caller,
   `Pipelines.Access`). Otherwise the type's own (`default_status/1`): 500
   when the pipeline failed itself (a script, a step's settings or result,
   a store, an error raised on purpose without a status that can carry the
@@ -162,6 +167,10 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
 
   defp keeps_status?(%Error{type: "http_status"}, status), do: status in 400..499
   defp keeps_status?(%Error{type: "body_too_large"}, status), do: status in [413, 502]
+  defp keeps_status?(%Error{type: "body_unavailable"}, status), do: status == 503
+  # A step's claim on the held-bytes budget refused for the instance's
+  # load (`Pipelines.BodyClaim.answer/2`): the request may be retried.
+  defp keeps_status?(%Error{type: "memory_limit"}, status), do: status == 503
 
   defp keeps_status?(%Error{type: "pipelines_unavailable"}, status), do: status == 503
   defp keeps_status?(%Error{type: "forbidden"}, status), do: status == 403
@@ -184,6 +193,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   def sentence("crashed", _status), do: "A pipeline step failed unexpectedly."
   def sentence("pipelines_unavailable", _status), do: "The pipelines could not be read."
   def sentence("forbidden", _status), do: "The caller may not use this resource."
+  def sentence("memory_limit", 503), do: "The proxy is busy; try again later."
   def sentence("memory_limit", _status), do: "A pipeline step ran out of memory."
   def sentence("body_too_large", _status), do: "The body is too large for the pipeline."
   def sentence("body_unavailable", _status), do: "The pipeline could not read the body."

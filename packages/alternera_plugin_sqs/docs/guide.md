@@ -21,7 +21,8 @@ receive long-polls ("wait_time_s" 0 to 20, default 20, "max_messages" 1 to
 system_attributes, receive_count}), "message" (the first) and "count". A
 queue consumer is best a source trigger ("source": "sqs",
 "source_settings" {queue_url, region, access_key_id, secret_access_key}):
-it runs the pipeline once per message (json input "message") and deletes
+it runs the pipeline once per message (body as the request body, the
+rest as json input "message") and deletes
 it on a 2xx; that pipeline has no sqs step. Done by hand, a consumer is a
 pipeline run by a continuous pipeline trigger: a receive step, a for_each over {in: steps, id: <receive id>, output:
 messages} whose inline steps do the work and end with an sqs delete step

@@ -16,7 +16,9 @@ defmodule AlterneraProxy.Plugins.RequestTest do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Plugin.CallAdapter
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Request
+  alias AlterneraProxy.Proxy.HeldBytesBudget
 
   defmodule StubCall do
     @moduledoc false
@@ -597,13 +599,14 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       {:file, path, byte_size(bytes)}
     end
 
-    defp run_held(settings, body, exchange \\ Runner.exchange(@request)) do
+    defp run_held(settings, body, exchange \\ Runner.exchange(@request), opts \\ []) do
       Runner.run_body(
         [pipeline(:on_receive, settings)],
         :request_body,
         body,
         nil,
-        exchange
+        exchange,
+        opts
       )
     end
 
@@ -638,20 +641,125 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       assert_received {:called, %{body: ^request_body}}
     end
 
-    test "a JSON path reads it, at most 16 MiB", %{dir: dir} do
+    test "a JSON path reads it within the exchange's body limit", %{dir: dir} do
       script([{:ok, 200, "{}"}])
       by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
 
-      run_held(settings(by_path), held(dir, ~s({"id":"o-1"})))
+      run_held(settings(by_path), held(dir, ~s({"id":"o-1"})), Runner.exchange(@request),
+        cap: 1_048_576
+      )
+
       assert_received {:called, %{body: "o-1"}}
 
       huge = {:file, Path.join(dir, "never-opened"), 17 * 1024 * 1024}
 
       assert %Result{status: :error, error: %Error{type: "invalid_source", message: message}} =
-               run_held(settings(by_path), huge)
+               run_held(settings(by_path), huge, Runner.exchange(@request), cap: 1_048_576)
 
-      assert message =~ "16 MiB"
+      assert message =~ "over the exchange's body limit of 1048576 bytes"
+    end
+
+    # The read runs in a process of its own under the step heap limit
+    # (`StepHeap.max_words/1`); one that passes it is killed and the step
+    # fails, the proxy's own process untouched. The limit is lowered here,
+    # as no body within the exchange's limit reaches the production floor.
+    test "a JSON path read that passes its memory limit fails the step", %{dir: dir} do
+      before = Application.get_env(:alternera_plugin_sdk, :step_heap)
+
+      Application.put_env(:alternera_plugin_sdk, :step_heap,
+        floor_words: 10_000,
+        words_per_byte: 0
+      )
+
+      on_exit(fn ->
+        if before,
+          do: Application.put_env(:alternera_plugin_sdk, :step_heap, before),
+          else: Application.delete_env(:alternera_plugin_sdk, :step_heap)
+      end)
+
+      AlterneraProxy.LogLevelHelpers.raise_module_level(Location, :warning)
+      # An array of small numbers, so the parse builds a heap of terms; a
+      # long string would be a sub-binary of the body and never trip it.
+      pad = Enum.map_join(1..100_000, ",", fn _ -> "1" end)
+      body = held(dir, ~s({"id":"o-1","pad":[) <> pad <> "]}")
+      {:ok, location} = Location.parse(%{"in" => "request_body", "path" => "$.id"})
+
+      view =
+        Location.empty_view()
+        |> Map.put(:request_body, body)
+        |> Map.put(:limits, %{body_bytes: %{request_body: 1_048_576}})
+
+      # Read outside the runner: the runner limits the step's own process
+      # with the same StepHeap and would stop the step first.
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, message} = Location.read(location, view)
+          assert message =~ "stopped at its memory limit"
+        end)
+
+      assert log =~ "passed its memory limit"
+    end
+
+    # No 16 MiB cap of its own: the limit, the claim and the reader's heap
+    # limit bound it.
+    test "a JSON path reads a body past 16 MiB when no limit stands in its way", %{dir: dir} do
+      script([{:ok, 200, "{}"}])
+      by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
+      pad = :binary.copy("p", 17 * 1024 * 1024)
+
+      run_held(settings(by_path), held(dir, ~s({"id":"o-2","pad":"#{pad}"})))
+      assert_received {:called, %{body: "o-2"}}
+    end
+
+    test "a JSON path read the proxy has no memory for fails the step", %{dir: dir} do
+      before = HeldBytesBudget.set_limit(5 * 1_048_576)
+      on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+      by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
+      # 14 times the body's 500 KB claimed: past the whole 5 MiB.
+      body = held(dir, ~s({"id":"o-3","pad":"#{:binary.copy("p", 500_000)}"}))
+
+      assert %Result{
+               status: :error,
+               error: %Error{type: "body_too_large", status: 413, message: message}
+             } = run_held(settings(by_path), body)
+
+      assert message =~ "the step would hold about 6.7 MiB"
       refute_received {:called, _}
+    end
+
+    test "a JSON path read the proxy has no room for now fails as its load, 503", %{dir: dir} do
+      before = HeldBytesBudget.set_limit(20 * 1_048_576)
+      on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+      by_path = %{"source" => %{"in" => "request_body", "path" => "$.id"}}
+      body = held(dir, ~s({"id":"o-4","pad":"#{:binary.copy("p", 500_000)}"}))
+
+      # Another exchange holds most of the budget for longer than the read waits.
+      holder =
+        Task.async(fn ->
+          {:ok, claim} = HeldBytesBudget.claim(15 * 1_048_576)
+          receive do: (:release -> HeldBytesBudget.release(claim))
+        end)
+
+      Process.sleep(50)
+
+      try do
+        assert %Result{
+                 status: :error,
+                 error: %Error{
+                   type: "memory_limit",
+                   status: 503,
+                   retry_after_ms: retry,
+                   message: message
+                 }
+               } = run_held(settings(by_path), body)
+
+        assert is_integer(retry) and retry > 0
+        assert message =~ "budget could not take"
+        refute_received {:called, _}
+      after
+        send(holder.pid, :release)
+        Task.await(holder)
+      end
     end
 
     test "each retry sends the same file again", %{dir: dir} do

@@ -3092,7 +3092,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             {%BodySpool{} = spool, bytes} when bytes != <<>> ->
               case BodySpool.feed(spool, bytes) do
                 {:ok, spool} -> spool
-                {:error, :spool_failed, _recovered} -> nil
+                {:error, _cause, _recovered} -> nil
               end
 
             {spool, _bytes} ->
@@ -3118,12 +3118,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     case BodyRewrite.claim_hold(hold, declared) do
       # A declared length over a refusing hold: refused before the body is
       # held (`refused_or_open/6`).
-      {:ok, claim}
+      {:ok, claim, hold}
       when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
         HeldBytesBudget.release(claim)
         refused_or_open(state, sid, decoded, end_stream?, transformations, hold)
 
-      {:ok, claim} ->
+      {:ok, claim, hold} ->
         state
         |> defer_phase_b(sid, decoded, hold, :transform)
         |> put_held_claim(sid, :request_held_claim, claim)
@@ -3255,7 +3255,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       threshold: BodySpool.threshold(meta.metadata, state.tenant_id),
       tenant_id: state.tenant_id,
       url: "#{h2_header_value(headers, ":authority")}#{h2_header_value(headers, ":path")}",
-      content_type: h2_header_value(headers, "content-type")
+      content_type: h2_header_value(headers, "content-type"),
+      declared: BodyRewrite.declared_length(headers)
     ]
   end
 
@@ -3267,9 +3268,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     state
     |> spool_opts(sid, side, headers)
     |> Keyword.put(:max_size, BodySpool.recording_limit(state.tenant_id))
+    |> Keyword.put(:recording, true)
   end
 
-  defp release_if_file({:file, _path, _size} = body), do: Body.release(body)
+  defp release_if_file({:file, _path, _size} = body), do: BodySpool.release_body(body)
   defp release_if_file(_body), do: :ok
 
   defp hold_body(list, {:file, _path, _size} = body), do: [body | list]
@@ -4582,10 +4584,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # the translator never holds it whole. END_STREAM rides on the last chunk,
   # or on the trailers after it. `sink`: `{:holder, handle}` or
   # `{:bridge, translator}`.
-  defp start_upload(state, sid, sink, body, trailers) do
+  #
+  # A `follow` upload is the held start of a body that went over its hold
+  # with the client still sending (`flush_overcap_body/4`): the live DATA
+  # and trailers that arrive meanwhile wait behind it, in its `tail` and
+  # `trailers` (`queue_behind_upload/5`), and go once it is sent; its own
+  # chunks never carry END_STREAM. `follow` is whether the client's
+  # END_STREAM came already.
+  defp start_upload(state, sid, sink, body, trailers, follow \\ nil) do
     case open_source(body) do
       {:ok, source} ->
         upload = Map.merge(source, %{in_flight: 0, trailers: trailers, sink: sink})
+
+        upload =
+          if is_nil(follow),
+            do: upload,
+            else: Map.merge(upload, %{follow?: true, tail: [], end_stream?: follow})
 
         state
         |> update_stream_entry(sid, &Map.put(&1, :upload, upload))
@@ -4616,6 +4630,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # trailers) are handed to the holder.
   defp upload_chunks(%{remaining: 0} = upload, _high, sid) do
     close_source(upload)
+    send_upload_tail(upload)
     if upload.trailers, do: send_upload_trailers(upload, sid)
     nil
   end
@@ -4627,7 +4642,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     case read_source(upload, min(@source_chunk, upload.remaining)) do
       {{:ok, bytes}, upload} ->
         remaining = upload.remaining - byte_size(bytes)
-        end_stream? = remaining == 0 and is_nil(upload.trailers)
+        end_stream? = remaining == 0 and is_nil(upload.trailers) and not follow?(upload)
         upload_send(upload.sink, bytes, end_stream?)
 
         upload = %{upload | remaining: remaining, in_flight: upload.in_flight + byte_size(bytes)}
@@ -4641,6 +4656,43 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         upload_abort(upload.sink)
         nil
     end
+  end
+
+  defp follow?(upload), do: Map.get(upload, :follow?, false)
+
+  # What a `follow` upload kept behind it: the live DATA, END_STREAM on it
+  # when the client ended (and sent no trailers, which carry it then).
+  defp send_upload_tail(%{follow?: true} = upload) do
+    tail = IO.iodata_to_binary(upload.tail)
+    end_stream? = upload.end_stream? and is_nil(upload.trailers)
+    if tail != <<>> or end_stream?, do: upload_send(upload.sink, tail, end_stream?)
+    :ok
+  end
+
+  defp send_upload_tail(_upload), do: :ok
+
+  # Live DATA of a stream whose held start is still uploading
+  # (`start_upload/6`'s `follow`): it waits in the upload's tail, recorded
+  # and paced as if sent. On the holder its credit is held until the holder
+  # writes it, as for any DATA; on the bridge the translator's ack credits.
+  defp queue_behind_upload(state, sid, entry, payload, end_stream?) do
+    upload = %{
+      entry.upload
+      | tail: [entry.upload.tail | payload],
+        end_stream?: entry.upload.end_stream? or end_stream?
+    }
+
+    entry =
+      %{entry | rec: Recording.capture_request_data(entry.rec, payload)}
+      |> Map.put(:upload, upload)
+      |> progress_body_floor(byte_size(payload), end_stream?)
+
+    entry =
+      if is_nil(Map.get(entry, :handle)),
+        do: Map.put(entry, :inbound_done?, Map.get(entry, :inbound_done?, false) or end_stream?),
+        else: entry |> hold_stream_credit(byte_size(payload)) |> keep_for_renewal(payload)
+
+    %{state | streams: Map.put(state.streams, sid, entry)}
   end
 
   defp upload_send({:holder, handle}, bytes, end_stream?),
@@ -5529,7 +5581,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       %{streamed_spool: %BodySpool{} = spool} = entry ->
         case BodySpool.feed(spool, bytes) do
           {:ok, spool} -> %{entry | streamed_spool: spool}
-          {:error, :spool_failed, _recovered} -> %{entry | streamed_spool: nil}
+          {:error, _cause, _recovered} -> %{entry | streamed_spool: nil}
         end
 
       entry ->
@@ -5604,12 +5656,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     case BodyRewrite.claim_hold(hold, declared) do
       # A declared length over a refusing hold: refused before the body is
       # read; `handle_response_headers` answers the stop.
-      {:ok, claim}
+      {:ok, claim, hold}
       when hold.over_limit == :refuse and is_integer(declared) and declared > hold.cap ->
         HeldBytesBudget.release(claim)
         {refused_response_body(state, sid, decoded, transformations, hold), []}
 
-      {:ok, claim} ->
+      {:ok, claim, hold} ->
         state =
           state
           |> put_held_claim(sid, :response_held_claim, claim)
@@ -6052,9 +6104,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         if is_nil(skip_reason) and spy_needs_body_buffering?(state, sid),
           do: emit_spy_body_truncated(state, sid, size, cap)
 
-        flush_spy_buffer(state, sid, entry, data, size, _overflowed? = true, end_stream?)
+        flush_spy_buffer(
+          state,
+          sid,
+          entry,
+          held_data(data),
+          size,
+          _overflowed? = true,
+          end_stream?
+        )
 
       stop ->
+        with {:spool, spool} <- data, do: BodySpool.discard(spool)
         HeldBytesBudget.release(Map.get(entry, :response_held_claim))
         answer_response_stream(state, sid, entry.buffered_headers, stop, not end_stream?)
     end
@@ -6076,9 +6137,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
          bytes,
          end_stream?
        ) do
-    if entry.buffered_size + byte_size(bytes) > entry.spy_buffer_cap do
-      entry = %{entry | response_spool: nil, buffered_data: [held_spool_bytes(spool)]}
-      accumulate_spy_buffer(state, sid, entry, bytes, end_stream?)
+    new_size = entry.buffered_size + byte_size(bytes)
+
+    if new_size > entry.spy_buffer_cap do
+      # The chunk that went over joins the spool: the held start and it go
+      # out together, from the spool, or are dropped with it on a refusal.
+      entry = %{entry | response_spool: nil}
+
+      case BodySpool.feed(spool, bytes) do
+        {:ok, spool} ->
+          over_response_hold(state, sid, entry, {:spool, spool}, new_size, end_stream?, nil)
+
+        {:error, _cause, recovered} when is_binary(recovered) ->
+          over_response_hold(state, sid, entry, [recovered], new_size, end_stream?, nil)
+
+        {:error, _cause, nil} ->
+          spool_lost(state, sid)
+      end
     else
       spool_response_chunk(state, sid, entry, spool, bytes, end_stream?)
     end
@@ -6146,7 +6221,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         updated = %{entry | response_spool: spool, buffered_size: new_size}
         %{state | streams: Map.put(state.streams, sid, updated)}
 
-      {:error, :spool_failed, recovered} when is_binary(recovered) ->
+      {:error, cause, recovered} when is_binary(recovered) ->
         entry = %{entry | response_spool: nil}
 
         over_response_hold(
@@ -6156,10 +6231,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           [recovered],
           new_size,
           end_stream?,
-          Unheld.spool_failed()
+          Unheld.spool(cause)
         )
 
-      {:error, :spool_failed, nil} ->
+      {:error, _cause, nil} ->
         spool_lost(state, sid)
     end
   end
@@ -6169,19 +6244,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     release_stream(state, sid, termination: {:proxy_error, :internal_error})
   end
 
-  # The spooled bytes read back whole (bounded by the hold's cap), the
-  # spool given up.
-  defp held_spool_bytes(spool) do
+  # What goes out of a response over its hold: the DATA kept in memory, or
+  # the spool's body (`{:held, body}`), which `send_spy_buffer/7` sends
+  # paced by the client's window, never read whole (the hold may be large).
+  # A spool that lost bytes sends none of them.
+  defp held_data({:spool, spool}) do
     case BodySpool.to_body(spool) do
-      {:ok, body} ->
-        bytes = Body.read(body)
-        Body.release(body)
-        bytes
-
-      {:error, :spool_failed} ->
-        <<>>
+      {:ok, body} -> {:held, body}
+      {:error, :spool_failed} -> []
     end
   end
+
+  defp held_data(data), do: data
 
   # Flush the buffered HEADERS + DATA to the inbound socket.
   #
@@ -6260,7 +6334,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
          body_bin
        }) do
     {state, decoded} =
-      maybe_apply_spy_headers(state, sid, decoded, spy_view(entry, sent_bin || body_bin))
+      maybe_apply_spy_headers(
+        state,
+        sid,
+        decoded,
+        spy_body(state, sid, entry, sent_bin || body_bin)
+      )
 
     decoded = put_caller_limit_fields(state, sid, put_server_timing(state, sid, decoded))
 
@@ -6458,10 +6537,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
         state =
           if last?,
-            do: drop_source(state, sid),
-            else: put_source(state, sid, %{source | remaining: remaining})
-
-        state = send_data_with_flow_control(state, sid, bytes, last? and source.end_stream?)
+            do: state |> drop_source(sid) |> send_last_source_chunk(sid, source, bytes),
+            else:
+              state
+              |> put_source(sid, %{source | remaining: remaining})
+              |> send_data_now(sid, bytes, false)
 
         cond do
           not last? -> pump_source(state, sid)
@@ -6477,8 +6557,39 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # The source's last chunk, then what waited behind it (its `tail`),
+  # END_STREAM on whichever goes last when the stream has ended.
+  defp send_last_source_chunk(state, sid, source, bytes) do
+    case IO.iodata_to_binary(Map.get(source, :tail, [])) do
+      <<>> ->
+        send_data_now(state, sid, bytes, source.end_stream?)
+
+      tail ->
+        state
+        |> send_data_now(sid, bytes, false)
+        |> send_data_now(sid, tail, source.end_stream?)
+    end
+  end
+
   # What a spy evaluates of a held body: a binary as it is, a spooled one's
   # first `threshold` bytes, the most the exchange keeps in memory.
+  # A body past the exchange's number, held for an all-handle pipeline
+  # (`BodyRewrite.past_number?/2`), is one the spy takes as truncated.
+  defp spy_body(state, sid, entry, body) do
+    hold = Map.get(entry, :response_hold)
+
+    if BodyRewrite.past_number?(hold, body) do
+      size = Body.size(Body.wrap(body))
+
+      if spy_needs_body_buffering?(state, sid),
+        do: emit_spy_body_truncated(state, sid, size, BodyRewrite.cap_bytes(hold.number))
+
+      <<>>
+    else
+      spy_view(entry, body)
+    end
+  end
+
   defp spy_view(_entry, body) when is_binary(body), do: body
   defp spy_view(_entry, {:inline, body}), do: body
 
@@ -7022,7 +7133,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     # They run in a task the loop does not wait for (`start_phase/7`), on
     # an entry with no upstream (`enter_answer_wait/4`), when a step is
     # there to run.
-    env = %{tenant_id: state.tenant_id, cap: inspection_cap_bytes(state)}
+    env = %{
+      tenant_id: state.tenant_id,
+      cap: inspection_cap_bytes(state),
+      exchange_id: stream_record_id(state, sid)
+    }
+
     steps = fn -> mock_response_steps(env, pending.metadata, request_headers, answer, stop) end
     served = {request_headers, mock_test_meta, stop}
 
@@ -7079,7 +7195,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     } = pending_meta_for(state, sid)
 
     with_body? = answer_body?(h2_header_value(request_headers, ":method"), status)
-    plan = answer_plan(stop, served_body, with_body?)
+    plan = answer_plan(stop, served_body, with_body?, metadata)
 
     h2_response_headers =
       [{":status", Integer.to_string(status)} | regular_headers] ++
@@ -7201,8 +7317,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # paced. A response cache's hit (spec 062 S4), a body in a file or one
   # with trailers goes out paced by the peer's window
   # (`send_body_source/4`), the trailers after it; any other in one write.
-  defp answer_plan(stop, served_body, with_body?) do
-    held = [served_body, answer_body(stop)] |> Enum.filter(&Body.file?/1) |> Enum.uniq()
+  # The files the answer holds (`held_bodies`, released with the stream
+  # after its recording): the body served, the stop's own, and a decoded
+  # copy the response steps left for the recording
+  # (`MockResponseSteps.rewritten_file/2`).
+  defp answer_plan(stop, served_body, with_body?, metadata) do
+    rewritten = MockResponseSteps.rewritten_file(metadata, served_body)
+
+    held =
+      [served_body, answer_body(stop), rewritten] |> Enum.filter(&Body.file?/1) |> Enum.uniq()
+
     body = if with_body?, do: served_body, else: <<>>
     trailers = if with_body?, do: answer_trailers(stop), else: []
     cache_hit? = match?(%{answered_by: "cache"}, stop)
@@ -7284,7 +7408,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         method: h2_header_value(request_headers, ":method"),
         cap: env.cap,
         label: "H2HolderCodec",
-        lowercase_names: true
+        lowercase_names: true,
+        exchange_id: Map.get(env, :exchange_id)
       )
     end
 
@@ -8074,6 +8199,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         # the body, credited on receipt, has nowhere to go.
         state
 
+      # Behind a held start still uploading (`start_upload/6`'s `follow`).
+      {:ok, %{upload: %{follow?: true}} = entry} ->
+        queue_behind_upload(state, sid, entry, payload, end_stream?)
+
       entry ->
         dispatch_tracked_data(state, sid, end_stream?, payload, entry)
     end
@@ -8245,8 +8374,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   #   * anything else (deferred entry without END_STREAM — a peer protocol
   #     violation, RFC 9113 §8.1; `handle: nil`) — record only.
   defp forward_inbound_trailers(state, sid, entry, decoded) do
+    # Behind a held start still uploading (`start_upload/6`'s `follow`):
+    # the trailers go after it and its tail.
+    entry =
+      case entry do
+        %{upload: %{follow?: true} = upload} ->
+          trailers = if Map.get(entry, :handle), do: forwardable_trailers(decoded), else: decoded
+          %{entry | upload: %{upload | trailers: trailers}}
+
+        _ ->
+          entry
+      end
+
     cond do
       Map.get(entry, :mock_served?, false) ->
+        :ok
+
+      match?(%{follow?: true}, Map.get(entry, :upload)) ->
         :ok
 
       match?(%{pid: pid} when is_pid(pid), Map.get(entry, :bridge_translator)) ->
@@ -8645,14 +8789,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             state
         end
 
-      {:error, :spool_failed, recovered} when is_binary(recovered) ->
+      {:error, cause, recovered} when is_binary(recovered) ->
         entry =
           %{entry | spool: nil, deferred_data: [recovered]}
-          |> Map.put(:skip_reason, Unheld.spool_failed())
+          |> Map.put(:skip_reason, Unheld.spool(cause))
           |> progress_body_floor(byte_size(payload), end_stream?)
 
         state = %{state | streams: Map.put(state.streams, sid, entry)}
         flush_deferred_overcap(state, sid, end_stream?)
+
+      # The disk budget is full and the bytes already written are gone:
+      # the request is refused with a 503 and `Retry-After`, as one whose
+      # spool could not start is (`Unheld.status/2`).
+      {:error, :disk_budget, nil} ->
+        exchange =
+          state
+          |> pending_exchange(sid)
+          |> BodyRewrite.codec_refusal(Unheld.disk_budget(), :request)
+
+        serve_held_answer(state, sid, entry.deferred_headers, PipelineHook.stop(exchange))
 
       {:error, :spool_failed, nil} ->
         state = send_inbound_rst(state, sid, @h2_internal_error)
@@ -8860,19 +9015,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     flush_overcap_body(state, sid, buffered, end_stream?)
   end
 
-  # What was held before the stream went over the hold: the spool's bytes
-  # (read whole, the file then removed: they must go before the live DATA,
-  # and they are at most the hold's cap, which bypasses only up to
-  # `Defaults.in_memory_hold_max_bytes/0`) or the DATA kept in memory.
+  # What was held before the stream went over the hold: the spool's body
+  # (a binary, or a file that `flush_overcap_body/4` uploads paced, never
+  # read whole: a refusing pipeline's steps may let a body over a large
+  # limit go on) or the DATA kept in memory.
   defp held_prefix(%{spool: %BodySpool{} = spool}) do
     case BodySpool.to_body(spool) do
-      {:ok, body} ->
-        bytes = Body.read(body)
-        Body.release(body)
-        bytes
-
-      {:error, :spool_failed} ->
-        <<>>
+      {:ok, {:inline, bytes}} -> bytes
+      {:ok, {:file, _path, _size} = body} -> body
+      {:error, :spool_failed} -> <<>>
     end
   end
 
@@ -8882,7 +9033,27 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp release_buffer(buffer), do: InspectionBuffer.release(buffer)
 
   # Flush the over-cap buffered prefix to the opened upstream stream (holder or
-  # bridge), then record the captured body bytes.
+  # bridge), then record the captured body bytes. A spooled prefix goes as a
+  # paced upload that the live DATA follows (`start_upload/6`); its file is
+  # the stream's, released with it.
+  defp flush_overcap_body(state, sid, {:file, _path, size} = body, end_stream?) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} ->
+        sink =
+          case entry do
+            %{handle: handle} when not is_nil(handle) -> {:holder, handle}
+            %{bridge_translator: translator} when not is_nil(translator) -> {:bridge, translator}
+            _ -> nil
+          end
+
+        flush_overcap_upload(state, sid, sink, body, size, end_stream?)
+
+      :error ->
+        release_if_file(body)
+        state
+    end
+  end
+
   defp flush_overcap_body(state, sid, buffered, end_stream?) do
     send_es? = end_stream? or byte_size(buffered) == 0
 
@@ -8929,6 +9100,31 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       _ ->
         state
     end
+  end
+
+  defp flush_overcap_upload(state, _sid, nil, body, _size, _end_stream?) do
+    release_if_file(body)
+    state
+  end
+
+  defp flush_overcap_upload(state, sid, sink, body, size, end_stream?) do
+    # As for a prefix sent whole: credited on receipt, so the holder's
+    # `{:data_sent, _}` for it releases nothing.
+    state =
+      case sink do
+        {:holder, _handle} ->
+          update_stream_entry(state, sid, &Map.put(&1, :precredited_bytes, size))
+
+        {:bridge, _translator} ->
+          state
+      end
+
+    state
+    |> put_held_bodies(sid, [body])
+    |> update_stream_rec(sid, fn rec ->
+      body |> Body.stream() |> Enum.reduce(rec, &Recording.capture_request_data(&2, &1))
+    end)
+    |> start_upload(sid, sink, body, nil, end_stream?)
   end
 
   defp emit_phase_b_over_cap_dispatched(state, sid, outcome) do
@@ -12764,7 +12960,31 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # caller MUST NOT call `release_stream` until the queue drains
   # (use `stream_fully_drained?/2`).
 
+  # A held body still being read for the stream (`send_body_source/4`)
+  # goes first: what comes after it (the live DATA of a response that went
+  # over its hold) waits behind it, in the source's `tail`, and is sent
+  # once the source is read to its end. The tail is bounded by the
+  # upstream's window: its bytes are credited when they are written.
   defp send_data_with_flow_control(state, sid, bytes, end_stream?) do
+    case Map.get(Map.get(state, :send_sources, %{}), sid) do
+      # A fresh source has no `tail` yet: `Map.merge/2`, not `%{source | …}`,
+      # which raised when upstream DATA came before the file was read out.
+      %{} = source ->
+        put_source(
+          state,
+          sid,
+          Map.merge(source, %{
+            tail: [Map.get(source, :tail, []) | bytes],
+            end_stream?: source.end_stream? or end_stream?
+          })
+        )
+
+      nil ->
+        send_data_now(state, sid, bytes, end_stream?)
+    end
+  end
+
+  defp send_data_now(state, sid, bytes, end_stream?) do
     # If a queue already exists for this stream, we must preserve
     # ordering — even an empty end-of-stream marker has to wait
     # behind buffered bytes. Otherwise the END_STREAM frame would

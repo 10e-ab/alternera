@@ -115,6 +115,24 @@ defmodule AlterneraProxy.Plugins.Transform do
     ]
   end
 
+  # Measured with `Plugin.Provisional.HeapPeak` on 8 MB of JSON objects:
+  # actions on the bytes (`replace`, `regex_replace`, `append`, `prepend`)
+  # peak at 4 to 7 times the body, a JSON action, which parses the body and
+  # encodes it again, at 14. The runner claims this much before the step
+  # runs (`Plugin.memory_factor/1`).
+  @bytes_factor 8
+  @json_factor 16
+
+  @impl true
+  def memory_factor(settings) do
+    actions = if is_map(settings), do: List.wrap(settings["actions"]), else: []
+
+    if Enum.any?(actions, &json_action?/1), do: @json_factor, else: @bytes_factor
+  end
+
+  defp json_action?(%{"action" => "json_" <> _rest}), do: true
+  defp json_action?(_action), do: false
+
   # The prepared settings keep the actions as stored, and `indexed`, each
   # with its place in the stored list: the place its templates have in the
   # step's signature (`["actions", index, "value"]`).

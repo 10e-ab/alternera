@@ -56,23 +56,30 @@ worst-case headroom — but in practice most exchanges complete well below the
 cap and release the buffer immediately on stream end.
 
 A pipeline may raise the cap for the bodies its steps transform
-(`Pipeline.body_max_bytes`, no maximum, 0 for no limit). Such a body is not
+(`Pipeline.body_max_bytes`, 0 for as much as the instance allows). Such a body is not
 held in memory past the tenant's `spool_threshold_bytes` (default 1 MiB): the
 rest is written to the body storage directory while the steps run, so for
 exchanges such a pipeline matches the per-buffer figure above is at most
 `spool_threshold_bytes`, plus the step's result, which is in memory (a step
-returns its rewritten body whole). The disk is then the bound on the body
-itself. The instance-wide `held_bytes_budget_bytes` proxy setting
-(`ALTERNERA_PROXY_HELD_BYTES_BUDGET_BYTES`, default a quarter of system
+returns its rewritten body whole). No held body is larger than the
+`held_body_max_bytes` proxy setting (`ALTERNERA_PROXY_HELD_BODY_MAX_BYTES`,
+default 1 GiB), which a limit of 0 means: a body past it is refused (413 for a
+request, 502 for a response) whatever the pipeline's `over_limit` says. The
+instance-wide `held_memory_budget_bytes` proxy setting
+(`ALTERNERA_PROXY_HELD_MEMORY_BUDGET_BYTES`, default a quarter of system
 memory, 0 = off) bounds the sum of the in-memory parts of those held bodies
-across all tenants: a hold that would pass it is not taken and the body goes
-through untouched. A body step over 64 KiB also runs in its own process under
+across all tenants, and `held_disk_budget_bytes`
+(`ALTERNERA_PROXY_HELD_DISK_BUDGET_BYTES`, default half the free space of the
+body storage directory at start, 0 = off) the sum of their files: a hold
+that would pass either is not taken. A pipeline that bypasses then lets the
+body through untouched; one that refuses answers a request 503 with
+`Retry-After: 2`, and a response 502. A body step over 64 KiB also runs in its own process under
 a heap limit of 16 words per body byte (at least 128 MiB): the step reads the
 whole body into that process, so a step that parses a large body cannot grow
 the connection's process. Three places still hold up to 16 MiB in memory
 (`Defaults.in_memory_hold_max_bytes/0`): a body a hold cannot spool (a mock's
 answer, the pipeline preview), the part already read of a body that crosses
-a limit which bypasses (so a limit above 16 MiB must refuse), and what one
+a limit which bypasses (so a limit of 0 or above 16 MiB must refuse), and what one
 chunk of a compressed body decodes to.
 
 The tenant's own `body_inspect_max_bytes` keeps its 2 MiB ceiling: it also

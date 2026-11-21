@@ -63,6 +63,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.CallAdapter
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
+  alias AlterneraProxy.Plugin.Signature
   alias AlterneraProxy.Plugin.StepOutputs
 
   @type phase :: :request | :response | :request_body | :response_body
@@ -109,8 +110,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
         }
 
   @type prepared_sections :: %{
-          flow: prepared_flow(),
-          on_error: %{request: [prepared_node()], response: [prepared_node()]}
+          required(:flow) => prepared_flow(),
+          required(:on_error) => %{request: [prepared_node()], response: [prepared_node()]},
+          optional(:cache_version) => String.t(),
+          optional(:handle_steps) => %{request: boolean(), response: boolean()}
         }
 
   # ── prepare ──────────────────────────────────────────────────────────
@@ -188,11 +191,22 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
         request: prepare_section(on_error, :on_error, "request", identity),
         response: prepare_section(on_error, :on_error, "response", identity)
       },
-      cache_version: identity.cache_version
+      cache_version: identity.cache_version,
+      handle_steps: %{
+        request: handle_steps?(flow.request),
+        response: handle_steps?(flow.response)
+      }
     }
     |> with_step_reads(step_refs(lists))
     |> with_call_results()
   end
+
+  # Whether a flow side has a step that takes its body as a handle
+  # (`body_handles?`): without one the side's pipeline is never all-handle
+  # (`Runner.handles_only?/2`), which the codec then learns per exchange
+  # from this flag alone, with no walk of the steps.
+  defp handle_steps?(nodes),
+    do: nodes |> Node.steps_in() |> Enum.any?(&(Map.get(&1, :body_handles?) == true))
 
   # The version of a pipeline's steps its cache containers keep their own
   # entries under (spec 062 R4, Q2): a hash of the stored sections, so a
@@ -1390,6 +1404,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # (`Runner`'s `traced_templates/2`).
             templates: templates(settings),
             keeps_request_body?: optional_flag.(:keeps_request_body?),
+            # The bodies the step's view carries besides its phase's own
+            # (`Runner`'s `with_view/4`): those its signature reads or
+            # writes, or `:all`.
+            view_bodies: view_bodies(adapter),
             any_phase?: any_phase?,
             neutral?: neutral?,
             # Placed in the body phase after the body step it reads, though
@@ -1421,6 +1439,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
             # The statuses its plugin declares for its error types, which
             # the error answer keeps (`Runner`'s `plugin_error/5`).
             declared_statuses: declared_statuses(module, settings, label(path, step_id, id)),
+            # The bytes it takes per byte of the bodies it loads, which the
+            # runner claims before it runs (`Pipelines.BodyClaim`); nil for
+            # the default.
+            memory_factor: memory_factor(module, settings, label(path, step_id, id)),
             # The construct the step is (`Pipelines.Constructs`), which the
             # runner runs itself (`Runner`'s `call_step/3`), or nil.
             construct: construct
@@ -1540,6 +1562,15 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp signature_tenant_vars?(%{signature: %{tenant_vars: true}}), do: true
   defp signature_tenant_vars?(_adapter), do: false
 
+  # A step reads only the bodies its signature names (`Plugin.Inputs` holds
+  # it to that, a `reads_any` one too), so a body it neither reads nor
+  # writes stays out of its view: the runner then never reads that body for
+  # it, claims its bytes or counts it against the step's heap. A step
+  # without a signature may read every body.
+  defp view_bodies(%{signature: %Signature{} = signature}), do: Signature.bodies(signature)
+
+  defp view_bodies(_adapter), do: :all
+
   @doc """
   The tenant-variable references a step's stored `settings` hold in the
   settings its plugin says take them (`templates/1`), by kind.
@@ -1652,6 +1683,18 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   # What `CallAdapter.declared_statuses/2` gives; a plugin whose
   # `raises/1` fails declares none, so its errors answer 502.
+  defp memory_factor(module, settings, label) do
+    CallAdapter.memory_factor(module, settings)
+  rescue
+    exception ->
+      Logger.error(
+        "[Runner] #{label}: could not read its plugin's memory factor, " <>
+          "claiming the default: " <> Exception.message(exception)
+      )
+
+      nil
+  end
+
   defp declared_statuses(module, settings, label) do
     CallAdapter.declared_statuses(module, settings)
   rescue

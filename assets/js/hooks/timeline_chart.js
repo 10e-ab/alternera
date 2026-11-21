@@ -86,6 +86,9 @@ const TimelineChart = {
     stream_budget: ["#0072B2", "#E69F00", "#9CA3AF"],
     // RAM and the window it sets, on their own axes.
     memory_window: ["#009E73", "#CC79A7"],
+    // Bytes held against the limit (dashed), then the waiting line and the
+    // refusals on the count axis. Refused is vermilion, the warm end.
+    held_memory: ["#0072B2", "#9CA3AF", "#E69F00", "#D55E00"],
     // Scheduler classes, then host load on its own axis. Dirty CPU is warm
     // because it is the class that saturates first under TLS and crypto.
     cpu: ["#0072B2", "#D55E00", "#E69F00", "#9CA3AF"],
@@ -416,6 +419,7 @@ const TimelineChart = {
       case "pools":
       case "stream_budget":
       case "memory_window":
+      case "held_memory":
       case "cpu":
       case "reductions":
       case "beam_memory":
@@ -452,6 +456,9 @@ const TimelineChart = {
       case "pools":
       case "stream_budget":
       case "memory_window":
+      // Bytes held and the limit are real at 0 too; a minute nobody sampled
+      // (the budget off, the node down) is a gap.
+      case "held_memory":
       // Same rule for the instance-health series. 0 % utilisation says the
       // node was idle, 0 bytes says the runtime holds nothing, and a limit of
       // 0 says nothing may be opened at all — none of which may be invented
@@ -577,6 +584,13 @@ const TimelineChart = {
         return [
           { name: "RAM available", data: [] },
           { name: "H2 window", data: [] }
+        ];
+      case "held_memory":
+        return [
+          { name: "Held", data: [] },
+          { name: "Limit", data: [] },
+          { name: "Waiting", data: [] },
+          { name: "Refused", data: [] }
         ];
       case "cpu":
         return [
@@ -714,6 +728,14 @@ const TimelineChart = {
           seriesIndex === 0
             ? `${this.formatBytes(val)} available`
             : `${this.formatBytes(val)} window`;
+      case "held_memory":
+        return (val, { seriesIndex }) => {
+          if (val == null) return "not sampled";
+          if (seriesIndex === 0) return `${this.formatBytes(val)} held at most`;
+          if (seriesIndex === 1) return `${this.formatBytes(val)} limit`;
+          if (seriesIndex === 2) return `${val} waiting at most`;
+          return `${val} refused`;
+        };
       case "cpu":
         return (val, { seriesIndex }) => {
           if (val == null) return "not sampled";
@@ -818,6 +840,14 @@ const TimelineChart = {
         // The starting budget is configuration, not a measurement — dashed, so
         // it reads as the line the other two are judged against.
         return { curve: "straight", width: 2, dashArray: [0, 0, 4] };
+      case "held_memory":
+        // The limit is the line Held is judged against: dashed, and stepped,
+        // since it only moves when memory pressure scales it.
+        return {
+          curve: ["straight", "stepline", "straight", "straight"],
+          width: 2,
+          dashArray: [0, 4, 0, 0]
+        };
       default:
         return { curve: "straight", width: 2 };
     }
@@ -957,6 +987,26 @@ const TimelineChart = {
       return [
         this.dualAxis("Reductions / sec", "#0072B2", counts),
         this.dualAxis("Per request", "#D55E00", counts, { opposite: true })
+      ];
+    }
+
+    // Bytes on the left, held against the limit; the waiting line and the
+    // refusals are counts, on the right.
+    if (graphType === "held_memory") {
+      const count = (val) => this.integerAxisLabel(val);
+      return [
+        this.dualAxis("Bytes", "#0072B2", bytes, { seriesName: "Held", showAlways: true }),
+        this.dualAxis("Bytes", "#9CA3AF", bytes, { seriesName: "Limit", show: false }),
+        this.dualAxis("Claims", "#E69F00", count, {
+          seriesName: "Waiting",
+          opposite: true,
+          showAlways: true
+        }),
+        this.dualAxis("Claims", "#D55E00", count, {
+          seriesName: "Refused",
+          opposite: true,
+          show: false
+        })
       ];
     }
 
@@ -1599,6 +1649,14 @@ const TimelineChart = {
           mode,
           ["memory_available", "h2_window"],
           ["RAM available", "H2 window"],
+          graphType
+        );
+      case "held_memory":
+        return this.transformSeriesData(
+          buckets,
+          mode,
+          ["held", "limit", "waiting", "refused"],
+          ["Held", "Limit", "Waiting", "Refused"],
           graphType
         );
       case "cpu":

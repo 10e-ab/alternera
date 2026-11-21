@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.HeldDiskBudget
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.LocalAnswer
@@ -79,9 +80,11 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   phase, `:bypass` sends it on untouched) and whose limit it is.
   """
   @type hold :: %{
-          required(:cap) => pos_integer() | :infinity,
+          required(:cap) => pos_integer(),
           required(:over_limit) => :refuse | :bypass,
           required(:source) => :tenant | {:pipeline, String.t() | nil},
+          optional(:ceiling?) => boolean(),
+          optional(:number) => map(),
           optional(:spool) => keyword()
         }
 
@@ -138,15 +141,72 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   length over it is refused at the head. Whether a body the codec does not
   hold fails a pipeline's steps is each pipeline's own `over_limit`
   (`unheld/5`), over the tenant's cap too.
+
+  No hold is larger than the instance's ceiling on a held body
+  (`HeldDiskBudget.body_max_bytes/0`): a `body_max_bytes` of 0, or one at
+  or above it, holds up to it, and the hold says `ceiling?: true` and
+  `:refuse`, whatever the pipelines say. A body over it is refused by the
+  codec (`refused/5`), and what was spooled of it is dropped, never sent
+  on; streaming steps still stream under it (`stream_or_hold/6`).
+
+  The hold so worked out is the exchange's number. It rises to the ceiling
+  (`ceiling?: true`, `:refuse`) when a pipeline asking for the body takes
+  it only as handles (`Runner.handles_only?/2`, a Request step): such a
+  pipeline never loads the body, so no number bounds what it can take.
+  It rises the same way, and says `warn?: true`, when a pipeline asking
+  for it says `over_limit: "warn"`: that pipeline's steps run on a body
+  over the number, with a notice (`Pipelines.OverLimitNotices`), so the
+  codec must hold it whole; it is never streamed (`stream_or_hold/6`). The
+  raised hold carries the number as `number`, and the steps of every other
+  pipeline take a body over it as one not held (`rewrite/7`, the runner's
+  `run_body/6` `number:`); a body a step changes is bounded by the number
+  too, never by the raised hold.
   """
   @spec hold_cap([map()] | term(), side(), pos_integer()) :: hold()
   def hold_cap(pipelines, side, tenant_cap) when is_list(pipelines) do
+    ceiling = HeldDiskBudget.body_max_bytes()
+    number = pipelines |> raised_hold(side, tenant_cap) |> within_ceiling(ceiling)
+
+    cond do
+      Map.get(number, :ceiling?) == true ->
+        number
+
+      warns?(pipelines, side) ->
+        number |> raised(ceiling) |> Map.put(:warn?, true)
+
+      handles_only?(pipelines, side) ->
+        raised(number, ceiling)
+
+      true ->
+        number
+    end
+  end
+
+  def hold_cap(_pipelines, _side, tenant_cap),
+    do: tenant_cap |> tenant_hold() |> within_ceiling(HeldDiskBudget.body_max_bytes())
+
+  defp raised(number, ceiling),
+    do: %{
+      cap: ceiling,
+      over_limit: :refuse,
+      ceiling?: true,
+      source: number.source,
+      number: number
+    }
+
+  defp within_ceiling(%{cap: cap} = hold, ceiling) when cap == :infinity or cap >= ceiling,
+    do: %{hold | cap: ceiling, over_limit: :refuse} |> Map.put(:ceiling?, true)
+
+  defp within_ceiling(hold, _ceiling), do: hold
+
+  defp raised_hold(pipelines, side, tenant_cap) do
     raising =
       pipelines
       |> Enum.filter(&asks?(&1, side))
       |> Enum.flat_map(fn pipeline ->
         case field(pipeline, :body_max_bytes) do
-          # 0 is no limit: above every other, as the atom is in term order.
+          # 0 is up to the ceiling (`within_ceiling/2`): above every other
+          # limit, as the atom is in term order.
           0 -> [{:infinity, pipeline}]
           limit when is_integer(limit) and limit > tenant_cap -> [{limit, pipeline}]
           _ -> []
@@ -169,9 +229,51 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     end
   end
 
-  def hold_cap(_pipelines, _side, tenant_cap), do: tenant_hold(tenant_cap)
-
   defp tenant_hold(tenant_cap), do: %{cap: tenant_cap, over_limit: :bypass, source: :tenant}
+
+  # A pipeline asking for the body that runs its steps on one over the
+  # number (`over_limit` "warn"): the hold rises to the ceiling for it.
+  defp warns?(pipelines, side),
+    do: Enum.any?(pipelines, &(asks?(&1, side) and PipelineHook.warns_over_limit?(&1)))
+
+  defp handles_only?(pipelines, side) do
+    phase = phase(side)
+    Enum.any?(pipelines, &(asks?(&1, side) and PipelineHook.handles_only?(&1, phase)))
+  end
+
+  # What bounds a body the steps leave: the exchange's number, never a hold
+  # raised past it (`hold_cap/3`).
+  defp written_cap(%{number: number}), do: cap_bytes(number)
+  defp written_cap(hold), do: cap_bytes(hold)
+
+  @doc """
+  The options `Runner.run_body/6` runs a body held under `hold` with, as
+  the codecs run it (`rewrite/7`): `cap:`, the exchange's number that
+  bounds what the steps leave, and for a hold raised past it the
+  `number:` refusal every pipeline but an all-handle one meets. A preview
+  and a pipeline test run use them, so they run the steps as traffic does.
+  """
+  @spec run_opts(hold(), :request | :response) :: keyword()
+  def run_opts(hold, side),
+    do: [cap: finite_cap(written_cap(hold))] ++ number_opts(hold, side)
+
+  # The runner's `number:` for a hold raised past the exchange's number:
+  # the refusal a body over it is, for every pipeline but an all-handle one.
+  defp number_opts(%{number: number}, side) do
+    unheld = Unheld.over_hold(number, side)
+
+    [
+      number: %{
+        bytes: cap_bytes(number),
+        reason: unheld.reason,
+        type: Unheld.error_type(unheld),
+        message: unheld.message,
+        status: Unheld.status(unheld, side)
+      }
+    ]
+  end
+
+  defp number_opts(_hold, _side), do: []
 
   # A prepared pipeline carries atom keys (the interpreter's struct map,
   # the compiler's prepared map); a compiled payload may carry strings.
@@ -189,27 +291,55 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   means the codec does not hold the body: it goes through untouched and the
   pipelines record `budget_reason/0`. A hold that spools (`hold.spool`)
   keeps at most its spool threshold in memory, so it claims no more than
-  that. The claim is released with
-  `HeldBytesBudget.release/1` when the codec drops the buffer. The budget
-  logs a refusal itself, once a second, and emits one telemetry event per
-  refusal; the execution's reason is the per-exchange record.
+  that, and with no length known only a first step
+  (`BodySpool.first_memory_step/1`): the hold returned carries the claim
+  in its spool options (`:memory_claim`), and the spool grows it as the
+  body comes, spilling to its file when the budget refuses a step. The
+  claim is released with `HeldBytesBudget.release/1` when the codec drops
+  the buffer. The budget logs a refusal itself, once a second, and emits
+  one telemetry event per refusal; the execution's reason is the
+  per-exchange record.
+
+  `wait: true` waits for room in the budget's line up to `HeldBytesBudget.claim_wait_ms/0`
+  (`HeldBytesBudget.claim_waiting/3`): an HTTP/1.1 connection's codec,
+  whose process carries one exchange at a time, so waiting stalls no
+  other. Without it, a codec that carries other streams (HTTP/2) is
+  refused at once.
   """
-  @spec claim_hold(hold(), non_neg_integer() | nil) ::
-          {:ok, HeldBytesBudget.claim()} | {:error, :budget_exhausted}
-  def claim_hold(hold, content_length) do
+  @spec claim_hold(hold(), non_neg_integer() | nil, keyword()) ::
+          {:ok, HeldBytesBudget.claim(), hold()} | {:error, :budget_exhausted}
+  def claim_hold(hold, content_length, opts \\ []) do
+    known? = is_integer(content_length) and content_length >= 0
     cap = cap_bytes(hold)
+    bytes = if known?, do: min(content_length, cap), else: cap
+    bytes = min(bytes, in_memory_bytes(hold, known?))
 
-    bytes =
-      if is_integer(content_length) and content_length >= 0,
-        do: min(content_length, cap),
-        else: cap
+    claimed =
+      if Keyword.get(opts, :wait, false),
+        do: HeldBytesBudget.claim_waiting(bytes, HeldBytesBudget.claim_wait_ms()),
+        else: HeldBytesBudget.claim(bytes)
 
-    HeldBytesBudget.claim(min(bytes, in_memory_bytes(hold)))
+    case claimed do
+      {:ok, claim} -> {:ok, claim, with_memory_claim(hold, claim, bytes)}
+      # Larger than the whole budget or a full line: not held, as a claim
+      # the budget had no room for.
+      {:error, _not_taken} -> {:error, :budget_exhausted}
+    end
   end
 
   # An unlimited cap with no spool is bounded by `cap_bytes/1` already.
-  defp in_memory_bytes(%{spool: opts}) when is_list(opts), do: Keyword.fetch!(opts, :threshold)
-  defp in_memory_bytes(hold), do: cap_bytes(hold)
+  defp in_memory_bytes(%{spool: opts}, true) when is_list(opts),
+    do: Keyword.fetch!(opts, :threshold)
+
+  defp in_memory_bytes(%{spool: opts}, false) when is_list(opts),
+    do: opts |> Keyword.fetch!(:threshold) |> BodySpool.first_memory_step()
+
+  defp in_memory_bytes(hold, _known?), do: cap_bytes(hold)
+
+  defp with_memory_claim(%{spool: opts} = hold, claim, bytes) when is_list(opts),
+    do: %{hold | spool: Keyword.put(opts, :memory_claim, {claim, bytes})}
+
+  defp with_memory_claim(hold, _claim, _bytes), do: hold
 
   @doc """
   The `Content-Length` a header list declares, or nil when it declares none
@@ -234,16 +364,30 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   def budget_reason, do: "held-bytes budget"
 
   @doc """
-  The byte cap of a hold, or the cap itself when given as a number. An
-  unlimited hold (`:infinity`, a pipeline's `body_max_bytes` of 0) stays
-  unlimited when it spools (`hold.spool`); one that cannot spool keeps its
-  body in memory and is bounded by `Defaults.in_memory_hold_max_bytes/0`.
+  The byte cap of a hold, or the cap itself when given as a number. A hold
+  at the ceiling (`hold_cap/3`'s `ceiling?`, a pipeline's `body_max_bytes`
+  of 0) holds up to it when it spools (`hold.spool`); one that cannot spool
+  keeps its body in memory and is bounded by
+  `Defaults.in_memory_hold_max_bytes/0`.
   """
-  @spec cap_bytes(hold() | pos_integer()) :: pos_integer() | :infinity
-  def cap_bytes(%{cap: :infinity, spool: opts}) when is_list(opts), do: :infinity
-  def cap_bytes(%{cap: :infinity}), do: Defaults.in_memory_hold_max_bytes()
+  @spec cap_bytes(hold() | pos_integer()) :: pos_integer()
+  def cap_bytes(%{ceiling?: true, spool: opts, cap: cap}) when is_list(opts), do: cap
+  def cap_bytes(%{ceiling?: true, cap: cap}), do: min(cap, Defaults.in_memory_hold_max_bytes())
   def cap_bytes(%{cap: cap}), do: cap
   def cap_bytes(cap) when is_integer(cap), do: cap
+
+  @doc """
+  Whether `body` (a binary or a `Plugin.Body` handle) is past the
+  exchange's number a raised hold carries (`hold_cap/3`'s `number`): a
+  spy evaluates at most that, never the raised hold, and takes its
+  truncated path above it, as it does for a body the codec did not hold.
+  False for a hold that carries no number.
+  """
+  @spec past_number?(hold() | nil, term()) :: boolean()
+  def past_number?(%{number: %{cap: _} = number}, body) when not is_nil(body),
+    do: Body.size(Body.wrap(body)) > cap_bytes(number)
+
+  def past_number?(_hold, _body), do: false
 
   @doc """
   Rewrites `entity`, encoded with `content_encoding` (a header value, or
@@ -337,7 +481,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
            exchange
          ) do
       {:ok, encoded, decoded, outcomes, new_type, new_exchange} ->
-        {:ok, Body.read(encoded), Body.read(decoded), outcomes, new_type, new_exchange}
+        {:ok, read_back(encoded, new_exchange), read_back(decoded, new_exchange), outcomes,
+         new_type, new_exchange}
 
       other ->
         other
@@ -351,6 +496,15 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     entity
     |> rewrite_held(content_encoding, hold, pipelines, side, content_type, exchange)
     |> charge(phase(side), System.monotonic_time(:microsecond) - started)
+  end
+
+  # A binary given, a binary back: a result in a file (a decoded spool the
+  # result carries) is read and released here, since nobody else holds
+  # its handle, unless the exchange keeps it as its request body.
+  defp read_back(body, exchange) do
+    bytes = Body.read(body)
+    if Body.file?(body) and not kept?(exchange, body), do: BodySpool.release_body(body)
+    bytes
   end
 
   # What the phase cost the door, decoding, the steps and encoding, goes
@@ -374,7 +528,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
         decoded: decoded,
         coding: coding,
         hold: hold,
-        cap: cap_bytes(hold),
+        cap: written_cap(hold),
         pipelines: pipelines
       }
 
@@ -401,8 +555,13 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
   defp run_decoded(pipelines, side, held, content_type, exchange) do
     result =
-      PipelineHook.run_body(pipelines, phase(side), held.decoded, content_type, exchange,
-        cap: finite_cap(held.cap)
+      PipelineHook.run_body(
+        pipelines,
+        phase(side),
+        held.decoded,
+        content_type,
+        exchange,
+        run_opts(held.hold, side)
       )
 
     # A request body leaves the proxy from here: the secret references
@@ -426,7 +585,14 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp rewritten(result, wire, held, side, content_type, exchange) do
     %{entity: entity, decoded: decoded, coding: coding, hold: hold, cap: cap} = held
     pipelines = held.pipelines
-    over_cap? = Body.size(result.body) > cap or Body.size(wire) > cap
+
+    over_cap? =
+      changed_over_cap?(result.body, wire, decoded, cap) and
+        not warned_change?(
+          pipelines,
+          result.outcomes,
+          max(Body.size(result.body), Body.size(wire))
+        )
 
     case {result.body, result.outcomes, result.content_type, result.exchange} do
       # A step answered or failed: the codec acts on the exchange's stop
@@ -462,6 +628,26 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           {:skip, reason} ->
             not_encoded(pipelines, outcomes, reason, new_exchange, content_type)
         end
+    end
+  end
+
+  # Only a body the steps changed is held to the cap: one held past the
+  # number for an all-handle pipeline goes on as it came (`written_cap/1`).
+  defp changed_over_cap?(body, wire, decoded, cap) do
+    (body != decoded or wire != decoded) and (Body.size(body) > cap or Body.size(wire) > cap)
+  end
+
+  # The last change was made by a pipeline that warns (`over_limit`
+  # "warn"): what it left goes on past the cap, as long as it is within
+  # the instance's ceiling. Its step said so as it ran (`Runner`'s
+  # `within_cap/3`).
+  defp warned_change?(pipelines, outcomes, size) do
+    case last_changer(pipelines, outcomes) do
+      {pipeline, _outcome} ->
+        PipelineHook.warns_over_limit?(pipeline) and size <= HeldDiskBudget.body_max_bytes()
+
+      nil ->
+        false
     end
   end
 
@@ -517,13 +703,25 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # it in. `{pipeline, outcome}`, or nil when no refusing pipeline's step
   # changed it (a bypassing pipeline's change is undone, as before).
   defp refusing_changer(pipelines, outcomes) do
+    case last_changer(pipelines, outcomes) do
+      {pipeline, _outcome} = changer ->
+        if PipelineHook.refuses_unheld?(pipeline), do: changer
+
+      nil ->
+        nil
+    end
+  end
+
+  # The last step that changed the body, in the last pipeline one changed
+  # it in, with its pipeline.
+  defp last_changer(pipelines, outcomes) do
     pipelines
     |> Enum.zip(outcomes)
     |> Enum.reverse()
     |> Enum.find_value(fn {pipeline, steps} ->
       case steps |> Enum.reverse() |> Enum.find(&(&1.outcome == :applied)) do
         nil -> nil
-        outcome -> if PipelineHook.refuses_unheld?(pipeline), do: {pipeline, outcome}
+        outcome -> {pipeline, outcome}
       end
     end)
   end
@@ -587,7 +785,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # the response (`Runner.keep_request_body?/1`), whose owner is the codec.
   defp release_decoded(result, entity, decoded) do
     if decoded != entity and Body.file?(decoded) and not carries?(result, decoded),
-      do: Body.release(decoded)
+      do: BodySpool.release_body(decoded)
 
     result
   end
@@ -717,7 +915,10 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
       the message naming the reason, so its policy, a try or On error
       decides what the client gets. A bypassing pipeline's body steps are
       skipped with the reason, as before, and the message goes on as it
-      came; a Validate in it still fails.
+      came; a Validate in it still fails;
+    * the body is over the instance's ceiling on a held body (`:ceiling`,
+      a coded body that decodes past it): refused as one read past it is
+      (`refused/5`), whatever the pipelines' `over_limit` and the steps.
 
   The phase runs without the body (`Runner.run_body/6`'s `unheld:`, and
   `refused:` for the refusing pipelines) and the result is
@@ -741,6 +942,13 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
       %Unheld{kind: :absent} = unheld ->
         run_without_body(pipelines, side, unheld.reason, content_type, exchange, bodiless: true)
+
+      # Past the ceiling (a coded body that decodes past it): refused
+      # whatever the steps did, as a body read past it is (`refused/5`).
+      %Unheld{cause: :ceiling} = unheld ->
+        pipelines
+        |> refuse_unheld(side, unheld, content_type, exchange, true)
+        |> past_ceiling(%{ceiling?: true}, side, unheld)
 
       %Unheld{} = unheld ->
         refuse_unheld(pipelines, side, unheld, content_type, exchange, false)
@@ -780,10 +988,54 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   @spec refused([map()], side(), hold(), String.t() | nil, PipelineHook.exchange() | nil) ::
           {:unchanged, step_outcomes(), PipelineHook.exchange()}
   def refused(pipelines, side, hold, content_type, exchange) do
+    unheld = Unheld.over_hold(hold, side)
+
     pipelines
     |> pipelines_for(side)
-    |> refuse_unheld(side, Unheld.over_hold(hold, side), content_type, exchange, true)
+    |> refuse_unheld(side, unheld, content_type, exchange, true)
+    |> past_ceiling(hold, side, unheld)
   end
+
+  # Over the ceiling the body is refused whatever the steps did: the
+  # pipelines' steps ran (an On error or a catch may shape the answer), but
+  # when they left no stop, or one that answers 2xx or 3xx, the codec
+  # refuses itself, with the refusal's status (413, 502), since what was
+  # read of the body is gone and nothing can go on.
+  defp past_ceiling({:unchanged, outcomes, exchange}, %{ceiling?: true}, side, unheld) do
+    exchange =
+      if refusing_stop?(exchange && Map.get(exchange, :stop)),
+        do: exchange,
+        else: codec_refusal(exchange, unheld, side)
+
+    {:unchanged, outcomes, exchange}
+  end
+
+  defp past_ceiling(result, _hold, _side, _unheld), do: result
+
+  @doc """
+  The exchange with the stop of a body the codec refuses itself, with
+  `unheld`'s error type, message, status and `Retry-After`
+  (`PipelineHook.refused_phase/5`): one past the ceiling that the steps
+  left going on, or one whose spool lost bytes it had taken.
+  """
+  @spec codec_refusal(PipelineHook.exchange() | nil, Unheld.t(), side()) ::
+          PipelineHook.exchange()
+  def codec_refusal(exchange, %Unheld{} = unheld, side) do
+    PipelineHook.refused_phase(
+      exchange,
+      Unheld.error_type(unheld),
+      unheld.message,
+      Unheld.status(unheld, side),
+      retry_after_ms: Unheld.retry_after_ms(unheld, side)
+    )
+  end
+
+  defp refusing_stop?(%{status: :error}), do: true
+
+  defp refusing_stop?(%{status: :respond, answer: %{status: status}}) when is_integer(status),
+    do: status >= 400
+
+  defp refusing_stop?(_stop), do: false
 
   @doc "The status a refused body asks for: 413 for a request body, 502 for a response body."
   @spec refused_status(side()) :: 413 | 502
@@ -812,6 +1064,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
         type: Unheld.error_type(unheld),
         message: unheld.message,
         status: Unheld.status(unheld, side),
+        retry_after_ms: Unheld.retry_after_ms(unheld, side),
         pipelines: ids
       }
     ]
@@ -910,12 +1163,12 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   end
 
   @doc """
-  Why a body was not held: "body over the limit" when the hold is a
-  pipeline's, "body over the cap" when it is the tenant's.
+  Why a body was not held, in `Unheld.over_hold/2`'s wording: "body over
+  the ceiling" at the instance's ceiling, "body over the limit" when the
+  hold is a pipeline's, "body over the cap" when it is the tenant's.
   """
   @spec over_body_reason(hold() | pos_integer()) :: String.t()
-  def over_body_reason(%{source: {:pipeline, _}}), do: "body over the limit"
-  def over_body_reason(_hold), do: "body over the cap"
+  def over_body_reason(hold), do: Unheld.over_hold(hold, :request).reason
 
   defp over_reason(%{source: {:pipeline, _}}), do: @over_limit
   defp over_reason(_hold), do: @over_cap
@@ -939,12 +1192,13 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   `content-encoding`, or `identity`), since there is no streaming encoder
   to put a coding back. A hold that refuses a body over a pipeline's
   limit (`hold:`, from `hold_cap/3`) holds too: a streamed body is never
-  measured against it. An unlimited one (`cap: :infinity`, a pipeline's
-  `body_max_bytes` of 0) does not: no body is over it, so there is nothing
-  to refuse. Its refusal still covers a held body the codec cannot keep
-  in memory (`cap_bytes/1`), which a streamed body never is. Since the
-  largest limit sets the hold, a cascade with one pipeline at 0 refuses
-  nothing, whatever the other pipelines' limits. `{:stream, plan}` or
+  measured against it. A hold at the instance's ceiling (`ceiling?`, a
+  pipeline's `body_max_bytes` of 0) does not: the ceiling bounds what is
+  held, not what streams through. Since the largest limit sets the hold, a
+  cascade with one pipeline at 0 streams, whatever the other pipelines'
+  limits. A hold raised past the number for an all-handle pipeline
+  decides by its `number`; one raised for a pipeline that warns
+  (`warn?`) always holds. `{:stream, plan}` or
   `{:hold, reason}`; the codec asks this only for a body it would
   otherwise hold.
   """
@@ -957,8 +1211,26 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           keyword()
         ) :: {:stream, map()} | {:hold, String.t()}
   def stream_or_hold(pipelines, side, content_encoding, content_type, exchange, opts \\ []) do
-    case {Compression.normalize_encoding(content_encoding), Keyword.get(opts, :hold)} do
-      {"identity", %{over_limit: :refuse, cap: cap}} when cap != :infinity ->
+    # A hold raised for an all-handle pipeline decides by the number it
+    # carries, as the hold would have been without it.
+    hold =
+      case Keyword.get(opts, :hold) do
+        %{warn?: true} = hold -> hold
+        %{number: number} -> number
+        hold -> hold
+      end
+
+    case {Compression.normalize_encoding(content_encoding), hold} do
+      # A pipeline that warns measures every body against the number, so
+      # every body is held whole for it.
+      {_coding, %{warn?: true}} ->
+        {:hold, "a pipeline warns on bodies over its limit"}
+
+      # The ceiling bounds what is held, not what streams through.
+      {"identity", %{ceiling?: true}} ->
+        PipelineHook.plan_body(pipelines, phase(side), exchange, content_type)
+
+      {"identity", %{over_limit: :refuse}} ->
         {:hold, "a pipeline refuses bodies over its limit"}
 
       {"identity", _hold} ->
@@ -1161,7 +1433,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   end
 
   defp rewritable(coding) when coding in @rewritable_codings, do: :ok
-  defp rewritable(coding), do: {:skip, "content-encoding #{inspect(coding)} cannot be decoded"}
+  defp rewritable(coding), do: {:skip, Unheld.coding(coding).reason}
 
   # Decoded within the cap, as a handle: an identity entity is its own
   # decoded body (a file stays unread); a coded one is decoded chunk by
@@ -1192,8 +1464,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
         case reason do
           :over_cap -> {:skip, over_body_reason(hold)}
-          :spool_failed -> {:skip, "spool failed"}
-          other -> {:skip, "body cannot be decoded (#{inspect(other)})"}
+          cause when cause in [:spool_failed, :disk_budget] -> {:skip, Unheld.spool(cause).reason}
+          other -> {:skip, Unheld.undecodable(other).reason}
         end
     end
   end
@@ -1203,7 +1475,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
       {:ok, decoded} when byte_size(decoded) > cap -> {:skip, over_body_reason(hold)}
       {:ok, decoded} -> {:ok, {:inline, decoded}}
       {:error, :decompressed_too_large} -> {:skip, over_body_reason(hold)}
-      {:error, reason} -> {:skip, "body cannot be decoded (#{inspect(reason)})"}
+      {:error, reason} -> {:skip, Unheld.undecodable(reason).reason}
     end
   end
 
@@ -1213,12 +1485,18 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp decode_into(chunks, stream, spool, cap) do
     {result, stream} =
       Enum.reduce_while(chunks, {{:ok, spool}, stream}, fn chunk, {{:ok, spool}, stream} ->
-        left = if cap == :infinity, do: :infinity, else: cap - BodySpool.size(spool)
+        left = cap - BodySpool.size(spool)
+        out_cap = chunk_output_cap(left)
 
-        case Compression.streaming_decompress_chunk_capped(stream, chunk, chunk_output_cap(left)) do
-          {:ok, decoded, stream} -> spool |> feed_decoded(decoded, cap) |> step(stream)
-          {:capped, _prefix, stream} -> {:halt, {{:error, capped_reason(cap), spool}, stream}}
-          {:error, reason} -> {:halt, {{:error, reason, spool}, stream}}
+        case Compression.streaming_decompress_chunk_capped(stream, chunk, out_cap) do
+          {:ok, decoded, stream} ->
+            spool |> feed_decoded(decoded, cap) |> step(stream)
+
+          {:capped, _prefix, stream} ->
+            {:halt, {{:error, capped_reason(left, out_cap), spool}, stream}}
+
+          {:error, reason} ->
+            {:halt, {{:error, reason, spool}, stream}}
         end
       end)
 
@@ -1231,14 +1509,16 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
   defp step({cont_or_halt, result}, stream), do: {cont_or_halt, {result, stream}}
 
-  # What one input chunk may decode to: what the cap leaves, and with no
-  # cap `Defaults.in_memory_hold_max_bytes/0` (the output is in memory until
-  # fed to the spool; more from one chunk is a decompression bomb).
-  defp chunk_output_cap(:infinity), do: Defaults.in_memory_hold_max_bytes()
-  defp chunk_output_cap(left), do: max(left, 1)
+  # What one input chunk may decode to: what the cap leaves, at most
+  # `Defaults.in_memory_hold_max_bytes/0` (the output is in memory until
+  # fed to the spool; more from one chunk is a decompression bomb, whatever
+  # the cap, which may be the ceiling's gigabyte).
+  defp chunk_output_cap(left), do: left |> max(1) |> min(Defaults.in_memory_hold_max_bytes())
 
-  defp capped_reason(:infinity), do: :inflates_too_far
-  defp capped_reason(_cap), do: :over_cap
+  # Capped at what the cap left: over the cap; capped below it: one chunk
+  # inflated too far.
+  defp capped_reason(left, out_cap) when out_cap >= left, do: :over_cap
+  defp capped_reason(_left, _out_cap), do: :inflates_too_far
 
   defp feed_decoded(spool, decoded, cap) do
     case BodySpool.feed(spool, decoded) do
@@ -1247,15 +1527,15 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
           do: {:halt, {:error, :over_cap, spool}},
           else: {:cont, {:ok, spool}}
 
-      {:error, :spool_failed, _recovered} ->
-        {:halt, {:error, :spool_failed, spool}}
+      {:error, cause, _recovered} ->
+        {:halt, {:error, cause, spool}}
     end
   end
 
   defp spooled(spool) do
     case BodySpool.to_body(spool) do
       {:ok, body} -> {:ok, body}
-      {:error, :spool_failed} -> {:skip, "spool failed"}
+      {:error, :spool_failed} -> {:skip, Unheld.spool_failed().reason}
     end
   end
 

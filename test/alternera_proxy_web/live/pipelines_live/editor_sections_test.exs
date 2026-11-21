@@ -829,32 +829,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
       assert stored(pipeline, tenant).body_max_bytes == 4096
     end
 
-    test "a limit above the in-memory hold with bypass is shown as an error and not saved", %{
-      conn: conn,
-      tenant: tenant
-    } do
+    test "a limit above the in-memory hold saves with bypass", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{body_max_bytes: 4096})
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
       over = Defaults.in_memory_hold_max_bytes() + 1
       params = %{"body_max_bytes" => "#{over}", "over_limit" => "bypass"}
 
-      # The test env runs at `level: :none`.
-      raise_module_level(AlterneraProxyWeb.PipelinesLive.Editor, :error)
-
       view
       |> form("#pipeline-editor-form", %{"pipeline" => params})
       |> render_change()
 
-      assert has_element?(view, "#pipeline_over_limit-error", "Over the limit")
+      refute has_element?(view, "#pipeline_over_limit-error")
 
-      log = capture_log(fn -> save(view, pipeline, params) end)
-
-      assert log =~ "Failed to update pipeline"
-      assert has_element?(view, "#pipeline-editor-save-error", "Over limit")
+      save(view, pipeline, params)
 
       stored = stored(pipeline, tenant)
-      assert stored.body_max_bytes == 4096
-      assert stored.over_limit == "refuse"
+      assert stored.body_max_bytes == over
+      assert stored.over_limit == "bypass"
     end
   end
 end

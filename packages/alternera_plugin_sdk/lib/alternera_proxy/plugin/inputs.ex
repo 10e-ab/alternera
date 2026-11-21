@@ -42,7 +42,12 @@ defmodule AlterneraProxy.Plugin.Inputs do
   the proxy's test suite sets) a read, a scratch write or a returned write
   the signature does not declare by its exact location (or within a part
   entry of its kind) raises: a plugin's own tests then show a signature that
-  under-declares. Outside it the exact check costs nothing.
+  under-declares; a `reads_any` step's other reads go through, but not a
+  body it neither names nor was handed as its phase's own. Outside it the exact check costs nothing, but a
+  body is another matter in every mode: the host's view carries only the
+  bodies the signature reads or writes, besides the phase's own
+  (`Signature.bodies/1`, `Location.only_bodies/2`), so reading another
+  finds nothing.
   """
 
   alias AlterneraProxy.Plugin.CallAdapter
@@ -111,7 +116,10 @@ defmodule AlterneraProxy.Plugin.Inputs do
   def strict?, do: Application.get_env(:alternera_plugin_sdk, :strict_inputs, false) == true
 
   @doc "Reads `location` (`Location.read/2`)."
-  @spec read(t(), Location.t()) :: {:ok, term()} | :missing | {:error, String.t()}
+  @spec read(t(), Location.t()) ::
+          {:ok, term()}
+          | :missing
+          | {:error, String.t() | {:claim_refused, :busy | :size, String.t()}}
   def read(%__MODULE__{} = inputs, location) do
     declared!(inputs, :reads, location)
     Location.read(location, inputs.view)
@@ -263,8 +271,29 @@ defmodule AlterneraProxy.Plugin.Inputs do
 
   defp declared!(%__MODULE__{strict?: false}, _kind, _location), do: :ok
 
-  defp declared!(%__MODULE__{signature: %Signature{reads_any: true}}, :reads, _location),
-    do: :ok
+  # A `reads_any` step reads anything of the exchange but a body it does
+  # not name: the host hands it only those and its phase's own
+  # (`Location.only_bodies/2`), so a body neither named nor in the view is
+  # one the signature under-declares.
+  defp declared!(
+         %__MODULE__{signature: %Signature{reads_any: true} = signature} = inputs,
+         :reads,
+         location
+       ) do
+    case Location.body(location) do
+      nil ->
+        :ok
+
+      body ->
+        unless body in Signature.bodies(signature) or Map.get(inputs.view, body) != nil do
+          raise ArgumentError,
+                "Inputs: the #{describe(location)} is not in the step's signature (reads): " <>
+                  "a reads_any step names each body it reads"
+        end
+
+        :ok
+    end
+  end
 
   defp declared!(%__MODULE__{signature: signature}, kind, location) do
     unless Enum.any?(Map.fetch!(signature, kind), &covers?(&1.location, location)) do

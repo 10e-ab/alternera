@@ -30,6 +30,9 @@ A Script step has a **mode**, chosen at the top of its configuration:
 
 - **Full body**: the whole body is read first, up to the tenant's limit,
   and the script runs once on `res.body` (`req.body` on the request).
+  A script that only maps the records of its own JSON array, as the
+  starter writes it, runs per record instead, with the same result
+  ([Full body scripts that map records](#full-body-scripts-that-map-records)).
 - **Stream**: the body is never held whole. The script defines
   `each(item)`, called for every element of a JSON array as it arrives
   ([a script per record](#a-script-per-record)), and may define `head`
@@ -384,6 +387,15 @@ order through `json.encode`; keys the script adds come after the
 original ones. A table a script builds itself is an array when its keys
 are exactly 1..n and an object otherwise, and an empty one is an object.
 
+`json.decode` builds the tables a part at a time, as the script reads
+them: an object or array stays as its text until the script first
+touches it, and one it never touches goes back out through
+`json.encode` as it came, written again in compact form. A script that
+reads a few fields of a large body uses little more memory than the body
+itself; one that reads every record builds them all, as it must. For
+such a script `json.decode(s, {lazy = false})` builds every table at
+once, which takes less time when all of them are read anyway.
+
 `tonumber` returns an integer for integer text (`tonumber("42")` is `42`,
 and `json.encode` writes `42`), as Lua 5.3 does; decimal and exponent
 text stays a float.
@@ -411,6 +423,7 @@ gets helpers:
 | `random.seed(v)` | Seeds the random helpers, `uuid()` included, from `v` (text or a number) for the rest of the run: the same `v` gives the same values, so `random.seed(req.path)` is random but stable per path |
 | `json.null` | JSON null |
 | `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
+| `json.decode(s, { lazy = false })` | The same, every table built at once instead of when the script first reads it |
 | `json.encode(v, { omit_nulls = "objects", omit_empty = true })` | The same, leaving things out. `omit_nulls` says where a null is dropped: `"none"` (as when left out) keeps every null, `"objects"` drops an object key whose value is null, `"arrays"` a null element of an array, `"all"` both. `omit_empty = true` then also drops an object or array left empty (or empty to begin with), innermost first, so `{"status": "UP", "error": {"type": null}}` with both becomes `{"status": "UP"}`. The value itself always stays, `{}` at worst. A starter writes both options with their defaults, so they are in view |
 
 A mapping that turns each element of the `resultSet1` array into an
@@ -665,7 +678,7 @@ gets.
   ends for a script with `tail`, again at most 16 MiB; the array itself
   still streams. `head` runs after the code outside the functions,
   before the first record, and what it sets survives the reset every
-  1,000 records below. Both need an array inside the body; a script
+  50 records below. Both need an array inside the body; a script
   that defines one without it is refused, and with `as = "$"` `tail` is
   refused and `head` may only set locals (it must return `nil`). The
   starter writes them for the keys of its sample. Which keys each gets
@@ -675,7 +688,7 @@ gets.
   to `head` in the first and to `tail` in the second.
 - A body that is neither a JSON array nor XML goes on unchanged, and the
   step is recorded as skipped.
-- Every 1,000 records the script goes back to the state it had just
+- Every 50 records the script goes back to the state it had just
   after its top-level code (and `head`) ran: what they set stays,
   changes `each` made are lost. Do not count or collect across records in
   globals; `tail` gets the counts in `stats`.
@@ -693,6 +706,53 @@ gets.
   reset. The execution records the step failed with its type
   (`script_error`, `timeout`), as described in
   [Streaming the body](pipelines.md#streaming-the-body).
+
+### Full body scripts that map records
+
+A Full body script of this shape, the one the starter writes for an
+array body, runs per record on its own, as a record script does:
+
+```lua
+local input = json.decode(res.body)
+local output = map(input, function(r)
+  return obj("id", r.Id, "price", r.Price)
+end)
+return json.encode(output)
+```
+
+It may also return `json.encode(map(input, …))` directly, or decode
+inside the `map`. A loop that edits each record in place and encodes
+the same array runs per record too:
+
+```lua
+local records = json.decode(res.body)
+for _, r in ipairs(records) do
+  r.seen = true
+end
+return json.encode(records)
+```
+
+as long as the loop always runs to its end (no `break`, no `return`),
+never replaces its record (`r = …`) and does not use the index. The
+body is still held whole, but its records are
+decoded one at a time and the script's memory goes back to where it was
+every 50 records, which on a large body is faster and takes far less
+memory: the proxy reserves about 6 times the body for such a run,
+against 22 times for a script that decodes the whole body. The result
+is the one the script gives run once: the same bytes, the same errors
+and lines, no record counts.
+
+It only happens when nothing can differ: the step writes its own body
+and has no **To** rows, the script does nothing else at its top level
+and calls no pipeline, and the function takes one parameter (no index)
+and uses only its own locals, the helpers and the standard libraries.
+A function that reads `input`, `res`, `vars` or a variable of the
+script's outside it, or sets a global, runs the script as written. So
+does a body that is not a JSON array, and one whose records average
+more than 1 KiB, where decoding only what the script reads is cheaper.
+A record that changes something every record shares (a field of
+`string`, or of a `null` value in its record) is noticed at the next
+reset, and the script then runs as written too.
 
 ## Limits and failures
 
@@ -725,7 +785,13 @@ gone in the next. A call has limits:
 A script stopped by its time fails with `timeout`; one stopped by the
 memory limit or by a runtime error (reported with its line, `line 3:
 …`) fails with `script_error`; a result its target cannot take fails
-with `invalid_result`, with the message above. The step's
+with `invalid_result`, with the message above. Before it starts, a
+script reserves ten times the size of what it takes in (bodies,
+variables, step outputs), at least 8 MiB, against the proxy's
+[memory bound](pipelines.md#body-size); when the proxy has no room for
+that within a second the script does not run and fails with
+`memory_limit` (503 with a `Retry-After` for a request, 502 for a
+response), and when it could never fit, with `body_too_large`. The step's
 [On failure](pipelines.md#when-a-step-fails) decides what follows; its
 target is left as it was. The [execution](pipelines.md#step-outcomes)
 records the type and the message, and the proxy's log names the tenant,

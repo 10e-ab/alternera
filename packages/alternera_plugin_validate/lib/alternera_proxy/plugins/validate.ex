@@ -83,6 +83,12 @@ defmodule AlterneraProxy.Plugins.Validate do
   @max_message_bytes 2_000
   @shown_errors 10
 
+  # Measured with `Plugin.Provisional.HeapPeak` on 8 MB of JSON objects: a
+  # parse and a schema check peak at 11 times the body. The runner claims
+  # this much before the step runs (`Plugin.memory_factor/1`).
+  @impl true
+  def memory_factor(_settings), do: 14
+
   @impl true
   def init(settings) when is_map(settings) do
     with :ok <- known_keys(settings),

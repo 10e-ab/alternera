@@ -550,6 +550,29 @@ defmodule AlterneraProxy.Plugin do
   `use`: the refusals' statuses when its `on_refusal` is
   `skip_to_after`, else none.
 
+  ## The memory a step takes
+
+  The optional `memory_factor/1` says, for the stored settings, how many
+  bytes of memory a step of the plugin takes at its peak per byte of the
+  bodies it loads (its own and those its view carries), as a whole
+  number. Before such a step runs on bodies over the inline threshold the
+  runner claims that much from the application's held-bytes budget, and
+  waits for room or refuses the step when there is none (`memory_limit`,
+  `body_too_large`), so the figure is what keeps many large steps at once
+  within the machine's memory. It is an estimate, not a bound: the step's
+  heap limit (`Provisional.StepHeap`) stops a step that runs past it. A
+  plugin without the callback is claimed for at the application's
+  default. The factor may read only fields a Configuration step cannot
+  set (`configurable: false`): it is read once from the stored settings
+  when the pipeline is prepared, not from the settings a step is filled
+  with as it runs. Measure a plugin's own
+  figure on the step's outcome (`memory_peak_bytes`, from
+  `Provisional.HeapPeak`) on a body of a few megabytes, where the
+  process's fixed size no longer counts, and round it up. A step that
+  takes its body as a handle (`body_handles:`) loads none, and a plugin
+  that runs its work in a heap of its own (the Script sandbox) claims
+  through `Plugin.Host.claim_held_bytes/2` with its own factor.
+
   A plain reference resolves when the step runs, never in `init/1` or
   `load/1`. A secret reference is checked then and left as written: no
   step ever sees a secret's value, which goes in where the request is
@@ -870,6 +893,7 @@ defmodule AlterneraProxy.Plugin do
   @callback responses(settings()) :: responses()
   @callback output_keys(settings()) :: %{String.t() => [String.t()]}
   @callback on_error() :: :fail | :continue
+  @callback memory_factor(settings()) :: pos_integer()
   @doc """
   Warnings about a step's settings that only the plugin's outside world
   can give, shown when the pipeline is saved and never refusing it: a
@@ -967,6 +991,7 @@ defmodule AlterneraProxy.Plugin do
                       responses: 1,
                       output_keys: 1,
                       on_error: 0,
+                      memory_factor: 1,
                       save_warnings: 2,
                       variable_readers: 1,
                       variables_changed: 1

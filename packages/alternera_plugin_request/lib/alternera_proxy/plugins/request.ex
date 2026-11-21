@@ -753,7 +753,7 @@ defmodule AlterneraProxy.Plugins.Request do
         {:ok, [], would_call(inputs, opts)}
 
       true ->
-        run(inputs, opts, context)
+        run(inputs, Map.put(opts, :phase, Map.get(context, :phase)), context)
     end
   end
 
@@ -873,6 +873,9 @@ defmodule AlterneraProxy.Plugins.Request do
 
         {:error, _type, message} ->
           {"(#{message})", nil, nil}
+
+        {:error, _type, message, _extras} ->
+          {"(#{message})", nil, nil}
       end
 
     with_marks(
@@ -968,7 +971,7 @@ defmodule AlterneraProxy.Plugins.Request do
   # (`references`).
   defp resolve_call(inputs, opts) do
     with {:ok, path} <- resolve_path(inputs, opts),
-         {:ok, body, content_type} <- outgoing_body(inputs, opts.source) do
+         {:ok, body, content_type} <- outgoing_body(inputs, opts) do
       {:ok,
        %{
          method: opts.method,
@@ -1256,12 +1259,12 @@ defmodule AlterneraProxy.Plugins.Request do
   # encoded too (`x/y` goes out as `x%2Fy`, decision D4).
   defp encode_segment(value), do: URI.encode(value, &URI.char_unreserved?/1)
 
-  defp outgoing_body(_inputs, nil), do: {:ok, <<>>, nil}
+  defp outgoing_body(_inputs, %{source: nil}), do: {:ok, <<>>, nil}
 
   # A whole body held in a file goes as its handle: `ForwardCall` sends it
   # a chunk at a time. The file is the exchange's held body, released by
   # the codec that spooled it, never by the call.
-  defp outgoing_body(inputs, source) do
+  defp outgoing_body(inputs, %{source: source} = opts) do
     case Inputs.read(inputs, source) do
       {:ok, {:file, _path, _size} = body} ->
         {:ok, body, nil}
@@ -1274,6 +1277,13 @@ defmodule AlterneraProxy.Plugins.Request do
 
       :missing ->
         {:ok, <<>>, nil}
+
+      # No room to read a JSON path of a spooled body: the application's
+      # load (503 with a `Retry-After` for a request) or a body that could
+      # never fit, answered as the application answers its own.
+      {:error, {:claim_refused, kind, message}} ->
+        {type, extras} = Map.pop!(Host.claim_refusal(kind, Map.get(opts, :phase)), :type)
+        {:error, type, "the #{Location.describe(source)} cannot be read: #{message}", extras}
 
       {:error, reason} ->
         {:error, "invalid_source", "the #{Location.describe(source)} cannot be read: #{reason}"}

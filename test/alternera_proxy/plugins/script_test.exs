@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.Cache
@@ -83,7 +84,8 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
                omit: %{nulls: nil, empty: false},
                hooks: [],
                keep_head: false,
-               mode: :full_body
+               mode: :full_body,
+               auto_stream: nil
              }
 
       assert ScriptStep.requirements(opts) == [:request_body]
@@ -675,6 +677,223 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       assert {:error, :script_error, "line 1: json.decode: " <> _} =
                capture(fn -> run("return json.encode(json.decode(res.body))", "<xml/>") end)
     end
+
+    test "json.decode keeps key order, the first of a repeated key, nulls and scalars" do
+      text =
+        ~s({"z": 1, "a": [1.5, -2, "é ✓", null, true, {}], "z": 9, "n": null, ) <>
+          ~s("o": {"y": [], "x": {"w": "\\u0041\\n"}}} \n )
+
+      assert encode("json.decode(res.body)", text) ==
+               ~s({"z":1,"a":[1.5,-2,"é ✓",null,true,{}],"n":null,"o":{"y":[],"x":{"w":"A\\n"}}})
+
+      assert encode("arr(json.decode(' 42 '), json.decode('\"s\"'), json.decode('null'))") ==
+               ~s([42,"s",null])
+
+      assert encode("arr(json.decode('null') == json.null)") == "[true]"
+    end
+
+    test "json.encode writes from the tables what the JSON term would encode to" do
+      text =
+        ~s({"z": 1, "a": [1.5, -2, "é ✓", null, true, {}, [], {"k": [null]}], "z": 9, ) <>
+          ~s("n": null, "o": {"y": [], "x": {"w": "\\u0041\\n</"}}, "b": false, "big": 12345678901234567890})
+
+      {:ok, prepared} = Lua.prepare("return 1")
+      markers = Lua.markers(prepared.state)
+      {:ok, value, st} = Lua.decode_to_lua(text, prepared.state, markers)
+
+      assert Lua.encode_lua(value, st, markers, 1_000_000) ==
+               value |> Lua.from_lua(st, markers, 1_000_000) |> JsonPath.encode!()
+
+      assert catch_throw(Lua.encode_lua(value, st, markers, 10)) == {:too_large, 10}
+
+      # Keys a script adds come after the recorded ones; a sparse array
+      # fills its holes with null.
+      source = """
+      local t = json.decode(res.body)
+      t.added = {3, 4}
+      t.z = nil
+      t.a[12] = "far"
+      return json.encode(t)
+      """
+
+      assert result(source, text) ==
+               ~s({"a":[1.5,-2,"é ✓",null,true,{},[],{"k":[null]},null,null,null,"far"],) <>
+                 ~s("n":null,"o":{"y":[],"x":{"w":"A\\n</"}},"b":false,"big":12345678901234567890,) <>
+                 ~s("added":[3,4]})
+    end
+
+    test "json.decode builds a table's level only when the script touches it" do
+      {:ok, prepared} = Lua.prepare("return 1")
+      markers = Lua.markers(prepared.state)
+      long = String.duplicate("x", 1_024)
+
+      text =
+        ~s({"a": [3, 1, "#{long}"], "o": {"x": 1, "y": {"z": "#{long}"}}, "s": "t", "b": [1]})
+
+      {:ok, root, st} = Lua.decode_lazy(text, prepared.state, markers)
+
+      assert map_size(:luerl.get_private(:json_lazy, st)) == 1
+      assert {["t"], st} = Lua.lua_lazy_index([root, "s"], st)
+      # The root is built, and "b", under 1,024 bytes, with it; "a" and "o"
+      # are still text.
+      assert map_size(:luerl.get_private(:json_lazy, st)) == 2
+
+      assert Lua.encode_lua(root, st, markers, 10_000) ==
+               ~s({"a":[3,1,"#{long}"],"o":{"x":1,"y":{"z":"#{long}"}},"s":"t","b":[1]})
+    end
+
+    test "an array of small records builds the records touched, then the rest at once" do
+      {:ok, prepared} = Lua.prepare("return 1")
+      markers = Lua.markers(prepared.state)
+      text = records_text(40)
+
+      {:ok, root, st} = Lua.decode_lazy(text, prepared.state, markers)
+      {[first], st} = Lua.lua_lazy_index([root, 1], st)
+      # The array's level is built with all 40 records still text.
+      assert map_size(:luerl.get_private(:json_lazy, st)) == 40
+      assert {[1], st} = Lua.lua_lazy_index([first, "id"], st)
+      assert map_size(:luerl.get_private(:json_lazy, st)) == 39
+
+      st =
+        Enum.reduce(2..15, st, fn i, st ->
+          record = :luerl_heap.raw_get_table_key(root, i, st)
+          {[^i], st} = Lua.lua_lazy_index([record, "id"], st)
+          st
+        end)
+
+      assert map_size(:luerl.get_private(:json_lazy, st)) == 25
+      record = :luerl_heap.raw_get_table_key(root, 16, st)
+      assert {[16], st} = Lua.lua_lazy_index([record, "id"], st)
+      # The sixteenth touch builds every record left.
+      assert :luerl.get_private(:json_lazy, st) == %{}
+      assert Lua.encode_lua(root, st, markers, 100_000) == text
+    end
+
+    test "records built at once keep the tables the script holds, its edits and key order" do
+      source = """
+      local t = json.decode(res.body)
+      local r20 = t[20]
+      t[2].name = "x"
+      local n = 0
+      for i = 1, 16 do n = n + t[i].id end
+      local same = r20 == t[20]
+      r20.id = 2000
+      return json.encode(arr(n, same, t[2], t[20], t[40]))
+      """
+
+      assert result(source, records_text(40)) ==
+               ~s([136,true,{"id":2,"name":"x","tags":["a"],"z":1,"a":2},) <>
+                 ~s({"id":2000,"name":"n 20","tags":["a"],"z":1,"a":2},) <>
+                 ~s({"id":40,"name":"n 40","tags":["a"],"z":1,"a":2}])
+    end
+
+    test "records built at once inside a pcall that fails keep its edits, as Lua does" do
+      source = """
+      local t = json.decode(res.body)
+      pcall(function()
+        for i = 1, 16 do t[i].id = 0 end
+        error("no")
+      end)
+      t[3].name = "y"
+      return json.encode(t)
+      """
+
+      expected =
+        Enum.reduce(1..16, records_text(40), fn i, text ->
+          String.replace(text, ~s({"id":#{i},), ~s({"id":0,))
+        end)
+
+      assert result(source, records_text(40)) ==
+               String.replace(expected, ~s("name":"n 3"), ~s("name":"y"))
+    end
+
+    test "json.decode with lazy = false builds every table at once, and reads the same" do
+      body = ~s({"a": [3, 1, 2], "o": {"x": 1, "y": {"z": 2}}, "s": "t"})
+
+      for lazy <- ["true", "false"] do
+        source = """
+        local t = json.decode(res.body, {lazy = #{lazy}})
+        t.o.y.z = 5
+        return json.encode(arr(#t.a, t, rawget(t.o, 'x')))
+        """
+
+        assert result(source, body) == ~s([3,{"a":[3,1,2],"o":{"x":1,"y":{"z":5}},"s":"t"},1]),
+               lazy
+      end
+
+      assert {:error, :script_error, "line 1: json.decode: lazy must be true or false"} =
+               capture(fn -> run("return json.decode(res.body, {lazy = 'no'})", body) end)
+    end
+
+    test "a lazy table is read whole by os.time and as options, and counted as a built one" do
+      pad = String.duplicate(" ", 1_024)
+      date = ~s({"year": 2026, "month": 11, "day": 20, "hour": 0#{pad}})
+      assert result("return tostring(os.time(json.decode(res.body)))", date) == "1795132800"
+
+      opts = ~s({"omit_nulls": "objects", "omit_empty": true#{pad}})
+
+      source = """
+      local opts = json.decode(res.body)
+      return json.encode(obj("a", json.null, "b", obj()), opts)
+      """
+
+      assert result(source, opts) == "{}"
+
+      assert {:error, :script_error, "line 1: json.decode: the option lazy cannot be a table"} =
+               capture(fn ->
+                 run(
+                   "return json.decode('[1]', json.decode(res.body))",
+                   ~s({"lazy": [1, 2#{pad}]})
+                 )
+               end)
+
+      # Spacing and numbers in the text are not counted against the string
+      # cap; only strings and keys are, as in tables.
+      {:ok, prepared} = Lua.prepare("return 1")
+      markers = Lua.markers(prepared.state)
+      text = ~s({"k": [#{Enum.join(1..200, ", ")}]})
+      {:ok, value, st} = Lua.decode_lazy(text, prepared.state, markers)
+      {:ok, eager, eager_st} = Lua.decode_to_lua(text, prepared.state, markers)
+      assert Lua.encode_lua(value, st, markers, 1) == Lua.encode_lua(eager, eager_st, markers, 1)
+      assert Lua.from_lua(value, st, markers, 1) == Lua.from_lua(eager, eager_st, markers, 1)
+    end
+
+    test "a decoded table reads the same however the script reaches it" do
+      body = ~s({"a": [3, 1, 2], "o": {"x": 1, "y": {"z": 2}}, "s": "t"})
+
+      cases = [
+        {"arr(#t.a, t.o.y.z, t.s, t.missing == nil)", ~s([3,2,"t",true])},
+        {"(function() local ks = {} for k in pairs(t.o) do ks[#ks + 1] = k end " <>
+           "table.sort(ks) return ks end)()", ~s(["x","y"])},
+        {"(function() local s = 0 for _, v in ipairs(t.a) do s = s + v end return s end)()", "6"},
+        {"arr(next(t.o) ~= nil, rawget(t.o, 'x'), rawlen(t.a), \#{table.unpack(t.a)})",
+         "[true,1,3,3]"},
+        {"(function() table.sort(t.a) table.insert(t.a, 9) table.remove(t.a, 1) " <>
+           "return table.concat(t.a, ',') end)()", ~s("2,3,9")},
+        {"merge(t.o, {w = 1})", ~s({"x":1,"y":{"z":2},"w":1})},
+        {"(function() setmetatable(t.o, {}) return t.o.x end)()", "1"},
+        {"arr(getmetatable(t.o) == json.object, getmetatable(t.a) == json.array)", "[true,true]"},
+        {"map(t.a, function(v) return v * 2 end)", "[6,2,4]"},
+        {"(function() t.o.y.z = 5 t.n = 1 return t end)()",
+         ~s({"a":[3,1,2],"o":{"x":1,"y":{"z":5}},"s":"t","n":1})},
+        {"(function() pcall(function() local _ = t.o.x error('boom') end) return t end)()",
+         ~s({"a":[3,1,2],"o":{"x":1,"y":{"z":2}},"s":"t"})},
+        {"(function() t.s = nil return t end)()", ~s({"a":[3,1,2],"o":{"x":1,"y":{"z":2}}})}
+      ]
+
+      for {expression, expected} <- cases do
+        source = "local t = json.decode(res.body)\nreturn json.encode(#{expression})"
+        assert result(source, body) == expected, expression
+      end
+    end
+
+    test "json.decode refuses text after the value, a cut value and a bad byte" do
+      for text <- ["[1] x", "{\"a\": [1, 2", "[1, ]", "{\"a\" 1}", <<?", 0xFF, ?">>] do
+        assert {:error, :script_error, "line 1: json.decode: " <> _} =
+                 capture(fn -> run("return json.decode(res.body)", text) end),
+               inspect(text)
+      end
+    end
   end
 
   describe "errors" do
@@ -982,7 +1201,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
       assert StepHeap.max_words(0) == 16 * 1024 * 1024
       assert StepHeap.max_words(2_000_000) == 32_000_000
       assert Sandbox.min_heap_words(10, 1_000_000) == 4_096
-      assert Sandbox.min_heap_words(100_000, 1_000_000) == 200_000
+      assert Sandbox.min_heap_words(100_000, 1_000_000) == 25_000
       assert Sandbox.min_heap_words(10_000_000, 1_000_000) == 500_000
     end
   end
@@ -1131,5 +1350,16 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
   defp capture(fun) do
     {result, _log} = with_log(fun)
     result
+  end
+
+  # Records of a few fields, keys out of alphabetical order, the whole over
+  # 1,024 bytes so that json.decode leaves the array lazy.
+  defp records_text(count) do
+    records =
+      Enum.map_join(1..count, ",", fn i ->
+        ~s({"id":#{i},"name":"n #{i}","tags":["a"],"z":1,"a":2})
+      end)
+
+    "[" <> records <> "]"
   end
 end

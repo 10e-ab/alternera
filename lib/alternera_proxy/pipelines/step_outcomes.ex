@@ -44,6 +44,11 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     :cache,
     :time_us,
     :reductions,
+    :memory_peak_bytes,
+    :memory_limit_bytes,
+    :memory_factor,
+    :memory_claim_bytes,
+    :memory_claim_wait_ms,
     :written,
     :call_request
   ]
@@ -178,7 +183,14 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   without one), `path`, `section`, `side`, `phase`, the plugin (or `type` for a
   container), the outcome, `time_us` (the step's own time, its calls'
   excluded; absent for a container and a step that did not run) and
-  `reductions` (its reductions alike, `Plugin.Provisional.Reductions`), the
+  `reductions` (its reductions alike, `Plugin.Provisional.Reductions`),
+  `memory_peak_bytes` and `memory_limit_bytes` (the most memory its own
+  process reached and that process's limit, `Plugin.Provisional.HeapPeak`;
+  absent for a step that ran in the exchange's process),
+  `memory_factor`, `memory_claim_bytes` and `memory_claim_wait_ms` (what
+  the step reserved on the held-bytes budget, `Pipelines.BodyClaim`: the
+  factor, the bytes and how long it waited for them; absent when it
+  reserved nothing, the wait when it did not wait), the
   plugin's summary, the error and its type,
   a choice's `branch`, a try's `caught`, a cache container's `cache`
   (`status`, `key`, `age_s`, `reason`, `skipped_write`), the step's Changes

@@ -68,6 +68,27 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   def in_memory_hold_max_bytes, do: 16_777_216
 
   @impl true
+  def inline_threshold_bytes, do: 65_536
+
+  # No budget: every claim finds room.
+  @impl true
+  def claim_held_bytes(_input_bytes, _factor), do: {:ok, nil}
+
+  @impl true
+  def release_held_bytes(_claim), do: :ok
+
+  @impl true
+  def claim_refusal(:size, phase) when phase in [:request, :request_body],
+    do: %{type: "body_too_large", status: 413}
+
+  def claim_refusal(:size, _phase), do: %{type: "body_too_large", status: 502}
+
+  def claim_refusal(:busy, phase) when phase in [:request, :request_body],
+    do: %{type: "memory_limit", status: 503, retry_after_ms: 2_000}
+
+  def claim_refusal(:busy, _phase), do: %{type: "memory_limit", status: 502}
+
+  @impl true
   def allowed_method_list(_request), do: []
 
   @impl true

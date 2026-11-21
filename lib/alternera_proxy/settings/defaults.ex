@@ -57,16 +57,17 @@ defmodule AlterneraProxy.Settings.Defaults do
   @doc """
   The most of a body held in memory where it cannot spool: 16 MiB.
 
-  A pipeline's `body_max_bytes` has no maximum (0 is no limit): a held body
+  A pipeline's `body_max_bytes` goes up to the instance's ceiling
+  (`Proxy.HeldDiskBudget.body_max_bytes/0`, which 0 means): a held body
   past the spool threshold is written to disk (`Proxy.BodySpool`) and sent
   to an HTTP/2 peer paced by its window. Three things still hold bytes in
   memory, and this bounds them:
 
     * a hold that cannot spool (a mock's answer, the preview's recorded
-      body, a bridge started without a spool): an unlimited hold there is
-      this large (`BodyRewrite.rewrite/7`, `Pipelines.Preview`);
+      body, a bridge started without a spool): a hold at the ceiling there
+      is this large (`BodyRewrite.rewrite/7`, `Pipelines.Preview`);
     * a body over a limit that bypasses: what was read of it goes on from
-      memory, so a limit above this must refuse (`Pipeline`'s
+      memory, so a limit of 0 or above this must refuse (`Pipeline`'s
       `over_limit` validation);
     * one input chunk of a compressed body decoded into a spool may not
       inflate past this (a decompression bomb).

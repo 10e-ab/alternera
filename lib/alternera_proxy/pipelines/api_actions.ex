@@ -40,7 +40,6 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
   alias AlterneraProxy.Proxy.TrafficQuery
-  alias AlterneraProxy.Settings.Defaults
   alias Ash.Error.Action.InvalidArgument
   alias Ash.Error.Forbidden
   alias Ash.Error.Query.NotFound
@@ -189,19 +188,16 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   # (`BodyRewrite.hold_cap/3`, which reads anything but "bypass" as a
   # refusal), so a given limit is checked as the pipeline's attributes are.
   defp check_body_limit(arguments) do
-    in_memory = Defaults.in_memory_hold_max_bytes()
     limit = Map.get(arguments, :body_max_bytes)
     over_limit = Map.get(arguments, :over_limit)
 
     cond do
-      over_limit not in [nil, "refuse", "bypass"] ->
-        {:error, invalid(:over_limit, "must be refuse or bypass")}
+      over_limit not in [nil, "refuse", "bypass", "warn"] ->
+        {:error, invalid(:over_limit, "must be refuse, bypass or warn")}
 
       not (is_nil(limit) or (is_integer(limit) and limit >= 0)) ->
-        {:error, invalid(:body_max_bytes, "must be 0 (no limit) or a number of bytes")}
-
-      over_limit == "bypass" and is_integer(limit) and limit > in_memory ->
-        {:error, invalid(:over_limit, "a limit above #{in_memory} bytes must refuse, not bypass")}
+        {:error,
+         invalid(:body_max_bytes, "must be 0 (up to the instance's ceiling) or a number of bytes")}
 
       true ->
         :ok

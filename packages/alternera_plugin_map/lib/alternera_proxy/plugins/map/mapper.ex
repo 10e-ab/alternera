@@ -72,7 +72,7 @@ defmodule AlterneraProxy.Plugins.Map.Mapper do
   # Every value came from `Jason.decode` or a literal `init/1` decoded, so
   # encoding cannot fail; a failure would be a bug, and the runner records
   # a raise as the step's failure.
-  defp encode(json), do: json |> Jason.encode_to_iodata!() |> IO.iodata_to_binary()
+  defp encode(json), do: JsonPath.encode!(json)
 
   defp object(tree, element, missing),
     do: %OrderedObject{values: entries(tree, element, missing)}

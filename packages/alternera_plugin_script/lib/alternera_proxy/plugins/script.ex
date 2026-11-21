@@ -93,6 +93,7 @@ defmodule AlterneraProxy.Plugins.Script do
   require Logger
 
   alias AlterneraProxy.Plugin.Error
+  alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Inputs
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.MediaType
@@ -105,6 +106,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.DeclaredOutputs
   alias AlterneraProxy.Plugins.Script.Filter
+  alias AlterneraProxy.Plugins.Script.Omit
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Rename
   alias AlterneraProxy.Plugins.Script.Sandbox
@@ -140,6 +142,74 @@ defmodule AlterneraProxy.Plugins.Script do
 
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def own_heap?, do: true
+
+  # Measured with `Plugin.Provisional.HeapPeak` on 9.6 MB of JSON
+  # records, in the sandbox as it runs a call (`Script.Sandbox`):
+  #
+  #   * a script that hands the body on as a string, slices it, finds or
+  #     matches in it, or rewrites it with `gsub` and a string: 1 to 5 times
+  #     it (`..` and `string.rep` 3, `gsub` 4.6);
+  #   * one that decodes it (`json.decode`, the `xml` table) and encodes it
+  #     again: 1 to 5 when it reads or edits a few records (`json.decode`
+  #     builds a table only when the script touches it, and `json.encode`
+  #     writes an untouched one from its text, `Lua.decode_lazy/3`), 15 to
+  #     19 when it edits every record (the tables of a body of records are
+  #     about 6.5 times it, and the rest is garbage the collector has not
+  #     yet freed); the factor covers the second;
+  #   * one that runs the whole body through a Luerl string function built
+  #     on a list of characters (`upper`, `lower`, `reverse`, or `gsub` with
+  #     a function for its replacement): 27 to 51.
+  #
+  # The source decides which (`memory_factor/1`), so a script is claimed by
+  # the heaviest thing it may do. The sandbox claims this much before it
+  # runs (`Plugin.Host.claim_held_bytes/2`).
+  #
+  # A Full body script run per record (`Script.AutoStream`) never holds the
+  # body as tables: on 10 and 50 MB of records it peaked at 4.2 and 4.7
+  # times the body, whatever its source, so that run claims
+  # `@record_factor`. When the body turns out not to suit it and the script
+  # runs as written, that run claims the source's factor again.
+  @string_factor 6
+  @decoding_factor 22
+  @char_list_factor 52
+  @record_factor 6
+
+  @decoding ["json.decode", "xml."]
+  @char_list ~r/\b(upper|lower|reverse)\s*\(|gsub\s*\([^\n]*\bfunction\b/
+
+  @impl AlterneraProxy.Plugin
+  def memory_factor(settings) do
+    source = source_of(settings) || ""
+
+    cond do
+      Regex.match?(@char_list, source) -> @char_list_factor
+      decodes?(source) -> @decoding_factor
+      true -> @string_factor
+    end
+  end
+
+  # A script that turns the body into Lua values: `json.decode`, the `xml`
+  # table's parse.
+  defp decodes?(source), do: String.contains?(source, @decoding)
+
+  # A call whose body reaches the script as Lua values (a target that is
+  # not a string) is decoded by the sandbox whatever the source says.
+  defp claim_factor(_source, :value), do: @decoding_factor
+  defp claim_factor(source, _mode), do: memory_factor(%{"source" => source})
+
+  # Only a call that builds the whole body as Lua values up front gets a
+  # heap sized for it (`Script.Sandbox`): one that parses XML, or whose
+  # body reaches it as values. `json.decode` builds only what the script
+  # touches (`Lua.decode_lazy/3`) unless it is given `{lazy = false}`, and
+  # a call that keeps the body a string needs none.
+  defp presize_heap?(_source, :value), do: true
+  defp presize_heap?(source, _mode), do: String.contains?(source, "xml.") or eager_decode?(source)
+
+  # `json.decode(s, {lazy = false})`, which builds every table up front,
+  # written in the call; options passed in a variable are not seen, and
+  # such a call runs without the pre-size, only slower.
+  defp eager_decode?(source),
+    do: Regex.match?(~r/json\.decode\s*\([^\n]*\blazy\s*=\s*false\b/, source)
 
   # A `tenant.var`/`tenant.secret` call with a name built at run time, or
   # `tenant` named where the calls cannot be read: `Reads.literal_names/1`
@@ -326,7 +396,7 @@ defmodule AlterneraProxy.Plugins.Script do
   defp placed(derived, settings, source, direction, access, target) do
     reads = Reads.analyse(source)
     own = %{in: Settings.own_body(direction), path: nil}
-    base = base(direction)
+    base = Settings.base(direction)
 
     body_reads =
       [own]
@@ -409,7 +479,7 @@ defmodule AlterneraProxy.Plugins.Script do
   # reads anything else, or reaches its message or the step outputs in a
   # way `Script.Reads` cannot follow.
   defp reads_any?(reads, target, direction) do
-    own_fields = ["#{base(direction)}.body", "#{base(direction)}.content_type"]
+    own_fields = ["#{Settings.base(direction)}.body", "#{Settings.base(direction)}.content_type"]
 
     not (target == %{in: Settings.own_body(direction), path: nil} and not reads.unknown and
            not Map.get(reads, :steps_unknown, false) and
@@ -487,6 +557,8 @@ defmodule AlterneraProxy.Plugins.Script do
     limits =
       context
       |> Map.get(:script_limits, [])
+      |> Keyword.put_new(:claim_factor, claim_factor(source, env.mode))
+      |> Keyword.put_new(:presize_heap, presize_heap?(source, env.mode))
       # The tenant's script cache keeps the state.
       |> Keyword.put_new(:tenant_id, Map.get(context, :tenant_id))
       |> then(fn limits ->
@@ -498,7 +570,9 @@ defmodule AlterneraProxy.Plugins.Script do
 
     calls = calls(context, opts, env.mode)
     started = System.monotonic_time(:microsecond)
-    {result, calls} = Sandbox.run_with_calls(source, hash, env, limits, calls)
+    # Set only for a Full body script, never a record script.
+    auto = if whole_body? and is_binary(body), do: Map.get(opts, :auto_stream)
+    {result, calls} = run_source({source, hash}, auto, env, limits, calls)
     elapsed = System.monotonic_time(:microsecond) - started
 
     {secret_read?, result} = split_secret_read(result)
@@ -513,6 +587,57 @@ defmodule AlterneraProxy.Plugins.Script do
     |> mark_secret(secret_read?, target, opts)
     |> after_calls(calls)
   end
+
+  # A Full body script that only maps its body's records runs per record
+  # (`Script.AutoStream`), with the same result and no record counts; a
+  # body that is no JSON array, whose records are large, or on which a
+  # record changed what every record shares (`Script.Lua`), runs the
+  # script as written, in the time the attempt left.
+  defp run_source({source, hash}, nil, env, limits, calls),
+    do: Sandbox.run_with_calls(source, hash, env, limits, calls)
+
+  defp run_source(original, %{source: source, hash: hash}, env, limits, calls) do
+    records_env =
+      Map.merge(env, %{
+        records: true,
+        records_at: [],
+        hooks: [],
+        keep_head: false,
+        records_as: nil,
+        omit: Omit.none(),
+        auto: true
+      })
+
+    started = System.monotonic_time(:millisecond)
+
+    auto_limits =
+      limits
+      |> Keyword.put(:presize_heap, false)
+      |> Keyword.put(:claim_factor, @record_factor)
+
+    case Sandbox.run_with_calls(source, hash, records_env, auto_limits, calls) do
+      {{:skip, _reason}, calls} ->
+        spent = System.monotonic_time(:millisecond) - started
+        run_source(original, nil, env, less_time(limits, spent), calls)
+
+      {result, calls} ->
+        {without_counts(result), calls}
+    end
+  end
+
+  defp less_time(limits, spent) do
+    case Keyword.fetch(limits, :timeout_ms) do
+      {:ok, ms} -> Keyword.put(limits, :timeout_ms, max(ms - spent, 1))
+      :error -> limits
+    end
+  end
+
+  defp without_counts({:secret_read, result}), do: {:secret_read, without_counts(result)}
+
+  defp without_counts({:ok, {:records, json, _counts}, content_type}),
+    do: {:ok, json, content_type}
+
+  defp without_counts(result), do: result
 
   # Whether the script read a value from a store marked secret
   # (`Script.StoreApi`), beside its result.
@@ -676,6 +801,21 @@ defmodule AlterneraProxy.Plugins.Script do
     end
   end
 
+  # A refused claim answered as the application answers its own
+  # (`Plugin.Host.claim_refusal/2`).
+  defp claim_refused(kind, message, phase) do
+    {type, extras} = Map.pop!(Host.claim_refusal(kind, phase), :type)
+    {:error, type, message, extras}
+  end
+
+  # The application had no room for what the call takes in
+  # (`Plugin.Host.claim_held_bytes/2`): its load now, 503 with a
+  # `Retry-After` for a request, or what the step loads could never fit.
+  defp settle_failure({:claim_refused, kind, message}, _limits, context) do
+    warn(context, "was not run: #{message}")
+    claim_refused(kind, message, Map.get(context, :phase))
+  end
+
   defp settle_failure(result, limits, context) do
     case result do
       {:skip, reason} ->
@@ -818,9 +958,6 @@ defmodule AlterneraProxy.Plugins.Script do
     end
   end
 
-  defp base(:request), do: "req"
-  defp base(:response), do: "res"
-
   @impl true
   def editor, do: AlterneraProxy.Plugins.Script.Editor
 
@@ -841,10 +978,10 @@ defmodule AlterneraProxy.Plugins.Script do
         [_call] -> :others
       end)
 
-    Enum.uniq(["script_error" | types])
+    Enum.uniq(["script_error", "memory_limit", "body_too_large" | types])
   end
 
-  def raises(_settings), do: ["script_error"]
+  def raises(_settings), do: ["script_error", "memory_limit", "body_too_large"]
 
   # The literal statuses its `outputs.status = N` lines set (comments left
   # out), and `:others`: a script that writes the response may leave the

@@ -48,7 +48,10 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   refused, and with `as = "$"` `tail` is (`head` may still set
   locals for `each`). The prepared form is plain data,
   `%{direction, source, hash, target, target_row?, outputs, reads, records,
-  records_at, records_as, hooks, keep_head, mode}` (`records_at` the
+  records_at, records_as, hooks, keep_head, mode, auto_stream}`
+  (`auto_stream` the per-record source and its hash of a Full body script
+  that only maps its body's records, `Script.AutoStream`, else nil;
+  `records_at` the
   path's keys, `[]` for the body itself; `records_as` nil, the name, or
   `:root` for `"$"`; `hooks` the ones of `head` and `tail` it defines;
   `keep_head` whether the keys before the array are wanted, by
@@ -60,6 +63,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
 
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
+  alias AlterneraProxy.Plugins.Script.AutoStream
   alias AlterneraProxy.Plugins.Script.DeclaredOutputs
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Omit
@@ -85,7 +89,8 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
           omit: Omit.t(),
           hooks: [String.t()],
           keep_head: boolean(),
-          mode: :stream | :full_body
+          mode: :stream | :full_body,
+          auto_stream: nil | %{source: String.t(), hash: String.t()}
         }
 
   @doc "The directions and languages a step can have."
@@ -159,7 +164,8 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
          omit: omit,
          hooks: hooks,
          keep_head: keep_head?(parsed, hooks),
-         mode: mode
+         mode: mode,
+         auto_stream: auto_stream(mode, {source, parsed}, target, output_rows, direction)
        }}
     else
       {:error, messages} when is_list(messages) -> {:error, messages}
@@ -168,6 +174,24 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   end
 
   def init(_settings), do: {:error, ["Script settings must be an object"]}
+
+  # A Full body script that only maps the records of its own whole body
+  # runs per record (`Script.AutoStream`): the source it runs then, and
+  # its hash.
+  defp auto_stream(:full_body, {source, parsed} = read, target, [], direction)
+       when is_binary(source) do
+    base = base(direction)
+
+    with true <- target == %{in: own_body(direction), path: nil},
+         false <- Reads.calls_pipeline?(parsed),
+         {:ok, derived} <- AutoStream.derive(read, base) do
+      %{source: derived, hash: hash(derived)}
+    else
+      _other -> nil
+    end
+  end
+
+  defp auto_stream(_mode, _read, _target, _outputs, _direction), do: nil
 
   # The named values the step declares (`Script.DeclaredOutputs`), every
   # problem at once.
@@ -292,7 +316,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   # streams: one that reads the body as a whole, or writes elsewhere, is
   # refused rather than quietly holding the body.
   defp streamable(:stream, source, reads, target, direction) when is_binary(source) do
-    base = if direction == :request, do: "req", else: "res"
+    base = base(direction)
 
     cond do
       reads.unknown ->
@@ -341,6 +365,11 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
 
   defp prefixed({:error, message}, prefix), do: {:error, prefix <> message}
   defp prefixed(ok, _prefix), do: ok
+
+  @doc "The name a script reads its own side's message by: `req` or `res`."
+  @spec base(:request | :response) :: String.t()
+  def base(:request), do: "req"
+  def base(:response), do: "res"
 
   @doc "The body of a direction: `:request_body` or `:response_body`."
   @spec own_body(:request | :response) :: :request_body | :response_body

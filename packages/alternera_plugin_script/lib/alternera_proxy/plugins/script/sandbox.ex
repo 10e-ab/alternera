@@ -12,11 +12,20 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
       flag a doubling string (`s = s .. s`) grows without the limit ever
       seeing it. `error_logger: false` keeps a kill out of the crash log;
       it is logged by the plugin instead, once, without the body.
-    * gets a `min_heap_size` scaled to the body (two words per byte, within
-      a floor and half the maximum). A fresh process otherwise starts small
-      and collects garbage again and again while the decoded JSON and the
-      Lua tables of a `json.decode(req.body)` grow; sized up front, decoding
-      alone takes about 40% less time.
+    * gets a `min_heap_size` scaled to the body (a word per four bytes,
+      within a floor and half the maximum) when the script builds it as
+      Lua values up front (`:presize_heap`, which `Plugins.Script` sets for
+      a source that calls the `xml` table or `json.decode(s, {lazy =
+      false})`, and for a value target; a lazy `json.decode` builds only
+      what the script touches). A fresh process otherwise starts small and
+      collects garbage again and again while the Lua tables grow. The size is
+      memory the process holds from the start, so it costs what it saves:
+      on 9.6 MB of JSON decoded and encoded again, a word per byte peaked
+      at 24 times the body in 0.6 s, a word per four bytes at 17 in 1.0 s,
+      none at 16 in 1.4 s (at two words per byte, before `json.decode`
+      shared what a body of records repeats, it was 49). A script that
+      hands the body on as a string gets the floor and peaks near the
+      body's own size.
     * fetches or prepares the script's state (`Script.Cache`), runs it on
       the exchange it gets (`Script.Lua.run/3`, which never decodes a body;
       a script that calls `json.decode` does that inside the limits too),
@@ -27,9 +36,9 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   and a string that Luerl doubles with `..` can grow in place, without a
   collection. So the process that asked, which waits for the result
   anyway, has the call process's heap and binaries read every 10 ms, by a
-  short-lived process that sends back their sum (the list of binaries is
-  copied into whoever reads it, and the process that asked is a
-  long-lived connection), and kills it when they pass the limit, and at
+  short-lived process that sends back their sum (`memory/1`; the process
+  that asked is a long-lived connection), and kills it when they pass the
+  limit, and at
   the wall-clock deadline too. It monitors rather than links, so a call killed for its memory
   cannot take the request process with it. When the process that asked
   goes away first (a closed connection), `Script.Reaper` kills the call
@@ -77,6 +86,8 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   for after the deadline is refused.
   """
 
+  alias AlterneraProxy.Plugin.Host
+  alias AlterneraProxy.Plugin.Provisional.HeapPeak
   alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugins.Script.Cache
@@ -88,13 +99,14 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
 
   @timeout_ms 10_000
   @min_heap_floor_words 4_096
-  @min_heap_words_per_byte 2
+  @min_heap_bytes_per_word 4
   @poll_ms 10
 
   @type result ::
           {:ok, term(), String.t() | nil}
           | {:skip, :no_result}
           | {:error, {:lua | :result | :crash, String.t()}}
+          | {:claim_refused, :busy | :size, String.t()}
           | :timeout
           | :memory_limit
 
@@ -134,9 +146,25 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   @spec run_with_calls(String.t(), String.t(), Lua.env(), keyword(), calls()) ::
           {result(), term()}
   def run_with_calls(source, hash, env, limits, calls) do
-    timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
-    # The memory limit is sized from what the call gets.
+    # The memory limit, and the claim on the application's memory
+    # (`Plugin.Host.claim_held_bytes/2`), are sized from what the call gets.
     body_bytes = input_bytes(env)
+
+    case Host.claim_held_bytes(body_bytes, Keyword.get(limits, :claim_factor)) do
+      {:ok, claim} ->
+        try do
+          run_claimed(source, hash, env, limits, calls, body_bytes)
+        after
+          Host.release_held_bytes(claim)
+        end
+
+      {:error, kind, message} ->
+        {{:claim_refused, kind, message}, calls && calls.state}
+    end
+  end
+
+  defp run_claimed(source, hash, env, limits, calls, body_bytes) do
+    timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
 
     max_heap =
       Keyword.get_lazy(limits, :max_heap_words, fn -> StepHeap.max_words(body_bytes) end)
@@ -152,7 +180,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
         error_logger: false,
         include_shared_binaries: true
       },
-      min_heap_size: min_heap_words(body_bytes, max_heap)
+      min_heap_size: min_heap_words(presized_bytes(limits, body_bytes), max_heap)
     ]
 
     caller = self()
@@ -168,11 +196,18 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
     # were this process to do it after the spawn, a kill between the two
     # would leave a call nobody watches. Its result goes with its own
     # reductions, which count toward the step's (`Plugin.Provisional.Reductions`).
+    # Its peak is metered from this process (`Plugin.Provisional.HeapPeak`),
+    # so a call killed at its limit still leaves one: a call that takes in
+    # more than the inline threshold, as the runner meters a step.
+    peak_meter = if body_bytes > Host.inline_threshold_bytes(), do: HeapPeak.start()
+
     {worker, monitor} =
       :erlang.spawn_opt(
         fn ->
           :ok = Reaper.watch(caller, self(), deadline, reaper, reaper_table)
+          HeapPeak.watch(peak_meter, self())
           result = job.()
+          HeapPeak.done(peak_meter)
           send(caller, {ref, {:done, result, Reductions.own()}})
         end,
         spawn_opts
@@ -193,7 +228,19 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
       measuring?: false
     }
 
-    result = await(call, calls)
+    # The meter stops whatever `await/2` does: a `pipeline.call` that
+    # raises here would otherwise leave it, and its trace session, until
+    # this long-lived process ends.
+    result =
+      try do
+        await(call, calls)
+      after
+        HeapPeak.note(HeapPeak.stop(peak_meter), max_bytes)
+      end
+
+    # Stopped at its limit: by the VM, whose last collection the trace
+    # never sees, or by the readings (`measure/1`), past it either way.
+    if elem(result, 0) == :memory_limit, do: HeapPeak.note(max_bytes, max_bytes)
     :erlang.unalias(meter)
     flush_meter(meter)
     result
@@ -247,9 +294,8 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   end
 
   # The call process's memory is read by a process of its own, which sends
-  # back one number: `Process.info/2` copies a tuple per binary the call
-  # holds into whoever asks, and the process that asked is a long-lived
-  # connection. One reading at a time.
+  # back one number, so the long-lived connection that asked never waits
+  # on the reading. One reading at a time.
   defp measure(%{worker: worker, meter: meter} = call) do
     _ = spawn(fn -> send(meter, {meter, memory(worker)}) end)
     %{call | measuring?: true}
@@ -338,9 +384,10 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
 
   # ── record scripts (046 3c) ───────────────────────────────────────────
 
-  # A record worker resets its state every this many records, and goes when
-  # it has had no batch for this long (a stream its caller dropped).
-  @records_per_reset 1_000
+  # A record worker resets its state every this many records
+  # (`Lua.records_per_reset/0`, a held body's as well), and goes when it has
+  # had no batch for this long (a stream its caller dropped).
+  @records_per_reset Lua.records_per_reset()
   @records_idle_ms 120_000
 
   @typedoc "A running record worker (`start_records/4`)."
@@ -618,23 +665,33 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
     end
   end
 
+  # The bytes the heap is sized for up front: the body's, for a call that
+  # decodes it (`:presize_heap`, true unless the caller says otherwise).
+  defp presized_bytes(limits, body_bytes),
+    do: if(Keyword.get(limits, :presize_heap, true), do: body_bytes, else: 0)
+
   @doc false
-  # Two words per body byte, at least the floor, at most half the maximum.
+  # A word per four body bytes, at least the floor, at most half the
+  # maximum.
   @spec min_heap_words(non_neg_integer(), pos_integer()) :: pos_integer()
   def min_heap_words(body_bytes, max_heap) do
-    (body_bytes * @min_heap_words_per_byte)
+    div(body_bytes, @min_heap_bytes_per_word)
     |> max(@min_heap_floor_words)
     |> min(div(max_heap, 2))
   end
 
   # The heap and the reference-counted binaries the worker holds, in
   # bytes: what `include_shared_binaries` counts, read without waiting for
-  # a garbage collection.
+  # a garbage collection. The binaries are the virtual binary heap, a
+  # counter the VM moves as each binary is made or grown, so a string
+  # doubled in place shows at once; it is the sum the `:binary` list gives,
+  # which the worker would build a tuple per binary for, every reading (a
+  # quarter of a call's time on a body of 64,000 records).
   defp memory(worker) do
-    case Process.info(worker, [:total_heap_size, :binary]) do
-      [total_heap_size: words, binary: binaries] ->
-        words * :erlang.system_info(:wordsize) +
-          Enum.reduce(binaries, 0, fn {_id, size, _refs}, sum -> sum + size end)
+    case Process.info(worker, [:total_heap_size, :garbage_collection_info]) do
+      [total_heap_size: words, garbage_collection_info: gc] ->
+        (words + gc[:bin_vheap_size] + gc[:bin_old_vheap_size]) *
+          :erlang.system_info(:wordsize)
 
       nil ->
         0

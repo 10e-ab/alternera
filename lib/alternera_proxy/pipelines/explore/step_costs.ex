@@ -14,7 +14,11 @@ defmodule AlterneraProxy.Pipelines.Explore.StepCosts do
   its own. A Request step's outbound calls (`summary.calls`) carry their
   method, status, time and, when the call went through the proxy, the
   exchange it made (`exchange_id`); their time is part of the step's
-  (`outbound_us`, as `StepOutcomes.costs/1` counts it).
+  (`outbound_us`, as `StepOutcomes.costs/1` counts it). A node's `memory`
+  is the most its own process reached and its limit (`peak_bytes`,
+  `limit_bytes`) and what it reserved on the held-bytes budget, the
+  largest of its runs (`factor`, `reserved_bytes`, with `waited_ms` the
+  time all its runs waited in line for memory); absent when it has none.
 
   Keys may be strings (read back from the database) or atoms (built in
   memory); both are read.
@@ -65,8 +69,33 @@ defmodule AlterneraProxy.Pipelines.Explore.StepCosts do
       positive(sum(runs, &field(field(&1, "summary") || %{}, "outbound_us")))
     )
     |> put_if(:outbound, if(outbound != [], do: outbound))
+    |> put_if(:memory, memory(runs))
     |> put_called(entry, called)
   end
+
+  defp memory(runs) do
+    peak = Enum.max_by(runs, &(field(&1, "memory_peak_bytes") || 0), fn -> nil end)
+    claim = Enum.max_by(runs, &(field(&1, "memory_claim_bytes") || 0), fn -> nil end)
+
+    %{}
+    |> put_if(:peak_bytes, positive_int(field(peak, "memory_peak_bytes")))
+    |> put_if(
+      :limit_bytes,
+      positive_int(field(peak, "memory_peak_bytes")) &&
+        positive_int(field(peak, "memory_limit_bytes"))
+    )
+    |> put_if(
+      :factor,
+      positive_int(field(claim, "memory_claim_bytes")) &&
+        positive_int(field(claim, "memory_factor"))
+    )
+    |> put_if(:reserved_bytes, positive_int(field(claim, "memory_claim_bytes")))
+    |> put_if(:waited_ms, positive(sum(runs, &field(&1, "memory_claim_wait_ms"))))
+    |> then(&if(&1 == %{}, do: nil, else: &1))
+  end
+
+  defp positive_int(n) when is_integer(n) and n > 0, do: n
+  defp positive_int(_n), do: nil
 
   defp put_called(node, _entry, []), do: node
 

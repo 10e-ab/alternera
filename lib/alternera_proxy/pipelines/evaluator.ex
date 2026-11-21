@@ -847,7 +847,11 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
       context: get_pipeline_field(pipeline_map, :context, []),
       # Spec 062: the version its cache containers' own entries are kept
       # under (`Runner.prepare/2`); an older payload has no containers.
-      cache_version: get_pipeline_field(pipeline_map, :cache_version)
+      cache_version: get_pipeline_field(pipeline_map, :cache_version),
+      # Whether a flow side has a step that takes its body as a handle
+      # (`Runner.handles_only?/2`); an older payload has none, and its steps
+      # are walked for it.
+      handle_steps: get_pipeline_field(pipeline_map, :handle_steps)
     }
   end
 

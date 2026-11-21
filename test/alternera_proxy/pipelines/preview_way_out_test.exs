@@ -127,6 +127,43 @@ defmodule AlterneraProxy.Pipelines.PreviewWayOutTest do
     refute result.way_out.body.changed?
   end
 
+  # The whole chain as the codecs run it (`BodyRewrite.run_opts/2`): a
+  # Warn pipeline raises the hold past the exchange's number, and every
+  # other pipeline in the cascade still meets the number as a refusal.
+  describe "a hold raised by a Warn pipeline on the way out" do
+    @prepend %{"type" => "body", "action" => "prepend", "value" => ">"}
+    # Leaves the body as it was, so only the number can refuse it.
+    @same %{"type" => "body", "action" => "append", "value" => ""}
+
+    test "the Warn pipeline runs its steps; a refusing one past the number fails, 502" do
+      own = pipeline("own", [])
+      warns = pipeline("warns", [@prepend], %{body_max_bytes: 10, over_limit: "warn"})
+      refuses = pipeline("refuses", [@same], %{body_max_bytes: 30})
+      big = exchange(%{response_text_body: String.duplicate("a", 50)})
+
+      result = run(own, [refuses, warns], big, body_cap: 20)
+
+      assert Enum.map(result.way_out.pipelines, & &1.id) == ["warns", "refuses"]
+      [warned, refused] = result.way_out.pipelines
+      assert [%{outcome: :applied}] = warned.body_outcomes
+      assert [%{outcome: :failed, error_type: "body_too_large"}] = refused.body_outcomes
+      assert %{status: :error, error: %{type: "body_too_large"}} = result.way_out.stop
+      assert result.way_out.response.after.status == 502
+    end
+
+    test "within the number every pipeline runs its steps" do
+      own = pipeline("own", [])
+      warns = pipeline("warns", [@prepend], %{body_max_bytes: 10, over_limit: "warn"})
+      refuses = pipeline("refuses", [@append], %{body_max_bytes: 30})
+      small = exchange(%{response_text_body: String.duplicate("a", 25)})
+
+      result = run(own, [refuses, warns], small, body_cap: 20)
+
+      assert result.way_out.stop == nil
+      assert result.way_out.body.after == ">" <> String.duplicate("a", 25) <> "!"
+    end
+  end
+
   # A body traffic would not hold for the outer pipelines' body steps is
   # refused or skipped as the codecs do it (`BodyRewrite.unheld/5`), by
   # each pipeline's own `over_limit`.

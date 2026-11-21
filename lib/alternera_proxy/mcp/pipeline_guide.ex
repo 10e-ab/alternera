@@ -1485,7 +1485,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     #### Body size
     Body steps take a body up to the tenant's body inspection cap. A
     pipeline's "body_max_bytes" raises that for the exchanges it matches
-    (0 is no limit); the largest among the matched pipelines applies. Past
+    (0 is the instance's ceiling on a held body, 1 GiB by default, past
+    which a body is always refused); the largest among the matched
+    pipelines applies. Past
     the tenant's spool threshold a held body is written to disk while the
     steps run; each step still gets it whole, in memory. "over_limit"
     says what the body steps do with a body the proxy cannot hold, over
@@ -1495,7 +1497,13 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     with body_too_large for a size (413 for a request body, 502 for a
     response body) or body_unavailable otherwise (502), which a catch or
     On error can answer; "bypass" skips the body steps and sends the body
-    on untouched; a limit above 16 MiB must refuse. A message without a
+    on untouched; "warn" holds every body whole (never streamed), runs the
+    body steps on one over the limit as on any other, lets a larger body a
+    step leaves go on, marks each such step's summary "over_limit" and
+    raises a tenant notification, while a body it cannot hold for another
+    reason is refused as under "refuse"; a body past the instance's ceiling (a limit of 0, or one
+    at or above it, holds up to it) is refused whatever over_limit says. A
+    message without a
     body (a request without one, HEAD/204/304) is never refused. A body step whose working memory passes its limit fails with
     memory_limit. A side whose body steps all stream (a Transform step on
     its own body with only append, prepend and replace) is not held: the

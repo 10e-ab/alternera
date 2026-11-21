@@ -49,8 +49,11 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
     action :explain_exchange_performance, :map do
       description """
       One exchange's pipelines step by step: each step's own time (µs),
-      reductions and outbound time, called pipelines' steps nested, and
-      the exchanges its Request steps made through the proxy followed.
+      reductions and outbound time, its memory (the peak of its own
+      process, and what the proxy reserved for it: the factor times the
+      bodies it reads, and how long it waited in line for that memory),
+      called pipelines' steps nested, and the exchanges its Request steps
+      made through the proxy followed.
       """
 
       argument :exchange_id, :string do
@@ -201,6 +204,9 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
       :note,
       "time_us and reductions are each step's own; a Call step's are its callee's steps' " <>
         "(total_*). outbound_us is part of the step's time, waiting on calls outside. " <>
+        "memory: peak_bytes of the step's own process and its limit_bytes; reserved_bytes " <>
+        "is what the held-bytes budget reserved for it, factor times the bodies it reads, " <>
+        "and waited_ms how long it waited in line for that memory. " <>
         "An outbound exchange's costs are its own pipelines', not added to this exchange's totals."
     )
   end

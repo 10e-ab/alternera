@@ -63,6 +63,12 @@ defmodule AlterneraProxy.Plugins.Map do
     ]
   end
 
+  # Measured with `Plugin.Provisional.HeapPeak` on 8 MB of JSON objects: a
+  # parse and a rebuild of the records peak at 13 times the body. The
+  # runner claims this much before the step runs (`Plugin.memory_factor/1`).
+  @impl true
+  def memory_factor(_settings), do: 16
+
   @impl true
   def init(settings), do: Settings.init(settings)
 

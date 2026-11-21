@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.ExecutionBuffer
+  alias AlterneraProxy.Pipelines.OverLimitNotices
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.Runner
@@ -104,6 +105,12 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
     failed_exchange(exchange, &Runner.fail_closed_stop(Error.new(type, message), &1))
   end
 
+  @impl true
+  def refused_phase(exchange, type, message, status, opts) do
+    error = Error.new(type, message, status: status, retry_after_ms: opts[:retry_after_ms])
+    failed_exchange(exchange, &Runner.fail_closed_stop(error, &1))
+  end
+
   # The exchange with the stop a phase that could not run leaves, built
   # from the exchange's request (the answer's content type and id).
   defp failed_exchange(exchange, stop) do
@@ -130,7 +137,11 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   defdelegate refuses_unheld?(pipeline), to: Runner
   @impl true
+  defdelegate warns_over_limit?(pipeline), to: Runner
+  @impl true
   defdelegate holding_body_steps?(pipelines, phase), to: Runner
+  @impl true
+  defdelegate handles_only?(pipeline, phase), to: Runner
   @impl true
   defdelegate runs_unheld?(pipelines, phase, opts), to: Runner
   @impl true
@@ -249,7 +260,13 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
       Runtime,
       # Compilation supervisor for managing rule compilation
       CompilationSupervisor
-    ]
+    ] ++
+      if(OverLimitNotices.enabled?(),
+        # The tenant notification of a pipeline that warns on a body
+        # over its limit, written once a minute from in-memory counts.
+        do: [OverLimitNotices],
+        else: []
+      )
   end
 
   @impl true

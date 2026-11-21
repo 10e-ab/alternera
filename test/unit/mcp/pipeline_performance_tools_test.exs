@@ -82,6 +82,44 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceToolsTest do
   end
 
   describe "StepCosts" do
+    test "a node's memory: its peak and limit, the largest reservation and the waits added up" do
+      summary = %{
+        "steps" => [
+          %{
+            "id" => "script",
+            "plugin" => "script",
+            "outcome" => "applied",
+            "time_us" => 10,
+            "memory_peak_bytes" => 4_000,
+            "memory_limit_bytes" => 16_000,
+            "memory_factor" => 6,
+            "memory_claim_bytes" => 6_000,
+            "memory_claim_wait_ms" => 200,
+            "response_body" => %{
+              "outcome" => "applied",
+              "time_us" => 5,
+              "memory_factor" => 22,
+              "memory_claim_bytes" => 22_000,
+              "memory_claim_wait_ms" => 300
+            }
+          },
+          %{"id" => "set", "plugin" => "set", "outcome" => "applied", "time_us" => 1}
+        ]
+      }
+
+      assert [script, set] = StepCosts.tree(summary)
+
+      assert script.memory == %{
+               peak_bytes: 4_000,
+               limit_bytes: 16_000,
+               factor: 22,
+               reserved_bytes: 22_000,
+               waited_ms: 500
+             }
+
+      refute Map.has_key?(set, :memory)
+    end
+
     test "a node's own costs, its later phases' included, and a callee's under it" do
       [parse, rows, build, fetch] = StepCosts.tree(front_summary("x"))
 
