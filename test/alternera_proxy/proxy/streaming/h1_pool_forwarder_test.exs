@@ -2564,6 +2564,70 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarderTest do
     end
   end
 
+  # A keep-alive connection idle for the read timeout is closed without a
+  # response. It used to be answered 400 first: a client that pooled the
+  # connection and wrote its next request as that 400 went out read it as the
+  # answer to a request the proxy never saw (Alternera Store: a bank file
+  # quarantined on an unrecorded 400).
+  describe "idle keep-alive connection" do
+    test "is closed with no response once the read timeout passes after a request" do
+      {upstream_port, _} =
+        start_upstream_server("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-idle-close-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http,
+          read_timeout_ms: 300
+        )
+
+      :ok =
+        :gen_tcp.send(client_sock, "GET /a HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\n\r\n")
+
+      {:ok, response} = recv_response(client_sock)
+      assert String.starts_with?(response, "HTTP/1.1 200 OK")
+
+      # Nothing more is sent: the next read sees the close, and no bytes.
+      assert {:error, :closed} = :gen_tcp.recv(client_sock, 0, 2_000)
+
+      # Closed at once, not lingered: the client keeps its side open, as a
+      # pool does, and a lingering close would hold the handler for its
+      # 500 ms quiet gap after the FIN.
+      assert {:ok, :ok} = Task.yield(task, 250)
+    end
+
+    test "is closed with no response when no request ever arrives" do
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-idle-first-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http,
+          read_timeout_ms: 300
+        )
+
+      assert {:error, :closed} = :gen_tcp.recv(client_sock, 0, 2_000)
+      assert :ok = Task.await(task, 3_000)
+    end
+
+    # Only a connection with no byte of a head is idle. One that started a
+    # head and stalled for the read timeout, well inside the head's own
+    # deadline, is a slow request and is answered 408 (it was 400, as if the
+    # head were malformed).
+    test "a head that stalls for the read timeout is answered 408" do
+      {client_sock, task} =
+        start_forwarder(
+          tenant_id: "h1pf-stalled-head-#{:rand.uniform(1_000_000)}",
+          upstream_scheme: :http,
+          read_timeout_ms: 300
+        )
+
+      :ok = :gen_tcp.send(client_sock, "GET /slow HTTP/1.1\r\nHost: 127.0.0.1:9\r\n")
+
+      assert {:ok, response} = :gen_tcp.recv(client_sock, 0, 2_000)
+      assert String.starts_with?(response, "HTTP/1.1 408 ")
+      assert {:error, :head_read_timeout} = Task.await(task, 3_000)
+    end
+  end
+
   # The ALTERNERA-PROXY-TEST-CREATE/UPDATE/DELETE headers write to the tenant's
   # tests, so they act only for a proxy user that has `test_control_headers`
   # set. A request the proxy acts on bypasses a matching mock and reaches the

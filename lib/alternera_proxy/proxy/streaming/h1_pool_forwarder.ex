@@ -215,7 +215,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           close_inbound_after(state, result)
       end
 
-      result
+      # `:idle` only picks the plain close above; to the caller an idle
+      # keep-alive connection ended normally.
+      if result == :idle, do: :ok, else: result
     rescue
       e ->
         Logger.error("[H1PoolForwarder] crash: " <> Exception.format(:error, e, __STACKTRACE__))
@@ -226,6 +228,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp close_reason_from(:ok), do: :normal
+  # A keep-alive client that stops sending did nothing wrong: its connection
+  # row records a normal close, not the `:error` a timed-out read once did.
+  defp close_reason_from(:idle), do: :normal
   defp close_reason_from({:error, _}), do: :error
   defp close_reason_from(_), do: :normal
 
@@ -375,8 +380,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           Keyword.get(opts, :upstream_scheme, default_upstream)
       end
 
-    # One settings lookup; both timeout fields below start from it.
-    read_timeout_ms = tenant_read_timeout_ms(Keyword.get(opts, :tenant_id))
+    # One settings lookup; both timeout fields below start from it. A
+    # `:read_timeout_ms` option wins, as `:head_deadline_ms` does (tests).
+    read_timeout_ms =
+      Keyword.get_lazy(opts, :read_timeout_ms, fn ->
+        tenant_read_timeout_ms(Keyword.get(opts, :tenant_id))
+      end)
 
     %{
       inbound_socket: inbound_socket,
@@ -438,6 +447,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   ## ── main loop ──────────────────────────────────────────────────────────
 
+  # Returns what `handle_connection/2` closes the connection on: `:ok`,
+  # `:hijacked`, `{:error, reason}`, or `:idle` for a keep-alive connection
+  # that sent no next request. `:idle` exists only to pick the plain close
+  # there, which hands its caller `:ok`; nothing outside should match on it.
   defp loop(state) do
     case read_request_head(state) do
       {:ok, parsed, state} ->
@@ -469,6 +482,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:error, :closed} ->
         :ok
 
+      # The connection sat idle for `read_timeout_ms` with no byte of a next
+      # request. Closed without a response, as haproxy and nginx close an
+      # idle keep-alive connection: there is no request to answer, and a
+      # client that pools connections may write its next request just as
+      # the close goes out and read an unasked 400 as that request's answer
+      # (Alternera Store: a Camel route's bank file was quarantined on one).
+      {:error, :idle_timeout} ->
+        Logger.debug(
+          "[H1PoolForwarder] keep-alive connection idle for #{state.read_timeout_ms} ms, closed"
+        )
+
+        :idle
+
       {:error, reason} ->
         Logger.warning("[H1PoolForwarder] request head read failed: #{inspect(reason)}")
 
@@ -494,7 +520,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
        do: 431
 
   defp head_failure_status(:unsupported_http_version), do: 505
-  defp head_failure_status(:head_deadline_exceeded), do: 408
+
+  defp head_failure_status(reason)
+       when reason in [:head_deadline_exceeded, :head_read_timeout],
+       do: 408
+
   defp head_failure_status(_), do: 400
 
   # Feature 026. `ReverseProxy.Ingress` routes the request that OPENS a
@@ -5240,7 +5270,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp head_deadline(_state, _buffer, deadline), do: deadline
 
-  defp recv_head_bytes(state, nil), do: do_recv_inbound(state, 0, state.read_timeout_ms)
+  # No byte of the head yet: the wait for a next request on a keep-alive
+  # connection, which ends quietly (`:idle_timeout`, see `loop/1`).
+  defp recv_head_bytes(state, nil) do
+    case do_recv_inbound(state, 0, state.read_timeout_ms) do
+      {:error, :timeout} -> {:error, :idle_timeout}
+      other -> other
+    end
+  end
 
   defp recv_head_bytes(state, deadline) do
     remaining = deadline - System.monotonic_time(:millisecond)
@@ -5251,6 +5288,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       case do_recv_inbound(state, 0, min(state.read_timeout_ms, remaining)) do
         {:error, :timeout} when remaining <= state.read_timeout_ms ->
           {:error, :head_deadline_exceeded}
+
+        # A head that started and then sent nothing for the whole read
+        # timeout, which is shorter than what is left of the deadline: as
+        # slow as a head past its deadline, and answered the same 408. A
+        # bare `:timeout` here was answered 400, as if the head were
+        # malformed.
+        {:error, :timeout} ->
+          {:error, :head_read_timeout}
 
         other ->
           other
@@ -12546,14 +12591,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # answered before the body. A plain close then resets the connection under
   # a client still writing its upload, and the client loses the response.
   # Linger instead (RFC 9112 §9.6, `LingeringClose`); when the client has
-  # already closed, the drain ends at once. A head that timed out is closed
-  # plainly: the client is idle between requests or too slow to finish a
-  # head, and lingering would only hand it the time back. The tenant slot this
+  # already closed, the drain ends at once. A connection idle between
+  # requests (`:idle`, see `loop/1`) and a head that timed out are closed
+  # plainly: no request is unread, and lingering would only hand a slow
+  # client the time back and hold an idle one's handler. The tenant slot this
   # handler holds is released before the drain, so a client that keeps its
   # side open holds no tenant capacity while it lingers; the per-IP limit (and
   # a reverse site's connection limit) still count it until the handler exits.
+  defp close_inbound_after(state, :idle), do: close_inbound(state)
+
   defp close_inbound_after(state, {:error, reason})
-       when reason in [:timeout, :head_deadline_exceeded],
+       when reason in [:timeout, :head_deadline_exceeded, :head_read_timeout],
        do: close_inbound(state)
 
   defp close_inbound_after(%{inbound_socket: s}, _result) do

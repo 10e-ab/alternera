@@ -719,7 +719,10 @@ response delimited by the close would wait the whole drain. A TLS socket
 therefore lingers only when request bytes arrive within 50 ms, and is then
 drained without a `close_notify`. A connection that ends because a head
 timed out, idle between requests or too slow to finish one, is closed at
-once: lingering would hand a slow client back the time it was refused.
+once: lingering would hand a slow client back the time it was refused, and
+hold an idle one's handler for nothing. The idle close sends no response
+and its connection row records a normal close, not an error: a keep-alive
+client that stops sending did nothing wrong.
 
 The one case that is *not* a 502 is a chunked-framing error in the
 client's own request body: invalid chunk size, missing CRLF, malformed
