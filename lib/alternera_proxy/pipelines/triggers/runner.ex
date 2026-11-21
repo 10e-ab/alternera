@@ -35,7 +35,8 @@ defmodule AlterneraProxy.Pipelines.Triggers.Runner do
   - interval: a run when the runner starts holding, then every
     `interval_ms`, start to start;
   - continuous: `loops` runs at once, each followed by the next, after
-    `idle_delay_ms` when it was empty;
+    `idle_delay_ms` when it was empty, and never sooner than a second
+    after an empty run started;
   - message: see below.
 
   A cron or interval run that falls due while one is in flight follows
@@ -139,6 +140,10 @@ defmodule AlterneraProxy.Pipelines.Triggers.Runner do
 
   # How many polls that bring messages raise a lowered poll limit by one.
   @grow_after_polls 10
+
+  # The least time from the start of an empty continuous run to the start
+  # of the loop's next one (`after_run/2`).
+  @empty_run_floor_ms 1_000
 
   @doc "The registry runners register in, by trigger id."
   @spec registry() :: atom()
@@ -1185,16 +1190,26 @@ defmodule AlterneraProxy.Pipelines.Triggers.Runner do
     if state.stopping? do
       maybe_finish(state)
     else
-      {:noreply, after_run(state, result.outcome)}
+      {:noreply, after_run(state, result)}
     end
   end
 
-  defp after_run(%{trigger: %{mode: :continuous}} = state, outcome) do
+  # An empty continuous run starts the next one `idle_delay_ms` after it
+  # ended, and never sooner than `@empty_run_floor_ms` after it started:
+  # a poll that returns at once (an SQS receive whose wait a short timeout
+  # rounded to 0) would otherwise run back to back, hundreds of times a
+  # second, each run recorded. A long poll that waited is past the floor.
+  defp after_run(%{trigger: %{mode: :continuous}} = state, result) do
     delay =
       cond do
-        blocked?(state) -> block_left(state)
-        outcome == :empty -> state.trigger.idle_delay_ms
-        true -> 0
+        blocked?(state) ->
+          block_left(state)
+
+        result.outcome == :empty ->
+          max(state.trigger.idle_delay_ms, @empty_run_floor_ms - result.duration_ms)
+
+        true ->
+          0
       end
 
     if delay > 0 do
@@ -1205,11 +1220,11 @@ defmodule AlterneraProxy.Pipelines.Triggers.Runner do
     end
   end
 
-  defp after_run(%{coalesced?: true} = state, _outcome) do
+  defp after_run(%{coalesced?: true} = state, _result) do
     attempt(%{state | coalesced?: false})
   end
 
-  defp after_run(state, _outcome), do: state
+  defp after_run(state, _result), do: state
 
   defp count_failures(state, :failed) do
     n = state.failures_in_row + 1

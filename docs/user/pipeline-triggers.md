@@ -119,7 +119,9 @@ triggers are licensed, or where the pipeline has some.
     runs once.
   - **Interval**: every so many seconds, counted from one run's start to
     the next.
-  - **Continuous**: the next run starts as soon as the last one ends.
+  - **Continuous**: the next run starts as soon as the last one ends,
+    and after an empty run no sooner than a second after that run
+    started, so a poll that comes back at once does not spin.
     This is the mode for a pipeline that reads a queue itself
     ([A pipeline that reads a queue](#a-pipeline-that-reads-a-queue)).
 

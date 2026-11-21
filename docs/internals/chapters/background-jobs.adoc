@@ -285,7 +285,10 @@ run is a task under `AlterneraProxy.TaskSupervisor`
   twice runs at its first occurrence.
 * A continuous trigger keeps its share of loops going: each loop starts
   its next run when the last ends, after `idle_delay_ms` when the run was
-  empty.
+  empty, and never sooner than `@empty_run_floor_ms` (1 000 ms) after an
+  empty run started. A pipeline whose poll comes back at once (an SQS
+  receive whose wait a short timeout rounded to 0) would otherwise run
+  back to back, hundreds of times a second, each run recorded.
 * After a failed run the next waits `backoff_base_ms * 2^(n-1)` for the
   `n`-th failure in a row, at most `backoff_max_ms`. A tick that falls
   inside the wait arms one `:retry` for when it ends. At

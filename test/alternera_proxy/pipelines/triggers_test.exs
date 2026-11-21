@@ -497,6 +497,28 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
       assert state.lease_node == nil
     end
 
+    # A consumer whose poll returns at once (an SQS receive whose wait the
+    # trigger's short timeout rounded to 0) ran back to back: over a
+    # hundred empty runs a second, each one recorded.
+    test "starts an empty continuous run at most once a second per loop", ctx do
+      trigger =
+        trigger!(ctx, callee(ctx, [return_step("")]), %{
+          mode: :continuous,
+          idle_delay_ms: 0,
+          record_runs: false
+        })
+
+      {:ok, pid} = Runner.start_link({trigger, 1})
+      Process.sleep(2_600)
+      Runner.stop(pid)
+
+      ref = Process.monitor(pid)
+      assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 10_000
+
+      state = Ash.get!(TriggerState, trigger.id, authorize?: false)
+      assert state.empty in 2..4
+    end
+
     # The monotonic clock can be negative: a backoff measured against zero
     # once blocked a trigger for good after its first failure.
     test "keeps an interval trigger running after a failed run, once its backoff ends", ctx do
