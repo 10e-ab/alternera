@@ -2005,7 +2005,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   pipeline's saved sections and the key the run shown looked up (its
   entry's `cache.key`), or nil for any other node, a node of another
   pipeline, or a run that recorded no key. The store itself is worked out
-  by the component (`cache_ref/3`), once per pipeline and step, not on
+  by the component (`cache_ref/4`), once per pipeline and step, not on
   each render.
   """
   @spec cache_entry_target(t(), map()) :: map() | nil
@@ -2028,10 +2028,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def cache_entry_target(_state, _node), do: nil
 
   @doc "The store a pipeline's response cache `step_id` reads (`ResponseCacheStores`), or nil."
-  @spec cache_ref(String.t(), map(), String.t()) :: term() | nil
-  def cache_ref(pipeline_id, sections, step_id) do
-    pipeline_id
-    |> ResponseCacheStores.caches(sections)
+  @spec cache_ref(String.t() | nil, String.t(), map(), String.t()) :: term() | nil
+  def cache_ref(tenant_id, pipeline_id, sections, step_id) do
+    tenant_id
+    |> ResponseCacheStores.caches(pipeline_id, sections)
     |> Enum.find_value(&(&1.id == step_id && &1.ref))
   end
 
@@ -2061,7 +2061,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   @spec clear_response_caches(t()) :: t()
   def clear_response_caches(%{can_write?: true} = state) do
     caches =
-      ResponseCacheStores.caches(to_string(state.pipeline.id), Flow.sections(state.pipeline))
+      ResponseCacheStores.caches(
+        state.tenant_id,
+        to_string(state.pipeline.id),
+        Flow.sections(state.pipeline)
+      )
 
     case ResponseCacheStores.clear(state.tenant_id, caches) do
       {:ok, removed} ->

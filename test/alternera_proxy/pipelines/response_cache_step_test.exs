@@ -310,7 +310,7 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStepTest do
     sections = %{before: [cache()], implementation: upstream(), after: [close()]}
 
     assert [%{id: "rc", ref: {:private, "p", _version, "rc"}}] =
-             caches = ResponseCacheStores.caches("p", sections)
+             caches = ResponseCacheStores.caches(t, "p", sections)
 
     assert {:ok, 1} = ResponseCacheStores.clear(t, caches)
 

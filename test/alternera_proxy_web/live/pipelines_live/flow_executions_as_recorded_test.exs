@@ -464,7 +464,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsAsRecordedTest do
     record(tenant, pipeline, exchange(tenant), %{summary: %{"steps" => [hit]}})
 
     [%{ref: ref}] =
-      ResponseCacheStores.caches(to_string(pipeline.id), Flow.sections(pipeline))
+      ResponseCacheStores.caches(tenant.id, to_string(pipeline.id), Flow.sections(pipeline))
 
     :ok =
       Store.put(

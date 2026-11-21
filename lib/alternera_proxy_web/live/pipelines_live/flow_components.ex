@@ -2319,7 +2319,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ResponsesList.summary(
       state.drawn_from,
       Map.get(state, :responses_around, []),
-      Map.get(state, :responses_proxy, [])
+      Map.get(state, :responses_proxy, []),
+      nil,
+      state.tenant_id
     )
   end
 
@@ -2345,7 +2347,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :responses, :any,
     default: nil,
     doc:
-      "Implementation's: what the pipeline may answer (`ResponsesList.summary/3`), nil or false for none drawn"
+      "Implementation's: what the pipeline may answer (`ResponsesList.summary/5`), nil or false for none drawn"
 
   attr :raises, :map,
     default: nil,

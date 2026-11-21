@@ -245,7 +245,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   def title(%{definition: definition}), do: definition.name
 
   @impl Workbench.Item
-  def heading(%{definition: definition}), do: "API · " <> definition.name
+  def heading(%{definition: definition}), do: "API definition · " <> definition.name
 
   @impl Workbench.Item
   def request_close(%{state: state}) do

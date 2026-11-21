@@ -2364,7 +2364,10 @@ is not followed into its callee. `pivot` is the Implementation's
 (`Flow.pivot_kind/1`). `errors` groups `Raises.of/1`'s types by their
 status with `any_step/1`'s at 502, `others` for unnamed types, and
 `body_too_large` when `BodySteps.effect/2` says the pipeline refuses a
-body it holds; `on_error_answers?` says a step in On error answers.
+body it holds, preparing the steps for the tenant `of/3` is given (an
+editor's draft carries none) or else the pipeline's own `tenant_id`, so a
+step naming an API definition or a registry schema can be read;
+`on_error_answers?` says a step in On error answers.
 `around/2` is `of/1` for each of `Nesting.wrappers/2`, with its class.
 `proxy/2` lists the doors' own answers from the settings that turn them
 on (<<reverse-sign-in>>). A pipeline takes both doors, the forward
