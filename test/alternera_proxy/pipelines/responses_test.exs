@@ -9,6 +9,9 @@ defmodule AlterneraProxy.Pipelines.ResponsesTest do
   """
   use AlterneraProxy.DataCase, async: true
 
+  import ExUnit.CaptureLog
+
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Raises
   alias AlterneraProxy.Pipelines.Responses
   alias AlterneraProxy.Plugins.Fail
@@ -146,6 +149,68 @@ defmodule AlterneraProxy.Pipelines.ResponsesTest do
                errors(Responses.of(Map.put(pipeline, "over_limit", "bypass"))),
                "413 for a request body, else 502"
              )
+    end
+  end
+
+  describe "of/3 with a tenant" do
+    # A step naming an API definition is prepared from the tenant's
+    # definitions, so an editor's draft, which carries no tenant, is given it.
+    setup do
+      tenant = TestHelpers.create_tenant()
+
+      user =
+        TestHelpers.create_user(%{
+          email: "responses-#{System.unique_integer([:positive])}@example.com",
+          current_tenant_id: tenant.id,
+          role: :tenant_admin
+        })
+
+      {:ok, _definition} =
+        ApiDefinition.create(
+          %{
+            tenant_id: tenant.id,
+            name: "Shop",
+            namespace: "shop",
+            hosts: ["responses.example.com"],
+            document: %{
+              "openapi" => "3.1.0",
+              "info" => %{"title" => "Shop", "version" => "1"},
+              "paths" => %{}
+            }
+          },
+          actor: user,
+          tenant: tenant.id
+        )
+
+      draft = %{
+        "before" => [step("check", "validate_api", %{"api_definition" => "Shop"})],
+        "implementation" => [%{"id" => "upstream", "type" => "upstream"}]
+      }
+
+      {:ok, tenant: tenant, draft: draft}
+    end
+
+    test "a draft's API-definition step holds a body: body_too_large, nothing logged", ctx do
+      log =
+        capture_log(fn ->
+          assert errors(Responses.of(ctx.draft, nil, ctx.tenant.id))[
+                   "413 for a request body, else 502"
+                 ] == ["body_too_large"]
+        end)
+
+      refute log =~ "no tenant to read API definition"
+    end
+
+    test "a stored pipeline's own tenant serves", ctx do
+      pipeline = Map.put(ctx.draft, :tenant_id, ctx.tenant.id)
+
+      log =
+        capture_log(fn ->
+          assert errors(Responses.of(pipeline))["413 for a request body, else 502"] ==
+                   ["body_too_large"]
+        end)
+
+      refute log =~ "no tenant to read API definition"
     end
   end
 

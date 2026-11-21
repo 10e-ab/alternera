@@ -49,11 +49,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesList do
   What the list shows: `pipeline`'s own answers (section keys holding node
   lists, as `Pipelines.Responses.of/1` takes them), and the outer
   pipelines' and the proxy's as read (`Responses.around/2`, `proxy/2`).
-  `raises` is `Raises.of(pipeline)` when the caller has it already.
+  `raises` is `Raises.of(pipeline)` when the caller has it already;
+  `tenant_id` is the tenant a draft's steps read from (`Responses.of/3`).
   """
-  @spec summary(map(), [map()], [Responses.proxy_answer()], map() | nil) :: summary()
-  def summary(pipeline, around, proxy, raises \\ nil) when is_map(pipeline) do
-    %{own: Responses.of(pipeline, raises), around: around || [], proxy: proxy || []}
+  @spec summary(map(), [map()], [Responses.proxy_answer()], map() | nil, String.t() | nil) ::
+          summary()
+  def summary(pipeline, around, proxy, raises \\ nil, tenant_id \\ nil) when is_map(pipeline) do
+    %{
+      own: Responses.of(pipeline, raises, tenant_id),
+      around: around || [],
+      proxy: proxy || []
+    }
   end
 
   @doc """

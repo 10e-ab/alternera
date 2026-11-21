@@ -55,7 +55,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCacheEntry do
     if seen == socket.assigns.target do
       {:ok, socket}
     else
-      ref = FlowState.cache_ref(target.pipeline_id, target.sections, target.step_id)
+      ref =
+        FlowState.cache_ref(
+          assigns.tenant_id,
+          target.pipeline_id,
+          target.sections,
+          target.step_id
+        )
+
       {:ok, socket |> assign(target: seen, ref: ref) |> read()}
     end
   end

@@ -80,10 +80,12 @@ defmodule AlterneraProxy.Pipelines.Responses do
   @doc """
   What `pipeline` (section keys holding node lists) may answer (see the
   module doc). `raises` is `Raises.of(pipeline)` when the caller has it
-  already.
+  already. `tenant_id` is the tenant whose API definitions and schemas
+  its steps name, for an editor's draft that does not carry it; a stored
+  pipeline's own `tenant_id` serves otherwise.
   """
-  @spec of(map(), map() | nil) :: t()
-  def of(pipeline, raises \\ nil) when is_map(pipeline) do
+  @spec of(map(), map() | nil, String.t() | nil) :: t()
+  def of(pipeline, raises \\ nil, tenant_id \\ nil) when is_map(pipeline) do
     found =
       Enum.flat_map(@sections, fn key ->
         section = Atom.to_string(key)
@@ -108,7 +110,12 @@ defmodule AlterneraProxy.Pipelines.Responses do
       answers: answers,
       run_time: run_time |> Enum.map(& &1.source) |> Enum.uniq(),
       pivot: pivot(pipeline),
-      errors: errors(pipeline, raises || Raises.of(pipeline)),
+      errors:
+        errors(
+          pipeline,
+          raises || Raises.of(pipeline),
+          tenant_id || Map.get(pipeline, :tenant_id)
+        ),
       on_error_answers?: Enum.any?(found, &(&1.source.section == "on_error"))
     }
   end
@@ -251,7 +258,7 @@ defmodule AlterneraProxy.Pipelines.Responses do
 
   # ── errors nothing answers ─────────────────────────────────────────────
 
-  defp errors(pipeline, %{types: types, others: others}) do
+  defp errors(pipeline, %{types: types, others: others}, tenant_id) do
     typed = Enum.map(types, &{&1.status, &1.type})
     any_step = Enum.map(Raises.any_step(pipeline), &{default_status(&1), &1})
 
@@ -261,7 +268,7 @@ defmodule AlterneraProxy.Pipelines.Responses do
         else: [{"its fail status, else 500 (502 for a plugin's own)", "unnamed types"}]
 
     body =
-      if BodySteps.effect(nil, pipeline) == :refuse,
+      if BodySteps.effect(tenant_id, pipeline) == :refuse,
         do: [{"413 for a request body, else 502", "body_too_large"}],
         else: []
 

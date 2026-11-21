@@ -26,13 +26,16 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStores do
   @doc """
   The response caches of a pipeline's saved sections (`sections`, stored
   form), each with the store it reads. `pipeline_id` is the saved
-  pipeline's id: a draft never saved has no store of its own.
+  pipeline's id: a draft never saved has no store of its own. `tenant_id`
+  is the pipeline's tenant, which the steps are prepared for, so a step
+  naming an API definition or a registry schema can be read.
   """
-  @spec caches(String.t() | nil, map()) :: [cache()]
-  def caches(nil, _sections), do: []
+  @spec caches(String.t() | nil, String.t() | nil, map()) :: [cache()]
+  def caches(_tenant_id, nil, _sections), do: []
 
-  def caches(pipeline_id, sections) when is_map(sections) do
-    version = Runner.prepare(sections, %{pipeline_id: pipeline_id}).cache_version
+  def caches(tenant_id, pipeline_id, sections) when is_map(sections) do
+    version =
+      Runner.prepare(sections, %{tenant_id: tenant_id, pipeline_id: pipeline_id}).cache_version
 
     for {node, _path} <- Enum.flat_map(Flow.keys(), &Node.flatten(Flow.get(sections, &1), &1)),
         is_map(node),
