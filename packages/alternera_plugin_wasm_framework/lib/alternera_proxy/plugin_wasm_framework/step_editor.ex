@@ -6,26 +6,26 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
   callbacks here, as Camel's hands its `%PluginHosts.StepEditor{}` to the
   plugin hosts' editor:
 
-      defmodule AlterneraProxy.Plugins.JavaScript.Editor do
+      defmodule AlterneraProxy.Plugins.Javascript.Editor do
         use Phoenix.LiveComponent
 
         alias AlterneraProxy.PluginWasmFramework.StepEditor
-        alias AlterneraProxy.Plugins.JavaScript
+        alias AlterneraProxy.Plugins.Javascript
 
         @impl true
         def update(assigns, socket),
-          do: StepEditor.update(JavaScript.language(), assigns, socket)
+          do: StepEditor.update(Javascript.language(), assigns, socket)
 
         @impl true
         def handle_event(event, params, socket),
-          do: StepEditor.handle_event(JavaScript.language(), event, params, socket)
+          do: StepEditor.handle_event(Javascript.language(), event, params, socket)
 
         @impl true
         def handle_async(name, result, socket),
-          do: StepEditor.handle_async(JavaScript.language(), name, result, socket)
+          do: StepEditor.handle_async(Javascript.language(), name, result, socket)
 
         @impl true
-        def render(assigns), do: StepEditor.render(JavaScript.language(), assigns)
+        def render(assigns), do: StepEditor.render(Javascript.language(), assigns)
       end
 
   ## What it shows
