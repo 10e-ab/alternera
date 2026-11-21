@@ -23,7 +23,8 @@ values built from several headers, and edits to a body that is not JSON
 `language` is `lua`, the only language today. The source is a Lua 5.3
 chunk of at most 64 KiB. It is parsed when you save: a syntax error
 refuses the step with its line (`line 3: syntax error before: '='`),
-and the editor shows the same message under the source while you type.
+and the editor shows the same message under the source while you type. `goto`
+and `::labels::` are not supported and are refused the same way.
 
 A Script step has a **mode**, chosen at the top of its configuration:
 

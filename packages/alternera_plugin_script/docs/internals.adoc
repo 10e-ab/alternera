@@ -388,7 +388,12 @@ local function fails with "attempt to call a nil value". `compile/1`
 parses (`:luerl_comp.string/2` with `to_parse`), rewrites each such
 statement to Lua's own meaning, `local f; f = function() … end`
 (`local_functions/1`), compiles the tree with `:luerl_comp.chunk/2` and
-loads it with `:luerl_emul.load_chunk/2`. A Luerl state is an
+loads it with `:luerl_emul.load_chunk/2`. Luerl parses `goto` and
+`::label::` but its normaliser has no clause for them and raises, so
+`compile/1` refuses a source holding either with the line of the first
+("goto and labels are not supported"), and any other raise in the
+compiler is logged and refused, never a crash of the save. A Luerl
+state is an
 immutable term. Every call runs on the prepared one and drops what it
 leaves, so a global one call sets is not there for the next, and one
 tenant's data is never in another's state.
@@ -684,3 +689,15 @@ run instead: the step's input is the masked body the dry run traced
 before it (`FlowState.step_input/2`, matched by step id and path), and a
 Script step just added gets that starter once the next dry run reaches
 it (`FlowState`'s `starter_due`) while its source is still the default.
+
+The Script API's behaviour is pinned as one list of cases,
+`AlterneraProxy.ScriptConformance` in `test/support/script_conformance.ex`,
+which `test/alternera_proxy/plugins/script_conformance_test.exs` runs once
+per engine in `engines/0`: today only `:luerl`. A case is a source, a body
+and what the step gives back, run through `ScriptStep` as the runner runs
+a step. Where real Lua 5.4 gives something else, the case records it under
+`lua54:` with a `note:`, and `native:` says what a native Lua 5.4 engine
+is held to instead (`native: :luerl` for Luerl's own result); `expect/2`
+reads them. They are the gate a second engine passes before it is
+offered: a native engine built on them is parked on the branch
+`claude/script-native-lua-engine-ce1deb`.
