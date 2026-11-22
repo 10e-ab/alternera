@@ -219,6 +219,13 @@
     @apply border-red-500 focus:ring-red-500 focus:border-red-500 dark:border-red-500;
   }
 
+  /* The assistant sidebar's "Tab takes the suggestion" hint: Tab fills only
+   * the empty box, so the hint goes once the box holds text (the
+   * suggestion is the box's placeholder, shown only while it is empty). */
+  #assistant-form:has(#assistant-input:not(:placeholder-shown)) .alternera-suggestion-hint {
+    display: none;
+  }
+
   /* A checkbox or radio: the native control, sized and in the app's blue.
    * The forms plugin is not loaded, so `rounded`, `border-*`, `text-*` and
    * `focus:ring-*` do nothing on it; `accent-*` is what colours it. A

@@ -149,6 +149,29 @@ defmodule AlterneraProxy.Assistant.Backends do
     end
   end
 
+  @doc """
+  Whether a conversation on backend `id` from `source` gets a suggested
+  next message after each answer (`Completion.next_message/3`): on unless
+  its config says `"suggest_next" => false`. Every backend has the switch;
+  the coding agent answers it with a one-shot run of its own
+  (`Agent.Claude.suggest/5`).
+  """
+  @spec suggest_next?(String.t(), source()) :: boolean()
+  def suggest_next?(id, source \\ :installation), do: config(id, source)["suggest_next"] != false
+
+  @doc """
+  The `"suggest_next"` entry of backend `id`'s config from a settings
+  form's `<id>_suggest_next` field (`"true"` or `"false"`); a field the
+  form did not send is left out, so the stored value stays.
+  """
+  @spec suggest_next_params(map(), String.t()) :: map()
+  def suggest_next_params(params, id) do
+    case Map.fetch(params, "#{id}_suggest_next") do
+      {:ok, value} when value in ["true", "false"] -> %{"suggest_next" => value == "true"}
+      _ -> %{}
+    end
+  end
+
   defp pattern_list(value) when is_binary(value) do
     value
     |> String.split(",")

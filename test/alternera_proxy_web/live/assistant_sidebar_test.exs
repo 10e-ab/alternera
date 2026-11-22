@@ -24,6 +24,7 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
+  alias AlterneraProxy.Assistant.Message
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.FakeAgent
@@ -112,6 +113,23 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
 
   defp send_message(view, text) do
     view |> form("#assistant-form", %{"assistant" => %{"text" => text}}) |> render_submit()
+  end
+
+  # A user row written as the conversation's server writes it, `seconds`
+  # from now (so before or after the rows of this test's turns).
+  defp append_user_row(conversation, text, seconds) do
+    {:ok, row} =
+      Message.append(
+        %{conversation_id: conversation.id, kind: :user, text: text},
+        authorize?: false
+      )
+
+    at = DateTime.add(DateTime.utc_now(), seconds * 60, :second)
+
+    AlterneraProxy.Repo.query!(
+      "UPDATE assistant_messages SET inserted_at = $1 WHERE id = $2",
+      [at, Ecto.UUID.dump!(row.id)]
+    )
   end
 
   defp await_turn(timeout \\ 10_000) do
@@ -619,6 +637,50 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       view |> element("#assistant-queue [id^='assistant-queued-remove-']") |> render_click()
       Process.sleep(100)
       refute has_element?(view, "#assistant-queue")
+    end
+
+    test "Up's history: what the user sent, newest first, across conversations, once", ctx do
+      {_conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      send_message(view, "hello")
+      await_turn()
+      send_message(view, "again")
+      await_turn()
+      send_message(view, "hello")
+      await_turn()
+
+      # Another of the user's conversations, and someone else's.
+      {:ok, other} = Conversation.start(%{tenant_id: ctx.tenant.id}, actor: ctx.admin)
+      append_user_row(other, "from the other conversation", -1)
+      stranger = create_user(%{is_super_admin: true})
+      {:ok, theirs} = Conversation.start(%{tenant_id: ctx.tenant.id}, actor: stranger)
+      append_user_row(theirs, "not mine", 1)
+      # A pasted log is left out of the history.
+      append_user_row(other, String.duplicate("x", 16_385), 0)
+
+      view |> element("#assistant-input") |> render_hook("history", %{})
+
+      assert_reply(view, %{entries: ["hello", "again", "from the other conversation"]})
+    end
+
+    test "a suggested next message goes to the box, and the hint names Tab", ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      send_message(view, "hello")
+      await_turn()
+
+      refute has_element?(view, "#assistant-suggestion-hint")
+      send(view.pid, {:assistant, conversation.id, {:suggestion, "Run it again"}})
+      assert_push_event(view, "assistant:suggestion", %{text: "Run it again"})
+      assert has_element?(view, "#assistant-suggestion-hint", "Tab")
+
+      send_message(view, "next")
+      assert_push_event(view, "assistant:suggestion", %{text: nil}, 5_000)
+      await_turn()
+      refute has_element?(view, "#assistant-suggestion-hint")
     end
 
     test "queued messages join into one, and Edit moves it back into the box", ctx do

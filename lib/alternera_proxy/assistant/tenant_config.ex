@@ -52,9 +52,9 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
   # on save, so an installation-only key (a program path) never lands here.
   @backend_keys %{
     "anthropic_api" =>
-      ~w(enabled model models image_models pdf_models effort tools prompt_caching),
+      ~w(enabled model models image_models pdf_models effort tools prompt_caching suggest_next),
     "openai_api" =>
-      ~w(enabled model models image_models pdf_models effort tools base_url context_window)
+      ~w(enabled model models image_models pdf_models effort tools base_url context_window suggest_next)
   }
 
   @type users :: :everyone | :tenant_admins | :chosen

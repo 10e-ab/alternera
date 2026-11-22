@@ -387,6 +387,42 @@ queue lives in the process, so a server that stops loses it: a crash, or
 the idle stop with a held queue and no sidebar attached, which logs a
 warning.
 
+[[assistant-suggestion]]
+=== The suggested next message
+
+When a turn ends with an answer (not stopped, not an error), nothing is
+queued and a sidebar is attached, `finish_turn/2` starts a task under
+`AlterneraProxy.TaskSupervisor` that asks for the message the user would
+likely send next. The server's `suggest?` option decides whether it runs
+at all (`:assistant_suggest_next`, true but for the test config, where a
+test opens its server with `suggest?: true`). The task checks
+`Assistant.Completion.next_message_available?/2`: the conversation's
+backend is still offered to the user (`Access.problem/3`) and its
+`"suggest_next"` switch is on (`Backends.suggest_next?/2`, absent meaning
+on) where its settings come from, the tenant's own backend or the
+installation's. It reads the conversation's last 24 `:user` and
+`:assistant` rows, and `Completion.next_message/3` sends what they say,
+each cut to 2,000 characters and the whole to the last 8,000, on the
+conversation's backend with its picked model
+(`Backends.effective_model/3`), without tools: an API backend in one
+request without reasoning effort, the coding agent in a one-shot run
+(`Agent.Claude.suggest/5`: `-p --output-format text --tools ""
+--strict-mcp-config --no-session-persistence`, the system prompt replaced
+on the command line, the transcript on stdin from a file in
+`Paths.suggest_dir/0`, made 0700 with the file 0600 as a turn's prompt
+line is, and removed after the run, so `ps` never shows the conversation;
+in the system's temporary folder, a turn's environment allowlist, killed
+60 s after it starts). `clean_line/1` keeps the
+answer's first line without a label or quotes, and nothing past 200
+characters. The server keeps the answer only while it belongs:
+`suggest_for` names the turn the task was started for, and a turn that
+starts, Clear context or a tenant switch clears it (the last two also drop
+a kept suggestion and broadcast `{:suggestion, nil}`), so an answer that
+comes after them is dropped. A
+kept one is broadcast as `{:suggestion, text}` and carried in the attach
+snapshot, so a page change shows it again; an empty answer is no
+suggestion. A failed request is logged by `Completion` and shows nothing.
+
 [[assistant-attachments]]
 === Attachments
 
@@ -1545,6 +1581,25 @@ LiveView does both:
   worded in the sidebar rather than logged only.
   The toggle event persists `assistant_sidebar_open` and replaces
   `@current_user`, so the layout re-renders open or closed.
+* [[assistant-sidebar-history]]Up and Down in the message box walk the
+  user's sent messages (`assets/js/assistant_history.js`): Up with the caret
+  on the box's first line shows the one before, Down on its last line the
+  one after, and Down past the newest puts back what was typed. The first Up
+  asks the component for them with `pushEventTo` and a reply (the textarea
+  carries `phx-target` for it): `history` reads `Message.history/1`, the
+  actor's `:user` rows with text across all their conversations, newest
+  first, 200 rows, and replies with the first 100 distinct texts, leaving
+  out any over 16 KB and stopping before 256 KB in all. What the page sends
+  afterwards goes in front, from the hook, without asking again: the text
+  the form submitted, kept at submit, so what is typed while the send is
+  on its way is not taken for part of it.
+* [[assistant-sidebar-suggestion]]After an answer the box may show the
+  message the user would likely send next, as its placeholder; Tab in the
+  empty box puts it in. It comes from the server (<<assistant-suggestion>>)
+  as `{:suggestion, text}`, or in the attach snapshot, and the component
+  pushes it to the hook as `"assistant:suggestion"` (nil when a turn starts)
+  and names Tab in the hint under the box, which a CSS rule
+  (`.alternera-suggestion-hint`) hides while the box holds text.
 * [[assistant-sidebar-attachments]]Attachments are a LiveView upload of
   the component's own, `:assistant_attachments` (`auto_upload`, ten
   entries, 10 MB each), in a hidden form of its own with `phx-target` on the

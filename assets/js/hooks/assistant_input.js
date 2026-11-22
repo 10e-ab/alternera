@@ -28,11 +28,24 @@
 // `assistant:edit` event carries its text alone. Attachments are not kept
 // in the draft: a page change leaves them behind.
 //
+// History (`assistant_history.js`): Up with the caret on the box's first
+// line shows the message sent before, Down on its last line the one after,
+// back to what was typed; the caret goes to the start after Up and to the
+// end after Down, so a long message is walked through as one step. The
+// first Up asks the sidebar component for the user's sent messages
+// (`history`, with a reply). Any modifier key leaves the arrow alone.
+//
+// Suggestion: `assistant:suggestion` carries the message the user would
+// likely send next (or null), shown as the empty box's placeholder; Tab in
+// the empty box puts it in, to send or edit. Shift+Tab and Tab in a box
+// with text keep moving the focus.
+//
 // The box grows with its text, from its CSS min-height up to its
 // max-height (40% of the window), and scrolls past that: refitted when a
 // draft is put back, as it is typed in, and when a send empties it.
 
 import { pastedFiles, pastedName, scaled } from "../assistant_attachments.js";
+import { createHistory, onFirstLine, onLastLine } from "../assistant_history.js";
 
 const DRAFT_KEY = "alterneraProxy.assistantDraft";
 const UPLOAD = "assistant_attachments";
@@ -94,7 +107,27 @@ export default {
     if (draft !== "" && this.el.value === "") this.el.value = draft;
     this.fit();
 
+    this.history = createHistory();
+    this.historyLoading = false;
+    this.placeholder = this.el.getAttribute("placeholder") || "";
+    this.suggestion = null;
+
+    // Puts `text` in the box, the caret at its start or end.
+    this.show = (text, caret) => {
+      this.el.value = text;
+      writeDraft(text);
+      this.fit();
+      const at = caret === "start" ? 0 : text.length;
+      this.el.setSelectionRange(at, at);
+    };
+
+    this.historyUp = () => {
+      const older = this.history.older(this.el.value);
+      if (older !== null) this.show(older, "start");
+    };
+
     this.onKeydown = (event) => {
+      if (this.onHistoryKey(event) || this.onSuggestionKey(event)) return;
       if (event.key !== "Enter") return;
       if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.isComposing || event.keyCode === 229) return;
@@ -104,6 +137,45 @@ export default {
 
       const form = this.el.form;
       if (form) form.requestSubmit();
+    };
+
+    this.onHistoryKey = (event) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return false;
+      if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return false;
+      if (event.isComposing) return false;
+
+      if (event.key === "ArrowUp") {
+        if (!onFirstLine(this.el)) return false;
+        if (this.history.loaded()) {
+          if (this.history.entries.length === 0) return false;
+          event.preventDefault();
+          this.historyUp();
+          return true;
+        }
+        event.preventDefault();
+        if (this.historyLoading) return true;
+        this.historyLoading = true;
+        this.pushEventTo(this.el, "history", {}, (reply) => {
+          this.historyLoading = false;
+          this.history.load((reply && reply.entries) || []);
+          this.historyUp();
+        });
+        return true;
+      }
+
+      if (!this.history.browsing() || !onLastLine(this.el)) return false;
+      event.preventDefault();
+      this.show(this.history.newer(), "end");
+      return true;
+    };
+
+    this.onSuggestionKey = (event) => {
+      if (event.key !== "Tab" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey)
+        return false;
+      if (!this.suggestion || this.el.value !== "") return false;
+      event.preventDefault();
+      this.show(this.suggestion, "end");
+      return true;
     };
 
     this.onInput = () => {
@@ -132,6 +204,13 @@ export default {
           return name === file.name ? file : new File([file], name, { type: file.type });
         }),
       );
+    };
+
+    // The text the form sent, kept at submit: what is typed while the send
+    // is on its way is not part of it.
+    this.submitted = null;
+    this.onSubmit = () => {
+      this.submitted = this.el.value;
     };
 
     // Dropping files anywhere on the form; the ring says it takes them.
@@ -174,12 +253,20 @@ export default {
       form.addEventListener("dragleave", this.onDragLeave);
       form.addEventListener("drop", this.onDrop);
       form.addEventListener("click", this.onAttachClick);
+      form.addEventListener("submit", this.onSubmit, true);
     }
 
     this.handleEvent("assistant:sent", () => {
+      this.history.record(this.submitted ?? this.el.value);
+      this.submitted = null;
       this.el.value = "";
       writeDraft("");
       this.fit();
+    });
+
+    this.handleEvent("assistant:suggestion", ({ text }) => {
+      this.suggestion = text || null;
+      this.el.setAttribute("placeholder", this.suggestion || this.placeholder);
     });
 
     this.handleEvent("assistant:edit", ({ text }) => {
@@ -204,6 +291,7 @@ export default {
       form.removeEventListener("dragleave", this.onDragLeave);
       form.removeEventListener("drop", this.onDrop);
       form.removeEventListener("click", this.onAttachClick);
+      form.removeEventListener("submit", this.onSubmit, true);
     }
   },
 };

@@ -23,13 +23,23 @@ defmodule AlterneraProxy.Assistant.Completion do
   take a comment just before the cursor as the user's request, and to
   answer with the text to insert alone; `clean/1` takes off a code fence it
   wraps it in anyway. One pair of switches covers both layouts.
+
+  `next_message/3` asks for the message the user would likely send next in
+  a conversation (the prompt suggestion under the sidebar's message box,
+  `ConversationServer`): the last of what the user and the assistant said,
+  and one short line back. It runs on the conversation's own backend,
+  the coding agent included, where that backend's `"suggest_next"` switch
+  is on (`Backends.suggest_next?/2`).
   """
 
   require Logger
 
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Assistant.Access
+  alias AlterneraProxy.Assistant.Agent.Claude
+  alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Assistant.Backends
+  alias AlterneraProxy.Assistant.Paths
   alias AlterneraProxy.Assistant.Recording
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Pipelines.Catalogue
@@ -37,6 +47,21 @@ defmodule AlterneraProxy.Assistant.Completion do
 
   @before_chars 8_000
   @after_chars 3_000
+  @row_chars 2_000
+  @transcript_chars 8_000
+  @line_chars 200
+
+  @next_message_system """
+  You suggest what the user of Alternera Proxy, an HTTP proxy, would type
+  next to its assistant. The conversation so far follows, the user's
+  messages in <user>, the assistant's in <assistant>.
+
+  Reply with the user's next message alone, as they would write it: short
+  (at most about 12 words), specific to what was just said, one line, no
+  quotes, no label, no explanation. Prefer the obvious next step: a yes to
+  a question the assistant asked, the follow-up it offered, a check of
+  what it just did. When nothing natural follows, reply with nothing.
+  """
 
   @system """
   You complete text in the pipeline editor of Alternera Proxy, an HTTP proxy.
@@ -121,27 +146,109 @@ defmodule AlterneraProxy.Assistant.Completion do
     with {:ok, user} <- reload_user(user),
          {:backend, id} when is_binary(id) <-
            {:backend, switched_on?(user, tenant_id) && backend(user, tenant_id)},
-         {:ok, config} <- Backends.api_config(id, Access.settings_source(user, tenant_id, id)),
-         config = Recording.route(config, tenant_id),
-         adapter = Backends.adapter(id),
-         request = %{
-           system: system(kind),
-           messages: [adapter.user_message(prompt(before, after_text))],
-           tools: []
-         },
-         {:ok, %{text: text}} <- adapter.answer(%{config | effort: nil}, request, fn _ -> :ok end) do
+         {:ok, text} <-
+           ask_api(user, tenant_id, id, nil, system(kind), prompt(before, after_text)) do
       {:ok, clean(text)}
     else
-      {:backend, none} when none in [nil, false] ->
+      {:backend, _none} ->
         Logger.warning(
           "Text completion: switched off, or no API backend, for user #{inspect(user && user.id)} in tenant #{tenant_id}"
         )
 
         {:error, :not_available}
 
+      {:error, {:user, reason}} = error ->
+        Logger.error("Text completion: user not read for tenant #{tenant_id}: #{inspect(reason)}")
+        error
+
+      # `ask_api/6` logged it.
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
+  @doc """
+  Whether a conversation of `user`'s gets a suggested next message after an
+  answer: its backend is still offered to them in its tenant
+  (`Access.problem/3`) and that backend's `"suggest_next"` switch is on
+  where its settings come from (`Backends.suggest_next?/2`, the tenant's own
+  backend or the installation's).
+  """
+  @spec next_message_available?(map() | nil, map()) :: boolean()
+  def next_message_available?(%{id: _} = user, %{backend: id, tenant_id: tenant_id})
+      when is_binary(tenant_id) do
+    Access.problem(user, tenant_id, id) == nil and
+      Backends.suggest_next?(id, Access.settings_source(user, tenant_id, id))
+  end
+
+  def next_message_available?(_user, _conversation), do: false
+
+  @doc """
+  The message the user would likely send next in `conversation`, whose
+  last rows are `rows` (`Assistant.Message`s, oldest first; only what the
+  user and the assistant said is read): `{:ok, text}`, a short line or
+  `""` when nothing fits, or `{:error, reason}`, logged. It runs on the
+  conversation's own backend and model, without tools: an API backend in
+  one request, the coding agent in a one-shot run (`Agent.Claude.suggest/5`).
+  The sidebar shows it under the message box.
+  """
+  @spec next_message(map(), map(), [map()]) :: {:ok, String.t()} | {:error, term()}
+  def next_message(user, conversation, rows) do
+    case transcript(rows) do
+      "" ->
+        {:ok, ""}
+
+      transcript ->
+        with {:ok, text} <- ask_backend(user, conversation, transcript) do
+          {:ok, clean_line(text)}
+        end
+    end
+  end
+
+  defp ask_backend(user, %{backend: id, tenant_id: tenant_id, model: model}, transcript) do
+    source = Access.settings_source(user, tenant_id, id)
+    model = Backends.effective_model(id, model, source)
+
+    case Backends.kind(id) do
+      :api ->
+        ask_api(user, tenant_id, id, model, @next_message_system, transcript)
+
+      :cli ->
+        case Claude.suggest(
+               Availability.executable(),
+               Paths.suggest_dir(),
+               @next_message_system,
+               transcript,
+               model
+             ) do
+          {:ok, text} ->
+            {:ok, text}
+
+          {:error, reason} ->
+            Logger.error(
+              "Next-message suggestion by the coding agent failed for tenant #{tenant_id}: #{inspect(reason, limit: 20)}"
+            )
+
+            {:error, reason}
+        end
+    end
+  end
+
+  # One request, no tools, no conversation, no reasoning effort, to API
+  # backend `id` as it runs for `user` in the tenant; `model` (the
+  # conversation's pick) over the backend's own when given.
+  defp ask_api(user, tenant_id, id, model, system, prompt) do
+    with {:ok, config} <- Backends.api_config(id, Access.settings_source(user, tenant_id, id)),
+         config = Recording.route(config, tenant_id),
+         config = if(model, do: %{config | model: model}, else: config),
+         adapter = Backends.adapter(id),
+         request = %{system: system, messages: [adapter.user_message(prompt)], tools: []},
+         {:ok, %{text: text}} <- adapter.answer(%{config | effort: nil}, request, fn _ -> :ok end) do
+      {:ok, text}
+    else
       {:error, reason} ->
         Logger.error(
-          "Text completion failed for tenant #{tenant_id}: #{inspect(reason, limit: 20)}"
+          "Assistant completion on #{id} failed for tenant #{tenant_id}: #{inspect(reason, limit: 20)}"
         )
 
         {:error, reason}
@@ -149,10 +256,46 @@ defmodule AlterneraProxy.Assistant.Completion do
       # An answer of a shape the adapters do not give: an error, not a
       # crash of the task.
       other ->
-        Logger.error("Text completion for tenant #{tenant_id} got #{inspect(other, limit: 20)}")
+        Logger.error(
+          "Assistant completion on #{id} for tenant #{tenant_id} got #{inspect(other, limit: 20)}"
+        )
 
         {:error, :unexpected}
     end
+  end
+
+  # The user's and the assistant's words, newest last, each cut to
+  # `@row_chars` and the whole to the last `@transcript_chars`.
+  defp transcript(rows) do
+    rows
+    |> Enum.filter(&(&1.kind in [:user, :assistant] and is_binary(&1.text)))
+    |> Enum.reject(&(String.trim(&1.text) == ""))
+    |> Enum.map_join("\n\n", fn row ->
+      text = row.text |> String.trim() |> String.slice(0, @row_chars)
+      "<#{row.kind}>\n#{text}\n</#{row.kind}>"
+    end)
+    |> String.slice(-@transcript_chars, @transcript_chars)
+  end
+
+  @doc """
+  The model's answer as a suggested message: one line, quotes around it
+  and a leading label taken off, nothing when it is longer than a message
+  box line could hold (`@line_chars`).
+  """
+  @spec clean_line(String.t()) :: String.t()
+  def clean_line(text) when is_binary(text) do
+    line =
+      text
+      |> clean()
+      |> String.split("\n", trim: true)
+      |> Enum.map(&String.trim/1)
+      |> Enum.find("", &(&1 != ""))
+      |> String.replace(~r/^(user|you|suggestion|next message)\s*:\s*/i, "")
+      |> String.trim()
+      |> String.trim(~s("))
+      |> String.trim()
+
+    if String.length(line) > @line_chars, do: "", else: line
   end
 
   defp reload_user(%{id: id}) do

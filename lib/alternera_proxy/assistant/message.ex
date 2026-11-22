@@ -36,6 +36,7 @@ defmodule AlterneraProxy.Assistant.Message do
     define :resolve_permission
     define :mark_opened
     define :for_conversation, args: [:id]
+    define :history
   end
 
   actions do
@@ -90,6 +91,12 @@ defmodule AlterneraProxy.Assistant.Message do
       argument :id, :uuid, allow_nil?: false
       filter expr(conversation_id == ^arg(:id))
       prepare build(sort: [seq: :asc])
+    end
+
+    read :history do
+      description "The actor's own messages with text, newest first, across all their conversations: the sidebar message box's Up/Down history."
+      filter expr(kind == :user and not is_nil(text) and conversation.user_id == ^actor(:id))
+      prepare build(sort: [inserted_at: :desc, seq: :desc], limit: 200)
     end
   end
 

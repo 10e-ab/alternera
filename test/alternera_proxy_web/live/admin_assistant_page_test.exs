@@ -577,6 +577,27 @@ defmodule AlterneraProxyWeb.AdminAssistantPageTest do
       assert Backends.api_config("anthropic_api").prompt_caching == true
     end
 
+    test "each backend suggests what to say next by default, and each can be switched off",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      for id <- Backends.ids(),
+          do: assert(has_element?(view, "#system-assistant-backend-#{id}-suggest-next[checked]"))
+
+      submit(view, %{"claude_code_suggest_next" => "false", "openai_api_suggest_next" => "true"})
+
+      refute Backends.suggest_next?("claude_code")
+      assert Backends.suggest_next?("openai_api")
+      assert Backends.suggest_next?("anthropic_api")
+
+      {:ok, view, _html} = live(conn, @path)
+      refute has_element?(view, "#system-assistant-backend-claude_code-suggest-next[checked]")
+
+      # A save without the field keeps it.
+      submit(view, %{"anthropic_api_tools" => ""})
+      refute Backends.suggest_next?("claude_code")
+    end
+
     test "an unknown tool list is refused on its field", %{conn: conn} do
       {:ok, view, _html} = live(conn, @path)
 

@@ -15,6 +15,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Accounts.UserTenantMembership
+  alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Licensing
 
@@ -193,6 +194,24 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     |> render_submit()
 
     assert TenantConfig.get(tenant.id).backends["anthropic_api"]["prompt_caching"] == false
+  end
+
+  test "a tenant admin switches a backend's suggested reply off", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant)
+    assert has_element?(view, "#tenant-assistant-anthropic_api-suggest-next[checked]")
+    assert has_element?(view, "#tenant-assistant-openai_api-suggest-next[checked]")
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"openai_api_suggest_next" => "false"}})
+    |> render_submit()
+
+    assert TenantConfig.get(tenant.id).backends["openai_api"]["suggest_next"] == false
+    refute Backends.suggest_next?("openai_api", {:tenant, tenant.id})
+    assert Backends.suggest_next?("anthropic_api", {:tenant, tenant.id})
   end
 
   test "an unknown tool list is refused and nothing is saved", %{

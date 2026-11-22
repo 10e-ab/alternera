@@ -429,6 +429,10 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
       "anthropic_api_effort" => string_value(anthropic["effort"]),
       "anthropic_api_tools" => string_value(anthropic["tools"]),
       "anthropic_api_prompt_caching" => to_string(anthropic["prompt_caching"] != false),
+      "anthropic_api_suggest_next" =>
+        to_string(Backends.suggest_next?("anthropic_api", {:tenant, tenant.id})),
+      "openai_api_suggest_next" =>
+        to_string(Backends.suggest_next?("openai_api", {:tenant, tenant.id})),
       "openai_api_enabled" => to_string(openai["enabled"] == true),
       "openai_api_base_url" => string_value(openai["base_url"]),
       "openai_api_model" => string_value(openai["model"]),
@@ -614,7 +618,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
             "tools" => trimmed(params["anthropic_api_tools"]),
             "models" => model_list(params["anthropic_api_models"])
           }
-          |> Map.merge(Backends.attachment_params(params, "anthropic_api")),
+          |> Map.merge(Backends.attachment_params(params, "anthropic_api"))
+          |> Map.merge(Backends.suggest_next_params(params, "anthropic_api")),
           prompt_caching(params["anthropic_api_prompt_caching"])
         )
       )
@@ -630,6 +635,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
           "models" => model_list(params["openai_api_models"])
         }
         |> Map.merge(Backends.attachment_params(params, "openai_api"))
+        |> Map.merge(Backends.suggest_next_params(params, "openai_api"))
       )
 
     base = %{

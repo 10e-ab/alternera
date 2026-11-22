@@ -857,7 +857,12 @@ under **Advanced**, which starts open when one of them is set. With `multi_user`
 **Share with every tenant**: super admins may always use the
 installation's backends, everyone else only the shared ones. A shared
 coding agent runs on this machine signed in as whoever signed it in
-here, and a shared API backend spends the installation's key.
+here, and a shared API backend spends the installation's key. Each also
+has **Suggest what to say next**, on by default: after each answer in a
+conversation on that backend, one more request (on the coding agent, a
+short run of its own) writes a
+[suggested reply](assistant.md#a-suggested-reply) under the message
+box. A tenant's own backends have the same switch.
 
 - **Coding agent (local CLI)** says whether the program was found on the
   proxy's machine, with its path and version, or why not. It is on

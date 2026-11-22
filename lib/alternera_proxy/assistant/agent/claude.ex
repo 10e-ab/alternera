@@ -289,6 +289,124 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
     name in @env_allowlist or Enum.any?(@env_allow_prefixes, &String.starts_with?(name, &1))
   end
 
+  @suggest_timeout_ms 60_000
+
+  @doc """
+  A one-shot run of the agent at `executable` for a suggested next message
+  (`Completion.next_message/3`): `system` as its whole system prompt (a
+  fixed text, on the command line), `prompt` as the question, `model` when
+  the conversation picked one. The prompt carries the conversation, so it
+  never goes on the command line, where `ps` would show it to any local
+  user: it is written to a file in `dir` (made 0700, the file 0600, as a
+  turn's prompt line is), read as the agent's stdin, and removed after the
+  run. No tools, no MCP servers, no session saved, in the system's
+  temporary folder so no project's instructions are read, with the
+  environment a turn gets. `{:ok, text}` on exit status 0 within
+  #{@suggest_timeout_ms} ms of the start, else `{:error, reason}`; a run
+  past the time is killed.
+  """
+  @spec suggest(String.t() | nil, String.t(), String.t(), String.t(), String.t() | nil) ::
+          {:ok, String.t()} | {:error, term()}
+  def suggest(nil, _dir, _system, _prompt, _model), do: {:error, :no_agent}
+
+  def suggest(executable, dir, system, prompt, model) do
+    path = Path.join(dir, "#{System.unique_integer([:positive])}.txt")
+
+    try do
+      with :ok <- write_private(dir, path, prompt) do
+        run_suggest(executable, path, suggest_argv(system, model))
+      end
+    after
+      File.rm(path)
+    end
+  end
+
+  defp run_suggest(executable, stdin_path, argv) do
+    port =
+      Port.open({:spawn_executable, "/bin/sh"}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: ["-c", ~s(exec "$0" "$@" < "$ASSISTANT_STDIN"), executable | argv],
+        env: suggest_env(stdin_path),
+        cd: System.tmp_dir!()
+      ])
+
+    collect(port, [], System.monotonic_time(:millisecond) + @suggest_timeout_ms)
+  rescue
+    error in ErlangError -> {:error, {:spawn, error}}
+  end
+
+  # The folder is made 0700 first, so no other local user can open a file
+  # in it at any moment; the file is created fresh and set to 0600 before
+  # the prompt is written.
+  defp write_private(dir, path, content) do
+    with :ok <- File.mkdir_p(dir),
+         :ok <- File.chmod(dir, 0o700),
+         :ok <- File.write(path, "", [:exclusive]),
+         :ok <- File.chmod(path, 0o600),
+         :ok <- File.write(path, content) do
+      :ok
+    else
+      {:error, reason} -> {:error, {:prompt_file, path, reason}}
+    end
+  end
+
+  @doc "The agent's arguments for `suggest/5`; the prompt comes on stdin."
+  @spec suggest_argv(String.t(), String.t() | nil) :: [String.t()]
+  def suggest_argv(system, model) do
+    [
+      "-p",
+      "--output-format",
+      "text",
+      "--tools",
+      "",
+      "--strict-mcp-config",
+      "--no-session-persistence",
+      "--system-prompt",
+      system
+    ] ++ model_args(model)
+  end
+
+  defp suggest_env(stdin_path) do
+    for {name, _value} <- System.get_env(), not allowed?(name) do
+      {String.to_charlist(name), false}
+    end ++ [{~c"TERM", ~c"dumb"}, {~c"ASSISTANT_STDIN", String.to_charlist(stdin_path)}]
+  end
+
+  # One deadline for the whole run: output that keeps coming does not
+  # extend it.
+  defp collect(port, acc, deadline) do
+    wait = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^port, {:data, data}} ->
+        collect(port, [acc | data], deadline)
+
+      {^port, {:exit_status, 0}} ->
+        {:ok, IO.iodata_to_binary(acc)}
+
+      {^port, {:exit_status, status}} ->
+        {:error, {:exit_status, status, acc |> IO.iodata_to_binary() |> String.slice(0, 500)}}
+    after
+      wait ->
+        kill(port)
+        {:error, :timeout}
+    end
+  end
+
+  # The shell's builtin `kill`: a slim image has no `kill` program.
+  defp kill(port) do
+    with info when is_list(info) <- Port.info(port),
+         pid when is_integer(pid) <- info[:os_pid] do
+      System.cmd("/bin/sh", ["-c", "kill -9 #{pid}"], stderr_to_stdout: true)
+    end
+
+    Port.close(port)
+  catch
+    :error, :badarg -> :ok
+  end
+
   # No folder: no built-in tools at all, only MCP (D3). A folder: the
   # built-in set, the folder as cwd and the extra folders as --add-dir;
   # every write and command still asks through the permission tool.
