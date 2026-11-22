@@ -687,6 +687,9 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
     if File.dir?("/proc/self"), do: proc_rss(state), else: ps_rss(state)
   end
 
+  # A process that exited since the pool last heard of it has no status
+  # file: expected, so it is left out without a log, and its `:DOWN`
+  # follows.
   defp proc_rss(state) do
     for {port, entry} <- state.ports,
         {:ok, status} <- [File.read("/proc/#{entry.os_pid}/status")],
