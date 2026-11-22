@@ -4,16 +4,18 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
   (`hold.spool`), never read whole into memory; the decoded file is
   released unless the result carries it. A body the steps leave over the
   threshold goes on in a file the runner wrote it out to, released here
-  when the result does not carry it, and read whole to be compressed
-  again only under a held-bytes claim.
+  when the result does not carry it, and is compressed again as it is
+  read, into a file of its own when the output is over 64 KiB.
   """
   # async: false: the storage directory is the global :storage_paths config.
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.Compression
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.HeldDiskBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
 
   @tenant_id "11111111-2222-4333-8444-555555555555"
@@ -80,6 +82,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
   defp edited_files,
     do: Path.wildcard(Path.join(BodyStorage.date_dir(@tenant_id, Date.utc_today()), "*-edited*"))
 
+  defp encoded_files,
+    do: Path.wildcard(Path.join(BodyStorage.date_dir(@tenant_id, Date.utc_today()), "*-encoded*"))
+
   test "a gzip file over the threshold decodes into a spooled file", %{scratch: scratch} do
     plain = :binary.copy("abcdefgh", 1_000)
     entity = file_body(scratch, :zlib.gzip(plain))
@@ -107,8 +112,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
     plain = :binary.copy("a", 8_000)
     entity = file_body(scratch, :zlib.gzip(plain))
 
-    # The steps' body is written out (`Runner`'s `settle_body/3`) and read
-    # back whole, under a claim, only to be compressed again.
+    # The steps' body is written out (`Runner`'s `settle_body/4`) and
+    # compressed again as it is read; the output is small, so inline.
     assert {:ok, {:inline, encoded}, {:file, path, _size} = decoded, _, nil} =
              BodyRewrite.rewrite(entity, "gzip", hold(100_000), pipelines(@append), :request)
 
@@ -153,49 +158,119 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteSpoolTest do
   end
 
   describe "a file body compressed again" do
+    # A JSON body whose compressed form is over the encoded spool's 64 KiB
+    # threshold: hex pads compress about two to one.
     setup do
-      before = HeldBytesBudget.set_limit(10_000)
-      on_exit(fn -> HeldBytesBudget.set_limit(before) end)
+      items =
+        for i <- 0..2_000,
+            do: %{"id" => i, "pad" => Base.encode16(:crypto.strong_rand_bytes(40))}
+
+      {:ok, json: ~s({"meta":{"n":1},"items":) <> Jason.encode!(items) <> "}"}
     end
 
-    test "is claimed at twice its size; a refusal sends the original and drops the file",
-         %{scratch: scratch} do
-      entity = file_body(scratch, :zlib.gzip(:binary.copy("a", 8_000)))
+    @set_n [%{"action" => "json_set", "field" => "meta.n", "value" => "2"}]
 
-      # As a hold the budget refuses: not held, the original goes on.
-      assert {:skip, "held-bytes budget"} =
+    for coding <- ~w(gzip deflate br zstd) do
+      test "is compressed as it is read into a file of its own (#{coding})",
+           %{scratch: scratch, json: json} do
+        coding = unquote(coding)
+        {:ok, compressed} = Compression.compress(json, coding)
+        entity = file_body(scratch, compressed)
+
+        {result, reads} =
+          read_calls(fn ->
+            BodyRewrite.rewrite(entity, coding, hold(1_000_000), pipelines(@set_n), :request)
+          end)
+
+        assert {:ok, {:file, path, size} = sent, {:file, _, _} = decoded, _outcomes, nil} =
+                 result
+
+        # Decoded into a spool, edited over it, written out and compressed
+        # again: no step of it read a body whole.
+        assert reads == 0
+        assert Path.basename(path) =~ "-held-request-encoded-"
+        assert size == File.stat!(path).size
+        expected = String.replace(json, ~s({"meta":{"n":1}), ~s({"meta":{"n":2}), global: false)
+
+        assert {:ok, ^expected} =
+                 Compression.decompress_capped(File.read!(path), coding, size * 4)
+
+        assert HeldBytesBudget.stats().held_bytes == 0
+
+        BodySpool.release_body(sent)
+        BodySpool.release_body(decoded)
+        assert encoded_files() == []
+        assert edited_files() == []
+      end
+    end
+
+    test "a small output comes back inline", %{scratch: scratch} do
+      plain = :binary.copy("a", 8_000)
+      entity = file_body(scratch, :zlib.gzip(plain))
+
+      assert {:ok, {:inline, encoded}, {:file, _, _} = decoded, _, nil} =
+               BodyRewrite.rewrite(entity, "gzip", hold(100_000), pipelines(@append), :request)
+
+      assert :zlib.gunzip(encoded) == plain <> "!"
+      assert encoded_files() == []
+      BodySpool.release_body(decoded)
+    end
+
+    test "a disk budget with no room sends the original and drops every file",
+         %{scratch: scratch, json: json} do
+      {budget, entity} = tight_disk(scratch, json)
+
+      assert {:skip, "held-disk budget"} =
                BodyRewrite.rewrite(
                  entity,
                  "gzip",
-                 hold(100_000),
-                 bypassing(pipelines(@append)),
+                 put_in(hold(1_000_000), [:spool, :disk_budget], budget),
+                 bypassing(pipelines(@set_n)),
                  :request
                )
 
+      assert encoded_files() == []
       assert edited_files() == []
       assert decoded_files() == []
+
+      # The spool it was compressed into gave its claim back. The decoded
+      # and the edited file are released against the instance's budget
+      # (`BodySpool.release_body/1`), so their claims stay in this one.
+      assert %{files: 2} = HeldDiskBudget.stats(budget)
     end
 
-    test "a refusing pipeline's step fails as the budget's load: 503 with Retry-After",
-         %{scratch: scratch} do
-      entity = file_body(scratch, :zlib.gzip(:binary.copy("a", 8_000)))
+    test "a refusing pipeline's step fails as the disk budget's load: 503 with Retry-After",
+         %{scratch: scratch, json: json} do
+      {budget, entity} = tight_disk(scratch, json)
 
       assert {:unchanged, [[outcome]], %{stop: stop}} =
                BodyRewrite.rewrite(
                  entity,
                  "gzip",
-                 hold(100_000),
-                 pipelines(@append),
+                 put_in(hold(1_000_000), [:spool, :disk_budget], budget),
+                 pipelines(@set_n),
                  :request,
-                 "text/plain",
+                 "application/json",
                  Runner.exchange(nil)
                )
 
       assert outcome.error_type == "body_unavailable"
       assert stop.error.status == 503
       assert stop.error.retry_after_ms == 2_000
+      assert stop.error.message =~ "cannot be compressed again"
+      assert encoded_files() == []
       assert edited_files() == []
     end
+  end
+
+  # A disk budget of its own with room for the decoded spool (one step)
+  # and the edited file (its size, claimed whole) and none for the file
+  # the body is compressed again into, which claims a step at its spill.
+  defp tight_disk(scratch, json) do
+    budget = :"rewrite_spool_disk_#{System.unique_integer([:positive])}"
+    limit = HeldDiskBudget.step_bytes() + byte_size(json) + 1_000
+    start_supervised!({HeldDiskBudget, name: budget, limit_bytes: limit})
+    {budget, file_body(scratch, :zlib.gzip(json))}
   end
 
   test "an unchanged body leaves no decoded file", %{scratch: scratch} do

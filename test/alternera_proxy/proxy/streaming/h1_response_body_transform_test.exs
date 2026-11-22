@@ -917,6 +917,30 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert_no_held_files(scratch)
     end
 
+    # A body that does not shrink much compresses into a spool of its own
+    # (`BodySpool.open_encoded/1`), sent from its file and gone after.
+    test "a gzip response compressed again past the threshold goes out from a file", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      plain = Base.encode16(:crypto.strong_rand_bytes(150_000))
+      gzipped = :zlib.gzip(plain)
+
+      {head, body} =
+        exchange(
+          tenant,
+          "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: " <>
+            "#{byte_size(gzipped)}\r\nConnection: close\r\n\r\n" <> gzipped
+        )
+
+      body = if head =~ ~r/transfer-encoding: chunked/i, do: dechunk(body), else: body
+      assert :zlib.gunzip(body) == plain <> "!"
+
+      assert_encoded_spill(:response)
+      assert_no_held_files(scratch)
+    end
+
     test "with Bypass, a spool that cannot write bypasses the steps and sends the bytes untouched",
          %{tenant: tenant, scratch: scratch} do
       tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})], "bypass")

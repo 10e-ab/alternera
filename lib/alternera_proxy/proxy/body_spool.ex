@@ -75,9 +75,11 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   @memory_first_step 65_536
   @memory_max_step 1_048_576
 
-  # What a spool of `open_edited/2` keeps in memory at most: the chunk a
-  # step writes at a time, which its claim on the held-bytes budget counts
-  # (`Plugins.Script`'s `file_claim_bytes/1`).
+  # What a spool of `open_edited/2` or `open_encoded/1` keeps in memory at
+  # most. An edited spool's is the chunk a step writes at a time, which
+  # the step's claim on the held-bytes budget counts (`Plugins.Script`'s
+  # `file_claim_bytes/1`); an encoded spool's is claimed by nobody, a
+  # bounded 64 KiB per body compressed again.
   @edited_threshold 64 * 1024
 
   @enforce_keys [:tee, :record_id]
@@ -469,18 +471,36 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   @spec open_edited(keyword() | nil, String.t()) :: {:ok, t()} | {:error, String.t()}
   def open_edited(opts, name) when is_list(opts) and is_binary(name) do
     if Regex.match?(~r/\A\d+\z/, name) do
-      {:ok,
-       opts
-       |> Keyword.drop([:max_size, :recording, :declared, :memory_claim])
-       |> Keyword.update!(:threshold, &min(&1, @edited_threshold))
-       |> Keyword.put(:side, "#{Keyword.fetch!(opts, :side)}-edited-#{name}")
-       |> open()}
+      {:ok, open_derived(opts, "edited-#{name}")}
     else
       {:error, "a step's spool name is digits, not #{inspect(name)}"}
     end
   end
 
   def open_edited(_opts, _name), do: {:error, "no body spool outside a body phase that spools"}
+
+  @doc """
+  A spool for a body the codec compresses again as it reads it
+  (`Streaming.BodyRewrite`'s `encode/3`): opened from the held body's spool
+  options as `open_edited/2` opens one, with the side
+  `<side>-encoded-N` (`N` from `System.unique_integer/1`), which
+  `BodyStorage.held_file?/1` sweeps, its threshold capped at 64 KiB: the
+  output past that goes to the file, unclaimed bytes in the codec's process
+  never more than that.
+  """
+  @spec open_encoded(keyword()) :: t()
+  def open_encoded(opts) when is_list(opts),
+    do: open_derived(opts, "encoded-#{System.unique_integer([:positive])}")
+
+  # A held body's spool options for a file derived from it: its claims,
+  # length and recording cap are the held body's, not the new file's.
+  defp open_derived(opts, suffix) do
+    opts
+    |> Keyword.drop([:max_size, :recording, :declared, :memory_claim])
+    |> Keyword.update!(:threshold, &min(&1, @edited_threshold))
+    |> Keyword.put(:side, "#{Keyword.fetch!(opts, :side)}-#{suffix}")
+    |> open()
+  end
 
   @doc """
   `feed/2` for a spool of `open_edited/2`, its failure as

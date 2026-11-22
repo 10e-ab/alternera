@@ -288,6 +288,9 @@ defmodule AlterneraProxy.Compression do
   # every call, which `:brotli_encoder` does.
   @brotli_encode_slice 16 * 1024
 
+  # The output buffer of a streaming zstd context (`streaming_compress_init/2`).
+  @zstd_out_buffer 128 * 1024
+
   defp compress_brotli(data, opts) do
     encoder_opts =
       case Keyword.get(opts, :brotli_quality) do
@@ -553,6 +556,217 @@ defmodule AlterneraProxy.Compression do
   end
 
   defp report_unfinished(result, _data, _encoding), do: result
+
+  # =============================================================================
+  # Streaming Compression
+  # =============================================================================
+
+  @doc """
+  Starts a streaming compressor for `encoding` (gzip, deflate, br, zstd),
+  for a body read a chunk at a time and written out as it is compressed,
+  never whole in memory. Feed it with `streaming_compress_chunk/2` and end
+  it with `streaming_compress_finish/1`; the output pieces, in order, are
+  what `compress/3` gives for the same bytes, as a decoder reads it (the
+  bytes themselves can differ: zstd flushes at every chunk).
+
+  Options are `compress/3`'s (`:brotli_quality`, `:zstd_level`) and
+  `:size_hint`, the input's total size, which the brotli encoder sizes its
+  window by. A brotli stream is decoded as it is written and its length
+  and CRC-32 compared with the input's at the end, as `compress/3` checks
+  the whole output (the encoder's lost-tail bug, `@brotli_encode_slice`).
+  """
+  @spec streaming_compress_init(encoding(), keyword()) :: {:ok, term()} | {:error, term()}
+  def streaming_compress_init(encoding, opts \\ []) do
+    case normalize_encoding(encoding) do
+      coding when coding in ["gzip", "x-gzip"] -> zlib_compress_stream(:gzip, 31)
+      "deflate" -> zlib_compress_stream(:deflate, 15)
+      "br" -> brotli_compress_stream(opts)
+      "zstd" -> zstd_compress_stream(opts)
+      "identity" -> {:error, :identity_no_compression}
+      _ -> {:error, :unsupported_encoding}
+    end
+  end
+
+  defp zlib_compress_stream(kind, window_bits) do
+    z = :zlib.open()
+    :ok = :zlib.deflateInit(z, :default, :deflated, window_bits, 8, :default)
+    {:ok, {kind, z}}
+  end
+
+  defp brotli_compress_stream(opts) do
+    encoder_opts =
+      case Keyword.get(opts, :brotli_quality) do
+        quality when is_integer(quality) and quality in 0..11 -> %{quality: quality}
+        _ -> %{}
+      end
+
+    encoder_opts =
+      case Keyword.get(opts, :size_hint) do
+        size when is_integer(size) and size > 0 -> Map.put(encoder_opts, :size_hint, size)
+        _ -> encoder_opts
+      end
+
+    {:ok, check} = init_brotli_decompress_stream()
+
+    {:ok,
+     {:brotli_encode, :brotli_encoder.new(encoder_opts),
+      %{
+        check: check,
+        in_crc: :erlang.crc32(<<>>),
+        in_size: 0,
+        out_crc: :erlang.crc32(<<>>),
+        out_size: 0
+      }}}
+  end
+
+  defp zstd_compress_stream(opts) do
+    level =
+      case Keyword.get(opts, :zstd_level) do
+        level when is_integer(level) -> level
+        _ -> 1
+      end
+
+    with ctx when is_reference(ctx) <- :ezstd.create_compression_context(@zstd_out_buffer),
+         :ok <- :ezstd.set_compression_parameter(ctx, :zstd_c_compression_level, level) do
+      {:ok, {:zstd_encode, ctx}}
+    else
+      error ->
+        Logger.error("[Compression] zstd compression context failed: #{inspect(error)}")
+        {:error, {:zstd_error, error}}
+    end
+  end
+
+  @doc """
+  Compresses `data`, the next piece of the input: `{:ok, iodata, stream}`
+  with whatever output the compressor gives for it now (often nothing),
+  or `{:error, reason}`, the stream then spent.
+  """
+  @spec streaming_compress_chunk(term(), binary()) :: {:ok, iodata(), term()} | {:error, term()}
+  def streaming_compress_chunk(stream, <<>>), do: {:ok, [], stream}
+
+  def streaming_compress_chunk({kind, z} = stream, data) when kind in [:gzip, :deflate] do
+    {:ok, :zlib.deflate(z, data, :none), stream}
+  rescue
+    e ->
+      :zlib.close(z)
+      Logger.error("[Compression] #{kind} compress chunk failed: #{inspect(e)}")
+      {:error, {:deflate_error, e}}
+  end
+
+  def streaming_compress_chunk({:brotli_encode, encoder, sums}, data) do
+    sums = %{
+      sums
+      | in_crc: :erlang.crc32(sums.in_crc, data),
+        in_size: sums.in_size + byte_size(data)
+    }
+
+    with {:ok, out} <- brotli_encode_slices(encoder, data, []),
+         {:ok, sums} <- brotli_check(sums, out) do
+      {:ok, out, {:brotli_encode, encoder, sums}}
+    else
+      {:error, reason} -> brotli_stream_failed(sums.in_size, reason)
+    end
+  end
+
+  def streaming_compress_chunk({:zstd_encode, ctx} = stream, data) do
+    case :ezstd.compress_streaming(ctx, data) do
+      {:error, reason} ->
+        Logger.error("[Compression] zstd compress chunk failed: #{inspect(reason)}")
+        {:error, {:zstd_error, reason}}
+
+      out ->
+        {:ok, out, stream}
+    end
+  end
+
+  @doc """
+  Ends a streaming compressor: `{:ok, iodata}`, the rest of the output,
+  or `{:error, reason}`. The stream is spent either way.
+  """
+  @spec streaming_compress_finish(term()) :: {:ok, iodata()} | {:error, term()}
+  def streaming_compress_finish({kind, z}) when kind in [:gzip, :deflate] do
+    out = :zlib.deflate(z, <<>>, :finish)
+    :zlib.deflateEnd(z)
+    {:ok, out}
+  rescue
+    e ->
+      Logger.error("[Compression] #{kind} compress finish failed: #{inspect(e)}")
+      {:error, {:deflate_error, e}}
+  after
+    :zlib.close(z)
+  end
+
+  def streaming_compress_finish({:brotli_encode, encoder, sums}) do
+    with {:ok, out} <- brotli_encode_finish(encoder, []),
+         {:ok, sums} <- brotli_check(sums, out),
+         :ok <- brotli_check_end(sums) do
+      {:ok, out}
+    else
+      {:error, reason} -> brotli_stream_failed(sums.in_size, reason)
+    end
+  end
+
+  def streaming_compress_finish({:zstd_encode, ctx}) do
+    case :ezstd.compress_streaming_end(ctx, <<>>) do
+      {:error, reason} ->
+        Logger.error("[Compression] zstd compress finish failed: #{inspect(reason)}")
+        {:error, {:zstd_error, reason}}
+
+      out ->
+        {:ok, out}
+    end
+  end
+
+  @doc """
+  Gives up a streaming compressor that will not be finished: a zlib
+  stream is closed now rather than at garbage collection. The brotli and
+  zstd states hold NIF resources only, which the collector frees. Safe on
+  a stream a failed chunk already closed.
+  """
+  @spec streaming_compress_abort(term()) :: :ok
+  def streaming_compress_abort({kind, z}) when kind in [:gzip, :deflate] do
+    :zlib.close(z)
+    :ok
+  rescue
+    # Closed already (a failed chunk closes its stream): `:not_initialized`.
+    ErlangError -> :ok
+  end
+
+  def streaming_compress_abort(_stream), do: :ok
+
+  # The output decoded as it is written, its length and CRC-32 kept for
+  # the comparison at the end (`verify_brotli/2`, streamed).
+  defp brotli_check(sums, out) do
+    case streaming_decompress_chunk(sums.check, IO.iodata_to_binary(out)) do
+      {:ok, decoded, check} ->
+        {:ok,
+         %{
+           sums
+           | check: check,
+             out_crc: :erlang.crc32(sums.out_crc, decoded),
+             out_size: sums.out_size + byte_size(decoded)
+         }}
+
+      {:error, reason} ->
+        {:error, {:round_trip_failed, reason}}
+    end
+  end
+
+  defp brotli_check_end(sums) do
+    case streaming_decompress_finish(sums.check) do
+      :ok when sums.out_size == sums.in_size and sums.out_crc == sums.in_crc -> :ok
+      :ok -> {:error, {:round_trip_mismatch, sums.in_size, sums.out_size}}
+      {:error, reason} -> {:error, {:round_trip_failed, reason}}
+    end
+  end
+
+  defp brotli_stream_failed(size, reason) do
+    Logger.error(
+      "[Compression] brotli streaming compress of #{size} B failed: #{inspect(reason)}"
+    )
+
+    {:error, {:brotli_error, reason}}
+  end
 
   # =============================================================================
   # Streaming Decompression

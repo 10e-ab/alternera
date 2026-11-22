@@ -890,8 +890,8 @@ stays at most about a day. Partition retention and tenant deletion take
 held files with the date tree as well. A file is a held body when
 `BodyStorage.held_file?/1` says so: its name up to the first `_` (the
 record id, which has none) ends in `-held-` and a side (`request`,
-`response`, `call`, optionally `-raw`, `-decoded`, `-entity` or
-`-edited-N`, `N` digits; or
+`response`, `call`, optionally `-raw`, `-decoded`, `-entity`,
+`-edited-N` or `-encoded-N`, `N` digits; or
 `streamed-request`, `streamed-response` for a streamed rewrite's body as
 sent). A recorded body whose URL-derived endpoint contains `-held-` has
 it after that `_` and is kept. `BodySpool.open/1` raises `ArgumentError`

@@ -49,6 +49,37 @@ defmodule AlterneraProxy.BodySpoolHelpers do
     %{scratch: scratch}
   end
 
+  @doc """
+  The record ids of the spills `spool_storage/0`'s handler has sent this
+  process so far, in order, taken from its mailbox.
+  """
+  @spec spilled_record_ids() :: [String.t()]
+  def spilled_record_ids, do: spilled_record_ids([])
+
+  defp spilled_record_ids(acc) do
+    receive do
+      {:spilled, %{record_id: id}} -> spilled_record_ids([id | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  @doc """
+  Asserts that a body compressed again went into a spool of its own
+  (`BodySpool.open_encoded/1`) on `side`.
+  """
+  @spec assert_encoded_spill(:request | :response) :: :ok
+  def assert_encoded_spill(side) do
+    spilled = spilled_record_ids()
+
+    ExUnit.Assertions.assert(
+      Enum.any?(spilled, &(&1 =~ "-held-#{side}-encoded-")),
+      "no #{side}-encoded spill in #{inspect(spilled)}"
+    )
+
+    :ok
+  end
+
   @doc "The held-body files left under `scratch`."
   @spec held_files(String.t()) :: [String.t()]
   def held_files(scratch), do: Path.wildcard(Path.join(scratch, "**/*-held-*"))

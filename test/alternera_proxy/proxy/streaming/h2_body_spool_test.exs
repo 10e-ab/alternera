@@ -24,8 +24,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
   alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
 
   # Echoes what it got to the test; answers with the body an `x-answer`
-  # header names (`{:repeat, text, times}`, `{:json, text, times}` or a
-  # small binary), else "upstream".
+  # header names (`{:repeat, text, times}`, `{:json, text, times}`,
+  # `{:gzip, answer}`, `{:hex, bytes}` or a small binary), else "upstream".
   defmodule UpstreamPlug do
     @behaviour Plug
 
@@ -62,7 +62,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
     defp generated({:json, text, times}),
       do: ~s({"data":") <> String.duplicate(text, times) <> ~s("})
 
+    defp generated({:gzip, answer}), do: :zlib.gzip(generated(answer))
+    defp generated({:hex, bytes}), do: hex(bytes)
     defp generated(body), do: body
+
+    @doc "Hex text of `bytes` pseudo-random bytes, the same on every call: it does not compress well."
+    def hex(bytes) do
+      {random, _state} = :rand.bytes_s(bytes, :rand.seed_s(:exsss, 42))
+      Base.encode16(random)
+    end
   end
 
   setup do
@@ -181,6 +189,20 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-request-decoded"
       assert BodyStorage.held_file?(spool_path), spool_path
+      assert_no_held_files(ctx.scratch)
+    end
+
+    # A body that does not shrink much compresses into a spool of its own
+    # (`BodySpool.open_encoded/1`), sent from its file and gone after.
+    test "a gzip body compressed again past the threshold is sent from a file", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :request, append())
+      plain = Base.encode16(:crypto.strong_rand_bytes(150_000))
+
+      assert {"200", "upstream"} =
+               post(%{ctx | tenant: tenant}, :zlib.gzip(plain), [{"content-encoding", "gzip"}])
+
+      assert :zlib.gunzip(upstream_hit().body) == plain <> "!"
+      assert_encoded_spill(:request)
       assert_no_held_files(ctx.scratch)
     end
 
@@ -325,6 +347,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response-decoded"
       assert BodyStorage.held_file?(spool_path), spool_path
+      assert_no_held_files(ctx.scratch)
+    end
+
+    test "a gzip response compressed again past the threshold goes out from a file", ctx do
+      tenant = spooling_pipeline(ctx.tenant, :response, append())
+      # Made by the upstream: the answer travels in a request header.
+      plain = UpstreamPlug.hex(150_000)
+
+      {"200", body, _headers} =
+        get(%{ctx | tenant: tenant}, [{"content-encoding", "gzip"}], {:gzip, {:hex, 150_000}})
+
+      assert :zlib.gunzip(body) == plain <> "!"
+      assert_encoded_spill(:response)
       assert_no_held_files(ctx.scratch)
     end
 

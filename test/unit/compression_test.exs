@@ -453,6 +453,64 @@ defmodule AlterneraProxy.CompressionTest do
     end
   end
 
+  describe "streaming compress" do
+    defp stream_compress(data, coding, chunk_size, opts) do
+      {:ok, stream} = Compression.streaming_compress_init(coding, opts)
+
+      {out, stream} =
+        data
+        |> chunk_every_bytes(chunk_size)
+        |> Enum.reduce({[], stream}, fn chunk, {acc, stream} ->
+          {:ok, out, stream} = Compression.streaming_compress_chunk(stream, chunk)
+          {[acc | out], stream}
+        end)
+
+      {:ok, tail} = Compression.streaming_compress_finish(stream)
+      IO.iodata_to_binary([out | tail])
+    end
+
+    test "decodes to the input for every coding, whatever the chunks" do
+      json = Jason.encode!(for i <- 1..20_000, do: %{"id" => i, "name" => "n#{i}"})
+      random = :crypto.strong_rand_bytes(300_000)
+
+      for coding <- @codings, data <- [json, random, "", "x"], chunk <- [1_000, 65_537] do
+        encoded = stream_compress(data, coding, chunk, size_hint: byte_size(data))
+
+        assert {:ok, ^data} =
+                 Compression.decompress_capped(encoded, coding, max(byte_size(data), 1)),
+               "#{coding}, #{byte_size(data)} B in #{chunk} B chunks"
+      end
+    end
+
+    # zstd flushes at every chunk, so only its bytes differ.
+    test "writes what compress/3 writes for gzip, deflate and br" do
+      json = Jason.encode!(for i <- 1..20_000, do: %{"id" => i})
+
+      for coding <- ["gzip", "deflate", "br"] do
+        assert stream_compress(json, coding, 16_384, brotli_quality: 4) ==
+                 elem(Compression.compress(json, coding, brotli_quality: 4), 1)
+      end
+    end
+
+    test "an abandoned stream is given up, twice over as well" do
+      for coding <- ~w(gzip deflate br zstd) do
+        {:ok, stream} = Compression.streaming_compress_init(coding)
+        {:ok, _out, stream} = Compression.streaming_compress_chunk(stream, "some bytes")
+        assert Compression.streaming_compress_abort(stream) == :ok
+        assert Compression.streaming_compress_abort(stream) == :ok
+      end
+
+      {:ok, {:gzip, z} = stream} = Compression.streaming_compress_init("gzip")
+      Compression.streaming_compress_abort(stream)
+      assert_raise ErlangError, fn -> :zlib.deflate(z, "more") end
+    end
+
+    test "refuses identity and an unknown coding" do
+      assert Compression.streaming_compress_init("identity") == {:error, :identity_no_compression}
+      assert Compression.streaming_compress_init("lzma") == {:error, :unsupported_encoding}
+    end
+  end
+
   describe "deflate, zlib-wrapped or raw" do
     # A deflate body as a server sent it: the zlib format (RFC 1950), its
     # last block after a sync flush, then the Adler-32.
