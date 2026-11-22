@@ -113,7 +113,9 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
     after
       max(deadline - now(), 0) ->
         # Answered after any grant already sent, so the flush finds it.
-        :ok = GenServer.call(__MODULE__, {:withdraw, ref})
+        # No time limit: the pool always answers, if late while it loads a
+        # shipped module into its idle processes (`preload/1`).
+        :ok = GenServer.call(__MODULE__, {:withdraw, ref}, :infinity)
 
         receive do
           {^ref, {:ok, lease}} -> checkin(lease)
