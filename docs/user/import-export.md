@@ -251,6 +251,10 @@ recipes/<slug>.yaml    Export all only
 schemas/<name>.yaml    Export all, or the schemas you ticked
 api_definitions/<name>.yaml  Export all, or the API definitions you ticked
 tests/<type>s/<name>.yaml
+environments/<name>.yaml       Export all only
+variables/<environment>__<key>.yaml  Export all only; global__<key> for a global one
+reverse_sites/<name>.yaml      Export all only
+proxy_users/<name>.yaml        Export all only
 bodies/<sha256>.bin
 files/<plugin>/<sha256>.<ext>   modules uploaded into the pipelines' steps
 ```
@@ -321,6 +325,15 @@ list (`name`, `kind` `plain` or `secret`, `used_in` as pipeline and step,
 and `value` for a plain one the source tenant defines) and
 `may_read_other_variables`, the steps that read variables by a name built
 while they run. A disabled pipeline needs nothing and adds nothing.
+
+The **Export all** ZIP also carries the tenant's environments,
+variables, reverse sites and proxy users, each naming what it refers to
+by name, never by id. A variable names its environment; a reverse site
+its hostnames, server certificate, usage plans and trusted issuers; a
+proxy user its usage plan and reverse sites. A **secret variable
+travels without its value**, and a **proxy user without its
+credentials**: no username, password, API key or client certificate.
+Which environment is active is the target's choice and does not travel.
 
 Settings are grouped by the field groups the tenant page shows, one
 section each, so a file reads alongside the tenant page's
@@ -555,7 +568,9 @@ The two update modes differ on a field the file does not mention.
 written, so a value cannot be cleared this way. **Overwrite all**
 replaces: the record becomes the file, so an unstated field goes back to
 its default or is cleared, bodies included, and the file behind a
-cleared body is reclaimed.
+cleared body is reclaimed. Environments, variables, reverse sites and
+proxy users are the exception: under either mode a field the file leaves
+out keeps its value (see the API section below).
 
 A recipe is matched by its **slug** alone. Create only skips one the
 target has; both update modes replace it whole with the file's, since a
@@ -655,11 +670,48 @@ for a differing plain one, an empty `value` leaving the item; MCP's
 `variables` (`created`, `updated`, `failed`) and what is still missing
 under `variables_left`.
 
+The environments, variables, reverse sites and proxy users of an
+**Export all** ZIP are matched by name (a variable by its environment
+and key, a proxy user by its display name): created when the tenant has
+none, skipped under `create_only` when it has one, **Unchanged** when it
+holds what the file says and written otherwise. Only the fields a file
+states are compared and written, so a field it leaves out keeps its
+value; an export states every field, so `update_existing` and
+`overwrite_all` write the same here. Records the file does not name are
+left alone. A variable that leaves out `secret` stays what it is; one
+stored as a secret and made plain (`"secret": false`) needs its plain
+`value`, or the preview refuses it. Hostnames belong to one site in the
+whole installation: a site whose hostname another site holds, in this
+tenant or another, is an error in the preview, unless that other site
+is in the same file and gives the hostname up. The import then writes
+the site giving it up first. Two sites swapping hostnames have no such
+order and are refused; move them in two imports, through a temporary
+hostname. The preview's summary
+counts them as `environments`, `tenant_variables`, `reverse_sites` and
+`proxy_users` (`create`, `update`, `skip`), and apply's results the
+same, with `created`, `updated`, `unchanged`, `skipped`, `failed` and
+`errors`. `include_environments`, `include_variables`,
+`include_reverse_sites` and `include_proxy_users` leave a group out.
+
+`secrets` holds the values of the file's secret variables, which an
+export never carries: `{"KEY": "value", "staging/KEY": "value"}`, a
+global variable by its key and another by `<environment>/<key>`, as a
+JSON object or JSON text; a value that is not text is refused with a
+400 naming the variable. The preview's `secrets` lists each secret the
+file names with `stored` (the tenant has it) and `supplied`. A variable
+the tenant has keeps its stored value when none is sent, and one sent
+equal to the stored value is **Unchanged**; a new one without a value is a warning in the preview and a failure in the
+results. A reverse site or proxy user naming a certificate, usage plan,
+issuer or site the tenant lacks is written without it, and the preview
+says so. A proxy user created by an import gets a new username and,
+for password sign-in, a new password; read them on the
+[**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page.
+
 ## Format versions
 
-A file carries `format_version: 16`. A file without the field is read as
+A file carries `format_version: 17`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 16. Please upgrade." An older file
+N. This system supports up to version 17. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -722,6 +774,9 @@ is brought up to date as it is read, one version at a time:
 - Version 16 adds the modules uploaded into the pipelines' steps, under
   `files/` or in a `files` list. A file of an older version carries none:
   a step's module must then be stored in the target tenant already.
+- Version 17 adds the tenant's environments, variables, reverse sites
+  and proxy users to the **Export all** ZIP. A file of an older version
+  imports none of them.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

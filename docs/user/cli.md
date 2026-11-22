@@ -1,0 +1,158 @@
+---
+title: The command-line client
+section: Programmatic access
+order: 63
+summary: Move configuration between installations and script a setup with the alternera command.
+verified: "0.1.0"
+---
+
+`alternera` is a command-line client for an installation's
+[API](api.md). Its main use is moving configuration from one
+installation to another, a test setup to production, say; its second is
+scripting a setup. It talks only HTTP, so the installation may be on the
+same machine or across the network, and it keeps no state but its
+contexts.
+
+It is built from `cli/` in the repository (`go build ./cmd/alternera`)
+and has the same version as the installation: `alternera version` shows
+both and warns when they differ, since neither keeps compatibility with
+another version.
+
+## Contexts and signing in
+
+A **context** is an installation's URL, an API key and a default
+tenant, by name:
+
+```bash
+alternera context add test --url https://proxy-test.example.com
+alternera login --email ops@example.com --for-tenant acme
+```
+
+`login` asks for the password without echoing it (or reads
+`ALTERNERA_PASSWORD`), trades it for an API key with
+[a key from a password](api.md#a-key-from-a-password), and stores the
+key and tenant in the context. The contexts live in
+`~/.config/alternera/config.yaml` (`$XDG_CONFIG_HOME` and
+`$ALTERNERA_CONFIG` move it), readable by you alone.
+A key made on [**Your API keys**](app:/settings?settings_tab=api)
+works as well: pass it with `alternera context add … --token`.
+`alternera context list`, `use`, `show` and `delete` manage them.
+
+For a CI job, skip the file: `ALTERNERA_URL`, `ALTERNERA_TOKEN` and
+`ALTERNERA_TENANT` override the context, and `ALTERNERA_URL` alone is
+enough to start. A first installation has no key and no user to sign in
+with but its super admin; mint one at the
+[server's console](api.md#creating-an-api-key).
+
+Every command takes `--context`, `--tenant` (a name, slug or id; a
+value shaped like an id is read as one),
+`-o table|json|yaml` and `--yes`. A command that changes or deletes
+something asks first, and refuses without a terminal unless `--yes` is
+given.
+
+## Moving configuration
+
+```bash
+alternera --context test export -O acme.zip
+alternera --context prod import acme.zip --mode update_existing --secrets prod.secrets
+```
+
+`export` writes the tenant's **Export all** archive: tests, pipelines,
+recipes, schemas, API definitions, settings, environments, variables,
+reverse sites and proxy users ([what the files hold](import-export.md#what-the-files-hold)).
+`import` shows the installation's own preview, asks, and applies:
+`--mode` is the [import mode](import-export.md#choosing-an-import-mode),
+`--only` and `--skip` pick groups (`pipelines`, `variables`,
+`reverse_sites` …) and `--dry-run` stops after the preview.
+
+Secret variables travel without their values. `--secrets` names a file
+of `KEY=value` lines, a variable of an environment as
+`staging/KEY=value`; on a terminal the client asks for any still
+missing. A variable the target has keeps its stored value. Proxy users
+travel without their credentials, so one created in the target gets a
+new username and password there.
+
+## Working with one kind of record
+
+| Command | What it works on |
+|---|---|
+| `tenants` | list, get, create, disable, enable, delete (a super admin key) |
+| `users create EMAIL` | an account (a super admin key) |
+| `members` | list, add, set-role, remove, by email |
+| `sites` | reverse sites: list, get, create, update, enable, disable, delete |
+| `envs` | environments |
+| `vars` | variables: list, set, unset (`--env` for an environment's) |
+| `proxy-users` | proxy users; create prints the new password once |
+| `apis` | API definitions: list, get, delete (bring them in with `import`) |
+| `pipelines`, `tests` | list, get, create, update, delete |
+| `releases` | pipeline releases: list, get, create, activate, export, and `control on\|off` |
+
+Records are named by their name (a proxy user by its display name) or
+id. `create -f FILE` and `update NAME -f FILE` take a YAML or JSON file
+of attributes, as the [JSON:API](reference-json-api.md) names them.
+`vars set KEY VALUE --secret` stores a secret; without a value it asks
+for one without echoing it. A variable stored as a secret stays one
+when `--secret` is left out; `--secret=false` makes it plain.
+
+A release is named by its version, `#` and its number (`#3`), or its id.
+A bare `3` that is one release's version and another's number is
+refused rather than guessed.
+
+Releases are read and made by a member of the tenant: a super admin's
+key works on them only where its user is a member (`members add`).
+Activating one needs release control on (`releases control on`). A
+tenant is deleted only once it is disabled and empty; the answer names
+what is left.
+
+## Scripting a setup with apply
+
+`apply -f FILE` brings tenants to what a file describes:
+
+```yaml
+tenants:
+  - name: Acme
+    members:
+      - {email: ops@example.com, role: tenant_admin}
+    environments:
+      - name: staging
+        variables:
+          - {key: API_URL, value: https://staging.example.com}
+          - {key: TOKEN, secret: true, from_env: STAGING_TOKEN}
+    variables:
+      - {key: REGION, value: eu}
+    reverse_sites:
+      - name: api
+        hostnames: [api.example.com]
+        upstream_scheme: http
+        upstream_host: api-internal.example.com
+        upstream_port: 8080
+    import:
+      - {file: pipelines.zip, mode: update_existing}
+```
+
+It creates a tenant that is missing, adds members or changes their
+role, writes the environments, variables, reverse sites and proxy users,
+and then imports the archives under `import`. It shows the plan first
+and asks; `--dry-run` stops there. A secret takes its value from
+`from_env`, `from_file` or `value`, and keeps the stored one when it
+has none; where the tenant stores none (a new tenant, a new secret) the
+plan refuses it. Sites and proxy users are written in the fields an export
+writes them in.
+
+A record is written in the fields the file states; a field it leaves
+out keeps its value, so applying the same file twice changes nothing
+the second time (a secret given the value it already has included). A
+record it does not name is left alone, and a member is never removed.
+A site whose hostname another site holds is refused in the plan, before
+anything is written, unless that site is in the same file and gives the
+hostname up; two sites swapping hostnames take two runs. A file with no `tenants` describes the `--tenant` one at its
+top level.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | The installation refused: a record failed, the archive is invalid |
+| 2 | The command was called wrongly, or a confirmation was refused |
+| 3 | No answer from the installation, or the API key was refused (a wrong password at `login` is 1) |

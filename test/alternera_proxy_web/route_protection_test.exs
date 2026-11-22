@@ -122,6 +122,12 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
     {:get, "/api/tenants/:tenant_id/settings/export"},
     {:post, "/api/tenants/:tenant_id/import/validate"},
     {:post, "/api/tenants/:tenant_id/import/apply"},
+    # Setup API for the command-line client (:tenant_api — API key)
+    {:post, "/api/admin/tenants"},
+    {:post, "/api/admin/users"},
+    {:get, "/api/tenants/:tenant_id/members"},
+    {:put, "/api/tenants/:tenant_id/members/:email"},
+    {:delete, "/api/tenants/:tenant_id/members/:email"},
     # Remote system-testing API (also gated on test_mode_enabled)
     {:get, "/api/test/exchanges"},
     {:get, "/api/test/exchanges/:id"},
@@ -183,7 +189,11 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
     # A tenant's token endpoint: clients call it with no session, and their
     # credentials are in the form (TokenController). An empty anonymous
     # request is answered 400 invalid_request, never 401 or 403.
-    {:post, "/oauth/:tenant_id/token"}
+    {:post, "/oauth/:tenant_id/token"},
+    # The command-line client's sign-in: an email and password for an API
+    # key (ApiKeySignInController). An empty anonymous request is answered
+    # 400, a wrong password 401 — the credentials are the payload.
+    {:post, "/api/auth/api-keys"}
   ]
 
   @classified @sign_in_routes ++ @api_routes ++ @public_routes ++ @open_routes

@@ -691,9 +691,32 @@ defmodule AlterneraProxyWeb.Router do
     get "/tenant-connection-stats/:tenant_id", SystemController, :tenant_connection_stats
   end
 
+  # Trades an email and password for an API key: the command-line client's
+  # `login` (ApiKeySignInController). No session, no key: the sign-in is the
+  # credential, throttled as the web form is.
+  scope "/api/auth", AlterneraProxyWeb do
+    pipe_through [:api_public]
+
+    post "/api-keys", ApiKeySignInController, :create
+  end
+
+  # What the JSON:API cannot do for the command-line client: tenants and
+  # users (super admin), members by email (AdminApiController).
+  scope "/api/admin", AlterneraProxyWeb do
+    pipe_through [:tenant_api]
+
+    post "/tenants", AdminApiController, :create_tenant
+    post "/users", AdminApiController, :create_user
+  end
+
   # Export/Import API routes (tenant API key authentication)
   scope "/api/tenants/:tenant_id", AlterneraProxyWeb do
     pipe_through [:tenant_api]
+
+    # Members by email (AdminApiController)
+    get "/members", AdminApiController, :list_members
+    put "/members/:email", AdminApiController, :put_member
+    delete "/members/:email", AdminApiController, :delete_member
 
     # Export
     get "/export", ExportController, :export_all

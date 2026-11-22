@@ -141,6 +141,32 @@ defmodule AlterneraProxy.Release do
   end
 
   @doc """
+  Mints a super admin's API key and prints it once
+  (`AlterneraProxy.Admin.mint_api_key/2`), for a STOPPED release:
+  `bin/alternera_proxy eval "AlterneraProxy.Release.mint_api_key()"`. With
+  the server running use `bin/alternera_proxy rpc
+  "AlterneraProxy.Admin.mint_api_key()"`.
+  """
+  def mint_api_key(email \\ nil, days \\ 30) do
+    load_app()
+
+    {:ok, _} = Application.ensure_all_started(:postgrex)
+    {:ok, _} = Application.ensure_all_started(:ecto_sql)
+
+    for repo <- repos() do
+      case repo.start_link(pool_size: 2) do
+        {:ok, _pid} -> :ok
+        {:error, {:already_started, _pid}} -> :ok
+      end
+    end
+
+    case AlterneraProxy.Admin.mint_api_key(email, days) do
+      {:ok, _key} -> :ok
+      {:error, reason} -> raise "API key mint failed: #{inspect(reason)}"
+    end
+  end
+
+  @doc """
   Reports the state of every tenant CA private key without writing anything.
 
   Use this first on any instance. A release ships no `scripts/*.exs`, so this is

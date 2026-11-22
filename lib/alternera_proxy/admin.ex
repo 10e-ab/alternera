@@ -30,7 +30,7 @@ defmodule AlterneraProxy.Admin do
   require Ash.Query
   require Logger
 
-  alias AlterneraProxy.Accounts.{SignInThrottle, User}
+  alias AlterneraProxy.Accounts.{ApiKey, SignInThrottle, User}
 
   # Single source of truth for the bootstrap admin's seeded address —
   # priv/repo/seeds.exs creates the account with this email, and
@@ -124,6 +124,101 @@ defmodule AlterneraProxy.Admin do
     case super_admin() do
       {:ok, user} -> user.setup_pending
       {:error, _reason} -> false
+    end
+  end
+
+  @doc """
+  Mints an API key for an enabled super admin and prints it once: how a
+  script or the command-line client gets its first key from an
+  installation nobody has signed in to yet (`alternera login` needs a
+  password; this needs shell access to the server, which already owns the
+  installation).
+
+      bin/alternera_proxy rpc "AlterneraProxy.Admin.mint_api_key()"
+      bin/alternera_proxy rpc "AlterneraProxy.Admin.mint_api_key(\\"admin@example.com\\", 7)"
+
+  The email is required once more than one super admin exists, as for
+  `reset_admin_password/1`. The key is a `super_admin` key named
+  `alternera cli (console)` that expires after `days` (default 30, at most
+  365). Returns `{:ok, plaintext}` or `{:error, reason}`.
+  """
+  @spec mint_api_key(String.t() | nil, pos_integer()) :: {:ok, String.t()} | {:error, term()}
+  def mint_api_key(email \\ nil, days \\ 30)
+
+  def mint_api_key(_email, days) when not is_integer(days) or days < 1 or days > 365 do
+    IO.puts("days must be a whole number from 1 to 365")
+    {:error, :invalid_days}
+  end
+
+  def mint_api_key(nil, days) do
+    case super_admins() do
+      {:ok, [user]} ->
+        do_mint(user, days)
+
+      {:ok, []} ->
+        Logger.error("API key mint failed: no enabled super admin exists")
+        IO.puts("No enabled super-admin user exists.")
+        {:error, :no_super_admin}
+
+      {:ok, users} ->
+        Logger.warning("API key mint needs an email: #{length(users)} super admins exist")
+        IO.puts("More than one super admin exists; name one:\n\n#{listing(users)}")
+        {:error, :ambiguous}
+
+      {:error, _reason} = error ->
+        IO.puts("Could not read the super admins; see logs/error.log.")
+        error
+    end
+  end
+
+  def mint_api_key(email, days) when is_binary(email) do
+    case find_super_admin(String.trim(email)) do
+      {:ok, %User{disabled: false} = user} ->
+        do_mint(user, days)
+
+      {:ok, %User{}} ->
+        Logger.error("API key mint refused: super admin #{email} is disabled")
+        IO.puts("That super admin is disabled.")
+        {:error, :disabled}
+
+      {:error, :not_found} ->
+        Logger.error("API key mint failed: no super admin with email #{email}")
+        IO.puts("No super admin with that email.")
+        {:error, :not_found}
+
+      {:error, _error} = error ->
+        IO.puts("Could not read the super admins; see logs/error.log.")
+        error
+    end
+  end
+
+  defp do_mint(user, days) do
+    attrs = %{
+      user_id: user.id,
+      name: "alternera cli (console)",
+      role: :super_admin,
+      expires_at: DateTime.add(DateTime.utc_now(), days * 86_400, :second)
+    }
+
+    case ApiKey.create(attrs, authorize?: false) do
+      {:ok, key} ->
+        Logger.info("Minted a console API key for super admin #{user.id}")
+
+        IO.puts("""
+
+        API key for #{user.email} (super admin, expires in #{days} days):
+
+          #{key.__metadata__[:plaintext_api_key]}
+
+        It is shown once. Use it with: alternera context add <name> --url <url> --token <key>
+        """)
+
+        {:ok, key.__metadata__[:plaintext_api_key]}
+
+      {:error, error} ->
+        Logger.error("API key mint failed for #{user.id}: #{inspect(error)}")
+        IO.puts("Could not create the API key; see logs/error.log.")
+        {:error, error}
     end
   end
 

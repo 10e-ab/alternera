@@ -148,6 +148,25 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
                admin.() |> delete("#{base(ctx)}/#{other["id"]}") |> json_response(200)
     end
 
+    test "the active release is the one activated last, not the highest number", ctx do
+      admin = fn -> key_conn(build_conn(), ctx.tenant, :tenant_admin) end
+
+      older = admin.() |> post(base(ctx), body(%{name: "Older"})) |> json_response(201)
+      newer = admin.() |> post(base(ctx), body(%{name: "Newer"})) |> json_response(201)
+
+      admin.() |> post("#{base(ctx)}/#{newer["id"]}/activate", body(%{})) |> json_response(201)
+      admin.() |> post("#{base(ctx)}/#{older["id"]}/activate", body(%{})) |> json_response(201)
+
+      %{"releases" => releases} = admin.() |> get(base(ctx)) |> json_response(200)
+      states = Map.new(releases, &{&1["name"], &1["state"]})
+      assert %{"Older" => "active", "Newer" => "earlier"} = states
+
+      assert %{"release" => %{"name" => "Older"}} =
+               admin.()
+               |> post("#{base(ctx)}/control", body(%{release_control: true}))
+               |> json_response(201)
+    end
+
     test "an activated release is not deleted", ctx do
       {:ok, ready} = Releases.create(ctx.tenant.id, ctx.admin)
       {:ok, _active} = Releases.activate(ctx.tenant, ready.id, ctx.admin)

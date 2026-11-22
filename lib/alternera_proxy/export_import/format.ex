@@ -99,11 +99,17 @@ defmodule AlterneraProxy.ExportImport.Format do
       bytes) in a single pipeline or release (`ExportImport.StepFiles`).
       A version 15 document carries none: a pinned file must then be
       stored in the tenant already.
+    * 17 — an archive carries the tenant's environments, variables,
+      reverse sites and proxy users under `environments/`, `variables/`,
+      `reverse_sites/` and `proxy_users/`, every reference by name and a
+      secret variable without its value (`ExportImport.TenantResources`).
+      A version 16 document has none: the importer's document gets an
+      empty list of each (`no_tenant_resources/1`).
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 16
+  @current_version 17
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -169,6 +175,8 @@ defmodule AlterneraProxy.ExportImport.Format do
   # Version 16 adds the files a step pins (`StepFiles`), optional.
   def migrate(data, 15), do: migrate(data, 16)
 
+  def migrate(data, 16), do: data |> no_tenant_resources() |> migrate(17)
+
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}
   end
@@ -193,6 +201,11 @@ defmodule AlterneraProxy.ExportImport.Format do
   # document has no API definitions. Any other map comes back as it is.
   defp no_api_definitions(%{api_definitions: _} = data), do: %{data | api_definitions: []}
   defp no_api_definitions(data), do: data
+
+  defp no_tenant_resources(%{tenant_resources: _} = data),
+    do: %{data | tenant_resources: %{}}
+
+  defp no_tenant_resources(data), do: data
 
   @twinned_lists ["ignored_hosts", "recorded_hosts", "save_large_payload_to_file_domains"]
 

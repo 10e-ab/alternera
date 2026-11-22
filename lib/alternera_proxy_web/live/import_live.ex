@@ -1638,7 +1638,8 @@ defmodule AlterneraProxyWeb.ImportLive do
   defp import_mode_help("overwrite_all"),
     do:
       "Adds new tests and pipelines and replaces matching ones with the file's version: " <>
-        "a field the file does not state is reset to its default or cleared, bodies included."
+        "a field the file does not state is reset to its default or cleared, bodies included. " <>
+        "Environments, variables, sites and proxy users keep a field the file leaves out."
 
   defp import_mode_help(_mode), do: ""
 

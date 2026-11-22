@@ -43,6 +43,19 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       index :api_read
       get :read
 
+      # A user created with :password among its methods gets a minted
+      # password that exists only in the action's metadata, as :update's.
+      post :create do
+        metadata fn _subject, result, _request ->
+          case result.__metadata__[:plaintext_password] do
+            nil -> %{}
+            password -> %{plaintext_password: password}
+          end
+        end
+      end
+
+      delete :destroy
+
       # Adding :password to a user that never had one mints a password (see
       # the :update action). It exists only in the action's metadata, so the
       # route must render it or the caller is left with password auth

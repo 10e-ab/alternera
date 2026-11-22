@@ -97,7 +97,12 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
                "schemas" => 1,
                # The schema's namespace has a definition that holds it.
                "api_definitions" => 1,
-               "settings" => 1
+               "settings" => 1,
+               # Format 17: none of these in the fixture tenant.
+               "environments" => 0,
+               "variables" => 0,
+               "reverse_sites" => 0,
+               "proxy_users" => 0
              }
   end
 

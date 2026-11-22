@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
     domain: AlterneraProxy.Pipelines,
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
-    extensions: [AshPaperTrail.Resource]
+    extensions: [AshPaperTrail.Resource, AshJsonApi.Resource]
 
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.SchemaRegistry.LockedSave
@@ -88,6 +88,32 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
     end
   end
 
+  # Read and delete only: a definition is written through its editor, the
+  # MCP tools or an import, which keep its schemas, examples and releases
+  # together (`ApiDefinitions`, `ExportImport.ApiDefinitionImport`).
+  json_api do
+    type "api_definition"
+
+    routes do
+      base "/tenants/:tenant_id/api-definitions"
+      index :api_read
+      get :read
+      delete :destroy
+    end
+
+    default_fields [
+      :id,
+      :name,
+      :description,
+      :namespace,
+      :hosts,
+      :base_path,
+      :labels,
+      :revision,
+      :updated_at
+    ]
+  end
+
   paper_trail do
     change_tracking_mode(:snapshot)
     store_action_name?(true)
@@ -106,6 +132,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
     ignore_attributes([:inserted_at, :updated_at])
   end
 
+  @doc """
+  Creates a definition, or turns the schema library holding its namespace
+  into it (`ApiDefinitions.create/2`). `insert/2` is the plain create.
+  """
+  @spec create(map(), keyword()) :: {:ok, Ash.Resource.record()} | {:error, term()}
+  def create(attrs, opts \\ []), do: ApiDefinitions.create(attrs, opts)
+
   code_interface do
     domain AlterneraProxy.Pipelines
     define :list_for_tenant, action: :for_tenant, args: [:tenant_id]
@@ -123,13 +156,6 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
     define :destroy
   end
 
-  @doc """
-  Creates a definition, or turns the schema library holding its namespace
-  into it (`ApiDefinitions.create/2`). `insert/2` is the plain create.
-  """
-  @spec create(map(), keyword()) :: {:ok, Ash.Resource.record()} | {:error, term()}
-  def create(attrs, opts \\ []), do: ApiDefinitions.create(attrs, opts)
-
   actions do
     defaults [:read]
 
@@ -137,6 +163,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
       prepare build(sort: [name: :asc])
+    end
+
+    # The JSON:API index: paginated, as every collection route is.
+    read :api_read do
+      argument :tenant_id, :uuid, allow_nil?: false
+      filter expr(tenant_id == ^arg(:tenant_id))
+      prepare build(sort: [name: :asc])
+      pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_name do

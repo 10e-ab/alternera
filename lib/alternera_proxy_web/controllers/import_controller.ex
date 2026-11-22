@@ -28,8 +28,10 @@ defmodule AlterneraProxyWeb.ImportController do
   def validate(conn, %{"tenant_id" => tenant_id} = params) do
     with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
          {:ok, data} <- read_upload(params),
-         {:ok, leave_outs} <- leave_out_opts(params) do
-      opts = [actor: conn.assigns[:current_user], mode: mode] ++ leave_outs
+         {:ok, leave_outs} <- leave_out_opts(params),
+         {:ok, secrets} <- secrets_param(params) do
+      opts =
+        [actor: conn.assigns[:current_user], mode: mode, secrets: secrets] ++ leave_outs
 
       case Importer.validate(data, tenant_id, opts) do
         {:ok, %{valid: true} = preview} ->
@@ -85,6 +87,16 @@ defmodule AlterneraProxyWeb.ImportController do
   name the file does not hold changes nothing. A pipeline or definition referring to a schema left
   out then needs the tenant to have it.
 
+  `include_environments`, `include_variables`, `include_reverse_sites` and
+  `include_proxy_users` (format 17) do the same for those groups.
+
+  `secrets` holds the values of the file's secret variables, which an
+  export never carries: `{"KEY": "value", "staging/KEY": "value"}` (a
+  global variable by its key, another by `<environment>/<key>`). The
+  preview's `secrets` lists each the file names with `stored` and
+  `supplied`. A variable the tenant has keeps its stored value when none
+  is sent; a new one without a value fails, listed in the results.
+
   `variables` fills in the tenant variables the preview's `variables` lists
   as missing, of the other kind, or differing:
   `{"NAME": {"value": "...", "update": "true"}}` (`update` only for a
@@ -95,9 +107,14 @@ defmodule AlterneraProxyWeb.ImportController do
     with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
          {:ok, data} <- read_upload(params),
          {:ok, includes} <- include_opts(params),
-         {:ok, leave_outs} <- leave_out_opts(params) do
+         {:ok, leave_outs} <- leave_out_opts(params),
+         {:ok, secrets} <- secrets_param(params) do
       opts =
-        [actor: conn.assigns[:current_user], variables: variables_param(params)] ++
+        [
+          actor: conn.assigns[:current_user],
+          variables: variables_param(params),
+          secrets: secrets
+        ] ++
           includes ++ leave_outs
 
       case Importer.apply_import(data, tenant_id, mode, opts) do
@@ -135,6 +152,30 @@ defmodule AlterneraProxyWeb.ImportController do
 
   defp variables_param(_params), do: nil
 
+  # `{"KEY": "value", "staging/KEY": "value"}`, as JSON or JSON text; a
+  # value that is not text is refused by name, never by value: these are
+  # secrets, and neither they nor the refusal's input are logged.
+  defp secrets_param(%{"secrets" => %{} = secrets}) do
+    case Enum.find(secrets, fn {_name, value} -> not is_binary(value) end) do
+      nil -> {:ok, secrets}
+      {name, _value} -> {:error, "secrets: the value of #{name} must be text"}
+    end
+  end
+
+  defp secrets_param(%{"secrets" => ""}), do: {:ok, %{}}
+
+  defp secrets_param(%{"secrets" => json}) when is_binary(json) do
+    case Jason.decode(json) do
+      {:ok, %{} = secrets} -> secrets_param(%{"secrets" => secrets})
+      _other -> {:error, "secrets must be a JSON object of names to text values"}
+    end
+  end
+
+  defp secrets_param(%{"secrets" => _other}),
+    do: {:error, "secrets must be a JSON object of names to text values"}
+
+  defp secrets_param(_params), do: {:ok, %{}}
+
   defp parse_mode(mode_str) do
     case Importer.mode_from_string(mode_str) do
       {:ok, mode} ->
@@ -152,7 +193,11 @@ defmodule AlterneraProxyWeb.ImportController do
     {"include_settings", :include_settings},
     {"include_recipes", :include_recipes},
     {"include_schemas", :include_schemas},
-    {"include_api_definitions", :include_api_definitions}
+    {"include_api_definitions", :include_api_definitions},
+    {"include_environments", :include_environments},
+    {"include_variables", :include_variables},
+    {"include_reverse_sites", :include_reverse_sites},
+    {"include_proxy_users", :include_proxy_users}
   ]
 
   # Absent means yes: the endpoint applies what the file contains, which is

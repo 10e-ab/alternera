@@ -282,6 +282,27 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       change {RefreshChange, []}
       change {BroadcastCallerLimitsChanged, []}
     end
+
+    # The first of `hostnames` another site claims, or nil, by the rule a
+    # save applies (`ManageHostnames.taken_hostname/2`): an import's
+    # preview asks before Apply would be refused. Reads every tenant's
+    # names, so only server code calls it (`authorize?: false`); no policy
+    # allows it otherwise.
+    action :taken_hostname, :string do
+      argument :hostnames, {:array, :string}, allow_nil?: false
+      argument :site_id, :uuid
+      # Names their sites give up in the same import: not a clash.
+      argument :released, {:array, :string}, default: []
+
+      run fn input, _context ->
+        {:ok,
+         ManageHostnames.taken_hostname(
+           input.arguments.hostnames,
+           input.arguments[:site_id],
+           input.arguments[:released] || []
+         )}
+      end
+    end
   end
 
   policies do

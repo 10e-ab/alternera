@@ -314,6 +314,8 @@ defmodule AlterneraProxy.Accounts.Tenant do
     default_fields [
       :id,
       :name,
+      # The command-line client finds a tenant by its slug.
+      :slug,
       :disabled,
       :recording_mode,
       :outbound_protocol_preference,

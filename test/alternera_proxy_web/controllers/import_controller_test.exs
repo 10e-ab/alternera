@@ -88,6 +88,22 @@ defmodule AlterneraProxyWeb.ImportControllerTest do
   defp recording_mode(target),
     do: Ash.get!(Tenant, target.id, authorize?: false).recording_mode
 
+  test "a secret that is not text is refused by name, not dropped", %{
+    conn: conn,
+    target: target,
+    full_zip: zip
+  } do
+    for secrets <- [%{"TOKEN" => 12}, ~s({"TOKEN": 12})] do
+      assert %{"error" => "secrets: the value of TOKEN must be text"} =
+               conn |> apply_archive(target, zip, %{"secrets" => secrets}) |> json_response(400)
+    end
+
+    assert %{"error" => "secrets must be a JSON object" <> _} =
+             conn |> apply_archive(target, zip, %{"secrets" => "[1]"}) |> json_response(400)
+
+    assert conn |> apply_archive(target, zip, %{"secrets" => ""}) |> json_response(200)
+  end
+
   test "applies everything the archive contains by default", %{
     conn: conn,
     target: target,
