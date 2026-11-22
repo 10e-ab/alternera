@@ -72,6 +72,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   # (the same reasoning as the mock serve-time re-compression).
   @brotli_quality 5
 
+  # What a body compressed again is read a time (`encode_streamed/3`).
+  @encode_read_bytes 65_536
+
   @type side :: :request | :response
 
   @typedoc """
@@ -651,15 +654,15 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
         {:ok, entity, decoded, outcomes, new_type, new_exchange}
 
       {new_body, outcomes, new_type, new_exchange} ->
-        case encode(wire, coding) do
+        case encode(wire, coding, hold) do
           {:ok, encoded} ->
             {:ok, encoded, new_body, outcomes, changed_type(new_type, content_type), new_exchange}
 
           {:skip, reason} ->
             not_encoded(pipelines, outcomes, reason, new_exchange, content_type)
 
-          :budget ->
-            not_claimed(pipelines, outcomes, side, new_exchange, content_type)
+          {:unheld, unheld} ->
+            not_held(pipelines, outcomes, side, new_exchange, content_type, unheld)
         end
     end
   end
@@ -731,14 +734,14 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     end
   end
 
-  # What the steps left is in a file and the held-bytes budget cannot take
-  # it to be compressed again (`encode/2`): as a hold the budget refuses
-  # (`Unheld.budget/0`), the original goes on for a bypassing pipeline,
-  # and a refusing pipeline's step fails `body_unavailable`, 503 with
-  # `Retry-After` on the request side, the instance's load.
-  defp not_claimed(pipelines, outcomes, side, new_exchange, content_type) do
-    unheld = Unheld.budget()
-
+  # What the steps left is in a file and cannot be compressed again for
+  # want of room (`encode/3`): the disk budget or a write for the spool it
+  # is compressed into (`Unheld.spool/1`), or the held-bytes budget for a
+  # file read whole (`Unheld.budget/0`). As a hold that cannot be held,
+  # the original goes on for a bypassing pipeline, and a refusing
+  # pipeline's step fails `body_unavailable`, 503 with `Retry-After` on
+  # the request side for the instance's load.
+  defp not_held(pipelines, outcomes, side, new_exchange, content_type, unheld) do
     case refusing_changer(pipelines, outcomes) do
       nil ->
         {:skip, unheld.reason}
@@ -949,7 +952,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
       if PipelineHook.references?(decoded) do
         case PipelineHook.resolve_body(decoded, tenant_id, token) do
           {:ok, ^decoded} -> :unchanged
-          {:ok, resolved} -> resolved |> encode(coding) |> unwrap_encoded()
+          {:ok, resolved} -> resolved |> encode(coding, nil) |> unwrap_encoded()
           {:error, _reason} = error -> error
         end
       else
@@ -1608,15 +1611,37 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   defp unwrap_encoded({:ok, body}), do: {:ok, Body.read(Body.wrap(body))}
   defp unwrap_encoded(other), do: other
 
-  defp encode(body, "identity"), do: {:ok, body}
+  defp encode(body, "identity", _hold), do: {:ok, body}
 
-  # A body in a file (one the runner wrote a step's body out to) is read
-  # whole to be compressed, under a claim on the held-bytes budget for it
-  # and its output (twice its size): `Compression` has no streaming
-  # compress. A refused claim is `:budget` (`not_claimed/5`); it does not
+  # A body in a file (one the runner wrote a step's body out to, or a step
+  # edited over its file) is compressed again as it is read, a chunk at a
+  # time (`Compression.streaming_compress_init/2`), into a spool of its own
+  # (`BodySpool.open_encoded/1`, from the hold's spool options): what is
+  # held in memory is a chunk and the compressor's state, never the body
+  # or its output, and no claim is taken for it. The output under 64 KiB
+  # comes back inline, a larger one as the file, which the caller holds
+  # with the exchange's other files. A disk budget with no room or a
+  # failed write is `{:unheld, Unheld.spool(cause)}` (`not_held/6`).
+  #
+  # A file with no spool options (none of the codecs makes one) is read
+  # whole, under a claim on the held-bytes budget for it and its output
+  # (twice its size); a refusal is `{:unheld, Unheld.budget()}`. It does not
   # wait, as `claim_hold/2` does not: this runs in the codec's process,
   # which an HTTP/2 connection's streams share.
-  defp encode(body, coding) do
+  defp encode({:file, _path, size} = body, coding, %{spool: [_ | _] = opts}) do
+    case Compression.streaming_compress_init(coding,
+           brotli_quality: @brotli_quality,
+           size_hint: size
+         ) do
+      {:ok, stream} ->
+        encode_streamed(body, stream, BodySpool.open_encoded(opts))
+
+      {:error, reason} ->
+        {:skip, "body cannot be encoded again (#{inspect(reason)})"}
+    end
+  end
+
+  defp encode(body, coding, _hold) do
     case claim_encoding(body) do
       {:ok, claim} ->
         try do
@@ -1631,10 +1656,107 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
         end
 
       {:error, :budget_exhausted} ->
-        :budget
+        {:unheld, Unheld.budget()}
     end
   end
 
   defp claim_encoding({:file, _path, size}), do: HeldBytesBudget.claim(2 * size)
   defp claim_encoding(_body), do: {:ok, nil}
+
+  # The source is read here, not through `Body.stream/1`, which raises on
+  # a read error: every failure, a read's included, comes back with the
+  # spool as it stands, whose spill may have given it a file the opening
+  # spool does not name, and with the compressor, both given up.
+  defp encode_streamed({:file, path, _size}, stream, spool) do
+    case File.open(path, [:read, :binary, :raw]) do
+      {:ok, fd} ->
+        try do
+          encode_from(fd, stream, spool)
+        after
+          File.close(fd)
+        end
+
+      {:error, reason} ->
+        encode_failed({:read, reason}, stream, spool)
+    end
+  end
+
+  defp encode_from(fd, stream, spool) do
+    case :file.read(fd, @encode_read_bytes) do
+      {:ok, chunk} ->
+        with {:ok, out, stream} <- compress_chunk(stream, chunk),
+             {:ok, spool} <- feed_encoded(spool, out) do
+          encode_from(fd, stream, spool)
+        else
+          failed -> encode_failed(failed, stream, spool)
+        end
+
+      :eof ->
+        finish_encoded(stream, spool)
+
+      {:error, reason} ->
+        encode_failed({:read, reason}, stream, spool)
+    end
+  end
+
+  defp compress_chunk(stream, chunk) do
+    case Compression.streaming_compress_chunk(stream, chunk) do
+      {:ok, out, stream} -> {:ok, out, stream}
+      {:error, reason} -> {:compress, reason}
+    end
+  end
+
+  # `BodySpool.feed/2` gives a spool that failed up itself: its file and
+  # claim are gone.
+  defp feed_encoded(spool, out) do
+    case BodySpool.feed(spool, out) do
+      {:ok, spool} -> {:ok, spool}
+      {:error, cause, _recovered} -> {:spool, cause}
+    end
+  end
+
+  defp finish_encoded(stream, spool) do
+    with {:ok, out} <- finish_compress(stream),
+         {:ok, spool} <- feed_encoded(spool, out) do
+      case BodySpool.to_body(spool) do
+        {:ok, encoded} ->
+          {:ok, encoded}
+
+        {:error, :spool_failed} ->
+          Logger.error("The spool for a body compressed again could not be closed")
+          BodySpool.discard(spool)
+          {:unheld, Unheld.spool(:spool_failed)}
+      end
+    else
+      failed -> encode_failed(failed, stream, spool)
+    end
+  end
+
+  defp finish_compress(stream) do
+    case Compression.streaming_compress_finish(stream) do
+      {:ok, out} -> {:ok, out}
+      {:error, reason} -> {:compress, reason}
+    end
+  end
+
+  # The compressor logged its failure; a spool that failed was given up
+  # by `feed/2`. The compressor is given up either way.
+  defp encode_failed({:compress, reason}, stream, spool) do
+    Compression.streaming_compress_abort(stream)
+    BodySpool.discard(spool)
+    {:skip, "body cannot be encoded again (#{inspect(reason)})"}
+  end
+
+  defp encode_failed({:read, reason}, stream, spool) do
+    Compression.streaming_compress_abort(stream)
+    BodySpool.discard(spool)
+    Logger.error("A body to compress again could not be read: #{inspect(reason)}")
+    {:unheld, Unheld.spool_failed()}
+  end
+
+  defp encode_failed({:spool, cause}, stream, _spool) do
+    Compression.streaming_compress_abort(stream)
+    Logger.warning("A body compressed again could not be written to its spool: #{cause}")
+    {:unheld, Unheld.spool(cause)}
+  end
 end

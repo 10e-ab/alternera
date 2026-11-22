@@ -8149,7 +8149,8 @@ under the record id `"<exchange>-held-<side>"` (`request`, `response`,
 `request-entity` for an H1 chunked body unwrapped, `request-decoded` and
 `response-decoded` for a coded body decoded, `request-edited-N` and
 `response-edited-N` for a body a step left that the runner wrote out,
-below, `call-raw` and `call` for a
+below, `request-encoded-N` and `response-encoded-N` for such a body
+compressed again, `call-raw` and `call` for a
 Request step's response), so partition and tenant cleanup take it with
 the recorded bodies and it never collides with the recorder's
 `-rewritten-` copies. It is written as it is fed, without a cipher,
@@ -8277,14 +8278,41 @@ the client without unstamping (`client_body/2`). In an exchange whose
 `secrets` name no part nothing is searched; in one that names any, the
 bytes are searched once for the marks (`WireSecrets.may_hold_stamp?/1`,
 a raw or percent-encoded `{{secret.`), and bytes with one stay in memory,
-where the codec resolves or unstamps them as before. A coded body in a
-file is read whole to be compressed again (`Compression` has no
-streaming compress), under a claim on the held-bytes budget of twice its
-size, taken without waiting since the codec process runs it. A refused
-claim is the budget's load, as a hold the budget refuses
-(`not_claimed/5`): a bypassing pipeline sends the original
-(`{:skip, "held-bytes budget"}`), and a refusing pipeline's changing step
-fails `body_unavailable`, 503 with `Retry-After` on the request side.
+where the codec resolves or unstamps them as before.
+
+A coded body in a file is compressed again as it is read
+(`BodyRewrite`'s `encode/3`): the file, read 64 KiB at a time, goes
+through `Compression.streaming_compress_init/2`,
+`streaming_compress_chunk/2` and `streaming_compress_finish/1`, and the
+output into a spool of its own
+(`BodySpool.open_encoded/1`, the hold's spool options with the side
+`<side>-encoded-N`, its threshold capped at 64 KiB, no memory claim and
+no recording). What the codec process holds is a chunk and the
+compressor's state; no held-bytes claim is taken. gzip, deflate and br
+write what `Compression.compress/3` writes for the same bytes; zstd
+flushes at every chunk, so its bytes differ and decode the same. A
+brotli stream is decoded as it is written and its length and CRC-32
+compared with the input's at the end, as `compress/3` checks its whole
+output. An output of at most 64 KiB comes back `{:inline, binary}`; a
+larger one is the entity sent, a file released once it is sent: H1
+holds a request's with the exchange's other files (`hold_body/2`) and
+releases a response's after the answer with the body it replaced; H2
+holds either with the stream (`hold_rewritten/3`, `held_bodies`); the
+bridge and a mock's answer release the body they send. A read or
+compression that fails gives up the spool as it stands, with whatever
+file a spill gave it, and the compressor
+(`Compression.streaming_compress_abort/1`, which closes a zlib stream at
+once): a failed read is a hold that cannot spool, a failed compression
+sends the original. A disk budget with no room or a failed write gives
+the spool up, its file and claim with it, and is a hold that cannot spool
+(`not_held/6`, `Unheld.spool/1`): a bypassing pipeline sends the
+original (`{:skip, "held-disk budget"}`), and a refusing pipeline's
+changing step fails `body_unavailable`, 503 with `Retry-After` on the
+request side. A file with no spool options, which no door makes, is read
+whole under a claim on the held-bytes budget of twice its size, taken
+without waiting since the codec process runs it, and a refusal is
+`Unheld.budget/0` the same way. A body in memory is compressed whole, as
+before.
 
 Where a hold cannot spool, its body stays in memory and
 `BodyRewrite.cap_bytes/1` bounds it: a hold at the ceiling holds up to

@@ -2114,8 +2114,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, {:ok, new_entity, rewritten, skipped, new_type, new_exchange}} ->
         changes = request_head_changes(exchange, new_exchange)
 
+        # The entity as sent is a file of its own when a coded body was
+        # compressed again into one (`BodyRewrite`'s `encode/3`).
         parsed
         |> hold_body(rewritten)
+        |> hold_body(new_entity)
         |> keep_original_request(state, :head)
         |> put_rewritten_request_body(entity, new_entity, new_type)
         |> put_request_head_changes(changes)

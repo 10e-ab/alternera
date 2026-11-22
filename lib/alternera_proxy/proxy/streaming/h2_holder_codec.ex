@@ -3354,9 +3354,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           |> BodyRewrite.put_content_type(new_type)
           |> ExchangeHeads.apply(changes, lowercase_names: true)
 
+        # The body as sent is a file of its own when a coded body was
+        # compressed again into one (`BodyRewrite`'s `encode/3`).
         state =
           state
           |> hold_rewritten(sid, rewritten)
+          |> hold_rewritten(sid, new_body)
           |> record_request_body_outcome(sid, {:applied, skipped})
           |> put_rewritten_request_meta(sid, rewritten, new_type || content_type)
           |> keep_original_request(sid, headers, :head)
@@ -5822,16 +5825,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         typed = BodyRewrite.put_content_type(headers, new_type)
         changes = head_changes(exchange, new_exchange, :response)
 
-        # A decoded body spooled apart (`BodyRewrite`) goes once sent.
+        # A decoded body spooled apart (`BodyRewrite`) goes once sent, and
+        # so does the body as sent when a coded body was compressed again
+        # into a file of its own (`BodyRewrite`'s `encode/3`).
+        held = [] |> hold_body(rewritten) |> hold_body(new_body) |> Enum.uniq()
+
         state =
           state
           |> update_stream_entry(sid, fn entry ->
-            Map.update(
-              entry,
-              :held_bodies,
-              hold_body([], rewritten),
-              &hold_body(&1, rewritten)
-            )
+            Map.update(entry, :held_bodies, held, &Enum.uniq(held ++ &1))
           end)
           |> record_response_body_outcome(sid, {:applied, skipped})
           |> put_rewritten_response_meta(sid, rewritten, new_type || content_type)

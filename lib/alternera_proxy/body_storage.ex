@@ -703,7 +703,9 @@ defmodule AlterneraProxy.BodyStorage do
   # (`-raw`, `-decoded`, `-entity`), or a step wrote a body to
   # (`-edited-N`, `Plugin.Host.open_body_spool/2`) or the runner wrote the
   # body a step left in memory out to (`-edited-N`, `Pipelines.Runner`'s
-  # `settle_body/4`), `N` unique per file, or a streamed rewrite's
+  # `settle_body/4`), or the codec compressed a changed body into again
+  # (`-encoded-N`, `Streaming.BodyRewrite`'s `encode/3`), `N` unique per
+  # file, or a streamed rewrite's
   # `streamed-request` / `streamed-response` side (the H1 and H2 codecs'
   # body-as-sent copy of a Transform filter), then `generate_file_path/4`'s `_`
   # before the URL's endpoint. The record id has no `_`, so a recorded
@@ -711,7 +713,7 @@ defmodule AlterneraProxy.BodyStorage do
   # rests on every `:exchange_id` passed to `BodySpool.open/1` being a UUID (the
   # codecs' record ids and `ForwardCall`'s `Uniq.UUID.uuid7/0`): an id
   # with a `_` would make its spool files unsweepable.
-  @held_file ~r/\A[^_]*-held-(?:(?:request|response|call)(?:-raw|-decoded|-entity|-edited-\d+)?|streamed-(?:request|response))_/
+  @held_file ~r/\A[^_]*-held-(?:(?:request|response|call)(?:-raw|-decoded|-entity|-edited-\d+|-encoded-\d+)?|streamed-(?:request|response))_/
 
   @edited_file ~r/\A[^_]*-held-[a-z]+-edited-\d+_/
 

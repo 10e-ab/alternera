@@ -908,6 +908,29 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
       assert_no_held_files(scratch)
     end
 
+    # A body that does not shrink much compresses into a spool of its own
+    # (`BodySpool.open_encoded/1`), sent from its file and gone after.
+    test "a gzip body compressed again past the threshold is sent from a file", %{
+      tenant: tenant,
+      scratch: scratch
+    } do
+      tenant = spooling_pipeline(tenant, [body_op("append", %{"value" => "!"})])
+      plain = Base.encode16(:crypto.strong_rand_bytes(150_000))
+      gzipped = :zlib.gzip(plain)
+
+      assert request(
+               tenant,
+               "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Encoding: gzip\r\n" <>
+                 "Content-Length: #{byte_size(gzipped)}\r\nConnection: close\r\n\r\n" <>
+                 gzipped
+             ) == "upstream"
+
+      {_head, forwarded} = split(upstream_request())
+      assert :zlib.gunzip(forwarded) == plain <> "!"
+      assert_encoded_spill(:request)
+      assert_no_held_files(scratch)
+    end
+
     # The JSON action cannot stream, so the body is held (an append alone
     # would stream: no body is over an unlimited limit, D-10).
     test "a pipeline without a limit (0) holds a body past the tenant's cap", %{
