@@ -3492,6 +3492,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     do: Termination.classify({:upstream_rst_stream, code})
 
   defp upstream_failure_kind(:idle_timeout), do: {:upstream_aborted, :upstream_timeout}
+  # The kind only picks On error's type, status and words below; it is never
+  # recorded. The row's termination is `H1PoolForwarder.bridge_termination/1`'s
+  # `{:upstream_aborted, :upstream_timeout}`, as on the H1 path.
   defp upstream_failure_kind(:call_deadline), do: {:upstream_aborted, :call_deadline}
   defp upstream_failure_kind(reason), do: Termination.classify(reason)
 
