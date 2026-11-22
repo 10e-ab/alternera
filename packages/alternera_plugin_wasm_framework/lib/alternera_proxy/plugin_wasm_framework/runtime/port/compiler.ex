@@ -238,16 +238,25 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler do
 
   defp alive?(pid) do
     case Integer.parse(pid) do
-      {_n, ""} -> match?({_out, 0}, System.cmd("kill", ["-0", pid], stderr_to_stdout: true))
+      {n, ""} -> alive_pid?(n)
       _other -> true
     end
   end
 
+  # Signals go through the shell's own `kill`, not a `kill` program: a
+  # slim container (CI's) may have no procps.
+  @doc false
+  @spec alive_pid?(non_neg_integer()) :: boolean()
+  def alive_pid?(os_pid), do: match?({_out, 0}, signal("-0", os_pid))
+
   @doc false
   def kill(os_pid) do
-    _ = System.cmd("kill", ["-KILL", Integer.to_string(os_pid)], stderr_to_stdout: true)
+    _ = signal("-KILL", os_pid)
     :ok
   end
+
+  defp signal(flag, os_pid),
+    do: System.cmd("sh", ["-c", ~s(kill #{flag} "$0" 2>/dev/null), Integer.to_string(os_pid)])
 
   defp short(digest), do: String.slice(digest, 0, 12)
 end

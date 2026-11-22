@@ -679,10 +679,23 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
     end)
   end
 
-  # Resident bytes per port, from one `ps` for all of them.
+  # Resident bytes per port: from `/proc` on Linux (a slim container may
+  # have no `ps`), else from one `ps` for all of them.
   defp rss(%{ports: ports}) when map_size(ports) == 0, do: %{}
 
   defp rss(state) do
+    if File.dir?("/proc/self"), do: proc_rss(state), else: ps_rss(state)
+  end
+
+  defp proc_rss(state) do
+    for {port, entry} <- state.ports,
+        {:ok, status} <- [File.read("/proc/#{entry.os_pid}/status")],
+        [_line, kib] <- [Regex.run(~r/^VmRSS:\s+(\d+) kB/m, status)],
+        into: %{},
+        do: {port, String.to_integer(kib) * 1024}
+  end
+
+  defp ps_rss(state) do
     by_pid = Map.new(state.ports, fn {port, entry} -> {Integer.to_string(entry.os_pid), port} end)
     pids = by_pid |> Map.keys() |> Enum.join(",")
 
@@ -696,6 +709,13 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
             into: %{},
             do: {port, kib * 1024}
     end
+  rescue
+    error in ErlangError ->
+      Logger.warning(
+        "Could not read the WebAssembly host processes' memory: #{Exception.message(error)}"
+      )
+
+      %{}
   end
 
   ## Settings

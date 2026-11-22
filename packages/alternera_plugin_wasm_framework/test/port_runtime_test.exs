@@ -18,6 +18,7 @@ defmodule AlterneraProxy.PluginWasmFramework.PortRuntimeTest do
   use AlterneraProxy.PluginWasmFramework.RuntimeCases,
     runtime: AlterneraProxy.PluginWasmFramework.Runtime.Port
 
+  alias AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler
   alias AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool
 
   defp os_pid_in_call(prepared) do
@@ -131,7 +132,7 @@ defmodule AlterneraProxy.PluginWasmFramework.PortRuntimeTest do
   test "a host process killed in a call answers a trap, and the next call runs",
        %{prepared: prepared} do
     {caller, _port, os_pid} = os_pid_in_call(prepared)
-    System.cmd("kill", ["-KILL", Integer.to_string(os_pid)])
+    Compiler.kill(os_pid)
     # The caller is stuck in its host function: free it by killing it,
     # as the runner would at its time left.
     Process.exit(caller, :kill)
@@ -147,7 +148,7 @@ defmodule AlterneraProxy.PluginWasmFramework.PortRuntimeTest do
       call: fn _op, _arg, state ->
         [{port, _depth, _state}] = Pool.rows(self())
         {:os_pid, os_pid} = Port.info(port, :os_pid)
-        System.cmd("kill", ["-KILL", Integer.to_string(os_pid)])
+        Compiler.kill(os_pid)
         send(test, :killed)
         Process.sleep(100)
         {{:ok, "[]"}, state}
@@ -276,7 +277,7 @@ defmodule AlterneraProxy.PluginWasmFramework.PortRuntimeTest do
     assert File.exists?(prepared.path)
   end
 
-  defp alive?(os_pid), do: match?({_, 0}, System.cmd("kill", ["-0", "#{os_pid}"], stderr_to_stdout: true))
+  defp alive?(os_pid), do: Compiler.alive_pid?(os_pid)
 
   defp eventually(check, tries \\ 50) do
     cond do
