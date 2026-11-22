@@ -58,4 +58,6 @@ include::../../packages/alternera_plugin_wasm_framework/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_javascript/docs/internals.adoc[]
 
+include::../../packages/alternera_plugin_lua54/docs/internals.adoc[]
+
 include::../../packages/alternera_plugin_wasm_module/docs/internals.adoc[]

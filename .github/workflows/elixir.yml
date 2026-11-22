@@ -71,7 +71,7 @@ jobs:
         PACKAGES: >-
           sdk map throttle circuit_breaker response_cache validate validate_api
           serve_api anypoint_mq sqs set rewrite transform script request
-          hosts camel command wasm_framework javascript wasm_module
+          hosts camel command wasm_framework javascript lua54 wasm_module
       run: |
         build=true packages="$PACKAGES" plugins_file=true
         case "$EVENT" in
@@ -83,7 +83,7 @@ jobs:
               for name in $PACKAGES; do
                 case "$name" in
                   camel | command) own="$name|hosts" ;;
-                  javascript | wasm_module) own="$name|wasm_framework" ;;
+                  javascript | lua54 | wasm_module) own="$name|wasm_framework" ;;
                   *) own="$name" ;;
                 esac
                 if changed "^packages/alternera_plugin_($own)/"; then
