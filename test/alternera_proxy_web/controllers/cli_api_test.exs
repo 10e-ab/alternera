@@ -173,6 +173,32 @@ defmodule AlterneraProxyWeb.CliApiTest do
       |> json_response(403)
     end
 
+    test "a member's email matches with spaces trimmed and in any case", %{conn: conn} do
+      conn = super_admin_conn(conn)
+      tenant = create_tenant()
+      user = create_user()
+
+      conn
+      |> put(
+        "/api/tenants/#{tenant.id}/members/#{URI.encode(" " <> String.upcase(to_string(user.email)) <> " ")}",
+        %{role: "log_viewer"}
+      )
+      |> json_response(201)
+    end
+
+    test "a tenant admin cannot remove themselves", %{conn: conn} do
+      tenant = create_tenant()
+      user = create_user()
+      create_membership(user, tenant, "tenant_admin")
+      key = create_api_key(user, tenant, %{role: :tenant_admin})
+
+      assert %{"error" => "you cannot remove yourself from the tenant"} =
+               conn
+               |> authenticated(key)
+               |> delete("/api/tenants/#{tenant.id}/members/#{user.email}")
+               |> json_response(403)
+    end
+
     test "an unknown role or email is refused", %{conn: conn} do
       conn = super_admin_conn(conn)
       tenant = create_tenant()

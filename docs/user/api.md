@@ -142,7 +142,9 @@ from a script:
   role, `PUT /api/tenants/:tenant_id/members/:email` with `role`
   (`tenant_admin`, `test_admin` or `log_viewer`) adds one (`201`) or
   changes their role (`200`), and `DELETE` removes one (`204`), as
-  **Members** does for a tenant **Administrator**.
+  **Members** does for a tenant **Administrator**. The email matches in
+  any case, with surrounding spaces ignored; removing yourself is
+  refused (`403`).
 
 ### A key for automation
 

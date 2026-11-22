@@ -99,6 +99,8 @@ defmodule AlterneraProxyWeb.AdminApiController do
   end
 
   def put_member(conn, %{"tenant_id" => tenant_id, "email" => email} = params) do
+    email = String.trim(email)
+
     with {:ok, role} <- role(params["role"]),
          {:ok, user} <- user_by_email(email) do
       case membership(user.id, tenant_id) do
@@ -122,6 +124,8 @@ defmodule AlterneraProxyWeb.AdminApiController do
   end
 
   def delete_member(conn, %{"tenant_id" => tenant_id, "email" => email}) do
+    email = String.trim(email)
+
     case user_by_email(email) do
       {:ok, user} ->
         delete_membership(conn, user, tenant_id, email)
@@ -129,6 +133,17 @@ defmodule AlterneraProxyWeb.AdminApiController do
       {:error, status, message} ->
         answer_error(conn, status, message, "remove a member from #{tenant_id}")
     end
+  end
+
+  # As the Members tab: nobody removes themselves.
+  defp delete_membership(conn, %User{id: id}, tenant_id, _email)
+       when id == conn.assigns.current_user.id do
+    answer_error(
+      conn,
+      403,
+      "you cannot remove yourself from the tenant",
+      "remove self from #{tenant_id}"
+    )
   end
 
   defp delete_membership(conn, user, tenant_id, email) do

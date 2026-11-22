@@ -1188,8 +1188,10 @@ session must stick to one node.
   policies leave them to a super admin, and the members of a tenant by
   email under `/api/tenants/:tenant_id/members` (`GET`, `PUT` with a
   role, `DELETE`), behind `Plugs.AuthorizeTenant` and the membership
-  resource's own policies, run as the caller. Forbidden answers 403 and
-  an invalid input 422.
+  resource's own policies, run as the caller. The email is trimmed and
+  matched by `User`'s `ci_string` column; a `DELETE` of the caller's own
+  membership is refused with 403, as the Members tab refuses it.
+  Forbidden answers 403 and an invalid input 422.
 * `CertificateController` downloads the tenant CA, per-domain bundles and
   the public endpoint certificate. Every action but
   `download_endpoint_cert`, which is installation-wide, mounts the same
