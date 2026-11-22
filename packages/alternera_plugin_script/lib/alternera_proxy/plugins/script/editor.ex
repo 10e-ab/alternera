@@ -872,7 +872,9 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
           </p>
           <p>
             For JSON, decode with <code class="font-mono">json.decode(req.body)</code>
-            and return <code class="font-mono">json.encode(...)</code>. For a body, a second return value sets the Content-Type header: <code class="font-mono">return json.encode(rows), "application/json"</code>; without one it stays as it was. For any other target it is ignored.
+            and return <code class="font-mono">json.encode(...)</code>, or change
+            <code class="font-mono">res.json</code>
+            (the body already as tables) and <code class="font-mono">return res.json</code>, which writes only your changes. For a body, a second return value sets the Content-Type header: <code class="font-mono">return json.encode(rows), "application/json"</code>; without one it stays as it was. For any other target it is ignored.
           </p>
           <p>
             For XML, <code class="font-mono">xml.decode(res.body)</code>

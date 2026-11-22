@@ -561,6 +561,70 @@ against 3.2 seconds); on records that also hold a 3 KB array the script
 leaves out, the rebuild takes about half the eager time (0.36 against
 0.64) and a fifth of its memory.
 
+[[script-json-doc]]
+`req.json` and `res.json` are the same lazy tables over the body's JSON
+document (`Plugin.JsonDoc`) instead of a text. `Plugins.Script.run/3`
+gets the document of each body the script names `json` of
+(`Script.Reads.reads_json?/2`; an `unknown` analysis counts) through
+`Plugin.Inputs.json_doc/2`: the one an earlier step kept, or one built
+now, over the file for a body held in one, which is never read whole for
+it. A body that is not there, is empty or is not JSON has none, logged
+at debug, and the script finds `json` nil. A body held in a file that the
+script does not also name `body` of (`reads_body_text?/2`) is left in its
+file, and the message's `body` is nil. `Script.Lua.env_state/4` puts the
+document in the state's private `json_docs` map by side (`:req`, `:res`)
+and the root in the message's table (`json_root/4`): a scalar as its
+value, an object or array as a lazy table whose entry in `json_lazy` is
+`{:doc, side, start, length}`, a span of the document, where a text is
+otherwise. A span is built a level at a time from the document
+(`doc_level/4`: `JsonDoc.kind/2`, `fold_members/4`, `fold_elements/4`
+under `JsonDoc.reading/2`), scalars read and decoded
+(`JsonLevel.scalar/1`), each object or array under it another lazy table
+over its span whatever its size, so no level is read before it is
+touched and no batch of records is built at once. Each table so built is
+recorded in the private `json_origins` map with its span and `:level`;
+`merge` and the other readers that build whole (`materialise_all/2`)
+read the span and record `:text`. `json.encode`, `from_lua/4` and a
+moved table read a span's bytes from the document (`entry_text/2`). The
+text of a document in memory is listed in `json_validated`, and
+`json.decode` of that very text (sizes first, then the bytes) skips the
+`:json` validation pass.
+
+The own side's root returned to the step's own whole body
+(`json_body_target`, set by `Plugins.Script.with_docs/4`) is written as
+edits of its document (`Script.JsonEdits.edits/5`), compared from the
+root down: a table still lazy over the span it has in the document is
+unchanged; a table built from that span is compared member by member
+against the spans the document walk gives again (a `:level` table) or,
+for a `:text` one, by its encoding against the span's; a scalar against
+the document's value there (`1.50` set back to 1.5 is no change); any
+table elsewhere than its span (an alias, `t[2] = t[1]`, a table of the
+other side) is written at its new place, an untouched one as its span's
+bytes. The comparison is by table, never by slot, so an alias is never
+mistaken for an untouched value. A key gone is `{:remove, path}`, a key
+added or a value changed `{:put_raw, path, text}`, elements gone from
+the end removed last to first. The document cannot grow an array in
+place, so an array that grew, or one with more than 256 edits, is
+written whole at its path, its unchanged parts as their bytes
+(`raw/3`); more than 4,096 edits in all, or a change at the root, give
+the whole body as text. `Plugins.Script.json_edited/4` applies the edits
+in the step's process (`JsonDoc.put_raw/3`, `JsonDoc.remove/2`): the
+edited document is the body write, which `Plugin.Location.write/3` takes
+as `JsonDoc.body/1`, so a body edited over its file stays a document the
+runner writes out after the step, scanning it for a stamped secret
+reference when the exchange holds one. No edits leave the body
+unwritten. The step writes an edited document itself even when its
+settings name the target (`target_row?`, where a returned value is
+otherwise written by the To row from the `body` output): that output is
+nil for a body held in a file, and the SDK skips a row whose place the
+step wrote. A root that is a scalar is kept in `json_roots` as
+`{:scalar, value}`, and `own_result/4` takes that value returned as the
+body unchanged: a JSON string would otherwise be written as its bare
+Lua string, without its quotes, and a number refused as no string. A `pipeline.call` may change the bodies, so `put_messages/3`
+clears the roots: after a call the messages carry no `json`, and a
+`json` table read before it is no longer written as edits (returning it
+fails as any table returned to a body does).
+
 `json.decode(s, {lazy = false})` and `merge` use the eager decode
 (`decode_to_lua/3`), which parses the text with Erlang's `:json` and
 builds each Luerl table in the parser's callbacks as its object or array closes, so the decoded value
@@ -655,7 +719,7 @@ limit), measured with `Plugin.Provisional.HeapPeak` in the sandbox on
 9.6 MB of JSON records: 6 times the bytes for a source that hands the
 body on as a string, slices, finds, matches or rewrites it with `gsub`
 and a string (1 to 5); 22 for one that decodes it (`json.decode`, the
-`xml` table) or a call whose body reaches it as Lua values (1 to 5 to
+`xml` table, `req.json` / `res.json`) or a call whose body reaches it as Lua values (1 to 5 to
 read or edit a few records of a lazily decoded body, 15 to 20 to decode,
 edit every record and encode it again); and 52 for one that calls `upper`,
 `lower` or `reverse`, or `gsub` with a function on the same line, which
@@ -677,7 +741,12 @@ text times the worst factor, through `Plugin.Host.claim_held_bytes/2`
 from the sandbox process and gives it back after; that claim is not on
 the step's outcome, and a refusal fails the run as the step's claim
 does. When either run skips and the script runs as written, the second
-run claims the source's factor. The
+run claims the source's factor. A body the script reads only through
+`json` whose text is not in the call counts the document's index and at
+most 1 MiB (`@json_working_bytes`) for the part the script reads
+(`Sandbox.input_bytes/1`), so a script that reads a few fields of a
+large body held in a file claims little, and one that reads it all
+reaches the heap limit sized from that. The
 proxy sizes the claim as it sizes a loading step's
 (`Pipelines.BodyClaim`: nothing within the inline threshold, no floor)
 and waits for room

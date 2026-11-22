@@ -351,7 +351,7 @@ defmodule AlterneraProxy.Mcp.ObservatoryTools do
       - multiplier: request count multiplier (e.g. "2.0" doubles requests). Default: "1"
       - preset: a pipeline preset (pipeline-smoke, pipeline-full-forward,
         pipeline-full-reverse, pipeline-large, json-index, json-write,
-        json-validate): runs the load tests through
+        json-validate, json-script): runs the load tests through
         pipeline profiles at the forward and/or reverse door, in both
         evaluation modes, one child run per combination labelled
         pl-<profile>-<door>-<mode>-<protocol>. It supplies its own protocols,
@@ -371,7 +371,7 @@ defmodule AlterneraProxy.Mcp.ObservatoryTools do
       end
 
       argument :preset, :string do
-        description "Pipeline preset: pipeline-smoke, pipeline-full-forward, pipeline-full-reverse, pipeline-large, json-index, json-write or json-validate"
+        description "Pipeline preset: pipeline-smoke, pipeline-full-forward, pipeline-full-reverse, pipeline-large, json-index, json-write, json-validate or json-script"
       end
 
       argument :payloads, {:array, :string} do

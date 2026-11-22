@@ -280,7 +280,7 @@ tenant for the run:
 
 | Option | Values |
 |---|---|
-| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `javascript:full`, `wasm:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_index:auto`, `json_index:off`, `json_index:always`, `json_write:auto`, `json_write:off`, `validate:split`, `validate:whole` |
+| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `javascript:full`, `wasm:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_index:auto`, `json_index:off`, `json_index:always`, `json_write:auto`, `json_write:off`, `validate:split`, `validate:whole`, `script_json:decode`, `script_json:json` |
 | `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
 | `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
 | `--large-table <t>` | `shared` (default) or `stress`: the table a pipeline run takes at `-P large` (below) |
@@ -339,6 +339,8 @@ are tried first and never match: 12 on the same host under
 | `json_write:off` | `json_index:off` with the same write first: the write and every read scan the body |
 | `validate:split` | a Validate JSON step on each side (`on_invalid: continue`) whose schema (`items` of objects with an integer `id`) is checked one record at a time through the body's document |
 | `validate:whole` | the same schema with `not: {type: null}` beside it, which does not split: the body is decoded whole for the check |
+| `script_json:decode` | a Script on each side sets `"lt"` on the body's first record by `json.decode` of the body, the change and `json.encode`: the body is read whole and encoded again |
+| `script_json:json` | the same change on `res.json` (`req.json`) and `return res.json`: the body is read through its JSON document, over its file when spooled, and only the changed record is written |
 
 With `-P large`, every pipeline run takes one shared table, whatever its
 profile and `none` included, so two profiles' rows carry the same bodies

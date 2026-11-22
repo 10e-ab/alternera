@@ -22,7 +22,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   in a request step), each a table of `headers` (names in lower case, a
   repeated header's values joined with ", "), `body` (a Lua string, nil
   when the body is not held), `content_type` (or nil) and, for `req`,
-  `query` (parameters by name, repeated ones joined); and `vars`, the
+  `query` (parameters by name, repeated ones joined) and `json`, the body
+  read through its document when the message carries one (`json_root/4`:
+  lazy tables over the document's text, a returned own `json` written as
+  edits by `Script.JsonEdits`); and `vars`, the
   pipeline's own variables as JSON values; and `steps`, the outputs the
   earlier steps of the pipeline left (`Plugin.StepOutputs`), read only:
   `steps["id"].body`, `.status`, `.headers[name]`, `.outputs[name]`, nil
@@ -109,11 +112,13 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   alias AlterneraProxy.Plugin.Error, as: PluginError
   alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.JsonArrayStream
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Reads
   alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.Helpers
+  alias AlterneraProxy.Plugins.Script.JsonEdits
   alias AlterneraProxy.Plugins.Script.JsonLevel
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Limits
@@ -210,6 +215,18 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # The arrays of small records built a record at a time until they are
   # touched often enough to build whole (`touch_batch/5`).
   @batches :json_batches
+  # `req.json` / `res.json` (`json_root/4`): the body documents by side,
+  # the tables built from a document's text with where they came from
+  # (`Script.JsonEdits` reads them back to write only what changed), each
+  # side's root table, and the body texts a document already validated,
+  # which `json.decode` does not check again.
+  @docs :json_docs
+  @origins :json_origins
+  @roots :json_roots
+  @validated :json_validated
+  # Whether what the call returns is written to its own whole body, the
+  # one place a returned `json` table is written as edits of its document.
+  @body_target :json_body_target
   @pipeline_call :pipeline_call
   @encoded :encoded
   @own :own_message
@@ -397,6 +414,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@incoming, nil, &1))
       |> then(&:luerl.put_private(@tenant_vars, nil, &1))
       |> then(&:luerl.put_private(@lazy, %{}, &1))
+      |> then(&:luerl.put_private(@docs, %{}, &1))
+      |> then(&:luerl.put_private(@origins, %{}, &1))
+      |> then(&:luerl.put_private(@roots, %{}, &1))
+      |> then(&:luerl.put_private(@validated, [], &1))
       |> then(&:luerl.put_private(@batches, %{parents: %{}, of: %{}}, &1))
       |> then(&:luerl.put_private(@shared, new_shared(), &1))
       |> StoreApi.install()
@@ -526,9 +547,13 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # private values the helpers read, set from `env`.
   defp env_state(st, env, markers, max_string_bytes) do
     st = Limits.put_cap(st, max_string_bytes)
+    st = reset_json(st)
+    st = :luerl.put_private(@body_target, Map.get(env, :body_target, false), st)
     {req, st} = message_table(env.req, st, markers)
+    st = put_json(req, env.req, :req, st, markers)
     {:ok, st} = :luerl.set_table_keys(["req"], req, st)
     {res, st} = if env.res, do: message_table(env.res, st, markers), else: {nil, st}
+    st = if env.res, do: put_json(res, env.res, :res, st, markers), else: st
     {:ok, st} = :luerl.set_table_keys(["res"], res, st)
     {vars, st} = to_lua(json_object(env.vars), st, markers)
     {:ok, st} = :luerl.set_table_keys(["vars"], vars, st)
@@ -1607,8 +1632,12 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     do: throw({:not_xml, "expected an element, a string or nil"})
 
   # `req`, `res` and `vars` replaced by what `env` holds (after a
-  # `pipeline.call`).
+  # `pipeline.call`). The call may have changed the bodies, so the new
+  # messages have no `json`, and a `json` table read before the call is no
+  # longer one a return writes as edits (`json_root/2`): its document is
+  # of a body that is gone. Its tables stay readable.
   defp put_messages(env, st, markers) do
+    st = :luerl.put_private(@roots, %{}, st)
     {req, st} = message_table(env.req, st, markers)
     {:ok, st} = :luerl.set_table_keys(["req"], req, st)
     {res, st} = if env.res, do: message_table(env.res, st, markers), else: {nil, st}
@@ -1671,6 +1700,143 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
     to_lua(%OrderedObject{values: values}, st, markers)
   end
+
+  # A state prepared before `req.json` existed has none of its private
+  # values; every run starts them empty.
+  defp reset_json(st) do
+    st
+    |> then(&:luerl.put_private(@docs, %{}, &1))
+    |> then(&:luerl.put_private(@origins, %{}, &1))
+    |> then(&:luerl.put_private(@roots, %{}, &1))
+    |> then(&:luerl.put_private(@validated, [], &1))
+    |> then(&:luerl.put_private(@body_target, false, &1))
+  end
+
+  # `req.json` / `res.json`: the body read through its document
+  # (`Plugin.JsonDoc`, the message's `json`), as a lazy table over the
+  # document's text (`json_root/4`); left out (nil) when the message has
+  # none: no body, a body that is not JSON, or a script that does not name
+  # it. A body text the document indexes is not checked again by
+  # `json.decode`.
+  defp put_json(table, message, side, st, markers) do
+    st =
+      case Map.get(message, :json) do
+        %JsonDoc{} = doc ->
+          {root, st} = json_root(doc, side, st, markers)
+          :luerl_heap.raw_set_table_key(table, "json", root, st)
+
+        _none ->
+          st
+      end
+
+    case message do
+      %{json: %JsonDoc{source: {:inline, text}}} -> put_validated(st, text)
+      _other -> st
+    end
+  end
+
+  defp put_validated(st, text),
+    do: :luerl.put_private(@validated, [text | :luerl.get_private(@validated, st)], st)
+
+  # A text `json.decode` need not check: one a document validated. Sizes
+  # first, so only a text of the same size is compared byte for byte.
+  defp validated?(text, st) do
+    size = byte_size(text)
+
+    (:luerl.get_private(@validated, st) || [])
+    |> Enum.any?(&(byte_size(&1) == size and &1 == text))
+  end
+
+  # The root of a body's document as Lua: a scalar as it is, an object or
+  # array as a lazy table whose text is a span of the document
+  # (`{:doc, side, start, length}`), read from it a level at a time as the
+  # script touches it (`materialise_level/4`).
+  defp json_root(doc, side, st, markers) do
+    {:ok, {start, length}} = JsonDoc.locate(doc, [])
+    st = :luerl.put_private(@docs, Map.put(:luerl.get_private(@docs, st), side, doc), st)
+
+    case JsonDoc.kind(doc, start) do
+      :scalar ->
+        value = doc_scalar(doc, start, length, markers)
+        roots = Map.put(:luerl.get_private(@roots, st), side, {:scalar, value})
+        {value, :luerl.put_private(@roots, roots, st)}
+
+      kind ->
+        entry = {:doc, side, start, length}
+        {tref, {st, added, shared}} = lazy_table(kind, entry, {st, [], shared_of(st)}, markers)
+        st = add_lazy(added, put_shared(st, shared))
+        roots = Map.put(:luerl.get_private(@roots, st), side, tref)
+        {tref, :luerl.put_private(@roots, roots, st)}
+    end
+  end
+
+  @doc false
+  # The root table of `side`'s `json` in this call, `{:scalar, value}` for
+  # a root that is no object or array, nil when it has none: what a
+  # returned value is compared with (`Script.JsonEdits`, `own_result/4`).
+  @spec json_root(tuple(), :req | :res) :: tuple() | nil
+  def json_root(st, side), do: Map.get(:luerl.get_private(@roots, st) || %{}, side)
+
+  @doc false
+  # The document of `side`'s `json` in this call.
+  @spec json_doc(tuple(), :req | :res) :: JsonDoc.t() | nil
+  def json_doc(st, side), do: Map.get(:luerl.get_private(@docs, st) || %{}, side)
+
+  @doc false
+  # Where a table built from a document's text came from: `{side, start,
+  # length, how}`, `how` `:level` for one built a level at a time from the
+  # document (`doc_level/4`), `:text` for one built from its text read
+  # whole; nil for any other table.
+  @spec origin(tuple(), tuple()) ::
+          {:req | :res, non_neg_integer(), non_neg_integer(), atom()} | nil
+  def origin(st, tref), do: Map.get(:luerl.get_private(@origins, st) || %{}, tref)
+
+  @doc false
+  # A table's untouched text: nil for a table built, or one that never was
+  # text; `{:doc, side, start, length}` for a span of a document, else the
+  # text.
+  @spec lazy_entry(tuple(), tuple()) :: binary() | {:doc, atom(), integer(), integer()} | nil
+  def lazy_entry(st, tref), do: Map.get(:luerl.get_private(@lazy, st), tref)
+
+  @doc false
+  # A table's array part (1.. by index) and its keyed part, as
+  # `Script.JsonEdits` compares them with the document.
+  @spec table_parts(tuple(), tuple()) :: {[{pos_integer(), term()}], [{term(), term()}]}
+  def table_parts(tref, st) do
+    table(a: array, d: dict) = :luerl_heap.get_table(tref, st)
+    {:array.sparse_to_orddict(array), :ttdict.to_list(dict)}
+  end
+
+  @doc false
+  # A JSON text as `json.encode` writes the tables it would become
+  # (`lazy_text/2`): compact, Jason's escapes and numbers, the first of a
+  # repeated key.
+  @spec canonical(binary()) :: binary()
+  def canonical(text), do: text |> lazy_text(<<>>) |> elem(0)
+
+  @doc false
+  # A table key as a JSON object key (`from_lua/4`'s rule).
+  @spec json_key(term()) :: binary()
+  def json_key(key), do: object_key(key)
+
+  @doc false
+  # A scalar of a document's text as the Lua value the script reads.
+  @spec scalar(binary(), markers()) :: term()
+  def scalar(text, markers), do: text |> JsonLevel.scalar() |> lazy_scalar(markers)
+
+  defp put_origin(st, tref, origin),
+    do: :luerl.put_private(@origins, Map.put(:luerl.get_private(@origins, st), tref, origin), st)
+
+  defp doc_of(side, st), do: Map.fetch!(:luerl.get_private(@docs, st), side)
+
+  # An untouched table's text: in the state, or read from its document.
+  defp entry_text(text, _st) when is_binary(text), do: text
+
+  defp entry_text({:doc, side, start, length}, st),
+    do: JsonDoc.bytes(doc_of(side, st), start, length)
+
+  defp doc_scalar(doc, start, length, markers),
+    do: doc |> JsonDoc.bytes(start, length) |> JsonLevel.scalar() |> lazy_scalar(markers)
 
   # A map as an ordered object, keys sorted; an ordered object as it is.
   defp json_object(%OrderedObject{} = object), do: object
@@ -1747,10 +1913,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       {:error,
        {:result, "a content type needs a body string: the script returned nil and a content type"}}
 
-  defp returned([value], st, markers, :string, _max), do: result(value, nil, st, markers)
+  defp returned([value], st, markers, :string, _max), do: own_result(value, nil, st, markers)
 
   defp returned([value, content_type | _rest], st, markers, :string, _max),
-    do: result(value, content_type, st, markers)
+    do: own_result(value, content_type, st, markers)
 
   # A run that read a value from a store marked secret says so around its
   # result (`StoreApi.secret_read?/1`). A failure carries no values; the
@@ -1825,6 +1991,20 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     end
   end
 
+  # The own body's `json` returned to the own whole body when the body's
+  # root is a scalar (a string, number, boolean or null, `json_root/4`):
+  # the body as it came, never the Lua value written as a string (a JSON
+  # string would lose its quotes) or refused as no string.
+  defp own_result(value, content_type, st, markers)
+       when is_binary(content_type) or is_nil(content_type) do
+    if :luerl.get_private(@body_target, st) == true and
+         json_root(st, :luerl.get_private(@own, st)) == {:scalar, value},
+       do: {:ok, {:json_edits, []}, content_type},
+       else: result(value, content_type, st, markers)
+  end
+
+  defp own_result(value, content_type, st, markers), do: result(value, content_type, st, markers)
+
   # The body is the string as it is: its bytes, no JSON quoting. Anything
   # else is refused, not written as JSON for the script. The second value
   # is a string or nil.
@@ -1843,7 +2023,42 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         result_kind(content_type, markers)}}
   end
 
-  defp result(value, _content_type, _st, markers) do
+  # The own body's `json` table, returned to the own whole body: written
+  # as the edits that bring its document to the table (`Script.JsonEdits`),
+  # the untouched bytes as they came; or as one new text when the edits
+  # would be too many or touch the root itself.
+  defp result({:tref, _index} = value, content_type, st, markers)
+       when is_binary(content_type) or is_nil(content_type) do
+    own = :luerl.get_private(@own, st)
+
+    if :luerl.get_private(@body_target, st) == true and value == json_root(st, own) do
+      json_result(value, own, content_type, st, markers)
+    else
+      not_a_string(value, markers)
+    end
+  end
+
+  defp result(value, _content_type, _st, markers), do: not_a_string(value, markers)
+
+  defp json_result(root, own, content_type, st, markers) do
+    case JsonEdits.edits(root, own, st, markers, Limits.cap(st)) do
+      {:edits, edits} ->
+        {:ok, {:json_edits, edits}, content_type}
+
+      {:whole, text} ->
+        case Limits.check(byte_size(text), st) do
+          :ok -> {:ok, text, content_type}
+          {:error, _message} -> :memory_limit
+        end
+    end
+  rescue
+    error in [ArgumentError, Jason.EncodeError, Protocol.UndefinedError] ->
+      {:error, {:result, "json cannot be written as JSON: #{Exception.message(error)}"}}
+  catch
+    {:too_large, _cap} -> :memory_limit
+  end
+
+  defp not_a_string(value, markers) do
     {:error,
      {:result,
       "script must return a string (use json.encode(...) for JSON) or nil; got " <>
@@ -2153,7 +2368,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   @spec decode_lazy(binary(), tuple(), markers()) ::
           {:ok, term(), tuple()} | {:error, String.t()}
   def decode_lazy(text, st, markers) do
-    with :ok <- validate(text) do
+    with :ok <- if(validated?(text, st), do: :ok, else: validate(text)) do
       text = JsonLevel.trim(text)
 
       if JsonLevel.container?(text) do
@@ -2212,11 +2427,16 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   end
 
   # An object or array as a new lazy table over its text.
-  defp lazy_table(text, {st, added, shared}, markers) do
-    meta = if :binary.first(text) == ?{, do: markers.lazy_object_mt, else: markers.lazy_array_mt
+  defp lazy_table(text, acc, markers) do
+    lazy_table(if(:binary.first(text) == ?{, do: :object, else: :array), text, acc, markers)
+  end
+
+  # The same over a text or a span of a document (`entry_text/2`).
+  defp lazy_table(kind, entry, {st, added, shared}, markers) do
+    meta = if kind == :object, do: markers.lazy_object_mt, else: markers.lazy_array_mt
     {tref, st} = :luerl_heap.alloc_table([], st)
     table = table(a: shared.empty_array, d: :ttdict.new(), meta: meta)
-    {tref, {:luerl_heap.set_table(tref, table, st), [{tref, text} | added], shared}}
+    {tref, {:luerl_heap.set_table(tref, table, st), [{tref, entry} | added], shared}}
   end
 
   defp add_lazy([], st), do: st
@@ -2247,6 +2467,15 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   end
 
   defp materialise(_value, st), do: st
+
+  # A span of a document: built a level at a time from the document
+  # (`doc_level/4`), its values left in the document until touched, so a
+  # table always knows the spans it came from (`Script.JsonEdits`).
+  defp materialise_level(tref, {:doc, side, start, length}, lazy, st) do
+    st = :luerl.put_private(@lazy, Map.delete(lazy, tref), st)
+    st = put_origin(st, tref, {side, start, length, :level})
+    doc_level(tref, doc_of(side, st), {side, start}, st)
+  end
 
   defp materialise_level(tref, text, lazy, st) do
     st = :luerl.put_private(@lazy, Map.delete(lazy, tref), st)
@@ -2399,12 +2628,84 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     {:luerl.put_private(@order, Map.put(orders, tref, keys), st), added, shared}
   end
 
+  # One level of a document's object or array built into `tref`, read
+  # from the document by position (`JsonDoc.fold_members/4`,
+  # `fold_elements/4`): its scalars as values, each object or array under
+  # it a lazy table over its span, whatever its size, so nothing below is
+  # read until it is touched.
+  defp doc_level(tref, doc, {side, start}, st) do
+    markers = :luerl.get_private(@markers, st)
+
+    {st, added, shared} =
+      JsonDoc.reading(doc, fn ->
+        acc = {st, [], shared_of(st)}
+
+        case JsonDoc.kind(doc, start) do
+          :object ->
+            members = doc |> JsonDoc.fold_members(start, [], &[{&1, &2} | &3]) |> :lists.reverse()
+            build_doc_object(tref, doc, side, members, acc, markers)
+
+          :array ->
+            spans = doc |> JsonDoc.fold_elements(start, [], &[&1 | &2]) |> :lists.reverse()
+            build_doc_array(tref, doc, side, spans, acc, markers)
+        end
+      end)
+
+    add_lazy(added, put_shared(st, shared))
+  end
+
+  defp build_doc_array(tref, doc, side, spans, acc, markers) do
+    {values, {st, added, shared}} =
+      Enum.map_reduce(spans, acc, &doc_value(doc, side, &1, &2, markers))
+
+    array = :array.from_list([nil | values], nil)
+    table = table(a: array, d: :ttdict.new(), meta: markers.array_mt)
+    {:luerl_heap.set_table(tref, table, st), added, shared}
+  end
+
+  defp build_doc_object(tref, doc, side, members, acc, markers) do
+    {entries, {st, added, shared}} =
+      Enum.map_reduce(members, acc, fn {key, span}, acc ->
+        {value, {st, added, shared}} = doc_value(doc, side, span, acc, markers)
+        {key, shared} = shared(shared, :keys, key)
+        {{key, value}, {st, added, shared}}
+      end)
+
+    dict =
+      :lists.foldl(
+        fn {key, value}, dict -> :ttdict.store(key, value, dict) end,
+        :ttdict.new(),
+        :lists.reverse(entries)
+      )
+
+    {keys, shared} = shared(shared, :shapes, entries |> Enum.map(&elem(&1, 0)) |> Enum.uniq())
+    table = table(a: shared.empty_array, d: dict, meta: markers.object_mt)
+    st = :luerl_heap.set_table(tref, table, st)
+    orders = :luerl.get_private(@order, st)
+    {:luerl.put_private(@order, Map.put(orders, tref, keys), st), added, shared}
+  end
+
+  defp doc_value(doc, side, {start, length}, acc, markers) do
+    case JsonDoc.kind(doc, start) do
+      :scalar -> {doc_scalar(doc, start, length, markers), acc}
+      kind -> lazy_table(kind, {:doc, side, start, length}, acc, markers)
+    end
+  end
+
   # A lazy table built whole, every level, by the eager decode: for the
   # helpers that read tables through to the bottom (`merge`).
   defp materialise_all({:tref, _index} = tref, st) do
     case :luerl.get_private(@lazy, st) do
-      %{^tref => text} = lazy ->
+      %{^tref => entry} = lazy ->
         st = :luerl.put_private(@lazy, Map.delete(lazy, tref), st)
+
+        st =
+          case entry do
+            {:doc, side, start, length} -> put_origin(st, tref, {side, start, length, :text})
+            _text -> st
+          end
+
+        text = entry_text(entry, st)
         {:ok, built, st} = decode_to_lua(text, st, :luerl.get_private(@markers, st))
         st = :luerl_heap.set_table(tref, :luerl_heap.get_table(built, st), st)
 
@@ -2727,7 +3028,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
                 "elsewhere test it with blank(v)"
 
       is_map_key(ctx.lazy, tref) ->
-        json = lazy_term(Map.fetch!(ctx.lazy, tref))
+        json = lazy_term(entry_text(Map.fetch!(ctx.lazy, tref), ctx.st))
         {json, spend(budget, text_bytes(json, 0), ctx)}
 
       true ->
@@ -2865,7 +3166,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
       # An untouched table's text, written again as the tables would be.
       is_map_key(ctx.lazy, tref) ->
-        {acc, bytes} = lazy_text(Map.fetch!(ctx.lazy, tref), acc)
+        {acc, bytes} = lazy_text(entry_text(Map.fetch!(ctx.lazy, tref), ctx.st), acc)
         {acc, spend(budget, bytes, ctx)}
 
       true ->

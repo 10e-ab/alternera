@@ -324,8 +324,10 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
          "Script is in Stream mode but reaches #{base} in a way the proxy cannot follow (a #{base} kept in a variable, _G, load…), so it may read the whole body, which a stream never has: read the parts in head, each and tail, or switch to Full body"}
 
       Reads.reads_body?(reads, base) ->
+        field = if Reads.reads_body_text?(reads, base), do: "body", else: "json"
+
         {:error,
-         "Script is in Stream mode but reads #{base}.body, the whole body, which a stream never has: read the parts in head, each and tail, or switch to Full body"}
+         "Script is in Stream mode but reads #{base}.#{field}, the whole body, which a stream never has: read the parts in head, each and tail, or switch to Full body"}
 
       target != %{in: own_body(direction), path: nil} ->
         {:error,

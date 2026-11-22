@@ -127,7 +127,8 @@ if opts[:help] do
                        script:stream, script:full, javascript:full, wasm:full, branching,
                        request_step, secrets, secrets:body, large_body:request, upstream, response_cache,
                        json_index:auto, json_index:off, json_index:always, json_write:auto,
-                       json_write:off, validate:split, validate:whole
+                       json_write:off, validate:split, validate:whole, script_json:decode,
+                       script_json:json
     --mode <m>         interpreted (default) or compiled; profile none is always interpreted
                        With any of the three, the report label is pl-<profile>-<door>-<mode>-<protocol>
     --record-execution on|off  off compiles the profile without execution recording, so the
@@ -1129,6 +1130,8 @@ defmodule LoadTest.Scenarios do
   #                       that writes two fields into the body.
   #   validate:split, validate:whole — a Validate JSON step on each side,
   #                       on the same table as the JSON path ones.
+  #   script_json:decode, script_json:json — a Script editing one record
+  #                       per side, on the same table as the JSON path ones.
   def for_profile_large(_protocol, profile) when profile in ["transform:full", "script:full"] do
     [
       {"Light load", 2, 16, 64, 16},
@@ -1164,6 +1167,9 @@ defmodule LoadTest.Scenarios do
   end
 
   def for_profile_large(protocol, "validate:" <> _kind),
+    do: for_profile_large(protocol, "json_index:auto")
+
+  def for_profile_large(protocol, "script_json:" <> _way),
     do: for_profile_large(protocol, "json_index:auto")
 
   def for_profile_large(_protocol, "json_" <> _profile) do
@@ -1490,7 +1496,7 @@ defmodule LoadTest.Runner do
        when profile in ~w(transform:stream transform:full script:stream script:full
                           javascript:full wasm:full large_body:request json_index:auto
                           json_index:off json_index:always json_write:auto json_write:off
-                          validate:split validate:whole),
+                          validate:split validate:whole script_json:decode script_json:json),
        do: Scenarios.for_profile_large(protocol, profile)
 
   defp profile_scenarios(protocol, payload_mode, _cfg),

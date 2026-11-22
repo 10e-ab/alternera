@@ -91,18 +91,19 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     ProxyUser |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
   end
 
-  test "profiles/0 lists the twenty-two profiles" do
+  test "profiles/0 lists the twenty-four profiles" do
     assert PipelineProfiles.profiles() ==
              ~w(none headers transform:stream transform:full script:stream script:full
                 javascript:full wasm:full branching request_step secrets secrets:body large_body:request upstream
                 response_cache json_index:auto json_index:off json_index:always json_write:auto
-                json_write:off validate:split validate:whole)
+                json_write:off validate:split validate:whole script_json:decode script_json:json)
   end
 
   for profile <- ~w(none headers transform:stream transform:full script:stream script:full
                     javascript:full wasm:full branching request_step secrets secrets:body large_body:request upstream
                     response_cache json_index:auto json_index:off json_index:always json_write:auto
-                    json_write:off validate:split validate:whole),
+                    json_write:off validate:split validate:whole script_json:decode
+                    script_json:json),
       mode <- ["interpreted", "compiled"] do
     test "#{profile} installs and removes cleanly #{mode}", %{tenant_id: tenant_id} do
       profile = unquote(profile)
@@ -138,7 +139,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
                profile in ~w(transform:stream transform:full script:stream script:full
                              javascript:full wasm:full large_body:request secrets:body json_index:auto json_index:off
                              json_index:always json_write:auto json_write:off validate:split
-                             validate:whole)
+                             validate:whole script_json:decode script_json:json)
 
       if mode == "compiled" do
         assert is_integer(version)
@@ -401,7 +402,8 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
         {"transform:stream", "transform"},
         {"transform:full", "transform"},
         {"json_index:auto", "set"},
-        {"validate:split", "validate"}
+        {"validate:split", "validate"},
+        {"script_json:json", "script"}
       ] do
     test "#{profile}'s #{plugin} steps may take 60 s, within a 120 s budget",
          %{tenant_id: tenant_id} do
