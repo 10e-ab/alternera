@@ -120,23 +120,24 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
   @doc """
   A fingerprint of the binary and its engine settings: a compiled module
   is named by it, so a file compiled by another build or other settings
-  is never loaded. Kept per path, settings, size and modification time,
-  so a binary rebuilt in place while the node runs gets a new one.
+  is never loaded. Kept once per path and recomputed when the settings,
+  the size or the modification time change, so a binary rebuilt in place
+  while the node runs gets a new one.
   """
   @spec fingerprint() :: {:ok, String.t()} | {:error, String.t()}
   def fingerprint do
     path = path()
+    key = {__MODULE__, :fingerprint, path}
 
     with {:ok, %File.Stat{size: size, mtime: mtime}} <- File.stat(path, time: :posix),
-         key = {__MODULE__, :fingerprint, path, args(), size, mtime},
-         nil <- :persistent_term.get(key, nil),
-         {:ok, bytes} <- File.read(path) do
-      print = :crypto.hash(:sha256, [bytes | args()]) |> Base.encode16(case: :lower)
-      print = binary_part(print, 0, 16)
-      :persistent_term.put(key, print)
+         stamp = {args(), size, mtime},
+         {:stale, _cached} <- cached(key, stamp),
+         {:ok, digest} <- hash(path, args()) do
+      print = digest |> Base.encode16(case: :lower) |> binary_part(0, 16)
+      :persistent_term.put(key, {stamp, print})
       {:ok, print}
     else
-      print when is_binary(print) ->
+      {:fresh, print} ->
         {:ok, print}
 
       {:error, reason} ->
@@ -145,6 +146,32 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
 
         Logger.error(message)
         {:error, message}
+    end
+  end
+
+  defp cached(key, stamp) do
+    case :persistent_term.get(key, nil) do
+      {^stamp, print} -> {:fresh, print}
+      other -> {:stale, other}
+    end
+  end
+
+  # The binary in 1 MiB pieces, then the settings: never all of it in memory.
+  defp hash(path, args) do
+    with {:ok, io} <- File.open(path, [:read, :binary]) do
+      try do
+        read_into(io, :crypto.hash_init(:sha256), args)
+      after
+        File.close(io)
+      end
+    end
+  end
+
+  defp read_into(io, state, args) do
+    case IO.binread(io, 1_048_576) do
+      :eof -> {:ok, state |> :crypto.hash_update(args) |> :crypto.hash_final()}
+      {:error, reason} -> {:error, reason}
+      bytes -> read_into(io, :crypto.hash_update(state, bytes), args)
     end
   end
 end
