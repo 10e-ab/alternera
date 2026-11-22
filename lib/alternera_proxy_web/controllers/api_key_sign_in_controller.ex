@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.ApiKeySignInController do
          {:ok, days} <- expiry_days(params),
          {:ok, user} <- sign_in(conn, email, password),
          :ok <- password_settled(user),
-         {:ok, tenant_id} <- resolve_tenant(params["tenant"] || params["tenant_id"]),
+         {:ok, tenant_id} <- resolve_tenant(user, params["tenant"] || params["tenant_id"]),
          {:ok, role, tenant_id} <- key_role(user, tenant_id),
          {:ok, key} <- mint(user, role, tenant_id, days, params["name"]) do
       Logger.info("[ApiKeySignIn] minted a #{role} key for user #{user.id}")
@@ -132,10 +132,12 @@ defmodule AlterneraProxyWeb.ApiKeySignInController do
 
   # Read after the password is checked, so that a tenant's name is never
   # confirmed to someone who has not signed in. An id is taken as it is:
-  # the role check below refuses one the user is not in.
-  defp resolve_tenant(ref) when ref in [nil, ""], do: {:ok, nil}
+  # the role check below refuses one the user is not in. A name or slug
+  # counts only the tenants the user has a role in, so neither a missing
+  # tenant nor two of others' sharing the name tells them anything.
+  defp resolve_tenant(_user, ref) when ref in [nil, ""], do: {:ok, nil}
 
-  defp resolve_tenant(ref) when is_binary(ref) do
+  defp resolve_tenant(user, ref) when is_binary(ref) do
     case Ecto.UUID.cast(ref) do
       {:ok, id} ->
         {:ok, id}
@@ -145,14 +147,19 @@ defmodule AlterneraProxyWeb.ApiKeySignInController do
         |> Ash.Query.filter(slug == ^ref or name == ^ref)
         |> Ash.read(authorize?: false)
         |> case do
-          {:ok, [tenant]} ->
-            {:ok, tenant.id}
+          {:ok, tenants} ->
+            tenants
+            |> Enum.filter(&has_role?(user, &1.id))
+            |> case do
+              [tenant] ->
+                {:ok, tenant.id}
 
-          {:ok, []} ->
-            {:error, 403, "no tenant of yours has that name, slug or id"}
+              [] ->
+                {:error, 403, "no tenant of yours has that name, slug or id"}
 
-          {:ok, _many} ->
-            {:error, 400, "more than one tenant has that name; give its slug or id"}
+              _many ->
+                {:error, 400, "more than one of your tenants has that name; give its slug or id"}
+            end
 
           {:error, error} ->
             Logger.error("[ApiKeySignIn] could not read tenants: #{inspect(error)}")
@@ -161,7 +168,22 @@ defmodule AlterneraProxyWeb.ApiKeySignInController do
     end
   end
 
-  defp resolve_tenant(_ref), do: {:error, 400, "tenant must be text"}
+  defp resolve_tenant(_user, _ref), do: {:error, 400, "tenant must be text"}
+
+  defp has_role?(user, tenant_id) do
+    case EffectiveRole.fetch(user, tenant_id) do
+      {:ok, role} ->
+        role != nil
+
+      {:error, reason} ->
+        Logger.error(
+          "[ApiKeySignIn] could not read the role of user #{user.id} in #{tenant_id}: " <>
+            inspect(reason)
+        )
+
+        false
+    end
+  end
 
   defp key_role(user, tenant_id) when tenant_id in [nil, ""] do
     case EffectiveRole.fetch(user, nil) do

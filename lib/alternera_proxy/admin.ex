@@ -166,6 +166,7 @@ defmodule AlterneraProxy.Admin do
         {:error, :ambiguous}
 
       {:error, _reason} = error ->
+        IO.puts("Could not read the super admins; see logs/error.log.")
         error
     end
   end
@@ -186,6 +187,7 @@ defmodule AlterneraProxy.Admin do
         {:error, :not_found}
 
       {:error, _error} = error ->
+        IO.puts("Could not read the super admins; see logs/error.log.")
         error
     end
   end
@@ -215,6 +217,7 @@ defmodule AlterneraProxy.Admin do
 
       {:error, error} ->
         Logger.error("API key mint failed for #{user.id}: #{inspect(error)}")
+        IO.puts("Could not create the API key; see logs/error.log.")
         {:error, error}
     end
   end

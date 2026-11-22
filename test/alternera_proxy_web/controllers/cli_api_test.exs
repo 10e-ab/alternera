@@ -119,6 +119,29 @@ defmodule AlterneraProxyWeb.CliApiTest do
       end
     end
 
+    test "a name counts only the user's own tenants", %{conn: conn} = ctx do
+      # Another tenant's slug is this tenant's name: a name both match.
+      shared = "shared-#{System.unique_integer([:positive])}"
+      create_tenant(%{slug: shared})
+
+      {:ok, mine} =
+        ctx.tenant
+        |> Ash.Changeset.for_update(:update_basic, %{name: shared}, authorize?: false)
+        |> Ash.update()
+
+      body =
+        conn
+        |> json_conn()
+        |> post("/api/auth/api-keys", %{
+          email: to_string(ctx.user.email),
+          password: "password123",
+          tenant: shared
+        })
+        |> json_response(200)
+
+      assert body["data"]["tenant_id"] == mine.id
+    end
+
     test "no tenant is refused for anyone but a super admin", %{conn: conn} = ctx do
       conn
       |> json_conn()
