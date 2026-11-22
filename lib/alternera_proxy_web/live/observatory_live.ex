@@ -6225,9 +6225,13 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
     |> Enum.sort_by(fn {num, _} -> num end)
   end
 
+  # "Overload" is the tier's whole name, as the harness and
+  # `ObservatoryLive.Show` spell it: it takes no " load" after it.
   defp scenario_name(n) do
-    label = Map.get(@scenario_labels, n, "Unknown")
-    "Scenario #{n}: #{label} load"
+    case Map.get(@scenario_labels, n, "Unknown") do
+      "Overload" -> "Scenario #{n}: Overload"
+      label -> "Scenario #{n}: #{label} load"
+    end
   end
 
   defp scenario_summary(scenario_metrics) do
