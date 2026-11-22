@@ -425,8 +425,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port do
 
   # Kills the OS process and waits for its port to close, dropping what it
   # sent before it went, so nothing reaches this process's mailbox later.
+  # A port already closed means its process is gone: its pid is not
+  # signalled, since it may be another process's by now.
   defp kill(port, os_pid) do
-    Compiler.kill(os_pid)
+    if Port.info(port) != nil, do: Compiler.kill(os_pid)
     drain(port)
   end
 
