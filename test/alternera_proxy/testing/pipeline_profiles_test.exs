@@ -30,7 +30,10 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
 
   setup do
     ScopedEnv.put_test_override(:test_mode_enabled, true)
-    %{tenant_id: create_tenant().id}
+    tenant = create_tenant()
+    # wasm:full stores its module as the tenant's admin.
+    create_membership(create_user(), tenant)
+    %{tenant_id: tenant.id}
   end
 
   defp pipelines(tenant_id) do
@@ -88,16 +91,16 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     ProxyUser |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
   end
 
-  test "profiles/0 lists the twenty profiles" do
+  test "profiles/0 lists the twenty-two profiles" do
     assert PipelineProfiles.profiles() ==
              ~w(none headers transform:stream transform:full script:stream script:full
-                branching request_step secrets secrets:body large_body:request upstream
+                javascript:full wasm:full branching request_step secrets secrets:body large_body:request upstream
                 response_cache json_index:auto json_index:off json_index:always json_write:auto
                 json_write:off validate:split validate:whole)
   end
 
   for profile <- ~w(none headers transform:stream transform:full script:stream script:full
-                    branching request_step secrets secrets:body large_body:request upstream
+                    javascript:full wasm:full branching request_step secrets secrets:body large_body:request upstream
                     response_cache json_index:auto json_index:off json_index:always json_write:auto
                     json_write:off validate:split validate:whole),
       mode <- ["interpreted", "compiled"] do
@@ -133,7 +136,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
       # Body steps run only with the tenant's body transformations on.
       assert Ash.get!(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled ==
                profile in ~w(transform:stream transform:full script:stream script:full
-                             large_body:request secrets:body json_index:auto json_index:off
+                             javascript:full wasm:full large_body:request secrets:body json_index:auto json_index:off
                              json_index:always json_write:auto json_write:off validate:split
                              validate:whole)
 
@@ -244,9 +247,8 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     # Its sections again: the profile's steps around an Upstream pivot.
     assert Flow.pivot_kind(restored) == :upstream
     assert restored.before != []
-    # The definition's budget: a script pipeline's 120 s, a neighbour's 10 s.
-    assert restored.deadline_ms ==
-             if(String.contains?(restored.name, "neighbour"), do: 10_000, else: 120_000)
+    # The definition's budget: every profile pipeline's 120 s.
+    assert restored.deadline_ms == 120_000
 
     assert :ok = PipelineProfiles.remove_all(tenant_id)
   end
@@ -262,7 +264,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
   # A step as stored, run on `body` the way the body phase runs it: whole
   # (held), and when it streams also in pieces, which must give the same
   # bytes. Returns the output and whether the step streams.
-  defp run_step(step, direction, body) do
+  defp run_step(step, direction, body, tenant_id) do
     step = Map.new(step, fn {key, value} -> {to_string(key), value} end)
     {:ok, module} = PluginRegistry.fetch(step["plugin"])
     settings = Map.put(step["settings"], "direction", direction)
@@ -270,6 +272,8 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     opts = prepared.opts
     phase = :"#{direction}_body"
     context = Map.put(@step_context, :phase, phase)
+    # A WebAssembly module step runs a module its tenant stores.
+    context = Map.put(context, :tenant_id, tenant_id)
 
     # The step held, as the runner runs it.
     held =
@@ -318,7 +322,9 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
         {"transform:stream", true},
         {"transform:full", false},
         {"script:stream", true},
-        {"script:full", false}
+        {"script:full", false},
+        {"javascript:full", false},
+        {"wasm:full", false}
       ] do
     test "#{profile} rewrites a JSON array on both sides, streams? #{streams?}",
          %{tenant_id: tenant_id} do
@@ -339,7 +345,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
             {request, "request", "req"},
             {response, "response", "res"}
           ] do
-        {out, streams?} = run_step(step, direction, @records)
+        {out, streams?} = run_step(step, direction, @records, tenant_id)
         assert streams? == unquote(streams?)
 
         expected =
@@ -347,7 +353,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
             "transform:" <> _ ->
               [%{"lt" => mark}, [%{"id" => 1, "name" => "a"}, %{"id" => 2, "name" => "b"}]]
 
-            "script:" <> _ ->
+            _each_record ->
               [
                 %{"id" => 1, "name" => "a", "lt" => mark},
                 %{"id" => 2, "name" => "b", "lt" => mark}
@@ -384,9 +390,20 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
   end
 
   # A large payload mapped whole takes more than the default 10 s under load:
-  # a Script step may take 60 s, and its pipeline's budget holds both sides.
-  for profile <- ~w(script:stream script:full) do
-    test "#{profile}'s Script steps may take 60 s, within a 120 s budget",
+  # every profile step may take 60 s, and its pipeline's budget holds both
+  # sides, the same for every profile so none times out where another is
+  # only slow.
+  for {profile, plugin} <- [
+        {"script:stream", "script"},
+        {"script:full", "script"},
+        {"javascript:full", "javascript"},
+        {"wasm:full", "wasm_module"},
+        {"transform:stream", "transform"},
+        {"transform:full", "transform"},
+        {"json_index:auto", "set"},
+        {"validate:split", "validate"}
+      ] do
+    test "#{profile}'s #{plugin} steps may take 60 s, within a 120 s budget",
          %{tenant_id: tenant_id} do
       assert {:ok, %{pipeline_ids: ids}} =
                PipelineProfiles.install(tenant_id, unquote(profile), "interpreted")
@@ -407,11 +424,58 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
         assert pipeline.deadline_ms == 120_000
         %{request: request, response: response} = Flow.split(pipeline)
         steps = request ++ response
-        assert Enum.all?(steps, &(&1["plugin"] == "script" and &1["timeout_ms"] == 60_000))
+
+        assert Enum.all?(
+                 steps,
+                 &(&1["plugin"] == unquote(plugin) and &1["timeout_ms"] == 60_000)
+               )
       end
 
       assert :ok = PipelineProfiles.remove_all(tenant_id)
     end
+  end
+
+  # The 60 s reaches every plugin step: inside a choice or a try, and in a
+  # definition written in sections; a container takes none.
+  test "steps inside containers and in sections get the 60 s timeout",
+       %{tenant_id: tenant_id} do
+    for profile <- ~w(branching request_step) do
+      assert {:ok, _ids} = PipelineProfiles.install(tenant_id, profile, "interpreted")
+
+      pipeline =
+        pipeline(tenant_id, "LOADTEST PROFILE #{profile} /small")
+
+      steps = plugin_steps(pipeline.before ++ pipeline.implementation ++ pipeline.after)
+      assert steps != [], profile
+      assert Enum.all?(steps, &(&1["timeout_ms"] == 60_000)), profile
+    end
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
+  defp plugin_steps(nodes) do
+    Enum.flat_map(nodes, fn
+      %{"plugin" => _plugin} = step when not is_map_key(step, "type") ->
+        [step]
+
+      node ->
+        refute Map.has_key?(node, "timeout_ms")
+
+        ~w(steps otherwise branches catches)
+        |> Enum.flat_map(&Map.get(node, &1, []))
+        |> plugin_steps()
+    end)
+  end
+
+  test "wasm:full stores its module only as an admin whose account is enabled" do
+    tenant = create_tenant()
+    user = create_user()
+    create_membership(user, tenant)
+
+    Ash.update!(user, %{disabled: true}, action: :update_admin_status, authorize?: false)
+
+    assert {:error, :no_tenant_admin} =
+             PipelineProfiles.install(tenant.id, "wasm:full", "interpreted")
   end
 
   test "an unknown profile and an unknown mode are errors", %{tenant_id: tenant_id} do

@@ -102,7 +102,8 @@ defmodule AlterneraProxy.Observatory do
   @load_doors ~w(forward reverse)
   @pipeline_modes ~w(interpreted compiled)
   @pipeline_profiles ~w(none headers transform:stream transform:full script:stream script:full
-                        branching request_step secrets secrets:body large_body:request
+                        javascript:full wasm:full branching request_step secrets secrets:body
+                        large_body:request
                         json_index:auto json_index:off json_index:always json_write:auto
                         json_write:off validate:split validate:whole)
 
@@ -137,7 +138,9 @@ defmodule AlterneraProxy.Observatory do
   #   pipeline-smoke         3 profiles x 2 doors x 2 protocols = 12 runs, ~12 min
   #   pipeline-full-forward  9 profiles x 3 protocols = 27 runs, ~25 min
   #   pipeline-full-reverse  9 profiles x 3 protocols = 27 runs, ~25 min
-  #   pipeline-large         5 profiles x 2 doors x 2 protocols = 20 large runs, ~35 min
+  #   pipeline-large         5 profiles x 2 doors x 2 protocols = 20 large runs, ~35 min,
+  #                          on the profiles' own (stress) tables, the audit's L cases
+  #   pipeline-engines       4 profiles x 2 protocols x 2 payloads = 16 runs, ~20 min
   #   json-index             4 profiles x 2 protocols x 2 payloads = 16 runs, ~30 min
   #   json-write             3 profiles x 2 protocols x 2 payloads = 12 runs, ~8 min
   #   json-validate          3 profiles x 2 protocols x 2 payloads = 12 runs, ~8 min
@@ -172,10 +175,23 @@ defmodule AlterneraProxy.Observatory do
     },
     "pipeline-large" => %{
       "pipeline_profiles" => ~w(none transform:stream transform:full script:stream script:full),
+      # Each body profile's own table (L-1, L-2), up to 100 MB streamed;
+      # every other preset compares profiles on the shared table.
+      "large_table" => "stress",
       "doors" => ~w(forward reverse),
       "modes" => ~w(interpreted),
       "protocols" => ~w(http http2),
       "payloads" => ~w(large),
+      "methods" => ~w(get post)
+    },
+    # The same whole-body rewrite by each step that runs code: Script,
+    # JavaScript and a compiled WebAssembly module, against no pipeline.
+    "pipeline-engines" => %{
+      "pipeline_profiles" => ~w(none script:full javascript:full wasm:full),
+      "doors" => ~w(forward),
+      "modes" => ~w(interpreted),
+      "protocols" => ~w(http http2),
+      "payloads" => ~w(small large),
       "methods" => ~w(get post)
     },
     # The body's JSON index (`Plugin.JsonDoc`): four steps reading paths
@@ -232,13 +248,15 @@ defmodule AlterneraProxy.Observatory do
   def expand_preset(config), do: config
 
   @run_config_keys ~w(protocols payloads methods warmup scenarios multiplier test_files suite suites sections cases exclude_cases protocol
-                      doors pipeline_profiles modes preset replicates ceilings)
+                      doors pipeline_profiles modes large_table preset replicates ceilings)
 
   @doc """
   Every run-configuration key a trigger may carry and `TestWorker` reads:
   the load-test knobs (`protocols`, `payloads`, `methods`, `warmup`,
   `scenarios`, `multiplier`, `replicates`, `ceilings`), the pipeline axes
-  (`doors`, `pipeline_profiles`, `modes`, or a `preset` naming them), the
+  (`doors`, `pipeline_profiles`, `modes`, or a `preset` naming them),
+  `large_table` (`"stress"` runs a large pipeline run on each body
+  profile's own table rather than the shared one), the
   system-test file subset (`test_files`) and the
   conformance selection (`suite`/`suites`, `sections`, `cases`,
   `exclude_cases`) and the download run's leg (`protocol`).

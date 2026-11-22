@@ -195,7 +195,8 @@ defmodule LoadTest.Setup do
   How the run's pipeline profile marks the bodies it rewrites
   (`AlterneraProxy.Testing.PipelineProfiles`): `:one` for the Transform
   profiles (a `{"lt":"req"}` / `{"lt":"res"}` element ahead of the array),
-  `:each` for the Script profiles (`"lt"` on every record), nil for a
+  `:each` for the Script, JavaScript and WebAssembly module profiles
+  (`"lt"` on every record), nil for a
   profile that leaves bodies as they are. The large-file client checks
   these marks instead of the payload's hash.
   """
@@ -203,6 +204,8 @@ defmodule LoadTest.Setup do
     case :persistent_term.get(@profile_key, "none") do
       "transform:" <> _ -> :one
       "script:" <> _ -> :each
+      "javascript:" <> _ -> :each
+      "wasm:" <> _ -> :each
       _other -> nil
     end
   end

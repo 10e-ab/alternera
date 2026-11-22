@@ -409,10 +409,19 @@ profiles in pairs that write the same body, one streamed and one held:
 the response), `transform:full` (the same body by two anchored Regex
 replaces, no body limit), `script:stream` (a Script whose `each` sets
 `"lt"` on every record) and `script:full` (the same by `json.decode` of
-the whole body and `json.encode`, no body limit); a Script step there has
-a 60 s timeout and its pipeline a 120 s budget, room for both sides,
-since 32 concurrent 50-100 MB payloads mapped whole take more than 20 s
-each under load (one alone takes 1-3 s),
+the whole body and `json.encode`, no body limit); two more held profiles
+write the same body as `script:full` with the other steps that run code,
+`javascript:full` (a JavaScript step, `JSON.parse` and `JSON.stringify`,
+memory limit Body × 12) and `wasm:full` (a WebAssembly module step running
+the Rust module `json_transform.wasm` from
+`packages/alternera_plugin_wasm_module/guest/json-transform` with
+`{"set": {"lt": "MARK"}}`, memory limit Body × 4), whose install first
+stores the module for the tenant as one of its enabled tenant admins,
+since a stored file is an uploading user's. Every profile pipeline has a
+120 s budget and gives each step that names no timeout 60 s, room for both
+sides, since 32 concurrent 50-100 MB payloads mapped whole take more than
+20 s each under load (one alone takes 1-3 s); the same for every profile,
+so under load none times out where another is only slow,
 `branching` (a choice on `x-loadtest-branch` and a try around a Fail that
 fires on `x-loadtest-fail: 1`, which the client sends on about one request
 in ten), `request_step` (a Request step to the first mock's `/health` as
@@ -490,15 +499,23 @@ request body, so a request-side body step is skipped on them. `/health`
 stays an object; it is not in the load rotation (`/list` took its place)
 but the `request_step` profile calls it.
 
-The body profiles have scenario tables of their own at `-P large` under
-the same five names (Light load to Overload), so scenario numbers stay
-stable. They cover the audit's L cases: L-1 (`transform:full` and
-`script:full`, 2, 10 and 50 MiB at 16 and 64 concurrent), L-2
+At `-P large` every pipeline run takes one table
+(`Scenarios.for_pipeline_large/0`), whatever its profile and `none`
+included, so two profiles' rows carry the same bodies at the same
+concurrency: 1, 4 and 8 MiB at 16 and 32 concurrent, since a guest has
+128 MiB a call and JavaScript holds about ten times the body. A run with
+no pipeline axes keeps the protocol's large table. `--large-table stress`
+gives each body profile a table of its own instead, under the same five
+names (Light load to Overload) so scenario numbers stay stable, and adds
+`-stress` to the label; any other profile then runs the protocol's large
+table. Those rows compare only within a profile. They cover the audit's L
+cases: L-1 (`transform:full` and `script:full`, 2, 10 and 50 MiB at 16 and
+64 concurrent; `javascript:full` and `wasm:full` keep the shared table), L-2
 (`transform:stream` and `script:stream`, up to 100 MiB), L-3 (a full
 table's Peak row with `--held-budget-mb 32`, which cuts the budget for
 the run), L-4 (POST uploads with `--abort-ratio 0.5`), L-5 (a full
 table over `http2` with `--slow-reader-ms`) and L-7 (`large_body:request`).
-The JSON index profiles share one table: 1 MiB at 8 concurrent, 10 MiB at
+The JSON index profiles' stress table: 1 MiB at 8 concurrent, 10 MiB at
 8 and 16, 50 MiB at 4 and 16, since a step that is not given a body
 handle holds the whole body each time it runs.
 L-6, a Map soak, waits for the Map plugin, which is experimental and not
@@ -543,9 +560,19 @@ axis draws pipeline runs only, one line per value of an axis left on Any.
 Compare takes the two runs the operator ticked, whatever their protocol,
 and shows each run's axes in its header. Its report is named by the label
 `pl-<profile>-<door>-<mode>-<protocol>` (`TestWorker.run_label/2`), which
-is how the worker finds its metrics. A `preset`
+is how the worker finds its metrics. The run-config key `large_table`
+(`"stress"`) runs a large pipeline run on each body profile's own table:
+the worker passes `--large-table stress` and the label gains `-stress`
+before the protocol (`TestWorker.run_label/3`). Every large pipeline run
+records its table in its config (`large_table`, `"shared"` or
+`"stress"`); a run without the key ran before the shared table, on the
+profile's own table or, for a profile without one, the protocol's, so
+its rows do not compare with a shared-table run's. A `preset`
 (`Observatory.presets/0`: `pipeline-smoke`, `pipeline-full-forward`,
-`pipeline-full-reverse`, `pipeline-large`, and `json-index`, the three
+`pipeline-full-reverse`, `pipeline-large` (on the stress tables, the
+audit's L cases), `pipeline-engines` (`none`,
+`script:full`, `javascript:full` and `wasm:full` at the forward door over
+`http` and `http2` at `small` and `large`), and `json-index`, the three
 JSON index profiles and `none` over `http` and `http2` at `medium` and
 `large` payloads) stands for a set of those keys
 plus protocols, payloads and methods, and `Observatory.expand_preset/1`

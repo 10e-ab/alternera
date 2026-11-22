@@ -3732,7 +3732,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   attr :phase, :string, default: nil
   attr :class, :string, default: nil
 
-  # A step's peak memory beside its time: `41 MiB of 128 MiB`, the share
+  # A step's peak memory beside its time: `peak 41 MiB (limit 128 MiB)`,
+  # never `41 of 128`, which reads as reserved beside `reserved`; the share
   # of its limit in the title; then what it reserved, `reserved 6× 300 MB`,
   # and the time it waited for that, `waited 1.2 s`.
   defp step_memory(assigns) do
@@ -3743,8 +3744,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       title={step_memory_title(@phase, @memory)}
       class={["font-mono text-xs text-gray-500 dark:text-gray-300", @class]}
     >
-      {FormatHelpers.format_bytes(@memory.peak)}{if @memory.limit,
-        do: " of #{FormatHelpers.format_bytes(@memory.limit)}"}
+      peak {FormatHelpers.format_bytes(@memory.peak)}{if @memory.limit,
+        do: " (limit #{FormatHelpers.format_bytes(@memory.limit)})"}
     </span>
     <span
       :if={@memory && @memory.factor}

@@ -60,8 +60,9 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     # steps of the proxy's own plugins named by id (the request_step
     # profile's Request and Respond steps, the `json_index:*` and
     # `json_write:*` profiles' Set steps and the
-    # `validate:*` profiles' Validate step among them).
-    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 11,
+    # `validate:*` profiles' Validate step, and the `javascript:full` and
+    # `wasm:full` profiles' JavaScript and WebAssembly module steps among them).
+    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 13,
     "lib/alternera_proxy_web/live/pipelines_live/editor/events.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/editor/step_bodies.ex" => 3,
     "lib/alternera_proxy_web/live/pipelines_live/editor_tree.ex" => 2,
