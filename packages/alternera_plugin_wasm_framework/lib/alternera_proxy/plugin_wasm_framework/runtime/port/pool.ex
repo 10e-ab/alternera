@@ -91,7 +91,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
   @max_failures 5
 
   @typedoc "A checked-out process: its port and OS pid."
-  @type lease :: %{port: port(), os_pid: non_neg_integer(), pool: pid()}
+  @type lease :: %{port: port(), os_pid: pos_integer(), pool: pid()}
 
   ## API
 
