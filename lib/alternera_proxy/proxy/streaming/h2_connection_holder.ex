@@ -24,6 +24,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
   """
 
   use GenServer
+  # The default wait of `open_stream/4` and `send_data/4` (`call_timeout_ms/0`).
+  @call_timeout_ms 30_000
+
   require Logger
 
   alias AlterneraProxy.Proxy.ConnectionRecorder
@@ -978,6 +981,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
       the holder has not written yet — queued casts in the mailbox included,
       which no cap inside the holder can see — below its own receive window.
       Defaults to `false`.
+    * `:timeout` — how long the call waits for the holder, 30_000 by
+      default; a Request step's call passes the time left to its deadline.
   """
   @spec open_stream(pid(), [{binary(), binary()}], boolean(), keyword()) ::
           {:ok, stream_handle()} | {:error, :no_capacity | :goaway | term()}
@@ -988,7 +993,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
     GenServer.call(
       holder,
       {:open_stream, self(), decoded_headers, end_stream?, ack_sends?},
-      30_000
+      Keyword.get(opts, :timeout, @call_timeout_ms)
     )
   catch
     :exit, reason ->
@@ -1001,10 +1006,26 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
       {:error, {:holder_unavailable, exit_call_reason(reason)}}
   end
 
-  @doc "Send DATA on a stream."
-  @spec send_data(stream_handle(), iodata(), boolean()) :: :ok | {:error, term()}
-  def send_data(%{holder: holder, upstream_stream_id: sid}, bytes, end_stream? \\ false) do
-    GenServer.call(holder, {:send_data, sid, IO.iodata_to_binary(bytes), end_stream?}, 30_000)
+  @doc """
+  How long `open_stream/4` and `send_data/4` wait for the holder unless told
+  otherwise (`:timeout`): 30 s. Callers that bound a wait of their own by
+  these calls read it here.
+  """
+  @spec call_timeout_ms() :: pos_integer()
+  def call_timeout_ms, do: @call_timeout_ms
+
+  @doc """
+  Send DATA on a stream. `timeout` bounds the wait for the holder, 30_000 by
+  default; a Request step's call passes the time left to its deadline.
+  """
+  @spec send_data(stream_handle(), iodata(), boolean(), timeout()) :: :ok | {:error, term()}
+  def send_data(
+        %{holder: holder, upstream_stream_id: sid},
+        bytes,
+        end_stream? \\ false,
+        timeout \\ @call_timeout_ms
+      ) do
+    GenServer.call(holder, {:send_data, sid, IO.iodata_to_binary(bytes), end_stream?}, timeout)
   catch
     :exit, reason ->
       Logger.warning("[H2ConnectionHolder] send_data call exited: #{inspect(reason)}")

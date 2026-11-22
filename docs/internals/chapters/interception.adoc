@@ -2643,9 +2643,41 @@ warning. It records a prebuffered request body but does not drain one
 still on the socket: the deadline has passed, and a drain could outlast
 the caller's grace and lose the recording. In the Alternera
 Store's spikes, 200 checkouts dialing a slow TLS upstream at once left
-101 of 113 cut-off calls unrecorded before these bounds. The H1-to-H2
-bridge's waits and the HTTP/2 holder's dial still take their own
-timeouts alone.
+101 of 113 cut-off calls unrecorded before these bounds. A call that
+goes to an HTTP/2 upstream through `Bridge.H1ToH2Translator` hands it the
+same deadline (`:deadline` of `start/5`). The translator's start waits
+the least of its own backstop and the time left (`deadline_wait/2`); cut
+there, it is killed and the start fails `:call_deadline`. The holder
+acquire inside it, and the one a refused-stream retry or a token renewal
+makes, dials with the least of `upstream_connect_timeout_ms` and the time
+left, and passes the deadline to `H2AcquireCoordinator`, whose call waits
+no longer than the time left; the stream's open and each synchronous
+`send_data` take the time left as their call timeout
+(`H2ConnectionHolder.call_timeout_ms/0`, 30 s, otherwise).
+A dial already under way in the coordinator goes on for the callers
+after it, and a stream a killed translator opened is reset by the
+holder's caller-down monitor. A start that fails once the deadline has
+passed, for whatever reason, is answered 504 "could not be reached before
+the deadline of the step that made this call" through the same
+`past_call_deadline_answer/5`, recorded by
+`emit_bridge_failure_recording/5`, never by falling back to HTTP/1.1.
+Each wait of the translator's loop waits the least of its idle timeout
+(`recv_timeout_ms`) and the time left; one the deadline ends finalizes
+with `:call_deadline`, and so does any other failure past the deadline
+except the client leaving and a crash of the translator
+(`past_deadline_reason/2`). An upload the forwarder itself gives up on
+past the deadline is answered the same way, "did not take the request
+body before …" (`bridge_body_failed/4`). Before a response
+head it writes a 504 naming the deadline ("did not produce a response
+head before …") in place of the best-effort 502; after one it ends the
+response there ("did not finish its response before …"). The summary
+carries the message, the forwarder reports it to the call as type
+`timeout` from `emit_bridge_recording/4`, which every end of the bridge
+goes through (an upload the translator ended early among them), unless
+an On error step answered, and the row records
+`{:upstream_aborted, :upstream_timeout}`. On error rarely can: its steps
+start past the deadline and fail `deadline` without running, so the
+504 stands.
 
 The time left is enforced for every plugin (since 2026-11-02;
 `docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
@@ -6240,7 +6272,8 @@ does this at every failure site (`on_error_answer/7`, whose last argument
 is that termination): a full pool (503), retries exhausted, a dial or
 TLS failure (502), the TLS connect gate (503), a response head that does
 not arrive (504) and one that fails (502), and, for a Request step's
-call, a checkout or a dial that its deadline ended (504).
+call, a checkout, a dial or a bridge start that its deadline ended
+(504).
 
 The holder codec does it before the stream is promoted, for a failed
 dial or handshake (502), and after it, wherever the upstream fails before

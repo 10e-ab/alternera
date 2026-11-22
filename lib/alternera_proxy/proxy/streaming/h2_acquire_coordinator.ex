@@ -139,9 +139,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AcquireCoordinator do
     end
   end
 
+  # A caller with a `:deadline` (a Request step's call,
+  # `System.monotonic_time(:millisecond)`) waits no longer than the time left
+  # to it; the dial it may have started goes on for the callers after it.
   defp acquire_timeout(opts) do
-    Keyword.get(opts, :connect_timeout_ms, 10_000) +
-      Keyword.get(opts, :handshake_timeout_ms, 5_000) + 5_000
+    wait =
+      Keyword.get(opts, :connect_timeout_ms, 10_000) +
+        Keyword.get(opts, :handshake_timeout_ms, 5_000) + 5_000
+
+    case Keyword.get(opts, :deadline) do
+      nil -> wait
+      deadline -> min(wait, max(deadline - System.monotonic_time(:millisecond), 0))
+    end
   end
 
   defp ensure_coordinator(key) do

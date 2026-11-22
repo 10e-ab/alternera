@@ -7247,6 +7247,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
            # slow-uplink tenants can raise it, and so the owner's completion
            # backstop below can be derived from the same value.
            recv_timeout_ms: state.effective_read_timeout_ms,
+           # A Request step's call: the translator's start and waits end at
+           # its deadline (`:call_deadline`), so the exchange is answered and
+           # recorded before the caller stops this handler.
+           deadline: call_deadline(state),
            # T103 bridge spy parity. `parsed.spy_info` is populated by
            # `maybe_serve_url_header_mock/2` when a URL/header spy matched
            # but no mock fired; thread it (and the request seq) into the
@@ -7285,9 +7289,24 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # A Request step's call whose deadline ended the bridge's start (the
+  # HTTP/2 connection's dial, bounded by it, or the wait for a stream on
+  # it), or passed while it failed: 504 and type `timeout`, as on the H1
+  # path, never the H1 fallback, whose time is gone.
+  defp bridge_start_failed(state, parsed, rec_acc, reason) do
+    if reason == :call_deadline or past_call_deadline?(state) do
+      _ =
+        past_call_deadline_answer(state, parsed, rec_acc, :dial, &emit_bridge_failure_recording/5)
+
+      {:ok, :close, state}
+    else
+      bridge_start_failed_in_time(state, parsed, rec_acc, reason)
+    end
+  end
+
   # A bridge that could not be started: fall back to the H1 pool, refuse, or
   # answer 502 — see the comment on each arm.
-  defp bridge_start_failed(state, parsed, rec_acc, reason) do
+  defp bridge_start_failed_in_time(state, parsed, rec_acc, reason) do
     # Bridge couldn't reach upstream over HTTP/2 — e.g. h2c
     # cleartext upstream is actually H1-only, so the H2 preface
     # bounces — or every HTTP/2 connection to the host is at its
@@ -7408,34 +7427,54 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         )
 
         H1ToH2Translator.abort(handle, reason)
-        status = bridge_body_error_status(reason)
-
-        # A floor expiry is the client's doing: its body names the client's
-        # drip, never the upstream (which was never at fault and whose
-        # address the 502 body would quote).
-        failure_body =
-          cond do
-            reason in [:inbound_body_timeout, :inbound_body_too_slow] ->
-              BodyRateFloor.refusal_body(reason)
-
-            status == 400 ->
-              "Bad request - failed to read the request body from the client"
-
-            status == 504 ->
-              "Gateway timeout - bridged upstream stalled (backpressure timeout)"
-
-            true ->
-              upstream_502_body(parsed, reason)
-          end
-
-        emit_bridge_failure_recording(state, parsed, rec_acc, status, failure_body,
-          termination: bridge_body_termination(reason),
-          termination_phase: :request_body
-        )
-
-        send_error_safe(state, status, failure_body)
-        {:ok, :close, state}
+        bridge_body_failed(state, parsed, rec_acc, reason)
     end
+  end
+
+  # A Request step's call past its deadline: the upload's failure came too
+  # late for it, so it is answered and reported as cut off there, as the
+  # translator's own end would be (`report_bridge_call_deadline/2`).
+  defp bridge_body_failed(state, parsed, rec_acc, reason) do
+    if past_call_deadline?(state) do
+      _ =
+        past_call_deadline_answer(state, parsed, rec_acc, :upload, fn s, p, a, status, body ->
+          emit_bridge_failure_recording(s, p, a, status, body, termination_phase: :request_body)
+        end)
+
+      {:ok, :close, state}
+    else
+      bridge_body_failed_in_time(state, parsed, rec_acc, reason)
+    end
+  end
+
+  defp bridge_body_failed_in_time(state, parsed, rec_acc, reason) do
+    status = bridge_body_error_status(reason)
+
+    # A floor expiry is the client's doing: its body names the client's
+    # drip, never the upstream (which was never at fault and whose
+    # address the 502 body would quote).
+    failure_body =
+      cond do
+        reason in [:inbound_body_timeout, :inbound_body_too_slow] ->
+          BodyRateFloor.refusal_body(reason)
+
+        status == 400 ->
+          "Bad request - failed to read the request body from the client"
+
+        status == 504 ->
+          "Gateway timeout - bridged upstream stalled (backpressure timeout)"
+
+        true ->
+          upstream_502_body(parsed, reason)
+      end
+
+    emit_bridge_failure_recording(state, parsed, rec_acc, status, failure_body,
+      termination: bridge_body_termination(reason),
+      termination_phase: :request_body
+    )
+
+    send_error_safe(state, status, failure_body)
+    {:ok, :close, state}
   end
 
   # Feed the inbound request body to the H1→H2 translator, either from an
@@ -8026,6 +8065,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # A Request step's call the translator ended at its deadline
+  # (`:call_deadline`): the caller gets type `timeout` with the 504's words,
+  # as on the H1 path, unless an On error step answered in its place (a
+  # stop marked `upstream_failure`; a response step's earlier answer is not
+  # one, and its body was still cut).
+  defp report_bridge_call_deadline(state, %{reason: :call_deadline} = summary) do
+    unless match?(%{upstream_failure: true}, Map.get(summary, :pipeline_stop)) do
+      report_failure(state, "timeout", summary.call_deadline_message)
+    end
+  end
+
+  defp report_bridge_call_deadline(_state, _summary), do: :ok
+
   # The translator renewed the token of an Authorize step on a 401, or
   # could not (`Proxy.AuthRenewal`).
   defp put_bridge_auth_renewal(parsed, state, summary) do
@@ -8041,6 +8093,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp emit_bridge_recording(state, parsed, rec_acc, summary) do
+    # Every way the translator's end reaches the owner records here, the
+    # body upload's early end among them, so a call's deadline is reported
+    # here once.
+    report_bridge_call_deadline(state, summary)
+
     # The upstream spoke HTTP/2, whose header names are lowercase by spec:
     # there is no wire casing to restore (`restore_response_header_case/2`,
     # which `recv_phase/4` feeds on the H1 path and this path never reaches).
@@ -8262,6 +8319,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # No termination: the bridge ran to completion.
   defp bridge_termination(:complete), do: nil
   defp bridge_termination(nil), do: nil
+
+  # A call's deadline ended the wait: the upstream's time ran out, as when
+  # the H1 path answers it (`termination_for_status(504)`).
+  defp bridge_termination(:call_deadline), do: {:upstream_aborted, :upstream_timeout}
 
   # The translator's `{:rst_stream, code}` is set only by
   # `handle_rst_stream_abort/2` — an UPSTREAM reset. The inbound client here
@@ -9051,8 +9112,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   # `{:answered, status}` when an On error step answered, `{:sent, 504}`
-  # when the proxy's own 504 went out.
-  defp past_call_deadline_answer(state, parsed, acc, wait) do
+  # when the proxy's own 504 went out, recorded by `record` (the bridge's
+  # `emit_bridge_failure_recording/5` when its start was cut).
+  defp past_call_deadline_answer(state, parsed, acc, wait, record \\ &emit_failure_recording/5) do
     failure_body =
       "Gateway timeout - upstream #{parsed.host}:#{parsed.port} " <>
         "#{deadline_wait_words(wait)} before the deadline of the step that made this call"
@@ -9080,13 +9142,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         {:answered, status}
 
       {:none, parsed} ->
-        emit_failure_recording(state, parsed, acc, 504, failure_body)
+        record.(state, parsed, acc, 504, failure_body)
         send_error(state, 504, failure_body)
         {:sent, 504}
     end
   end
 
   defp deadline_wait_words(:dial), do: "could not be reached"
+  defp deadline_wait_words(:upload), do: "did not take the request body"
   defp deadline_wait_words(:checkout), do: "had no free connection"
 
   defp answer_connect_gate_shed(state, conn, parsed, acc) do
