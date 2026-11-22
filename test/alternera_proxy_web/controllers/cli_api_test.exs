@@ -199,6 +199,21 @@ defmodule AlterneraProxyWeb.CliApiTest do
                |> json_response(403)
     end
 
+    test "a tenant admin cannot change their own role", %{conn: conn} do
+      tenant = create_tenant()
+      user = create_user()
+      create_membership(user, tenant, "tenant_admin")
+      key = create_api_key(user, tenant, %{role: :tenant_admin})
+
+      response =
+        conn
+        |> authenticated(key)
+        |> put("/api/tenants/#{tenant.id}/members/#{user.email}", %{role: "log_viewer"})
+
+      assert response.status in [400, 403, 422]
+      assert response.resp_body =~ "You cannot change your own role"
+    end
+
     test "an unknown role or email is refused", %{conn: conn} do
       conn = super_admin_conn(conn)
       tenant = create_tenant()
