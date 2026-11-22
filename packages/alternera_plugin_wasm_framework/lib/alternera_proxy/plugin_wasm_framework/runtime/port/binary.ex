@@ -20,6 +20,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
   memory stays resident (`:keep_resident_bytes`, 2 MiB).
   """
 
+  require Logger
+
   alias AlterneraProxy.PluginWasmFramework.MemoryLimit
 
   @name "alternera_wasm_host"
@@ -118,22 +120,31 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
   @doc """
   A fingerprint of the binary and its engine settings: a compiled module
   is named by it, so a file compiled by another build or other settings
-  is never loaded.
+  is never loaded. Kept per path, settings, size and modification time,
+  so a binary rebuilt in place while the node runs gets a new one.
   """
-  @spec fingerprint() :: String.t()
+  @spec fingerprint() :: {:ok, String.t()} | {:error, String.t()}
   def fingerprint do
-    key = {__MODULE__, :fingerprint, path(), args()}
+    path = path()
 
-    case :persistent_term.get(key, nil) do
-      nil ->
-        bytes = File.read!(path())
-        print = :crypto.hash(:sha256, [bytes | args()]) |> Base.encode16(case: :lower)
-        print = binary_part(print, 0, 16)
-        :persistent_term.put(key, print)
-        print
+    with {:ok, %File.Stat{size: size, mtime: mtime}} <- File.stat(path, time: :posix),
+         key = {__MODULE__, :fingerprint, path, args(), size, mtime},
+         nil <- :persistent_term.get(key, nil),
+         {:ok, bytes} <- File.read(path) do
+      print = :crypto.hash(:sha256, [bytes | args()]) |> Base.encode16(case: :lower)
+      print = binary_part(print, 0, 16)
+      :persistent_term.put(key, print)
+      {:ok, print}
+    else
+      print when is_binary(print) ->
+        {:ok, print}
 
-      print ->
-        print
+      {:error, reason} ->
+        message =
+          "could not read the WebAssembly host program #{path}: #{:file.format_error(reason)}"
+
+        Logger.error(message)
+        {:error, message}
     end
   end
 end

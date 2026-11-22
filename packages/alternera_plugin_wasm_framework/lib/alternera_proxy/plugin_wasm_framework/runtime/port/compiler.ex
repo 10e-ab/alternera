@@ -55,12 +55,13 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler do
   @spec compile(binary(), String.t()) :: {:ok, compiled()} | {:error, String.t()}
   def compile(wasm, digest) do
     with :ok <- Binary.available(),
+         {:ok, print} <- Binary.fingerprint(),
          {:ok, dir} <- dir() do
       # A file of its own per compile: whoever prepared it may discard it
       # (`Runtime.Port.discard/1`) without touching another's, a shipped
       # module's included when an upload has the same bytes.
       unique = System.unique_integer([:positive])
-      out = Path.join(dir, "#{digest}-#{Binary.fingerprint()}-#{unique}.cwasm")
+      out = Path.join(dir, "#{digest}-#{print}-#{unique}.cwasm")
       input = Path.join(dir, "#{digest}-#{unique}.wasm")
 
       try do
