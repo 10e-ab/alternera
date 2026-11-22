@@ -200,6 +200,22 @@ defmodule AlterneraProxy.Assistant.CompletionTest do
                  "<assistant>\nDone. Shall I add a spy that checks it?\n</assistant>"
     end
 
+    test "a long conversation sends its newest rows whole, never half a row",
+         %{tenant: tenant, admin: admin} do
+      fake = FakeModelApi.start([{:text, "Next"}])
+      backends(%{"openai_api" => %{"enabled" => true, "model" => "m", "base_url" => fake.url}})
+
+      rows = for n <- 1..6, do: row(:user, "#{n} " <> String.duplicate("x", 1_990))
+
+      assert {:ok, "Next"} = Completion.next_message(admin, conversation(tenant), rows)
+
+      [body] = FakeModelApi.requests(fake)
+      content = List.last(body["messages"])["content"]
+      assert String.length(content) <= 8_000
+      assert String.starts_with?(content, "<user>\n4 ")
+      assert String.ends_with?(content, "</user>")
+    end
+
     test "nothing said yet asks nothing", %{tenant: tenant, admin: admin} do
       fake = FakeModelApi.start([])
       backends(%{"openai_api" => %{"enabled" => true, "model" => "m", "base_url" => fake.url}})

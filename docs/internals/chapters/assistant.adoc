@@ -402,7 +402,8 @@ backend is still offered to the user (`Access.problem/3`) and its
 on) where its settings come from, the tenant's own backend or the
 installation's. It reads the conversation's last 24 `:user` and
 `:assistant` rows, and `Completion.next_message/3` sends what they say,
-each cut to 2,000 characters and the whole to the last 8,000, on the
+each cut to 2,000 characters and the whole to the newest rows that fit
+in 8,000 (whole rows, so no tag is cut in half), on the
 conversation's backend with its picked model
 (`Backends.effective_model/3`), without tools: an API backend in one
 request without reasoning effort, given 60 s in a task of its own and

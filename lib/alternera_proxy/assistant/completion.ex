@@ -297,16 +297,34 @@ defmodule AlterneraProxy.Assistant.Completion do
   end
 
   # The user's and the assistant's words, newest last, each cut to
-  # `@row_chars` and the whole to the last `@transcript_chars`.
+  # `@row_chars` and the whole to the newest rows that fit in
+  # `@transcript_chars`.
   defp transcript(rows) do
     rows
     |> Enum.filter(&(&1.kind in [:user, :assistant] and is_binary(&1.text)))
     |> Enum.reject(&(String.trim(&1.text) == ""))
-    |> Enum.map_join("\n\n", fn row ->
+    |> Enum.map(fn row ->
       text = row.text |> String.trim() |> String.slice(0, @row_chars)
       "<#{row.kind}>\n#{text}\n</#{row.kind}>"
     end)
-    |> String.slice(-@transcript_chars, @transcript_chars)
+    |> newest_within(@transcript_chars)
+    |> Enum.join("\n\n")
+  end
+
+  # The newest blocks that fit in `limit` characters together, whole: a cut
+  # inside a block would leave half a tag. One block always fits, as
+  # `@row_chars` is below the limit.
+  defp newest_within(blocks, limit) do
+    blocks
+    |> Enum.reverse()
+    |> Enum.reduce_while({[], 0}, fn block, {kept, used} ->
+      used = used + String.length(block) + 2
+
+      if used <= limit + 2,
+        do: {:cont, {[block | kept], used}},
+        else: {:halt, {kept, used}}
+    end)
+    |> elem(0)
   end
 
   @doc """
