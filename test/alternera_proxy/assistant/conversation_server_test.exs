@@ -109,6 +109,36 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     rows
   end
 
+  describe "the suggested next message on the coding agent" do
+    test "a one-shot run of the agent answers it, and the backend's switch turns it off", ctx do
+      server = open(ctx, "simple_text", suggest?: true)
+      {:ok, %{suggestion: nil}} = ConversationServer.attach(server, self())
+
+      :ok = ConversationServer.send_message(server, "hello", ctx.admin)
+      await_turn()
+      assert_receive {:assistant, _, {:suggestion, "Run the fake check again"}}, 5_000
+
+      assert {:ok, %{suggestion: "Run the fake check again"}} =
+               ConversationServer.attach(server, self())
+
+      # Clear context drops it: it was written for what came before.
+      :ok = ConversationServer.clear_context(server, ctx.admin)
+      assert_receive {:assistant, _, {:suggestion, nil}}, 1_000
+      assert {:ok, %{suggestion: nil}} = ConversationServer.attach(server, self())
+
+      AlterneraProxy.SystemSettings.put_test_override(:assistant, %{
+        backends: %{"claude_code" => %{"enabled" => true, "suggest_next" => false}}
+      })
+
+      on_exit(fn -> AlterneraProxy.SystemSettings.delete_test_override(:assistant) end)
+
+      :ok = ConversationServer.send_message(server, "again", ctx.admin)
+      await_turn()
+      refute_receive {:assistant, _, {:suggestion, _}}, 500
+      assert {:ok, %{suggestion: nil}} = ConversationServer.attach(server, self())
+    end
+  end
+
   # A subagent left working in the background: the sidebars see it running,
   # its end is a line in the conversation, and the turn waits for it.
   test "a background agent: running while it works, its failure a system row", ctx do

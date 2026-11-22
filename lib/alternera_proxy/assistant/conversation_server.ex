@@ -65,6 +65,21 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     the background (`background_view/1`, `[]` when none): the turn goes on
     until they end, each end a `:system` row (finished, failed, stopped)
   * `{:conversation_changed, conversation}`
+  * `{:suggestion, text}` — the message the user would likely send next
+    (`Assistant.Completion.next_message/3`), or nil when it no longer fits
+    (Clear context, a tenant switch)
+
+  ## The suggested next message
+
+  When a turn ends with an answer (not stopped, not failed), nothing is
+  queued and a sidebar is attached, a task asks the conversation's backend
+  for the message the user would likely send next, from the last
+  `@suggestion_rows` rows of what they and the assistant said; only when
+  `Completion.next_message_available?/2` (the backend's `"suggest_next"`
+  switch on, the backend still offered to the user). Its answer is kept only
+  while it still belongs: no turn has started since, and it is that last
+  turn's. The snapshot carries it to a sidebar attaching later (a page
+  change); the next turn drops it. An empty answer is no suggestion.
 
   The server stops `:idle_ms` (10 min) after the last turn when no sidebar
   is attached.
@@ -99,6 +114,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   use GenServer, restart: :temporary
 
+  require Ash.Query
   require Logger
 
   alias AlterneraProxy.Accounts.Tenant
@@ -109,6 +125,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Assistant.AutoApprove
   alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Assistant.Backends
+  alias AlterneraProxy.Assistant.Completion
   alias AlterneraProxy.Assistant.ContextOverrides
   alias AlterneraProxy.Assistant.ContextWindow
   alias AlterneraProxy.Assistant.Conversation
@@ -358,6 +375,18 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         # The `{tool, target}` pairs the user allowed for this session.
         session_grants: MapSet.new(),
         proposals: %{},
+        # The suggested next message (`maybe_suggest/2`): `{turn_id, text}`.
+        suggestion: nil,
+        # The turn the last suggestion task was asked for.
+        suggest_for: nil,
+        # Off in the test config (`:assistant_suggest_next`), so a test's
+        # turns run no extra request unless it asks for one.
+        suggest?:
+          Keyword.get(
+            opts,
+            :suggest?,
+            Application.get_env(:alternera_proxy, :assistant_suggest_next, true)
+          ),
         sidebars: %{},
         idle_timer: nil,
         idle_ms: Keyword.get(opts, :idle_ms, @idle_ms),
@@ -391,7 +420,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       streamed_text: (state.turn && IO.iodata_to_binary(state.turn.streamed)) || "",
       pending_permission: state.pending && state.pending.card,
       queue: queue_view(state),
-      background: background_view(state.turn)
+      background: background_view(state.turn),
+      suggestion: suggestion_text(state)
     }
 
     {:reply, {:ok, snapshot}, cancel_idle(state)}
@@ -650,7 +680,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
           )
       end
 
-      state = state |> set_session(nil) |> leave_joined()
+      state = state |> set_session(nil) |> leave_joined() |> drop_suggestion()
       row = append(state, %{kind: :context_cleared})
       broadcast(state, {:message, nil, row})
       Logger.info("Assistant conversation #{state.conversation.id}: context cleared")
@@ -670,7 +700,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       {:reply, {:error, :not_owner}, state}
     else
       case do_switch_tenant(state, tenant_id) do
-        {:ok, state} -> {:reply, :ok, state}
+        {:ok, state} -> {:reply, :ok, drop_suggestion(state)}
         {:error, reason, state} -> {:reply, {:error, reason}, state}
       end
     end
@@ -853,6 +883,21 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   def handle_info({:permission_timeout, _req_id}, state), do: {:noreply, state}
 
+  # A suggestion for the turn that ended last, with none started since;
+  # anything else came too late. Failures were logged by `Completion`.
+  def handle_info({:suggestion, turn_id, result}, %{turn: nil, suggest_for: turn_id} = state) do
+    case result do
+      {:ok, text} when text != "" ->
+        broadcast(state, {:suggestion, text})
+        {:noreply, %{state | suggestion: {turn_id, text}, suggest_for: nil}}
+
+      _none ->
+        {:noreply, %{state | suggest_for: nil}}
+    end
+  end
+
+  def handle_info({:suggestion, _turn_id, _result}, state), do: {:noreply, state}
+
   def handle_info(:idle, %{turn: nil, sidebars: sidebars} = state) when map_size(sidebars) == 0 do
     Logger.debug("Assistant conversation #{state.conversation.id}: idle, stopping")
 
@@ -919,7 +964,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
           }
 
           broadcast(state, {:turn_started, turn_id, user_row})
-          {:ok, %{state | turn: turn}}
+          {:ok, %{state | turn: turn, suggestion: nil, suggest_for: nil}}
 
         {:error, reason} ->
           row =
@@ -1577,11 +1622,80 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     state = schedule_idle(%{state | turn: nil})
 
     cond do
-      state.queue == [] -> state
+      state.queue == [] -> maybe_suggest(state, turn.id, outcome)
       continue_queue?(outcome) -> run_next(state)
       true -> put_queue(state, state.queue, true)
     end
   end
+
+  # --- The suggested next message ---------------------------------------
+
+  @suggestion_rows 24
+
+  # After an answer, with a sidebar to show it in: a task of its own, so a
+  # slow backend never holds the server. The task checks the switches
+  # itself, as they read the tenant's settings.
+  defp maybe_suggest(state, turn_id, {:done, %{result: %{is_error: false}} = info})
+       when map_size(state.sidebars) > 0 do
+    if Map.get(info, :stopped?) == true or not state.suggest? do
+      state
+    else
+      server = self()
+      user = state.user
+      conversation = state.conversation
+
+      {:ok, _pid} =
+        Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, fn ->
+          send(server, {:suggestion, turn_id, suggest(user, conversation)})
+        end)
+
+      %{state | suggest_for: turn_id}
+    end
+  end
+
+  defp maybe_suggest(state, _turn_id, _outcome), do: state
+
+  defp suggest(user, conversation) do
+    if Completion.next_message_available?(user, conversation) do
+      case last_rows(conversation.id) do
+        {:ok, rows} -> Completion.next_message(user, conversation, rows)
+        {:error, _reason} = error -> error
+      end
+    else
+      {:ok, ""}
+    end
+  end
+
+  defp last_rows(conversation_id) do
+    Message
+    |> Ash.Query.filter(conversation_id == ^conversation_id and kind in [:user, :assistant])
+    |> Ash.Query.sort(seq: :desc)
+    |> Ash.Query.limit(@suggestion_rows)
+    |> Ash.read(actor: SystemActor.new())
+    |> case do
+      {:ok, rows} ->
+        {:ok, Enum.reverse(rows)}
+
+      {:error, error} ->
+        Logger.error(
+          "Assistant conversation #{conversation_id}: rows for a suggestion not read: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  # Clear context and a tenant switch: the suggestion was written for what
+  # came before, and one still on its way is dropped when it comes.
+  defp drop_suggestion(%{suggestion: nil, suggest_for: nil} = state), do: state
+
+  defp drop_suggestion(state) do
+    broadcast(state, {:suggestion, nil})
+    %{state | suggestion: nil, suggest_for: nil}
+  end
+
+  defp suggestion_text(%{suggestion: {_turn_id, text}}), do: text
+  defp suggestion_text(_state), do: nil
 
   # A turn that is stopped or fails mid-answer never gets the agent's
   # authoritative message line; what it streamed so far stays (FR-010).

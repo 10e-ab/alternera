@@ -487,7 +487,11 @@ editor; it stays open across pages until you close it. On a wide screen
 an open dialog makes room for the sidebar beside it. Type a message and
 press Enter, or **Send**; Shift+Enter starts a new line. What you type
 stays in the box while you answer a card or move to another page in the
-same browser tab, until it is sent. The answer streams in, formatted as
+same browser tab, until it is sent. Up, with the cursor on the box's
+first line, brings back the message you sent before, from any of your
+conversations; press it again to go further back, and Down to come
+forward again, back to what you had typed. A message brought back can be
+edited before you send it. The answer streams in, formatted as
 it goes; each proxy tool the agent calls appears as a card with the
 tool's name, a short summary of its input, and what it returned, or the
 error it got.
@@ -912,6 +916,24 @@ editor does not pop up a notification for each change your own
 assistant makes, since the sidebar already shows the agent working; the
 changed fields still light up and stay marked. Changes by other agents
 and by other people's assistants still raise their notification.
+
+## A suggested reply
+
+When an answer ends, the message box may show, in grey, what you would
+likely say next: a yes to a question the assistant asked, the follow-up
+it offered. Press Tab in the empty box to put it in, then send it as it
+is or edit it first; typing anything else ignores it, and the next
+message drops it. The conversation's own backend writes it, with the
+conversation's model, in one more request per answer without tools: an
+API backend in one call, the coding agent in a short run of its own
+(a few seconds, counted in its usage). The request carries the end of
+the conversation: what you and the assistant said, up to 8,000
+characters, without the tools' results. Only an answer you are looking
+at gets one: with the sidebar closed nothing is asked, nor after an
+answer that was stopped or failed. Each backend has its own switch,
+**Suggest what to say next**, on by default: the installation's on the
+Admin page's [**Assistant**](app:/admin?admin_tab=assistant) page, a
+tenant's own API backends on the tenant's Assistant card.
 
 ## Suggest in the Text layouts
 

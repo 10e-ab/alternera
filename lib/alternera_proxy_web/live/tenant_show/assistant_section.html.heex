@@ -354,6 +354,27 @@
                 </:more>
               </.setting_row>
 
+              <.setting_row
+                id={"tenant-assistant-#{id}-suggest-next-row"}
+                field={"#{id}_suggest_next"}
+                changed={@changed}
+              >
+                <.input
+                  id={"tenant-assistant-#{id}-suggest-next"}
+                  type="checkbox"
+                  field={@form[:"#{id}_suggest_next"]}
+                  label="Suggest what to say next"
+                />
+                <:help>After each answer, a short suggested reply under the message box.</:help>
+                <:more>
+                  <p>
+                    One more request to this backend per answer, with the end of the conversation:
+                    what the member and the assistant said, no tool results. Tab puts the
+                    suggestion in the message box.
+                  </p>
+                </:more>
+              </.setting_row>
+
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <.setting_row
                   :for={

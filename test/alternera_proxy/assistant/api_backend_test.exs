@@ -83,7 +83,7 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     end)
   end
 
-  defp open(ctx, backend, script, config \\ %{}) do
+  defp open(ctx, backend, script, config \\ %{}, server_opts \\ []) do
     fake = FakeModelApi.start(script)
 
     {:ok, conversation} =
@@ -92,9 +92,10 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ConversationServer.topic(conversation.id))
 
     {:ok, server} =
-      Conversations.open(conversation.id,
-        turn_opts: [batch_ms: 20],
-        api_config: Map.put(config, :base_url, fake.url)
+      Conversations.open(
+        conversation.id,
+        [turn_opts: [batch_ms: 20], api_config: Map.put(config, :base_url, fake.url)] ++
+          server_opts
       )
 
     on_exit(fn ->
@@ -610,6 +611,95 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     assert card.target =~ id
     :ok = Permissions.answer(conversation.id, card.req_id, :deny, ctx.admin)
     await_turn()
+  end
+
+  describe "the suggested next message" do
+    # The suggestion asks the installation's backend settings, not the
+    # server's test `api_config`: the fake's address goes in both.
+    defp suggest_on(fake, extra \\ %{}) do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{
+          "openai_api" =>
+            Map.merge(%{"enabled" => true, "model" => "m", "base_url" => fake.url}, extra)
+        },
+        anthropic_api_key_set?: true,
+        openai_api_key_set?: true
+      })
+    end
+
+    defp open_suggesting(ctx, script),
+      do: open(ctx, "openai_api", script, %{}, suggest?: true)
+
+    test "after an answer, with a sidebar attached, one request; the snapshot keeps it", ctx do
+      {_conversation, server, fake} =
+        open_suggesting(ctx, [{:text, "Done. Shall I add a spy?"}, {:text, "Yes, add a spy"}])
+
+      suggest_on(fake)
+      {:ok, %{suggestion: nil}} = ConversationServer.attach(server, self())
+
+      :ok = ConversationServer.send_message(server, "add a header", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+      assert_receive {:assistant, _, {:suggestion, "Yes, add a spy"}}, 5_000
+
+      [_turn, suggestion] = FakeModelApi.requests(fake)
+      refute Map.has_key?(suggestion, "tools")
+      [system, user] = suggestion["messages"]
+      assert system["content"] =~ "would type"
+      assert user["content"] =~ "<assistant>\nDone. Shall I add a spy?\n</assistant>"
+
+      # A page change attaches again and shows it.
+      assert {:ok, %{suggestion: "Yes, add a spy"}} = ConversationServer.attach(server, self())
+    end
+
+    test "it runs on the conversation's picked model", ctx do
+      {_conversation, server, fake} =
+        open_suggesting(ctx, [{:text, "Done."}, {:text, "Thanks"}])
+
+      suggest_on(fake, %{"models" => ["m", "picked"]})
+      :ok = ConversationServer.set_model(server, ctx.admin, "picked")
+      {:ok, _snapshot} = ConversationServer.attach(server, self())
+
+      :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+      await_turn()
+      assert_receive {:assistant, _, {:suggestion, "Thanks"}}, 5_000
+      assert [_turn, %{"model" => "picked"}] = FakeModelApi.requests(fake)
+    end
+
+    test "the next turn drops it", ctx do
+      {_conversation, server, fake} =
+        open_suggesting(ctx, [{:text, "One."}, {:text, "Next"}, {:text, "Two."}, {:text, ""}])
+
+      suggest_on(fake)
+      {:ok, _snapshot} = ConversationServer.attach(server, self())
+
+      :ok = ConversationServer.send_message(server, "first", ctx.admin)
+      await_turn()
+      assert_receive {:assistant, _, {:suggestion, "Next"}}, 5_000
+
+      :ok = ConversationServer.send_message(server, "second", ctx.admin)
+      await_turn()
+
+      # An empty answer is no suggestion; the first one is gone.
+      assert_eventually(fn -> length(FakeModelApi.requests(fake)) == 4 end)
+      refute_receive {:assistant, _, {:suggestion, _}}, 200
+      assert {:ok, %{suggestion: nil}} = ConversationServer.attach(server, self())
+    end
+
+    test "with no sidebar attached, or the backend's switch off, nothing is asked", ctx do
+      {_conversation, server, fake} = open_suggesting(ctx, [{:text, "One."}, {:text, "Two."}])
+      suggest_on(fake)
+
+      :ok = ConversationServer.send_message(server, "first", ctx.admin)
+      await_turn()
+
+      suggest_on(fake, %{"suggest_next" => false})
+      {:ok, _snapshot} = ConversationServer.attach(server, self())
+      :ok = ConversationServer.send_message(server, "second", ctx.admin)
+      await_turn()
+
+      refute_receive {:assistant, _, {:suggestion, _}}, 300
+      assert length(FakeModelApi.requests(fake)) == 2
+    end
   end
 
   test "OpenAI-compatible: the same loop, with its own message format", ctx do

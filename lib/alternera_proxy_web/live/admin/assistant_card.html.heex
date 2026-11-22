@@ -419,6 +419,37 @@
               </:more>
             </.setting_row>
 
+            <.setting_row
+              id={"system-assistant-backend-#{id}-suggest-next-row"}
+              field={"#{id}_suggest_next"}
+              changed={@assistant_changed}
+            >
+              <%!-- The hidden "false" is what an unticked box sends. --%>
+              <input
+                type="hidden"
+                name={@assistant_form[:"#{id}_suggest_next"].name}
+                value="false"
+              />
+              <.alternera_checkbox
+                id={"system-assistant-backend-#{id}-suggest-next"}
+                name={@assistant_form[:"#{id}_suggest_next"].name}
+                label="Suggest what to say next"
+                checked={@assistant_form[:"#{id}_suggest_next"].value != "false"}
+              />
+              <:help>After each answer, a short suggested reply under the message box.</:help>
+              <:more>
+                <p>
+                  One more request per answer, with the end of the conversation: what the user
+                  and the assistant said, no tool results. Tab puts the suggestion in the
+                  message box.
+                  <span :if={id == "claude_code"}>
+                    The coding agent answers it in a run of its own, without tools, so each
+                    suggestion takes a few seconds and counts toward its usage.
+                  </span>
+                </p>
+              </:more>
+            </.setting_row>
+
             <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <.setting_row
                 :for={

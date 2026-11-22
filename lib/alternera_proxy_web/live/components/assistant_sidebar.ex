@@ -36,7 +36,13 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
 
   The component's own events: stop, permission (allow, allow in this
   session, deny), remove from the queue and resume it, new, open and delete
-  conversation, and the conversation list toggle.
+  conversation, the conversation list toggle, and `history`, which replies
+  with what the user sent before (`Message.history/1`) for the message
+  box's Up and Down.
+
+  The suggested next message the conversation's server sends
+  (`{:suggestion, text}`, in the snapshot too) goes to the AssistantInput
+  hook as `assistant:suggestion`; a turn that starts drops it.
   """
 
   use AlterneraProxyWeb, :live_component
@@ -65,6 +71,11 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   # message taken back to edit brings its attachments back as
   # `:held_attachments`, kept here rather than sent to the browser again.
   @upload :assistant_attachments
+  # How many sent messages Up reaches back through, the longest one it
+  # brings back, and the most the reply carries in all.
+  @history_entries 100
+  @history_entry_bytes 16_384
+  @history_bytes 262_144
 
   @impl true
   def mount(socket) do
@@ -75,6 +86,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
      |> assign(:conversations, [])
      |> assign(:show_list?, false)
      |> assign(:new_conversation_at, nil)
+     |> assign(:suggestion, nil)
      |> reset_conversation()
      |> assign(:form, to_form(%{"text" => ""}, as: :assistant))
      |> assign(:held_attachments, [])
@@ -102,6 +114,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:next_effort, nil)
     |> assign(:next_permission_mode, nil)
     |> assign(:notice, nil)
+    |> put_suggestion(nil)
   end
 
   @impl true
@@ -231,6 +244,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       |> assign(:pending, snapshot.pending_permission)
       |> assign(:queue, snapshot.queue)
       |> assign(:background, Map.get(snapshot, :background, []))
+      |> put_suggestion(Map.get(snapshot, :suggestion))
     else
       {:error, error} ->
         Logger.error(
@@ -254,10 +268,13 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:streamed_text, "")
     |> assign(:notice, nil)
     |> assign(:background, [])
+    |> put_suggestion(nil)
     |> upsert(row)
   end
 
   defp apply_event(socket, {:message, _turn_id, row}), do: upsert(socket, row)
+
+  defp apply_event(socket, {:suggestion, text}), do: put_suggestion(socket, text)
   defp apply_event(socket, {:message_updated, _turn_id, row}), do: upsert(socket, row)
 
   defp apply_event(socket, {:permission_requested, card}), do: assign(socket, :pending, card)
@@ -306,6 +323,29 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   end
 
   defp apply_event(socket, _event), do: socket
+
+  # The newest `texts` whose sizes add up to `limit` bytes at most.
+  defp within_bytes(texts, limit) do
+    texts
+    |> Enum.reduce_while({[], 0}, fn text, {kept, total} ->
+      total = total + byte_size(text)
+      if total > limit, do: {:halt, {kept, total}}, else: {:cont, {[text | kept], total}}
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  # The suggested next message (`ConversationServer`): the AssistantInput
+  # hook shows it in the empty box and Tab takes it; the hint names Tab.
+  defp put_suggestion(socket, text) do
+    if Map.get(socket.assigns, :suggestion) == text do
+      socket
+    else
+      socket
+      |> assign(:suggestion, text)
+      |> push_event("assistant:suggestion", %{text: text})
+    end
+  end
 
   defp upsert(socket, nil), do: socket
 
@@ -662,6 +702,33 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       end
 
     {:noreply, socket}
+  end
+
+  # The message box's Up/Down history (the AssistantInput hook asks on the
+  # first Up): what the user sent, newest first, across their
+  # conversations, each text once. A message longer than
+  # `@history_entry_bytes` (a pasted log) is left out, and the reply stops
+  # at `@history_bytes`, so it stays small on the socket. A failed read is
+  # an empty history.
+  def handle_event("history", _params, socket) do
+    user = socket.assigns.current_user
+
+    entries =
+      case Message.history(actor: user) do
+        {:ok, rows} ->
+          rows
+          |> Enum.map(& &1.text)
+          |> Enum.reject(&(byte_size(&1) > @history_entry_bytes))
+          |> Enum.uniq()
+          |> Enum.take(@history_entries)
+          |> within_bytes(@history_bytes)
+
+        {:error, error} ->
+          Logger.error("[Assistant] history of user #{user.id} not read: #{inspect(error)}")
+          []
+      end
+
+    {:reply, %{entries: entries}, socket}
   end
 
   # The upload form's change: the entries are checked as they upload
@@ -1285,7 +1352,8 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
                  value back whenever the box is not focused (a click on a
                  permission card's button, a streamed answer). The
                  AssistantInput hook owns the value: it keeps the draft across
-                 pages and clears it once a message is sent. --%>
+                 pages and clears it once a message is sent. phx-target sends
+                 the hook's `history` request to this component. --%>
             <.attachment_strip
               upload={@uploads.assistant_attachments}
               held={@held_attachments}
@@ -1300,6 +1368,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               aria-label="Message to the assistant"
               phx-hook="AssistantInput"
               phx-update="ignore"
+              phx-target={@myself}
               class="alternera-input block w-full min-h-[7rem] max-h-[40vh] overflow-y-auto resize-y leading-6 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 text-sm"
             >{Phoenix.HTML.Form.normalize_value("textarea", @form[:text].value)}</textarea>
             <div class="flex items-center justify-end gap-2">
@@ -1316,7 +1385,17 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
                 <.icon name="hero-paper-clip" class="w-4 h-4" />
               </button>
               <p id="assistant-input-hint" class="mr-auto text-xs text-gray-500 dark:text-gray-400">
-                Enter to {if @turn_id, do: "queue", else: "send"}, Shift+Enter for a new line
+                <%!-- Hidden by CSS once the box holds text, where Tab moves on
+                     (`.alternera-suggestion-hint` in app.css). --%>
+                <span
+                  :if={@suggestion && !@turn_id}
+                  id="assistant-suggestion-hint"
+                  class="alternera-suggestion-hint"
+                >
+                  Tab takes the suggestion ·
+                </span>
+                Enter to {if @turn_id, do: "queue", else: "send"}, Shift+Enter for a new line,
+                ↑ for history
               </p>
               <.alternera_button type="submit" id="assistant-send" size="sm">
                 {if @turn_id, do: "Queue", else: "Send"}

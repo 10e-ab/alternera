@@ -32,6 +32,10 @@ config :alternera_proxy,
 config :alternera_proxy,
   assistant_executable: Path.expand("../test/support/fake_agent/fake_agent.sh", __DIR__)
 
+# No suggested next message after a test's turns (an extra request or agent
+# run each); the tests of it open their server with `suggest?: true`.
+config :alternera_proxy, assistant_suggest_next: false
+
 # Boot-time local-target seeding (027) would commit OUTSIDE the ExUnit
 # sandbox and leak a row into the test DB — seeder tests call seed/1 directly.
 config :alternera_proxy, observatory_seed_local_target: false

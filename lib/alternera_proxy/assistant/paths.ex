@@ -29,6 +29,13 @@ defmodule AlterneraProxy.Assistant.Paths do
   @spec scratch_dir() :: String.t()
   def scratch_dir, do: Path.expand(Path.join(assistant_dir(), "scratch"))
 
+  @doc """
+  The folder the coding agent's one-shot suggestion runs read their prompt
+  from (`Agent.Claude.suggest/5`), one short-lived file per run.
+  """
+  @spec suggest_dir() :: String.t()
+  def suggest_dir, do: Path.expand(Path.join(assistant_dir(), "suggest"))
+
   @doc "The file one turn's prompt line is read from."
   @spec stdin_path(String.t()) :: String.t()
   def stdin_path(turn_id),

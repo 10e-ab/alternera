@@ -310,6 +310,9 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
     shared =
       Map.new(Backends.ids(), &{"#{&1}_shared", to_string(Backends.shared?(&1))})
+      |> Map.merge(
+        Map.new(Backends.ids(), &{"#{&1}_suggest_next", to_string(Backends.suggest_next?(&1))})
+      )
 
     default_record_tenant_id = (socket.assigns.tenant && socket.assigns.tenant.id) || ""
 
@@ -643,7 +646,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
               "tools" => trimmed(params["anthropic_api_tools"]),
               "models" => model_list(params["anthropic_api_models"])
             }
-            |> Map.merge(Backends.attachment_params(params, "anthropic_api")),
+            |> Map.merge(Backends.attachment_params(params, "anthropic_api"))
+            |> Map.merge(Backends.suggest_next_params(params, "anthropic_api")),
             prompt_caching(params["anthropic_api_prompt_caching"])
           )
         )
@@ -663,6 +667,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
             "models" => model_list(params["openai_api_models"])
           }
           |> Map.merge(Backends.attachment_params(params, "openai_api"))
+          |> Map.merge(Backends.suggest_next_params(params, "openai_api"))
         )
       )
 
@@ -733,6 +738,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
         "extra_dirs" => extra_dirs
       })
       |> Map.merge(Backends.attachment_params(params, "claude_code"))
+      |> Map.merge(Backends.suggest_next_params(params, "claude_code"))
 
     case Map.fetch(params, "claude_code_executable") do
       {:ok, path} -> Map.put(config, "executable", trimmed(path))

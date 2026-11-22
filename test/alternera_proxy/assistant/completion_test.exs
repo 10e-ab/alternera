@@ -11,7 +11,9 @@ defmodule AlterneraProxy.Assistant.CompletionTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Assistant.Agent.Claude
   alias AlterneraProxy.Assistant.Completion
+  alias AlterneraProxy.Assistant.Paths
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.FakeModelApi
   alias AlterneraProxy.SystemSettings
@@ -163,5 +165,115 @@ defmodule AlterneraProxy.Assistant.CompletionTest do
   test "a code fence around the answer is taken off" do
     assert Completion.clean("```\nfoo: 1\n```\n") == "foo: 1"
     assert Completion.clean("plain: text") == "plain: text"
+  end
+
+  describe "next_message/3" do
+    defp row(kind, text), do: %{kind: kind, text: text}
+
+    defp conversation(tenant, backend \\ "openai_api"),
+      do: %{backend: backend, tenant_id: tenant.id, model: nil}
+
+    test "asks the conversation's backend with what the user and the assistant said, one line back",
+         %{tenant: tenant, admin: admin} do
+      fake = FakeModelApi.start([{:text, "Suggestion: \"Yes, add a spy for it\"\n\nmore"}])
+      backends(%{"openai_api" => %{"enabled" => true, "model" => "m", "base_url" => fake.url}})
+
+      assert Completion.next_message_available?(admin, conversation(tenant))
+
+      rows = [
+        row(:user, "Make a pipeline that adds a header"),
+        %{kind: :tool_call, text: nil},
+        row(:assistant, "Done. Shall I add a spy that checks it?"),
+        %{kind: :result, text: "ok"}
+      ]
+
+      assert {:ok, "Yes, add a spy for it"} =
+               Completion.next_message(admin, conversation(tenant), rows)
+
+      assert [body] = FakeModelApi.requests(fake)
+      refute Map.has_key?(body, "tools")
+      [system, user] = body["messages"]
+      assert system["content"] =~ "would type"
+
+      assert user["content"] ==
+               "<user>\nMake a pipeline that adds a header\n</user>\n\n" <>
+                 "<assistant>\nDone. Shall I add a spy that checks it?\n</assistant>"
+    end
+
+    test "a long conversation sends its newest rows whole, never half a row",
+         %{tenant: tenant, admin: admin} do
+      fake = FakeModelApi.start([{:text, "Next"}])
+      backends(%{"openai_api" => %{"enabled" => true, "model" => "m", "base_url" => fake.url}})
+
+      rows = for n <- 1..6, do: row(:user, "#{n} " <> String.duplicate("x", 1_990))
+
+      assert {:ok, "Next"} = Completion.next_message(admin, conversation(tenant), rows)
+
+      [body] = FakeModelApi.requests(fake)
+      content = List.last(body["messages"])["content"]
+      assert String.length(content) <= 8_000
+      assert String.starts_with?(content, "<user>\n4 ")
+      assert String.ends_with?(content, "</user>")
+    end
+
+    test "nothing said yet asks nothing", %{tenant: tenant, admin: admin} do
+      fake = FakeModelApi.start([])
+      backends(%{"openai_api" => %{"enabled" => true, "model" => "m", "base_url" => fake.url}})
+
+      assert {:ok, ""} =
+               Completion.next_message(admin, conversation(tenant), [%{kind: :result, text: "x"}])
+
+      assert FakeModelApi.requests(fake) == []
+    end
+
+    test "the backend's own switch turns it off; the Text layouts' switches do not",
+         %{tenant: tenant, admin: admin} do
+      backends(%{"openai_api" => %{"enabled" => true, "model" => "m", "suggest_next" => false}})
+      refute Completion.next_message_available?(admin, conversation(tenant))
+
+      backends(%{"openai_api" => %{"enabled" => true, "model" => "m"}})
+      {:ok, _config} = TenantConfig.put(tenant.id, %{pipeline_suggestions: false}, admin)
+      assert Completion.next_message_available?(admin, conversation(tenant))
+    end
+
+    test "a backend not offered to the user gets none", %{tenant: tenant, admin: admin} do
+      backends(%{"openai_api" => %{"enabled" => false}})
+      refute Completion.next_message_available?(admin, conversation(tenant))
+    end
+
+    test "the coding agent answers in a one-shot run without tools or session",
+         %{tenant: tenant, admin: admin} do
+      dir = Path.join(System.tmp_dir!(), "suggest_#{System.unique_integer([:positive])}")
+      on_exit(fn -> File.rm_rf(dir) end)
+
+      put_env(
+        :storage_paths,
+        Keyword.put(Application.get_env(:alternera_proxy, :storage_paths), :assistant_dir, dir)
+      )
+
+      assert Completion.next_message_available?(admin, conversation(tenant, "claude_code"))
+
+      assert {:ok, "Run the fake check again"} =
+               Completion.next_message(admin, conversation(tenant, "claude_code"), [
+                 row(:user, "hi")
+               ])
+
+      # The conversation came on stdin (the fake answers only then), never
+      # on the command line, and its file is gone.
+      argv = Claude.suggest_argv("SYSTEM", "sonnet")
+      assert ["-p", "--output-format", "text", "--tools", "" | _] = argv
+      assert "--no-session-persistence" in argv
+      assert "--strict-mcp-config" in argv
+      assert Enum.take(argv, -2) == ["--model", "sonnet"]
+      assert File.ls!(Paths.suggest_dir()) == []
+      assert File.stat!(Paths.suggest_dir()).mode |> Bitwise.band(0o777) == 0o700
+    end
+
+    test "the answer is one line, without a label or quotes, and not too long" do
+      assert Completion.clean_line("  \"Run the tests\"  ") == "Run the tests"
+      assert Completion.clean_line("You: check the logs\nand more") == "check the logs"
+      assert Completion.clean_line("") == ""
+      assert Completion.clean_line(String.duplicate("a", 201)) == ""
+    end
   end
 end
