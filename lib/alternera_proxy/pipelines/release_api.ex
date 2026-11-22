@@ -256,14 +256,15 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   defp done_text({:required, true}), do: "released API definitions were required"
   defp done_text({:required, false}), do: "released API definitions were no longer required"
 
-  # The newest release activated, as `list/2` and the Releases tab call the
-  # active one, read alone.
+  # The release activated last, as `list/2` and the Releases tab call the
+  # active one, read alone. By `activated_at`, not `number`: a ready
+  # release activated after a newer one is the live one.
   defp active_release(%{release_control: false}, _context), do: {:ok, nil}
 
   defp active_release(tenant, context) do
     PipelineRelease
     |> Ash.Query.filter(not is_nil(activated_at))
-    |> Ash.Query.sort(number: :desc)
+    |> Ash.Query.sort(activated_at: :desc)
     |> Ash.Query.limit(1)
     |> Ash.read_one(actor: context.actor, tenant: tenant.id)
     |> case do
@@ -313,8 +314,13 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   end
 
   # The active release is the newest one activated, as the Releases tab says.
+  # The release activated last, as the Releases tab reads it: the highest
+  # number activated is not it once an older ready release is activated.
   defp current_id(releases) do
-    case Enum.find(releases, & &1.activated_at) do
+    releases
+    |> Enum.filter(& &1.activated_at)
+    |> Enum.max_by(& &1.activated_at, DateTime, fn -> nil end)
+    |> case do
       nil -> nil
       release -> release.id
     end

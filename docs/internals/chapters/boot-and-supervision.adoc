@@ -586,3 +586,11 @@ when missing. The steps after the CA row is saved are best effort
 (`ActivateTenantCertificateExclusively`), so a missing `SettingsCache` shows
 as an error in the log, not as a failed seed. A failed seed logs the error and
 exits non-zero.
+
+`AlterneraProxy.Release.mint_api_key/2` is the stopped release's way to a
+first API key for the command-line client: it starts the repos as the password
+reset beside it does and calls `AlterneraProxy.Admin.mint_api_key/2`, which a
+running node takes over `rpc`. It mints a `super_admin` key named
+`alternera cli (console)` for the one super admin (an email is required when
+there are several), valid for 30 days unless told otherwise (at most 365),
+prints it once and raises on failure so that `eval` exits non-zero.

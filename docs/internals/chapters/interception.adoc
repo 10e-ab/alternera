@@ -6454,6 +6454,9 @@ checked for draft links while released definitions are required, so a
 requirement being turned off is switched first and one being turned on last.
 The two are separate writes; when the second fails after the first, the error
 names what was changed.
+The active release in its answers is the one activated last (latest
+`activated_at`), as on the Releases tab, not the highest number: a ready
+release activated after a newer one is the live one.
 `pinned_tests` is not public and leaves only through the export.
 
 A compiled version holds the set it was built from, so after a release

@@ -115,7 +115,13 @@ defmodule AlterneraProxyWeb.SystemController do
   GET /api/system/health
   """
   def health(conn, _params) do
-    json(conn, %{status: "ok", timestamp: DateTime.utc_now() |> DateTime.to_iso8601()})
+    json(conn, %{
+      status: "ok",
+      timestamp: DateTime.utc_now() |> DateTime.to_iso8601(),
+      # The command-line client compares it with its own and warns when
+      # they differ: neither side keeps compatibility with another version.
+      version: to_string(Application.spec(:alternera_proxy, :vsn))
+    })
   end
 
   @doc """

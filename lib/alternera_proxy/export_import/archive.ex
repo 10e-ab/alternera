@@ -10,7 +10,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.ExportImport.ApiDefinitionImport
-  alias AlterneraProxy.ExportImport.{Exporter, Format, StepFiles}
+  alias AlterneraProxy.ExportImport.{Exporter, Format, StepFiles, TenantResources}
   alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Testing.TestMasking
   alias AlterneraProxy.YamlValues
@@ -63,6 +63,12 @@ defmodule AlterneraProxy.ExportImport.Archive do
   `meta.yaml`'s `requires`, which then names each variable with its kind
   and uses only, as it always names a secret.
 
+  `tenant_resources:` (default none) is `%{group => [document]}` from
+  `TenantResources.export/1` (format version 17): the tenant's
+  environments, variables, reverse sites and proxy users, each written to
+  `<group>/<name>.yaml` (`TenantResources.entry_name/2`). Export All passes
+  them.
+
   The files the pipelines' steps pin (a WebAssembly module step's
   module, format version 16) travel as `files/<plugin>/<digest>.<ext>`
   (`StepFiles`), whatever `scope` is.
@@ -97,6 +103,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
     schemas = opts |> Keyword.get(:schemas, []) |> Enum.map(&Exporter.export_schema/1)
     api_definitions = export_api_definitions(Keyword.get(opts, :api_definitions, []), tenant.id)
+    tenant_resources = Keyword.get(opts, :tenant_resources, %{})
 
     # Each pipeline as its file holds it, with its triggers: the
     # manifest in `meta.yaml` reads their variables too.
@@ -114,14 +121,16 @@ defmodule AlterneraProxy.ExportImport.Archive do
         "format_version" => Format.current_version(),
         "exported_at" => DateTime.utc_now() |> DateTime.to_iso8601(),
         "source_tenant" => tenant_name,
-        "resource_counts" => %{
-          "tests" => length(tests),
-          "pipelines" => length(pipelines),
-          "recipes" => length(recipes),
-          "schemas" => length(schemas),
-          "api_definitions" => length(api_definitions),
-          "settings" => if(include_settings, do: 1, else: 0)
-        }
+        "resource_counts" =>
+          %{
+            "tests" => length(tests),
+            "pipelines" => length(pipelines),
+            "recipes" => length(recipes),
+            "schemas" => length(schemas),
+            "api_definitions" => length(api_definitions),
+            "settings" => if(include_settings, do: 1, else: 0)
+          }
+          |> Map.merge(resource_counts(tenant_resources))
       }
       |> mark_masked(scope)
       |> Exporter.with_requires(
@@ -184,6 +193,23 @@ defmodule AlterneraProxy.ExportImport.Archive do
         {[{filename, Exporter.to_yaml(definition)} | acc_files], MapSet.put(used, filename)}
       end)
 
+    # Environments, variables, reverse sites and proxy users, named as
+    # schemas are.
+    {files, used} =
+      for group <- TenantResources.groups(),
+          doc <- Map.get(tenant_resources, group, []),
+          reduce: {files, used} do
+        {acc_files, used} ->
+          entry =
+            group
+            |> TenantResources.entry_name(doc)
+            |> String.replace("/", "__")
+            |> sanitize_filename()
+
+          filename = unique_filename("#{TenantResources.directory(group)}/#{entry}.yaml", used)
+          {[{filename, Exporter.to_yaml(doc)} | acc_files], MapSet.put(used, filename)}
+      end
+
     # Tests (organized by type)
     {files, bodies, _used} =
       Enum.reduce(tests, {files, %{}, used}, &add_test_entry(&1, &2, scope))
@@ -208,6 +234,16 @@ defmodule AlterneraProxy.ExportImport.Archive do
         Logger.error("Failed to create ZIP archive: #{inspect(reason)}")
         {:error, "Failed to create archive: #{inspect(reason)}"}
     end
+  end
+
+  # Counted only in an archive that carries the groups (Export All), so a
+  # tests or pipelines export reads as it did before format 17.
+  defp resource_counts(resources) when map_size(resources) == 0, do: %{}
+
+  defp resource_counts(resources) do
+    Map.new(TenantResources.groups(), fn group ->
+      {TenantResources.directory(group), length(Map.get(resources, group, []))}
+    end)
   end
 
   defp only_sections(settings, nil), do: settings
@@ -280,6 +316,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
     recipes: [map],
     schemas: [map],
     api_definitions: [map],
+    tenant_resources: %{group => [map]},   # format 17, `TenantResources`
     routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
     bodies: %{hash => binary}
   }
@@ -379,7 +416,8 @@ defmodule AlterneraProxy.ExportImport.Archive do
   defp yaml_entry?(filename) do
     (String.starts_with?(filename, "pipelines/") or String.starts_with?(filename, "tests/") or
        String.starts_with?(filename, "recipes/") or String.starts_with?(filename, "schemas/") or
-       String.starts_with?(filename, "api_definitions/")) and
+       String.starts_with?(filename, "api_definitions/") or
+       Enum.any?(TenantResources.groups(), &String.starts_with?(filename, "#{&1}/"))) and
       String.ends_with?(filename, ".yaml")
   end
 
@@ -474,6 +512,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
       recipes: [],
       schemas: [],
       api_definitions: [],
+      tenant_resources: %{},
       bodies: %{},
       files: %{}
     }
@@ -508,7 +547,11 @@ defmodule AlterneraProxy.ExportImport.Archive do
     "tests" => :tests,
     "recipes" => :recipes,
     "schemas" => :schemas,
-    "api_definitions" => :api_definitions
+    "api_definitions" => :api_definitions,
+    "environments" => {:tenant_resources, :environments},
+    "variables" => {:tenant_resources, :tenant_variables},
+    "reverse_sites" => {:tenant_resources, :reverse_sites},
+    "proxy_users" => {:tenant_resources, :proxy_users}
   }
 
   defp classify_and_parse(filename, content, acc) do
@@ -535,6 +578,21 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
       {:error, reason} ->
         Logger.warning("Failed to parse YAML for #{key}: #{inspect(reason)}")
+        acc
+    end
+  end
+
+  defp parse_yaml_into_list(content, acc, {:tenant_resources, group}) do
+    case YamlValues.parse(content) do
+      {:ok, parsed} ->
+        update_in(
+          acc,
+          [:tenant_resources],
+          &Map.update(&1, group, [parsed], fn l -> [parsed | l] end)
+        )
+
+      {:error, reason} ->
+        Logger.warning("Failed to parse YAML entry for #{group}: #{inspect(reason)}")
         acc
     end
   end

@@ -15,6 +15,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.ExportImport.ApiDefinitionImport
   alias AlterneraProxy.ExportImport.{Archive, Exporter, Format, Hooks, Refusals, StepFiles}
+  alias AlterneraProxy.ExportImport.TenantResources
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinitions
@@ -1115,6 +1116,17 @@ defmodule AlterneraProxy.ExportImport.Importer do
   document refers to (`ApiDefinitionImport.apply/5`), matched by its name
   as a schema is; one whose reverse site this tenant has not got is
   refused with that reason.
+
+  Environments, variables, reverse sites and proxy users (format version
+  17) are written before anything else, in that order
+  (`TenantResources.apply/6`), each matched by its name (a variable by its
+  environment and key, a proxy user by its display name);
+  `:include_environments`, `:include_variables`, `:include_reverse_sites`
+  and `:include_proxy_users` leave a group out. `:secrets` holds the
+  values of the file's secret variables by name (`"KEY"`, or
+  `"<environment>/KEY"`): one the tenant has keeps its stored value when
+  none is given, and a new one without a value is refused. A proxy user
+  created here is then found by the name the file's pipelines give it.
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
@@ -1158,6 +1170,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         files: StepFiles.empty_results()
       }
 
+      results = Map.merge(TenantResources.empty_results(), results)
+
       include_tests = Keyword.get(opts, :include_tests, true)
       include_pipelines = Keyword.get(opts, :include_pipelines, true)
       include_settings = Keyword.get(opts, :include_settings, true)
@@ -1174,7 +1188,21 @@ defmodule AlterneraProxy.ExportImport.Importer do
           do: following_namespaces(parsed),
           else: MapSet.new()
 
-      # First: a pipeline's save refuses a reference to a schema the tenant
+      # First: the definitions refer to reverse sites, the pipelines to
+      # sites, proxy users and variables (`TenantResources`).
+      results =
+        TenantResources.apply(
+          results,
+          included_resources(parsed, opts),
+          tenant_id,
+          mode,
+          actor,
+          Keyword.get(opts, :secrets)
+        )
+
+      parsed = remap_new_proxy_users(parsed, results, tenant_id)
+
+      # Then: a pipeline's save refuses a reference to a schema the tenant
       # does not have, and a test's schema assertion reads them too.
       results =
         if include_schemas,
@@ -1228,6 +1256,34 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {:ok, results}
     end
   end
+
+  @resource_includes [
+    environments: :include_environments,
+    tenant_variables: :include_variables,
+    reverse_sites: :include_reverse_sites,
+    proxy_users: :include_proxy_users
+  ]
+
+  # The file's environments, variables, reverse sites and proxy users, each
+  # group dropped whose `:include_*` option is false.
+  defp included_resources(parsed, opts) do
+    resources = Map.get(parsed, :tenant_resources) || %{}
+
+    Enum.reduce(@resource_includes, resources, fn {group, option}, acc ->
+      if Keyword.get(opts, option, true), do: acc, else: Map.delete(acc, group)
+    end)
+  end
+
+  # A proxy user the import has just created is found by the name a
+  # pipeline's step or access block gives it, as one the tenant had is
+  # (`to_flow/2`).
+  defp remap_new_proxy_users(parsed, %{proxy_users: %{created: created}}, tenant_id)
+       when created > 0 do
+    users = proxy_users_by_name(parsed.pipelines, tenant_id)
+    %{parsed | pipelines: Enum.map(parsed.pipelines, &remap_proxy_users(&1, users))}
+  end
+
+  defp remap_new_proxy_users(parsed, _results, _tenant_id), do: parsed
 
   # `keep_access: true`: a pipeline this tenant has keeps the groups, proxy
   # users and scopes it has here, whatever the file says. A new one takes
@@ -1710,6 +1766,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     api_definitions = Enum.map(api_definitions, &read_source(&1, "document"))
 
+    {tenant_resources, resource_errors} = tenant_resource_documents(archive)
+
     old_rule_errors =
       if Map.get(archive, :routing_rules?, false), do: [@routing_rules_refusal], else: []
 
@@ -1727,14 +1785,33 @@ defmodule AlterneraProxy.ExportImport.Importer do
       recipes: recipes,
       schemas: schemas,
       api_definitions: api_definitions,
+      tenant_resources: tenant_resources,
       requires: if(is_map(meta), do: meta["requires"]),
       errors:
         old_rule_errors ++
           test_errors ++
           pipeline_errors ++
-          recipe_errors ++ schema_errors ++ definition_errors ++ settings_errors
+          recipe_errors ++
+          schema_errors ++ definition_errors ++ resource_errors ++ settings_errors
     }
     |> carry_files(StepFiles.from_entries(Map.get(archive, :files, %{})))
+  end
+
+  # Each group's entries (`TenantResources`, format 17), checked as the
+  # other groups' are.
+  defp tenant_resource_documents(archive) do
+    resources = Map.get(archive, :tenant_resources, %{})
+
+    Enum.reduce(TenantResources.groups(), {%{}, []}, fn group, {docs, errors} ->
+      kind =
+        group
+        |> TenantResources.directory()
+        |> String.replace("_", " ")
+        |> String.trim_trailing("s")
+
+      {kept, group_errors} = resources |> Map.get(group, []) |> Enum.reverse() |> documents(kind)
+      {Map.put(docs, group, kept), errors ++ group_errors}
+    end)
   end
 
   # YAML carries whatever the author wrote. An archive entry that parses to a
@@ -2070,6 +2147,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
         mode
       )
 
+    # Environments, variables, reverse sites and proxy users (format 17).
+    {resource_summary, resource_changes, resource_errors, resource_warnings, secrets} =
+      parsed
+      |> included_resources(opts)
+      |> TenantResources.preview(tenant_id, mode, secrets: Keyword.get(opts, :secrets) || %{})
+
     # What the page left out is still listed, marked `left_out: true`, so
     # that it can be ticked back in; it is not counted and none of its
     # errors stand in the way.
@@ -2088,13 +2171,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
     errors =
       errors ++
         parsed.errors ++
+        resource_errors ++
         schema_errors ++
         definition_errors ++
         test_errors ++
         pipeline_errors ++ file_errors ++ recipe_errors ++ context_read_errors(refused)
 
     changes =
-      schema_changes ++ definition_changes ++ test_changes ++ pipeline_changes ++ recipe_changes
+      resource_changes ++
+        schema_changes ++ definition_changes ++ test_changes ++ pipeline_changes ++ recipe_changes
 
     warnings =
       warnings ++
@@ -2108,6 +2193,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
         unresolved_access_user_warnings(parsed.pipelines, tenant_id) ++
         landing_warnings(pipeline_changes) ++
         recipe_warnings ++
+        resource_warnings ++
         schema_warnings ++
         definition_warnings ++
         switch_warnings(parsed.settings)
@@ -2118,15 +2204,19 @@ defmodule AlterneraProxy.ExportImport.Importer do
       errors: errors,
       warnings: warnings,
       mode: mode,
-      summary: %{
-        tests: test_summary,
-        pipelines: pipeline_summary,
-        recipes: recipe_summary,
-        schemas: schema_summary,
-        api_definitions: definition_summary,
-        settings: settings_summary
-      },
+      summary:
+        Map.merge(resource_summary, %{
+          tests: test_summary,
+          pipelines: pipeline_summary,
+          recipes: recipe_summary,
+          schemas: schema_summary,
+          api_definitions: definition_summary,
+          settings: settings_summary
+        }),
       changes: changes,
+      # The secret variables the file names (`TenantResources.preview/4`):
+      # whether each has a value here or among `:secrets`.
+      secrets: secrets,
       # The files the pipelines' steps pin (`StepFiles.preview/3`):
       # `new?` for one the import stores.
       files: step_files,

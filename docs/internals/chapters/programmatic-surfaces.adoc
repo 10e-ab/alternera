@@ -858,7 +858,9 @@ session must stick to one node.
   the whole-cache one is a cast. `reset-rate-limits`
   resets only what belongs to the tenant; `AuthRateLimiter` is keyed by
   client address, so a per-tenant reset deliberately leaves it alone.
-  `health` needs only a valid key.
+  `health` needs only a valid key. It answers the application's
+  version (`Application.spec(:alternera_proxy, :vsn)`) beside its status,
+  which the command-line client compares with its own.
 * `TestController` under `/api/test` exposes test-mode configuration and
   data access for *remote* system tests and the Observatory runners,
   including minting a test identity on a tenant and serving a tenant's CA
@@ -1085,10 +1087,49 @@ session must stick to one node.
   (the upload's checks, compile, quota, per-tenant rate and switch,
   `StepFiles.store/5`), so a pipeline it skips or refuses stores none,
   and a refused file leaves the pipeline that pins it refused by its
-  save. It reports `files` (stored, unchanged, failed). The exporter covers
-  tests, pipelines, recipes, registry schemas, API definitions and
-  settings only; certificate material is
-  deliberately excluded. Input that starts with a ZIP signature is an archive and is
+  save. It reports `files` (stored, unchanged, failed). Format version 17
+  adds the tenant's environments, variables, reverse sites and proxy
+  users (`ExportImport.TenantResources`), which Export All passes to
+  `Archive.create_archive/4` as `tenant_resources:` (a map of group to
+  documents), one `environments/`, `variables/`, `reverse_sites/` or
+  `proxy_users/` entry each, counted in `resource_counts` only when there
+  are any. Every reference is by name: a variable's environment, a
+  site's server certificate, usage plans and trusted issuers, a proxy
+  user's usage plan and reverse sites. A secret variable's value is never
+  written and a proxy user's credentials are never carried. The group of
+  the variables is `:tenant_variables` inside the importer, whose
+  `:variables` key already holds the variables the pipelines need.
+  `Format.migrate/2` from 16 empties the document's `:tenant_resources`.
+  Apply writes the four groups first, in the order they refer to each
+  other, before the schemas, API definitions and pipelines, which refer to
+  sites and proxy users; when it created proxy users, the importer reads
+  the tenant's proxy users again before it re-points the pipelines' ids.
+  Each record is matched by its key (an environment's or site's name, a
+  variable's environment and key, a proxy user's display name), skipped
+  under `create_only`, `unchanged` when equal, and written otherwise;
+  two records sharing a key refuse the entry. Only the fields a document
+  states are compared and written (`TenantResources.stated/3`, a null
+  included), so a field it leaves out keeps its value: an export states
+  every field, and the command-line client's short `apply` documents are
+  no change when applied twice. A secret's value comes from the import's
+  `secrets` option (`"KEY"` or `"<environment>/KEY"`), the stored one is
+  kept when none is given, a supplied one equal to the stored one is no
+  change (`Variable.fetch_decrypted_value/1`), and a new secret without
+  one is a preview warning and an apply failure. A variable that leaves
+  out `secret` keeps the stored flag; a stored secret made plain without
+  a `value` is refused. Hostnames are claimed
+  across the installation, so the preview asks `ReverseSite`'s generic
+  action `:taken_hostname` (`ManageHostnames.taken_hostname/3`, the save's
+  collision rule read without its lock) and refuses a site whose name
+  another site holds, rather than leave it to Apply. Names a written site
+  of the same file gives up go in its `released` argument and do not
+  count; `check_hostnames/3` then orders the site writes so that a site
+  giving a name up is written before one claiming it, and refuses the
+  sites of a cycle (a swap), which no order can write. A name the tenant lacks is left unset
+  with a warning. Writes run as the actor when there is one.
+  `include_environments`, `include_variables`, `include_reverse_sites`
+  and `include_proxy_users` leave a group out. The exporter covers
+  nothing else; certificate material is deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB
   of declared size before inflating anything, then inflates each entry
@@ -1099,8 +1140,9 @@ session must stick to one node.
   some forty times a document's size in memory, so what reaches it is
   bounded too: `Importer` refuses a YAML file over 10 MB without parsing
   it, and `Archive` refuses an archive with a YAML entry (`meta.yaml`,
-  `settings.yaml`, anything under `pipelines/`, `tests/`, `recipes/`, `schemas/` or
-  `api_definitions/`) declared over
+  `settings.yaml`, anything under `pipelines/`, `tests/`, `recipes/`, `schemas/`,
+  `api_definitions/`, `environments/`, `variables/`, `reverse_sites/` or
+  `proxy_users/`) declared over
   1 MB. The exporter keeps those entries small, since a text body over
   64 KB and every binary body go to `bodies/`, and a step's file to
   `files/`. Both mount
@@ -1127,6 +1169,27 @@ session must stick to one node.
   a create or a change. Apply's results list each failed test and
   pipeline as `"<name>: <reason>"` under the group's `errors`, as the
   settings group already did.
+* `ApiKeySignInController` at `POST /api/auth/api-keys` (the
+  `:api_public` pipeline, no key) trades an email and password for a new
+  API key, how the command-line client signs in. It reads
+  `User.sign_in_with_password` with the client address in the context,
+  so `Preparations.ThrottleSignIn` and Free mode's `admin` name apply as
+  on the sign-in form, and refuses an account whose password must be
+  changed. The `tenant` is read only after the password, so a tenant's
+  name is confirmed to no one who has not signed in. The key's role is
+  the user's `EffectiveRole` there; a super admin's key for a tenant is a
+  `tenant_admin` key, and without a tenant only a super admin gets a key
+  (`super_admin`). The key is minted with `ApiKey.create/2` as the user,
+  so the key's own caps apply, and expires after 90 days unless
+  `expires_in_days` (1 to 365) says otherwise.
+* `AdminApiController` serves the plain JSON routes a setup script
+  needs beside the JSON:API: `POST /api/admin/tenants` and
+  `POST /api/admin/users` (`register_with_password`), whose resources'
+  policies leave them to a super admin, and the members of a tenant by
+  email under `/api/tenants/:tenant_id/members` (`GET`, `PUT` with a
+  role, `DELETE`), behind `Plugs.AuthorizeTenant` and the membership
+  resource's own policies, run as the caller. Forbidden answers 403 and
+  an invalid input 422.
 * `CertificateController` downloads the tenant CA, per-domain bundles and
   the public endpoint certificate. Every action but
   `download_endpoint_cert`, which is installation-wide, mounts the same

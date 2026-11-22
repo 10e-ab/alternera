@@ -53,6 +53,31 @@ defmodule AlterneraProxy.Proxy.ReverseSite.Changes.ManageHostnames do
     end
   end
 
+  @doc """
+  The first of `hostnames` another site already claims, by the same rule
+  a save applies, or `nil`. `site_id` is the site the names would go to
+  (its own rows never collide), `nil` for a new one. Read without the
+  mutation lock: an import preview's early answer, which the save checks
+  again. A row whose name is in `released` is left out: an import gives
+  that name up before this site claims it.
+  """
+  @spec taken_hostname([String.t()], Ecto.UUID.t() | nil, [String.t()]) :: String.t() | nil
+  def taken_hostname(hostnames, site_id, released \\ []) do
+    normalized = Enum.map(hostnames, &normalize/1)
+    released = MapSet.new(released, &elem(normalize(&1), 0))
+
+    # `!= NULL` matches no row in SQL: a new site compares with an id no
+    # row has.
+    others =
+      normalized
+      |> load_collision_candidates(site_id || Ecto.UUID.generate())
+      |> Enum.reject(&MapSet.member?(released, &1.hostname))
+
+    Enum.find_value(normalized, fn {hostname, _wildcard} = candidate ->
+      if Enum.any?(others, &collides?(candidate, {&1.hostname, &1.wildcard})), do: hostname
+    end)
+  end
+
   # `HostPattern.normalize/1`: trimmed, downcased, trailing dots stripped.
   # `HostnameSyntax` has already refused a port or an address literal, the
   # only other things it would rewrite.

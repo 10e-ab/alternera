@@ -101,6 +101,49 @@ An installation can also mint a key from a shell:
 tenant-less **Log Viewer** key valid for a year, prints it once and
 writes it to `mcp_api_key.txt` in the current directory.
 
+A super admin's key can also come from the server's console, printed
+once and valid for 30 days:
+`bin/alternera_proxy rpc "AlterneraProxy.Admin.mint_api_key()"` while the
+server runs, `bin/alternera_proxy eval "AlterneraProxy.Release.mint_api_key()"`
+while it is stopped. Both take the super admin's email when there is
+more than one, and the number of days (up to 365) after it.
+
+### A key from a password
+
+`POST /api/auth/api-keys` trades an email and password for a new key,
+with no browser: what the [command-line client](cli.md)'s `login` does.
+It takes `email`, `password`, `tenant` (the key's tenant, by id, slug or
+name), `name` (default *alternera cli*) and `expires_in_days` (default
+90, at most 365), and answers the key once:
+
+```json
+{"data": {"api_key": "apikey_…", "expires_at": "…", "role": "tenant_admin",
+          "tenant_id": "…", "email": "ops@example.com"}}
+```
+
+The key gets your role in the tenant; a super admin's key for a tenant
+acts there as its **Administrator**, and a super admin who names no
+tenant gets a **Super Admin** key. Anyone else must name a tenant. The
+sign-in is the sign-in page's own, with its limit on failed attempts: a
+wrong email or password answers `401` without saying which, too many
+failures `429`, a tenant you are not a member of `403`, and an account
+whose password must be changed first `403`: sign in on the web once.
+
+### Tenants, users and members
+
+Three plain JSON routes, beside the JSON:API, set up an installation
+from a script:
+
+- `POST /api/admin/tenants` with `name` and optionally `slug` creates a
+  tenant (a **Super Admin** key).
+- `POST /api/admin/users` with `email`, `password` and optionally `name`
+  creates an account (a **Super Admin** key).
+- `GET /api/tenants/:tenant_id/members` lists the members by email and
+  role, `PUT /api/tenants/:tenant_id/members/:email` with `role`
+  (`tenant_admin`, `test_admin` or `log_viewer`) adds one (`201`) or
+  changes their role (`200`), and `DELETE` removes one (`204`), as
+  **Members** does for a tenant **Administrator**.
+
 ### A key for automation
 
 For a CI job or another unattended client:

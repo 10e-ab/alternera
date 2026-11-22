@@ -1,0 +1,958 @@
+defmodule AlterneraProxy.ExportImport.TenantResources do
+  @moduledoc """
+  A tenant's reverse sites, environments, variables and proxy users in an
+  export (format version 17): the documents written for them (`export/1`)
+  and what an import does with a file's (`preview/4`, `apply/6`), for
+  `ExportImport.Importer`.
+
+  Every reference travels by name, never by id, since ids mean nothing in
+  another tenant or install:
+
+    * an **environment** is `name`, `description` and `color`. Which one is
+      active is the target tenant's choice and does not travel.
+    * a **variable** is its `key`, `environment` (a name, absent for a
+      global one), `global`, `description` and `secret`. A plain one
+      carries its `value`; a **secret carries no value**: the import takes
+      it from `:secrets` (`"KEY"` for a global one, `"<environment>/KEY"`
+      otherwise), keeps the stored one when the tenant has the variable,
+      and refuses to create one without a value.
+    * a **reverse site** is its settings and `hostnames`, with its usage
+      plans, trusted issuers and server certificate by name. A name this
+      tenant has not got is left unset and the preview says so. The client
+      CA bundle (`client_ca_pem`) is a public certificate and travels.
+    * a **proxy user** is matched by its `display_name` and carries its
+      access settings, with its reverse sites and usage plan by name. Its
+      credentials do not travel: one created here gets a new username and,
+      for password sign-in, a new password; API keys, client certificates
+      and reserved addresses are made here.
+
+  The variables' group is `:tenant_variables` (its archive directory is
+  `variables/`): the importer's results and preview already have a
+  `:variables` key, for the variables the pipelines need.
+
+  A record is matched by its key (an environment's and a site's name, a
+  variable's environment and key, a proxy user's display name): created
+  when the tenant has none, skipped under Create only when it has one,
+  Unchanged when it holds what the file says, updated otherwise (Update
+  existing and Overwrite all write the same). Only the fields a document
+  states are compared and written, a null included: a field it leaves out
+  keeps the record's value, so a short hand-written document (the
+  command-line client's `apply`) is no change when applied twice. An
+  export states every field. A supplied secret equal to the stored one is
+  no change either.
+  A key two records of the tenant share refuses the entry. Records the
+  file does not name are left alone.
+
+  The groups are written in the order they refer to each other:
+  environments, variables, reverse sites, proxy users. The importer writes
+  them before the schemas, API definitions and pipelines, which refer to
+  sites and proxy users.
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Accounts.TrustedIssuer
+  alias AlterneraProxy.Accounts.UsagePlan
+  alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.HostPattern
+  alias AlterneraProxy.Proxy.ReverseSite
+  alias AlterneraProxy.SSL.ServerCertificate
+  alias AlterneraProxy.Testing.Environment
+  alias AlterneraProxy.Testing.Variable
+
+  @groups [:environments, :tenant_variables, :reverse_sites, :proxy_users]
+
+  @resource_types %{
+    environments: "environment",
+    tenant_variables: "variable",
+    reverse_sites: "reverse_site",
+    proxy_users: "proxy_user"
+  }
+
+  # A new secret with no value is left out rather than refusing the file:
+  # the import page has no field for it, and the preview says so.
+  @no_secret "it is a secret and no value was supplied for it"
+
+  @empty_group %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []}
+
+  @site_fields ~w(enabled upstream_scheme upstream_host upstream_port host_header_policy
+                  forward_headers send_traceparent send_request_start send_server_timing
+                  max_concurrent_connections upstream_pool_size upstream_http2_connections
+                  client_certificate client_ca_pem sign_in sign_in_methods api_key_header
+                  pass_token_upstream rate_limit_fields)a
+
+  @site_atoms ~w(upstream_scheme host_header_policy client_certificate sign_in)a
+
+  @user_fields ~w(active auth_methods auth_match groups token_scopes all_reverse_sites
+                  allowed_networks test_control_headers relay_client_address
+                  pipelines_may_act_as)a
+
+  @doc "The groups, in the order an import writes them."
+  @spec groups() :: [atom()]
+  def groups, do: @groups
+
+  @doc "The archive directory of a group's entries."
+  @spec directory(atom()) :: String.t()
+  def directory(:tenant_variables), do: "variables"
+  def directory(group) when group in @groups, do: to_string(group)
+
+  @doc "The results an apply starts from, one group per kind."
+  @spec empty_results() :: map()
+  def empty_results, do: Map.new(@groups, &{&1, @empty_group})
+
+  @doc "The preview summary of a file that carries none of these."
+  @spec empty_summary() :: map()
+  def empty_summary, do: Map.new(@groups, &{&1, %{create: 0, update: 0, skip: 0}})
+
+  @doc """
+  The archive entry name of a document, without the directory: an
+  environment's, site's or proxy user's name, a variable's
+  `<environment>__<key>` (`_global__<key>` for a global one), made safe
+  and lower-cased by the archive as every entry name is.
+  """
+  @spec entry_name(atom(), map()) :: String.t()
+  def entry_name(:tenant_variables, doc),
+    do: "#{doc["environment"] || "_global"}__#{doc["key"]}"
+
+  def entry_name(:proxy_users, doc), do: to_string(doc["display_name"])
+  def entry_name(_group, doc), do: to_string(doc["name"])
+
+  # ---- Export ------------------------------------------------------------------
+
+  @doc """
+  `{:ok, %{group => [document]}}` of `tenant_id`'s records, each group
+  sorted by key, or `{:error, message}` (logged).
+  """
+  @spec export(String.t()) :: {:ok, %{atom() => [map()]}} | {:error, String.t()}
+  def export(tenant_id) do
+    with {:ok, refs} <- references(tenant_id),
+         {:ok, envs} <- read(Environment, tenant_id),
+         {:ok, vars} <- read(Variable, tenant_id),
+         {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
+         {:ok, users} <- read(ProxyUser, tenant_id) do
+      env_names = Map.new(envs, &{&1.id, &1.name})
+
+      {:ok,
+       %{
+         environments: envs |> Enum.map(&environment_doc/1) |> sort(:environments),
+         tenant_variables:
+           vars |> Enum.map(&variable_doc(&1, env_names)) |> sort(:tenant_variables),
+         reverse_sites: sites |> Enum.map(&site_doc(&1, refs)) |> sort(:reverse_sites),
+         proxy_users:
+           users
+           |> Enum.map(&user_doc(&1, Map.new(sites, fn s -> {s.id, s.name} end), refs))
+           |> sort(:proxy_users)
+       }}
+    end
+  end
+
+  defp sort(docs, group), do: Enum.sort_by(docs, &key(group, &1))
+
+  defp environment_doc(env) do
+    %{"name" => env.name, "description" => env.description, "color" => env.color}
+    |> compact()
+  end
+
+  defp variable_doc(var, env_names) do
+    %{
+      "key" => var.key,
+      "environment" => if(var.is_global, do: nil, else: Map.get(env_names, var.environment_id)),
+      "global" => var.is_global,
+      "description" => var.description,
+      "secret" => var.is_secret,
+      "value" => if(var.is_secret, do: nil, else: var.value)
+    }
+    |> compact()
+  end
+
+  defp site_doc(site, refs) do
+    @site_fields
+    |> Map.new(&{to_string(&1), plain(Map.get(site, &1))})
+    |> Map.merge(%{
+      "name" => site.name,
+      "hostnames" => Enum.sort(site.hostnames || []),
+      "server_certificate" => Map.get(refs.certificate_names, site.server_certificate_id),
+      "default_usage_plan" => Map.get(refs.plan_names, site.default_usage_plan_id),
+      "anonymous_usage_plan" => Map.get(refs.plan_names, site.anonymous_usage_plan_id),
+      "trusted_issuers" =>
+        site.trusted_issuer_ids
+        |> List.wrap()
+        |> Enum.map(&Map.get(refs.issuer_names, &1))
+        |> Enum.reject(&is_nil/1)
+        |> Enum.sort()
+    })
+    |> compact()
+  end
+
+  defp user_doc(user, site_names, refs) do
+    @user_fields
+    |> Map.new(&{to_string(&1), plain(Map.get(user, &1))})
+    |> Map.merge(%{
+      "display_name" => user.display_name,
+      "usage_plan" => Map.get(refs.plan_names, user.usage_plan_id),
+      "reverse_sites" =>
+        user.reverse_site_ids
+        |> List.wrap()
+        |> Enum.map(&Map.get(site_names, &1))
+        |> Enum.reject(&is_nil/1)
+        |> Enum.sort()
+    })
+    |> compact()
+  end
+
+  defp plain(value) when is_atom(value) and value not in [nil, true, false], do: to_string(value)
+  defp plain(values) when is_list(values), do: Enum.map(values, &plain/1)
+  defp plain(value), do: value
+
+  # Absent rather than null or empty: the file then says only what is set.
+  defp compact(doc),
+    do: doc |> Enum.reject(fn {_k, v} -> v in [nil, []] end) |> Map.new()
+
+  # ---- Keys --------------------------------------------------------------------
+
+  @doc "The key a document is matched by within its group."
+  @spec key(atom(), map()) :: term()
+  def key(:tenant_variables, doc), do: {doc["environment"], doc["key"]}
+  def key(:proxy_users, doc), do: doc["display_name"]
+  def key(_group, doc), do: doc["name"]
+
+  @doc "A key as the preview and the results name it."
+  @spec label(atom(), term()) :: String.t()
+  def label(:tenant_variables, {nil, key}), do: to_string(key)
+  def label(:tenant_variables, {env, key}), do: "#{env}/#{key}"
+  def label(_group, key), do: to_string(key)
+
+  # ---- Preview -----------------------------------------------------------------
+
+  @doc """
+  The preview of the file's groups (`docs`, `%{group => [document]}`)
+  under `mode`: `{summary, changes, errors, warnings, secrets}`.
+
+  `secrets` lists every secret variable the file names:
+  `%{name: "env/KEY", environment:, key:, stored: boolean, supplied: boolean}`,
+  `stored` when the tenant has a value for it already, `supplied` when
+  `:secrets` (from `opts`) holds one. A secret the import would create
+  with neither is a warning: the import leaves it out and counts it
+  failed.
+  """
+  @spec preview(map(), String.t(), atom(), keyword()) ::
+          {map(), [map()], [String.t()], [String.t()], [map()]}
+  def preview(docs, tenant_id, mode, opts \\ []) do
+    if Enum.all?(@groups, &(Map.get(docs, &1, []) == [])) do
+      {empty_summary(), [], [], [], []}
+    else
+      do_preview(docs, tenant_id, mode, Keyword.get(opts, :secrets, %{}))
+    end
+  end
+
+  defp do_preview(docs, tenant_id, mode, secrets) do
+    with {:ok, stored} <- stored(tenant_id),
+         {:ok, refs} <- references(tenant_id) do
+      # The file's own environments and sites count as present: the import
+      # writes them before what refers to them.
+      refs = %{
+        refs
+        | env_ids: Map.merge(names_in(docs, :environments), refs.env_ids),
+          site_ids: Map.merge(names_in(docs, :reverse_sites), refs.site_ids)
+      }
+
+      results =
+        Enum.map(@groups, fn group ->
+          {group, plan(group, Map.get(docs, group, []), stored[group], refs, mode, secrets)}
+        end)
+
+      summary =
+        Map.new(results, fn {group, plan} ->
+          {group,
+           %{
+             create: Enum.count(plan.write, &match?({_, _, nil, _}, &1)),
+             update: Enum.count(plan.write, &match?({_, _, %{}, _}, &1)),
+             skip: length(plan.unchanged) + length(plan.skipped)
+           }}
+        end)
+
+      changes =
+        Enum.flat_map(results, fn {group, plan} ->
+          Enum.map(plan.write, fn {doc, _attrs, existing, _warnings} ->
+            %{
+              resource_type: @resource_types[group],
+              name: label(group, key(group, doc)),
+              action: if(existing, do: :update, else: :create),
+              diff: if(existing, do: diff(doc, existing.doc), else: %{}),
+              errors: []
+            }
+          end)
+        end)
+
+      {unsupplied, refused} =
+        results
+        |> Enum.flat_map(fn {group, plan} ->
+          Enum.map(plan.refused, fn {name, reason} -> {group, name, reason} end)
+        end)
+        |> Enum.split_with(fn {_group, _name, reason} -> reason == @no_secret end)
+
+      errors =
+        Enum.map(refused, fn {group, name, reason} ->
+          "#{@resource_types[group]} #{name}: #{reason}"
+        end)
+
+      unsupplied =
+        Enum.map(unsupplied, fn {_group, name, _reason} ->
+          "variable #{name} is a secret and the file carries no value: it is left out " <>
+            "unless a value is supplied"
+        end)
+
+      warnings =
+        Enum.flat_map(results, fn {group, plan} ->
+          Enum.flat_map(plan.write, fn {doc, _attrs, _existing, warnings} ->
+            Enum.map(
+              warnings,
+              &"#{@resource_types[group]} #{label(group, key(group, doc))}: #{&1}"
+            )
+          end)
+        end) ++ unsupplied ++ duplicate_warnings(docs)
+
+      {summary, changes, errors, warnings, secret_items(docs, stored, secrets)}
+    else
+      {:error, message} -> {empty_summary(), [], [message], [], []}
+    end
+  end
+
+  defp names_in(docs, group),
+    do: docs |> Map.get(group, []) |> Map.new(&{&1["name"], :in_file})
+
+  defp secret_items(docs, stored, secrets) do
+    for %{"secret" => true} = doc <- Map.get(docs, :tenant_variables, []) do
+      key = key(:tenant_variables, doc)
+      existing = Map.get(stored.tenant_variables, key)
+
+      %{
+        name: label(:tenant_variables, key),
+        environment: doc["environment"],
+        key: doc["key"],
+        stored: match?(%{record: %{is_secret: true}}, existing),
+        supplied: Map.has_key?(secrets, label(:tenant_variables, key))
+      }
+    end
+  end
+
+  defp duplicate_warnings(docs) do
+    for group <- @groups,
+        {key, [_, _ | _]} <- docs |> Map.get(group, []) |> Enum.group_by(&key(group, &1)) do
+      "#{@resource_types[group]} #{label(group, key)} is in the file more than once: " <>
+        "the last one wins"
+    end
+  end
+
+  # Only the fields the file states: one it leaves out keeps its value
+  # (`stated/3`), so it is no change either.
+  defp diff(doc, stored_doc) do
+    doc
+    |> Map.keys()
+    |> Enum.reject(&(&1 == "value" and doc["secret"] == true))
+    |> Enum.reduce(%{}, fn field, acc ->
+      from = Map.get(stored_doc, field)
+      to = Map.get(doc, field)
+      if same?(from, to), do: acc, else: Map.put(acc, field, %{from: from, to: to})
+    end)
+  end
+
+  defp same?(a, b) when is_list(a) and is_list(b), do: Enum.sort(a) == Enum.sort(b)
+  defp same?(a, b), do: a == b
+
+  # ---- Apply -------------------------------------------------------------------
+
+  @doc """
+  Writes the file's groups (`docs`) under `mode` as `actor`, counting into
+  `results`, one group at a time in `groups/0` order so each finds what
+  the one before wrote. `secrets` holds the secret variables' values by
+  `label/2` name.
+  """
+  @spec apply(map(), map(), String.t(), atom(), term(), map()) :: map()
+  def apply(results, docs, tenant_id, mode, actor, secrets \\ %{}) do
+    secrets = secrets || %{}
+
+    Enum.reduce(@groups, results, fn group, acc ->
+      case Map.get(docs, group, []) do
+        [] -> acc
+        entries -> apply_group(acc, group, entries, tenant_id, mode, actor, secrets)
+      end
+    end)
+  end
+
+  defp apply_group(results, group, entries, tenant_id, mode, actor, secrets) do
+    with {:ok, stored} <- stored(tenant_id),
+         {:ok, refs} <- references(tenant_id) do
+      plan = plan(group, entries, stored[group], refs, mode, secrets)
+      refused = Enum.map(plan.refused, fn {name, reason} -> "#{name}: #{reason}" end)
+
+      if refused != [],
+        do: Logger.warning("Import: #{group} refused: #{Enum.join(refused, "; ")}")
+
+      results =
+        update_in(results, [group], fn g ->
+          %{
+            g
+            | unchanged: g.unchanged + length(plan.unchanged),
+              skipped: g.skipped + length(plan.skipped),
+              failed: g.failed + length(refused),
+              errors: g.errors ++ refused
+          }
+        end)
+
+      opts = write_opts(tenant_id, actor)
+
+      Enum.reduce(plan.write, results, fn {doc, attrs, existing, _warnings}, acc ->
+        name = label(group, key(group, doc))
+
+        case write(group, attrs, existing, opts) do
+          {:ok, _record} ->
+            count = if existing, do: :updated, else: :created
+            update_in(acc, [group, count], &(&1 + 1))
+
+          {:error, error} ->
+            Logger.error(
+              "Import: could not write #{@resource_types[group]} #{name} in tenant " <>
+                "#{tenant_id}: #{inspect(error)}"
+            )
+
+            update_in(acc, [group], fn g ->
+              %{g | failed: g.failed + 1, errors: g.errors ++ ["#{name}: #{message(error)}"]}
+            end)
+        end
+      end)
+    else
+      {:error, message} ->
+        update_in(results, [group], fn g ->
+          %{g | failed: g.failed + length(entries), errors: g.errors ++ [message]}
+        end)
+    end
+  end
+
+  defp write_opts(tenant_id, nil), do: [tenant: tenant_id, authorize?: false]
+  defp write_opts(tenant_id, actor), do: [tenant: tenant_id, actor: actor]
+
+  defp write(:environments, attrs, nil, opts),
+    do: Environment |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create()
+
+  defp write(:tenant_variables, attrs, nil, opts),
+    do: Variable |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create()
+
+  defp write(:reverse_sites, attrs, nil, opts),
+    do: ReverseSite |> Ash.Changeset.for_create(:create, attrs, opts) |> Ash.create()
+
+  defp write(:proxy_users, attrs, nil, opts) do
+    ProxyUser
+    |> Ash.Changeset.for_create(:create, Map.put(attrs, :tenant_id, opts[:tenant]), opts)
+    |> Ash.create()
+  end
+
+  defp write(group, attrs, %{record: record}, opts) do
+    attrs = Map.drop(attrs, update_drops(group))
+    record |> Ash.Changeset.for_update(:update, attrs, opts) |> Ash.update()
+  end
+
+  # What an update action does not accept.
+  defp update_drops(:environments), do: [:tenant_id]
+  defp update_drops(:tenant_variables), do: [:tenant_id]
+  defp update_drops(:proxy_users), do: [:tenant_id]
+  defp update_drops(_group), do: []
+
+  defp message(error) when is_exception(error), do: ErrorMessage.human(error)
+  defp message(error), do: inspect(error)
+
+  # ---- Planning ----------------------------------------------------------------
+
+  # `%{write: [{doc, attrs, existing | nil, warnings}], unchanged: [doc],
+  # skipped: [doc], refused: [{label, reason}]}`.
+  defp plan(group, entries, stored, refs, mode, secrets) do
+    entries
+    |> Enum.reverse()
+    |> Enum.uniq_by(&key(group, &1))
+    |> Enum.reverse()
+    |> Enum.reduce(%{write: [], unchanged: [], skipped: [], refused: []}, fn doc, acc ->
+      name = label(group, key(group, doc))
+
+      case Map.get(stored, key(group, doc)) do
+        :ambiguous ->
+          refuse(acc, name, "two records here have that name; rename one first")
+
+        existing ->
+          plan_entry(acc, group, doc, existing, refs, mode, secrets, name)
+      end
+    end)
+    |> Map.new(fn {k, v} -> {k, Enum.reverse(v)} end)
+    |> check_hostnames(group, refs)
+  end
+
+  defp plan_entry(acc, group, doc, existing, refs, mode, secrets, name) do
+    supplied = Map.get(secrets, name)
+
+    cond do
+      not valid_key?(group, doc) ->
+        refuse(acc, name, "it has no #{key_field(group)}")
+
+      existing != nil and mode == :create_only ->
+        %{acc | skipped: [doc | acc.skipped]}
+
+      unchanged?(doc, existing, supplied) ->
+        %{acc | unchanged: [doc | acc.unchanged]}
+
+      true ->
+        plan_write(acc, group, doc, existing, refs, supplied, name)
+    end
+  end
+
+  defp unchanged?(_doc, nil, _supplied), do: false
+
+  defp unchanged?(doc, existing, supplied),
+    do: diff(doc, existing.doc) == %{} and stored_secret?(existing, supplied)
+
+  defp plan_write(acc, group, doc, existing, refs, supplied, name) do
+    case attrs(group, doc, existing, refs, supplied) do
+      {:ok, attrs, warnings} -> %{acc | write: [{doc, attrs, existing, warnings} | acc.write]}
+      {:error, reason} -> refuse(acc, name, reason)
+    end
+  end
+
+  defp refuse(acc, name, reason), do: %{acc | refused: [{name, reason} | acc.refused]}
+
+  # Hostnames are claimed across the installation, so a site moved from
+  # another tenant of the same one finds its names taken; said in the
+  # preview rather than first by Apply. A name another site of the file
+  # gives up counts as free, and the sites are written in an order that
+  # gives a name up before another site claims it; names that move round a
+  # cycle (two sites swapping) have no such order and are refused.
+  defp check_hostnames(plan, :reverse_sites, refs) do
+    released = released_hostnames(plan.write)
+
+    {kept, refused} =
+      Enum.split_with(plan.write, fn {doc, _attrs, existing, _warnings} ->
+        taken_hostname(doc, existing, Map.keys(released), refs.tenant_id) == nil
+      end)
+
+    case refused do
+      [] ->
+        order_by_release(plan, kept, released)
+
+      _ ->
+        reasons =
+          Enum.map(refused, fn {doc, _attrs, existing, _warnings} ->
+            taken = taken_hostname(doc, existing, Map.keys(released), refs.tenant_id)
+            {label(:reverse_sites, doc["name"]), "hostname #{taken} is already in use"}
+          end)
+
+        # A refused site keeps its names: check the rest again without them.
+        check_hostnames(
+          %{plan | write: kept, refused: plan.refused ++ reasons},
+          :reverse_sites,
+          refs
+        )
+    end
+  end
+
+  defp check_hostnames(plan, _group, _refs), do: plan
+
+  # `%{hostname => site name}`: what each written site holds now and its
+  # document no longer lists.
+  defp released_hostnames(writes) do
+    for {%{"hostnames" => [_ | _] = wanted} = doc, _attrs, %{doc: stored}, _warnings} <- writes,
+        wanted = MapSet.new(wanted, &normalize_hostname/1),
+        held <- List.wrap(stored["hostnames"]),
+        held = normalize_hostname(held),
+        not MapSet.member?(wanted, held),
+        into: %{},
+        do: {held, doc["name"]}
+  end
+
+  # Writes a site that gives a name up before a site that claims it.
+  defp order_by_release(plan, writes, released) when released == %{},
+    do: %{plan | write: writes}
+
+  defp order_by_release(plan, writes, released) do
+    deps =
+      Map.new(writes, fn {doc, _, _, _} ->
+        from =
+          for hostname <- List.wrap(doc["hostnames"]),
+              hostname = normalize_hostname(hostname),
+              {given_up, owner} <- released,
+              owner != doc["name"],
+              hostnames_overlap?(hostname, given_up),
+              uniq: true,
+              do: owner
+
+        {doc["name"], MapSet.new(from)}
+      end)
+
+    sort_writes(plan, writes, deps, [])
+  end
+
+  defp sort_writes(plan, [], _deps, done), do: %{plan | write: Enum.reverse(done)}
+
+  defp sort_writes(plan, writes, deps, done) do
+    pending = MapSet.new(writes, fn {doc, _, _, _} -> doc["name"] end)
+
+    {ready, waiting} =
+      Enum.split_with(writes, fn {doc, _, _, _} ->
+        MapSet.disjoint?(deps[doc["name"]], pending)
+      end)
+
+    if ready == [] do
+      names = Enum.map_join(waiting, ", ", fn {doc, _, _, _} -> doc["name"] end)
+
+      reasons =
+        Enum.map(waiting, fn {doc, _, _, _} ->
+          {label(:reverse_sites, doc["name"]),
+           "its hostnames move round a cycle between sites #{names}; " <>
+             "move them in two imports, through a temporary hostname"}
+        end)
+
+      %{plan | write: Enum.reverse(done), refused: plan.refused ++ reasons}
+    else
+      sort_writes(plan, waiting, deps, Enum.reverse(ready, done))
+    end
+  end
+
+  # The overlap rule a save applies (`ManageHostnames`): the same name, or
+  # a wildcard covering a name or another wildcard.
+  defp hostnames_overlap?(same, same), do: true
+
+  defp hostnames_overlap?("*." <> base1, "*." <> base2),
+    do: String.ends_with?(base1, "." <> base2) or String.ends_with?(base2, "." <> base1)
+
+  defp hostnames_overlap?("*." <> base, literal), do: String.ends_with?(literal, "." <> base)
+  defp hostnames_overlap?(literal, "*." <> base), do: String.ends_with?(literal, "." <> base)
+  defp hostnames_overlap?(_one, _other), do: false
+
+  defp normalize_hostname(hostname),
+    do: HostPattern.normalize(to_string(hostname)) || to_string(hostname)
+
+  defp taken_hostname(%{"hostnames" => [_ | _] = hostnames}, existing, released, tenant_id) do
+    args = %{
+      hostnames: Enum.filter(hostnames, &is_binary/1),
+      site_id: if(existing, do: existing.record.id),
+      released: released
+    }
+
+    ReverseSite
+    |> Ash.ActionInput.for_action(:taken_hostname, args, tenant: tenant_id)
+    |> Ash.run_action(authorize?: false)
+    |> case do
+      {:ok, taken} ->
+        taken
+
+      {:error, error} ->
+        # Apply checks again on save; a failed early check only loses the
+        # early answer.
+        Logger.warning("[TenantResources] could not check hostnames: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp taken_hostname(_doc, _existing, _released, _tenant_id), do: nil
+
+  # No secret supplied, or the one the variable already stores: applying
+  # the same file twice changes nothing the second time.
+  defp stored_secret?(_existing, supplied) when supplied in [nil, ""], do: true
+
+  defp stored_secret?(%{record: %Variable{is_secret: true} = record}, supplied) do
+    Variable.fetch_decrypted_value(record) == {:ok, supplied}
+  end
+
+  defp stored_secret?(_existing, _supplied), do: false
+
+  defp valid_key?(:tenant_variables, doc), do: present?(doc["key"])
+  defp valid_key?(:proxy_users, doc), do: present?(doc["display_name"])
+  defp valid_key?(_group, doc), do: present?(doc["name"])
+
+  defp key_field(:tenant_variables), do: "key"
+  defp key_field(:proxy_users), do: "display_name"
+  defp key_field(_group), do: "name"
+
+  defp present?(value), do: is_binary(value) and String.trim(value) != ""
+
+  # ---- Attributes --------------------------------------------------------------
+
+  defp attrs(:environments, doc, _existing, _refs, _supplied) do
+    attrs =
+      stated(%{name: doc["name"]}, doc, description: doc["description"], color: doc["color"])
+
+    {:ok, attrs, []}
+  end
+
+  defp attrs(:tenant_variables, doc, existing, refs, supplied) do
+    global = doc["global"] == true or is_nil(doc["environment"])
+    # Left out, a variable stays what it is.
+    secret = Map.get(doc, "secret", existing != nil and existing.record.is_secret) == true
+
+    with {:ok, env_id} <- environment_id(doc["environment"], global, refs),
+         {:ok, value} <- variable_value(doc, secret, existing, supplied) do
+      attrs =
+        %{key: doc["key"], is_secret: secret, is_global: global, environment_id: env_id}
+        |> stated(doc, description: doc["description"])
+        |> then(&if(value == :keep, do: &1, else: Map.put(&1, :value, value)))
+
+      {:ok, attrs, []}
+    end
+  end
+
+  defp attrs(:reverse_sites, doc, _existing, refs, _supplied) do
+    with {:ok, fields} <- typed_fields(doc, @site_fields, @site_atoms),
+         hostnames when is_list(hostnames) and hostnames != [] <- doc["hostnames"] do
+      {cert, w1} = lookup(refs.certificate_ids, doc["server_certificate"], "server certificate")
+      {plan, w2} = lookup(refs.plan_ids, doc["default_usage_plan"], "usage plan")
+      {anon, w3} = lookup(refs.plan_ids, doc["anonymous_usage_plan"], "usage plan")
+      {issuers, w4} = lookup_all(refs.issuer_ids, doc["trusted_issuers"], "trusted issuer")
+
+      attrs =
+        fields
+        |> Map.merge(%{name: doc["name"], hostnames: Enum.map(hostnames, &to_string/1)})
+        |> stated(doc,
+          server_certificate: {:server_certificate_id, cert},
+          default_usage_plan: {:default_usage_plan_id, plan},
+          anonymous_usage_plan: {:anonymous_usage_plan_id, anon},
+          trusted_issuers: {:trusted_issuer_ids, issuers}
+        )
+
+      {:ok, attrs, w1 ++ w2 ++ w3 ++ w4}
+    else
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, "it has no hostnames"}
+    end
+  end
+
+  defp attrs(:proxy_users, doc, existing, refs, _supplied) do
+    with {:ok, fields} <- typed_fields(doc, @user_fields, [:auth_match]) do
+      fields =
+        if Map.has_key?(fields, :auth_methods),
+          do: Map.update!(fields, :auth_methods, &atoms/1),
+          else: fields
+
+      {plan, w1} = lookup(refs.plan_ids, doc["usage_plan"], "usage plan")
+      {sites, w2} = lookup_all(refs.site_ids, doc["reverse_sites"], "reverse site")
+
+      credentials =
+        if existing,
+          do: [],
+          else: [
+            "lands without credentials: its username, password, API keys, client " <>
+              "certificates and reserved addresses are made here"
+          ]
+
+      attrs =
+        fields
+        |> Map.put(:display_name, doc["display_name"])
+        |> stated(doc,
+          usage_plan: {:usage_plan_id, plan},
+          reverse_sites: {:reverse_site_ids, Enum.reject(sites, &(&1 == :in_file))}
+        )
+
+      {:ok, attrs, credentials ++ w1 ++ w2}
+    end
+  end
+
+  # Puts each attribute whose field the document states, a null included:
+  # a field it leaves out keeps the record's value, as `typed_fields/3`
+  # does for the plain ones. `field: value` writes the attribute of the
+  # field's own name; `field: {attribute, value}` another.
+  defp stated(attrs, doc, fields) do
+    Enum.reduce(fields, attrs, fn {field, value}, acc ->
+      if Map.has_key?(doc, to_string(field)) do
+        case value do
+          {attribute, value} -> Map.put(acc, attribute, value)
+          value -> Map.put(acc, field, value)
+        end
+      else
+        acc
+      end
+    end)
+  end
+
+  defp environment_id(_name, true, _refs), do: {:ok, nil}
+
+  defp environment_id(name, false, refs) do
+    case Map.get(refs.env_ids, name) do
+      nil -> {:error, "its environment #{inspect(name)} is neither here nor in the file"}
+      :in_file -> {:ok, nil}
+      id -> {:ok, id}
+    end
+  end
+
+  # A plain variable carries its value. A secret takes the one supplied,
+  # keeps the stored one, or is refused when it has neither.
+  defp variable_value(%{"value" => value}, false, _existing, _supplied), do: {:ok, value || ""}
+  defp variable_value(_doc, false, nil, _supplied), do: {:ok, ""}
+  # A secret made plain needs the plain value: its secret one is never
+  # shown, so keeping it would leave the variable without one.
+  defp variable_value(_doc, false, %{record: %{is_secret: true}}, _supplied),
+    do: {:error, "it is a secret here; give a value to make it a plain variable"}
+
+  defp variable_value(_doc, false, _existing, _supplied), do: {:ok, :keep}
+
+  defp variable_value(_doc, true, _existing, supplied)
+       when is_binary(supplied) and supplied != "",
+       do: {:ok, supplied}
+
+  defp variable_value(_doc, true, %{record: %{is_secret: true}}, _supplied), do: {:ok, :keep}
+
+  defp variable_value(_doc, true, _existing, _supplied),
+    do: {:error, @no_secret}
+
+  defp typed_fields(doc, fields, atom_fields) do
+    Enum.reduce_while(fields, {:ok, %{}}, fn field, {:ok, acc} ->
+      case Map.fetch(doc, to_string(field)) do
+        :error ->
+          {:cont, {:ok, acc}}
+
+        {:ok, value} ->
+          if field in atom_fields and is_binary(value) do
+            case safe_atom(value) do
+              {:ok, atom} -> {:cont, {:ok, Map.put(acc, field, atom)}}
+              :error -> {:halt, {:error, "#{field} #{inspect(value)} is not a known value"}}
+            end
+          else
+            {:cont, {:ok, Map.put(acc, field, value)}}
+          end
+      end
+    end)
+    |> case do
+      {:ok, acc} -> {:ok, Map.update(acc, :sign_in_methods, nil, &atoms/1) |> drop_nil()}
+      error -> error
+    end
+  end
+
+  defp drop_nil(map), do: Map.reject(map, fn {_k, v} -> is_nil(v) end)
+
+  defp atoms(nil), do: nil
+
+  defp atoms(values) when is_list(values) do
+    Enum.flat_map(values, fn value ->
+      case safe_atom(to_string(value)) do
+        {:ok, atom} -> [atom]
+        :error -> []
+      end
+    end)
+  end
+
+  defp safe_atom(value) do
+    {:ok, String.to_existing_atom(value)}
+  rescue
+    ArgumentError -> :error
+  end
+
+  defp lookup(_ids, nil, _what), do: {nil, []}
+
+  defp lookup(ids, name, what) do
+    case Map.get(ids, name) do
+      nil -> {nil, ["its #{what} #{inspect(name)} is not here: left unset"]}
+      id -> {id, []}
+    end
+  end
+
+  defp lookup_all(ids, names, what) do
+    names
+    |> List.wrap()
+    |> Enum.reduce({[], []}, fn name, {found, warnings} ->
+      case lookup(ids, name, what) do
+        {nil, w} -> {found, warnings ++ w}
+        {id, []} -> {found ++ [id], warnings}
+      end
+    end)
+  end
+
+  # ---- Stored records ----------------------------------------------------------
+
+  # `%{group => %{key => %{record:, doc:} | :ambiguous}}`.
+  defp stored(tenant_id) do
+    with {:ok, refs} <- references(tenant_id),
+         {:ok, envs} <- read(Environment, tenant_id),
+         {:ok, vars} <- read(Variable, tenant_id),
+         {:ok, sites} <- read(ReverseSite, tenant_id, load: [:hostnames]),
+         {:ok, users} <- read(ProxyUser, tenant_id) do
+      env_names = Map.new(envs, &{&1.id, &1.name})
+      site_names = Map.new(sites, &{&1.id, &1.name})
+
+      {:ok,
+       %{
+         environments: by_key(:environments, envs, &environment_doc/1),
+         tenant_variables: by_key(:tenant_variables, vars, &variable_doc(&1, env_names)),
+         reverse_sites: by_key(:reverse_sites, sites, &site_doc(&1, refs)),
+         proxy_users: by_key(:proxy_users, users, &user_doc(&1, site_names, refs))
+       }}
+    end
+  end
+
+  defp by_key(group, records, to_doc) do
+    records
+    |> Enum.map(fn record ->
+      doc = to_doc.(record)
+      {key(group, doc), %{record: record, doc: doc}}
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn
+      {key, [one]} -> {key, one}
+      {key, _many} -> {key, :ambiguous}
+    end)
+  end
+
+  # Names to ids and back for what records refer to.
+  defp references(tenant_id) do
+    with {:ok, envs} <- read(Environment, tenant_id),
+         {:ok, sites} <- read(ReverseSite, tenant_id),
+         {:ok, plans} <- read(UsagePlan, tenant_id),
+         {:ok, issuers} <- read(TrustedIssuer, tenant_id),
+         {:ok, certs} <- read(ServerCertificate, tenant_id) do
+      {:ok,
+       %{
+         tenant_id: tenant_id,
+         env_ids: unique_ids(envs, :name),
+         site_ids: unique_ids(sites, :name),
+         plan_ids: unique_ids(plans, :name),
+         plan_names: Map.new(plans, &{&1.id, &1.name}),
+         issuer_ids: unique_ids(issuers, :name),
+         issuer_names: Map.new(issuers, &{&1.id, &1.name}),
+         certificate_ids: unique_ids(certs, :name),
+         certificate_names: Map.new(certs, &{&1.id, &1.name})
+       }}
+    end
+  end
+
+  # A name two records share finds neither.
+  defp unique_ids(records, field) do
+    records
+    |> Enum.group_by(&Map.get(&1, field), & &1.id)
+    |> Enum.flat_map(fn
+      {name, [id]} when is_binary(name) -> [{name, id}]
+      _ -> []
+    end)
+    |> Map.new()
+  end
+
+  defp read(resource, tenant_id, opts \\ []) do
+    resource
+    |> Ash.Query.filter(tenant_id == ^tenant_id)
+    |> Ash.read(Keyword.merge([tenant: tenant_id, authorize?: false], opts))
+    |> case do
+      {:ok, records} ->
+        {:ok, records}
+
+      {:error, error} ->
+        Logger.error(
+          "Export/import: could not read #{inspect(resource)} of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        {:error, "could not read this tenant's #{resource_label(resource)}"}
+    end
+  end
+
+  defp resource_label(Environment), do: "environments"
+  defp resource_label(Variable), do: "variables"
+  defp resource_label(ReverseSite), do: "reverse sites"
+  defp resource_label(ProxyUser), do: "proxy users"
+  defp resource_label(UsagePlan), do: "usage plans"
+  defp resource_label(TrustedIssuer), do: "trusted issuers"
+  defp resource_label(ServerCertificate), do: "server certificates"
+end

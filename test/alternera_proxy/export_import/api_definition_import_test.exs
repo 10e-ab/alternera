@@ -105,7 +105,7 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
     refute Map.has_key?(doc, "revision")
     refute Map.has_key?(doc, "reverse_site")
     assert contents.meta["resource_counts"]["api_definitions"] == 1
-    assert contents.meta["format_version"] == 16
+    assert contents.meta["format_version"] == 17
   end
 
   test "a round trip writes the schema first, then is unchanged, then updates", ctx do
