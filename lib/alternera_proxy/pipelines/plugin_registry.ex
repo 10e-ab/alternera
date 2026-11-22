@@ -76,15 +76,18 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
 
   # Map (declarative JSON-to-JSON mapping) and Command (operations of any
   # plugin host other than a Camel one) need more work before they ship;
-  # JavaScript (a language step on the WebAssembly framework) waits for the
-  # choice of its runtime binding. They live in `packages/alternera_plugin_map`,
-  # `packages/alternera_plugin_command`, `packages/alternera_plugin_javascript`
-  # and `packages/alternera_plugin_wasm_module` and are installed only with `:experimental_plugins` set (the test suite
+  # JavaScript and Lua 5.4 (language steps on the WebAssembly framework) and
+  # the WebAssembly module step wait for the choice of its runtime binding.
+  # They live in `packages/alternera_plugin_map`,
+  # `packages/alternera_plugin_command`, `packages/alternera_plugin_javascript`,
+  # `packages/alternera_plugin_lua54` and `packages/alternera_plugin_wasm_module`
+  # and are installed only with `:experimental_plugins` set (the test suite
   # sets it).
   @experimental [
     AlterneraProxy.Plugins.Map,
     AlterneraProxy.Plugins.Command,
     AlterneraProxy.Plugins.Javascript,
+    AlterneraProxy.Plugins.Lua54,
     AlterneraProxy.Plugins.WasmModule
   ]
 

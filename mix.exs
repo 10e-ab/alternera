@@ -206,6 +206,7 @@ defmodule AlterneraProxy.MixProject do
       {:alternera_plugin_command, path: "packages/alternera_plugin_command"},
       {:alternera_plugin_wasm_framework, path: "packages/alternera_plugin_wasm_framework"},
       {:alternera_plugin_javascript, path: "packages/alternera_plugin_javascript"},
+      {:alternera_plugin_lua54, path: "packages/alternera_plugin_lua54"},
       {:alternera_plugin_wasm_module, path: "packages/alternera_plugin_wasm_module"},
       {:yaml_elixir, "~> 2.9"},
       {:brotli, "~> 0.3"},
