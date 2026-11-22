@@ -284,6 +284,54 @@ defmodule AlterneraProxy.Proxy.Streaming.H2AcquireTest do
     assert state.flow.connection_send == 65_535 + grant
   end
 
+  ## ── a call's deadline ─────────────────────────────────────────────────
+
+  test "a caller with a deadline waits behind another's dial no longer than the time left" do
+    # Accepts and never answers the preface: the first caller's dial holds
+    # the coordinator for its handshake timeout.
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+    {:ok, port} = :inet.port(listener)
+    parent = self()
+
+    stalled =
+      spawn_link(fn ->
+        {:ok, sock} = :gen_tcp.accept(listener, 5_000)
+        send(parent, :accepted)
+
+        receive do
+          :never -> sock
+        end
+      end)
+
+    opts = [connect_timeout_ms: 3_000, handshake_timeout_ms: 3_000]
+
+    first =
+      Task.async(fn ->
+        H2ConnectionHolder.acquire("deadline-tenant", "127.0.0.1", port, :http, opts)
+      end)
+
+    assert_receive :accepted, 2_000
+
+    started = System.monotonic_time(:millisecond)
+
+    assert {:error, :acquire_timeout} =
+             H2ConnectionHolder.acquire(
+               "deadline-tenant",
+               "127.0.0.1",
+               port,
+               :http,
+               [deadline: started + 300] ++ opts
+             )
+
+    waited = System.monotonic_time(:millisecond) - started
+    assert waited >= 250 and waited < 1_500
+
+    Task.shutdown(first, :brutal_kill)
+    Process.exit(stalled, :kill)
+  end
+
   ## ── W4.2: coordinator idle-terminate generation guard ────────────────────
 
   test "a superseded idle_terminate is ignored; only the current-gen one stops" do

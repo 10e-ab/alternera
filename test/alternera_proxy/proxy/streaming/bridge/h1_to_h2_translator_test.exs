@@ -1259,6 +1259,54 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
       Process.exit(upstream, :kill)
     end
 
+    # A Request step's call: the retry's dial ends at the call's deadline,
+    # and the exchange is answered 504 there instead of waiting out the
+    # tenant's connect timeout while the caller stops the owner.
+    test "a retry whose dial stalls ends at a call's deadline with a 504" do
+      parent = self()
+
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, upstream_port} = :inet.port(listener)
+
+      upstream = spawn_link(fn -> scripted_refusing_then_stalling_upstream(listener, parent) end)
+
+      {test_sock, server_sock} = loopback_pair()
+      :ok = :gen_tcp.controlling_process(server_sock, self())
+
+      started = System.monotonic_time(:millisecond)
+
+      {:ok, handle} =
+        H1ToH2Translator.start(
+          server_sock,
+          {"GET", "/refused-then-stalled", "HTTP/1.1"},
+          [{"host", "127.0.0.1:#{upstream_port}"}],
+          {"127.0.0.1", upstream_port, :http},
+          tenant_id: Ecto.UUID.generate(),
+          request_end_stream?: true,
+          owner_pid: self(),
+          connect_timeout_ms: 10_000,
+          deadline: started + 1_000
+        )
+
+      ref = handle.ref
+
+      assert_receive {:upstream_conn, 1}, 2_000
+      assert_receive {:upstream_conn, 2}, 2_000
+
+      raw = recv_until(test_sock, "this call", 3_000)
+      assert String.starts_with?(raw, "HTTP/1.1 504")
+      assert raw =~ "before the deadline of the step that made this call"
+
+      assert_receive {:h1_to_h2_translator, ^ref,
+                      {:exchange_done, %{status: 504, reason: :call_deadline}}},
+                     3_000
+
+      assert System.monotonic_time(:millisecond) - started < 2_000
+
+      :gen_tcp.close(test_sock)
+      Process.exit(upstream, :kill)
+    end
+
     test "refusal after trailers is NOT retried (trailers cannot be replayed)" do
       parent = self()
 
@@ -1402,6 +1450,23 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
     case :gen_tcp.recv(sock, 0, 30_000) do
       {:ok, _bytes} -> discard_forever(sock)
       {:error, _} -> :ok
+    end
+  end
+
+  # Connection 1 refuses the stream with GOAWAY; connection 2, the retry's,
+  # is accepted and never answers the client preface.
+  defp scripted_refusing_then_stalling_upstream(listener, parent) do
+    {:ok, s1} = :gen_tcp.accept(listener, 5_000)
+    send(parent, {:upstream_conn, 1})
+    ps1 = h2_server_handshake(s1)
+    {_headers_frame, _ps1} = server_recv_frame_of_type(s1, ps1, :headers)
+    :ok = :gen_tcp.send(s1, encode_frame(0x7, 0, 0, <<0::1, 0::31, 0::32>>))
+
+    {:ok, _s2} = :gen_tcp.accept(listener, 5_000)
+    send(parent, {:upstream_conn, 2})
+
+    receive do
+      :never -> :ok
     end
   end
 

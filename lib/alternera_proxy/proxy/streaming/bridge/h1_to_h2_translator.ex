@@ -63,10 +63,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   # Components of the `start/5` init backstop: the child's
   # `H2ConnectionHolder.open_stream/4` is a GenServer.call with an EXPLICIT
-  # 30s timeout (`h2_connection_holder.ex` — not the OTP 5s default), plus
-  # slack so a slow-but-progressing start under a loaded holder isn't killed
-  # spuriously. Keep this in sync with `open_stream`'s call timeout.
-  @h2_open_stream_call_timeout_ms 30_000
+  # timeout (`H2ConnectionHolder.call_timeout_ms/0`, 30 s — not the OTP 5s
+  # default; read at run time, an attribute would make the dependency a
+  # compile-time one), plus slack so a slow-but-progressing start under a
+  # loaded holder isn't killed spuriously.
   @start_backstop_slack_ms 2_000
 
   # Request bytes cast to the holder and not yet reported written: the owner
@@ -172,6 +172,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       Keyword.get(opts, :connect_timeout_ms) ||
         AlterneraProxy.Settings.get_pool_setting(tenant_id, :upstream_connect_timeout_ms)
 
+    # A Request step's call (`Proxy.ForwardCall`): when its forward side must
+    # be done (`System.monotonic_time(:millisecond)`), nil on a client's
+    # connection. Past it the caller stops the owner, and an exchange still
+    # waiting here is never recorded, so the start and every wait of the
+    # loop end there at the latest (`deadline_wait/2`).
+    deadline = Keyword.get(opts, :deadline)
+
     # `:authority` fallback for requests with no usable Host header
     # (absolute-form HTTP/1.0, or a Host dropped by the translator's
     # poisoned-value guard): the upstream target is already resolved, so use
@@ -226,7 +233,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               connect_timeout,
               decoded_h2_headers,
               end_stream_on_headers?,
-              holder_trust
+              holder_trust,
+              deadline
             )
           rescue
             e ->
@@ -318,6 +326,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               response_content_length: nil,
               response_status: nil,
               recv_timeout_ms: recv_timeout_ms,
+              deadline: deadline,
               # Captured upstream response info, signaled back to the
               # owner via `:exchange_done` so the forwarder can emit
               # an `http_exchanges` row with the correct
@@ -431,16 +440,24 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         end
       end)
 
+    # Must outlive a cold acquire (`connect_timeout`) PLUS the holder's
+    # `open_stream` GenServer.call (30s default) — a shorter guard would kill
+    # a slow-but-progressing start under a loaded holder and force a spurious
+    # `:translator_start_timeout` → H1 fallback. A call's deadline ends it
+    # sooner: `:call_deadline`, which the owner answers 504 and never falls
+    # back on. `spawn` (not linked), so the kill can't touch the caller; a
+    # stream it opened is reset by the holder's caller-down monitor.
+    {start_wait_ms, deadline_cut?} =
+      deadline_wait(
+        connect_timeout + H2ConnectionHolder.call_timeout_ms() + @start_backstop_slack_ms,
+        deadline
+      )
+
     receive do
       {^init_ref, {:ok, handle}} -> {:ok, handle}
       {^init_ref, {:error, _} = err} -> err
     after
-      # Must outlive a cold acquire (`connect_timeout`) PLUS the holder's
-      # `open_stream` GenServer.call (30s default) — a shorter guard would kill
-      # a slow-but-progressing start under a loaded holder and force a spurious
-      # `:translator_start_timeout` → H1 fallback. `spawn` (not linked), so the
-      # kill can't touch the caller.
-      connect_timeout + @h2_open_stream_call_timeout_ms + @start_backstop_slack_ms ->
+      start_wait_ms ->
         Process.exit(pid, :kill)
 
         # `Process.exit/2` is async — the child may have already enqueued its
@@ -453,8 +470,26 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
           0 -> :ok
         end
 
-        {:error, :translator_start_timeout}
+        if deadline_cut?,
+          do: {:error, :call_deadline},
+          else: {:error, :translator_start_timeout}
     end
+  end
+
+  # A synchronous `send_data` waits the holder's default
+  # (`H2ConnectionHolder.call_timeout_ms/0`), or the time left to a call's
+  # deadline when that is less.
+  defp send_timeout(deadline),
+    do: within_deadline(H2ConnectionHolder.call_timeout_ms(), deadline)
+
+  # How long a wait of `wait_ms` may last before `deadline` (a call's,
+  # `System.monotonic_time(:millisecond)`, or nil), and whether the deadline
+  # is what ends it.
+  defp deadline_wait(wait_ms, nil), do: {wait_ms, false}
+
+  defp deadline_wait(wait_ms, deadline) do
+    left = max(deadline - System.monotonic_time(:millisecond), 0)
+    if left < wait_ms, do: {left, true}, else: {wait_ms, false}
   end
 
   # Acquire the pooled H2 holder, logging + tagging its failure so the caller's
@@ -473,7 +508,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         Keyword.get(opts, :reverse_site_id)
       )
 
-  defp acquire_holder(tenant_id, host, port, scheme, connect_timeout, holder_trust) do
+  # With a call's `deadline`, the dial and the wait for the acquire
+  # coordinator end at it (`deadline_opts/2`).
+  defp acquire_holder(tenant_id, host, port, scheme, connect_timeout, holder_trust, deadline) do
     with {:ok, identity_opts} <- bridge_client_identity_opts(tenant_id, host, scheme),
          {:ok, holder} <-
            H2ConnectionHolder.acquire(
@@ -481,7 +518,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
              host,
              port,
              scheme,
-             [connect_timeout_ms: connect_timeout] ++ holder_trust ++ identity_opts
+             deadline_opts(connect_timeout, deadline) ++ holder_trust ++ identity_opts
            ) do
       {:ok, holder}
     else
@@ -546,12 +583,22 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     ClientIdentityStore.acquire_opts(tenant_id, host, scheme, [], "H1ToH2Translator")
   end
 
+  defp deadline_opts(connect_timeout, nil), do: [connect_timeout_ms: connect_timeout]
+
+  defp deadline_opts(connect_timeout, deadline),
+    do: [connect_timeout_ms: within_deadline(connect_timeout, deadline), deadline: deadline]
+
+  # The least of `wait_ms` and the time left to a call's deadline (nil: no
+  # call), for a call into the holder that cannot fire the loop's `after`.
+  defp within_deadline(wait_ms, deadline), do: elem(deadline_wait(wait_ms, deadline), 0)
+
   # Open the outbound H2 stream on an acquired holder, logging + tagging failure.
-  defp open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port) do
+  defp open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port, deadline) do
     # `ack_sends` — the holder reports request DATA as written; see
     # `track_upload_in_flight/2`.
     case H2ConnectionHolder.open_stream(holder, decoded_h2_headers, end_stream_on_headers?,
-           ack_sends: true
+           ack_sends: true,
+           timeout: within_deadline(H2ConnectionHolder.call_timeout_ms(), deadline)
          ) do
       {:ok, stream_handle} ->
         {:ok, stream_handle}
@@ -577,11 +624,12 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
          connect_timeout,
          decoded_h2_headers,
          end_stream_on_headers?,
-         holder_trust
+         holder_trust,
+         deadline
        ) do
     with {:ok, holder} <-
-           acquire_holder(tenant_id, host, port, scheme, connect_timeout, holder_trust) do
-      open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port)
+           acquire_holder(tenant_id, host, port, scheme, connect_timeout, holder_trust, deadline) do
+      open_stream(holder, decoded_h2_headers, end_stream_on_headers?, host, port, deadline)
     end
   end
 
@@ -653,7 +701,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
            state.connect_timeout,
            state.decoded_h2_headers,
            state.end_stream_on_headers?,
-           state.holder_trust
+           state.holder_trust,
+           state.deadline
          ) do
       {:ok, handle} ->
         do_refused_stream_retry_send(state, handle, pending_final_body)
@@ -679,7 +728,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         {:ok, state}
 
       bytes ->
-        case H2ConnectionHolder.send_data(handle, bytes, true) do
+        case H2ConnectionHolder.send_data(handle, bytes, true, send_timeout(state.deadline)) do
           :ok ->
             {:ok, %{state | request_done?: true, request_data_sent?: true}}
 
@@ -792,6 +841,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   # best-effort 502 on `response_status`: a stale `nil` would inject a spurious
   # 502 on top of an already-started response and record the wrong status.
   defp step(state) do
+    {wait_ms, deadline_cut?} = deadline_wait(state.recv_timeout_ms, state.deadline)
+
     receive do
       {:feed_body, bytes, end_stream?} ->
         {:cont, forward_request_body(state, bytes, end_stream?)}
@@ -895,13 +946,22 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       {:abort, reason} ->
         {:done, finalize(state, {:aborted, reason})}
     after
-      state.recv_timeout_ms ->
-        Logger.warning(
-          "[H1ToH2Translator] idle_timeout response_done?=#{state.response_done?} " <>
-            "request_done?=#{state.request_done?}"
-        )
+      wait_ms ->
+        if deadline_cut? do
+          Logger.warning(
+            "[H1ToH2Translator] #{call_deadline_message(state.host, state.port, state.response_status)} " <>
+              "(tenant=#{state.tenant_id}, request_done?=#{state.request_done?})"
+          )
 
-        {:done, finalize(state, :idle_timeout)}
+          {:done, finalize(state, :call_deadline)}
+        else
+          Logger.warning(
+            "[H1ToH2Translator] idle_timeout response_done?=#{state.response_done?} " <>
+              "request_done?=#{state.request_done?}"
+          )
+
+          {:done, finalize(state, :idle_timeout)}
+        end
     end
   rescue
     e ->
@@ -942,7 +1002,12 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # vanished before the body completed. Ordering with the async chunks
     # above is safe: casts and calls from one process to one GenServer are
     # delivered in order.
-    case H2ConnectionHolder.send_data(state.stream_handle, bytes, true) do
+    case H2ConnectionHolder.send_data(
+           state.stream_handle,
+           bytes,
+           true,
+           send_timeout(state.deadline)
+         ) do
       :ok ->
         %{state | request_done?: true, request_data_sent?: true}
 
@@ -1293,9 +1358,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
              state.connect_timeout,
              headers,
              end_stream_on_headers?,
-             state.holder_trust
+             state.holder_trust,
+             state.deadline
            ),
-         :ok <- send_renewed_body(handle, body) do
+         :ok <- send_renewed_body(handle, body, state.deadline) do
       AuthRenewal.resent(state.tenant_id, state.auth_renewal)
 
       {:ok,
@@ -1321,10 +1387,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
-  defp send_renewed_body(_handle, <<>>), do: :ok
+  defp send_renewed_body(_handle, <<>>, _deadline), do: :ok
 
-  defp send_renewed_body(handle, body) do
-    case H2ConnectionHolder.send_data(handle, body, true) do
+  defp send_renewed_body(handle, body, deadline) do
+    case H2ConnectionHolder.send_data(handle, body, true, send_timeout(deadline)) do
       :ok ->
         :ok
 
@@ -3212,6 +3278,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp finalize(state, reason) do
+    reason = past_deadline_reason(state, reason)
     {state, reason, summary_extra} = fail_unflushed_spy_buffer(state, reason)
     state = settle_cache_fill(state, reason)
     state = answer_upstream_failure(state, reason)
@@ -3221,15 +3288,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # inbound H1 client has received zero bytes — a bare FIN reads as
     # ERR_EMPTY_RESPONSE. Write a best-effort 502 so the client gets an actual
     # HTTP response. No-op when a head was already sent (`response_status` set)
-    # or the socket is already closed (the send just errors harmlessly).
+    # or the socket is already closed (the send just errors harmlessly). A
+    # call's deadline gets a 504 that says so instead (`fallback_response/2`).
     wrote_fallback_502? = is_nil(state.response_status) and not state.inbound_closed?
+    {fallback_status, fallback_bytes} = fallback_response(state, reason)
 
     if wrote_fallback_502? do
-      _ =
-        inbound_send(
-          state,
-          "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        )
+      _ = inbound_send(state, fallback_bytes)
     end
 
     # Connection reuse safety: only a clean `:complete` leaves the inbound H1
@@ -3254,11 +3319,17 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
       # exchange aborts first and we wrote the best-effort 502 above, that IS
       # the status the client received; if the client was already gone,
       # nothing was sent and the status stays nil (feature 038, FR-004).
-      status: state.response_status || if(wrote_fallback_502?, do: 502),
+      status: state.response_status || if(wrote_fallback_502?, do: fallback_status),
       response_h2_headers: state.response_h2_headers,
       response_h2_trailers: state.response_h2_trailers,
       response_body_size: state.response_body_size,
       reason: reason,
+      # A call cut off at its deadline: what its error says (`H1PoolForwarder`
+      # reports it to the call), nil otherwise.
+      call_deadline_message:
+        if(reason == :call_deadline,
+          do: call_deadline_message(state.host, state.port, state.response_status)
+        ),
       # T103 bridge spy: forward the evaluated spy result so the owner
       # (`H1PoolForwarder.emit_bridge_recording/4`) can persist a
       # `test_executions` row via `spy_test_info` (T098 parity). `nil` when
@@ -3368,21 +3439,72 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     end
   end
 
+  # Past a call's deadline a failure is the deadline's: what ended it (a
+  # send or a retry bounded by the deadline, the upstream failing late)
+  # came too late for the call, which is answered, recorded and reported as
+  # cut off. A clean end, a client that left and a crash of the translator
+  # keep their own reasons: the last is the proxy's fault, whatever the time.
+  defp past_deadline_reason(%{deadline: deadline}, reason)
+       when is_integer(deadline) and reason not in [:complete, :call_deadline] do
+    cond do
+      match?({:inbound_closed, _}, reason) -> reason
+      match?({:crash, _}, reason) -> reason
+      System.monotonic_time(:millisecond) >= deadline -> :call_deadline
+      true -> reason
+    end
+  end
+
+  defp past_deadline_reason(_state, reason), do: reason
+
+  # What `finalize/2` writes when no response head went out: the
+  # best-effort 502, or for a call cut off at its deadline the 504 the H1
+  # path answers (`H1PoolForwarder`), with the same words.
+  defp fallback_response(state, :call_deadline) do
+    body = call_deadline_message(state.host, state.port, nil)
+
+    {504,
+     "HTTP/1.1 504 Gateway Timeout\r\nContent-Type: text/plain; charset=utf-8\r\n" <>
+       "Content-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n" <> body}
+  end
+
+  defp fallback_response(_state, _reason),
+    do: {502, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"}
+
+  # What a Request step's call cut off at its deadline in the bridge says:
+  # the 504's body, the warning and the error the call reports
+  # (`summary.call_deadline_message`). `status` is the response head's when
+  # one went out.
+  defp call_deadline_message(host, port, nil),
+    do:
+      "Gateway timeout - upstream #{host}:#{port} did not produce a response head " <>
+        "before the deadline of the step that made this call"
+
+  defp call_deadline_message(host, port, _status),
+    do:
+      "Gateway timeout - upstream #{host}:#{port} did not finish its response " <>
+        "before the deadline of the step that made this call"
+
   # The translator's reasons: `{:rst_stream, code}` is the upstream's reset
   # (an H1 client cannot reset a stream), `:idle_timeout` with no head is the
-  # upstream not answering within the read timeout.
+  # upstream not answering within the read timeout, `:call_deadline` with no
+  # head the upstream not answering before a call's deadline.
   defp upstream_failure_kind({:rst_stream, code}) when is_integer(code),
     do: Termination.classify({:upstream_rst_stream, code})
 
   defp upstream_failure_kind(:idle_timeout), do: {:upstream_aborted, :upstream_timeout}
+  defp upstream_failure_kind(:call_deadline), do: {:upstream_aborted, :call_deadline}
   defp upstream_failure_kind(reason), do: Termination.classify(reason)
 
   defp upstream_failure_type(:upstream_timeout), do: {"timeout", 504}
+  defp upstream_failure_type(:call_deadline), do: {"timeout", 504}
   defp upstream_failure_type(:upstream_tls_error), do: {"tls", 502}
   defp upstream_failure_type(_kind), do: {"connection", 502}
 
   defp upstream_failure_message(:upstream_timeout),
     do: "the upstream sent no response head within the read timeout"
+
+  defp upstream_failure_message(:call_deadline),
+    do: "the upstream sent no response head before the deadline of the step that made this call"
 
   defp upstream_failure_message(kind),
     do: "the upstream failed before a response head (#{kind})"

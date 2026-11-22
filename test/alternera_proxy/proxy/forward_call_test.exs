@@ -1600,6 +1600,189 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
     Task.shutdown(holding, :brutal_kill)
   end
 
+  describe "through the bridge to an HTTP/2 upstream" do
+    # A tenant preferring HTTP/2 dials an `http://` upstream with h2c prior
+    # knowledge, through the H1→H2 bridge.
+    setup ctx do
+      tenant =
+        ctx.tenant
+        |> Ash.Changeset.for_update(:update, %{outbound_protocol_preference: :http2},
+          authorize?: false
+        )
+        |> Ash.update!(authorize?: false)
+
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+      %{tenant: tenant}
+    end
+
+    test "an upstream slower than the call ends on the forward side, recorded", ctx do
+      test = self()
+
+      port =
+        AlterneraProxy.H2TestClient.start_bandit(
+          {AlterneraProxy.ResponderPlug,
+           fn conn ->
+             send(test, {:h2_upstream_request, Plug.Conn.get_http_protocol(conn)})
+             ref = Process.monitor(test)
+
+             receive do
+               {:DOWN, ^ref, :process, _pid, _reason} -> conn
+             end
+           end}
+        )
+
+      started = System.monotonic_time(:millisecond)
+
+      assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
+               via_call(ctx, "/h2-slow", %{
+                 url: "http://127.0.0.1:#{port}/h2-slow",
+                 timeout_ms: 1_500
+               })
+
+      assert System.monotonic_time(:millisecond) - started < 2_000
+      assert_received {:h2_upstream_request, :"HTTP/2"}
+      assert message =~ "before the deadline of the step that made this call"
+      assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/h2-slow")
+    end
+
+    test "a body slower than the call ends on the forward side, recorded", ctx do
+      test = self()
+
+      port =
+        AlterneraProxy.H2TestClient.start_bandit(
+          {AlterneraProxy.ResponderPlug,
+           fn conn ->
+             conn = Plug.Conn.send_chunked(conn, 200)
+             {:ok, conn} = Plug.Conn.chunk(conn, "first")
+             ref = Process.monitor(test)
+
+             receive do
+               {:DOWN, ^ref, :process, _pid, _reason} -> conn
+             end
+           end}
+        )
+
+      started = System.monotonic_time(:millisecond)
+
+      result =
+        via_call(ctx, "/h2-slow-body", %{
+          url: "http://127.0.0.1:#{port}/h2-slow-body",
+          timeout_ms: 1_500
+        })
+
+      assert System.monotonic_time(:millisecond) - started < 2_000
+
+      assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} = result
+      assert message =~ "did not finish its response before the deadline"
+      assert [%{id: ^exchange_id, status: 200}] = row(ctx.tenant.id, "/h2-slow-body")
+    end
+
+    test "a body the upstream never takes ends at the deadline, recorded", ctx do
+      # The upstream reads nothing, so the upload stalls on its flow-control
+      # window while the forward side is still sending it.
+      test = self()
+
+      port =
+        AlterneraProxy.H2TestClient.start_bandit(
+          {AlterneraProxy.ResponderPlug,
+           fn conn ->
+             send(test, :h2_upstream_request)
+             ref = Process.monitor(test)
+
+             receive do
+               {:DOWN, ^ref, :process, _pid, _reason} -> conn
+             end
+           end}
+        )
+
+      started = System.monotonic_time(:millisecond)
+
+      assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
+               via_call(ctx, "/h2-stalled-upload", %{
+                 method: "POST",
+                 url: "http://127.0.0.1:#{port}/h2-stalled-upload",
+                 body: String.duplicate("u", 4_000_000),
+                 timeout_ms: 1_500
+               })
+
+      assert System.monotonic_time(:millisecond) - started < 2_000
+      assert_received :h2_upstream_request
+      assert message =~ "before the deadline of the step that made this call"
+      assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/h2-stalled-upload")
+    end
+
+    test "an On error past the deadline cannot answer: the 504 stands, recorded", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "answers upstream failures #{System.unique_integer([:positive])}",
+        host_pattern: "127.0.0.1",
+        enabled: true,
+        priority: 10,
+        continue: true,
+        conditions: [%{"type" => "proxy_user", "value" => ctx.user.id}],
+        implementation: [%{"id" => "upstream", "type" => "upstream"}],
+        on_error: [%{"plugin" => "respond", "settings" => %{"status" => "200", "body" => "ok"}}]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
+      Pipelines.Evaluator.invalidate_eval_mode_cache(ctx.tenant.id)
+      test = self()
+
+      port =
+        AlterneraProxy.H2TestClient.start_bandit(
+          {AlterneraProxy.ResponderPlug,
+           fn conn ->
+             ref = Process.monitor(test)
+
+             receive do
+               {:DOWN, ^ref, :process, _pid, _reason} -> conn
+             end
+           end}
+        )
+
+      assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
+               via_call(ctx, "/h2-on-error", %{
+                 url: "http://127.0.0.1:#{port}/h2-on-error",
+                 timeout_ms: 1_500
+               })
+
+      assert message =~ "before the deadline of the step that made this call"
+
+      assert [%{id: ^exchange_id, status: 504, pipelines_applied: true}] =
+               row(ctx.tenant.id, "/h2-on-error")
+    end
+
+    test "a dial slower than the call ends on the forward side, recorded", ctx do
+      # Accepts and never answers the client preface with its SETTINGS.
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+      test = self()
+
+      holder =
+        spawn_link(fn ->
+          {:ok, sock} = :gen_tcp.accept(listener, 10_000)
+          send(test, :accepted)
+          Process.sleep(:infinity)
+          :gen_tcp.close(sock)
+        end)
+
+      on_exit(fn -> Process.exit(holder, :kill) end)
+      started = System.monotonic_time(:millisecond)
+
+      assert {{:error, "timeout", message, %{exchange_id: exchange_id}}, _} =
+               via_call(ctx, "/h2-stalled-dial", %{
+                 url: "http://127.0.0.1:#{port}/h2-stalled-dial",
+                 timeout_ms: 1_500
+               })
+
+      assert System.monotonic_time(:millisecond) - started < 2_000
+      assert_received :accepted
+      assert message =~ "could not be reached before the deadline of the step that made this call"
+      assert [%{id: ^exchange_id, status: 504}] = row(ctx.tenant.id, "/h2-stalled-dial")
+    end
+  end
+
   ## ── the grant ─────────────────────────────────────────────────────────
 
   test "a grant removed after the step was saved fails not_found", ctx do
