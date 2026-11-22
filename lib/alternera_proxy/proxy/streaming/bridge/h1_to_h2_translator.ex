@@ -590,6 +590,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   # The least of `wait_ms` and the time left to a call's deadline (nil: no
   # call), for a call into the holder that cannot fire the loop's `after`.
+  # 0 once the deadline has passed, on purpose: the call then times out at
+  # once and its caller answers the deadline; a late reply is dropped (reply
+  # aliases, OTP 24+).
   defp within_deadline(wait_ms, deadline), do: elem(deadline_wait(wait_ms, deadline), 0)
 
   # Open the outbound H2 stream on an acquired holder, logging + tagging failure.
