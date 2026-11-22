@@ -131,6 +131,8 @@ defmodule AlterneraProxy.ExportImport.SettingsRoundTripTest do
     auto_mock_create_enabled: false,
     auto_mock_update_enabled: false,
     auto_mock_delete_enabled: false,
+    mock_staleness_enabled: false,
+    pipeline_test_staleness_enabled: false,
     ignored_diff_patterns: %{"ignored_paths" => ["$.updated_at"]},
     assertion_ignored_field_patterns: [%{"path" => "$.created_date", "reason" => "volatile"}],
     staleness_sample_size: 20,

@@ -575,15 +575,11 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
 
     action :update_tenant_testing, :map do
       description """
-      Update testing and auto-mock settings: test-list organization, auto-mock
-      create/update/delete toggles, mock header stripping, diff/assertion
-      ignore patterns, and staleness-check tuning.
+      Update testing settings: test-list organization, auto-mock headers,
+      mock header stripping, ignore rules, staleness checks and tuning.
 
-      The five staleness_* fields (staleness_sample_size,
-      staleness_similarity_threshold, staleness_window_hours,
-      staleness_check_interval_hours, staleness_max_pending_candidates) are
-      the licensed advanced_staleness feature — setting any of them to a
-      non-default value is stripped when that feature is not enabled.
+      The staleness_* tuning fields are the licensed advanced_staleness
+      feature: without it a non-default value is stripped.
       """
 
       argument :strip_mock_response_headers, {:array, :string} do
@@ -595,43 +591,51 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
       end
 
       argument :auto_mock_create_enabled, :boolean do
-        description "Whether auto-mock CREATE via ALTERNERA-PROXY-TEST-CREATE header is enabled"
+        description "Allow auto-mock CREATE by the ALTERNERA-PROXY-TEST-CREATE header"
       end
 
       argument :auto_mock_update_enabled, :boolean do
-        description "Whether auto-mock UPDATE via ALTERNERA-PROXY-TEST-UPDATE header is enabled"
+        description "Allow auto-mock UPDATE by the ALTERNERA-PROXY-TEST-UPDATE header"
       end
 
       argument :auto_mock_delete_enabled, :boolean do
-        description "Whether auto-mock DELETE via ALTERNERA-PROXY-TEST-DELETE header is enabled"
+        description "Allow auto-mock DELETE by the ALTERNERA-PROXY-TEST-DELETE header"
       end
 
       argument :ignored_diff_patterns, :map do
-        description "Tenant-wide ignore rules for staleness diff checking. Same structure as test-level ignored_diff_patterns."
+        description "Tenant-wide staleness ignore rules, shaped as a test's ignored_diff_patterns"
+      end
+
+      argument :mock_staleness_enabled, :boolean do
+        description "Check mocks for staleness"
+      end
+
+      argument :pipeline_test_staleness_enabled, :boolean do
+        description "Check pipeline tests for staleness"
       end
 
       argument :assertion_ignored_field_patterns, {:array, :map} do
-        description "Tenant-wide JSON paths dropped from BOTH sides of every request/response body equals assertion before comparing. Each entry is a map with a path key (e.g. $.created_date) and an optional reason."
+        description "JSON paths dropped from both sides of every body equals assertion: maps of path (e.g. $.created_date) and optional reason"
       end
 
       argument :staleness_sample_size, :integer do
-        description "Max update candidates created per test per staleness check (random sample size). Licensed: advanced_staleness."
+        description "Max update candidates created per test per staleness check (random sample size)."
       end
 
       argument :staleness_similarity_threshold, :float do
-        description "Minimum similarity score (0.0-1.0) for an exchange to count as a staleness match. Licensed: advanced_staleness."
+        description "Minimum similarity score (0.0-1.0) for an exchange to count as a staleness match."
       end
 
       argument :staleness_window_hours, :integer do
-        description "How far back (hours) the staleness check looks for similar exchanges. Licensed: advanced_staleness."
+        description "How far back (hours) the staleness check looks for similar exchanges."
       end
 
       argument :staleness_check_interval_hours, :integer do
-        description "Minimum hours between automated staleness checks of the same test. Licensed: advanced_staleness."
+        description "Minimum hours between automated staleness checks of the same test."
       end
 
       argument :staleness_max_pending_candidates, :integer do
-        description "Pending update-candidate cap per test; checks are skipped above it. Licensed: advanced_staleness."
+        description "Pending update-candidate cap per test; checks are skipped above it."
       end
 
       run fn input, context ->

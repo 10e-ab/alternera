@@ -243,7 +243,8 @@ mock is checked ([test staleness](staleness.md)): the same method, host,
 path, query and, for POST, PUT and PATCH, body, from the last day by
 default. The upstream's answer is compared as the upstream sent it,
 before response steps changed it. Where staleness scanning is licensed,
-the scheduled scan checks tests too.
+the scheduled scan checks tests too. A tenant can switch pipeline test
+checks off ([switching checks off](staleness.md#switching-checks-off)).
 
 An answer is compared on its **structure** by default, since a call's
 answer is mostly a database row or the result of an upsert whose values

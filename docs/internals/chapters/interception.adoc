@@ -11175,7 +11175,12 @@ test's stubs on demand, free like a mock's check, and broadcasts
 `{:pipeline_test_staleness_complete, id, result}` on
 `"pipeline_tests:<tenant_id>"`. The scheduled tenant scan, behind
 `advanced_staleness`, also checks the stubs of enabled tests not checked
-within the interval.
+within the interval. The tenant's `pipeline_test_staleness_enabled`
+(and `mock_staleness_enabled` for mocks) switches a kind off: the scan
+skips it and `check_pipeline_test/2` returns `disabled: true` without
+loading the test. The web layer reads the same switch through
+`Settings.staleness_enabled?/2` to hide **Check staleness** and refuse its
+event, and `PipelineTestApi.check_staleness/2` refuses with `Forbidden`.
 
 `Testing.Review.update_stub_answer/2` (**Update the saved answer**)
 writes the candidate exchange's answer to the stub through

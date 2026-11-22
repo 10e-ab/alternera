@@ -305,6 +305,7 @@
             expanded={@labels_expanded}
             myself={@myself}
             scenarios_enabled={@scenarios_enabled}
+            mock_staleness={@mock_staleness}
             staleness_checking={@staleness_checking}
             node_bulk_running={@node_bulk_running}
             test_executions={@test_executions}
@@ -546,6 +547,7 @@
             dismissed={Map.get(@dismissed_changes, to_string(test.id))}
             timezone={@timezone}
             scenarios_enabled={@scenarios_enabled}
+            mock_staleness={@mock_staleness}
             can_create_test={@can_create_test}
             masking_scope={@masking_scope}
           />

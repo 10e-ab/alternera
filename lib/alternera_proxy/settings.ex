@@ -627,6 +627,21 @@ defmodule AlterneraProxy.Settings do
     Map.get(settings, :auto_mock_delete_enabled) != false
   end
 
+  @doc """
+  Whether the tenant checks this kind of test for staleness: `:mocks` or
+  `:pipeline_tests` (`mock_staleness_enabled`,
+  `pipeline_test_staleness_enabled`). On unless switched off; a nil tenant
+  has nothing switched off.
+  """
+  @spec staleness_enabled?(String.t() | nil, :mocks | :pipeline_tests) :: boolean()
+  def staleness_enabled?(nil, _kind), do: true
+
+  def staleness_enabled?(tenant_id, :mocks),
+    do: Map.get(get_settings(tenant_id), :mock_staleness_enabled) != false
+
+  def staleness_enabled?(tenant_id, :pipeline_tests),
+    do: Map.get(get_settings(tenant_id), :pipeline_test_staleness_enabled) != false
+
   @doc "Get the default test organize-by label keys for the tenant."
   def get_default_test_organize_by(tenant_id) do
     settings = get_settings(tenant_id)

@@ -842,6 +842,9 @@ a log warning; the other kinds are stored as written and a bad path
 simply never matches. Saving retires the staleness candidates the new
 rules cover. An assertion ignore path added here applies at once;
 removing one takes effect on compiled tests only after a recompile. The
+**Staleness checks** card switches checking of mocks and of pipeline
+tests on and off, each on its own
+([switching checks off](staleness.md#switching-checks-off)). The
 five knobs of the **Staleness detection** card appear only when
 `advanced_staleness` is licensed; without it checks run on the defaults
 ([staleness settings](staleness.md#automatic-scanning)). The page ends

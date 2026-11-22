@@ -355,6 +355,42 @@ defmodule AlterneraProxy.Workers.TestStalenessCheckerTest do
     end
   end
 
+  describe "the tenant's mock switch (mock_staleness_enabled)" do
+    setup %{tenant: tenant} do
+      mock = create_mock_test(tenant)
+      create_exchange(tenant, %{response_text_body: ~s({"name":"Bob"})})
+      tenant = update_tenant_staleness!(tenant, %{mock_staleness_enabled: false})
+      %{tenant: tenant, mock: mock}
+    end
+
+    test "off, the tenant scan checks no mock", %{tenant: tenant, mock: mock} do
+      assert {:ok, %{tests_checked: 0, candidates_created: 0}} =
+               TestStalenessChecker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      assert pending_candidates(tenant, mock) == []
+    end
+
+    test "off, an on-demand check reports it is off and checks nothing",
+         %{tenant: tenant, mock: mock} do
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
+
+      assert {:ok, %{disabled: true, candidates_created: 0}} = TestStalenessChecker.perform(job)
+      assert pending_candidates(tenant, mock) == []
+
+      reloaded = Ash.get!(Test, mock.id, tenant: tenant.id, authorize?: false)
+      assert reloaded.last_staleness_check_at == nil
+    end
+
+    test "on again, the mock is checked", %{tenant: tenant, mock: mock} do
+      update_tenant_staleness!(tenant, %{mock_staleness_enabled: true})
+
+      assert {:ok, %{tests_checked: 1, candidates_created: 1}} =
+               TestStalenessChecker.perform(%Oban.Job{args: %{"tenant_id" => tenant.id}})
+
+      assert [_candidate] = pending_candidates(tenant, mock)
+    end
+  end
+
   describe "status class and status findings" do
     defp pending_candidates(tenant, test) do
       import Ecto.Query

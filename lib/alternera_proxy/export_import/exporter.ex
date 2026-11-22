@@ -1095,6 +1095,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       "auto_mock_create_enabled" => tenant.auto_mock_create_enabled,
       "auto_mock_update_enabled" => tenant.auto_mock_update_enabled,
       "auto_mock_delete_enabled" => tenant.auto_mock_delete_enabled,
+      "mock_staleness_enabled" => tenant.mock_staleness_enabled,
+      "pipeline_test_staleness_enabled" => tenant.pipeline_test_staleness_enabled,
       "ignored_diff_patterns" => export_map(tenant.ignored_diff_patterns),
       "assertion_ignored_field_patterns" => tenant.assertion_ignored_field_patterns || [],
       "staleness_sample_size" => tenant.staleness_sample_size,

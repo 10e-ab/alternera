@@ -1005,6 +1005,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
     with {:ok, tenant_id} <- tenant(context),
          :ok <- writer(context, tenant_id, "check a pipeline test for staleness"),
          :ok <- licensed(:test_staleness, "Staleness checks need the test_staleness licence"),
+         :ok <- pipeline_test_staleness_on(tenant_id),
          {:ok, test} <- fetch(id, context, tenant_id) do
       result = Hooks.check_pipeline_test(test.id, tenant_id)
       updates = PipelineTests.update_counts([test.id], tenant_id)
@@ -1235,6 +1236,25 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
       )
 
       {:error, Forbidden.exception([])}
+    end
+  end
+
+  defp pipeline_test_staleness_on(tenant_id) do
+    if AlterneraProxy.Settings.staleness_enabled?(tenant_id, :pipeline_tests) do
+      :ok
+    else
+      Logger.warning("PipelineTestApi: pipeline test staleness checks are off for #{tenant_id}")
+
+      {:error,
+       Forbidden.exception(
+         errors: [
+           %{
+             message:
+               "Staleness checks for pipeline tests are off in this tenant's settings " <>
+                 "(pipeline_test_staleness_enabled)"
+           }
+         ]
+       )}
     end
   end
 

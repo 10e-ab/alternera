@@ -60,7 +60,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
       can_write?: TestWriteAccess.check(user, tenant_id) == :granted,
       schedule: TestSchedule.for_pipeline(pipeline_id, tenant_id, user),
       updates: PipelineTests.update_counts(Enum.map(tests, &to_string(&1.id)), tenant_id),
-      staleness?: Licensing.feature_enabled?(:test_staleness)
+      # Licensed, and the tenant's pipeline test checks are on.
+      staleness?:
+        Licensing.feature_enabled?(:test_staleness) and
+          AlterneraProxy.Settings.staleness_enabled?(tenant_id, :pipeline_tests)
     })
   end
 
@@ -201,10 +204,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
 
   def preview_exchange(_state), do: nil
 
+  defp staleness_refusal(tenant_id) do
+    if AlterneraProxy.Settings.staleness_enabled?(tenant_id, :pipeline_tests),
+      do: "Staleness checks need licensing.",
+      else: "Staleness checks for pipeline tests are off in this tenant's settings."
+  end
+
   @doc "Asks for a test's staleness check; the host starts it (`take/1`)."
   @spec check_staleness(FlowState.t(), String.t(), term()) :: FlowState.t()
   def check_staleness(%{tests: tests} = state, id, user) do
-    with true <- tests.staleness? || {:refused, "Staleness checks need licensing."},
+    # The switch is read now, not only from `tests.staleness?`: the flow may
+    # have loaded before the tenant turned pipeline test checks off.
+    with true <-
+           (tests.staleness? and
+              AlterneraProxy.Settings.staleness_enabled?(state.tenant_id, :pipeline_tests)) ||
+             {:refused, staleness_refusal(state.tenant_id)},
          true <- is_nil(tests.checking) || {:refused, "A staleness check is running."},
          :granted <- access(state, user, "check_staleness", "check tests for staleness"),
          %PipelineTest{} = test <- find(state, id) do
@@ -356,6 +370,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
     state = put_in(state.tests.checking, nil)
 
     case result do
+      {:ok, {_id, %{disabled: true}}} ->
+        notice(
+          state,
+          :info,
+          "Staleness checks for pipeline tests are off in this tenant's settings."
+        )
+
       {:ok, {_id, %{candidates_created: created}}} when is_integer(created) ->
         state
         |> FlowTests.reload(user)

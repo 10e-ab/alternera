@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Workers.PipelineTestStalenessTest do
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Testing.PipelineTestApi
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Testing.PipelineTestStub
   alias AlterneraProxy.Testing.Review
@@ -101,6 +102,53 @@ defmodule AlterneraProxy.Workers.PipelineTestStalenessTest do
   end
 
   defp opts(ctx), do: [actor: ctx.admin, tenant: ctx.tenant.id]
+
+  describe "the tenant's pipeline test switch (pipeline_test_staleness_enabled)" do
+    setup ctx do
+      exchange(ctx.tenant, ctx.pipeline, ~s({"partNo":"1","stock":7}), -60)
+
+      tenant =
+        ctx.tenant
+        |> Ash.Changeset.for_update(:update_testing, %{pipeline_test_staleness_enabled: false})
+        |> Ash.update!(authorize?: false)
+
+      %{tenant: tenant}
+    end
+
+    test "off, an on-demand check reports it is off and checks no stub", ctx do
+      assert %{disabled: true, stubs_checked: 0, candidates_created: 0} =
+               TestStalenessChecker.check_pipeline_test(ctx.saved.id, ctx.tenant.id)
+
+      assert candidates(ctx) == []
+      assert stub(ctx).last_staleness_check_at == nil
+    end
+
+    test "off, the tenant scan skips the stubs", ctx do
+      assert {:ok, %{stubs_checked: 0}} =
+               TestStalenessChecker.perform(%Oban.Job{args: %{"tenant_id" => ctx.tenant.id}})
+
+      assert candidates(ctx) == []
+    end
+
+    test "off, the API refuses the check", ctx do
+      assert {:error, %Ash.Error.Forbidden{} = error} =
+               PipelineTestApi.check_staleness(
+                 %{id: ctx.saved.id},
+                 %{actor: ctx.admin, tenant: ctx.tenant.id}
+               )
+
+      assert Exception.message(error) =~ "off in this tenant's settings"
+    end
+
+    test "on again, the stub is checked", ctx do
+      ctx.tenant
+      |> Ash.Changeset.for_update(:update_testing, %{pipeline_test_staleness_enabled: true})
+      |> Ash.update!(authorize?: false)
+
+      assert %{stubs_checked: 1, candidates_created: 1} =
+               TestStalenessChecker.check_pipeline_test(ctx.saved.id, ctx.tenant.id)
+    end
+  end
 
   test "unchanged traffic finds nothing", ctx do
     exchange(ctx.tenant, ctx.pipeline, ~s({"partNo":"1","stock":3}), -60)

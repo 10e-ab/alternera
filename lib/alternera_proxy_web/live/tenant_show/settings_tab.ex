@@ -1021,6 +1021,9 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
       "auto_mock_create_enabled" => to_string(tenant.auto_mock_create_enabled != false),
       "auto_mock_update_enabled" => to_string(tenant.auto_mock_update_enabled != false),
       "auto_mock_delete_enabled" => to_string(tenant.auto_mock_delete_enabled != false),
+      "mock_staleness_enabled" => to_string(tenant.mock_staleness_enabled != false),
+      "pipeline_test_staleness_enabled" =>
+        to_string(tenant.pipeline_test_staleness_enabled != false),
       "ignored_diff_headers" => extract_pattern_list(patterns, ["headers", "ignored"], "name"),
       "ignored_diff_header_patterns" =>
         extract_pattern_list(patterns, ["headers", "ignored_patterns"], "pattern"),
@@ -1343,6 +1346,8 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
       auto_mock_create_enabled: params["auto_mock_create_enabled"] == "true",
       auto_mock_update_enabled: params["auto_mock_update_enabled"] == "true",
       auto_mock_delete_enabled: params["auto_mock_delete_enabled"] == "true",
+      mock_staleness_enabled: params["mock_staleness_enabled"] == "true",
+      pipeline_test_staleness_enabled: params["pipeline_test_staleness_enabled"] == "true",
       ignored_diff_patterns: ignored_diff_patterns,
       assertion_ignored_field_patterns: build_assertion_ignore_patterns(params)
     }

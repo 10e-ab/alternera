@@ -1713,7 +1713,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
           schedule_form={@tests_schedule_form}
           schedule_licensed={TestSchedule.licensed?()}
           updates={@tests_updates}
-          staleness_licensed={AlterneraProxy.Licensing.feature_enabled?(:test_staleness)}
+          staleness_licensed={
+            AlterneraProxy.Licensing.feature_enabled?(:test_staleness) and
+              AlterneraProxy.Settings.staleness_enabled?(@tenant_id, :pipeline_tests)
+          }
           staleness_checking={@tests_staleness_checking}
           workbench={AlterneraProxyWeb.Workbench.enabled?()}
           pipeline_id={@pipeline.id}

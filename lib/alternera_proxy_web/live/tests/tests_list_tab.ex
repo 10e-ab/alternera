@@ -333,6 +333,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
     |> assign(:test_type, assigns[:test_type] || :mock)
     |> assign(:url_params, url_params)
     |> assign(:scenarios_enabled, assigns[:scenarios_enabled] || false)
+    |> assign(:mock_staleness, mock_staleness?(tenant_id))
     # Read by the page at mount and on a tenant change (TestWriteAccess). It
     # gates the create controls and the row menu's Run Probe: both need the
     # same role.
@@ -1853,8 +1854,8 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   end
 
   defp do_handle_event("check_staleness", %{"test-id" => test_id}, socket) do
-    if staleness_blocked?("check_staleness (test_id=#{test_id})") do
-      send(self(), {:tests_list_tab_notify, :error, "Test staleness checks are not available"})
+    if staleness_blocked?(socket, "check_staleness (test_id=#{test_id})") do
+      send(self(), {:tests_list_tab_notify, :error, staleness_blocked_message(socket)})
       {:noreply, socket}
     else
       tenant_id = socket.assigns.tenant_id
@@ -1907,8 +1908,8 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       node_busy?(socket.assigns.node_bulk_running, path) ->
         {:noreply, socket}
 
-      staleness_blocked?("node_check_staleness (path=#{path})") ->
-        send(self(), {:tests_list_tab_notify, :error, "Test staleness checks are not available"})
+      staleness_blocked?(socket, "node_check_staleness (path=#{path})") ->
+        send(self(), {:tests_list_tab_notify, :error, staleness_blocked_message(socket)})
         {:noreply, socket}
 
       true ->
@@ -1980,8 +1981,12 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
                   Enum.map(test_ids, fn _ -> %{error: true, message: Exception.message(e)} end)
               end
 
+            # A mock the tenant's switch kept out (`disabled`) was not checked.
+            disabled = Enum.count(results, &Map.get(&1, :disabled, false))
+
             summary = %{
-              checked: length(results),
+              checked: length(results) - disabled,
+              disabled: disabled,
               updates_found:
                 results |> Enum.map(&Map.get(&1, :candidates_created, 0)) |> Enum.sum(),
               errors: Enum.count(results, &Map.get(&1, :error, false))
@@ -3289,6 +3294,16 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
 
   # Predicate form so the staleness handlers keep their deny branch first
   # without a negated if-else condition.
+  # Whether this tenant's mocks may be checked for staleness: licensed, and
+  # not switched off in its settings (`mock_staleness_enabled`). Hides the
+  # Check staleness buttons and refuses their events.
+  defp mock_staleness?(tenant_id) do
+    AlterneraProxy.Licensing.feature_enabled?(:test_staleness) and
+      AlterneraProxy.Settings.staleness_enabled?(tenant_id, :mocks)
+  end
+
+  # Reviewing and applying updates already found needs only the licence; a
+  # new check needs the tenant's mock checks on too (`/2`).
   defp staleness_blocked?(context) do
     if AlterneraProxy.Licensing.feature_enabled?(:test_staleness) do
       false
@@ -3296,6 +3311,27 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       Logger.warning("[TestsListTab] #{context} blocked: :test_staleness feature not licensed")
       true
     end
+  end
+
+  defp staleness_blocked?(socket, context) do
+    cond do
+      not AlterneraProxy.Licensing.feature_enabled?(:test_staleness) ->
+        Logger.warning("[TestsListTab] #{context} blocked: :test_staleness feature not licensed")
+        true
+
+      not AlterneraProxy.Settings.staleness_enabled?(socket.assigns.tenant_id, :mocks) ->
+        Logger.warning("[TestsListTab] #{context} blocked: mock staleness checks are off")
+        true
+
+      true ->
+        false
+    end
+  end
+
+  defp staleness_blocked_message(socket) do
+    if AlterneraProxy.Settings.staleness_enabled?(socket.assigns.tenant_id, :mocks),
+      do: "Test staleness checks are not available",
+      else: "Staleness checks for mocks are off in this tenant's settings"
   end
 
   defp do_apply_headers_only(
@@ -4433,6 +4469,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   attr :expanded, :any, required: true
   attr :myself, :any, required: true
   attr :scenarios_enabled, :boolean, default: false
+  attr :mock_staleness, :boolean, default: false
   attr :staleness_checking, :any, default: MapSet.new()
   attr :node_bulk_running, :any, default: MapSet.new()
   attr :test_executions, :map, default: %{}
@@ -4461,6 +4498,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
         %{
           myself: @myself,
           scenarios_enabled: @scenarios_enabled,
+          mock_staleness: @mock_staleness,
           timezone: @timezone,
           masking_scope: @masking_scope,
           drafts: @test_drafts
@@ -4533,7 +4571,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
     />
     <.group_action_button
-      :if={AlterneraProxy.Licensing.feature_enabled?(:test_staleness)}
+      :if={@ctx.mock_staleness}
       event="node_check_staleness"
       target={@ctx.myself}
       path={@node.group.path}
@@ -4711,10 +4749,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
           <.icon name="hero-clock" class="h-4 w-4" />
         </button>
         <button
-          :if={
-            @item.type == :mock and
-              AlterneraProxy.Licensing.feature_enabled?(:test_staleness)
-          }
+          :if={@item.type == :mock and @ctx.mock_staleness}
           phx-click="check_staleness"
           phx-target={@ctx.myself}
           phx-value-test-id={@item.id}
@@ -4782,6 +4817,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   attr :executions, :any, default: nil
   attr :timezone, :string, default: "UTC"
   attr :scenarios_enabled, :boolean, default: false
+  attr :mock_staleness, :boolean, default: false
   attr :can_create_test, :boolean, default: false
   attr :masking_scope, :any, default: nil
   attr :dismissed, :any, default: nil
@@ -5154,7 +5190,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
           navigate: nil,
           attrs: on.("run_probe")
         },
-      (test.type == :mock and AlterneraProxy.Licensing.feature_enabled?(:test_staleness)) &&
+      (test.type == :mock and assigns.mock_staleness) &&
         %{
           key: "staleness",
           label: "Check staleness",

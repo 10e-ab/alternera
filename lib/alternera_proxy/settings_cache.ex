@@ -1088,6 +1088,8 @@ defmodule AlterneraProxy.SettingsCache do
       auto_mock_create_enabled: tenant.auto_mock_create_enabled == true,
       auto_mock_update_enabled: tenant.auto_mock_update_enabled == true,
       auto_mock_delete_enabled: tenant.auto_mock_delete_enabled == true,
+      mock_staleness_enabled: tenant.mock_staleness_enabled != false,
+      pipeline_test_staleness_enabled: tenant.pipeline_test_staleness_enabled != false,
       # Read on the assertion hot path, so it rides the ETS cache rather than
       # costing a tenant load per evaluated request.
       assertion_ignored_field_patterns: tenant.assertion_ignored_field_patterns || []

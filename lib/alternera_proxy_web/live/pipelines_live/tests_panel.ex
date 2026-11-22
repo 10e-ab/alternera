@@ -262,6 +262,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
         Logger.warning("PipelinesLive.TestsPanel: tests_check_staleness without test_staleness")
         {:noreply, NotificationHelpers.notify_error(socket, "Staleness checks need licensing")}
 
+      not AlterneraProxy.Settings.staleness_enabled?(tenant_id, :pipeline_tests) ->
+        Logger.warning("PipelinesLive.TestsPanel: tests_check_staleness while checks are off")
+
+        {:noreply,
+         NotificationHelpers.notify_error(
+           socket,
+           "Staleness checks for pipeline tests are off in this tenant's settings"
+         )}
+
       socket.assigns.tests_staleness_checking ->
         {:noreply, NotificationHelpers.notify_info(socket, "A staleness check is running")}
 
@@ -820,23 +829,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   def handle_async(:tests_staleness, {:ok, {test_id, result}}, socket) do
     socket = socket |> assign(:tests_staleness_checking, nil) |> reload_updates()
 
-    if result[:test_found] == true do
-      if (result[:errors] || 0) > 0 do
-        Logger.warning(
+    cond do
+      # Switched off after the button was drawn: nothing was checked.
+      result[:disabled] == true ->
+        {:noreply,
+         NotificationHelpers.notify_info(
+           socket,
+           "Staleness checks for pipeline tests are off in this tenant's settings"
+         )}
+
+      result[:test_found] == true ->
+        if (result[:errors] || 0) > 0 do
+          Logger.warning(
+            "PipelinesLive.TestsPanel: the staleness check of pipeline test #{test_id} " <>
+              "could not check every stub: #{inspect(result)}"
+          )
+        end
+
+        count = Map.get(socket.assigns.tests_updates, to_string(test_id), 0)
+        {:noreply, NotificationHelpers.notify_info(socket, updates_found(count))}
+
+      true ->
+        Logger.error(
           "PipelinesLive.TestsPanel: the staleness check of pipeline test #{test_id} " <>
-            "could not check every stub: #{inspect(result)}"
+            "found no test: #{inspect(result)}"
         )
-      end
 
-      count = Map.get(socket.assigns.tests_updates, to_string(test_id), 0)
-      {:noreply, NotificationHelpers.notify_info(socket, updates_found(count))}
-    else
-      Logger.error(
-        "PipelinesLive.TestsPanel: the staleness check of pipeline test #{test_id} " <>
-          "found no test: #{inspect(result)}"
-      )
-
-      {:noreply, NotificationHelpers.notify_error(socket, "The test could not be checked")}
+        {:noreply, NotificationHelpers.notify_error(socket, "The test could not be checked")}
     end
   end
 
@@ -1032,7 +1051,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
 
   attr :staleness_licensed, :boolean,
     default: false,
-    doc: "`test_staleness`: Check staleness is offered"
+    doc:
+      "`test_staleness`, and the tenant's pipeline test checks on " <>
+        "(`pipeline_test_staleness_enabled`): Check staleness is offered"
 
   attr :staleness_checking, :any, default: nil, doc: "the test whose staleness check runs"
 

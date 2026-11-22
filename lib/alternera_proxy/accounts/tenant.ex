@@ -238,6 +238,8 @@ defmodule AlterneraProxy.Accounts.Tenant do
     :auto_mock_delete_enabled,
     :ignored_diff_patterns,
     :assertion_ignored_field_patterns,
+    :mock_staleness_enabled,
+    :pipeline_test_staleness_enabled,
     :staleness_sample_size,
     :staleness_similarity_threshold,
     :staleness_window_hours,
@@ -1756,6 +1758,23 @@ defmodule AlterneraProxy.Accounts.Tenant do
       description "Tenant-wide JSON paths dropped from BOTH sides of every request/response body equals assertion before comparing. Each entry is a map with a path key (e.g. $.created_date) and an optional reason."
       allow_nil? false
       default []
+      public? true
+    end
+
+    # Free, as staleness detection is: switching a kind off is no tuning.
+    # Off, neither the scheduled scan nor an on-demand check looks at that
+    # kind; update candidates already found stay until reviewed.
+    attribute :mock_staleness_enabled, :boolean do
+      description "Whether mocks are checked for staleness, by the scheduled scan and on demand"
+      allow_nil? false
+      default true
+      public? true
+    end
+
+    attribute :pipeline_test_staleness_enabled, :boolean do
+      description "Whether pipeline tests' recorded answers (stubs) are checked for staleness, by the scheduled scan and on demand"
+      allow_nil? false
+      default true
       public? true
     end
 

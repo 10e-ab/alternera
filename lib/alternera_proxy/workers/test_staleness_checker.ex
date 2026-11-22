@@ -133,6 +133,10 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
   - %{"tenant_id" => uuid, "test_id" => uuid}: one mock, on demand
   - %{"tenant_id" => uuid, "pipeline_test_id" => uuid}: one pipeline test's
     stubs, on demand (spec 067 S7, `check_pipeline_test/2`)
+
+  A tenant switches either kind off with `mock_staleness_enabled` or
+  `pipeline_test_staleness_enabled`: its scan then skips that kind, and an
+  on-demand check of it returns `disabled: true` having checked nothing.
   """
   @impl Oban.Worker
   def perform(%Oban.Job{} = job) do
@@ -172,7 +176,16 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
           nil
       end
 
-    result = check_single_test(test_id, tenant_id, tenant)
+    result =
+      if kind_enabled?(tenant, :mocks) do
+        check_single_test(test_id, tenant_id, tenant)
+      else
+        Logger.info(
+          "Mock staleness checks are off for tenant #{tenant_id}; #{test_id} not checked"
+        )
+
+        %{candidates_created: 0, test_found: true, disabled: true}
+      end
 
     duration_ms = System.monotonic_time(:millisecond) - start_time
 
@@ -326,7 +339,9 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
   caller checks `test_staleness`. Broadcasts
   `{:pipeline_test_staleness_complete, pipeline_test_id, result}` on
   `"pipeline_tests:<tenant_id>"` and returns the result:
-  `%{candidates_created, hidden_by_dismissal, stubs_checked, test_found}`.
+  `%{candidates_created, hidden_by_dismissal, stubs_checked, test_found}`,
+  with `disabled: true` and nothing checked when the tenant switched
+  pipeline test checks off (`pipeline_test_staleness_enabled`).
   """
   @spec check_pipeline_test(String.t(), String.t()) :: map()
   def check_pipeline_test(pipeline_test_id, tenant_id) do
@@ -344,24 +359,22 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
       end
 
     result =
-      case Ash.get(PipelineTest, pipeline_test_id,
-             tenant: tenant_id,
-             actor: AlterneraProxy.SystemActor.new(),
-             load: :stubs
-           ) do
-        {:ok, test} ->
-          test |> stub_views() |> check_stubs(tenant_id, tenant) |> Map.put(:test_found, true)
+      if kind_enabled?(tenant, :pipeline_tests) do
+        check_pipeline_test_stubs(pipeline_test_id, tenant_id, tenant)
+      else
+        Logger.info(
+          "Pipeline test staleness checks are off for tenant #{tenant_id}; " <>
+            "#{pipeline_test_id} not checked"
+        )
 
-        {:error, error} ->
-          Logger.error("Failed to load pipeline test #{pipeline_test_id}: #{inspect(error)}")
-
-          %{
-            candidates_created: 0,
-            hidden_by_dismissal: 0,
-            stubs_checked: 0,
-            errors: 0,
-            test_found: false
-          }
+        %{
+          candidates_created: 0,
+          hidden_by_dismissal: 0,
+          stubs_checked: 0,
+          errors: 0,
+          test_found: true,
+          disabled: true
+        }
       end
 
     Phoenix.PubSub.broadcast(
@@ -371,6 +384,28 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
     )
 
     result
+  end
+
+  defp check_pipeline_test_stubs(pipeline_test_id, tenant_id, tenant) do
+    case Ash.get(PipelineTest, pipeline_test_id,
+           tenant: tenant_id,
+           actor: AlterneraProxy.SystemActor.new(),
+           load: :stubs
+         ) do
+      {:ok, test} ->
+        test |> stub_views() |> check_stubs(tenant_id, tenant) |> Map.put(:test_found, true)
+
+      {:error, error} ->
+        Logger.error("Failed to load pipeline test #{pipeline_test_id}: #{inspect(error)}")
+
+        %{
+          candidates_created: 0,
+          hidden_by_dismissal: 0,
+          stubs_checked: 0,
+          errors: 0,
+          test_found: false
+        }
+    end
   end
 
   defp stub_views(%PipelineTest{} = test) do
@@ -486,24 +521,53 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
   defp check_tenant_mocks(tenant) do
     settings = effective_staleness_settings(tenant)
 
-    case get_test_ids_to_check(tenant.id, settings) do
-      {:ok, test_ids} ->
-        mocks = check_listed_tests(test_ids, tenant)
-        stubs = check_tenant_stubs(tenant, settings)
+    with {:ok, mocks} <- check_tenant_mock_list(tenant, settings) do
+      stubs = check_tenant_stub_list(tenant, settings)
 
-        {:ok,
-         %{
-           mocks
-           | candidates_created: mocks.candidates_created + stubs.candidates_created,
-             hidden_by_dismissal: mocks.hidden_by_dismissal + stubs.hidden_by_dismissal,
-             errors: mocks.errors + stubs.errors
-         }
-         |> Map.put(:stubs_checked, stubs.stubs_checked)}
-
-      {:error, reason} ->
-        {:error, reason}
+      {:ok,
+       %{
+         mocks
+         | candidates_created: mocks.candidates_created + stubs.candidates_created,
+           hidden_by_dismissal: mocks.hidden_by_dismissal + stubs.hidden_by_dismissal,
+           errors: mocks.errors + stubs.errors
+       }
+       |> Map.put(:stubs_checked, stubs.stubs_checked)}
     end
   end
+
+  # Each kind the tenant switched off is said so in the log, once per scan,
+  # rather than looking like a tenant with nothing due.
+  defp check_tenant_mock_list(tenant, settings) do
+    if kind_enabled?(tenant, :mocks) do
+      with {:ok, test_ids} <- get_test_ids_to_check(tenant.id, settings),
+           do: {:ok, check_listed_tests(test_ids, tenant)}
+    else
+      Logger.info("Mock staleness checks are off for tenant #{tenant.id}; no mock checked")
+      {:ok, %{tests_checked: 0, candidates_created: 0, hidden_by_dismissal: 0, errors: 0}}
+    end
+  end
+
+  defp check_tenant_stub_list(tenant, settings) do
+    if kind_enabled?(tenant, :pipeline_tests) do
+      check_tenant_stubs(tenant, settings)
+    else
+      Logger.info(
+        "Pipeline test staleness checks are off for tenant #{tenant.id}; no stub checked"
+      )
+
+      %{stubs_checked: 0, candidates_created: 0, hidden_by_dismissal: 0, errors: 0}
+    end
+  end
+
+  # The tenant's on/off switch for a kind of test (`mock_staleness_enabled`,
+  # `pipeline_test_staleness_enabled`). A tenant that could not be loaded
+  # has nothing switched off, as before the switches existed.
+  defp kind_enabled?(%Tenant{mock_staleness_enabled: false}, :mocks), do: false
+
+  defp kind_enabled?(%Tenant{pipeline_test_staleness_enabled: false}, :pipeline_tests),
+    do: false
+
+  defp kind_enabled?(_tenant, _kind), do: true
 
   defp check_listed_tests(test_ids, tenant) do
     Logger.info("Found #{length(test_ids)} tests to check for staleness")

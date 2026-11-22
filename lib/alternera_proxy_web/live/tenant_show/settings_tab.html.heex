@@ -1218,6 +1218,36 @@
         </div>
       </.settings_section>
 
+      <.settings_section id="settings-card-staleness-checks" title="Staleness checks">
+        <:description>
+          Which tests are compared with newer recorded traffic, by the scheduled scan and by
+          Check staleness.
+        </:description>
+        <div class="space-y-2">
+          <.setting_check
+            id="tenant-settings-mock-staleness-enabled"
+            field="mock_staleness_enabled"
+            changed={@changed}
+            form_data={@form_data}
+            label="Check mocks"
+          >
+            <:help>Mocks on the Tests page.</:help>
+          </.setting_check>
+          <.setting_check
+            id="tenant-settings-pipeline-test-staleness-enabled"
+            field="pipeline_test_staleness_enabled"
+            changed={@changed}
+            form_data={@form_data}
+            label="Check pipeline tests"
+          >
+            <:help>Pipeline tests' saved upstream and call answers.</:help>
+          </.setting_check>
+        </div>
+        <p class="mt-2 text-xs text-gray-500 dark:text-gray-300">
+          Off, no new updates are found for that kind; updates already found stay to review.
+        </p>
+      </.settings_section>
+
       <.settings_section
         :if={AlterneraProxy.Licensing.feature_enabled?(:advanced_staleness)}
         id="settings-card-staleness"

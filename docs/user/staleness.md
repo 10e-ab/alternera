@@ -38,6 +38,18 @@ be set to compare in full, as a mock is; see
    belongs in an ignore rule, per mock or tenant-wide, so it stops
    raising findings.
 
+### Switching checks off
+
+The **Staleness checks** card on the tenant's
+[**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
+page has two checkboxes, both on by default: **Check mocks** and **Check
+pipeline tests**. With one off, that kind of test is not checked at all:
+the scheduled scan passes it over, its **Check Staleness** buttons are
+hidden, and asking anyway (an open page, the API or an assistant tool)
+is refused with a note that the checks are off. Updates already found
+stay in the list to review, apply or dismiss. Switching a kind off needs
+no licence.
+
 ### Checking a mock now
 
 **Check Staleness** on a mock's row (the **Actions** menu, or a hover

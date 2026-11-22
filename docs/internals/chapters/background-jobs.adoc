@@ -130,7 +130,10 @@ pinned to it (<<boot-and-supervision>>).
   resolution. The fan-out needs `:advanced_staleness`; the manual "Check
   Staleness" button enqueues nothing — it calls the worker's `perform/1`
   inline from a `Task` in the LiveView node — and runs on every tier,
-  though turning off the free `:test_staleness` feature stops both.
+  though turning off the free `:test_staleness` feature stops both. A
+  tenant's `mock_staleness_enabled` and `pipeline_test_staleness_enabled`
+  (both true by default) take that kind out of its scan, and an on-demand
+  check of it returns `disabled: true` having checked nothing.
 
 | `Workers.RecipeStalenessChecker`
 | daily tick (`23 3 * * *`), then per tenant

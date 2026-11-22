@@ -2389,6 +2389,9 @@ defmodule AlterneraProxyWeb.TestsLive do
         not Map.get(result, :test_found, true) ->
           notify_error(socket, "Test not found or not a mock type")
 
+        Map.get(result, :disabled, false) ->
+          notify_info(socket, "Staleness checks for mocks are off in this tenant's settings")
+
         Map.get(result, :error, false) ->
           notify_error(socket, "An error occurred while checking for updates")
 
@@ -2427,6 +2430,11 @@ defmodule AlterneraProxyWeb.TestsLive do
 
     socket =
       cond do
+        # Switched off after the group's button was pressed: nothing was
+        # checked, so no count is reported as checked.
+        checked == 0 and Map.get(summary, :disabled, 0) > 0 ->
+          notify_info(socket, "Staleness checks for mocks are off in this tenant's settings")
+
         errors > 0 ->
           notify_error(socket, "Checked #{checked} tests, #{updates} update(s), #{errors} failed")
 

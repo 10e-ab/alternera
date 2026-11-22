@@ -1768,7 +1768,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
     action :check_pipeline_test_staleness, :map do
       description """
-      Check a pipeline test's recorded answers against the traffic recorded since, as for mocks. Needs the test_staleness feature. Returns how many stubs were checked and the pending updates. The same as POST /tenants/:tenant_id/pipeline-tests/:id/check-staleness.
+      Check a pipeline test's recorded answers against the traffic recorded since, as for mocks. Needs the test_staleness feature and the tenant's pipeline_test_staleness_enabled. Returns how many stubs were checked and the pending updates. The same as POST /tenants/:tenant_id/pipeline-tests/:id/check-staleness.
       """
 
       argument :id, :uuid, allow_nil?: false, description: "The pipeline test"
