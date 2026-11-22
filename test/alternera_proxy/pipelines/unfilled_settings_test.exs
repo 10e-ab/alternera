@@ -62,6 +62,14 @@ defmodule AlterneraProxy.Pipelines.UnfilledSettingsTest do
              |> unfilled()
   end
 
+  # `Runner.Fill` never fills a step from a later Configuration step.
+  test "a Configuration step of the pipeline after the step does not count", %{tenant_id: t} do
+    assert [_requests, _per_seconds] =
+             t
+             |> validate([limit(), config(%{"requests" => 10, "per_seconds" => 60})])
+             |> unfilled()
+  end
+
   test "a pipeline around it counts, and only for what it sets", %{tenant_id: t} do
     insert_pipeline(%{
       tenant_id: t,

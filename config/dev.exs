@@ -251,7 +251,8 @@ config :swoosh, :api_client, false
 # (packages/alternera_plugin_camel/plugin_host): one runs always, a second
 # starts while the first has 8 calls in flight (`grow_at`) and stops after
 # ten idle minutes. And a command host that runs the same program as a
-# plain command over MessagePack frames. Build the
+# plain command over MessagePack frames, in a pool of the same size and
+# rules. Build the
 # host first (`mvn package` in that directory); the SQL Server routes need
 # examples/sqlserver/run_local.sh.
 camel = Path.expand("../packages/alternera_plugin_camel/plugin_host", __DIR__)
@@ -336,7 +337,7 @@ if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
     hosts: [
       %{
         name: "command-example",
-        pool: %{min: 1, max: 1},
+        pool: %{min: 1, max: 2},
         executable: System.find_executable("java") || "java",
         args: [
           "-cp",

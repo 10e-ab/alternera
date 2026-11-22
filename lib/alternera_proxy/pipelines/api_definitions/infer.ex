@@ -89,7 +89,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
           "title" => title,
           "version" => "1",
           "description" =>
-            "Inferred from #{length(inside)} recorded requests of the last " <>
+            "Inferred from #{requests(length(inside))} recorded in the last " <>
               "#{Traffic.window_days()} days. Review it before relying on it."
         },
         "paths" => paths
@@ -139,7 +139,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
 
     body =
       %{
-        "summary" => "Inferred from #{length(samples)} requests",
+        "summary" => "Inferred from #{requests(length(samples))}",
         "responses" => responses
       }
       |> put_unless_empty("parameters", parameters)
@@ -207,6 +207,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Infer do
         {%{"required" => required} |> Map.merge(content), schemas, cut}
     end
   end
+
+  defp requests(1), do: "1 request"
+  defp requests(count), do: "#{count} requests"
 
   defp responses(stem, samples, mode) do
     samples

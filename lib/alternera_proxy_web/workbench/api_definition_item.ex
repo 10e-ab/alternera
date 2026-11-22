@@ -1457,32 +1457,8 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # Discard reads the definition as it is saved now, which may be a save
   # made elsewhere since the tab opened.
   def handle_event("discard", _params, socket) do
-    %{state: state, current_user: user} = socket.assigns
     # The draft's copy goes back to the stored one too, for everyone in it.
-    state = ApiDefinitionDraft.discard(state)
-
-    case ApiDefinitionForm.get(state.definition.id, state.tenant_id, user) do
-      {:ok, definition} ->
-        push_state(socket, new_state(state.tenant_id, definition, user, keep(state)))
-
-      {:error, error} ->
-        Logger.error(
-          "#{@log} API definition #{state.definition.id} of tenant #{state.tenant_id} not " <>
-            "reloaded: #{inspect(error)}"
-        )
-
-        push_state(socket, %{
-          state
-          | document: state.saved_document,
-            params: state.saved_params,
-            labels: state.saved_labels,
-            new_label: SchemaForm.empty_new_label(),
-            field_errors: [],
-            inferred: nil,
-            error:
-              "The saved definition could not be read again; this shows it as the tab opened it."
-        })
-    end
+    reload_saved(socket, ApiDefinitionDraft.discard(socket.assigns.state))
   end
 
   def handle_event("keep_editing", _params, socket),
@@ -1494,9 +1470,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   # A divergence (saved elsewhere while the draft had changes): take the
-  # saved definition, or keep the draft to save over it.
-  def handle_event("draft_take_theirs", _params, socket),
-    do: resolved(socket, ApiDefinitionDraft.resolve(socket.assigns.state, :take_theirs))
+  # saved definition, or keep the draft to save over it. Taking it drops
+  # the draft's changes, so the tab reads the saved definition again as
+  # Discard does: its revision, and no note of what the changes added.
+  def handle_event("draft_take_theirs", _params, socket) do
+    case ApiDefinitionDraft.resolve(socket.assigns.state, :take_theirs) do
+      {:ok, state} -> reload_saved(socket, state)
+      other -> resolved(socket, other)
+    end
+  end
 
   # Keep mine saves the draft over theirs at once.
   def handle_event("draft_keep_mine", _params, socket) do
@@ -2191,6 +2173,53 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       {:no_draft, state} -> save_directly(socket, state)
       {result, state} -> saved_through_draft(socket, state, result)
     end
+  end
+
+  # The tab on the definition as it is saved now (Discard, Take theirs).
+  defp reload_saved(socket, state) do
+    user = socket.assigns.current_user
+
+    case ApiDefinitionForm.get(state.definition.id, state.tenant_id, user) do
+      {:ok, definition} ->
+        push_state(socket, new_state(state.tenant_id, definition, user, keep(state)))
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} API definition #{state.definition.id} of tenant #{state.tenant_id} not " <>
+            "reloaded: #{inspect(error)}"
+        )
+
+        push_state(socket, unread_saved(state))
+    end
+  end
+
+  # The tab when the definition could not be read again: on the draft's
+  # copy, which Discard and Take theirs put back to the saved one, so the
+  # push sends nothing into the draft; without a draft, as the tab opened.
+  defp unread_saved(state) do
+    {state, error} =
+      case ApiDefinitionDraft.follow(state) do
+        {:ok, state} ->
+          {state,
+           "The saved definition could not be read again; this shows the draft's copy of it."}
+
+        :error ->
+          {%{
+             state
+             | document: state.saved_document,
+               params: state.saved_params,
+               labels: state.saved_labels
+           }, "The saved definition could not be read again; this shows it as the tab opened it."}
+      end
+
+    %{
+      state
+      | new_label: SchemaForm.empty_new_label(),
+        field_errors: [],
+        inferred: nil,
+        added: nil,
+        error: error
+    }
   end
 
   defp resolved(socket, {:ok, state}), do: push_state(socket, %{state | error: nil})
@@ -2910,7 +2939,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       <div id={@dom_prefix <> "api-definition-download"} phx-hook="Download" hidden></div>
 
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 shrink-0">
-        <span class="text-gray-500 dark:text-gray-300 tabular-nums">
+        <span
+          id={@dom_prefix <> "api-definition-revision"}
+          class="text-gray-500 dark:text-gray-300 tabular-nums"
+        >
           revision {@state.definition.revision}
         </span>
         <span class="text-gray-500 dark:text-gray-300">

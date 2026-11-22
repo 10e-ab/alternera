@@ -561,6 +561,44 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
     refute has_element?(view, "#wb-api-definition-discard:not([disabled])")
   end
 
+  test "Take theirs shows the saved definition as Discard does: its revision, nothing unsaved",
+       ctx do
+    view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
+    select_view(view, "settings")
+    revision = ctx.definition.revision
+    assert has_element?(view, "#p0-api-definition-revision", "revision #{revision}")
+
+    view
+    |> form("#p0-api-definition-settings-form", api_definition: %{description: "Mine"})
+    |> render_change()
+
+    # A versioned field: the revision moves.
+    source = """
+    openapi: 3.1.0
+    x-alternera-note: from elsewhere
+    info: {title: Shop, version: "2"}
+    paths: {}
+    """
+
+    {:ok, _elsewhere} =
+      ApiDefinition.update(ctx.definition, %{source: source, description: "Saved elsewhere"},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    assert_eventually(fn ->
+      assert has_element?(view, "#p0-api-definition-draft-diverged", "Saved elsewhere")
+    end)
+
+    view |> element("#p0-api-definition-draft-take-theirs") |> render_click()
+
+    refute has_element?(view, "#p0-api-definition-draft-diverged")
+    assert has_element?(view, "#p0-api-definition-revision", "revision #{revision + 1}")
+    refute has_element?(view, "#wb-api-definition-discard:not([disabled])")
+    refute has_element?(view, "#wb-api-definition-save:not([disabled])")
+    assert reload(ctx, ctx.definition).description == "Saved elsewhere"
+  end
+
   test "a save made elsewhere is read into a tab without unsaved edits", ctx do
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
     select_view(view, "document")

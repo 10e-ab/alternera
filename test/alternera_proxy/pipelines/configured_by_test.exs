@@ -232,7 +232,7 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
     assert keys.(ConfiguredBy.cut(false, edited)) ==
              ["code", "detail", "error_target", "message", "reason", "status", "type"]
 
-    assert ConfiguredBy.cut(false, edited) == nil
+    refute ConfiguredBy.cut(false, edited).head?
 
     # The pipeline's own steps before the step stay whatever the cut.
     assert {"message", [%{step: "own", pipeline_id: nil}]} =
@@ -243,5 +243,65 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
                ConfiguredBy.cut(true, edited)
              )
              |> List.keyfind("message", 0)
+  end
+
+  # An own step certain to run before the step overrides what ran before
+  # it: earlier own steps and the pipelines before this one in the cascade.
+  # Pipelines after it, a private one and a called one may run later.
+  test "for_plugin/4 leaves out what an own step certain to run overrides" do
+    elsewhere =
+      ConfiguredBy.by_plugin([
+        pipeline("outer", "outer", [config("outer-config", %{"fail" => %{"status" => 418}})], %{
+          priority: 10
+        }),
+        pipeline("inner", "inner", [config("inner-config", %{"fail" => %{"status" => 409}})], %{
+          priority: 90
+        }),
+        pipeline(
+          "helper",
+          "helper",
+          [config("helper-config", %{"fail" => %{"status" => 401}})],
+          %{
+            private: true
+          }
+        ),
+        pipeline(
+          "callee",
+          "callee",
+          [config("callee-config", %{"fail" => %{"status" => 402}})],
+          %{
+            priority: 5
+          }
+        )
+      ])
+
+    edited = %{priority: 50, name: "edited", before: [call_by_id("callee")]}
+
+    here = [
+      {"fail", "status", "maybe", %{value: 500, certain?: false}},
+      {"fail", "status", "sure", %{value: 503, certain?: true}},
+      {"fail", "message", "maybe", %{value: "x", certain?: false}}
+    ]
+
+    values = fn here, cut ->
+      elsewhere
+      |> ConfiguredBy.for_plugin("fail", here, cut)
+      |> Map.new(fn {key, entries} -> {key, Enum.map(entries, & &1.value)} end)
+    end
+
+    assert values.(here, ConfiguredBy.cut(false, edited)) == %{
+             "status" => [503, 409, 401, 402],
+             "message" => ["x"]
+           }
+
+    # Without a certain own step, everything that may run stays.
+    maybe = Enum.take(here, 1)
+
+    assert values.(maybe, ConfiguredBy.cut(false, edited)) == %{
+             "status" => [500, 418, 409, 401, 402]
+           }
+
+    # Without the pipeline's place, other pipelines are not judged.
+    assert values.(here, nil) == %{"status" => [503, 418, 409, 401, 402], "message" => ["x"]}
   end
 end

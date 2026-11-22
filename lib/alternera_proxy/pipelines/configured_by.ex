@@ -22,6 +22,12 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   call runs where its step is, and the values its Configuration steps set
   reach the caller's later steps. The
   settings stay in the exchange, so every other step keeps them all.
+
+  A Configuration step of the pipeline itself that is certain to run before
+  the step (`certain?`) overrides what ran before it: the pipelines before
+  this one in the cascade and this pipeline's own earlier steps. So for a
+  key such a step sets, `for_plugin/4` leaves those out, keeping a private
+  pipeline and one this pipeline calls, which may run after it.
   """
 
   alias AlterneraProxy.Pipelines.Callers
@@ -55,11 +61,13 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   @type order :: {integer(), String.t()}
 
   @typedoc """
-  Where `for_plugin/4` cuts the other pipelines for a step on the request
-  head (`cut/2`): its pipeline's `order`, and the ids and names that
-  pipeline calls (`Pipelines.Callers.call_targets/1`). Nil: no cut.
+  The edited step's pipeline as `for_plugin/4` places the other pipelines
+  against it (`cut/2`): its `order`, the ids and names it calls
+  (`Pipelines.Callers.call_targets/1`), and `head?`, whether the step runs
+  on the request head, where the pipelines after this one are cut. Nil:
+  unknown, nothing is cut or overridden.
   """
-  @type cut :: %{order: order(), calls: MapSet.t(String.t())} | nil
+  @type cut :: %{order: order(), calls: MapSet.t(String.t()), head?: boolean()} | nil
 
   @typedoc """
   Every enabled step of a pipeline in walk order, its id with the
@@ -183,19 +191,24 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   request head, before the pipelines after this one have run.
   """
   @spec cut(boolean(), map()) :: cut()
-  def cut(true, pipeline) do
-    %{order: Nesting.order(pipeline), calls: MapSet.new(Callers.call_targets(pipeline))}
+  def cut(head?, pipeline) do
+    %{
+      order: Nesting.order(pipeline),
+      calls: MapSet.new(Callers.call_targets(pipeline)),
+      head?: head? == true
+    }
   end
-
-  def cut(_head?, _pipeline), do: nil
 
   @doc """
   The keys of `plugin` a step editor lists, each with its entries, sorted
   by key: those `by_plugin/1` found in the other pipelines, after those
   the pipeline being edited sets before the step (`here`, its `before/2`,
-  each entry with `pipeline_id` nil). With a `t:cut/0`, the other
-  pipelines after the cut in the cascade are left out, but for a private
-  one and one the pipeline calls.
+  each entry with `pipeline_id` nil). With a `t:cut/0` for a step on the
+  request head, the other pipelines after it in the cascade are left out,
+  but for a private one and one the pipeline calls. For a key an own step
+  certain to run sets, what it overrides is left out: the own steps before
+  it and, with a `t:cut/0`, the pipelines before this one in the
+  cascade, but for a private one and one the pipeline calls.
   """
   @spec for_plugin(
           map(),
@@ -211,10 +224,14 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
         acc -> Map.update(acc, key, [own_entry(step, set)], &(&1 ++ [own_entry(step, set)]))
       end
 
+    own = Map.new(own, fn {key, entries} -> {key, from_last_certain(entries)} end)
+
     elsewhere
     |> Map.get(plugin, %{})
     |> Enum.flat_map(fn {key, entries} ->
-      case Enum.filter(entries, &ran_by?(&1, cut)) do
+      overridden? = Enum.any?(Map.get(own, key, []), & &1.certain?)
+
+      case Enum.filter(entries, &(ran_by?(&1, cut) and not (overridden? and before?(&1, cut)))) do
         [] -> []
         kept -> [{key, kept}]
       end
@@ -226,16 +243,36 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
 
   def for_plugin(_elsewhere, _plugin, _here, _cut), do: []
 
-  # Whether an entry's pipeline may have run by then: any without a cut; a
-  # private one or one the pipeline calls, directly or through a pipeline
-  # it calls, which runs where it is called; else one before the cut in
-  # the cascade.
+  # An own step's entries from the last one certain to run: it overrides
+  # every earlier one for each request the step runs on.
+  defp from_last_certain(entries) do
+    case entries |> Enum.with_index() |> Enum.filter(&elem(&1, 0).certain?) |> List.last() do
+      {_last, index} -> Enum.drop(entries, index)
+      nil -> entries
+    end
+  end
+
+  # Whether an entry's pipeline may have run by then: any without a cut or
+  # for a step past the request head; a private one or one the pipeline
+  # calls, directly or through a pipeline it calls, which runs where it is
+  # called; else one before the cut in the cascade.
   defp ran_by?(_entry, nil), do: true
+  defp ran_by?(_entry, %{head?: false}), do: true
   defp ran_by?(%{order: nil}, _cut), do: true
   defp ran_by?(%{private: true}, _cut), do: true
 
-  defp ran_by?(entry, %{order: order, calls: calls}) do
-    entry.order < order or MapSet.member?(calls, to_string(entry.pipeline_id)) or
+  defp ran_by?(entry, %{order: order} = cut), do: entry.order < order or called?(entry, cut)
+
+  # Whether an entry's pipeline runs its Configuration steps before this
+  # pipeline's: one before it in the cascade that it does not call and is
+  # not private (either runs where it is called, maybe after this one's).
+  defp before?(_entry, nil), do: false
+  defp before?(%{order: nil}, _cut), do: false
+  defp before?(%{private: true}, _cut), do: false
+  defp before?(entry, %{order: order} = cut), do: entry.order < order and not called?(entry, cut)
+
+  defp called?(entry, %{calls: calls}) do
+    MapSet.member?(calls, to_string(entry.pipeline_id)) or
       MapSet.member?(calls, to_string(entry.pipeline)) or
       not MapSet.disjoint?(calls, entry.called_by)
   end

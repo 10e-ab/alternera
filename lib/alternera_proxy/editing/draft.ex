@@ -35,6 +35,7 @@ defmodule AlterneraProxy.Editing.Draft do
         :kind,
         :document_id,
         :document,
+        :dirty,
         :base_updated_at,
         :base_version_id,
         :last_editor
