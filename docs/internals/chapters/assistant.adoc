@@ -405,7 +405,9 @@ installation's. It reads the conversation's last 24 `:user` and
 each cut to 2,000 characters and the whole to the last 8,000, on the
 conversation's backend with its picked model
 (`Backends.effective_model/3`), without tools: an API backend in one
-request without reasoning effort, the coding agent in a one-shot run
+request without reasoning effort, given 60 s in a task of its own and
+killed after (the adapters' 10-minute receive timeout runs between chunks,
+so it bounds nothing on a slow stream), the coding agent in a one-shot run
 (`Agent.Claude.suggest/5`: `-p --output-format text --tools ""
 --strict-mcp-config --no-session-persistence`, the system prompt replaced
 on the command line, the transcript on stdin from a file in

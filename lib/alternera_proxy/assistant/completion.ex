@@ -211,7 +211,7 @@ defmodule AlterneraProxy.Assistant.Completion do
 
     case Backends.kind(id) do
       :api ->
-        ask_api(user, tenant_id, id, model, @next_message_system, transcript)
+        ask_api_within(user, tenant_id, id, model, transcript)
 
       :cli ->
         case Claude.suggest(
@@ -231,6 +231,38 @@ defmodule AlterneraProxy.Assistant.Completion do
 
             {:error, reason}
         end
+    end
+  end
+
+  # A suggestion is worth nothing once the user has typed on: the API
+  # request gets the coding agent's deadline (`Agent.Claude.suggest/5`)
+  # rather than the adapters' 10-minute receive timeout, which applies
+  # between chunks and so bounds nothing on a slow stream.
+  @next_message_timeout_ms 60_000
+
+  defp ask_api_within(user, tenant_id, id, model, transcript) do
+    task =
+      Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
+        ask_api(user, tenant_id, id, model, @next_message_system, transcript)
+      end)
+
+    case Task.yield(task, @next_message_timeout_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} ->
+        result
+
+      {:exit, reason} ->
+        Logger.error(
+          "Next-message suggestion on #{id} crashed for tenant #{tenant_id}: #{inspect(reason, limit: 20)}"
+        )
+
+        {:error, reason}
+
+      nil ->
+        Logger.error(
+          "Next-message suggestion on #{id} for tenant #{tenant_id} took over #{@next_message_timeout_ms} ms"
+        )
+
+        {:error, :timeout}
     end
   end
 
