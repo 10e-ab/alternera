@@ -187,6 +187,58 @@ defmodule AlterneraProxyWeb.CliApiTest do
       assert conn |> delete("/api/tenants/#{tenant["id"]}/members/#{email}") |> response(204)
     end
 
+    test "a super admin's key for one tenant may not create tenants or users", %{conn: conn} do
+      Licensing.put_test_override(:pro, true)
+      Licensing.put_test_override(:features, %{super_admin_bypass: true})
+      tenant = create_tenant()
+      user = create_user(%{is_super_admin: true})
+      key = create_api_key(user, tenant, %{role: :tenant_admin})
+      conn = authenticated(conn, key)
+
+      conn |> post("/api/admin/tenants", %{name: "Not allowed"}) |> json_response(403)
+
+      conn
+      |> post("/api/admin/users", %{
+        email: "nope#{System.unique_integer([:positive])}@test.com",
+        password: "Sup3r-secret-pass"
+      })
+      |> json_response(403)
+    end
+
+    test "a log viewer learns nothing about an email", %{conn: conn} do
+      tenant = create_tenant()
+      user = create_user()
+      create_membership(user, tenant, "log_viewer")
+      key = create_api_key(user, tenant, %{role: :log_viewer})
+      other = create_user()
+      conn = authenticated(conn, key)
+
+      known =
+        conn
+        |> put("/api/tenants/#{tenant.id}/members/#{other.email}", %{role: "log_viewer"})
+
+      unknown =
+        conn
+        |> put("/api/tenants/#{tenant.id}/members/nobody-#{System.unique_integer()}@test.com", %{
+          role: "log_viewer"
+        })
+
+      assert known.status == 403
+      assert {unknown.status, unknown.resp_body} == {known.status, known.resp_body}
+    end
+
+    test "a tenant admin's log viewer key may not manage members", %{conn: conn} do
+      tenant = create_tenant()
+      user = create_user()
+      create_membership(user, tenant, "tenant_admin")
+      key = create_api_key(user, tenant, %{role: :log_viewer})
+
+      conn
+      |> authenticated(key)
+      |> put("/api/tenants/#{tenant.id}/members/#{create_user().email}", %{role: "log_viewer"})
+      |> json_response(403)
+    end
+
     test "a tenant admin may not create a tenant", %{conn: conn} do
       tenant = create_tenant()
       user = create_user()

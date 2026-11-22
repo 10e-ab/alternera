@@ -1190,8 +1190,14 @@ session must stick to one node.
   role, `DELETE`), behind `Plugs.AuthorizeTenant` and the membership
   resource's own policies, run as the caller. The email is trimmed and
   matched by `User`'s `ci_string` column; a `DELETE` of the caller's own
-  membership is refused with 403, as the Members tab refuses it.
-  Forbidden answers 403 and an invalid input 422.
+  membership is refused with 403, as the Members tab refuses it. Two
+  function plugs run first, because the actor is the key's user and not
+  the key: `require_installation_key` refuses the two creates for a key
+  with a tenant (a super admin's tenant key would otherwise pass the
+  user's super admin policy), and `require_member_manager` refuses a
+  `PUT` or `DELETE` unless `EffectiveRole.one_of?/3` gives tenant admin,
+  before the email is looked up, so a lower key cannot learn which
+  accounts exist. Forbidden answers 403 and an invalid input 422.
 * `CertificateController` downloads the tenant CA, per-domain bundles and
   the public endpoint certificate. Every action but
   `download_endpoint_cert`, which is installation-wide, mounts the same

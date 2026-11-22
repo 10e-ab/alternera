@@ -13,7 +13,12 @@ defmodule AlterneraProxyWeb.AdminApiController do
 
   Every write runs as the caller (an API key's user), so the resources'
   policies decide as they do for the admin pages: a tenant or user needs a
-  super admin, a member a tenant admin of that tenant. A user is named by
+  super admin, a member a tenant admin of that tenant. Two checks come
+  first, because the actor is the key's user and not the key: a tenant or
+  user needs a key with no tenant (a super admin's key for one tenant acts
+  there as its admin, nothing more), and a member's email is looked up only
+  for a caller who may manage that tenant's members, so that nobody else
+  learns whether an account exists. A user is named by
   email because a CLI script knows emails, not ids; the user must exist
   already (members never create accounts).
   """
@@ -22,6 +27,7 @@ defmodule AlterneraProxyWeb.AdminApiController do
   require Ash.Query
   require Logger
 
+  alias AlterneraProxy.Accounts.EffectiveRole
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Accounts.UserTenantMembership
@@ -29,6 +35,11 @@ defmodule AlterneraProxyWeb.AdminApiController do
 
   plug AlterneraProxyWeb.Plugs.AuthorizeTenant
        when action in [:list_members, :put_member, :delete_member]
+
+  plug :require_installation_key when action in [:create_tenant, :create_user]
+  plug :require_member_manager when action in [:put_member, :delete_member]
+
+  @forbidden "You don't have permission to perform this action"
 
   @roles %{
     "tenant_admin" => :tenant_admin,
@@ -226,6 +237,36 @@ defmodule AlterneraProxyWeb.AdminApiController do
   defp name_user(user, _name, _actor), do: user
 
   defp actor(conn), do: conn.assigns[:current_user]
+
+  # A key with a tenant acts in that tenant only, whatever its user may do
+  # elsewhere; a session (no key) is left to the policies.
+  defp require_installation_key(conn, _opts) do
+    case api_key(actor(conn)) do
+      %{tenant_id: tenant_id} when not is_nil(tenant_id) ->
+        forbid(conn, "#{action_name(conn)} with a key for tenant #{tenant_id}")
+
+      _session_or_installation_key ->
+        conn
+    end
+  end
+
+  defp require_member_manager(conn, _opts) do
+    tenant_id = conn.path_params["tenant_id"]
+
+    if EffectiveRole.one_of?(actor(conn), tenant_id, [:tenant_admin]) do
+      conn
+    else
+      forbid(conn, "#{action_name(conn)} in #{tenant_id} below tenant admin")
+    end
+  end
+
+  defp api_key(%{__metadata__: %{api_key: key}}), do: key
+  defp api_key(_actor), do: nil
+
+  defp forbid(conn, what) do
+    Logger.warning("[AdminApi] refused #{what}")
+    conn |> put_status(403) |> json(%{error: @forbidden}) |> halt()
+  end
 
   defp put_present(map, _key, value) when value in [nil, ""], do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)

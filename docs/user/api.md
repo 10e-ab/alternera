@@ -136,16 +136,19 @@ Three plain JSON routes, beside the JSON:API, set up an installation
 from a script:
 
 - `POST /api/admin/tenants` with `name` and optionally `slug` creates a
-  tenant (a **Super Admin** key).
+  tenant (a **Super Admin** key with no tenant).
 - `POST /api/admin/users` with `email`, `password` and optionally `name`
-  creates an account (a **Super Admin** key).
+  creates an account (a **Super Admin** key with no tenant). A super
+  admin's key for one tenant acts there as its **Administrator** and is
+  refused here.
 - `GET /api/tenants/:tenant_id/members` lists the members by email and
   role, `PUT /api/tenants/:tenant_id/members/:email` with `role`
   (`tenant_admin`, `test_admin` or `log_viewer`) adds one (`201`) or
   changes their role (`200`), and `DELETE` removes one (`204`), as
   **Members** does for a tenant **Administrator**. The email matches in
   any case, with surrounding spaces ignored; removing yourself is
-  refused (`403`).
+  refused (`403`). A key below **Administrator** in the tenant is refused
+  (`403`) before the email is looked up.
 
 ### A key for automation
 
