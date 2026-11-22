@@ -425,17 +425,23 @@ forward side of the same tenant, where a pipeline that matched it would
 call again until the call depth runs out: `/health` is no route of the
 profiles, and `large_body:request` carries a negated path condition for
 `/upload/service`, which its `/upload` route would otherwise cover.
-Three JSON path profiles differ only in the body's JSON index
+Three JSON index profiles differ only in the body's JSON index
 (xref:index.adoc#body-json-index[one document per body]): on each side
 four Set steps read the `id` of records 0, 50, 99 and 1000 out of the
 body (`""` past its end) into variables, with no body limit.
-`json_path:auto` has no Configuration step, `json_path:off` one that
-sets `request_body_index` and `response_body_index` to `off`, and
-`json_path:always` one that sets both to `always`. They leave the bodies
+The pipeline's `request_body_index` and `response_body_index` are both
+`auto` in `json_index:auto`, `off` in `json_index:off` and `always` in
+`json_index:always`. They leave the bodies
 as they are, so the large-file client checks hashes. `install/4` also sets
 the tenant's `body_transformations_enabled`: on for the profiles with body
-steps and off for the others, since a body step on a tenant with it off is
-recorded skipped and does nothing. The install compiles and activates the
+steps and off for the others, since a body step on a tenant with it off
+cannot read the body (under the default `over_limit: refuse` it fails
+`body_unavailable`, 502). It goes on before a body profile writes its
+pipelines, and off only once `Pipelines.Engine` has stored the new
+profile's list (`cached_pipelines/1` holds a list again, waited for up to
+30 s): under load a read of the tenant's pipelines can take past the
+engine's 2,000 ms, the engine then serves the list it served last, and the
+previous profile's body steps ran with transformations off. The install compiles and activates the
 tenant for `--mode compiled`, or deactivates compiled mode, the way the
 test API's compile and deactivate routes do. `none` is always
 interpreted, because mode changes nothing without pipelines. The report
@@ -492,7 +498,7 @@ stable. They cover the audit's L cases: L-1 (`transform:full` and
 table's Peak row with `--held-budget-mb 32`, which cuts the budget for
 the run), L-4 (POST uploads with `--abort-ratio 0.5`), L-5 (a full
 table over `http2` with `--slow-reader-ms`) and L-7 (`large_body:request`).
-The JSON path profiles share one table: 1 MiB at 8 concurrent, 10 MiB at
+The JSON index profiles share one table: 1 MiB at 8 concurrent, 10 MiB at
 8 and 16, 50 MiB at 4 and 16, since a step that is not given a body
 handle holds the whole body each time it runs.
 L-6, a Map soak, waits for the Map plugin, which is experimental and not
@@ -540,7 +546,7 @@ and shows each run's axes in its header. Its report is named by the label
 is how the worker finds its metrics. A `preset`
 (`Observatory.presets/0`: `pipeline-smoke`, `pipeline-full-forward`,
 `pipeline-full-reverse`, `pipeline-large`, and `json-index`, the three
-JSON path profiles and `none` over `http` and `http2` at `medium` and
+JSON index profiles and `none` over `http` and `http2` at `medium` and
 `large` payloads) stands for a set of those keys
 plus protocols, payloads and methods, and `Observatory.expand_preset/1`
 fills them in under any the trigger set itself; an unknown preset fails

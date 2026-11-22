@@ -601,6 +601,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     end
   end
 
+  describe "body index" do
+    test "the selects show the stored setting, Auto by default", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, %{response_body_index: "off"})
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
+      assert has_element?(view, "label[for='pipeline_request_body_index']", "Request body index")
+
+      assert has_element?(
+               view,
+               "label[for='pipeline_response_body_index']",
+               "Response body index"
+             )
+
+      for field <- ~w(request_body_index response_body_index),
+          value <- ~w(auto always off) do
+        assert has_element?(view, "#pipeline_#{field} option[value='#{value}']")
+      end
+
+      assert has_element?(view, "#pipeline_request_body_index option[value='auto'][selected]")
+      assert has_element?(view, "#pipeline_response_body_index option[value='off'][selected]")
+    end
+
+    test "a changed setting is saved", %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant)
+      assert pipeline.request_body_index == "auto"
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+
+      view
+      |> form("#pipeline-editor-form", %{"pipeline" => %{"request_body_index" => "always"}})
+      |> render_change()
+
+      save(view, pipeline, %{"request_body_index" => "always"})
+
+      assert stored(pipeline, tenant).request_body_index == "always"
+      assert stored(pipeline, tenant).response_body_index == "auto"
+    end
+  end
+
   describe "log failures" do
     test "the select shows the stored level", %{conn: conn, tenant: tenant} do
       pipeline = create_pipeline(tenant, %{failure_log_level: "warning"})

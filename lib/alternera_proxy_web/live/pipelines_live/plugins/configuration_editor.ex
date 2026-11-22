@@ -64,9 +64,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
     {"redact_query_params", "redact-query-params"},
     {"redact_request_body", "redact-request-body"},
     {"redact_response_body", "redact-response-body"},
-    {"error_detail", "error-detail"},
-    {"request_body_index", "request-body-index"},
-    {"response_body_index", "response-body-index"}
+    {"error_detail", "error-detail"}
   ]
 
   # The fields typed as whole numbers. A value that is not one is kept as
@@ -621,37 +619,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 class="text-xs text-gray-500 dark:text-gray-300 mt-1"
               >
                 How much the error answer tells when a step that runs after this one fails and nothing handles it, in place of the tenant's Pipeline error detail. May be lower or higher than the tenant's.
-              </p>
-            </div>
-
-            <div :for={
-              {key, suffix, label, side} <- [
-                {:request_body_index, "request-body-index", "Request body index", "request"},
-                {:response_body_index, "response-body-index", "Response body index", "response"}
-              ]
-            }>
-              <.input
-                type="select"
-                id={"#{@prefix}-#{suffix}"}
-                name={"#{@prefix}-#{suffix}"}
-                label={label}
-                control_size="sm"
-                class="w-full"
-                value={@overrides[key] && Atom.to_string(@overrides[key])}
-                prompt="Auto - built by the first step that reads a JSON path"
-                options={[
-                  {"Always - built before the first #{side} body step", "always"},
-                  {"Off - each JSON path read scans the body again", "off"}
-                ]}
-                phx-change="change"
-                phx-target={@myself}
-                aria-describedby={"#{@prefix}-#{suffix}-help"}
-              />
-              <p
-                id={"#{@prefix}-#{suffix}-help"}
-                class="text-xs text-gray-500 dark:text-gray-300 mt-1"
-              >
-                When the {side} body's JSON index is built. Every later JSON path read of the exchange goes through it, so a large body is parsed once. Across matched pipelines Always wins over Off.
               </p>
             </div>
           </fieldset>

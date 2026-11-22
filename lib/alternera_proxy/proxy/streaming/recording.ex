@@ -1276,7 +1276,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
     %{
       pipelines_applied: meta.pipelines_applied,
-      matching_pipelines: meta.pipelines,
+      # How the exchange indexed its bodies, on every execution.
+      matching_pipelines:
+        PipelineHook.record_body_index(meta.pipelines, ExchangeMetadata.exchange(meta)),
       compiled_pipelines_version: meta.compiled_pipelines_version,
       pipeline_evaluation_time_us: meta.pipeline_evaluation_time_us,
       pipeline_evaluation_mode: meta.pipeline_evaluation_mode,

@@ -37,6 +37,8 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
     :outer_fills,
     :over_limit,
     :priority,
+    :request_body_index,
+    :response_body_index,
     :result,
     :revision,
     :step_outcomes,

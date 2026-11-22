@@ -171,6 +171,8 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   defdelegate record_stop(pipelines, stop), to: StepOutcomes
   @impl true
+  defdelegate record_body_index(pipelines, exchange), to: StepOutcomes
+  @impl true
   defdelegate by_handler(applied, handled), to: StepOutcomes
   @impl true
   defdelegate costs(pipelines), to: StepOutcomes

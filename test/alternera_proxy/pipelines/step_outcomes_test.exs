@@ -35,6 +35,37 @@ defmodule AlterneraProxy.Pipelines.StepOutcomesTest do
   defp outcome(path, plugin, outcome, error \\ nil),
     do: %{path: path, plugin: plugin, outcome: outcome, summary: %{}, error: error}
 
+  describe "record_body_index/2" do
+    test "puts the exchange's body index on every execution" do
+      exchange = %{body_index: %{request: %{setting: "always", built: "json"}}}
+
+      recorded =
+        [pipeline("a", []), Map.put(pipeline("b", []), :response_body_index, "off")]
+        |> StepOutcomes.record_body_index(exchange)
+
+      # The response side ran no body phase: the pipelines' setting, and so.
+      expected = %{
+        request: %{setting: "always", built: "json"},
+        response: %{setting: "off", built: "no_body_steps"}
+      }
+
+      assert Enum.map(recorded, & &1.execution_data.summary.body_index) == [expected, expected]
+    end
+
+    test "an exchange with no body phase, or none held, records both sides' settings" do
+      [recorded] = StepOutcomes.record_body_index([pipeline("a", [])], nil)
+
+      assert recorded.execution_data.summary.body_index == %{
+               request: %{setting: "auto", built: "no_body_steps"},
+               response: %{setting: "auto", built: "no_body_steps"}
+             }
+    end
+
+    test "a pipeline without execution data is left as it is" do
+      assert StepOutcomes.record_body_index([%{id: "a"}], nil) == [%{id: "a"}]
+    end
+  end
+
   test "puts each outcome on the entry with its path" do
     [recorded] =
       StepOutcomes.record(

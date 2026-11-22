@@ -333,14 +333,13 @@ The Set step is written so (`Plugins.Set`).
 
 A step asks something of the rest of the exchange with `directives` in
 its result's `extra`: `{:ok, writes, summary, %{directives: map}}`. The
-keys are atoms, those `CallAdapter.directive_keys/0` lists, nineteen:
-Configuration's seventeen overrides (`retry_policy`, `timeout_ms`,
+keys are atoms, those `CallAdapter.directive_keys/0` lists, seventeen:
+Configuration's fifteen overrides (`retry_policy`, `timeout_ms`,
 `protocol_preference`, `spool_threshold_bytes`, `large_body_recording`,
 `record_exchange`, `record_execution`, `response_decompression`,
 `send_server_timing`, `pipeline_calls_send_traceparent`, the four
 redaction lists `redact_headers`, `redact_query_params`,
-`redact_request_body`, `redact_response_body`, `error_detail`, and the
-body JSON index keys `request_body_index` and `response_body_index`) and
+`redact_request_body`, `redact_response_body`, and `error_detail`) and
 `authorization_renewal`, which `Provisional.Credentials` hands Authorize,
 and `plugin_settings`, the values Configuration's `plugins` key sets for
 other plugins (<<plugin-sdk-settings-by-match>>).

@@ -27,9 +27,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
     def call(conn, _opts) do
       {:ok, _body, conn} = Plug.Conn.read_body(conn)
 
-      conn
-      |> Plug.Conn.put_resp_content_type("text/plain")
-      |> Plug.Conn.send_resp(200, "from upstream")
+      # `x-json` asks for a JSON answer, for the body index test.
+      if Plug.Conn.get_req_header(conn, "x-json") == [] do
+        conn
+        |> Plug.Conn.put_resp_content_type("text/plain")
+        |> Plug.Conn.send_resp(200, "from upstream")
+      else
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, ~s({"from":"upstream"}))
+      end
     end
   end
 
@@ -98,14 +105,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
 
   # The setup's pipeline with Over the limit Bypass: a body it cannot hold
   # goes on untouched instead of failing its body steps.
-  defp bypass_pipeline(tenant) do
+  defp bypass_pipeline(tenant), do: update_pipeline(tenant, %{over_limit: "bypass"})
+
+  defp update_pipeline(tenant, attrs) do
     [pipeline] =
       Pipelines.Pipeline
       |> Ash.Query.for_read(:read, %{}, tenant: tenant.id, authorize?: false)
       |> Ash.read!(tenant: tenant.id, authorize?: false)
 
     pipeline
-    |> Ash.Changeset.for_update(:update, %{over_limit: "bypass"},
+    |> Ash.Changeset.for_update(:update, attrs,
       authorize?: false,
       tenant: tenant.id
     )
@@ -152,7 +161,34 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodyTransformRecordingTest do
                "request" => %{"status" => "skipped", "reason" => "body over the limit"},
                "response" => %{"status" => "skipped", "reason" => "body over the limit"}
              }
-           } = await_execution_summary(tenant.id)
+           } = summary = await_execution_summary(tenant.id)
+
+    # Both sides have body steps the bypass skipped.
+    assert summary["body_index"] == %{
+             "request" => %{"setting" => "auto", "built" => "skipped"},
+             "response" => %{"setting" => "auto", "built" => "skipped"}
+           }
+  end
+
+  # Always builds each side's index before its first body step, for a body
+  # whose content type says JSON: the request's "order" is found not to be
+  # JSON, the upstream's answer is.
+  test "the execution records how each body was indexed", ctx do
+    update_pipeline(ctx.tenant, %{request_body_index: "always", response_body_index: "always"})
+
+    conn = connect(ctx.tenant.id, auth_info: %{})
+
+    conn =
+      send_request(conn, 1, post_headers(ctx.authority, "/orders") ++ [{"x-json", "1"}], "order")
+
+    {_conn, "200", body, _headers} = read_response(conn, 1)
+
+    assert body == ~s(seen {"from":"upstream"})
+
+    assert await_execution_summary(ctx.tenant.id)["body_index"] == %{
+             "request" => %{"setting" => "always", "built" => "not_json"},
+             "response" => %{"setting" => "always", "built" => "json"}
+           }
   end
 
   test "with Bypass, bodies the held-bytes budget cannot take go through, recorded as such",

@@ -400,6 +400,55 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
           </p>
         </div>
 
+        <div
+          :for={
+            {field, label} <- [
+              {"request_body_index", "Request body index"},
+              {"response_body_index", "Response body index"}
+            ]
+          }
+          class="relative"
+        >
+          <div class="flex items-center gap-1 mb-1">
+            <label
+              for={@dom_prefix <> "pipeline_" <> field}
+              class="text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              {label}
+            </label>
+            <Panels.field_hint id={@dom_prefix <> "pipeline_" <> field <> "-hint"} align="right">
+              When the body's JSON index is built. Every later JSON path read of the exchange goes through it, so a large body is parsed once. Across matched pipelines Always wins over Off, and Off over Auto. Each execution records the value and whether an index was built.
+            </Panels.field_hint>
+          </div>
+          <select
+            id={@dom_prefix <> "pipeline_" <> field}
+            name={"pipeline[#{field}]"}
+            data-editing-node="meta"
+            data-editing-field={field}
+            aria-describedby={@dom_prefix <> "pipeline_" <> field <> "-hint"}
+            class="alternera-input w-full"
+          >
+            {Phoenix.HTML.Form.options_for_select(
+              [
+                {"Auto — built by the first step that reads a JSON path", "auto"},
+                {"Always — built before the first body step", "always"},
+                {"Off — each JSON path read scans the body again", "off"}
+              ],
+              @form[String.to_existing_atom(field)].value || "auto"
+            )}
+          </select>
+          <EditingPresence.in_field collab={@collab} node="meta" field={field} />
+          <p
+            :for={
+              {message, _opts} <- Keyword.get_values(@form.errors, String.to_existing_atom(field))
+            }
+            id={@dom_prefix <> "pipeline_" <> field <> "-error"}
+            class="mt-1 text-xs text-red-600 dark:text-red-400"
+          >
+            {label} {message}
+          </p>
+        </div>
+
         <%!-- Who may run the pipeline once it is picked (`AccessFields`). --%>
         <AccessFields.fields
           dom_prefix={@dom_prefix}

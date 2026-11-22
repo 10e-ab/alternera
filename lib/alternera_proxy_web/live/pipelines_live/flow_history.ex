@@ -46,8 +46,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
   @page_param "pipelines_history_page"
 
   @meta_fields ~w(name description priority enabled deadline_ms body_max_bytes over_limit
-                  failure_log_level access_groups access_proxy_users access_scopes labels parameters
-                  context)a
+                  failure_log_level request_body_index response_body_index access_groups
+                  access_proxy_users access_scopes labels parameters context)a
 
   # A version saved before the access block existed has none: the same as
   # an empty one.

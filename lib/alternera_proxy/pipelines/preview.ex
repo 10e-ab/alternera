@@ -1887,6 +1887,9 @@ defmodule AlterneraProxy.Pipelines.Preview do
         # The hold a body phase takes (`BodyRewrite.hold_cap/3`).
         body_max_bytes: Map.get(pipeline, :body_max_bytes),
         over_limit: Map.get(pipeline, :over_limit),
+        # When its bodies' JSON index is built (`Runner.json_index/2`).
+        request_body_index: Map.get(pipeline, :request_body_index),
+        response_body_index: Map.get(pipeline, :response_body_index),
         # What a call binds when the preview runs it as one (`as_call/3`),
         # and a wrapper's inner parameters, with each json parameter's
         # schema resolved from the newest stored schemas, as a test's are.

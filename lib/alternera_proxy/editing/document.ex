@@ -7,7 +7,8 @@ defmodule AlterneraProxy.Editing.Document do
   A document is the pipeline in its stored shape, string keys, the fields
   the `:update` action accepts: `"name"`, `"description"`,
   `"host_pattern"`, `"priority"`, `"enabled"`, `"private"`, `"deadline_ms"`,
-  `"body_max_bytes"`, `"over_limit"`, `"failure_log_level"`, `"access_groups"`,
+  `"body_max_bytes"`, `"over_limit"`, `"failure_log_level"`,
+  `"request_body_index"`, `"response_body_index"`, `"access_groups"`,
   `"access_proxy_users"`, `"access_scopes"` (the access block, `Pipelines.Access`), `"conditions"`, `"labels"`,
   `"parameters"` (the declared parameters, call and wrapper ones,
   `Pipelines.Declarations`, set as a whole with `set_parameters`),
@@ -77,7 +78,7 @@ defmodule AlterneraProxy.Editing.Document do
   @type op :: %{String.t() => term()}
   @type reason :: :gone | {:invalid, String.t()}
 
-  @meta_fields ~w(name description host_pattern priority enabled private deadline_ms body_max_bytes over_limit failure_log_level)
+  @meta_fields ~w(name description host_pattern priority enabled private deadline_ms body_max_bytes over_limit failure_log_level request_body_index response_body_index)
   # Set with `set_meta` too; stored only when the document has them, so a
   # draft written before the access block leaves the stored one as it is.
   @access_fields ~w(access_groups access_proxy_users access_scopes)
@@ -173,6 +174,8 @@ defmodule AlterneraProxy.Editing.Document do
           "body_max_bytes" => nil,
           "over_limit" => "refuse",
           "failure_log_level" => "debug",
+          "request_body_index" => "auto",
+          "response_body_index" => "auto",
           "access_groups" => [],
           "access_proxy_users" => [],
           "access_scopes" => [],

@@ -48,6 +48,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
     {"Warn — run the steps anyway and notify", "warn"}
   ]
 
+  # When a body's JSON index is built (`Runner.json_index/2`).
+  @body_index [
+    {"Auto — built by the first step that reads a JSON path", "auto"},
+    {"Always — built before the first body step", "always"},
+    {"Off — each JSON path read scans the body again", "off"}
+  ]
+
   @log_levels [
     {"Off", "off"},
     {"Debug (default)", "debug"},
@@ -67,7 +74,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
     values =
       Map.new(
-        ~w(name description priority enabled deadline_ms body_max_bytes over_limit failure_log_level),
+        ~w(name description priority enabled deadline_ms body_max_bytes over_limit failure_log_level
+           request_body_index response_body_index),
         &{&1, field(pipeline, &1)}
       )
 
@@ -236,6 +244,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
                 value={@values["failure_log_level"] || "debug"}
                 control_size="sm"
               />
+              <.input
+                :for={
+                  {key, label} <- [
+                    {:request_body_index, "Request body index"},
+                    {:response_body_index, "Response body index"}
+                  ]
+                }
+                field={@form[key]}
+                type="select"
+                label={label}
+                options={body_index_options()}
+                value={@values[Atom.to_string(key)] || "auto"}
+                control_size="sm"
+              />
             </.form>
           </div>
         <% else %>
@@ -253,6 +275,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
             </:item>
             <:item label="Log failures">
               {label(@values["failure_log_level"] || "debug", log_level_options())}
+            </:item>
+            <:item label="Request body index">
+              {label(@values["request_body_index"] || "auto", body_index_options())}
+            </:item>
+            <:item label="Response body index">
+              {label(@values["response_body_index"] || "auto", body_index_options())}
             </:item>
           </.alternera_detail_list>
         <% end %>
@@ -620,6 +648,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
   defp over_limit_options, do: @over_limit
   defp log_level_options, do: @log_levels
+  defp body_index_options, do: @body_index
 
   defp label(value, options) do
     case List.keyfind(options, value, 1) do

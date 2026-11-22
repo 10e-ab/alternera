@@ -166,7 +166,7 @@ defmodule AlterneraProxy.Plugin.CallBoundaryTest do
       assert {:cont, _message, %{directives: %{redact_headers: ["x"]}, values: %{}}} =
                run({:ok, [], %{}, %{directives: %{redact_headers: ["x"]}, outputs: %{}}})
 
-      assert length(CallAdapter.directive_keys()) == 19
+      assert length(CallAdapter.directive_keys()) == 17
     end
   end
 

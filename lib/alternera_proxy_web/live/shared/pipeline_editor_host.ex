@@ -184,7 +184,9 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
       deadline_ms: 10_000,
       body_max_bytes: nil,
       over_limit: "refuse",
-      failure_log_level: "debug"
+      failure_log_level: "debug",
+      request_body_index: "auto",
+      response_body_index: "auto"
     }
   end
 
