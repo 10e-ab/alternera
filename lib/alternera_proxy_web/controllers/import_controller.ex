@@ -28,10 +28,10 @@ defmodule AlterneraProxyWeb.ImportController do
   def validate(conn, %{"tenant_id" => tenant_id} = params) do
     with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
          {:ok, data} <- read_upload(params),
-         {:ok, leave_outs} <- leave_out_opts(params) do
+         {:ok, leave_outs} <- leave_out_opts(params),
+         {:ok, secrets} <- secrets_param(params) do
       opts =
-        [actor: conn.assigns[:current_user], mode: mode, secrets: secrets_param(params)] ++
-          leave_outs
+        [actor: conn.assigns[:current_user], mode: mode, secrets: secrets] ++ leave_outs
 
       case Importer.validate(data, tenant_id, opts) do
         {:ok, %{valid: true} = preview} ->
@@ -107,12 +107,13 @@ defmodule AlterneraProxyWeb.ImportController do
     with {:ok, mode} <- parse_mode(Map.get(params, "import_mode", "create_only")),
          {:ok, data} <- read_upload(params),
          {:ok, includes} <- include_opts(params),
-         {:ok, leave_outs} <- leave_out_opts(params) do
+         {:ok, leave_outs} <- leave_out_opts(params),
+         {:ok, secrets} <- secrets_param(params) do
       opts =
         [
           actor: conn.assigns[:current_user],
           variables: variables_param(params),
-          secrets: secrets_param(params)
+          secrets: secrets
         ] ++
           includes ++ leave_outs
 
@@ -152,19 +153,28 @@ defmodule AlterneraProxyWeb.ImportController do
   defp variables_param(_params), do: nil
 
   # `{"KEY": "value", "staging/KEY": "value"}`, as JSON or JSON text; a
-  # value that is not text is dropped. Never logged: these are secrets.
+  # value that is not text is refused by name, never by value: these are
+  # secrets, and neither they nor the refusal's input are logged.
   defp secrets_param(%{"secrets" => %{} = secrets}) do
-    for {name, value} <- secrets, is_binary(name), is_binary(value), into: %{}, do: {name, value}
+    case Enum.find(secrets, fn {_name, value} -> not is_binary(value) end) do
+      nil -> {:ok, secrets}
+      {name, _value} -> {:error, "secrets: the value of #{name} must be text"}
+    end
   end
+
+  defp secrets_param(%{"secrets" => ""}), do: {:ok, %{}}
 
   defp secrets_param(%{"secrets" => json}) when is_binary(json) do
     case Jason.decode(json) do
       {:ok, %{} = secrets} -> secrets_param(%{"secrets" => secrets})
-      _other -> %{}
+      _other -> {:error, "secrets must be a JSON object of names to text values"}
     end
   end
 
-  defp secrets_param(_params), do: %{}
+  defp secrets_param(%{"secrets" => _other}),
+    do: {:error, "secrets must be a JSON object of names to text values"}
+
+  defp secrets_param(_params), do: {:ok, %{}}
 
   defp parse_mode(mode_str) do
     case Importer.mode_from_string(mode_str) do

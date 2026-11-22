@@ -103,17 +103,20 @@ defmodule AlterneraProxyWeb.CliApiTest do
       assert body["error"] == "wrong email or password"
     end
 
-    test "a tenant the user is not in is a 403", %{conn: conn} = ctx do
+    test "a tenant the user is not in and one that does not exist answer alike",
+         %{conn: conn} = ctx do
       other = create_tenant()
 
-      conn
-      |> json_conn()
-      |> post("/api/auth/api-keys", %{
-        email: to_string(ctx.user.email),
-        password: "password123",
-        tenant_id: other.id
-      })
-      |> json_response(403)
+      for params <- [%{tenant_id: other.id}, %{tenant: "No such tenant"}] do
+        assert %{"error" => "no tenant of yours has that name, slug or id"} =
+                 conn
+                 |> json_conn()
+                 |> post(
+                   "/api/auth/api-keys",
+                   Map.merge(%{email: to_string(ctx.user.email), password: "password123"}, params)
+                 )
+                 |> json_response(403)
+      end
     end
 
     test "no tenant is refused for anyone but a super admin", %{conn: conn} = ctx do

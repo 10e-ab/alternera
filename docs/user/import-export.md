@@ -696,7 +696,8 @@ same, with `created`, `updated`, `unchanged`, `skipped`, `failed` and
 `secrets` holds the values of the file's secret variables, which an
 export never carries: `{"KEY": "value", "staging/KEY": "value"}`, a
 global variable by its key and another by `<environment>/<key>`, as a
-JSON object or JSON text. The preview's `secrets` lists each secret the
+JSON object or JSON text; a value that is not text is refused with a
+400 naming the variable. The preview's `secrets` lists each secret the
 file names with `stored` (the tenant has it) and `supplied`. A variable
 the tenant has keeps its stored value when none is sent, and one sent
 equal to the stored value is **Unchanged**; a new one without a value is a warning in the preview and a failure in the

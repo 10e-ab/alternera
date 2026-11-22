@@ -149,7 +149,7 @@ defmodule AlterneraProxyWeb.ApiKeySignInController do
             {:ok, tenant.id}
 
           {:ok, []} ->
-            {:error, 403, "you are not a member of that tenant"}
+            {:error, 403, "no tenant of yours has that name, slug or id"}
 
           {:ok, _many} ->
             {:error, 400, "more than one tenant has that name; give its slug or id"}
@@ -181,7 +181,7 @@ defmodule AlterneraProxyWeb.ApiKeySignInController do
 
       {:ok, nil} ->
         Logger.warning("[ApiKeySignIn] user #{user.id} has no role in tenant #{tenant_id}")
-        {:error, 403, "you are not a member of that tenant"}
+        {:error, 403, "no tenant of yours has that name, slug or id"}
 
       {:error, reason} ->
         Logger.error(
