@@ -57,6 +57,9 @@
       door: :string,
       pipeline_profile: :string,
       mode: :string,
+      # shared (default) or stress: the large table a pipeline run takes at
+      # -P large (Scenarios.for_pipeline_large/0 or the profile's own).
+      large_table: :string,
       # on (default) or off: whether the compiled profile writes a
       # pipeline_executions row per applied pipeline (compiled mode only).
       record_execution: :string,
@@ -121,8 +124,8 @@ if opts[:help] do
                        load-reverse.test site on the first mock port (http, https, http2 only)
     --pipeline-profile <p>  Run with a pipeline profile installed on the Load Test tenant:
                        none (default), headers, transform:stream, transform:full,
-                       script:stream, script:full, branching, request_step, secrets,
-                       secrets:body, large_body:request, upstream, response_cache,
+                       script:stream, script:full, javascript:full, wasm:full, branching,
+                       request_step, secrets, secrets:body, large_body:request, upstream, response_cache,
                        json_index:auto, json_index:off, json_index:always, json_write:auto,
                        json_write:off, validate:split, validate:whole
     --mode <m>         interpreted (default) or compiled; profile none is always interpreted
@@ -130,6 +133,10 @@ if opts[:help] do
     --record-execution on|off  off compiles the profile without execution recording, so the
                        run writes no pipeline_executions rows (compiled mode only; the label
                        gains -noexec)
+    --large-table shared|stress  The table a pipeline run takes at -P large: shared (default),
+                       one table for every profile, none included, so they compare row for
+                       row; stress, each body profile's own (the audit's L cases; the label
+                       gains -stress)
     --held-budget-mb <n>  Run with the proxy's held-bytes budget cut to n MiB (put back after)
     --abort-ratio <r>  -P large with POST/PUT: abort this share (0.0-1.0) of uploads halfway
     --slow-reader-ms <n>  -P large: through the proxy, pause n ms after each read of a download
@@ -505,6 +512,22 @@ pipeline_mode =
         System.halt(2)
   end
 
+large_table =
+  case opts[:large_table] do
+    nil ->
+      :shared
+
+    "shared" ->
+      :shared
+
+    "stress" ->
+      :stress
+
+    other ->
+      IO.puts("Error: Invalid --large-table '#{other}'. Must be shared or stress.") &&
+        System.halt(2)
+  end
+
 record_execution? =
   case {opts[:record_execution], pipeline_profile, pipeline_mode} do
     {nil, _profile, _mode} ->
@@ -548,7 +571,8 @@ pipeline_label =
   if pipeline_axes?,
     do:
       "pl-#{String.replace(pipeline_profile, ":", "_")}-#{door}-#{pipeline_mode}" <>
-        "#{if record_execution?, do: "", else: "-noexec"}-#{opts[:protocol]}"
+        "#{if record_execution?, do: "", else: "-noexec"}" <>
+        "#{if large_table == :stress, do: "-stress", else: ""}-#{opts[:protocol]}"
 
 # Identity-mode startup (FR-051/FR-054):
 #   :ip    — verify the 127.0.0.4 loopback alias exists (source-IP identity)
@@ -1066,14 +1090,35 @@ defmodule LoadTest.Scenarios do
     IO.puts("  See load_test/scenarios/README.md for invocation.")
   end
 
-  @doc "Get scenarios for a protocol and payload mode"
-  # Body pipeline profiles at -P large (spec 047, audit L table), in the
-  # Light… Overload names so a scenario's number stays the same in every
-  # report (FR-068). {name, file MB, concurrency, requests, ports}.
+  @doc """
+  The one table every pipeline profile runs at -P large, `none` included,
+  so two profiles' rows carry the same bodies at the same concurrency and
+  compare row for row. Sized so every profile fits: a JavaScript step
+  holds about ten times the body in a guest of at most 128 MiB a call, so
+  8 MiB is the top row. {name, file MB, concurrency, requests, ports}.
+  """
+  def for_pipeline_large do
+    [
+      {"Light load", 1, 16, 64, 16},
+      {"Medium load", 4, 16, 64, 16},
+      {"Heavy load", 8, 16, 32, 16},
+      {"Peak load", 4, 32, 128, 32},
+      {"Overload", 8, 32, 64, 32}
+    ]
+  end
+
+  # The stress tables (`--large-table stress`): each body profile's own
+  # table at -P large (spec 047, audit L table), in the Light… Overload
+  # names so a scenario's number stays the same in every report (FR-068).
+  # They differ per profile, so their rows compare only within a profile;
+  # a profile with none runs the protocol's large table.
+  # {name, file MB, concurrency, requests, ports}.
   #   transform:full, script:full — L-1: 2/10/50 MiB at c=16 and c=64, held
   #                       and spooled; Peak is L-3's row (run it with
   #                       --held-budget-mb 32).
   #   transform:stream, script:stream — L-2: up to 100 MiB at c=8, streamed.
+  #   javascript:full, wasm:full — the shared table: a guest has 128 MiB a
+  #                       call, and JavaScript holds about ten times the body.
   #   large_body:request — L-7: a Request step sends each held upload (POST)
   #                       on to the mock; 10 MiB at c=16 is the Heavy row.
   # L-5 is a full profile's Heavy row over http2 with --slow-reader-ms.
@@ -1093,6 +1138,9 @@ defmodule LoadTest.Scenarios do
       {"Overload", 50, 64, 64, 64}
     ]
   end
+
+  def for_profile_large(_protocol, profile) when profile in ["javascript:full", "wasm:full"],
+    do: for_pipeline_large()
 
   def for_profile_large(_protocol, profile)
       when profile in ["transform:stream", "script:stream"] do
@@ -1423,22 +1471,29 @@ defmodule LoadTest.Runner do
       pipeline_axes?: Keyword.get(opts, :pipeline_axes?, false),
       door: Keyword.get(opts, :door, :forward),
       pipeline_profile: Keyword.get(opts, :pipeline_profile, "none"),
+      large_table: Keyword.get(opts, :large_table, :shared),
       pipeline_mode: Keyword.get(opts, :pipeline_mode, "interpreted"),
       record_execution: Keyword.get(opts, :record_execution, true),
       held_budget_mb: Keyword.get(opts, :held_budget_mb)
     }
   end
 
-  # The body profiles have large tables of their own (L-1, L-2, L-7, the
-  # JSON path ones); every
-  # other run keeps the protocol's.
-  defp profile_scenarios(protocol, :large, profile)
+  # A pipeline run at -P large takes the shared table, whatever its
+  # profile, so profiles compare with each other and with `none`. With
+  # `--large-table stress` a body profile takes its own table instead
+  # (L-1, L-2, L-7, the JSON path ones) and any other profile the
+  # protocol's. A run with no pipeline axes keeps the protocol's.
+  defp profile_scenarios(_protocol, :large, %{pipeline_axes?: true, large_table: :shared}),
+    do: Scenarios.for_pipeline_large()
+
+  defp profile_scenarios(protocol, :large, %{pipeline_axes?: true, pipeline_profile: profile})
        when profile in ~w(transform:stream transform:full script:stream script:full
-                          large_body:request json_index:auto json_index:off json_index:always
-                          json_write:auto json_write:off validate:split validate:whole),
+                          javascript:full wasm:full large_body:request json_index:auto
+                          json_index:off json_index:always json_write:auto json_write:off
+                          validate:split validate:whole),
        do: Scenarios.for_profile_large(protocol, profile)
 
-  defp profile_scenarios(protocol, payload_mode, _profile),
+  defp profile_scenarios(protocol, payload_mode, _cfg),
     do: Scenarios.get_scenarios(protocol, payload_mode)
 
   # A proxy built from code older than the pipeline axes answers the install
@@ -1699,7 +1754,7 @@ defmodule LoadTest.Runner do
   defp build_scenarios(cfg) do
     scenarios =
       cfg.protocol
-      |> profile_scenarios(cfg.payload_mode, cfg.pipeline_profile)
+      |> profile_scenarios(cfg.payload_mode, cfg)
       |> Scenarios.filter(cfg.scenario_filter)
       |> Scenarios.scale_for_cores(cfg.cores_override, cfg.payload_mode)
       |> Scenarios.apply_multiplier(cfg.request_multiplier, cfg.payload_mode)
@@ -3369,6 +3424,7 @@ run_status =
     pipeline_axes?: pipeline_axes?,
     door: door,
     pipeline_profile: pipeline_profile,
+    large_table: large_table,
     pipeline_mode: pipeline_mode,
     record_execution: record_execution?,
     held_budget_mb: opts[:held_budget_mb],

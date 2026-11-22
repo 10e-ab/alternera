@@ -2009,7 +2009,8 @@ defmodule AlterneraProxy.Observatory.TestWorker do
       target: target,
       parent_run_id: run_id,
       replicates: replicates_from_args(args),
-      ceilings: ceilings_from_args(args)
+      ceilings: ceilings_from_args(args),
+      large_table: large_table_from_args(args)
     }
 
     axes = pipeline_axes(args)
@@ -2169,6 +2170,14 @@ defmodule AlterneraProxy.Observatory.TestWorker do
         do: Map.put(config, "multiplier", load_test_opts.multiplier),
         else: config
 
+    # The table a large pipeline run took, so a run on the shared table
+    # tells itself apart from one on a profile's own (and from runs before
+    # the shared table, which have no such key).
+    config =
+      if axes && payload == "large",
+        do: Map.put(config, "large_table", large_table(payload, axes, load_test_opts)),
+        else: config
+
     git_info = run_git_info(project_root)
 
     case TestRun.create(
@@ -2288,7 +2297,12 @@ defmodule AlterneraProxy.Observatory.TestWorker do
 
     # Parse metrics from JSON file (preferred) or fall back to raw output parsing
     parsed_metrics =
-      load_parsed_metrics(run_label(protocol, axes), project_root, output, test_started_at)
+      load_parsed_metrics(
+        run_label(protocol, axes, large_table(payload, axes, load_test_opts)),
+        project_root,
+        output,
+        test_started_at
+      )
 
     Logger.info(
       "Observatory: parsed #{length(parsed_metrics)} metrics from #{protocol} load test output"
@@ -2337,6 +2351,10 @@ defmodule AlterneraProxy.Observatory.TestWorker do
         else: []
       ) ++
       axes_args(axes) ++
+      if(large_table(payload, axes, load_test_opts) == "stress",
+        do: ["--large-table", "stress"],
+        else: []
+      ) ++
       if(load_test_opts.replicates, do: ["-r", load_test_opts.replicates], else: []) ++
       Enum.flat_map(load_test_opts.ceilings, fn {flag, value} -> [flag, value] end)
   end
@@ -2414,6 +2432,29 @@ defmodule AlterneraProxy.Observatory.TestWorker do
 
   def run_label(protocol, axes),
     do: "pl-#{String.replace(axes.profile, ":", "_")}-#{axes.door}-#{axes.mode}-#{protocol}"
+
+  @doc """
+  `run_label/2` for a run on a large table: `load_test.exs` adds `-stress`
+  before the protocol for a run on the profiles' own tables
+  (`--large-table stress`). Public for tests.
+  """
+  def run_label(protocol, axes, "stress") when is_map(axes),
+    do:
+      "pl-#{String.replace(axes.profile, ":", "_")}-#{axes.door}-#{axes.mode}-stress-#{protocol}"
+
+  def run_label(protocol, axes, _table), do: run_label(protocol, axes)
+
+  # `large_table`: "stress" runs a pipeline run at -P large on each body
+  # profile's own table (the audit's L cases), anything else on the shared
+  # one every profile takes.
+  defp large_table_from_args(args),
+    do: if(Map.get(args, "large_table") == "stress", do: "stress", else: "shared")
+
+  # The table a run takes: only a pipeline run at -P large has a choice.
+  defp large_table(payload, axes, load_test_opts) when payload == "large" and is_map(axes),
+    do: Map.get(load_test_opts, :large_table, "shared")
+
+  defp large_table(_payload, _axes, _load_test_opts), do: nil
 
   # The flags `run_load_test.sh` takes for the sampler ceilings; anything
   # else in `ceilings` is ignored.

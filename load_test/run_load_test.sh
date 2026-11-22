@@ -172,12 +172,16 @@ show_usage() {
     echo "  --door forward|reverse      Enter by the forward port (default) or the reverse"
     echo "                              listener through a load-reverse.test site (http, https, http2)"
     echo "  --pipeline-profile <name>   none (default), headers, transform:stream, transform:full,"
-    echo "                              script:stream, script:full, branching, request_step, secrets,"
+    echo "                              script:stream, script:full, javascript:full, wasm:full,"
+    echo "                              branching, request_step, secrets,"
     echo "                              secrets:body, large_body:request, upstream, response_cache,"
     echo "                              json_index:auto, json_index:off, json_index:always"
     echo "  --mode interpreted|compiled Evaluation mode for the profile (default interpreted)"
     echo "  --record-execution on|off   off compiles the profile without execution recording:"
     echo "                              no pipeline_executions rows (compiled only; label gains -noexec)"
+    echo "  --large-table shared|stress With -P large: shared (default) is one table for every profile,"
+    echo "                              none included; stress is each body profile's own (the L cases;"
+    echo "                              label gains -stress)"
     echo "  --held-budget-mb <n>        Cut the held-bytes budget to n MiB for the run (L-3)"
     echo "  --abort-ratio <r>           With -P large and POST/PUT: abort this share of uploads (L-4)"
     echo "  --slow-reader-ms <n>        With -P large: pause n ms after each read through the proxy (L-5)"
@@ -295,7 +299,7 @@ while [[ $# -gt 0 ]]; do
             REPLICATES="$2"
             shift 2
             ;;
-        --door|--pipeline-profile|--mode|--record-execution|--held-budget-mb|--abort-ratio|--slow-reader-ms)
+        --door|--pipeline-profile|--mode|--record-execution|--large-table|--held-budget-mb|--abort-ratio|--slow-reader-ms)
             PIPELINE_ARGS="$PIPELINE_ARGS $1 $2"
             shift 2
             ;;

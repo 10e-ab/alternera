@@ -2217,8 +2217,8 @@ them: 6 times for a **Script** that keeps the body text, 8 for a
 body as JSON or XML, 52 for one that runs it through `upper`, `lower`,
 `reverse` or a `gsub` with a function, and 10 for a plugin that names
 none (a **Script** that runs per record reserves 6, see the Script page). The step's line in an
-execution shows the most memory it reached and its limit, `41 MB of
-128 MB`, so you can see how close a step runs to being stopped, and what
+execution shows the most memory it reached and its limit, `peak 41 MB
+(limit 128 MB)`, so you can see how close a step runs to being stopped, and what
 the proxy reserved for it, `reserved 6× 60 MB`, with `waited 1.2 s` when
 it had to wait for that memory. When the proxy has no room for it, the step waits its turn, up to 10 seconds and at most half the step's own
 time (the operator can change the 10 seconds; a light step that runs on

@@ -50,10 +50,10 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   ## The body profiles
 
   Every body the load harness sends or its mock answers is a JSON array,
-  so four profiles rewrite it, on the request (a POST, PUT or PATCH; a GET
+  so the body profiles rewrite it, on the request (a POST, PUT or PATCH; a GET
   or DELETE has no body there, and the request step is skipped) and on the
-  response (every method). Each pair produces the same body, once streamed
-  and once held, so a run compares only how the body goes through:
+  response (every method). Each produces the same body, streamed or held,
+  so a run compares only how the body goes through:
 
     * `transform:stream`: Prepend `[{"lt":"req"},` and Append `]`, so
       `[r1,r2]` becomes `[{"lt":"req"},[r1,r2]]` (`"res"` on the response).
@@ -64,6 +64,23 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
       every record; it streams.
     * `script:full`: the same by `json.decode` of the whole body, a loop and
       `json.encode`; it holds, with no body limit.
+    * `javascript:full`: the same in a JavaScript step, by `JSON.parse`,
+      a loop and `JSON.stringify`; it holds, with no body limit and a
+      Body × memory limit.
+    * `wasm:full`: the same in a WebAssembly module step running the
+      Rust example module `json_transform.wasm`
+      (`packages/alternera_plugin_wasm_module/guest/json-transform`),
+      configured `{"set": {"lt": "req"}}`; it holds the body and writes
+      each record as it reads it. The install stores the module for the
+      tenant first, as an upload into the step would (its checks and
+      compile), and is refused while the WebAssembly module plugin is not
+      installed (`:experimental_plugins` off).
+
+  The JavaScript and WebAssembly steps run in a guest whose memory is held
+  to the node's ceiling per call (`max_memory_mib`, 128 MiB by default).
+  JavaScript holds about ten times the body, so the load harness's shared
+  large table, which every profile runs, stops at 8 MiB; under its stress
+  tables these two keep that table.
 
   `large_body:request` holds the request body for a Request step and sends
   it on unchanged.
@@ -171,10 +188,12 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Accounts.UserTenantMembership
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CompilationSupervisor
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runtime
   alias AlterneraProxy.Pipelines.Storage
   alias AlterneraProxy.ScopedEnv
@@ -189,7 +208,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   # off cannot read the body: under the default `over_limit: refuse` it
   # fails `body_unavailable`, "body transformations are off for this
   # tenant").
-  @body_profiles ~w(transform:stream transform:full script:stream script:full large_body:request
+  @body_profiles ~w(transform:stream transform:full script:stream script:full javascript:full
+                   wasm:full large_body:request
                    secrets:body json_index:auto json_index:off json_index:always
                    json_write:auto json_write:off validate:split validate:whole)
   @caller_name "#{@name_prefix} caller"
@@ -213,6 +233,19 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
   return json.encode(records)
   """
+  # `javascript:full`'s source, per side: the same as `@full_source` in
+  # JavaScript. A GET or DELETE has no request body: the step leaves it.
+  @javascript_full_source """
+  if (!BODY) return
+  const records = JSON.parse(BODY)
+
+  for (const record of records) {
+    record.lt = "MARK"
+  }
+
+  return JSON.stringify(records)
+  """
+
   @default_neighbours 24
   @profile_priority 100
   @neighbour_priority 50
@@ -227,7 +260,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   @default_service_url "http://localhost:9999/health"
 
   @profiles ~w(none headers transform:stream transform:full script:stream script:full
-               branching request_step secrets secrets:body large_body:request upstream
+               javascript:full wasm:full branching request_step secrets secrets:body
+               large_body:request upstream
                response_cache json_index:auto json_index:off json_index:always json_write:auto
                json_write:off validate:split validate:whole)
 
@@ -658,6 +692,12 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     end
   end
 
+  defp create_profile(tenant_id, "wasm:full", opts) do
+    with {:ok, digest} <- store_wasm_module(tenant_id) do
+      create_all(tenant_id, wasm_full(digest), opts)
+    end
+  end
+
   defp create_profile(tenant_id, profile, opts),
     do: create_all(tenant_id, definitions(profile, nil, opts), opts)
 
@@ -731,6 +771,19 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     end
   end
 
+  # The pipeline's step-time budget caps a step at what is left of it, and
+  # the request and the response step share it: room for both at a code
+  # step's timeout. Every profile pipeline has the same budget, so under
+  # load no profile times out where another is only slow.
+  @deadline_ms 2 * 60_000
+
+  # A step may take 60 s: a 50-100 MB payload mapped whole takes 1-3 s
+  # alone (5 MB in 120 ms, measured), but with 32 of them at once under
+  # load, past 20 s; a profile run measures the step, not its timeout. Every
+  # profile step that names no timeout gets it, so a Transform, Set or
+  # Validate step has the room a Script step has.
+  @step_timeout_ms 60_000
+
   # Every field a definition may set, at the value a fresh pipeline has, so
   # updating a pipeline an earlier run left behind gives exactly what
   # creating it would: nothing of an older definition survives.
@@ -740,7 +793,7 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     on_receive: [],
     on_send: [],
     on_error: [],
-    deadline_ms: 10_000,
+    deadline_ms: @deadline_ms,
     body_max_bytes: nil,
     over_limit: "refuse",
     request_body_index: "auto",
@@ -760,11 +813,39 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
         priority: @profile_priority
       })
       |> Map.merge(sections)
+      |> step_timeouts_in_sections()
 
     case Map.get(Keyword.get(opts, :existing, %{}), attrs.name) do
       nil -> create_pipeline(tenant_id, Map.put(attrs, :tenant_id, tenant_id))
       pipeline -> update_pipeline(tenant_id, pipeline, attrs)
     end
+  end
+
+  # `@step_timeout_ms` on every plugin step that names no timeout, in the
+  # legacy lists and the sections alike, and inside a container's steps
+  # (a choice's branches and otherwise, a try's steps and catches); a
+  # container itself takes no timeout.
+  @step_lists [:on_receive, :on_send, :before, :implementation, :after, :on_error]
+
+  defp step_timeouts_in_sections(attrs),
+    do:
+      Enum.reduce(
+        @step_lists,
+        attrs,
+        &Map.replace_lazy(&2, &1, fn steps -> step_timeouts(steps) end)
+      )
+
+  defp step_timeouts(steps), do: Enum.map(steps, &step_timeout/1)
+
+  defp step_timeout(%{"plugin" => _plugin} = step) when not is_map_key(step, "type"),
+    do: Map.put_new(step, "timeout_ms", @step_timeout_ms)
+
+  defp step_timeout(%{} = node) do
+    node
+    |> Map.replace_lazy("steps", &step_timeouts/1)
+    |> Map.replace_lazy("otherwise", &step_timeouts/1)
+    |> Map.replace_lazy("branches", &Enum.map(&1, fn branch -> step_timeout(branch) end))
+    |> Map.replace_lazy("catches", &Enum.map(&1, fn caught -> step_timeout(caught) end))
   end
 
   # The profiles are written as a request list and a response list around
@@ -904,18 +985,12 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     ]
   end
 
-  # The pipeline's step-time budget caps a step at what is left of it, and
-  # the request and the response step share it: room for both at their
-  # timeout.
-  @script_deadline_ms 2 * 60_000
-
   defp definitions("script:stream", _caller, _opts) do
     each = fn mark -> script(String.replace(@each_source, "MARK", mark), %{}) end
 
     [
       {"script stream",
        %{
-         deadline_ms: @script_deadline_ms,
          on_receive: [each.("req")],
          on_send: [each.("res")]
        }}
@@ -933,7 +1008,31 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     [
       {"script full",
        %{
-         deadline_ms: @script_deadline_ms,
+         body_max_bytes: 0,
+         on_receive: [full.("req", "req.body")],
+         on_send: [full.("res", "res.body")]
+       }}
+    ]
+  end
+
+  defp definitions("javascript:full", _caller, _opts) do
+    full = fn mark, side ->
+      %{
+        "plugin" => "javascript",
+        "timeout_ms" => @step_timeout_ms,
+        "settings" => %{
+          "source" =>
+            @javascript_full_source
+            |> String.replace("MARK", mark)
+            |> String.replace("BODY", side),
+          "memory_limit" => %{"mode" => "body"}
+        }
+      }
+    end
+
+    [
+      {"javascript full",
+       %{
          body_max_bytes: 0,
          on_receive: [full.("req", "req.body")],
          on_send: [full.("res", "res.body")]
@@ -1162,6 +1261,114 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     }
   end
 
+  # `wasm:full`: the example module, stored for the tenant (an install
+  # that finds it stored takes it as it is), by its digest.
+  @wasm_module_name "json_transform.wasm"
+
+  defp wasm_full(digest) do
+    step = fn mark ->
+      %{
+        "plugin" => "wasm_module",
+        "timeout_ms" => @step_timeout_ms,
+        "settings" => %{
+          "module" => %{"digest" => "sha256:" <> digest, "name" => @wasm_module_name},
+          "source" => ~s({"set": {"lt": "#{mark}"}}),
+          "memory_limit" => %{"mode" => "body", "factor" => 4}
+        }
+      }
+    end
+
+    [
+      {"wasm full",
+       %{
+         body_max_bytes: 0,
+         on_receive: [step.("req")],
+         on_send: [step.("res")]
+       }}
+    ]
+  end
+
+  defp store_wasm_module(tenant_id) do
+    path =
+      Application.app_dir(:alternera_plugin_wasm_module, "priv/examples/#{@wasm_module_name}")
+
+    with {:ok, module} <- wasm_plugin(),
+         {:ok, bytes} <- read_module(path),
+         {:ok, user_id} <- tenant_admin(tenant_id),
+         {:ok, %{digest: digest}} <- store_module(module, tenant_id, user_id, bytes) do
+      {:ok, digest}
+    end
+  end
+
+  defp wasm_plugin do
+    case PluginRegistry.fetch("wasm_module") do
+      {:ok, module} ->
+        {:ok, module}
+
+      :error ->
+        Logger.error(
+          "PipelineProfiles: wasm:full needs the WebAssembly module plugin, which is not installed (:experimental_plugins is off)"
+        )
+
+        {:error, :wasm_module_not_installed}
+    end
+  end
+
+  defp read_module(path) do
+    case File.read(path) do
+      {:ok, bytes} ->
+        {:ok, bytes}
+
+      {:error, reason} ->
+        Logger.error("PipelineProfiles: cannot read #{path}: #{inspect(reason)}")
+        {:error, {:wasm_module_file, reason}}
+    end
+  end
+
+  # A stored module is the uploading user's, who must be allowed to edit
+  # the tenant's pipelines: an admin of the tenant whose membership and
+  # account are both enabled, as the harness's own API key is; the first
+  # by membership id, so every install picks the same one.
+  defp tenant_admin(tenant_id) do
+    UserTenantMembership
+    |> Ash.Query.filter(
+      tenant_id == ^tenant_id and role == :tenant_admin and disabled == false and
+        user.disabled == false
+    )
+    |> Ash.Query.sort(id: :asc)
+    |> Ash.Query.limit(1)
+    |> Ash.read(authorize?: false)
+    |> case do
+      {:ok, [membership]} ->
+        {:ok, membership.user_id}
+
+      {:ok, []} ->
+        Logger.error(
+          "PipelineProfiles: wasm:full stores its module as a tenant admin, and tenant #{tenant_id} has none"
+        )
+
+        {:error, :no_tenant_admin}
+
+      {:error, error} ->
+        Logger.error(
+          "PipelineProfiles: could not read tenant #{tenant_id}'s admins: #{inspect(error)}"
+        )
+
+        {:error, error}
+    end
+  end
+
+  defp store_module(module, tenant_id, user_id, bytes) do
+    case module.accept_file(tenant_id, user_id, @wasm_module_name, bytes) do
+      {:ok, accepted} ->
+        {:ok, accepted}
+
+      {:error, message} ->
+        Logger.error("PipelineProfiles: the WebAssembly module was refused: #{message}")
+        {:error, {:wasm_module_refused, message}}
+    end
+  end
+
   # A definition written in sections (a cache node has no legacy form).
   defp sections(implementation),
     do: %{before: [], implementation: implementation, after: [], on_error: []}
@@ -1181,15 +1388,10 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
   defp transform(actions), do: %{"plugin" => "transform", "settings" => %{"actions" => actions}}
 
-  # A Script step may take 60 s: a 50-100 MB payload mapped whole takes
-  # 1-3 s alone (5 MB in 120 ms, measured), but with 32 of them at once
-  # under load, past 20 s; a profile run measures the step, not its timeout.
-  @script_timeout_ms 60_000
-
   defp script(source, extra),
     do: %{
       "plugin" => "script",
-      "timeout_ms" => @script_timeout_ms,
+      "timeout_ms" => @step_timeout_ms,
       "settings" => Map.merge(%{"language" => "lua", "source" => source}, extra)
     }
 

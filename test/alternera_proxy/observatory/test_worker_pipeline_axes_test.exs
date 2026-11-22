@@ -78,6 +78,22 @@ defmodule AlterneraProxy.Observatory.TestWorkerPipelineAxesTest do
       axes = %{door: "reverse", profile: "script:full", mode: "compiled"}
       assert TestWorker.run_label("http2", axes) == "pl-script_full-reverse-compiled-http2"
     end
+
+    test "a run on the stress tables gains -stress, as load_test.exs names it" do
+      axes = %{door: "forward", profile: "script:stream", mode: "interpreted"}
+
+      assert TestWorker.run_label("http", axes, "stress") ==
+               "pl-script_stream-forward-interpreted-stress-http"
+
+      assert TestWorker.run_label("http", axes, "shared") ==
+               "pl-script_stream-forward-interpreted-http"
+    end
+  end
+
+  test "pipeline-large runs the stress tables; the other presets the shared one" do
+    for {name, preset} <- Observatory.presets() do
+      assert Map.get(preset, "large_table") == if(name == "pipeline-large", do: "stress"), name
+    end
   end
 
   describe "presets" do

@@ -428,7 +428,7 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
         ])
 
       assert String.trim(text(doc, "#steps-1-request-body [data-step-memory]")) ==
-               "41.0 MB of 128.0 MB"
+               "peak 41.0 MB (limit 128.0 MB)"
 
       assert [title] =
                doc
@@ -438,7 +438,7 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
       assert title =~ "on the request body, 32% of its limit"
 
       # A step with no heap limit (a Request) shows its peak alone.
-      assert String.trim(text(doc, "#steps-2 [data-step-memory]")) == "3.0 MB"
+      assert String.trim(text(doc, "#steps-2 [data-step-memory]")) == "peak 3.0 MB"
     end
 
     test "a step shows what it reserved and how long it waited for it" do

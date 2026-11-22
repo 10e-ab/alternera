@@ -280,9 +280,10 @@ tenant for the run:
 
 | Option | Values |
 |---|---|
-| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_index:auto`, `json_index:off`, `json_index:always`, `json_write:auto`, `json_write:off`, `validate:split`, `validate:whole` |
+| `--pipeline-profile <p>` | `none` (default), `headers`, `transform:stream`, `transform:full`, `script:stream`, `script:full`, `javascript:full`, `wasm:full`, `branching`, `request_step`, `secrets`, `secrets:body`, `large_body:request`, `upstream`, `response_cache`, `json_index:auto`, `json_index:off`, `json_index:always`, `json_write:auto`, `json_write:off`, `validate:split`, `validate:whole` |
 | `--door <d>` | `forward` (default) or `reverse`. The reverse door takes `http`, `https` and `http2` only |
 | `--mode <m>` | `interpreted` (default) or `compiled`; `none` is always interpreted |
+| `--large-table <t>` | `shared` (default) or `stress`: the table a pipeline run takes at `-P large` (below) |
 
 With any of the three, the report label, and with it the JSON file name and
 the Observatory's protocol, is `pl-<profile>-<door>-<mode>-<protocol>`, for
@@ -301,8 +302,10 @@ back one element saying what the mock received (`records`, `marks`, the
 one element. That echo is how a run sees what a request-side step did.
 `-P large` is a JSON array of exactly N MiB of 1 KiB records.
 
-The four body profiles rewrite that array on both sides, in pairs that give
-the same body, one streamed and one held. A GET or DELETE has no request
+The body profiles rewrite that array on both sides, and each gives the same
+body: `transform:*` and `script:*` in pairs, one streamed and one held, and
+`javascript:full` and `wasm:full` held like `script:full`, so the three
+compare the steps that run code. A GET or DELETE has no request
 body, so their request step is skipped there.
 
 A profile is laid out like a real tenant's pipelines: one pipeline per
@@ -320,6 +323,8 @@ are tried first and never match: 12 on the same host under
 | `transform:full` | The same body by two anchored Regex replaces, which hold it; no body limit |
 | `script:stream` | A Script with `each` sets `"lt": "req"` (`"res"`) on every record; streams |
 | `script:full` | The same by `json.decode` of the whole body and `json.encode`; holds, no body limit |
+| `javascript:full` | The same in a JavaScript step by `JSON.parse` and `JSON.stringify`; holds, no body limit, a Body × memory limit |
+| `wasm:full` | The same in a WebAssembly module step running `json_transform.wasm`, a Rust module (`packages/alternera_plugin_wasm_module/guest/json-transform`) configured with `{"set": {"lt": "MARK"}}`; holds, no body limit. The install stores the module for the tenant as one of its admins |
 | `branching` | A three-way choice on a header and a Fail inside a try that fires on about 1 request in 10 |
 | `request_step` | A Request step to the first mock's `/health`, then a Respond step with its status: the request itself never goes upstream |
 | `secrets` | The secret `LOADTEST_KEY` into a request header and a query parameter |
@@ -335,40 +340,69 @@ are tried first and never match: 12 on the same host under
 | `validate:split` | a Validate JSON step on each side (`on_invalid: continue`) whose schema (`items` of objects with an integer `id`) is checked one record at a time through the body's document |
 | `validate:whole` | the same schema with `not: {type: null}` beside it, which does not split: the body is decoded whole for the check |
 
-With `-P large`, the body profiles use tables of their own under the
-usual five scenario names, so scenario numbers stay comparable. A GET
+With `-P large`, every pipeline run takes one shared table, whatever its
+profile and `none` included, so two profiles' rows carry the same bodies
+at the same concurrency and compare row for row. It stops at 8 MB because
+a guest gets at most 128 MiB of memory a call and the JavaScript engine
+holds about ten times the body:
+
+| Scenario | Every profile (`--large-table shared`, the default) |
+|---|---|
+| 1 Light load | 1 MB, c=16 |
+| 2 Medium load | 4 MB, c=16 |
+| 3 Heavy load | 8 MB, c=16 |
+| 4 Peak load | 4 MB, c=32 |
+| 5 Overload | 8 MB, c=32 |
+
+A run with no pipeline axes keeps the protocol's own large table. Large
+pipeline runs before 22 November 2026 took each profile's own table (the
+stress tables below, or the protocol's), so their rows do not compare with
+later ones; the Observatory records the table a run took in its config
+(`large_table`), and its `pipeline-large` preset runs the stress tables.
+Every
+profile pipeline has the same 120 s budget and gives each of its steps
+60 s, so under load no profile times out where another is only slow.
+
+A GET
 downloads; a POST or PUT uploads the same array to the mock's `/upload`,
 streamed, hashed and counted on both ends. When a body profile rewrites
 the body the client checks its marks instead of its hash: one
 `"lt":"res"` in a download for a Transform profile, one per record for a
-Script profile, and in an upload's answer the mock's count of
+Script, JavaScript or WebAssembly module profile, and in an upload's answer the mock's count of
 `"lt":"req"` the same way.
 
-| Scenario | `transform:full`, `script:full` | `transform:stream`, `script:stream` | `large_body:request` |
-|---|---|---|---|
-| 1 Light load | 2 MB, c=16 | 10 MB, c=8 | 2 MB, c=4 |
-| 2 Medium load | 10 MB, c=16 | 50 MB, c=8 | 10 MB, c=4 |
-| 3 Heavy load | 50 MB, c=16 | 100 MB, c=8 | 10 MB, c=16 |
-| 4 Peak load | 10 MB, c=64 | 100 MB, c=16 | 10 MB, c=32 |
-| 5 Overload | 50 MB, c=64 | 100 MB, c=32 | 50 MB, c=16 |
+`--large-table stress` gives each body profile a table of its own instead,
+under the same five scenario names, for the audit's L cases: bigger bodies
+where the profile can take them. Their rows compare only within a profile;
+a profile without one runs the protocol's large table, and the report label
+gains `-stress`.
 
-These are the audit's L cases:
+| Scenario | `transform:full`, `script:full` | `transform:stream`, `script:stream` | `large_body:request` | `javascript:full`, `wasm:full` |
+|---|---|---|---|---|
+| 1 Light load | 2 MB, c=16 | 10 MB, c=8 | 2 MB, c=4 | 1 MB, c=16 |
+| 2 Medium load | 10 MB, c=16 | 50 MB, c=8 | 10 MB, c=4 | 4 MB, c=16 |
+| 3 Heavy load | 50 MB, c=16 | 100 MB, c=8 | 10 MB, c=16 | 8 MB, c=16 |
+| 4 Peak load | 10 MB, c=64 | 100 MB, c=16 | 10 MB, c=32 | 4 MB, c=32 |
+| 5 Overload | 50 MB, c=64 | 100 MB, c=32 | 50 MB, c=16 | 8 MB, c=32 |
+
+`javascript:full` and `wasm:full` take the shared table here too. These
+are the audit's L cases:
 
 ```bash
 # L-1: hold and spool, the whole table (use -s to pick rows)
-./load_test/run_load_test.sh http -P large -M get,post --pipeline-profile transform:full \
+./load_test/run_load_test.sh http -P large -M get,post --large-table stress --pipeline-profile transform:full \
   --max-held-bytes-settled 0 --max-spool-files-settled 0
 # L-2: streaming, up to 100 MB
-./load_test/run_load_test.sh http -P large -s 3 -M get,post --pipeline-profile script:stream
+./load_test/run_load_test.sh http -P large -s 3 -M get,post --large-table stress --pipeline-profile script:stream
 # L-3: the held-bytes budget cut to 32 MiB for the run (put back afterwards)
-./load_test/run_load_test.sh http -P large -s 4 -M get,post --pipeline-profile transform:full --held-budget-mb 32
+./load_test/run_load_test.sh http -P large -s 4 -M get,post --large-table stress --pipeline-profile transform:full --held-budget-mb 32
 # L-4: half the uploads abandoned halfway
-./load_test/run_load_test.sh http -P large -s 3 -M post --pipeline-profile transform:full --abort-ratio 0.5 \
+./load_test/run_load_test.sh http -P large -s 3 -M post --large-table stress --pipeline-profile transform:full --abort-ratio 0.5 \
   --max-held-bytes-settled 0 --max-spool-files-settled 0
 # L-5: slow readers on rewritten HTTP/2 responses
-./load_test/run_load_test.sh http2 -P large -s 3 -M get --pipeline-profile transform:full --slow-reader-ms 5
+./load_test/run_load_test.sh http2 -P large -s 3 -M get --large-table stress --pipeline-profile transform:full --slow-reader-ms 5
 # L-7: a Request step sending each held upload on
-./load_test/run_load_test.sh http -P large -s 3 -M post --pipeline-profile large_body:request
+./load_test/run_load_test.sh http -P large -s 3 -M post --large-table stress --pipeline-profile large_body:request
 ```
 
 ### The JSON index
@@ -390,8 +424,9 @@ at `medium` and `large`.
 ./load_test/run_load_test.sh http -P large -s 2 -M get,post --pipeline-profile json_index:always
 ```
 
-With `-P large` they share a table: 1 MiB at c=8, 10 MiB at c=8 and c=16,
-50 MiB at c=4 and c=16. A Set step is not handed the body as a file, so each
+With `-P large` they take the shared table; with `--large-table stress`
+one of their own: 1 MiB at c=8, 10 MiB at c=8 and c=16, 50 MiB at c=4 and
+c=16. A Set step is not handed the body as a file, so each
 step that runs holds the whole body.
 
 L-6 (a Map soak) needs the Map plugin, which is experimental and not
