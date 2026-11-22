@@ -212,6 +212,16 @@ defmodule AlterneraProxyWeb.CliApiTest do
       |> json_response(201)
     end
 
+    test "a created user's email is trimmed, as the member endpoints trim it", %{conn: conn} do
+      conn = super_admin_conn(conn)
+      email = "trim#{System.unique_integer([:positive])}@test.com"
+
+      assert %{"data" => %{"email" => ^email}} =
+               conn
+               |> post("/api/admin/users", %{email: "  #{email} ", password: "Sup3r-secret-pass"})
+               |> json_response(201)
+    end
+
     test "a tenant admin cannot remove themselves", %{conn: conn} do
       tenant = create_tenant()
       user = create_user()

@@ -57,7 +57,8 @@ defmodule AlterneraProxyWeb.AdminApiController do
 
   def create_user(conn, %{"email" => email, "password" => password} = params)
       when is_binary(email) and is_binary(password) do
-    args = %{email: email, password: password, password_confirmation: password}
+    # Trimmed as the member endpoints trim it, so they find the account.
+    args = %{email: String.trim(email), password: password, password_confirmation: password}
 
     User
     |> Ash.Changeset.for_create(:register_with_password, args, actor: actor(conn))
