@@ -32,6 +32,18 @@ defmodule AlterneraProxyWeb.ObservatoryLive.ExchangeLink do
   run's id like the measured scenarios, and its cold-start exchanges
   are not the run's numbers. The condition is a row of its own, so it can
   be switched off on the Search page.
+
+  Options narrow the link further:
+
+    * `scenario: name` – only the exchanges of one load-test scenario
+      (`Load Test Scenario equals name`, the `x-load-test-scenario` value
+      the harness sends, which is the scenario name the metrics carry). It
+      replaces the warmup row, which it already excludes.
+    * `errors_only: true` – only the exchanges the harness counts as
+      failures: a group, any of whose rows matches, of `Status Code >= 300`
+      (the harness counts a 2xx alone as a success) and `Termination is not
+      Completed` (an exchange that ended without a whole response, which may
+      have no status at all).
   """
   @typedoc """
   The time range the page linking is on: its URL params as Search reads
@@ -43,18 +55,28 @@ defmodule AlterneraProxyWeb.ObservatoryLive.ExchangeLink do
           to: DateTime.t() | nil
         }
 
-  @spec build(map(), String.t() | nil, String.t() | nil, String.t(), current_range() | nil) ::
-          String.t()
-  def build(run, tenant_id, timezone, header_name, current_range \\ nil) do
+  @spec build(
+          map(),
+          String.t() | nil,
+          String.t() | nil,
+          String.t(),
+          current_range() | nil,
+          keyword()
+        ) :: String.t()
+  def build(run, tenant_id, timezone, header_name, current_range \\ nil, opts \\ []) do
+    scope_conditions =
+      case Keyword.get(opts, :scenario) do
+        name when is_binary(name) and name != "" -> [scenario_condition(name)]
+        _all -> warmup_conditions(header_name)
+      end
+
     advanced_query =
       QueryEncoder.encode(%{
         "combinator" => "and",
         "not" => false,
         "enabled" => true,
-        "conditions" => [
-          run_id_condition(header_name, to_string(run.id)) | warmup_conditions(header_name)
-        ],
-        "groups" => []
+        "conditions" => [run_id_condition(header_name, to_string(run.id)) | scope_conditions],
+        "groups" => if(Keyword.get(opts, :errors_only, false), do: [errors_group()], else: [])
       })
 
     base =
@@ -92,6 +114,45 @@ defmodule AlterneraProxyWeb.ObservatoryLive.ExchangeLink do
       _other ->
         []
     end
+  end
+
+  defp scenario_condition(name) do
+    %{
+      "field" => "load_test_scenario",
+      "operator" => "eq",
+      "value" => name,
+      "enabled" => true,
+      "id" => "scenario-filter"
+    }
+  end
+
+  # What the load harness counts as a failure: anything but a 2xx, or no
+  # whole response at all. Those two rows can both be off for one exchange
+  # (an aborted one keeps no status), so they are a group of their own,
+  # joined by "or".
+  defp errors_group do
+    %{
+      "combinator" => "or",
+      "not" => false,
+      "enabled" => true,
+      "conditions" => [
+        %{
+          "field" => "status_code",
+          "operator" => "gte",
+          "value" => "300",
+          "enabled" => true,
+          "id" => "error-status-filter"
+        },
+        %{
+          "field" => "termination",
+          "operator" => "not_eq",
+          "value" => "completed",
+          "enabled" => true,
+          "id" => "error-termination-filter"
+        }
+      ],
+      "groups" => []
+    }
   end
 
   defp link_time_params(run, timezone, %{params: [_ | _] = params} = current) do

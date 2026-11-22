@@ -4522,6 +4522,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             search_range={@search_range}
             header_name="x-load-test-run-id"
             tenant_name="Load Test"
+            errors_link
           />
         </.details_section>
         <.details_section title="Configuration">
@@ -4709,6 +4710,16 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     Total requests: <span class="font-mono">{round(table.total_requests)}</span>
                   </span>
                 <% end %>
+                <.scenario_exchange_links
+                  :if={@load_test_tenant_id not in [nil, ""]}
+                  run={@run}
+                  scenario_number={scenario_number}
+                  scenario={scenario_metrics |> List.first() |> Map.get(:scenario_name)}
+                  errors?={summary.error_rate != 0 and summary.error_rate != 0.0}
+                  tenant_id={@load_test_tenant_id}
+                  timezone={@timezone}
+                  search_range={@search_range}
+                />
               </div>
             </.details_collapsible>
           <% end %>
@@ -8080,6 +8091,10 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
     default: nil,
     doc: "this page's time range for Search (`search_range/1`), kept when it holds the run"
 
+  attr :errors_link, :boolean,
+    default: false,
+    doc: "also link to the run's failed exchanges (a load run: anything but a 2xx)"
+
   defp exchange_filter_link(%{tenant_id: tid} = assigns) when tid in [nil, ""] do
     ~H"""
     <div
@@ -8093,14 +8108,69 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
 
   defp exchange_filter_link(assigns) do
     ~H"""
-    <div class="pt-1">
+    <div class="pt-1 flex flex-wrap gap-x-4 gap-y-1">
       <.link
         navigate={ExchangeLink.build(@run, @tenant_id, @timezone, @header_name, @search_range)}
         class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
       >
         Filter HTTP exchanges by this run →
       </.link>
+      <.link
+        :if={@errors_link}
+        id={"run-error-exchanges-#{@run.id}"}
+        navigate={
+          ExchangeLink.build(@run, @tenant_id, @timezone, @header_name, @search_range,
+            errors_only: true
+          )
+        }
+        class="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+      >
+        Filter failed HTTP exchanges by this run →
+      </.link>
     </div>
+    """
+  end
+
+  # One load-test scenario's links to Search: its exchanges, and, when it
+  # had errors, its failed ones (`ExchangeLink.build/6`'s `scenario` and
+  # `errors_only`). `scenario` is the name the metrics carry, which is the
+  # `x-load-test-scenario` value its requests were sent with.
+  attr :run, :map, required: true
+  attr :scenario_number, :integer, required: true
+  attr :scenario, :string, required: true
+  attr :errors?, :boolean, required: true
+  attr :tenant_id, :string, required: true
+  attr :timezone, :string, required: true
+  attr :search_range, :map, default: nil
+
+  defp scenario_exchange_links(assigns) do
+    ~H"""
+    <span class="ml-auto flex flex-wrap gap-x-4">
+      <.link
+        id={"scenario-exchanges-#{@run.id}-#{@scenario_number}"}
+        navigate={
+          ExchangeLink.build(@run, @tenant_id, @timezone, "x-load-test-run-id", @search_range,
+            scenario: @scenario
+          )
+        }
+        class="text-blue-600 dark:text-blue-400 hover:underline"
+      >
+        Filter HTTP exchanges by this scenario →
+      </.link>
+      <.link
+        :if={@errors?}
+        id={"scenario-error-exchanges-#{@run.id}-#{@scenario_number}"}
+        navigate={
+          ExchangeLink.build(@run, @tenant_id, @timezone, "x-load-test-run-id", @search_range,
+            scenario: @scenario,
+            errors_only: true
+          )
+        }
+        class="text-blue-600 dark:text-blue-400 hover:underline"
+      >
+        Failed exchanges →
+      </.link>
+    </span>
     """
   end
 

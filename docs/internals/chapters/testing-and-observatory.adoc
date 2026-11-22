@@ -606,12 +606,18 @@ former until the key was renamed to match the Observatory's own "Size"
 label, and exchanges recorded then are still findable. Like every other
 condition, a tag field runs inside the Search page's chunked scan.
 
-Both directions have a shortcut. `ObservatoryLive.ExchangeLink.build/4`
+Both directions have a shortcut. `ObservatoryLive.ExchangeLink.build/6`
 renders the run panel's "Filter HTTP exchanges by this run" link as a
 `load_test_run_id eq <id>` condition when the header has a dedicated
 field, and falls back to `headers eq {key, value}` when it does not —
 which is what the system-test link, keyed on `x-test-run-id`, still
-uses. Going the other way, the Observatory's own `filter_run_id` filter
+uses. A load run's panel also links to its failed exchanges, and each
+scenario to its own exchanges and, when its error rate is not zero, its
+failed ones. A scenario link matches `load_test_scenario eq <name>`: the
+metrics' scenario name is the `x-load-test-scenario` value its requests
+carried. "Failed" is what the harness counts as one, anything but a 2xx:
+an `or` group of `status_code gte 300` and `termination not_eq
+completed`, the second for an exchange that ended with no status. Going the other way, the Observatory's own `filter_run_id` filter
 takes a run id off a request header and finds the run: a full uuid
 matches `id` exactly, anything shorter is an `ILIKE` prefix over the id
 as text, and it applies on every tab because an id identifies a run

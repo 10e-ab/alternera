@@ -106,7 +106,46 @@ defmodule AlterneraProxyWeb.ObservatoryLiveLinkTest do
     end
   end
 
-  defp decoded_conditions(url) do
+  describe "build/6 scenario and errors_only" do
+    test "a scenario link matches the scenario name in place of the warmup row" do
+      url = ExchangeLink.build(@run, "t", "UTC", "x-load-test-run-id", nil, scenario: "Overload")
+
+      assert [%{"field" => "load_test_run_id"}, scenario] = decoded_conditions(url)
+
+      assert %{"field" => "load_test_scenario", "operator" => "eq", "value" => "Overload"} =
+               scenario
+
+      assert decoded_query(url)["groups"] == []
+    end
+
+    test "errors_only adds an or-group of non-2xx status and an unfinished exchange" do
+      url =
+        ExchangeLink.build(@run, "t", "UTC", "x-load-test-run-id", nil,
+          scenario: "Light load",
+          errors_only: true
+        )
+
+      query = decoded_query(url)
+      assert [%{"combinator" => "or", "conditions" => [status, termination]}] = query["groups"]
+      assert %{"field" => "status_code", "operator" => "gte", "value" => "300"} = status
+
+      assert %{"field" => "termination", "operator" => "not_eq", "value" => "completed"} =
+               termination
+
+      assert {:ok, :valid} = QueryBuilder.validate_query(query)
+    end
+
+    test "errors_only on the whole run keeps the warmup row" do
+      url = ExchangeLink.build(@run, "t", "UTC", "x-load-test-run-id", nil, errors_only: true)
+
+      assert [_run, %{"id" => "warmup-filter"}] = decoded_conditions(url)
+      assert [_errors] = decoded_query(url)["groups"]
+    end
+  end
+
+  defp decoded_conditions(url), do: decoded_query(url)["conditions"]
+
+  defp decoded_query(url) do
     encoded =
       url
       |> URI.parse()
@@ -115,7 +154,7 @@ defmodule AlterneraProxyWeb.ObservatoryLiveLinkTest do
       |> Map.fetch!("advanced_query")
 
     {:ok, query} = QueryEncoder.decode(encoded)
-    query["conditions"]
+    query
   end
 
   describe "time_range_params/2" do
