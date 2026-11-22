@@ -965,7 +965,10 @@ at least `min_entry_bytes` (4,096 by default: object, array, string or
 number), with its end, its number of children and the offset of every
 `checkpoint_every`-th child (32 by default). A smaller value has no entry
 and is found by scanning it, since it lies whole within the next
-`min_entry_bytes` bytes from its start.
+`min_entry_bytes` bytes from its start. The scan walks a string's first
+32 bytes one by one and skips the rest to its next quote or backslash
+with `:binary.match/2` on a pattern compiled once per node: a record
+made mostly of long strings costs a few calls, not a reduction a byte.
 
 `JsonDoc.open/2` builds the document of a binary or of a body handle
 (`{:file, path, size}`, read in 64 KiB pieces). `fetch/2` walks the path

@@ -1382,9 +1382,50 @@ defmodule AlterneraProxy.Plugin.JsonDoc do
   defp value_length(<<c, rest::binary>>) when c in [?{, ?[], do: container_length(rest, 1, 1)
   defp value_length(text), do: scalar_length(text, 0)
 
-  defp string_length(<<?", _rest::binary>>, n), do: n + 1
-  defp string_length(<<?\\, _escaped, rest::binary>>, n), do: string_length(rest, n + 2)
-  defp string_length(<<_c, rest::binary>>, n), do: string_length(rest, n + 1)
+  # A string's length up to its closing quote, `n` counted before `rest`.
+  # The first `@string_walk` bytes are walked one by one, which is the
+  # cheapest for a short string; a longer one is skipped to its next quote
+  # or backslash by `:binary.match/2`: a record of long strings that a
+  # level is read through (`value_stop/3`) is mostly string bytes, and
+  # walking them cost a reduction a byte.
+  @string_walk 32
+
+  defp string_length(rest, n), do: string_walk(rest, n, @string_walk)
+
+  defp string_walk(<<?", _rest::binary>>, n, _left), do: n + 1
+
+  defp string_walk(<<?\\, _escaped, rest::binary>>, n, left),
+    do: string_walk(rest, n + 2, left - 2)
+
+  defp string_walk(rest, n, left) when left <= 0, do: string_skip(rest, n)
+  defp string_walk(<<_c, rest::binary>>, n, left), do: string_walk(rest, n + 1, left - 1)
+
+  defp string_skip(rest, n) do
+    {at, 1} = :binary.match(rest, string_stops())
+
+    case :binary.at(rest, at) do
+      ?" ->
+        n + at + 1
+
+      ?\\ ->
+        skip = at + 2
+        <<_skipped::binary-size(^skip), rest::binary>> = rest
+        string_skip(rest, n + skip)
+    end
+  end
+
+  # The quote and the backslash as one pattern, compiled once per node.
+  defp string_stops do
+    case :persistent_term.get({__MODULE__, :string_stops}, nil) do
+      nil ->
+        pattern = :binary.compile_pattern([<<?">>, <<?\\>>])
+        :persistent_term.put({__MODULE__, :string_stops}, pattern)
+        pattern
+
+      pattern ->
+        pattern
+    end
+  end
 
   defp container_length(<<?", rest::binary>>, depth, n) do
     length = string_length(rest, 1)
