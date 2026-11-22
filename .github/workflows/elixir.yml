@@ -52,6 +52,9 @@ jobs:
   # run by hand always does everything.
   changes:
     name: What to run
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.decide.outputs.build }}
@@ -106,9 +109,16 @@ jobs:
 
   compile:
     name: Compile and checks
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
+    # Set by the last step: a failed compile no longer fails the run, so the
+    # test shards check this rather than the job's result.
+    outputs:
+      ok: ${{ steps.done.outputs.ok }}
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
       credentials:
@@ -165,13 +175,19 @@ jobs:
     # (docs/COMPILE_DECOUPLING_INVENTORY.md); this keeps a new one out.
     - name: Check for compile-connected cycles
       run: runuser -u ci -- mix xref graph --format cycles --label compile-connected --fail-above 0
+    - id: done
+      run: echo "ok=true" >> "$GITHUB_OUTPUT"
 
   # `--only integration` selects the slow in-process listener tests that the
   # default run excludes (test/test_helper.exs); they are a run of their own,
   # split the same way.
   test:
     name: Test ${{ matrix.suite }} ${{ matrix.partition }}/${{ matrix.partitions }}
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     needs: compile
+    if: needs.compile.outputs.ok == 'true'
     runs-on: ubuntu-latest
     strategy:
       # One failing shard should not cancel the others: the whole list of
@@ -280,6 +296,9 @@ jobs:
   # package has its own deps and _build, so nothing here waits for `compile`.
   packages:
     name: Plugin packages
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     needs: changes
     if: needs.changes.outputs.packages != ''
     runs-on: ubuntu-latest
@@ -313,6 +332,9 @@ jobs:
   # assets' locked dependencies are installed first, scripts off.
   js:
     name: JavaScript unit tests
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
@@ -330,6 +352,9 @@ jobs:
   # build's _build never reaches the cache the other jobs use.
   plugins-file:
     name: Build with a plugins file
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     needs: changes
     if: needs.changes.outputs.plugins_file == 'true'
     runs-on: ubuntu-latest
@@ -391,7 +416,8 @@ jobs:
   # the build from the start, in the nightly run only: `mix precommit` runs
   # `credo --strict` before every commit, and a PR run spent five minutes on
   # them. A failure fails the nightly run, which notifies whoever last
-  # changed the schedule.
+  # changed the schedule. It is the one job here without
+  # `continue-on-error`: of this workflow, only Credo and Sobelow mail.
   lint:
     name: Credo and Sobelow
     needs: changes

@@ -14,6 +14,9 @@ permissions:
 jobs:
   build:
     name: Build and push CI image
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7

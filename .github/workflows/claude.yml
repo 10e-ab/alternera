@@ -12,6 +12,9 @@ on:
 
 jobs:
   claude:
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     # Two conditions: the text mentions @claude, and whoever wrote it is an
     # owner, member or collaborator of this repository. Without the second,
     # anyone with a GitHub account could run Claude on our token by opening

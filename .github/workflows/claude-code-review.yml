@@ -14,6 +14,9 @@ concurrency:
 
 jobs:
   claude-review:
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
     runs-on: ubuntu-latest
     # Only PRs from branches in this repository. A fork PR gets no secrets
     # anyway, so the review would fail rather than run, but it would still
