@@ -66,8 +66,11 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy_web/live/pipelines_live/editor/step_bodies.ex" => 3,
     "lib/alternera_proxy_web/live/pipelines_live/editor_tree.ex" => 2,
     # The Request call title, and the Request step's own outbound timings
-    # (60006a122): only a Request step records an outbound call.
-    "lib/alternera_proxy_web/live/pipelines_live/flow_components.ex" => 2,
+    # (60006a122): only a Request step records an outbound call. The third:
+    # the verb on a card that names its callee, "Starts" for an Async (the
+    # pipeline runs on its own) and "Calls" for the rest; a `call_verb/0`
+    # callback would replace it.
+    "lib/alternera_proxy_web/live/pipelines_live/flow_components.ex" => 3,
     "lib/alternera_proxy_web/live/pipelines_live/flow_graph.ex" => 1,
     # In the cache now and The answer it gave: a Response cache step is one
     # of the two nodes that answer from a cache (the other the cache

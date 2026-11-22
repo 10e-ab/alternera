@@ -2634,7 +2634,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         tested?(@node, @ctx) && "alternera-flow-node-tested"
       ]}
       data-diff={diff_mark(@node, @ctx)}
-      title={@node.description || "Calls " <> @callee}
+      title={@node.description || call_verb(@node) <> @callee}
     >
       <.editing_badges node={@node} ctx={@ctx} />
       <.save_errors_pill node={@node} ctx={@ctx} />
@@ -4862,10 +4862,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     )
   end
 
+  # An Async step starts the pipeline it names, which runs on its own; a
+  # Call or For each calls it.
+  defp call_verb(%{plugin: "async"}), do: "Starts "
+  defp call_verb(_node), do: "Calls "
+
   defp summary(%{calls: id} = node, called, _script_called) when is_binary(id) do
     case called[id] do
       nil -> node.summary
-      name -> "Calls " <> name
+      name -> call_verb(node) <> name
     end
   end
 

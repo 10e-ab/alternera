@@ -1256,7 +1256,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
             id={"#{@prefix}-make-pipeline"}
             phx-click="make_pipeline"
             phx-target={@myself}
-            title="Save these steps as a private pipeline of the tenant and call it from here"
+            title={
+              if(@async?,
+                do: "Save these steps as a private pipeline of the tenant and start it from here",
+                else: "Save these steps as a private pipeline of the tenant and call it from here"
+              )
+            }
             class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
           >
             <.icon name="hero-arrow-up-on-square" class="w-3.5 h-3.5" /> Make it a pipeline
@@ -1421,6 +1426,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
               An exchange no one signed in to fails the step with no_proxy_user unless a user is chosen here; the list holds the proxy users pipelines may act as.
             </p>
           </div>
+          <p id={"#{@prefix}-run-timeout-help"} class="text-xs text-gray-500 dark:text-gray-300">
+            Run timeout bounds the run the step starts, apart from this pipeline's deadline; the Timeout under Policy bounds only the step itself, which starts the run and goes on.
+          </p>
           <div class="flex flex-wrap items-end gap-4">
             <div>
               <label

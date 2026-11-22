@@ -8445,6 +8445,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
+  # A step left without a pipeline (Pipeline chosen, none picked yet)
+  # says so, rather than naming an empty one.
+  defp not_found_message(id) when id in [nil, ""], do: "no pipeline is picked"
+  defp not_found_message(id), do: "pipeline #{id} is not enabled or does not exist"
+
   defp call_target(%{opts: %{pipeline_id: id}}), do: id
   defp call_target(%{opts: opts}) when is_map(opts), do: Map.get(opts, "pipeline_id")
   defp call_target(_step), do: nil
@@ -8701,7 +8706,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
        }}
     else
       {:callee, :error} ->
-        {:error, "not_found", "pipeline #{call_target(step)} is not enabled or does not exist"}
+        {:error, "not_found", not_found_message(call_target(step))}
 
       {:error, type, message} ->
         {:error, type, message}
@@ -8816,7 +8821,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> async_ran(step, callee, values, frame)
     else
       {:callee, :error} ->
-        message = "pipeline #{call_target(step)} is not enabled or does not exist"
+        message = not_found_message(call_target(step))
         {:failed, step_error(step, frame, "not_found", message), frame}
 
       {:error, type, message} ->
@@ -8946,11 +8951,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp unrecorded(summary, %{record?: false}), do: Map.put(summary, :recorded, false)
   defp unrecorded(summary, _spec), do: summary
 
+  defp runs_text(1), do: "1 run"
+  defp runs_text(count), do: "#{count} runs"
+
   defp async_full(step, frame, which) do
     message =
       case which do
         :tenant -> "the tenant has #{AsyncRuns.tenant_cap(tenant_of(frame))} async runs in flight"
-        :step -> "the step has #{step.opts.max_parallel} runs in flight (max_parallel)"
+        :step -> "the step has #{runs_text(step.opts.max_parallel)} in flight (max_parallel)"
       end
 
     case step.opts.when_full do
@@ -9029,7 +9037,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:ok, callee, items, inputs}
     else
       {:callee, :error} ->
-        {:error, "not_found", "pipeline #{call_target(step)} is not enabled or does not exist"}
+        {:error, "not_found", not_found_message(call_target(step))}
 
       {:skip, reason} ->
         {:skip, reason}

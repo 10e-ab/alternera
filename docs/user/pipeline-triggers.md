@@ -66,7 +66,10 @@ run and the time of each past run, is in your own time zone (set in your
 user settings), whatever zone the trigger's cron is read in; the
 **Last run** and **When** headings name that zone. A
 trigger's last runs, with the error of each failed one, are kept even
-when its runs are not recorded. **Run now** starts one run at once.
+when its runs are not recorded. **Run now** starts one run at once, also
+of a trigger that is off, so you can try a trigger before switching it
+on; its timing stays off. A second **Run now** while that run is going
+is refused.
 
 A trigger starts switched off. Switching it on starts it on one of the
 proxy's instances within a few seconds.
@@ -75,7 +78,11 @@ A trigger runs the pipeline the proxy serves: an enabled one and, where
 the tenant uses releases, the revision of its active release. The editor
 warns under **Pipeline** when the pipeline picked is not served, a
 disabled one or one never released, since every run of it fails until
-it is.
+it is. A source trigger's editor and its row on the Triggers tab also
+warn when the tenant's **Allow body transformations** is off and the
+pipeline has body steps: they fail with `body_unavailable`, so every
+message's run fails and the message is retried until the setting is on
+(or, with **Over the limit** set to Bypass, they are skipped).
 
 A run is recorded as one execution of the pipeline, as a request it
 matched would be, its On error's steps among its own, beside one for
@@ -433,7 +440,7 @@ that bring messages raise it by one again, back to **Messages per
 poll**. The
 trigger's row shows the failed poll as its last error.
 
-Three settings wait, and each waits for something else:
+Four settings wait, and each waits for something else:
 
 | Setting | What it waits for |
 |---|---|

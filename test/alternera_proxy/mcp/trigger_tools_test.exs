@@ -195,15 +195,13 @@ defmodule AlterneraProxy.Mcp.TriggerToolsTest do
     assert {:ok, %{count: 0}} = run(ctx, :list_pipeline_triggers, %{})
   end
 
-  test "run now refuses a trigger that is off, and where triggers do not run", ctx do
-    off = create!(ctx)
-
-    assert {:error, error} = run(ctx, :run_pipeline_trigger_now, %{trigger_id: off.id})
-    assert Exception.message(error) =~ "the trigger is off"
-
-    on = create!(ctx, %{name: "on", enabled: true})
-    assert {:error, error} = run(ctx, :run_pipeline_trigger_now, %{trigger_id: on.id})
-    assert Exception.message(error) =~ "triggers do not run on this installation"
+  # A trigger that is off runs too (`Triggers.run_now/1`); here, where
+  # triggers do not run, both are refused for that reason alone.
+  test "run now refuses where triggers do not run, on or off", ctx do
+    for trigger <- [create!(ctx), create!(ctx, %{name: "on", enabled: true})] do
+      assert {:error, error} = run(ctx, :run_pipeline_trigger_now, %{trigger_id: trigger.id})
+      assert Exception.message(error) =~ "triggers do not run on this installation"
+    end
   end
 
   test "a log viewer reads but does not write", ctx do

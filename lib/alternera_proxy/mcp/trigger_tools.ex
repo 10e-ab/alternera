@@ -202,9 +202,10 @@ defmodule AlterneraProxy.Mcp.TriggerTools do
 
     action :run_pipeline_trigger_now, :map do
       description """
-      Start one run of an enabled trigger now, on the node that runs it,
-      besides its own timing. Read its outcome with get_pipeline_trigger
-      a moment later.
+      Start one run of a trigger now, besides its own timing: an enabled
+      one's on the node that runs it, one that is off on this node, to try
+      it before it is switched on. Read its outcome with
+      get_pipeline_trigger a moment later.
       """
 
       argument :trigger_id, :uuid, allow_nil?: false, description: "UUID of the trigger"
@@ -212,7 +213,6 @@ defmodule AlterneraProxy.Mcp.TriggerTools do
       run fn input, context ->
         with_context(context, "run_pipeline_trigger_now", fn _tenant_id, opts ->
           with {:ok, trigger} <- Ash.get(Trigger, input.arguments.trigger_id, opts),
-               :ok <- enabled(trigger),
                :ok <- Triggers.run_now(trigger) do
             {:ok, %{started: true, id: trigger.id, name: trigger.name}}
           else
@@ -267,9 +267,6 @@ defmodule AlterneraProxy.Mcp.TriggerTools do
     do: {:ok, trigger |> format(nil, last_runs: 0) |> Map.put(:running, Triggers.running?())}
 
   defp saved({:error, error}, operation), do: failed(operation, error)
-
-  defp enabled(%Trigger{enabled: true}), do: :ok
-  defp enabled(_off), do: {:error, "the trigger is off: save it with enabled true to run it"}
 
   defp failed(operation, error) do
     ErrorLog.log(operation, error)
