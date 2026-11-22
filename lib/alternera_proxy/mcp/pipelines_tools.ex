@@ -310,6 +310,14 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
         description "The level the proxy's log records a failure of this pipeline's steps at: off, debug (default), info, warning or error. Every failure is in the pipeline's execution either way; a step that crashed is logged as an error whatever this says"
       end
 
+      argument :request_body_index, :string do
+        description "When the request body's JSON index, shared by every JSON path read, is built: auto (default) at the first step that reads a JSON path, always before the first request body step, off never kept (each read scans the body again). Across matched pipelines always wins over off, off over auto. Each execution records the value and whether an index was built"
+      end
+
+      argument :response_body_index, :string do
+        description "As request_body_index, for the response body"
+      end
+
       argument :access_groups, {:array, :string} do
         description "The access block, by group: once picked, the pipeline runs only for a caller signed in as a proxy user in one of these groups (or named in access_proxy_users); anyone else is answered 403 forbidden, with no fall-through to another pipeline. Omit, with access_proxy_users, for a pipeline anyone may run. Needs the client_auth licence"
       end
@@ -359,6 +367,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
             body_max_bytes: input.arguments[:body_max_bytes],
             over_limit: input.arguments[:over_limit],
             failure_log_level: input.arguments[:failure_log_level],
+            request_body_index: input.arguments[:request_body_index],
+            response_body_index: input.arguments[:response_body_index],
             access_groups: input.arguments[:access_groups],
             access_proxy_users: input.arguments[:access_proxy_users],
             access_scopes: input.arguments[:access_scopes],
@@ -558,6 +568,14 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :failure_log_level, :string do
         description "Replacement level for logging this pipeline's step failures: off, debug, info, warning or error; omit to keep it"
+      end
+
+      argument :request_body_index, :string do
+        description "Replacement for when the request body's JSON index is built: auto, always or off; omit to keep it"
+      end
+
+      argument :response_body_index, :string do
+        description "As request_body_index, for the response body"
       end
 
       argument :access_groups, {:array, :string} do
@@ -2185,6 +2203,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,
       failure_log_level: rule.failure_log_level,
+      request_body_index: rule.request_body_index,
+      response_body_index: rule.response_body_index,
       access_groups: rule.access_groups,
       access_proxy_users: rule.access_proxy_users,
       access_scopes: rule.access_scopes,
@@ -2310,6 +2330,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,
       failure_log_level: rule.failure_log_level,
+      request_body_index: rule.request_body_index,
+      response_body_index: rule.response_body_index,
       access_groups: rule.access_groups,
       access_proxy_users: rule.access_proxy_users,
       access_scopes: rule.access_scopes,

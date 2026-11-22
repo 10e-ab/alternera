@@ -367,6 +367,8 @@ defmodule AlterneraProxy.Pipelines.CompilationSupervisor do
       "body_max_bytes" => pipeline.body_max_bytes,
       "over_limit" => pipeline.over_limit,
       "failure_log_level" => pipeline.failure_log_level,
+      "request_body_index" => pipeline.request_body_index,
+      "response_body_index" => pipeline.response_body_index,
       "access_groups" => pipeline.access_groups,
       "access_proxy_users" => pipeline.access_proxy_users,
       "access_scopes" => pipeline.access_scopes

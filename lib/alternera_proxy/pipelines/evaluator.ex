@@ -831,6 +831,8 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
       body_max_bytes: get_pipeline_field(pipeline_map, :body_max_bytes),
       over_limit: get_pipeline_field(pipeline_map, :over_limit, "refuse"),
       failure_log_level: get_pipeline_field(pipeline_map, :failure_log_level, "debug"),
+      request_body_index: get_pipeline_field(pipeline_map, :request_body_index, "auto"),
+      response_body_index: get_pipeline_field(pipeline_map, :response_body_index, "auto"),
       # An older payload has no access block: anyone, until the tenant recompiles.
       access_groups: get_pipeline_field(pipeline_map, :access_groups, []),
       access_proxy_users: get_pipeline_field(pipeline_map, :access_proxy_users, []),

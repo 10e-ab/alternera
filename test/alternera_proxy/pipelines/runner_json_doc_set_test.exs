@@ -100,7 +100,7 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocSetTest do
     {:file, path, File.stat!(path).size}
   end
 
-  defp run(body, directives, before \\ []) do
+  defp run(body, index, before \\ []) do
     pipeline = %{
       id: "00000000-0000-0000-0000-0000000000de",
       name: "Docs",
@@ -108,13 +108,13 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocSetTest do
       on_receive: before ++ for(n <- [0, 50, 99, 1000], do: set_step(n, "request_body"))
     }
 
-    exchange = Map.put(Runner.exchange(nil), :directives, directives)
-    Runner.run_body([pipeline], :request_body, body, "application/json", exchange)
+    pipeline = Map.merge(pipeline, index)
+    Runner.run_body([pipeline], :request_body, body, "application/json", Runner.exchange(nil))
   end
 
-  for {name, directives} <- [auto: %{}, always: %{request_body_index: :always}] do
+  for {name, index} <- [auto: %{}, always: %{request_body_index: "always"}] do
     test "four Set steps scan the body once (#{name})" do
-      {result, scans} = scans(fn -> run(body(), unquote(Macro.escape(directives))) end)
+      {result, scans} = scans(fn -> run(body(), unquote(Macro.escape(index))) end)
       assert result.status == :cont
       assert scans == 1
     end
@@ -130,12 +130,12 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocSetTest do
     assert scans == 1
   end
 
-  for {name, directives} <- [auto: %{}, always: %{request_body_index: :always}] do
+  for {name, index} <- [auto: %{}, always: %{request_body_index: "always"}] do
     test "Set steps that read a spooled body at paths never read the whole file (#{name})" do
       handle = spooled()
 
       {result, reads} =
-        calls({Body, :read, 1}, fn -> run(handle, unquote(Macro.escape(directives))) end)
+        calls({Body, :read, 1}, fn -> run(handle, unquote(Macro.escape(index))) end)
 
       assert result.status == :cont
       assert result.body == handle

@@ -68,10 +68,10 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   `large_body:request` holds the request body for a Request step and sends
   it on unchanged.
 
-  ## The JSON path profiles
+  ## The JSON index profiles
 
   Three profiles that differ only in the body's JSON index
-  (`Plugin.JsonDoc`, the Configuration step's `request_body_index` and
+  (`Plugin.JsonDoc`, the pipeline's `request_body_index` and
   `response_body_index`), so a run measures what parsing a body once per
   exchange saves against parsing it for every step that reads a path. On
   each side (the request side of a POST, PUT or PATCH; the response side
@@ -83,15 +83,14 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   `-P large` payload); smaller ones are decoded whole by each step in all
   three. No body limit, so a large body is spooled.
 
-    * `json_path:auto`: no Configuration step: the first Set step builds
-      the index and the three after it read through it.
-    * `json_path:off`: a Configuration step on the request side (it stands
-      in Before only; its directives hold for the exchange) sets both keys
-      to `off`: every Set step scans the body again.
-    * `json_path:always`: the same step sets both keys to `always`: the
-      index is built before the first Set step.
-    * `json_write:auto` and `json_write:off`: `json_path:auto` and
-      `json_path:off` with one more Set step first on each side, writing
+    * `json_index:auto`: both index attributes left at `auto`: the first
+      Set step builds the index and the three after it read through it.
+    * `json_index:off`: both attributes `off`: every Set step scans the
+      body again.
+    * `json_index:always`: both attributes `always`: the index is built
+      before the first Set step.
+    * `json_write:auto` and `json_write:off`: `json_index:auto` and
+      `json_index:off` with one more Set step first on each side, writing
       `"lt"` and `"lu"` into record 0 (`Plugin.JsonDoc` edits): under
       `auto` the four reads go through the edited document.
 
@@ -187,9 +186,11 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   # The profiles whose steps work on bodies: the tenant's
   # `body_transformations_enabled` is on for them and off for the others, so
   # a run measures what its profile says (a body step on a tenant with it
-  # off is skipped, "body transformations are off for this tenant").
+  # off cannot read the body: under the default `over_limit: refuse` it
+  # fails `body_unavailable`, "body transformations are off for this
+  # tenant").
   @body_profiles ~w(transform:stream transform:full script:stream script:full large_body:request
-                   secrets:body json_path:auto json_path:off json_path:always
+                   secrets:body json_index:auto json_index:off json_index:always
                    json_write:auto json_write:off validate:split validate:whole)
   @caller_name "#{@name_prefix} caller"
 
@@ -227,13 +228,17 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
   @profiles ~w(none headers transform:stream transform:full script:stream script:full
                branching request_step secrets secrets:body large_body:request upstream
-               response_cache json_path:auto json_path:off json_path:always json_write:auto
+               response_cache json_index:auto json_index:off json_index:always json_write:auto
                json_write:off validate:split validate:whole)
 
-  # The records the JSON path profiles read, one per Set step: the first,
+  # The records the JSON index profiles read, one per Set step: the first,
   # two inside a 100-record body (`/medium`) and one inside a 1 MiB payload
   # of 1 KiB records only.
-  @json_path_records [0, 50, 99, 1000]
+  @json_index_records [0, 50, 99, 1000]
+
+  # How long `install/4` waits for the engine to store the new profile's
+  # pipeline list before it turns body transformations off.
+  @new_list_wait_ms 30_000
   # The fields the JSON write profiles write: both into the first record,
   # the one every array body has (a record past the end is a step error).
   @json_write_fields ["0.lt", "0.lu"]
@@ -250,7 +255,11 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
   Disables the tenant's `LOADTEST PROFILE` pipelines first, then updates
   the profile's pipelines that exist by name and creates the rest, so a
-  pipeline keeps its id from run to run and names never collide.
+  pipeline keeps its id from run to run and names never collide. The
+  tenant's body transformations go on before a profile with body steps
+  writes its pipelines, and off for one without only once the engine has
+  stored the new pipeline list, so the previous profile's body steps never
+  run with them off.
 
   Returns the ids of the pipelines it created and the compiled version it
   activated (nil in interpreted mode). Options: `service_url:` for the
@@ -268,11 +277,12 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
          {:ok, mode} <- check_mode(mode),
          # Before anything is created: a refusal later leaves the profile installed.
          :ok <- check_record_execution(mode, Keyword.get(opts, :record_execution, true)),
+         body? = profile in @body_profiles,
          :ok <- disable_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
-         {:ok, ids} <- create_profile_or_undo(tenant_id, profile, opts),
-         :ok <- put_body_transformations(tenant_id, profile in @body_profiles),
-         {:ok, version} <- apply_mode(tenant_id, mode, opts) do
+         {:ok, ids} <- create_with_transformations(tenant_id, profile, body?, opts),
+         {:ok, version} <- apply_mode(tenant_id, mode, opts),
+         :ok <- if(body?, do: :ok, else: turn_body_transformations_off(tenant_id)) do
       {:ok, %{pipeline_ids: ids, compiled_version: version}}
     else
       {:error, reason} = error ->
@@ -327,6 +337,48 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     end
   end
 
+  # A profile with body steps turns body transformations on before it writes
+  # its pipelines (`turn_body_transformations_off/1` says why); a create that
+  # fails puts the tenant's earlier value back, as it found it.
+  defp create_with_transformations(tenant_id, profile, false, opts),
+    do: create_profile_or_undo(tenant_id, profile, opts)
+
+  defp create_with_transformations(tenant_id, profile, true, opts) do
+    with {:ok, previous} <- body_transformations(tenant_id),
+         :ok <- put_body_transformations(tenant_id, true) do
+      case create_profile_or_undo(tenant_id, profile, opts) do
+        {:ok, _ids} = created ->
+          created
+
+        {:error, _reason} = error ->
+          restore_body_transformations(tenant_id, previous)
+          error
+      end
+    end
+  end
+
+  defp body_transformations(tenant_id) do
+    case Ash.get(Tenant, tenant_id, authorize?: false) do
+      {:ok, tenant} -> {:ok, tenant.body_transformations_enabled}
+      {:error, reason} -> {:error, {:body_transformations, reason}}
+    end
+  end
+
+  defp restore_body_transformations(_tenant_id, true), do: :ok
+
+  defp restore_body_transformations(tenant_id, previous) do
+    case put_body_transformations(tenant_id, previous) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "PipelineProfiles: putting body transformations of tenant #{tenant_id} back to " <>
+            "#{inspect(previous)} failed: #{inspect(reason)}"
+        )
+    end
+  end
+
   defp profile_pipelines_by_name(tenant_id) do
     case Ash.read(Pipeline, actor: SystemActor.new(), tenant: tenant_id) do
       {:ok, pipelines} ->
@@ -341,6 +393,44 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
       {:error, error} ->
         Logger.error("PipelineProfiles: cannot list pipelines: #{inspect(error)}")
         {:error, {:list_pipelines, error}}
+    end
+  end
+
+  # Body transformations go on before a profile with body steps writes its
+  # pipelines, and off only once the engine stores the next profile's list.
+  # Under load a read of the tenant's pipelines can take past the engine's
+  # 2,000 ms, and the engine then serves the list it served last
+  # (`Pipelines.Engine`): the previous profile's, whose body steps found
+  # transformations off and failed `body_unavailable` (2,081 executions in
+  # 3 s of the `json-index` preset on 2026-11-22). A list stored after
+  # `apply_mode/3` cleared the cache is the new one, and every later
+  # fallback serves it.
+  defp turn_body_transformations_off(tenant_id) do
+    deadline = System.monotonic_time(:millisecond) + @new_list_wait_ms
+
+    with :ok <- await_new_list(tenant_id, deadline) do
+      put_body_transformations(tenant_id, false)
+    end
+  end
+
+  defp await_new_list(tenant_id, deadline) do
+    _ = Pipelines.Engine.read_tenant_pipelines(tenant_id)
+
+    cond do
+      is_list(Pipelines.Engine.cached_pipelines(tenant_id)) ->
+        :ok
+
+      System.monotonic_time(:millisecond) >= deadline ->
+        Logger.error(
+          "PipelineProfiles: the pipelines of tenant #{tenant_id} were not read within " <>
+            "#{@new_list_wait_ms}ms; body transformations stay on"
+        )
+
+        {:error, :pipelines_not_read}
+
+      true ->
+        Process.sleep(50)
+        await_new_list(tenant_id, deadline)
     end
   end
 
@@ -653,6 +743,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     deadline_ms: 10_000,
     body_max_bytes: nil,
     over_limit: "refuse",
+    request_body_index: "auto",
+    response_body_index: "auto",
     labels: %{}
   }
 
@@ -1001,9 +1093,9 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     [{"response_cache", sections([cache])}]
   end
 
-  defp definitions("json_path:" <> index, _caller, _opts)
+  defp definitions("json_index:" <> index, _caller, _opts)
        when index in ["auto", "off", "always"],
-       do: [{"json_path #{index}", json_path_definition(index, fn _kind -> [] end)}]
+       do: [{"json_index #{index}", json_index_definition(index, fn _kind -> [] end)}]
 
   defp definitions("json_write:" <> index, _caller, _opts) when index in ["auto", "off"] do
     # One Set step writing two fields before the four reads.
@@ -1021,7 +1113,7 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
       ]
     end
 
-    [{"json_write #{index}", json_path_definition(index, write)}]
+    [{"json_write #{index}", json_index_definition(index, write)}]
   end
 
   defp definitions("validate:" <> kind, _caller, _opts) when kind in ["split", "whole"] do
@@ -1043,9 +1135,9 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     [{"validate #{kind}", %{body_max_bytes: 0, on_receive: [validate], on_send: [validate]}}]
   end
 
-  defp json_path_definition(index, before_reads) do
+  defp json_index_definition(index, before_reads) do
     reads = fn kind ->
-      for n <- @json_path_records do
+      for n <- @json_index_records do
         %{
           "plugin" => "set",
           "settings" => %{
@@ -1061,21 +1153,11 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
       end
     end
 
-    # A Configuration step stands in Before only; its directives hold for
-    # the exchange, so it sets the response body's index too.
-    configuration =
-      if index == "auto",
-        do: [],
-        else: [
-          %{
-            "plugin" => "configuration",
-            "settings" => %{"request_body_index" => index, "response_body_index" => index}
-          }
-        ]
-
     %{
       body_max_bytes: 0,
-      on_receive: configuration ++ before_reads.("request_body") ++ reads.("request_body"),
+      request_body_index: index,
+      response_body_index: index,
+      on_receive: before_reads.("request_body") ++ reads.("request_body"),
       on_send: before_reads.("response_body") ++ reads.("response_body")
     }
   end

@@ -103,7 +103,7 @@ defmodule AlterneraProxy.Observatory do
   @pipeline_modes ~w(interpreted compiled)
   @pipeline_profiles ~w(none headers transform:stream transform:full script:stream script:full
                         branching request_step secrets secrets:body large_body:request
-                        json_path:auto json_path:off json_path:always json_write:auto
+                        json_index:auto json_index:off json_index:always json_write:auto
                         json_write:off validate:split validate:whole)
 
   # The protocols the reverse door takes (`load_test.exs` exits 2 on others).
@@ -183,7 +183,7 @@ defmodule AlterneraProxy.Observatory do
     # the first step, against no pipelines; `medium` puts the `/medium`
     # bodies just over the index's 64 KiB threshold, `large` spools.
     "json-index" => %{
-      "pipeline_profiles" => ~w(none json_path:auto json_path:off json_path:always),
+      "pipeline_profiles" => ~w(none json_index:auto json_index:off json_index:always),
       "doors" => ~w(forward),
       "modes" => ~w(interpreted),
       "protocols" => ~w(http http2),
@@ -194,7 +194,7 @@ defmodule AlterneraProxy.Observatory do
     # Set step writing two fields before the four reads, against the reads
     # alone.
     "json-write" => %{
-      "pipeline_profiles" => ~w(json_path:auto json_write:auto json_write:off),
+      "pipeline_profiles" => ~w(json_index:auto json_write:auto json_write:off),
       "doors" => ~w(forward),
       "modes" => ~w(interpreted),
       "protocols" => ~w(http http2),

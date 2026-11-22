@@ -93,6 +93,8 @@ defmodule AlterneraProxy.Pipelines.RevisionsTest do
           :body_max_bytes,
           :over_limit,
           :failure_log_level,
+          :request_body_index,
+          :response_body_index,
           :source_exchange_id,
           :inserted_at,
           :updated_at

@@ -1139,15 +1139,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
     :redact_response_body
   ]
 
-  # The body index keys, where the stronger value wins whatever the order.
-  @index_directive_keys [:request_body_index, :response_body_index]
-
   @doc """
   Merges directives in order: the last to set a key wins, except the
   redaction lists, which are unioned, earlier entries first, without
-  duplicates, `plugin_settings`, merged per plugin and per key, the
-  last to set a plugin's key winning (`Runner.Fill`), and the body index
-  keys, where `:always` wins over `:off`.
+  duplicates, and `plugin_settings`, merged per plugin and per key, the
+  last to set a plugin's key winning (`Runner.Fill`).
   """
   @spec merge_directives([map()]) :: map()
   def merge_directives(list) when is_list(list),
@@ -1158,9 +1154,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
     Map.merge(earlier, later, fn
       key, earlier_list, later_list when key in @union_directive_keys ->
         Enum.uniq(earlier_list ++ later_list)
-
-      key, earlier_value, later_value when key in @index_directive_keys ->
-        if :always in [earlier_value, later_value], do: :always, else: later_value
 
       :plugin_settings, earlier_plugins, later_plugins ->
         Map.merge(earlier_plugins, later_plugins, fn _id, earlier_values, later_values ->
@@ -1799,7 +1792,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp run_body_phase(pipelines, phase, body, content_type, exchange, opts) do
-    exchange = fresh_phase(exchange)
+    exchange =
+      exchange
+      |> fresh_phase()
+      |> Map.update(:json_index, %{phase => json_index(pipelines, phase)}, fn index ->
+        Map.put(index, phase, json_index(pipelines, phase))
+      end)
+
     unheld = Keyword.get(opts, :unheld)
     bodiless? = Keyword.get(opts, :bodiless, false) == true
     # A message without a body by the protocol has none at all.
@@ -1834,13 +1833,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
     exchange =
       cond do
         phase == :response_body ->
-          drop_json_doc(result.exchange, :response_body)
+          result.exchange |> note_body_index() |> drop_json_doc(:response_body)
 
         keep_request_body?(pipelines) and not over_number?(number, result.body) ->
-          %{result.exchange | request_body: result.body}
+          %{note_body_index(result.exchange) | request_body: result.body}
 
         true ->
-          drop_json_doc(result.exchange, :request_body)
+          result.exchange |> note_body_index() |> drop_json_doc(:request_body)
       end
 
     %{result | exchange: exchange}
@@ -5210,6 +5209,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           end
         end)
 
+      ex = Enum.reduce(built, ex, fn {kind, doc}, ex -> note_indexed(ex, kind, doc) end)
       %{frame | ex: Map.put(ex, :json_docs, docs)}
     end
   end
@@ -6008,8 +6008,22 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp indexed?(nil, _body), do: false
   defp indexed?(verdict, body), do: JsonDoc.reads?(verdict, body)
 
-  defp put_json_doc(%{ex: ex} = frame, kind, doc),
-    do: %{frame | ex: Map.put(ex, :json_docs, Map.put(Map.get(ex, :json_docs) || %{}, kind, doc))}
+  defp put_json_doc(%{ex: ex} = frame, kind, doc) do
+    ex = note_indexed(ex, kind, doc)
+    %{frame | ex: Map.put(ex, :json_docs, Map.put(Map.get(ex, :json_docs) || %{}, kind, doc))}
+  end
+
+  # A body whose index a step or the runner built in this exchange
+  # (`:indexed`, by body): `:json`, or `:not_json` for a body the scan
+  # found is not JSON, a JSON one winning. The execution records it
+  # (`note_body_index/1`).
+  defp note_indexed(ex, kind, doc) do
+    verdict = if match?({:not_json, _source}, doc), do: :not_json, else: :json
+
+    Map.update(ex, :indexed, %{kind => verdict}, fn indexed ->
+      Map.update(indexed, kind, verdict, &if(&1 == :json, do: :json, else: verdict))
+    end)
+  end
 
   defp json_type?(type) when is_binary(type) do
     type = String.downcase(type)
@@ -6822,13 +6836,51 @@ defmodule AlterneraProxy.Pipelines.Runner do
     |> Map.put(:json_index, json_index(frame.ex))
   end
 
-  defp json_index(ex) do
-    directives = Map.get(ex, :directives) || %{}
+  defp json_index(ex),
+    do: Map.merge(%{request_body: :auto, response_body: :auto}, Map.get(ex, :json_index) || %{})
 
-    %{
-      request_body: Map.get(directives, :request_body_index, :auto),
-      response_body: Map.get(directives, :response_body_index, :auto)
-    }
+  @doc """
+  When the body of `phase` is indexed for an exchange that `pipelines`
+  matched, from their `request_body_index` or `response_body_index`
+  (`"auto"` unless one says otherwise): `:always` when one says so, else
+  `:off` when one says so, else `:auto`. The exchange's body phase keeps
+  it (`:json_index`) for every step and the called pipelines, whose own
+  settings do not apply.
+  """
+  @spec json_index([map()], :request_body | :response_body) :: :auto | :always | :off
+  def json_index(pipelines, phase) when phase in [:request_body, :response_body] do
+    key = if phase == :request_body, do: :request_body_index, else: :response_body_index
+
+    values =
+      Enum.map(pipelines, &index_value(Map.get(&1, key) || Map.get(&1, Atom.to_string(key))))
+
+    cond do
+      :always in values -> :always
+      :off in values -> :off
+      true -> :auto
+    end
+  end
+
+  defp index_value(value) when value in ["always", :always], do: :always
+  defp index_value(value) when value in ["off", :off], do: :off
+  defp index_value(_value), do: :auto
+
+  # What the execution records of each body phase that ran (`:body_index`,
+  # by side): the setting the exchange ran with and whether an index was
+  # built (`"json"`, `"not_json"` for a body the scan found is not JSON,
+  # `"none"`). Noted at the end of each body phase, so a response step's
+  # read of the request body counts for the request.
+  defp note_body_index(ex) do
+    indexed = Map.get(ex, :indexed) || %{}
+
+    recorded =
+      for {kind, setting} <- Map.get(ex, :json_index) || %{}, into: %{} do
+        side = if kind == :request_body, do: :request, else: :response
+        built = indexed |> Map.get(kind, :none) |> Atom.to_string()
+        {side, %{setting: Atom.to_string(setting), built: built}}
+      end
+
+    Map.put(ex, :body_index, recorded)
   end
 
   # The view carries the phase's own body and the bodies the step reads or

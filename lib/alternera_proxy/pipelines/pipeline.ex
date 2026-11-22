@@ -163,6 +163,8 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
         :body_max_bytes,
         :over_limit,
         :failure_log_level,
+        :request_body_index,
+        :response_body_index,
         :access_groups,
         :access_proxy_users,
         :access_scopes,
@@ -305,6 +307,8 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
         :body_max_bytes,
         :over_limit,
         :failure_log_level,
+        :request_body_index,
+        :response_body_index,
         :access_groups,
         :access_proxy_users,
         :access_scopes,
@@ -716,6 +720,8 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
     validate numericality(:priority, greater_than: 0, less_than_or_equal_to: 1000)
     validate one_of(:over_limit, ["refuse", "bypass", "warn"])
     validate one_of(:failure_log_level, ["off", "debug", "info", "warning", "error"])
+    validate one_of(:request_body_index, ["auto", "always", "off"])
+    validate one_of(:response_body_index, ["auto", "always", "off"])
   end
 
   multitenancy do
@@ -856,6 +862,22 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       public? true
 
       description "The level at which the proxy's log records a failure of one of this pipeline's steps: off, debug (default), info, warning or error. A failure is the pipeline's outcome, recorded in its execution either way: a Fail step, a status outside a Request step's success statuses, an input that does not convert, a script error, a deadline. A step that crashed is a fault of the proxy and is logged as an error whatever this says."
+    end
+
+    attribute :request_body_index, :string do
+      allow_nil? false
+      default "auto"
+      public? true
+
+      description "When the request body's JSON index is built, which every JSON path read of the exchange then shares, so a large body is parsed once: auto (default) at the first step that reads a JSON path of it; always before the first request body step, whether a step reads the body or not; off never kept, each read scanning the body on its own. When several matched pipelines set it, always wins over off, and off over auto. Each execution records the value the exchange ran with and whether an index was built."
+    end
+
+    attribute :response_body_index, :string do
+      allow_nil? false
+      default "auto"
+      public? true
+
+      description "As request_body_index, for the response body."
     end
 
     # The access block (`Pipelines.Access`): who may run the pipeline once it

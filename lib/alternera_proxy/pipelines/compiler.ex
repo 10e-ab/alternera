@@ -308,6 +308,9 @@ defmodule AlterneraProxy.Pipelines.Compiler do
       over_limit: pipeline["over_limit"] || "refuse",
       # The level its failures are logged at (`Runner`'s `failure_level/2`).
       failure_log_level: pipeline["failure_log_level"] || "debug",
+      # When its bodies' JSON index is built (`Runner.json_index/2`).
+      request_body_index: body_index(pipeline, "request_body_index"),
+      response_body_index: body_index(pipeline, "response_body_index"),
       # Its access block, checked as it is entered (`Pipelines.Access`).
       access_groups: pipeline["access_groups"] || [],
       access_proxy_users: pipeline["access_proxy_users"] || [],
@@ -332,6 +335,10 @@ defmodule AlterneraProxy.Pipelines.Compiler do
     })
     |> put_path_template(pipeline["conditions"])
   end
+
+  # A pipeline's `request_body_index` or `response_body_index`, `"auto"`
+  # when it has none.
+  defp body_index(%{} = map, key), do: Map.get(map, key) || "auto"
 
   # The template whose values the pipeline's steps read
   # (`Pipelines.PathParams`): the module embeds no conditions. Only a
@@ -434,7 +441,9 @@ defmodule AlterneraProxy.Pipelines.Compiler do
         "deadline_ms" => pipeline["deadline_ms"],
         "body_max_bytes" => pipeline["body_max_bytes"],
         "over_limit" => pipeline["over_limit"] || "refuse",
-        "failure_log_level" => pipeline["failure_log_level"] || "debug"
+        "failure_log_level" => pipeline["failure_log_level"] || "debug",
+        "request_body_index" => body_index(pipeline, "request_body_index"),
+        "response_body_index" => body_index(pipeline, "response_body_index")
       }
     end)
   end

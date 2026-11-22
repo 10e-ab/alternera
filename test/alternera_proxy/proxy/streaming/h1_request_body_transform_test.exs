@@ -398,6 +398,46 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
                summary["steps"]
     end
 
+    # The pipeline's body index setting, and whether the body phase built
+    # one, go on the execution for both sides.
+    test "the execution records how each body was indexed", %{tenant: tenant} do
+      create_pipeline(
+        tenant,
+        [path_condition("/orders")],
+        [body_op("append", %{"value" => " "}), @holds],
+        %{request_body_index: "always"}
+      )
+
+      tenant = allow_transformations(tenant)
+      body = ~s({"order":{"id":7}})
+
+      request(
+        tenant,
+        "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nContent-Type: application/json\r\n" <>
+          "Content-Length: #{byte_size(body)}\r\nConnection: close\r\n\r\n" <> body
+      )
+
+      assert {%{"status" => "applied"}, summary, true} = await_body_outcome(tenant.id, :request)
+
+      assert summary["body_index"] == %{
+               "request" => %{"setting" => "always", "built" => "json"},
+               "response" => %{"setting" => "auto", "built" => "no_body_steps"}
+             }
+
+      # A request without a body: its steps did not run, and it says why.
+      AlterneraProxy.Repo.query!("DELETE FROM pipeline_executions WHERE tenant_id = $1", [
+        Ecto.UUID.dump!(tenant.id)
+      ])
+
+      request(
+        tenant,
+        "GET /orders HTTP/1.1\r\nHost: {upstream}\r\nConnection: close\r\n\r\n"
+      )
+
+      assert {%{"status" => "skipped"}, summary, true} = await_body_outcome(tenant.id, :request)
+      assert summary["body_index"]["request"] == %{"setting" => "always", "built" => "no_body"}
+    end
+
     # F29: `Content-Length: 0` declares a body, an empty one, so the steps
     # run on it; a request with no framing header has none and they are
     # skipped.

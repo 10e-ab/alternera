@@ -68,6 +68,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   # What the steps did, for the recording.
   @callback record_outcomes([map()], phase(), map()) :: [map()]
   @callback record_stop([map()], map() | nil) :: [map()]
+  @callback record_body_index([map()], map()) :: [map()]
   @callback by_handler([map()], map()) :: map()
   @callback costs([map()]) :: map()
   @callback step_timeouts([map()]) :: [map()]
@@ -252,6 +253,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
     do: impl().record_outcomes(pipelines, phase, outcomes)
 
   def record_stop(pipelines, stop), do: impl().record_stop(pipelines, stop)
+  def record_body_index(pipelines, exchange), do: impl().record_body_index(pipelines, exchange)
   def by_handler(applied, handled), do: impl().by_handler(applied, handled)
   def costs(pipelines), do: impl().costs(pipelines)
   def step_timeouts(pipelines), do: impl().step_timeouts(pipelines)

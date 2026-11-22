@@ -58,10 +58,10 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy/testing/assertion_suggestions.ex" => 1,
     # Not dispatch: the load profiles write the pipelines they install,
     # steps of the proxy's own plugins named by id (the request_step
-    # profile's Request and Respond steps, the `json_path:*` and
-    # `json_write:*` profiles' Set and Configuration steps and the
+    # profile's Request and Respond steps, the `json_index:*` and
+    # `json_write:*` profiles' Set steps and the
     # `validate:*` profiles' Validate step among them).
-    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 12,
+    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 11,
     "lib/alternera_proxy_web/live/pipelines_live/editor/events.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/editor/step_bodies.ex" => 3,
     "lib/alternera_proxy_web/live/pipelines_live/editor_tree.ex" => 2,

@@ -92,13 +92,13 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     assert PipelineProfiles.profiles() ==
              ~w(none headers transform:stream transform:full script:stream script:full
                 branching request_step secrets secrets:body large_body:request upstream
-                response_cache json_path:auto json_path:off json_path:always json_write:auto
+                response_cache json_index:auto json_index:off json_index:always json_write:auto
                 json_write:off validate:split validate:whole)
   end
 
   for profile <- ~w(none headers transform:stream transform:full script:stream script:full
                     branching request_step secrets secrets:body large_body:request upstream
-                    response_cache json_path:auto json_path:off json_path:always json_write:auto
+                    response_cache json_index:auto json_index:off json_index:always json_write:auto
                     json_write:off validate:split validate:whole),
       mode <- ["interpreted", "compiled"] do
     test "#{profile} installs and removes cleanly #{mode}", %{tenant_id: tenant_id} do
@@ -133,8 +133,8 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
       # Body steps run only with the tenant's body transformations on.
       assert Ash.get!(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled ==
                profile in ~w(transform:stream transform:full script:stream script:full
-                             large_body:request secrets:body json_path:auto json_path:off
-                             json_path:always json_write:auto json_write:off validate:split
+                             large_body:request secrets:body json_index:auto json_index:off
+                             json_index:always json_write:auto json_write:off validate:split
                              validate:whole)
 
       if mode == "compiled" do
@@ -177,6 +177,28 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     for {name, enabled} <- states do
       assert enabled == not String.contains?(name, "headers"), name
     end
+
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+  end
+
+  # Body transformations go off only once the engine stores the new list:
+  # a list served from before the switch would run the previous profile's
+  # body steps with them off, failing `body_unavailable`.
+  test "switching to a profile without body steps stores its list before body transformations go off",
+       %{tenant_id: tenant_id} do
+    transformations? = fn ->
+      Ash.get!(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled
+    end
+
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "json_index:always", :interpreted)
+    assert transformations?.()
+
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "none", :interpreted)
+    refute transformations?.()
+
+    assert served = Engine.cached_pipelines(tenant_id)
+    assert is_list(served)
+    refute Enum.any?(served, &String.starts_with?(&1.name, "LOADTEST PROFILE json_index"))
 
     assert :ok = PipelineProfiles.remove_all(tenant_id)
   end

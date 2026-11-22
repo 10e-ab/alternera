@@ -34,8 +34,8 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   alias AlterneraProxy.YamlText
 
   @fields ~w(name description enabled private host_pattern conditions priority deadline_ms
-             body_max_bytes over_limit failure_log_level access_groups access_proxy_users
-             access_scopes labels parameters context)
+             body_max_bytes over_limit failure_log_level request_body_index response_body_index
+             access_groups access_proxy_users access_scopes labels parameters context)
   @collections ~w(conditions access_groups access_proxy_users access_scopes labels parameters context)
   @containers ~w(choice try around)
   # The keys an around keeps, its settings under `configuration`.

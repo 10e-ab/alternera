@@ -802,6 +802,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
                 />
               </div>
             </.details_field>
+
+            <.details_field
+              :if={execution_body_index(@execution)}
+              label="Body index"
+              id={"execution-body-index-#{@execution.id}"}
+            >
+              <.body_index_sides sides={execution_body_index(@execution)} />
+            </.details_field>
           </.details_subsection>
 
           <%!-- The exchange's caller and plan, copied onto the row; none on
@@ -1404,6 +1412,15 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           version={execution_compiled_version(@execution)}
           subject="pipeline"
         />
+        <span
+          :if={execution_body_index(@execution)}
+          id={"#{@id_prefix}pipeline-executions-header-body-index"}
+          title="When each body's JSON index was set to be built, and whether one was (the pipelines' Request and Response body index)"
+          class="inline-flex items-center gap-1"
+        >
+          <span class="text-gray-500 dark:text-gray-400">Body index</span>
+          <.body_index_sides sides={execution_body_index(@execution)} />
+        </span>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-x-6">
         <%!-- Show: with the Workbench on, the exchange opens as a tab
@@ -4371,6 +4388,49 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       _ -> nil
     end
   end
+
+  # How the exchange indexed its bodies (`StepOutcomes.record_body_index/2`):
+  # `[{"Request", setting, built}, ...]`, nil on an execution recorded
+  # before it was.
+  defp execution_body_index(execution) do
+    case execution_context(execution, :body_index) do
+      %{} = sides when map_size(sides) > 0 ->
+        for side <- ["request", "response"],
+            %{} = entry <- [Map.get(sides, side) || Map.get(sides, String.to_existing_atom(side))],
+            do:
+              {String.capitalize(side), index_field(entry, :setting), index_field(entry, :built)}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp index_field(entry, key), do: Map.get(entry, key) || Map.get(entry, Atom.to_string(key))
+
+  attr :sides, :list, required: true
+
+  defp body_index_sides(assigns) do
+    ~H"""
+    <span class="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <span :for={{side, setting, built} <- @sides} class="whitespace-nowrap">
+        <span class="text-gray-500 dark:text-gray-400">{side}</span>
+        <span class="text-gray-900 dark:text-white">{index_setting_label(setting)}</span>
+        <span class="text-gray-600 dark:text-gray-300">· {index_built_label(built)}</span>
+      </span>
+    </span>
+    """
+  end
+
+  defp index_setting_label("always"), do: "Always"
+  defp index_setting_label("off"), do: "Off"
+  defp index_setting_label(_auto), do: "Auto"
+
+  defp index_built_label("json"), do: "indexed"
+  defp index_built_label("not_json"), do: "scanned, not JSON"
+  defp index_built_label("no_body_steps"), do: "no body steps"
+  defp index_built_label("skipped"), do: "body steps skipped"
+  defp index_built_label("no_body"), do: "no body"
+  defp index_built_label(_none), do: "not indexed"
 
   defp execution_compiled_version(execution) do
     case execution_context(execution, :compiled_pipelines_version) do

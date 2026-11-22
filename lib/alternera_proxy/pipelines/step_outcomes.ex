@@ -26,9 +26,11 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   (`Pipelines.Runner.stop/1`).
   """
 
+  alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
 
   @entry_keys [
     :id,
@@ -109,6 +111,68 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
           pipeline
       end
     end)
+  end
+
+  @doc """
+  Records on every execution how the exchange indexed its bodies
+  (`summary.body_index`, by side): the setting it ran with
+  (`Runner.json_index/2`: `"auto"`, `"always"` or `"off"`) and `built`,
+  whether a JSON index was built: `"json"`, `"not_json"` (the scan found
+  the body is not JSON), `"none"`, and for a side whose body phase did not
+  run: `"no_body_steps"` when no step asked for it
+  (`Runner.needs_phase?/2`), `"no_body"` when the message has none (a
+  request without one, a HEAD, 204 or 304 response: the skip reason
+  `summary.body.<side>` holds, `Unheld` kind `:absent`), else `"skipped"`
+  (a bypass, a body the proxy did not hold). `exchange` is the runner's,
+  whose body phases noted theirs (`:body_index`).
+  """
+  @spec record_body_index([map()], map() | nil) :: [map()]
+  def record_body_index(pipelines, exchange) when is_list(pipelines) do
+    noted = (is_map(exchange) && Map.get(exchange, :body_index)) || %{}
+
+    body_index =
+      Map.new([{:request, :request_body}, {:response, :response_body}], fn {side, phase} ->
+        {side,
+         Map.get(noted, side) ||
+           %{
+             setting: Atom.to_string(Runner.json_index(pipelines, phase)),
+             built: unrun_body(pipelines, side, phase)
+           }}
+      end)
+
+    Enum.map(pipelines, fn pipeline ->
+      case Map.get(pipeline, :execution_data) do
+        %{summary: %{} = summary} = data ->
+          Map.put(pipeline, :execution_data, %{
+            data
+            | summary: Map.put(summary, :body_index, body_index)
+          })
+
+        _ ->
+          pipeline
+      end
+    end)
+  end
+
+  # Why a side's body phase did not run, as `record_body_index/2` records it.
+  defp unrun_body(pipelines, side, phase) do
+    cond do
+      not Runner.needs_phase?(pipelines, phase) -> "no_body_steps"
+      Enum.any?(pipelines, &bodiless?(&1, side)) -> "no_body"
+      true -> "skipped"
+    end
+  end
+
+  # The body outcome the codec recorded on the execution
+  # (`BodyRewrite.record_outcome/3`) says the message has no body.
+  defp bodiless?(pipeline, side) do
+    with %{summary: %{body: %{} = body}} <- Map.get(pipeline, :execution_data),
+         %{} = outcome <- Map.get(body, side),
+         reason when is_binary(reason) <- Map.get(outcome, :reason) do
+      Unheld.from_reason(reason).kind == :absent
+    else
+      _ -> false
+    end
   end
 
   defp put_handlers(summary, %{handlers: handlers}) when is_list(handlers),

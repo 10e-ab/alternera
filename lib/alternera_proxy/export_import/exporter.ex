@@ -140,6 +140,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       "body_max_bytes" => Map.get(rule, :body_max_bytes),
       "over_limit" => Map.get(rule, :over_limit) || "refuse",
       "failure_log_level" => Map.get(rule, :failure_log_level) || "debug",
+      "request_body_index" => body_index(rule, :request_body_index),
+      "response_body_index" => body_index(rule, :response_body_index),
       "labels" => export_map(rule.labels)
     }
     # Only a private pipeline says so (`Pipelines.Private`): the export
@@ -151,6 +153,10 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     |> with_tests(rule, Keyword.get(opts, :scope, :unmasked), Keyword.get(opts, :tests))
     |> with_triggers(rule, users, Keyword.get(opts, :triggers))
   end
+
+  # A pipeline's `request_body_index` or `response_body_index`, `"auto"`
+  # when it has none.
+  defp body_index(%{} = map, key), do: Map.get(map, key) || "auto"
 
   # The pipeline's triggers (`Pipelines.Triggers.Transfer`), only when
   # asked for (`triggers: :read`, or the documents a release froze) and
@@ -733,7 +739,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     head: ~w(format_version resource_type id name description enabled private type plugin
              host_pattern conditions errors when
              priority deadline_ms body_max_bytes over_limit failure_log_level
-             access_groups access_proxy_users access_scopes labels parameters context configuration timeout_ms then
+             request_body_index response_body_index access_groups access_proxy_users access_scopes labels parameters context configuration timeout_ms then
              output path operator value digest),
     tail:
       ~w(branches steps otherwise catches before implementation after on_error tests requires),

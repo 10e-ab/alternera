@@ -73,7 +73,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   ]
   @values %{
     "over_limit" => ~w(refuse bypass warn),
-    "failure_log_level" => ~w(off debug info warning error)
+    "failure_log_level" => ~w(off debug info warning error),
+    "request_body_index" => ~w(auto always off),
+    "response_body_index" => ~w(auto always off)
   }
   @node [
     {"id", "The step's id, unique in the pipeline; Save gives one to a step without.", nil},
@@ -158,7 +160,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
 
   # The pipeline fields the hidden form posts, for Save.
   @posted ~w(name description host_pattern priority enabled private deadline_ms body_max_bytes
-             over_limit failure_log_level)a
+             over_limit failure_log_level request_body_index response_body_index)a
 
   @doc "The text mode's events, for `Editor.Events`."
   @spec events() :: [String.t()]
@@ -301,8 +303,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
 
   # The pipeline's fields its attributes describe, and the lists.
   defp attribute_fields do
-    ~w(private host_pattern deadline_ms body_max_bytes over_limit failure_log_level access_groups
-       access_proxy_users access_scopes labels parameters
+    ~w(private host_pattern deadline_ms body_max_bytes over_limit failure_log_level
+       request_body_index response_body_index access_groups access_proxy_users access_scopes
+       labels parameters
        context before implementation after on_error)
     |> Enum.map(fn key ->
       attribute = Info.attribute(Pipeline, String.to_existing_atom(key))

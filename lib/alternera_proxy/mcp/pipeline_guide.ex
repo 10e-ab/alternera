@@ -286,9 +286,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
                "pipeline_calls_send_traceparent": true|false,
                "redact_headers": [names], "redact_query_params": [names],
                "redact_request_body": [regexes], "redact_response_body": [regexes],
-               "error_detail": "none|pipeline|full",
-               "request_body_index": "auto|always|off",
-               "response_body_index": "auto|always|off"}
+               "error_detail": "none|pipeline|full"}
     large_body_recording replaces the tenant's large-payload file domains:
     file records a body over the inline threshold in full, truncate keeps
     its first part only. record_exchange false keeps a served exchange out
@@ -298,12 +296,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     on the forward path; pipeline_calls_send_traceparent the tenant's, for
     Request steps after it; error_detail the tenant's pipeline_error_detail,
     lower or higher, for the error answer when a step after it fails (a
-    called pipeline's steps included). request_body_index and
-    response_body_index say when a body's JSON index is built, which every
-    later JSON path read of the exchange shares: auto (default) at the
-    first path read of a large or spooled body, always before the side's
-    first body step for a JSON content type, off never kept; always wins
-    over off across pipelines. The redact_* lists add to the
+    called pipeline's steps included). The redact_* lists add to the
     tenant's redaction, even while it is off, body patterns per side;
     they are combined across matched steps, every other key is
     first-wins.
@@ -790,10 +783,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       condition; remove_condition: id; set_condition: id, field, value
     - set_meta: field (#{Enum.join(Document.meta_fields(), ", ")}), value
     - set_label: key, value; remove_label: key
-    - set_parameters: parameters (the whole declaration, as in the
-      pipeline format's parameters)
-    - set_context: context (the whole context declaration, as in the
-      pipeline format's context)
+    - set_parameters: parameters, set_context: context (each the whole
+      declaration, as in the pipeline format)
     - set_linked_exchange: exchange_id (or null)
 
     Example: add a Script step at the end of Before and set a step's
@@ -1511,7 +1502,11 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     reason is refused as under "refuse"; a body past the instance's ceiling (a limit of 0, or one
     at or above it, holds up to it) is refused whatever over_limit says. A
     message without a
-    body (a request without one, HEAD/204/304) is never refused. A body step whose working memory passes its limit fails with
+    body (a request without one, HEAD/204/304) is never refused.
+    "request_body_index" and "response_body_index" say when a body's JSON
+    index, shared by every later JSON path read, is built: "auto"
+    (default) at the first path read of a large body, "always" before the
+    first body step, "off" never; across pipelines always > off > auto. A body step whose working memory passes its limit fails with
     memory_limit. A side whose body steps all stream (a Transform step on
     its own body with only append, prepend and replace) is not held: the
     body passes through as it arrives, re-framed (chunked on HTTP/1.1, no

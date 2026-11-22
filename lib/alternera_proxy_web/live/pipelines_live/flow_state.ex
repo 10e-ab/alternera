@@ -280,7 +280,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       :conditions,
       :deadline_ms,
       :over_limit,
-      :failure_log_level | Flow.keys()
+      :failure_log_level,
+      :request_body_index,
+      :response_body_index | Flow.keys()
     ])
     |> Map.reject(fn {_field, value} -> is_nil(value) end)
   end

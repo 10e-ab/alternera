@@ -465,6 +465,9 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
       over_limit: %{values: ["refuse", "bypass", "warn"], default: "refuse"},
       # The level a step failure goes to the log at (`Runner`'s `failure_level/2`).
       failure_log_level: %{values: ["off", "debug", "info", "warning", "error"], default: "debug"},
+      # When a body's JSON index is built (`Runner.json_index/2`).
+      request_body_index: %{values: ["auto", "always", "off"], default: "auto"},
+      response_body_index: %{values: ["auto", "always", "off"], default: "auto"},
       max_call_depth: Runner.max_call_depth(),
       max_id_length: Step.max_id_length(),
       max_description_length: Step.max_description_length()

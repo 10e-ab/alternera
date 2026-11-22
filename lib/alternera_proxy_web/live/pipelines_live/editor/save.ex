@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
   @default_deadline_ms 10_000
   @over_limit_values ["refuse", "bypass", "warn"]
   @failure_log_level_values ["off", "debug", "info", "warning", "error"]
+  @body_index_values ["auto", "always", "off"]
 
   @doc """
   Created: a new pipeline's session ends with its create. Kept open, the
@@ -135,6 +136,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
   defp over_limit(value) when value in @over_limit_values, do: value
   defp over_limit(_value), do: "refuse"
 
+  # A pipeline's `request_body_index` or `response_body_index`, `"auto"`
+  # when it has none.
+  defp body_index(%{} = map, key), do: Map.get(map, key) || "auto"
+
   @doc "Save outside an editing session: creates the pipeline (`nil`) or updates the given one from the form's params."
   def save_pipeline(socket, nil, pipeline_params) do
     params = prepare_params(pipeline_params, socket.assigns.tenant_id)
@@ -156,6 +161,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
           body_max_bytes: params["body_max_bytes"],
           over_limit: params["over_limit"] || "refuse",
           failure_log_level: params["failure_log_level"] || "debug",
+          request_body_index: body_index(params, "request_body_index"),
+          response_body_index: body_index(params, "response_body_index"),
           access_groups: AccessFields.parse_groups(params["access_groups"]),
           access_proxy_users: AccessFields.parse_ids(params["access_proxy_users"]),
           access_scopes: AccessFields.parse_scopes(params["access_scopes"]),
@@ -206,6 +213,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       over_limit: posted_or_stored(params, socket.assigns.given_pipeline, :over_limit, "refuse"),
       failure_log_level:
         posted_or_stored(params, socket.assigns.given_pipeline, :failure_log_level, "debug"),
+      request_body_index:
+        posted_or_stored(params, socket.assigns.given_pipeline, :request_body_index, "auto"),
+      response_body_index:
+        posted_or_stored(params, socket.assigns.given_pipeline, :response_body_index, "auto"),
       # Posted by the Access fields (hidden ones while they are disabled);
       # a submit without them keeps the stored block.
       access_groups: posted_access_groups(params, socket.assigns.given_pipeline),
@@ -376,6 +387,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       body_max_bytes: :integer,
       over_limit: :string,
       failure_log_level: :string,
+      request_body_index: :string,
+      response_body_index: :string,
       access_groups: {:array, :string},
       access_proxy_users: {:array, :string},
       access_scopes: {:array, :string},
@@ -390,6 +403,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       |> Map.put(:body_max_bytes, Map.get(pipeline, :body_max_bytes))
       |> Map.put(:over_limit, Map.get(pipeline, :over_limit) || "refuse")
       |> Map.put(:failure_log_level, Map.get(pipeline, :failure_log_level) || "debug")
+      |> Map.put(:request_body_index, body_index(pipeline, :request_body_index))
+      |> Map.put(:response_body_index, body_index(pipeline, :response_body_index))
       |> Map.put(:access_groups, Map.get(pipeline, :access_groups) || [])
       |> Map.put(:access_proxy_users, Map.get(pipeline, :access_proxy_users) || [])
       |> Map.put(:access_scopes, Map.get(pipeline, :access_scopes) || [])
@@ -411,6 +426,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
     |> Ecto.Changeset.validate_number(:body_max_bytes, greater_than_or_equal_to: 0)
     |> Ecto.Changeset.validate_inclusion(:over_limit, @over_limit_values)
     |> Ecto.Changeset.validate_inclusion(:failure_log_level, @failure_log_level_values)
+    |> Ecto.Changeset.validate_inclusion(:request_body_index, @body_index_values)
+    |> Ecto.Changeset.validate_inclusion(:response_body_index, @body_index_values)
     |> validate_access()
   end
 

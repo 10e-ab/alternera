@@ -123,7 +123,7 @@ if opts[:help] do
                        none (default), headers, transform:stream, transform:full,
                        script:stream, script:full, branching, request_step, secrets,
                        secrets:body, large_body:request, upstream, response_cache,
-                       json_path:auto, json_path:off, json_path:always, json_write:auto,
+                       json_index:auto, json_index:off, json_index:always, json_write:auto,
                        json_write:off, validate:split, validate:whole
     --mode <m>         interpreted (default) or compiled; profile none is always interpreted
                        With any of the three, the report label is pl-<profile>-<door>-<mode>-<protocol>
@@ -1077,7 +1077,7 @@ defmodule LoadTest.Scenarios do
   #   large_body:request — L-7: a Request step sends each held upload (POST)
   #                       on to the mock; 10 MiB at c=16 is the Heavy row.
   # L-5 is a full profile's Heavy row over http2 with --slow-reader-ms.
-  #   json_path:auto, json_path:off, json_path:always — four Set steps
+  #   json_index:auto, json_index:off, json_index:always — four Set steps
   #                       read paths from each held (spooled) body: 1-50 MiB,
   #                       held whole for each step, so lower concurrency.
   #   json_write:auto, json_write:off — the same reads after a Set step
@@ -1116,7 +1116,7 @@ defmodule LoadTest.Scenarios do
   end
 
   def for_profile_large(protocol, "validate:" <> _kind),
-    do: for_profile_large(protocol, "json_path:auto")
+    do: for_profile_large(protocol, "json_index:auto")
 
   def for_profile_large(_protocol, "json_" <> _profile) do
     [
@@ -1434,7 +1434,7 @@ defmodule LoadTest.Runner do
   # other run keeps the protocol's.
   defp profile_scenarios(protocol, :large, profile)
        when profile in ~w(transform:stream transform:full script:stream script:full
-                          large_body:request json_path:auto json_path:off json_path:always
+                          large_body:request json_index:auto json_index:off json_index:always
                           json_write:auto json_write:off validate:split validate:whole),
        do: Scenarios.for_profile_large(protocol, profile)
 

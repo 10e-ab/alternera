@@ -1303,11 +1303,7 @@ does not name `sdk:`.
   step's `Runner.Error` (`error.error_detail`, `with_error_detail/2`; an
   error already stamped keeps its level, so a called pipeline's failure
   keeps the level it failed under), and so does a refusal skipped to
-  After. A failure no step raised carries none. `request_body_index` and
-  `response_body_index` (`always` or `off`, parsed to atoms; `auto`, the
-  default, is no override) say when the runner builds the side's JSON
-  index (<<body-json-index>>); across pipelines `always` wins over `off`
-  (`merge_directives/1`). It is written as
+  After. A failure no step raised carries none. It is written as
   `call/3` and its signature touches nothing, so it runs in the request
   head, its side's: it writes nothing and answers `{:ok, [], %{overrides:
   overrides}, %{directives: overrides}}`, which `Plugin.CallAdapter`
@@ -8690,8 +8686,11 @@ view's document only when `JsonDoc.reads?/2` holds for the body it reads,
 so a document is never read for other bytes, and `Inputs.view/1` hands a
 `reads_any` step the view without either key. The exchange carries the
 documents between phases, so a response step reads the kept request
-body's. A Configuration step's `request_body_index` and
-`response_body_index` directives change when: `:off` keeps none
+body's. The pipelines' `request_body_index` and `response_body_index`
+attributes (`auto`, the default, `always` or `off`) change when;
+`run_body_phase` merges them over the exchange's matched pipelines
+(`Runner.json_index/2`: `always` wins over `off`, `off` over `auto`)
+into the exchange's `json_index` for its phase: `:off` keeps none
 (`Location` notes nothing, and each read builds its own), `:always`
 builds the side's document before each body step that finds none for
 its body (`index_always/2` in `call_held_body/3`), for a body whose
@@ -8708,6 +8707,23 @@ read of that body scans it again until a step replaces it; a path read
 of it answers that the body is not JSON. A scan stopped at its time or
 memory limit is logged and keeps nothing, and the next body step tries
 again.
+Each execution records how its bodies were indexed, whatever the
+setting, so an `auto` run shows whether the index was built. A document
+put on the exchange (`put_json_doc/3`, `with_built_docs/3`) notes its
+body in the exchange's `indexed` (`note_indexed/3`: `:json`, or
+`:not_json` for a verdict, a JSON one winning), and at the end of the
+phase `note_body_index/1` writes the exchange's `body_index`, by side:
+the setting and what was built (`json`, `not_json` or `none`).
+`Recording.exchange_fields/1` passes the exchange to the hook's
+`record_body_index/2` (`StepOutcomes.record_body_index/2`), which puts it
+in every matched pipeline's `summary.body_index`. A side whose body phase
+did not run takes the setting `json_index/2` gives for it and is recorded
+as `no_body_steps` when no step asked for the phase (`needs_phase?/2`),
+as `no_body` when the message has none (the codec's skip reason in
+`summary.body.<side>` is an `Unheld` of kind `:absent`: a request without
+a body, a HEAD, 204 or 304 response), and as `skipped` otherwise (a
+bypass, a body not held). The execution details and the exchange's
+pipelines header show it (`PipelineExecutionComponents`).
 The document's index is not claimed from the held-bytes budget: it is a
 few kilobytes on record-shaped bodies, at most 32 bytes per value of
 4 KiB or more plus 8 per 32nd child, beside a body that is claimed

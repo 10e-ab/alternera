@@ -60,7 +60,16 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
       })
 
     prepared
-    |> Map.take([:id, :name, :tenant_id, :deadline_ms, :body_max_bytes, :over_limit])
+    |> Map.take([
+      :id,
+      :name,
+      :tenant_id,
+      :deadline_ms,
+      :body_max_bytes,
+      :over_limit,
+      :request_body_index,
+      :response_body_index
+    ])
     |> Map.merge(%{
       host_pattern: "*",
       conditions: [],
@@ -140,7 +149,16 @@ defmodule AlterneraProxy.Pipelines.CallHarness do
     # The revision too: a run that failed before the pipeline's steps ran
     # is written as the harness's row (`CalledExecutions`), at the
     # pipeline's revision as any run.
-    |> Map.take([:id, :name, :revision, :tenant_id, :body_max_bytes, :over_limit])
+    |> Map.take([
+      :id,
+      :name,
+      :revision,
+      :tenant_id,
+      :body_max_bytes,
+      :over_limit,
+      :request_body_index,
+      :response_body_index
+    ])
     |> Map.merge(%{
       host_pattern: "*",
       conditions: [],

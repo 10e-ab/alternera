@@ -63,7 +63,7 @@ A pipeline is stored as its match (`host_pattern`,
 [`private`](#private-pipelines), `conditions`, `priority`, `enabled`,
 `labels` and a `description`), its settings
 (**Deadline** `deadline_ms`, the [body limit](#body-size), **Log
-failures**, its [parameters](#inner-parameters) and
+failures**, the [body index](#body-index), its [parameters](#inner-parameters) and
 [context](#context)), its `before`, `implementation` and `after`
 sections and its `on_error`. Each step names its plugin by the plugin
 id, holds that plugin's settings, has a step id and may have a
@@ -2269,6 +2269,37 @@ switch above that body, and the pipeline's execution shows the two side
 by side. Both
 are masked like any recorded body.
 
+### Body index
+
+A pipeline's **Request body index** and **Response body index**
+(`request_body_index`, `response_body_index`: `auto`, `always`, `off`)
+say when the body's JSON index is built. The index records where the
+large values of a JSON body are, so that a step reading one field (a Set
+of `payload.order.id`, a Request step's **Source**) finds it without
+parsing the whole body; it is built once and every later step of the
+exchange reads through it, until a step replaces the body.
+
+- **Auto** (the default) builds it at the first step that reads a JSON
+  path in a body of 64 KB or more, or in a body held in a file.
+- **Always** builds it before the first body step of that side, for a
+  body whose content type says JSON, whether a step reads it or not.
+- **Off** keeps none, so each path read scans the body again (a body
+  under 64 KB is then parsed whole).
+
+When several matched pipelines set it, **Always** wins over **Off**, and
+**Off** over **Auto**, whichever pipeline sets it. A body that is not
+valid JSON fails a path read with "the body is not JSON".
+
+Every execution records how each body was indexed, whatever the
+setting: its details list **Body index**, for instance **Request Auto ·
+indexed**, **Response Auto · no body steps**. **indexed** means the
+index was built, **scanned, not JSON** that a scan found the body is not
+JSON, **not indexed** that the body steps ran without building one,
+**no body** that the message has none (a GET, a HEAD, a 204 or 304
+answer), **body steps skipped** that the side has a body and body steps
+but they did not run (a **Bypass**, a body the proxy could not hold), and
+**no body steps** that the pipelines have none on that side.
+
 ## The Configuration plugin
 
 A Configuration step does two things for the requests its pipeline
@@ -2304,8 +2335,6 @@ stay editable and apply.
 | **Redact request body**   | `redact_request_body` | regular expressions |
 | **Redact response body**  | `redact_response_body` | regular expressions |
 | **Error answer detail**   | `error_detail`        | `none`, `pipeline`, `full` |
-| **Request body index**    | `request_body_index`  | `auto`, `always`, `off` |
-| **Response body index**   | `response_body_index` | `auto`, `always`, `off` |
 
 **Use Tenant Default**, or an empty timeout, spool threshold or list,
 leaves the tenant setting in force; **Use Site Default** leaves the
@@ -2388,20 +2417,6 @@ and `yes`/`no`, and a string of digits is read as a number.
   not be read, an access block refused the caller), keeps the tenant's
   level. A catch or On error reading `error.answer` sees the answer at
   this level.
-- **Request body index** and **Response body index** say when the
-  body's JSON index is built. The index records where the large values
-  of a JSON body are, so that a step reading one field (a Set of
-  `payload.order.id`, a Request step's **Source**) finds it without
-  parsing the whole body; it is built once and every later step of the
-  exchange reads through it, until a step replaces the body. **Auto**
-  (the default) builds it at the first step that reads a JSON path in a
-  body of 64 KB or more, or in a body held in a file; **Always** builds it
-  before the first body step of that side, for a body whose content type
-  says JSON, whether a step reads it or not; **Off** keeps none, so each
-  path read scans the body again (a body under 64 KB is then parsed
-  whole). A body that is not valid JSON fails a path read with "the body
-  is not JSON", as before.
-
 The four redaction lists apply whether the tenant's own redaction is on
 or off, and cover HTTP exchanges, not WebSocket sessions or messages.
 
@@ -2413,8 +2428,7 @@ to run wins, key by key: the later step in a pipeline, and the inner
 pipeline over the outer one, so a more specific pipeline overrides a
 general one around it. The redaction lists are combined instead: an
 inner pipeline can add a redaction but never drop one an outer pipeline
-asked for. For the two body index fields **Always** wins over **Off**,
-whichever pipeline sets it. A tenant running
+asked for. A tenant running
 compiled pipelines must recompile before a change takes effect. The
 [Executions](app:/pipelines?pipelines_tab=executions) tab lists the
 overrides each step contributed to a request.
@@ -4039,7 +4053,7 @@ has no **Tests**, **Executions**, **History**, wrappers or last match.
 Above the diagram a card shows the pipeline's name, enabled state,
 priority, deadline, connected exchange and labels; click it for all its
 settings (also description, body limit, over-the-limit policy, failure
-logging, parameters, context). Between **Request** and **Before**, a
+logging, body index, parameters, context). Between **Request** and **Before**, a
 **Match** box shows the host and conditions on one line; click it for
 the list.
 

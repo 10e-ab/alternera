@@ -274,6 +274,8 @@ defmodule AlterneraProxy.PipelineFactory do
             :deadline_ms,
             :body_max_bytes,
             :over_limit,
+            :request_body_index,
+            :response_body_index,
             :parameters,
             :context,
             :access_groups,
