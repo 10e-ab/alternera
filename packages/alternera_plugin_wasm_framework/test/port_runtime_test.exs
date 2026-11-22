@@ -218,14 +218,18 @@ defmodule AlterneraProxy.PluginWasmFramework.PortRuntimeTest do
         {:os_pid, os_pid} = Port.info(port, :os_pid)
         send(test, {:os_pid, os_pid})
         # Past the deadline and the 250 ms backstop after it.
-        Process.sleep(700)
+        Process.sleep(1_200)
         {{:ok, "[]"}, state}
       end,
       body: fn _which, _offset, _len, state -> {:none, state} end
     }
 
+    # A process already started and the module loaded, so the budget below
+    # goes to the call, not to a slow runner's start.
+    {{:ok, _reply}, _stats, nil} = call(prepared, "return warm")
+
     assert {:timeout, _stats, nil} =
-             call(prepared, ~s(host kit.op []), %{@limits | timeout_ms: 200}, host)
+             call(prepared, ~s(host kit.op []), %{@limits | timeout_ms: 600}, host)
 
     assert_received {:os_pid, os_pid}
     assert alive?(os_pid)
