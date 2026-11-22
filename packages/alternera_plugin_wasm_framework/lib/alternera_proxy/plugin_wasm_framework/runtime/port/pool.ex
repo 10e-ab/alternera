@@ -390,6 +390,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
       end
 
     delay = min(@backoff_min_ms * Integer.pow(2, failures - 1), @backoff_max_ms)
+    # Starts that fail together keep one backoff, the latest.
+    if state.retry, do: Process.cancel_timer(state.retry)
     {:noreply, %{state | retry: Process.send_after(self(), :retry, delay)}}
   end
 
