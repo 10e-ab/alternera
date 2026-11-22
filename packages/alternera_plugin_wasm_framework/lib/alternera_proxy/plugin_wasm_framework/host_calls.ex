@@ -54,7 +54,7 @@ defmodule AlterneraProxy.PluginWasmFramework.HostCalls do
   stores and cut to 1024 bytes, to the proxy's log at info with the
   tenant, pipeline and step; at most 50 lines a run, the rest are
   dropped and counted. It is the guest's only way out: its standard
-  streams go nowhere (`Runtime.Wasmex`).
+  streams go nowhere (both runtimes give it an empty WASI context).
   """
 
   require Logger

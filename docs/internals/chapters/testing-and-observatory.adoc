@@ -409,15 +409,27 @@ profiles in pairs that write the same body, one streamed and one held:
 the response), `transform:full` (the same body by two anchored Regex
 replaces, no body limit), `script:stream` (a Script whose `each` sets
 `"lt"` on every record) and `script:full` (the same by `json.decode` of
-the whole body and `json.encode`, no body limit); two more held profiles
+the whole body and `json.encode`, no body limit); three more held profiles
 write the same body as `script:full` with the other steps that run code,
 `javascript:full` (a JavaScript step, `JSON.parse` and `JSON.stringify`,
-memory limit Body × 12) and `wasm:full` (a WebAssembly module step running
+memory limit Body × 12), `lua54:full` (a Lua 5.4 step, `json.decode` and
+`json.encode`, Body × 12) and `wasm:full` (a WebAssembly module step running
 the Rust module `json_transform.wasm` from
 `packages/alternera_plugin_wasm_module/guest/json-transform` with
 `{"set": {"lt": "MARK"}}`, memory limit Body × 4), whose install first
 stores the module for the tenant as one of its enabled tenant admins,
-since a stored file is an uploading user's. Every profile pipeline has a
+since a stored file is an uploading user's. `script:trivial`,
+`javascript:trivial` and `lua54:trivial` run one step per side that
+returns `1` into a variable on the head, so a run measures a step's call
+with no body. Each guest profile (the JavaScript, Lua 5.4 and
+WebAssembly module ones) also comes with `@port`: the install sets the
+framework's `:runtime` env to `:port` for it and to `:wasmex` for the
+plain name, so a pair of runs compares the two runtimes
+(xref:plugins.adoc#wasm-framework-port[the port runtime]) on the same
+steps; a profile without guest steps and `remove_all/1` put back the
+value the first guest install found. A `@port` profile's pipelines are
+named with ` port` after the step kind, and its report label writes the
+`@` as `_`. Every profile pipeline has a
 120 s budget and gives each step that names no timeout 60 s, room for both
 sides, since 32 concurrent 50-100 MB payloads mapped whole take more than
 20 s each under load (one alone takes 1-3 s); the same for every profile,
@@ -510,7 +522,8 @@ names (Light load to Overload) so scenario numbers stay stable, and adds
 `-stress` to the label; any other profile then runs the protocol's large
 table. Those rows compare only within a profile. They cover the audit's L
 cases: L-1 (`transform:full` and `script:full`, 2, 10 and 50 MiB at 16 and
-64 concurrent; `javascript:full` and `wasm:full` keep the shared table), L-2
+64 concurrent; `javascript:full`, `lua54:full`, `wasm:full` and their
+`@port` variants keep the shared table), L-2
 (`transform:stream` and `script:stream`, up to 100 MiB), L-3 (a full
 table's Peak row with `--held-budget-mb 32`, which cuts the budget for
 the run), L-4 (POST uploads with `--abort-ratio 0.5`), L-5 (a full
@@ -572,7 +585,10 @@ its rows do not compare with a shared-table run's. A `preset`
 `pipeline-full-reverse`, `pipeline-large` (on the stress tables, the
 audit's L cases), `pipeline-engines` (`none`,
 `script:full`, `javascript:full` and `wasm:full` at the forward door over
-`http` and `http2` at `small` and `large`), and `json-index`, the three
+`http` and `http2` at `small` and `large`), `wasm-runtimes` (`none`,
+`script:trivial` and each trivial and full guest profile with and
+without `@port` at the forward door over `http` at `small` and `large`),
+and `json-index`, the three
 JSON index profiles and `none` over `http` and `http2` at `medium` and
 `large` payloads) stands for a set of those keys
 plus protocols, payloads and methods, and `Observatory.expand_preset/1`

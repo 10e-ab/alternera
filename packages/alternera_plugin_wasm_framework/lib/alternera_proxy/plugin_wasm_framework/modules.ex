@@ -39,6 +39,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Modules do
     case File.read(path) do
       {:ok, wasm} ->
         with {:ok, entry} <- prepare(wasm, runtime) do
+          # A shipped language's module: every call of its plugin wants it.
+          if function_exported?(runtime, :preload, 1), do: runtime.preload(entry.prepared)
           :persistent_term.put({__MODULE__, :path, runtime, path}, entry)
           {:ok, entry}
         end

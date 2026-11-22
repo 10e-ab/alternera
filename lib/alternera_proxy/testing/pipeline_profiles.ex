@@ -76,6 +76,11 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
       compile), and is refused while the WebAssembly module plugin is not
       installed (`:experimental_plugins` off).
 
+    * `lua54:full`: the same in a Lua 5.4 step, by `json.decode`, a loop
+      and `json.encode`; it holds, with no body limit and a Body × memory
+      limit. Lua 5.4 runs as a WebAssembly guest, as JavaScript does;
+      `script:full` is the same Lua on the node's own interpreter.
+
   The JavaScript and WebAssembly steps run in a guest whose memory is held
   to the node's ceiling per call (`max_memory_mib`, 128 MiB by default).
   JavaScript holds about ten times the body, so the load harness's shared
@@ -84,6 +89,26 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
   `large_body:request` holds the request body for a Request step and sends
   it on unchanged.
+
+  ## The language-step profiles
+
+  What a language step costs apart from its body: `script:trivial`,
+  `javascript:trivial` and `lua54:trivial` run one step per side that
+  returns `1` into a variable, on the head (`reads_body: false`), so a run
+  measures the call itself: an instance, the request frame, the result.
+
+  The guest steps (`javascript:*`, `lua54:*`, `wasm:full`) run on the
+  framework's WebAssembly runtime, which the install chooses: the profile
+  as named runs on wasmex, inside the node, and the same name with `@port`
+  (`javascript:full@port`, `lua54:trivial@port`, `wasm:full@port`, ...)
+  runs on the port runtime, in pooled OS processes of the framework's host
+  program, so a pair of runs compares the two on the same steps. The
+  install sets the framework's `:runtime` application env, and
+  `remove_all/1` (or a profile without guest steps) puts back the value it
+  found. A `@port` profile's pipelines are named with ` port` after the
+  step kind, so the two runs' executions keep apart. The host program must
+  be built on the node (`mix alternera.wasm_host`); without it every step
+  of a `@port` run fails, as its log says.
 
   ## The JSON index profiles
 
@@ -223,7 +248,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   # fails `body_unavailable`, "body transformations are off for this
   # tenant").
   @body_profiles ~w(transform:stream transform:full script:stream script:full javascript:full
-                   wasm:full large_body:request
+                   lua54:full wasm:full javascript:full@port lua54:full@port wasm:full@port
+                   large_body:request
                    secrets:body json_index:auto json_index:off json_index:always
                    json_write:auto json_write:off validate:split validate:whole
                    script_json:decode script_json:json)
@@ -261,6 +287,28 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   return JSON.stringify(records)
   """
 
+  # `lua54:full`'s source, per side: `script:full`'s Lua, for the Lua 5.4
+  # guest. A GET or DELETE has no request body: the step leaves it.
+  @lua54_full_source """
+  if not BODY or BODY == "" then return end
+  local records = json.decode(BODY)
+
+  for _, record in ipairs(records) do
+    record.lt = "MARK"
+  end
+
+  return json.encode(records)
+  """
+
+  # The profiles whose steps run in a WebAssembly guest, on the runtime
+  # the install picks: wasmex as named, the port runtime with `@port`.
+  @guest_profiles ~w(javascript:trivial javascript:full lua54:trivial lua54:full wasm:full)
+  @port_suffix "@port"
+  @wasm_app :alternera_plugin_wasm_framework
+  # The `:runtime` the first guest-profile install found, put back by
+  # `remove_all/1` and by a profile without guest steps.
+  @runtime_key {__MODULE__, :wasm_runtime}
+
   @default_neighbours 24
   @profile_priority 100
   @neighbour_priority 50
@@ -275,11 +323,13 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   @default_service_url "http://localhost:9999/health"
 
   @profiles ~w(none headers transform:stream transform:full script:stream script:full
-               javascript:full wasm:full branching request_step secrets secrets:body
+               script:trivial javascript:trivial javascript:full lua54:trivial lua54:full
+               wasm:full branching request_step secrets secrets:body
                large_body:request upstream
                response_cache json_index:auto json_index:off json_index:always json_write:auto
                json_write:off validate:split validate:whole script_json:decode
-               script_json:json)
+               script_json:json) ++
+              Enum.map(@guest_profiles, &(&1 <> @port_suffix))
 
   # The records the JSON index profiles read, one per Set step: the first,
   # two inside a 100-record body (`/medium`) and one inside a 1 MiB payload
@@ -330,7 +380,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
          body? = profile in @body_profiles,
          :ok <- disable_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
-         {:ok, ids} <- create_with_transformations(tenant_id, profile, body?, opts),
+         {base, opts} = put_wasm_runtime(profile, opts),
+         {:ok, ids} <- create_with_transformations(tenant_id, base, body?, opts),
          {:ok, version} <- apply_mode(tenant_id, mode, opts),
          :ok <- if(body?, do: :ok, else: turn_body_transformations_off(tenant_id)) do
       {:ok, %{pipeline_ids: ids, compiled_version: version}}
@@ -341,6 +392,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
             "#{tenant_id} failed: #{inspect(reason)}"
         )
 
+        # The profile's pipelines are off again: neither is its runtime.
+        restore_wasm_runtime()
         error
     end
   end
@@ -349,7 +402,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   Disables every `LOADTEST PROFILE` pipeline of the tenant (they are kept,
   so recorded executions still name them), deletes the `LOADTEST_KEY`
   variable and the `LOADTEST PROFILE caller` proxy user, puts the tenant
-  back into interpreted mode and clears its pipeline caches.
+  back into interpreted mode, the WebAssembly runtime back to what the
+  first guest profile found, and clears its pipeline caches.
   """
   @spec remove_all(String.t()) :: :ok | {:error, term()}
   def remove_all(tenant_id) do
@@ -357,6 +411,7 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
          :ok <- disable_pipelines(tenant_id),
          :ok <- remove_support(tenant_id),
          {:ok, nil} <- apply_mode(tenant_id, :interpreted, []) do
+      restore_wasm_runtime()
       :ok
     else
       {:error, reason} = error ->
@@ -367,6 +422,50 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
 
         error
     end
+  end
+
+  # A guest profile picks the framework's runtime (the moduledoc's
+  # "language-step profiles"); any other puts back what the first guest
+  # profile found. Answers the profile without its runtime suffix, and
+  # the options with the pipeline-name suffix of a `@port` run.
+  defp put_wasm_runtime(profile, opts) do
+    case String.split(profile, @port_suffix) do
+      [base, ""] ->
+        set_wasm_runtime(:port)
+        {base, Keyword.put(opts, :name_suffix, " port")}
+
+      [base] when base in @guest_profiles ->
+        set_wasm_runtime(:wasmex)
+        {base, opts}
+
+      [base] ->
+        restore_wasm_runtime()
+        {base, opts}
+    end
+  end
+
+  defp set_wasm_runtime(runtime) do
+    if :persistent_term.get(@runtime_key, :unset) == :unset,
+      do: :persistent_term.put(@runtime_key, Application.get_env(@wasm_app, :runtime))
+
+    Application.put_env(@wasm_app, :runtime, runtime)
+  end
+
+  defp restore_wasm_runtime do
+    case :persistent_term.get(@runtime_key, :unset) do
+      :unset ->
+        :ok
+
+      nil ->
+        Application.delete_env(@wasm_app, :runtime)
+        :persistent_term.erase(@runtime_key)
+
+      runtime ->
+        Application.put_env(@wasm_app, :runtime, runtime)
+        :persistent_term.erase(@runtime_key)
+    end
+
+    :ok
   end
 
   # A profile whose installing fails partway is not left half installed:
@@ -717,15 +816,19 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   defp create_profile(tenant_id, profile, opts),
     do: create_all(tenant_id, definitions(profile, nil, opts), opts)
 
-  # Each definition becomes one pipeline per route, on the run's host.
+  # Each definition becomes one pipeline per route, on the run's host; a
+  # `@port` run's names carry ` port` after the definition's.
   defp create_all(tenant_id, definitions, opts) do
     host = Keyword.get(opts, :host, @default_host)
+    suffix = Keyword.get(opts, :name_suffix, "")
 
     definitions
     |> Enum.flat_map(fn {name, sections} ->
       for route <- @routes do
         conditions = [path_starts_with(route) | Map.get(sections, :conditions, [])]
-        {"#{name} #{route}", Map.merge(sections, %{conditions: conditions, host_pattern: host})}
+
+        {"#{name}#{suffix} #{route}",
+         Map.merge(sections, %{conditions: conditions, host_pattern: host})}
       end
     end)
     |> Enum.reduce_while({:ok, []}, fn {name, sections}, {:ok, ids} ->
@@ -1082,6 +1185,50 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
     ]
   end
 
+  defp definitions("lua54:full", _caller, _opts) do
+    full = fn mark, side ->
+      %{
+        "plugin" => "lua54",
+        "timeout_ms" => @step_timeout_ms,
+        "settings" => %{
+          "source" =>
+            @lua54_full_source
+            |> String.replace("MARK", mark)
+            |> String.replace("BODY", side),
+          "memory_limit" => %{"mode" => "body"}
+        }
+      }
+    end
+
+    [
+      {"lua54 full",
+       %{
+         body_max_bytes: 0,
+         on_receive: [full.("req", "req.body")],
+         on_send: [full.("res", "res.body")]
+       }}
+    ]
+  end
+
+  # One step per side that returns 1 into a variable, on the head: what
+  # the call costs without a body. Script works out from its Lua that it
+  # reads none; a guest step is told (`reads_body: false`).
+  defp definitions("script:trivial", _caller, _opts),
+    do: trivial("script trivial", fn side -> script("return 1", %{"target" => var(side)}) end)
+
+  defp definitions(profile, _caller, _opts)
+       when profile in ["javascript:trivial", "lua54:trivial"] do
+    [plugin, _kind] = String.split(profile, ":")
+
+    trivial("#{plugin} trivial", fn side ->
+      %{
+        "plugin" => plugin,
+        "timeout_ms" => @step_timeout_ms,
+        "settings" => %{"source" => "return 1", "target" => var(side), "reads_body" => false}
+      }
+    end)
+  end
+
   defp definitions("branching", _caller, _opts) do
     [
       {"branching",
@@ -1436,6 +1583,11 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
       "timeout_ms" => @step_timeout_ms,
       "settings" => Map.merge(%{"language" => "lua", "source" => source}, extra)
     }
+
+  defp trivial(name, step),
+    do: [{name, %{on_receive: [step.("req")], on_send: [step.("res")]}}]
+
+  defp var(side), do: %{"in" => "vars", "name" => "loadtest_#{side}"}
 
   defp path_starts_with(route),
     do: %{"type" => "path", "operator" => "starts_with", "pattern" => route}

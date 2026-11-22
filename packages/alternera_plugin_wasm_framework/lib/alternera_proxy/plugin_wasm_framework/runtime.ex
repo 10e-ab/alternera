@@ -11,10 +11,11 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime do
   and instance**, never reused, with the call's limits; the instance is
   gone when it returns. The implementation is configured under `:runtime`:
 
-      config :alternera_plugin_wasm_framework, :runtime,
-        AlterneraProxy.PluginWasmFramework.Runtime.Wasmex
+      config :alternera_plugin_wasm_framework, runtime: :wasmex   # or :port
 
-  `Runtime.Wasmex` is the default.
+  `Runtime.Wasmex` (wasmex, a NIF in the node) is the default;
+  `Runtime.Port` runs guests in OS processes of the package's own host
+  program. Both answer the same results for the same module and input.
 
   ## A call
 
@@ -33,7 +34,12 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime do
       unreachable, a host call that failed at the runtime's level);
     * `:timeout`: the call ran past `timeout_ms` and was interrupted;
     * `:memory_limit`: the guest could not even start or take its input
-      within `memory_bytes`.
+      within `memory_bytes`;
+    * `{:error, {:claim_refused, kind, message}}`: the call asked to have
+      its guest's growth claimed (`claim: true` in its limits) and the
+      application's held-bytes budget refused a claim
+      (`Plugin.Host.claim_held_bytes/2`; `kind` is `:busy` or `:size`).
+      Only a runtime that sees the guest grow claims (`Runtime.Port`).
 
   A refusal inside the call (the guest's allocator got no memory) is not
   a runtime result: the guest reports it in its reply frame
@@ -47,14 +53,17 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime do
 
   @typedoc """
   What one call may use: wall-clock milliseconds and bytes of guest
-  memory, and optionally the `tenant` the call runs for, which the node's
+  memory, optionally the `tenant` the call runs for, which the node's
   limit on guests running at once shares its slots between
-  (`Runtime.Wasmex.Slots`); a call with none counts under `nil`.
+  (`PluginWasmFramework.Slots`; a call with none counts under `nil`), and
+  `claim`: whether the guest's memory past a free floor is claimed against
+  the application's held-bytes budget as it grows (default false).
   """
   @type limits :: %{
           required(:timeout_ms) => pos_integer(),
           required(:memory_bytes) => pos_integer(),
-          optional(:tenant) => term()
+          optional(:tenant) => term(),
+          optional(:claim) => boolean()
         }
 
   @typedoc """
@@ -78,7 +87,12 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime do
                    {binary() | :none, term()})
         }
 
-  @type result :: {:ok, binary()} | {:error, {:trap, String.t()}} | :timeout | :memory_limit
+  @type result ::
+          {:ok, binary()}
+          | {:error, {:trap, String.t()}}
+          | {:error, {:claim_refused, :busy | :size, String.t()}}
+          | :timeout
+          | :memory_limit
 
   @typedoc "What a call used: `memory_bytes`, the guest's memory at its end (its peak)."
   @type stats :: %{memory_bytes: non_neg_integer()}
@@ -95,15 +109,36 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime do
               host()
             ) :: {result(), stats(), host_state :: term()}
 
-  @doc "The configured implementation."
+  @doc "How many guests may run at once on this node (`Slots`)."
+  @callback max_running() :: pos_integer()
+
+  @doc """
+  Says that `prepared` is a shipped language's module, wanted by every
+  call of its plugin: a runtime may keep it ready (`Runtime.Port` loads it
+  into each of its processes as they start).
+  """
+  @callback preload(prepared :: term()) :: :ok
+
+  @doc "Says that `prepared` will not be called again, so what it holds can go."
+  @callback discard(prepared :: term()) :: :ok
+
+  @optional_callbacks preload: 1, discard: 1
+
+  @doc """
+  The configured implementation: the application env's `:runtime`, a
+  module or one of its short names, `:wasmex` (the default) or `:port`,
+  which the proxy's configuration and the load harness use, so they name
+  no module of this package. Read on every call: a change takes effect at
+  the next call, each runtime keeping its own compiled modules.
+  """
   @spec impl() :: module()
-  def impl,
-    do:
-      Application.get_env(
-        :alternera_plugin_wasm_framework,
-        :runtime,
-        AlterneraProxy.PluginWasmFramework.Runtime.Wasmex
-      )
+  def impl do
+    case Application.get_env(:alternera_plugin_wasm_framework, :runtime, :wasmex) do
+      wasmex when wasmex in [:wasmex, nil] -> AlterneraProxy.PluginWasmFramework.Runtime.Wasmex
+      :port -> AlterneraProxy.PluginWasmFramework.Runtime.Port
+      module when is_atom(module) -> module
+    end
+  end
 
   @doc "A host that serves nothing: every host call fails and no body is held."
   @spec no_host() :: host()

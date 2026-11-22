@@ -124,7 +124,9 @@ if opts[:help] do
                        load-reverse.test site on the first mock port (http, https, http2 only)
     --pipeline-profile <p>  Run with a pipeline profile installed on the Load Test tenant:
                        none (default), headers, transform:stream, transform:full,
-                       script:stream, script:full, javascript:full, wasm:full, branching,
+                       script:stream, script:full, script:trivial, javascript:trivial,
+                       javascript:full, lua54:trivial, lua54:full, wasm:full (the guest ones
+                       also with @port: on the port runtime), branching,
                        request_step, secrets, secrets:body, large_body:request, upstream, response_cache,
                        json_index:auto, json_index:off, json_index:always, json_write:auto,
                        json_write:off, validate:split, validate:whole, script_json:decode,
@@ -571,7 +573,7 @@ LoadTest.Setup.configure_slow_reader_ms(opts[:slow_reader_ms] || 0)
 pipeline_label =
   if pipeline_axes?,
     do:
-      "pl-#{String.replace(pipeline_profile, ":", "_")}-#{door}-#{pipeline_mode}" <>
+      "pl-#{String.replace(pipeline_profile, [":", "@"], "_")}-#{door}-#{pipeline_mode}" <>
         "#{if record_execution?, do: "", else: "-noexec"}" <>
         "#{if large_table == :stress, do: "-stress", else: ""}-#{opts[:protocol]}"
 
@@ -1118,8 +1120,9 @@ defmodule LoadTest.Scenarios do
   #                       and spooled; Peak is L-3's row (run it with
   #                       --held-budget-mb 32).
   #   transform:stream, script:stream — L-2: up to 100 MiB at c=8, streamed.
-  #   javascript:full, wasm:full — the shared table: a guest has 128 MiB a
-  #                       call, and JavaScript holds about ten times the body.
+  #   javascript:full, lua54:full, wasm:full (and @port) — the shared table:
+  #                       a guest has 128 MiB a call, and JavaScript holds
+  #                       about ten times the body.
   #   large_body:request — L-7: a Request step sends each held upload (POST)
   #                       on to the mock; 10 MiB at c=16 is the Heavy row.
   # L-5 is a full profile's Heavy row over http2 with --slow-reader-ms.
@@ -1142,8 +1145,10 @@ defmodule LoadTest.Scenarios do
     ]
   end
 
-  def for_profile_large(_protocol, profile) when profile in ["javascript:full", "wasm:full"],
-    do: for_pipeline_large()
+  def for_profile_large(_protocol, profile)
+      when profile in ~w(javascript:full lua54:full wasm:full javascript:full@port
+                         lua54:full@port wasm:full@port),
+      do: for_pipeline_large()
 
   def for_profile_large(_protocol, profile)
       when profile in ["transform:stream", "script:stream"] do
@@ -1494,7 +1499,8 @@ defmodule LoadTest.Runner do
 
   defp profile_scenarios(protocol, :large, %{pipeline_axes?: true, pipeline_profile: profile})
        when profile in ~w(transform:stream transform:full script:stream script:full
-                          javascript:full wasm:full large_body:request json_index:auto
+                          javascript:full lua54:full wasm:full javascript:full@port
+                          lua54:full@port wasm:full@port large_body:request json_index:auto
                           json_index:off json_index:always json_write:auto json_write:off
                           validate:split validate:whole script_json:decode script_json:json),
        do: Scenarios.for_profile_large(protocol, profile)

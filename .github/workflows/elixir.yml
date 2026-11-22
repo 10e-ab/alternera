@@ -291,16 +291,51 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
 
+  # The WebAssembly framework's host program (`Runtime.Port`), built on
+  # the runner, which has cargo (the CI image has no Rust), for the
+  # packages job to test the language packages on both runtimes. Built
+  # with glibc older than the image's, so it runs there. The target
+  # directory is cached by the lock file: a wasmtime build from nothing
+  # takes minutes, an unchanged one seconds.
+  wasm-host:
+    name: WebAssembly host program
+    needs: changes
+    if: >-
+      contains(needs.changes.outputs.packages, 'wasm') ||
+      contains(needs.changes.outputs.packages, 'javascript') ||
+      contains(needs.changes.outputs.packages, 'lua54')
+    runs-on: ubuntu-latest
+    env:
+      HOST_DIR: packages/alternera_plugin_wasm_framework/native/alternera_wasm_host
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          ${{ env.HOST_DIR }}/target
+        key: wasm-host-${{ runner.os }}-${{ hashFiles('packages/alternera_plugin_wasm_framework/native/alternera_wasm_host/Cargo.lock') }}
+    - name: Build
+      run: cargo build --release --locked --manifest-path "$HOST_DIR/Cargo.toml"
+    - uses: actions/upload-artifact@v7
+      with:
+        name: alternera-wasm-host
+        path: ${{ env.HOST_DIR }}/target/release/alternera_wasm_host
+        retention-days: 1
+
   # The plugin packages test themselves with the SDK's kit and no proxy
   # around; `mix test.changed` does not map a package change to them. Each
   # package has its own deps and _build, so nothing here waits for `compile`.
+  # The WebAssembly packages run twice, the second time on the port
+  # runtime with the host program the wasm-host job built.
   packages:
     name: Plugin packages
     # Only a Credo or Sobelow failure fails a run, and so mails: this job's
     # failure keeps its red check on the PR but leaves the run green.
     continue-on-error: true
-    needs: changes
-    if: needs.changes.outputs.packages != ''
+    needs: [changes, wasm-host]
+    if: ${{ !cancelled() && needs.changes.outputs.packages != '' }}
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/${{ github.repository }}/ci:latest
@@ -313,17 +348,37 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+    - uses: actions/download-artifact@v8
+      if: needs.wasm-host.result == 'success'
+      with:
+        name: alternera-wasm-host
+        path: packages/alternera_plugin_wasm_framework/priv/native/x86_64-unknown-linux-gnu
     - name: Fix workspace ownership
-      run: chown -R ci:ci "$GITHUB_WORKSPACE"
+      run: |
+        host=packages/alternera_plugin_wasm_framework/priv/native/x86_64-unknown-linux-gnu/alternera_wasm_host
+        if [ -f "$host" ]; then chmod 0755 "$host"; fi
+        chown -R ci:ci "$GITHUB_WORKSPACE"
     - name: Run the plugin packages' own tests
       env:
         PACKAGES: ${{ needs.changes.outputs.packages }}
+        PORT_HOST: ${{ needs.wasm-host.result == 'success' }}
       run: |
+        status=0
         for name in $PACKAGES; do
           echo "::group::alternera_plugin_$name"
-          runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && mix deps.get && mix test --warnings-as-errors"
+          runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && mix deps.get && mix test --warnings-as-errors" || status=1
           echo "::endgroup::"
+          case "$name" in
+            wasm_framework | javascript | lua54 | wasm_module)
+              if [ "$PORT_HOST" = true ]; then
+                echo "::group::alternera_plugin_$name on the port runtime"
+                runuser -u ci -- sh -c "cd packages/alternera_plugin_$name && ALTERNERA_WASM_RUNTIME=port mix test --warnings-as-errors" || status=1
+                echo "::endgroup::"
+              fi
+              ;;
+          esac
         done
+        exit $status
 
   # The browser code's own tests (`*.test.mjs` beside what they test: the
   # editor's completion dialects, the hooks' state, the editor's find):

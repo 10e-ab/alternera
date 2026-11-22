@@ -43,12 +43,12 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModulesTest do
     assert {:ok, _} = UploadedModules.compile(a, %{}, Prepared)
     assert {:ok, _} = UploadedModules.compile(b, %{}, Prepared)
     # a is used again, so b is the least recently used.
-    assert {:ok, _} = UploadedModules.lookup(Modules.digest(a))
+    assert {:ok, _} = UploadedModules.lookup(Modules.digest(a), Prepared)
     assert {:ok, _} = UploadedModules.compile(c, %{}, Prepared)
 
-    assert {:ok, _} = UploadedModules.lookup(Modules.digest(a))
-    assert :miss = UploadedModules.lookup(Modules.digest(b))
-    assert {:ok, _} = UploadedModules.lookup(Modules.digest(c))
+    assert {:ok, _} = UploadedModules.lookup(Modules.digest(a), Prepared)
+    assert :miss = UploadedModules.lookup(Modules.digest(b), Prepared)
+    assert {:ok, _} = UploadedModules.lookup(Modules.digest(c), Prepared)
   end
 
   test "fetch reads only on a miss, and refuses bytes that do not match the digest" do
@@ -83,6 +83,17 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModulesTest do
     assert {:ok, %{uses: %{pipelines: ["p"]}}} = UploadedModules.compile(wasm, %{}, Prepared)
   end
 
+  test "an entry another runtime compiled is a miss, and the compile replaces it" do
+    wasm = module("r", 10)
+    digest = Modules.digest(wasm)
+    assert {:ok, %{module: %{runtime: Prepared}}} = UploadedModules.compile(wasm, %{}, Prepared)
+
+    assert :miss = UploadedModules.lookup(digest, Slow)
+    assert {:ok, %{module: %{runtime: Slow}}} = UploadedModules.compile(wasm, %{}, Slow)
+    assert {:ok, _} = UploadedModules.lookup(digest, Slow)
+    assert :miss = UploadedModules.lookup(digest, Prepared)
+  end
+
   test "a caller waits no longer than its wait_ms; the compile still finishes" do
     wasm = module("w", 10)
     started = System.monotonic_time(:millisecond)
@@ -90,7 +101,7 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModulesTest do
     assert System.monotonic_time(:millisecond) - started < 250
 
     assert {:ok, _} = UploadedModules.compile(wasm, %{}, Slow)
-    assert {:ok, _} = UploadedModules.lookup(Modules.digest(wasm))
+    assert {:ok, _} = UploadedModules.lookup(Modules.digest(wasm), Slow)
   end
 
   test "a tenant owns only what it was noted to store" do

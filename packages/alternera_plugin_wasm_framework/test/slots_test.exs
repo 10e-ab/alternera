@@ -2,7 +2,7 @@ defmodule AlterneraProxy.PluginWasmFramework.SlotsTest do
   # Each test runs its own limit, apart from the node's.
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots
+  alias AlterneraProxy.PluginWasmFramework.Slots
 
   setup do
     server = start_supervised!({Slots, name: nil, limit: 1})
@@ -74,6 +74,24 @@ defmodule AlterneraProxy.PluginWasmFramework.SlotsTest do
 
     for _n <- 1..3, do: assert({:ok, _slot} = Slots.acquire(self(), :a, soon(200), server))
     assert GenServer.call(server, :holding) == %{a: 3}
+  end
+
+  test "a limit that changes applies from the next request on" do
+    limit = :counters.new(1, [])
+    :counters.put(limit, 1, 1)
+    follow = fn -> :counters.get(limit, 1) end
+    server = start_supervised!({Slots, name: nil, follow: follow}, id: :follow)
+
+    assert {:ok, first} = Slots.acquire(self(), :a, soon(200), server)
+    assert :busy = Slots.acquire(self(), :a, soon(20), server)
+
+    :counters.put(limit, 1, 2)
+    assert {:ok, _second} = Slots.acquire(self(), :a, soon(200), server)
+
+    # Lowered under what is held: nothing more until the count is under it.
+    :counters.put(limit, 1, 1)
+    Slots.release(first, server)
+    assert :busy = Slots.acquire(self(), :a, soon(20), server)
   end
 
   defp soon(ms), do: now() + ms

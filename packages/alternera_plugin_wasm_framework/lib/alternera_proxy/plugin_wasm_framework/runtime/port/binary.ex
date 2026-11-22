@@ -1,0 +1,139 @@
+defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
+  @moduledoc """
+  The host program of `Runtime.Port`, `alternera_wasm_host`, built from
+  the package's `native/alternera_wasm_host/` crate: where it is, what
+  it is started with, and whether it can run here.
+
+  The binary is looked for, in order, at
+
+    1. the `ALTERNERA_WASM_HOST_PATH` environment variable, a binary
+       someone built or put in place;
+    2. the framework's `:host_path` application env;
+    3. `priv/native/<target>/alternera_wasm_host` in the package, where
+       `mix alternera.wasm_host` puts it (`Mix.Tasks.Alternera.WasmHost`).
+
+  The engine settings (`args/1`) are the same for the serving processes
+  and the compile process, so a module compiled by one loads in the
+  others: the node's ceiling per call (`MemoryLimit.ceiling_mib/0`), how
+  many instances a process may hold at once (one per nested call, the
+  runner's depth limit plus one) and how much of a reset instance's
+  memory stays resident (`:keep_resident_bytes`, 2 MiB).
+  """
+
+  alias AlterneraProxy.PluginWasmFramework.MemoryLimit
+
+  @name "alternera_wasm_host"
+  @instances 9
+  @default_keep_resident 2 * 1_048_576
+
+  @doc "The program's file name."
+  @spec name() :: String.t()
+  def name, do: @name
+
+  @doc "The binary's path; it may not exist (`available/0`)."
+  @spec path() :: Path.t()
+  def path do
+    System.get_env("ALTERNERA_WASM_HOST_PATH") ||
+      Application.get_env(:alternera_plugin_wasm_framework, :host_path) ||
+      Path.join([priv_dir(), "native", target(), @name])
+  end
+
+  defp priv_dir do
+    case :code.priv_dir(:alternera_plugin_wasm_framework) do
+      {:error, _reason} -> Path.expand("../../../../../priv", __DIR__)
+      dir -> List.to_string(dir)
+    end
+  end
+
+  @doc """
+  The Rust target this node runs on: `aarch64-apple-darwin`,
+  `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`; another
+  machine's is named as the BEAM names it.
+  """
+  @spec target() :: String.t()
+  def target do
+    arch = :erlang.system_info(:system_architecture) |> List.to_string()
+
+    cond do
+      arch =~ ~r/^(aarch64|arm64)-.*darwin/ -> "aarch64-apple-darwin"
+      arch =~ ~r/^x86_64-.*darwin/ -> "x86_64-apple-darwin"
+      arch =~ ~r/^x86_64-.*linux/ -> "x86_64-unknown-linux-gnu"
+      arch =~ ~r/^aarch64-.*linux/ -> "aarch64-unknown-linux-gnu"
+      true -> arch
+    end
+  end
+
+  @doc "How many instances one process may hold at once."
+  @spec instances() :: pos_integer()
+  def instances, do: @instances
+
+  @doc "The engine settings, after the mode's own arguments."
+  @spec args() :: [String.t()]
+  def args do
+    [
+      "--max-memory",
+      Integer.to_string(MemoryLimit.ceiling_mib() * 1_048_576),
+      "--instances",
+      Integer.to_string(@instances),
+      "--keep-resident",
+      Integer.to_string(keep_resident())
+    ]
+  end
+
+  defp keep_resident do
+    case Application.get_env(:alternera_plugin_wasm_framework, :keep_resident_bytes) do
+      bytes when is_integer(bytes) and bytes >= 0 -> bytes
+      _unset -> @default_keep_resident
+    end
+  end
+
+  @doc """
+  `:ok` when the binary is there and executable, else why not, in words
+  that name the path. Does not start it.
+  """
+  @spec available() :: :ok | {:error, String.t()}
+  def available do
+    path = path()
+
+    case File.stat(path) do
+      {:ok, %File.Stat{type: :regular, mode: mode}} ->
+        if Bitwise.band(mode, 0o111) != 0,
+          do: :ok,
+          else: {:error, "#{path} is not executable (chmod +x, or run mix alternera.wasm_host)"}
+
+      {:ok, _other} ->
+        {:error, "#{path} is not a file"}
+
+      {:error, reason} ->
+        {:error,
+         "the WebAssembly host program is not at #{path} (#{:file.format_error(reason)}); " <>
+           "build it with mix alternera.wasm_host, or set ALTERNERA_WASM_HOST_PATH"}
+    end
+  end
+
+  @doc "Whether `available/0` is `:ok`."
+  @spec available?() :: boolean()
+  def available?, do: available() == :ok
+
+  @doc """
+  A fingerprint of the binary and its engine settings: a compiled module
+  is named by it, so a file compiled by another build or other settings
+  is never loaded.
+  """
+  @spec fingerprint() :: String.t()
+  def fingerprint do
+    key = {__MODULE__, :fingerprint, path(), args()}
+
+    case :persistent_term.get(key, nil) do
+      nil ->
+        bytes = File.read!(path())
+        print = :crypto.hash(:sha256, [bytes | args()]) |> Base.encode16(case: :lower)
+        print = binary_part(print, 0, 16)
+        :persistent_term.put(key, print)
+        print
+
+      print ->
+        print
+    end
+  end
+end

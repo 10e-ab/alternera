@@ -8,7 +8,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
   module compiled with it once (`prepare/1`). A call (`call/5`):
 
     1. spawns a worker process and takes a slot for it
-       (`Runtime.Wasmex.Slots`, the node's limit on guests running at
+       (`PluginWasmFramework.Slots`, the node's limit on guests running at
        once); the worker then creates a WASI store with nothing
        granted (no directories, no environment, no arguments; standard
        streams go nowhere) and the store memory limit `memory_bytes`, and
@@ -49,7 +49,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
   require Logger
 
   alias AlterneraProxy.PluginWasmFramework.Runtime
-  alias AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots
+  alias AlterneraProxy.PluginWasmFramework.Slots
   alias Wasmex.Engine
   alias Wasmex.EngineConfig
   alias Wasmex.Instance
@@ -108,6 +108,14 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
         engine
     end
   end
+
+  @doc """
+  One guest fewer than wasmex's threads (the processors the node may use):
+  a guest keeps its thread until the next epoch tick, which is a task on
+  the same threads, so one stays free for the tick (`Slots`).
+  """
+  @impl Runtime
+  def max_running, do: max(Slots.processors() - 1, 1)
 
   @impl Runtime
   def prepare(wasm) when is_binary(wasm) do
