@@ -243,8 +243,13 @@ config :phoenix_live_view,
 # Disable swoosh api client as it is only required for production adapters.
 config :swoosh, :api_client, false
 
+# The experimental plugins (Map, Command, JavaScript, Lua 5.4, WebAssembly
+# module: `Pipelines.PluginRegistry`) are installed in dev; prod and the
+# release config leave them out.
+config :alternera_proxy, :experimental_plugins, true
+
 # The plugin host examples, for the Camel step and the experimental Command
-# step: EXTERNAL_PLUGINS_EXAMPLE=1 installs the experimental plugins and starts,
+# step: EXTERNAL_PLUGINS_EXAMPLE=1 starts,
 # for the tenant whose slug EXTERNAL_PLUGINS_TENANT names (default `acme`:
 # every host belongs to one tenant), a pool of Camel hosts serving the
 # example routes
@@ -296,8 +301,6 @@ config :alternera_plugin_camel, hosts: orders_hosts
 if System.get_env("EXTERNAL_PLUGINS_EXAMPLE") == "1" do
   examples = Path.join(camel, "examples")
   tenant = System.get_env("EXTERNAL_PLUGINS_TENANT", "acme")
-
-  config :alternera_proxy, :experimental_plugins, true
 
   config :alternera_plugin_camel,
     hosts:

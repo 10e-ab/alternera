@@ -16,8 +16,9 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   A plugin listed in `@experimental` is in the code base but not shipped:
   it is installed only while the application env key
   `:alternera_proxy, :experimental_plugins` is `true`. The test suite sets it
-  in `test/test_helper.exs` so the plugin's tests keep running; no config
-  file sets it, so in dev and prod the plugin is not installed. `all/0`,
+  in `test/test_helper.exs` so the plugin's tests keep running, and
+  `config/dev.exs` sets it for every dev server; no other config file
+  does, so in prod the plugin is not installed. `all/0`,
   `fetch/1` and `available/0` read the key on every call (one
   `Application.get_env/3`, an ETS lookup), so flipping it needs no
   recompile.
@@ -82,7 +83,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   # `packages/alternera_plugin_command`, `packages/alternera_plugin_javascript`,
   # `packages/alternera_plugin_lua54` and `packages/alternera_plugin_wasm_module`
   # and are installed only with `:experimental_plugins` set (the test suite
-  # sets it).
+  # and `config/dev.exs` set it).
   @experimental [
     AlterneraProxy.Plugins.Map,
     AlterneraProxy.Plugins.Command,
