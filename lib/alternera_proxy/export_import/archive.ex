@@ -10,7 +10,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.ExportImport.ApiDefinitionImport
-  alias AlterneraProxy.ExportImport.{Exporter, Format}
+  alias AlterneraProxy.ExportImport.{Exporter, Format, StepFiles}
   alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Testing.TestMasking
   alias AlterneraProxy.YamlValues
@@ -62,6 +62,10 @@ defmodule AlterneraProxy.ExportImport.Archive do
   `variable_values: false` leaves the plain variables' values out of
   `meta.yaml`'s `requires`, which then names each variable with its kind
   and uses only, as it always names a secret.
+
+  The files the pipelines' steps pin (a WebAssembly module step's
+  module, format version 16) travel as `files/<plugin>/<digest>.<ext>`
+  (`StepFiles`), whatever `scope` is.
 
   `scope` (a `t:AlterneraProxy.DataMasker.scope/0`, default `:unmasked`) is for
   an actor who may not see this tenant's recorded data unmasked
@@ -189,6 +193,9 @@ defmodule AlterneraProxy.ExportImport.Archive do
       Enum.reduce(bodies, files, fn {hash, data}, acc ->
         [{"bodies/#{hash}.bin", data} | acc]
       end)
+
+    # The files the pipelines' steps pin (`StepFiles`), by digest.
+    files = StepFiles.archive_entries(pipelines, tenant.id) ++ files
 
     # Create ZIP
     zip_entries = Enum.map(files, fn {name, content} -> {String.to_charlist(name), content} end)
@@ -467,7 +474,8 @@ defmodule AlterneraProxy.ExportImport.Archive do
       recipes: [],
       schemas: [],
       api_definitions: [],
-      bodies: %{}
+      bodies: %{},
+      files: %{}
     }
 
     result =
@@ -483,6 +491,10 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
   defp classify_and_parse("settings.yaml", content, acc),
     do: parse_yaml_into(content, acc, :settings)
+
+  # A file a step pins (`StepFiles`), read back by its path under files/.
+  defp classify_and_parse("files/" <> path, content, acc),
+    do: %{acc | files: Map.put(acc.files, path, content)}
 
   defp classify_and_parse("bodies/" <> _ = filename, content, acc) do
     hash = filename |> Path.basename() |> Path.rootname()

@@ -110,6 +110,13 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
     action :api_export, :map do
       description "The release's file as YAML, masked for the caller."
       argument :id, :uuid, allow_nil?: false
+
+      argument :include_files, :boolean,
+        default: true,
+        description:
+          "Carry the uploaded files its steps pin (WebAssembly modules, base64). " <>
+            "false names them by digest in files_left_out instead."
+
       run fn input, context -> ReleaseApi.export(input.arguments, context) end
     end
 

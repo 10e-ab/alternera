@@ -132,6 +132,10 @@ defmodule AlterneraProxy.Plugin.Host do
               {:ok, map() | binary()} | :not_found | {:error, String.t()}
   @callback plugin_files_used(String.t(), String.t()) ::
               {:ok, non_neg_integer()} | {:error, String.t()}
+  @callback plugin_files_list(String.t(), String.t()) :: {:ok, [map()]} | {:error, String.t()}
+  @callback plugin_files_reclaim(String.t()) ::
+              {:ok, %{removed: non_neg_integer(), bytes: non_neg_integer()}}
+              | {:error, String.t()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()

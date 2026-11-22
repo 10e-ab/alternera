@@ -93,11 +93,17 @@ defmodule AlterneraProxy.ExportImport.Format do
       document has none: nothing to convert. An older definition whose
       document still holds named examples has them taken out of it on
       import, as `ApiDefinitions.Import` does (`ApiDefinitionImport`).
+    * 16 — the files a pipeline's steps pin (a WebAssembly module step's
+      module) travel with it, named by digest: `files/<plugin>/<digest>.<ext>`
+      in an archive, a top-level `files` list (plugin, digest, base64
+      bytes) in a single pipeline or release (`ExportImport.StepFiles`).
+      A version 15 document carries none: a pinned file must then be
+      stored in the tenant already.
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 15
+  @current_version 16
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -159,6 +165,9 @@ defmodule AlterneraProxy.ExportImport.Format do
   # A version 14 definition has no `examples`: nothing to convert (see
   # version 15 above).
   def migrate(data, 14), do: migrate(data, 15)
+
+  # Version 16 adds the files a step pins (`StepFiles`), optional.
+  def migrate(data, 15), do: migrate(data, 16)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

@@ -14,19 +14,27 @@ defmodule AlterneraProxy.Pipelines.StoredFileRefs do
   alias AlterneraProxy.Pipelines.Refs.Walk
   alias AlterneraProxy.Plugin.Provisional.Files
 
-  @doc "The refusals for `lists` (a pipeline's sections) in `tenant_id`: `[{section, message}]`."
-  @spec step_errors(map(), String.t() | nil) :: [{atom(), String.t()}]
-  def step_errors(_lists, nil), do: []
+  @doc """
+  The refusals for `lists` (a pipeline's sections) in `tenant_id`:
+  `[{section, message}]`. A `{plugin_id, digest}` in `lent` (a
+  file an import's preview carries and its checks pass) is not refused.
+  """
+  @spec step_errors(map(), String.t() | nil, MapSet.t()) :: [{atom(), String.t()}]
+  def step_errors(lists, tenant_id, lent \\ MapSet.new())
 
-  def step_errors(lists, tenant_id) do
+  def step_errors(_lists, nil, _lent), do: []
+
+  def step_errors(lists, tenant_id, lent) do
     for %{node: node} = entry <- Walk.nodes(lists),
         Node.type(node) == :step,
         {:ok, module} <- [PluginRegistry.fetch(Walk.field(node, "plugin"))],
         function_exported?(module, :pinned_files, 1),
         settings = Walk.fetch_settings(node),
         is_map(settings),
-        digest <- module.pinned_files(settings),
-        message <- missing(tenant_id, module.__plugin__().id, digest),
+        plugin_id = module.__plugin__().id,
+        %{digest: digest} <- module.pinned_files(settings),
+        not MapSet.member?(lent, {plugin_id, digest}),
+        message <- missing(tenant_id, plugin_id, digest),
         do: {entry.section, "step #{entry.label}: #{message}"}
   end
 

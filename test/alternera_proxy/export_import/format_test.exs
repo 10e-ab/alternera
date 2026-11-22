@@ -8,7 +8,7 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
     # its own guide topics, version 12 its notes per plugin, version 13 its
     # registry schemas, version 14 its API definitions.
     test "returns 14" do
-      assert Format.current_version() == 15
+      assert Format.current_version() == 16
     end
   end
 
@@ -30,8 +30,8 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
       assert Format.supported?(11)
       assert Format.supported?(12)
       assert Format.supported?(14)
-      assert Format.supported?(15)
-      refute Format.supported?(16)
+      assert Format.supported?(16)
+      refute Format.supported?(17)
     end
 
     test "returns false for version 0" do
@@ -75,7 +75,7 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
     test "returns error for unsupported higher version" do
       assert {:error, message} = Format.migrate(%{}, 99)
       assert message =~ "Unsupported format version 99"
-      assert message =~ "This system supports up to version 15"
+      assert message =~ "This system supports up to version 16"
       assert message =~ "Please upgrade"
     end
 

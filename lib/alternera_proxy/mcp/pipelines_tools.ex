@@ -1578,10 +1578,15 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
     action :export_pipeline_release, :map do
       description """
-      A release's file as YAML: its pipelines at the pinned revisions and the tests it froze, recorded values masked for you. An import lands it as a ready release. The same as GET /tenants/:tenant_id/pipeline-releases/:id/export.
+      A release's file as YAML: its pipelines at the pinned revisions and the tests it froze, recorded values masked for you. An import lands it as a ready release. The same as GET /tenants/:tenant_id/pipeline-releases/:id/export, except that the uploaded files its steps pin (WebAssembly modules) are left out unless include_files is true: files_left_out names them by digest, and an import needs the tenant to store them.
       """
 
       argument :id, :uuid, allow_nil?: false, description: "The release"
+
+      argument :include_files, :boolean,
+        default: false,
+        description: "Carry the modules' bytes (base64, up to megabytes each) in the YAML"
+
       run fn input, context -> ReleaseApi.export(input.arguments, context) end
     end
 

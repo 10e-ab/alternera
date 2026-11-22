@@ -63,8 +63,13 @@ pinned to it (<<boot-and-supervision>>).
   assistant conversations unused for the installation's retention period
   (<<assistant>>), then enqueues one job per tenant. The per-tenant job deletes acknowledged and
   recovered notifications older than 30 days, prunes old compiled
-  module versions and removes the expired versions of deleted pipelines,
-  mocks and spies (`DeletedVersionPruner`, <<interception>>), but skips
+  module versions, removes the expired versions of deleted pipelines,
+  mocks and spies (`DeletedVersionPruner`, <<interception>>), then removes
+  the uploaded step files (`plugin_files`) nothing refers to any more and
+  stored over 24 hours ago (`PluginFileCleanup`: no pipeline, pipeline
+  version, release, editing draft or recipe row of the tenant holds the
+  digest's 64 hex digits; a failure there is logged and leaves the run's
+  other work standing), but skips
   itself unless the tenant's
   `cleanup_interval_hours` has elapsed since its last successful run, so
   the hourly tick only sets the resolution. The Storage page's button and

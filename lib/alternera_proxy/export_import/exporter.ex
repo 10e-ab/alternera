@@ -13,6 +13,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.ExportImport.Format
   alias AlterneraProxy.ExportImport.Hooks
   alias AlterneraProxy.ExportImport.ReleaseClosure
+  alias AlterneraProxy.ExportImport.StepFiles
   alias AlterneraProxy.OrderedMap
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallTargets
@@ -258,7 +259,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
          "pipelines" => exported
        }
        |> put_contracts(contracts)
-       |> with_requires(with_triggers(pipelines, exported), tenant_id)}
+       |> with_requires(with_triggers(pipelines, exported), tenant_id)
+       |> StepFiles.put_files(pipelines, tenant_id)}
     end
   end
 
@@ -732,7 +734,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
              host_pattern conditions errors when
              priority deadline_ms body_max_bytes over_limit failure_log_level
              access_groups access_proxy_users access_scopes labels parameters context configuration timeout_ms then
-             output path operator value),
+             output path operator value digest),
     tail:
       ~w(branches steps otherwise catches before implementation after on_error tests requires),
     plain: ~w(configuration labels)
@@ -754,6 +756,12 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   written with its keys in reading order rather than alphabetically, and so
   is a release and each pipeline it holds.
   """
+  # The files a single file carries (`StepFiles`) go last, written by
+  # `StepFiles.yaml_section/1` in a shape the importer reads without the
+  # YAML parser, so their bytes do not count against its size limit.
+  def to_yaml(%{"files" => [_ | _] = files} = map),
+    do: to_yaml(Map.delete(map, "files")) <> StepFiles.yaml_section(files)
+
   def to_yaml(%{"resource_type" => "pipeline"} = map), do: pipeline_yaml(map)
 
   def to_yaml(%{"resource_type" => "pipeline_release"} = map) do

@@ -350,7 +350,7 @@ defmodule AlterneraProxy.Plugins.WasmModuleTest do
     assert WasmModule.describe(settings) ==
              "Request: WebAssembly module, json_fields.wasm, sha256:#{String.slice(@json_digest, 0, 8)}…"
 
-    assert WasmModule.pinned_files(settings) == [@json_digest]
+    assert [%{digest: @json_digest}] = WasmModule.pinned_files(settings)
   end
 
   ## Helpers

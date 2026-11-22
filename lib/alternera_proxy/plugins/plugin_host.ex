@@ -195,6 +195,16 @@ defmodule AlterneraProxy.Plugins.PluginHost do
     as: :used_bytes
 
   @impl true
+  defdelegate plugin_files_list(tenant_id, plugin_id),
+    to: AlterneraProxy.Plugins.PluginFiles,
+    as: :list
+
+  @impl true
+  defdelegate plugin_files_reclaim(tenant_id),
+    to: AlterneraProxy.PluginFileCleanup,
+    as: :run
+
+  @impl true
   defdelegate store_get(tenant, name, key), to: PluginStore, as: :get
 
   @impl true

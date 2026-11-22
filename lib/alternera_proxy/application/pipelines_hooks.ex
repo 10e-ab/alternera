@@ -34,9 +34,14 @@ defmodule AlterneraProxy.Application.PipelinesHooks do
     as: :test_uses
 
   @impl true
-  def export_release_yaml(release, scope) do
+  def export_release_yaml(release, scope, include_files?) do
     with {:ok, exported} <- Exporter.export_release(release, scope) do
-      {:ok, Exporter.to_yaml(exported)}
+      {exported, left_out} =
+        if include_files?,
+          do: {exported, []},
+          else: {Map.delete(exported, "files"), Enum.map(exported["files"] || [], & &1["digest"])}
+
+      {:ok, %{yaml: Exporter.to_yaml(exported), files_left_out: left_out}}
     end
   end
 

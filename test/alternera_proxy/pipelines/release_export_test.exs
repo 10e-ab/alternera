@@ -11,7 +11,9 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.ExportImport.Importer
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.ReleaseApi
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Plugin.Provisional.Files
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.Testing.PipelineTest
 
@@ -463,5 +465,67 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
 
     assert with_step =~ stray
     assert Enum.any?(warnings(with_step, ctx.prod, ctx.prod_user), &(&1 =~ stray))
+  end
+
+  describe "an uploaded module a step pins" do
+    @wasm Path.expand(
+            "../../../packages/alternera_plugin_wasm_module/priv/examples/json_fields.wasm",
+            __DIR__
+          )
+
+    test "travels with the release and is stored by its import", ctx do
+      bytes = File.read!(@wasm)
+      digest = :sha256 |> :crypto.hash(bytes) |> Base.encode16(case: :lower)
+
+      {:ok, _} =
+        Files.put(ctx.dev.id, "wasm_module", bytes, %{}, uploaded_by: ctx.dev_user.id)
+
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: ctx.dev.id,
+          name: "Fields",
+          host_pattern: "moved.example.com",
+          implementation: [
+            %{
+              "id" => "fields",
+              "plugin" => "wasm_module",
+              "settings" => %{
+                "module" => %{"digest" => "sha256:" <> digest, "name" => "json_fields.wasm"},
+                "source" => ~s({"out": "in"})
+              }
+            }
+          ]
+        },
+        tenant: ctx.dev.id,
+        actor: ctx.dev_user
+      )
+      |> Ash.create!(tenant: ctx.dev.id)
+
+      {:ok, release} = Releases.create(ctx.dev.id, ctx.dev_user, name: "Moved")
+      {:ok, map} = Exporter.export_release(release, :unmasked)
+      assert [%{"plugin" => "wasm_module", "digest" => "sha256:" <> ^digest}] = map["files"]
+
+      {:ok, prod} = Releases.turn_on(ctx.prod, ctx.prod_user)
+      assert {:ok, results} = import!(Exporter.to_yaml(map), prod, ctx.prod_user)
+      assert results.files.stored == 1
+
+      assert {:ok, %{meta: %{"name" => "json_fields.wasm"}}} =
+               Files.info(prod.id, "wasm_module", digest)
+
+      # Without the bytes (the MCP tool's default): named by digest.
+      context = %{actor: ctx.dev_user, tenant: ctx.dev.id}
+
+      assert {:ok, %{yaml: text, files_left_out: ["sha256:" <> ^digest]}} =
+               ReleaseApi.export(%{id: release.id, include_files: false}, context)
+
+      refute text =~ "files:"
+
+      assert {:ok, %{yaml: whole, files_left_out: []}} =
+               ReleaseApi.export(%{id: release.id}, context)
+
+      assert whole =~ "\nfiles:\n"
+    end
   end
 end

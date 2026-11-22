@@ -137,14 +137,22 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     end
   end
 
-  @doc "The release's file, masked for the caller, which an import lands as a ready release."
+  @doc """
+  The release's file, masked for the caller, which an import lands as a
+  ready release. `include_files: false` leaves out the bytes of the
+  uploaded files its steps pin (WebAssembly modules) and names them by
+  digest in `files_left_out`: an import then needs the tenant to store
+  them already.
+  """
   @spec export(map(), map()) :: result()
-  def export(%{id: id}, context) do
+  def export(%{id: id} = args, context) do
     scope = MaskingAccess.scope(context.actor, context.tenant)
+    include_files? = Map.get(args, :include_files, true) != false
 
     with {:ok, release} <- Releases.get(context.tenant, id, context.actor),
-         {:ok, yaml} <- Hooks.export_release_yaml(release, scope) do
-      {:ok, %{id: id, masked: scope != :unmasked, yaml: yaml}}
+         {:ok, %{yaml: yaml, files_left_out: left_out}} <-
+           Hooks.export_release_yaml(release, scope, include_files?) do
+      {:ok, %{id: id, masked: scope != :unmasked, yaml: yaml, files_left_out: left_out}}
     end
   end
 

@@ -25,7 +25,9 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
     8. its `alternera.uses` section is well formed (`Uses`);
     9. it fits the tenant's share of storage (`max_tenant_bytes`), read
        before it compiles so a tenant at its quota costs no compile, and
-       checked again as it is stored;
+       checked again as it is stored; a file that does not fit first has
+       the tenant's unreferenced files removed (`Files.reclaim/1`) and is
+       measured again;
    10. the tenant has not compiled more than `per_minute` new modules on
        this node in the last minute (a file the tenant stored before is
        taken as it is: it neither compiles here nor counts, and a step
@@ -35,6 +37,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
    12. it is stored (`Files.put/5`).
 
   The rate and the cache are per node.
+
+  An import that carries a module (`Plugin.Provisional.Files`) runs the
+  same: `check_file/2` (1 to 8 without a user) for its preview,
+  `accept/5` as it lands.
   """
 
   require Logger
@@ -94,9 +100,26 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
          :ok <- if(new?, do: room(tenant_id, plugin_id, bytes, settings), else: :ok),
          :ok <- if(new?, do: rate(tenant_id, settings), else: :ok),
          :ok <- if(new?, do: compiled(bytes, digest, tenant_id), else: :ok),
-         {:ok, stored} <- store(tenant_id, plugin_id, user_id, bytes, file, uses, settings) do
+         {:ok, stored} <-
+           store(tenant_id, plugin_id, user_id, {name, bytes}, file, uses, settings) do
       {:ok, %{digest: digest, name: name, size: stored.size, uses: uses, new?: stored.new?}}
     end
+  end
+
+  @doc """
+  The checks on `bytes` that cost nothing, for an import's preview: the
+  switch, the size, the outline and the `alternera.uses` section (1 to 8
+  above, without the user). `:ok` or the refusal `accept/5` would give.
+  """
+  @spec check_file(Language.t(), binary()) :: :ok | {:error, String.t()}
+  def check_file(%Language{} = lang, bytes) when is_binary(bytes) do
+    settings = lang.plugin.upload_settings()
+
+    with :ok <- enabled(settings),
+         :ok <- size(settings, bytes),
+         {:ok, file} <- check(bytes),
+         {:ok, _uses} <- uses(file),
+         do: :ok
   end
 
   defp enabled(%{enabled?: true}), do: :ok
@@ -262,12 +285,16 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
       else: "The module could not be checked; the proxy's log has the reason."
   end
 
-  defp store(tenant_id, plugin_id, user_id, bytes, file, uses, settings) do
-    meta = %{
-      "imports" => Enum.map(file.imports, &"#{&1.module}.#{&1.name}"),
-      "exports" => Enum.map(file.exports, & &1.name),
-      "uses" => Uses.to_map(uses)
-    }
+  # `meta` keeps the name the file was first stored under, for the list
+  # of stored modules a step picks from; each step names it as it likes.
+  defp store(tenant_id, plugin_id, user_id, {name, bytes}, file, uses, settings) do
+    meta =
+      %{
+        "imports" => Enum.map(file.imports, &"#{&1.module}.#{&1.name}"),
+        "exports" => Enum.map(file.exports, & &1.name),
+        "uses" => Uses.to_map(uses)
+      }
+      |> then(&if is_binary(name) and name != "", do: Map.put(&1, "name", name), else: &1)
 
     case Files.put(tenant_id, plugin_id, bytes, meta,
            uploaded_by: user_id,
@@ -287,10 +314,16 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
 
   # The quota read before the compile; `store/7` checks it again under
   # the host's lock.
-  defp room(_tenant_id, _plugin_id, _bytes, %{max_tenant_bytes: nil}), do: :ok
 
-  defp room(tenant_id, plugin_id, bytes, %{max_tenant_bytes: limit}) do
+  defp room(tenant_id, plugin_id, bytes, settings, reclaim? \\ true)
+  defp room(_tenant_id, _plugin_id, _bytes, %{max_tenant_bytes: nil}, _reclaim?), do: :ok
+
+  defp room(tenant_id, plugin_id, bytes, %{max_tenant_bytes: limit} = settings, reclaim?) do
     case Files.used_bytes(tenant_id, plugin_id) do
+      {:ok, used} when used + byte_size(bytes) > limit and reclaim? ->
+        reclaim(tenant_id)
+        room(tenant_id, plugin_id, bytes, settings, false)
+
       {:ok, used} when used + byte_size(bytes) > limit ->
         {:error, no_room(used, limit, bytes)}
 
@@ -300,6 +333,18 @@ defmodule AlterneraProxy.PluginWasmFramework.Upload do
       {:error, message} ->
         Logger.error("Could not count tenant #{tenant_id}'s stored modules: #{message}")
         {:error, "The module could not be stored; try again."}
+    end
+  end
+
+  # Files nothing refers to make room before the quota refuses; a failed
+  # removal leaves the quota's refusal as it is.
+  defp reclaim(tenant_id) do
+    case Files.reclaim(tenant_id) do
+      {:ok, _removed} ->
+        :ok
+
+      {:error, message} ->
+        Logger.error("Could not reclaim tenant #{tenant_id}'s files: #{message}")
     end
   end
 

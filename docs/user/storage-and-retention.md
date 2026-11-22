@@ -177,6 +177,10 @@ stay while a release holds the pipeline, and while the active compiled
 version, or one pinned on a proxy user, was compiled before the
 deletion. With a retention of `0`, or on a disabled tenant, they are
 kept. A pipeline, mock or spy that exists keeps its whole history.
+The same run then removes the modules uploaded into WebAssembly module
+steps that nothing refers to any more (no pipeline, earlier revision,
+release, unsaved edit or recipe uses them) and that were stored more
+than a day ago; **Run Cleanup Now** says how many it removed.
 Passthrough statistics are rolled up hourly and pruned past 30 days. The
 maintenance worker deletes stray rows that belong to a tenant that no
 longer exists.

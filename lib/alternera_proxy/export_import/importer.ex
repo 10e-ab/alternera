@@ -14,7 +14,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.ExportImport.ApiDefinitionImport
-  alias AlterneraProxy.ExportImport.{Archive, Exporter, Format, Hooks, Refusals}
+  alias AlterneraProxy.ExportImport.{Archive, Exporter, Format, Hooks, Refusals, StepFiles}
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinitions
@@ -69,6 +69,13 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # is written (`return_schemas/1`): the schemas are stored by then, and one
   # that failed to import must fail the pipelines that refer to it.
   @file_schemas_key "__file_schemas"
+
+  # The same for the files the file carries (`StepFiles`), in the preview
+  # only: `{plugin_id, digest}` of each one its plugin's checks pass, lent
+  # to the save check (`ValidateSections.import_files_key/0`) so a step
+  # pinning one is not refused as unstored. Apply lends nothing: it
+  # stores each file just before the pipeline that pins it.
+  @file_digests_key "__file_digests"
 
   # Largest YAML file that is parsed. The YAML parser holds some forty times a
   # document's size in memory, and a single-file export inlines bodies of any
@@ -133,6 +140,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
         parsed
         |> Map.put(:left_out, left_out)
         |> lend_schemas(tenant_id, mode)
+        |> lend_files()
         |> preview_access(tenant_id, opts)
         |> preview_picks(tenant_id, mode, opts)
         |> then(&Map.put(&1, :all_settings, &1.settings))
@@ -1146,7 +1154,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
           landed_stale: []
         },
         schemas: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []},
-        api_definitions: ApiDefinitionImport.empty_results()
+        api_definitions: ApiDefinitionImport.empty_results(),
+        files: StepFiles.empty_results()
       }
 
       include_tests = Keyword.get(opts, :include_tests, true)
@@ -1627,7 +1636,19 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp parse_input(<<"PK", 3, 4, _::binary>> = data), do: parse_archive(data)
   defp parse_input(<<"PK", 5, 6, _::binary>> = data), do: parse_archive(data)
 
-  defp parse_input(data) when is_binary(data) and byte_size(data) > @max_yaml_bytes do
+  # A single file's `files` section (`StepFiles.split_yaml/1`) is read
+  # apart, so the module bytes it carries do not count against the YAML
+  # limit.
+  defp parse_input(data) when is_binary(data) do
+    case StepFiles.split_yaml(data) do
+      {:error, message} -> {:error, [message]}
+      {yaml, files} -> parse_yaml(yaml, files)
+    end
+  end
+
+  defp parse_input(_), do: {:error, ["Invalid input: expected binary data"]}
+
+  defp parse_yaml(data, _files) when byte_size(data) > @max_yaml_bytes do
     Logger.warning("Import: YAML file refused, #{byte_size(data)} bytes (max #{@max_yaml_bytes})")
 
     {:error,
@@ -1637,10 +1658,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
      ]}
   end
 
-  defp parse_input(data) when is_binary(data) do
+  defp parse_yaml(data, files) do
     case YamlValues.parse(data) do
       {:ok, parsed} ->
-        {:ok, parsed |> normalize_single() |> renamed_schedules() |> check_documents()}
+        {:ok,
+         parsed
+         |> with_files(files)
+         |> normalize_single()
+         |> renamed_schedules()
+         |> check_documents()}
 
       {:error, reason} ->
         Logger.warning("Import: could not parse the uploaded file: #{inspect(reason)}")
@@ -1648,7 +1674,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end
   end
 
-  defp parse_input(_), do: {:error, ["Invalid input: expected binary data"]}
+  defp with_files(%{} = parsed, [_ | _] = files), do: Map.put(parsed, "files", files)
+  defp with_files(parsed, _files), do: parsed
 
   defp yaml_error(%YamlElixir.ParsingError{line: line, column: column, message: message})
        when is_integer(line) and is_binary(message),
@@ -1707,6 +1734,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
           pipeline_errors ++
           recipe_errors ++ schema_errors ++ definition_errors ++ settings_errors
     }
+    |> carry_files(StepFiles.from_entries(Map.get(archive, :files, %{})))
   end
 
   # YAML carries whatever the author wrote. An archive entry that parses to a
@@ -1884,13 +1912,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
     %{
       format_version: data["format_version"] || 1,
       settings: nil,
-      pipelines: [Map.delete(data, "requires")],
+      pipelines: [Map.drop(data, ["requires", "files"])],
       tests: [],
       recipes: [],
       schemas: [],
       requires: data["requires"],
       errors: []
     }
+    |> carry_files(StepFiles.from_doc(data["files"]))
   end
 
   # A release carries the schemas and API definitions its pipelines refer
@@ -1911,6 +1940,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       requires: data["requires"],
       errors: schema_errors ++ definition_errors
     }
+    |> carry_files(StepFiles.from_doc(data["files"]))
   end
 
   # Routing rules were replaced by pipelines without a compatibility layer.
@@ -1969,6 +1999,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
     }
   end
 
+  # The files the document carries (`StepFiles`), and the errors of
+  # reading them.
+  defp carry_files(parsed, {carried, errors}),
+    do: parsed |> Map.put(:carried_files, carried) |> Map.update!(:errors, &(&1 ++ errors))
+
   defp unrecognised_error(nil),
     do: "Unrecognised file: expected a test, pipeline or tenant_settings export"
 
@@ -2011,6 +2046,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
     {pipeline_summary, pipeline_changes, pipeline_errors} =
       preview_pipelines(parsed.pipelines, tenant_id, mode, opts[:actor], refused)
 
+    # The files the pipelines pin: stored here, carried by the file
+    # (checked as an upload is, without compiling), or missing.
+    {step_files, file_errors} =
+      StepFiles.preview(parsed.pipelines, Map.get(parsed, :carried_files, %{}), tenant_id)
+
     settings_summary =
       if parsed.settings, do: %{update: 1}, else: %{update: 0}
 
@@ -2050,7 +2090,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         parsed.errors ++
         schema_errors ++
         definition_errors ++
-        test_errors ++ pipeline_errors ++ recipe_errors ++ context_read_errors(refused)
+        test_errors ++
+        pipeline_errors ++ file_errors ++ recipe_errors ++ context_read_errors(refused)
 
     changes =
       schema_changes ++ definition_changes ++ test_changes ++ pipeline_changes ++ recipe_changes
@@ -2086,6 +2127,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
         settings: settings_summary
       },
       changes: changes,
+      # The files the pipelines' steps pin (`StepFiles.preview/3`):
+      # `new?` for one the import stores.
+      files: step_files,
       # What the pipelines need of the tenant's variables, against it now:
       # the wizard's forms (`VariableManifest.check/3`).
       variables: variable_items(parsed, tenant_id),
@@ -3262,6 +3306,24 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   defp lend_schemas(parsed, _tenant_id, _mode), do: parsed
 
+  # The preview's: Apply stores each file just before the pipeline that
+  # pins it, so its save finds it stored and nothing is lent.
+  defp lend_files(%{carried_files: carried, pipelines: [_ | _] = pipelines} = parsed)
+       when map_size(carried) > 0 do
+    digests = StepFiles.lendable(pipelines, carried)
+
+    %{
+      parsed
+      | pipelines:
+          Enum.map(pipelines, fn
+            %{} = data -> Map.put(data, @file_digests_key, digests)
+            other -> other
+          end)
+    }
+  end
+
+  defp lend_files(parsed), do: parsed
+
   defp lend_to(%{} = data, bodies), do: Map.put(data, @file_schemas_key, bodies)
   defp lend_to(other, _bodies), do: other
 
@@ -3269,7 +3331,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp return_schemas(%{pipelines: pipelines} = parsed),
     do: %{parsed | pipelines: Enum.map(pipelines, &return_from/1)}
 
-  defp return_from(%{} = data), do: Map.delete(data, @file_schemas_key)
+  defp return_from(%{} = data), do: Map.drop(data, [@file_schemas_key, @file_digests_key])
   defp return_from(other), do: other
 
   defp following_namespaces(parsed) do
@@ -3456,12 +3518,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
     }
 
     refused = context_refusals(pipelines, tenant_id)
+    store_files = step_files_storer(parsed, tenant_id, actor)
 
     {results, written, targets} =
       Enum.reduce(pipelines, {results, [], targets}, fn pipeline_data, {acc, written, targets} ->
         name = pipeline_data["name"]
         existing = find_existing(pipeline_data, existing_by_id, existing_by_name)
         data = remap_calls(pipeline_data, targets)
+
+        acc = store_files.(pipeline_data, acc, written?(refused, name, existing, mode))
 
         case {existing, mode} do
           _refused when is_map_key(refused, name) ->
@@ -3498,6 +3563,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         end
       end)
 
+    results = Map.update!(results, :files, &StepFiles.finish/1)
+
     fix_late_calls(Enum.reverse(written), targets, tenant_id, actor)
     fix_earlier_imports(existing_pipelines, written, targets, tenant_id, actor)
     import_tests(written, targets, tenant_id, actor)
@@ -3508,6 +3575,31 @@ defmodule AlterneraProxy.ExportImport.Importer do
       do: results,
       else: import_triggers(written, tenant_id, actor, results)
   end
+
+  # Stores a pipeline's carried files into the results' `:files`
+  # (`StepFiles.store/5`), as the import's actor, when it is written.
+  defp step_files_storer(parsed, tenant_id, actor) do
+    carried = Map.get(parsed, :carried_files, %{})
+    user_id = if is_map(actor), do: Map.get(actor, :id)
+    user_id = user_id && to_string(user_id)
+
+    fn
+      pipeline_data, acc, true ->
+        Map.update!(acc, :files, &StepFiles.store(pipeline_data, carried, tenant_id, user_id, &1))
+
+      _pipeline_data, acc, false ->
+        acc
+    end
+  end
+
+  # Whether `import_pipelines/5` goes on to write the pipeline: the files
+  # its steps pin are stored just before it is written, since a save
+  # refuses a step whose file the tenant has not stored
+  # (`Pipelines.StoredFileRefs`), and a pipeline the import skips or
+  # refuses stores none.
+  defp written?(refused, name, _existing, _mode) when is_map_key(refused, name), do: false
+  defp written?(_refused, _name, existing, :create_only) when existing != nil, do: false
+  defp written?(_refused, _name, _existing, _mode), do: true
 
   # A written pipeline's `triggers`, matched by name: a new one arrives
   # disabled, one that exists keeps whether it is on
@@ -4274,15 +4366,23 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp pipeline_import_opts(opts),
     do: Keyword.put(opts, :context, ValidateSections.import_context())
 
-  # The file's schemas lent to the save check (`@file_schemas_key`).
-  defp pipeline_import_opts(opts, %{@file_schemas_key => bodies}) do
+  # The file's schemas and carried files lent to the save check
+  # (`@file_schemas_key`, `@file_digests_key`).
+  defp pipeline_import_opts(opts, %{} = data) do
     context =
-      Map.put(ValidateSections.import_context(), ValidateSections.import_schemas_key(), bodies)
+      [
+        {@file_schemas_key, ValidateSections.import_schemas_key()},
+        {@file_digests_key, ValidateSections.import_files_key()}
+      ]
+      |> Enum.reduce(ValidateSections.import_context(), fn {key, context_key}, acc ->
+        case data do
+          %{^key => lent} -> Map.put(acc, context_key, lent)
+          _none -> acc
+        end
+      end)
 
     Keyword.put(opts, :context, context)
   end
-
-  defp pipeline_import_opts(opts, _data), do: pipeline_import_opts(opts)
 
   # nil means "the document does not say"; a default fills it where there is
   # one, and a stated value (false and %{} included) wins over the default.

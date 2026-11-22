@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Plugins.PluginFiles do
 
   Each tenant's files of a plugin are held to `:max_tenant_bytes` when
   the plugin gives one: a new file past it is refused with what is used.
+  Files nothing refers to are removed by `AlterneraProxy.PluginFileCleanup`.
   """
 
   require Ash.Query
@@ -169,6 +170,58 @@ defmodule AlterneraProxy.Plugins.PluginFiles do
       {:error, error} ->
         Logger.error("Could not sum the stored files of tenant #{tenant_id}: #{inspect(error)}")
         {:error, "the tenant's stored files could not be counted"}
+    end
+  end
+
+  @doc """
+  `Plugin.Host.plugin_files_list/2`: the tenant's files of the plugin,
+  newest first, each with `used_in`, the names of the pipelines whose
+  steps pin it now.
+  """
+  def list(tenant_id, plugin_id) do
+    PluginFile
+    |> Ash.Query.filter(plugin_id == ^plugin_id)
+    |> Ash.Query.select([:digest, :size, :meta, :inserted_at, :uploaded_by_id])
+    |> Ash.Query.load(uploaded_by: [:email])
+    |> Ash.Query.sort(inserted_at: :desc)
+    |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, files} ->
+        used_in = used_in(tenant_id, plugin_id)
+
+        {:ok,
+         Enum.map(files, fn file ->
+           file |> shape(:info) |> Map.put(:used_in, Map.get(used_in, file.digest, []))
+         end)}
+
+      {:error, error} ->
+        Logger.error("Could not list tenant #{tenant_id}'s #{plugin_id} files: #{inspect(error)}")
+        {:error, "the stored files could not be listed"}
+    end
+  end
+
+  # The names of the tenant's pipelines whose rows hold each file's
+  # digest, as `AlterneraProxy.PluginFileCleanup` matches them: what uses
+  # it now, not its history. A failed read lists no uses (logged).
+  @used_in_sql """
+  SELECT f.digest, array_agg(p.name ORDER BY p.name)
+  FROM plugin_files f
+  JOIN pipelines p ON p.tenant_id = f.tenant_id AND p::text LIKE '%' || f.digest || '%'
+  WHERE f.tenant_id = $1 AND f.plugin_id = $2
+  GROUP BY f.digest
+  """
+
+  defp used_in(tenant_id, plugin_id) do
+    case Repo.query(@used_in_sql, [Ecto.UUID.dump!(tenant_id), plugin_id]) do
+      {:ok, %{rows: rows}} ->
+        Map.new(rows, fn [digest, names] -> {digest, names} end)
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read which pipelines use tenant #{tenant_id}'s files: #{inspect(error)}"
+        )
+
+        %{}
     end
   end
 

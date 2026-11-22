@@ -8,9 +8,9 @@ defmodule AlterneraProxy.Pipelines.PluginFile do
   SHA-256 of `bytes`, and the same file uploaded twice keeps its first
   row (who uploaded it first, and when). A step pins a file by its digest
   in its settings, so a pipeline revision pins exactly one file. Rows are
-  never changed, and none is removed yet: removing files no revision
-  refers to is later, and each tenant's files of a plugin are held to a
-  quota meanwhile (`Plugins.PluginHost.plugin_file_put/5`).
+  never changed; a row nothing refers to is removed a day after it was
+  stored (`AlterneraProxy.PluginFileCleanup`), and each tenant's files of a
+  plugin are held to a quota (`Plugins.PluginHost.plugin_file_put/5`).
 
   `bytes` is not public: it is read only to run or check the file, by the
   system actor. `meta` is display data the plugin keeps beside the file

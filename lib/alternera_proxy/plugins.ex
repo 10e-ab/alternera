@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Plugins do
     top_level?: true,
     deps: [
       AlterneraProxy,
-      AlterneraProxy.{Pipelines, Proxy, Testing},
+      AlterneraProxy.{Pipelines, PluginFileCleanup, Proxy, Testing},
       AlterneraProxy.Proxy.Streaming.H1Grammar
     ],
     exports: :all
