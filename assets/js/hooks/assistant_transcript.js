@@ -5,8 +5,7 @@
 //
 //   assistant:stream {turn, html} — the answer so far, rendered from markdown
 //     on the server as the finished message is: replaces the content, and
-//     the transcript is scrolled to the bottom unless the user scrolled up
-//     (the LiveOutput hook's rule);
+//     the transcript is scrolled to the bottom unless the user scrolled up;
 //   assistant:reset  {turn}       — the turn's authoritative message row
 //     arrived and renders above: the streamed text is cleared;
 //   assistant:sent   {}           — the message was accepted: the transcript
@@ -16,17 +15,34 @@
 // `time[data-countdown]` in the sidebar shows m:ss until its `datetime`.
 // Those elements are `phx-update="ignore"`, so a re-render keeps the tick.
 
+import { following } from "../assistant_follow.js";
+
 const pad = (n) => String(n).padStart(2, "0");
 
 export default {
   mounted() {
     this.scroller = document.getElementById("assistant-transcript") || this.el;
-    this.userScrolled = false;
+    // Whether new rows scroll the transcript down (`following` in
+    // assistant_follow.js): off when the user scrolls up, on again at the
+    // bottom; the event of the hook's own scroll changes nothing.
+    this.follow = true;
+    this.ownTop = null;
     this.onScroll = () => {
       const s = this.scroller;
-      this.userScrolled = s.scrollHeight - s.scrollTop - s.clientHeight > 30;
+      this.follow = following({
+        follow: this.follow,
+        scrollTop: s.scrollTop,
+        scrollHeight: s.scrollHeight,
+        clientHeight: s.clientHeight,
+        ownTop: this.ownTop,
+      });
     };
     this.scroller.addEventListener("scroll", this.onScroll);
+
+    // The transcript shrinks when the footer below it grows (the queue, a
+    // notice, the message box): keep the bottom in view.
+    this.resizer = new ResizeObserver(() => this.scrollDown());
+    this.resizer.observe(this.scroller);
 
     // The rows, tool cards and permission cards render around this element,
     // which LiveView leaves alone (phx-update="ignore"), so `updated()` never
@@ -42,7 +58,7 @@ export default {
       this.el.textContent = "";
     });
     this.handleEvent("assistant:sent", () => {
-      this.userScrolled = false;
+      this.follow = true;
       this.scrollDown();
     });
 
@@ -55,6 +71,7 @@ export default {
     clearInterval(this.timer);
     if (this.scrollFrame) cancelAnimationFrame(this.scrollFrame);
     if (this.observer) this.observer.disconnect();
+    if (this.resizer) this.resizer.disconnect();
     if (this.scroller) this.scroller.removeEventListener("scroll", this.onScroll);
   },
 
@@ -65,7 +82,9 @@ export default {
     if (this.scrollFrame) return;
     this.scrollFrame = requestAnimationFrame(() => {
       this.scrollFrame = null;
-      if (!this.userScrolled) this.scroller.scrollTop = this.scroller.scrollHeight;
+      if (!this.follow) return;
+      this.scroller.scrollTop = this.scroller.scrollHeight;
+      this.ownTop = this.scroller.scrollTop;
     });
   },
 
