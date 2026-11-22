@@ -43,6 +43,7 @@ defmodule AlterneraProxy.Plugins.WasmModule do
 
   alias AlterneraProxy.Plugins.WasmModule.Editor
   alias AlterneraProxy.PluginWasmFramework.Language
+  alias AlterneraProxy.PluginWasmFramework.Upload
 
   @app :alternera_plugin_wasm_module
   @defaults %{
@@ -115,6 +116,16 @@ defmodule AlterneraProxy.Plugins.WasmModule do
 
   @impl AlterneraProxy.Plugin.Provisional.Files
   def pinned_files(settings), do: Language.pinned_files(settings)
+
+  @impl AlterneraProxy.Plugin.Provisional.Files
+  def check_file(bytes), do: Upload.check_file(language(), bytes)
+
+  @impl AlterneraProxy.Plugin.Provisional.Files
+  def accept_file(tenant_id, user_id, name, bytes),
+    do: Upload.accept(language(), tenant_id, user_id, name, bytes)
+
+  @impl AlterneraProxy.Plugin.Provisional.Files
+  def file_extension, do: "wasm"
 
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def produces_response?(settings), do: Language.produces_response?(settings)

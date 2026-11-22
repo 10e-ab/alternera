@@ -1058,7 +1058,34 @@ session must stick to one node.
   (`Importer.leave_out_named/2`); `nil` leaves nothing out.
   A `routing_rule`
   document or a `rules/` archive entry, written before pipelines, is
-  refused rather than migrated. The exporter covers
+  refused rather than migrated. Format version 16 carries the files a
+  pipeline's steps pin (`Plugin.Provisional.Files`, the WebAssembly
+  module step's modules) next to the pipelines, by digest
+  (`ExportImport.StepFiles`): an archive as `files/<plugin>/<digest>.<ext>`
+  entries, a single pipeline or release file as a top-level `files` list
+  of plugin, `sha256:` digest and base64 bytes, never inside a pipeline's
+  document, so the Text layout and the release compare's diff show only
+  the step's digest and name. `Exporter.to_yaml/1` writes the list last,
+  three lines an entry (`StepFiles.yaml_section/1`), and the importer
+  cuts a trailing section of exactly that shape off before the YAML
+  parser (`StepFiles.split_yaml/1`), so the 10 MB YAML limit applies to
+  the rest; the section itself is held to 100 MB, an archive's limit. A
+  section in any other shape is parsed with the rest. MCP
+  `export_pipeline` leaves the bytes out and names them in
+  `files_left_out`, and so does MCP `export_pipeline_release` unless
+  `include_files` is true (`ReleaseApi.export/2`, whose JSON:API route
+  defaults it to true). On import each carried file must hash to its
+  name; the preview runs the plugin's `check_file/1` on each file a
+  pipeline pins that the tenant lacks, and errors on one neither stored
+  nor carried, naming the step; the preview lends each carried
+  `{plugin_id, digest}` that check passes to the save check
+  (`ValidateSections.import_files_key/0`) as schemas are. Apply lends
+  nothing: just before it writes each pipeline it hands the files that
+  pipeline pins and the tenant lacks to the plugin's `accept_file/4`
+  (the upload's checks, compile, quota, per-tenant rate and switch,
+  `StepFiles.store/5`), so a pipeline it skips or refuses stores none,
+  and a refused file leaves the pipeline that pins it refused by its
+  save. It reports `files` (stored, unchanged, failed). The exporter covers
   tests, pipelines, recipes, registry schemas, API definitions and
   settings only; certificate material is
   deliberately excluded. Input that starts with a ZIP signature is an archive and is
@@ -1075,7 +1102,8 @@ session must stick to one node.
   `settings.yaml`, anything under `pipelines/`, `tests/`, `recipes/`, `schemas/` or
   `api_definitions/`) declared over
   1 MB. The exporter keeps those entries small, since a text body over
-  64 KB and every binary body go to `bodies/`. Both mount
+  64 KB and every binary body go to `bodies/`, and a step's file to
+  `files/`. Both mount
   `Plugs.AuthorizeTenant`, which answers through
   `TenantAccess` like the webhook above and then refuses a disabled
   tenant: the `:tenant_api` pipeline authenticates the key but says

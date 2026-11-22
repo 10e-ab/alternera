@@ -561,7 +561,9 @@ defmodule AlterneraProxyWeb.TenantShow.StorageTab do
         {Map.get(stats, :compiled_versions_deleted, 0), "old compiled version"},
         {Map.get(stats, :source_versions_deleted, 0),
          {"version of a deleted pipeline, mock or spy",
-          "versions of deleted pipelines, mocks and spies"}}
+          "versions of deleted pipelines, mocks and spies"}},
+        {Map.get(stats, :plugin_files_deleted, 0),
+         {"uploaded step file nothing used", "uploaded step files nothing used"}}
       ]
       |> Enum.filter(fn {count, _} -> count > 0 end)
       |> Enum.map(fn {count, noun} -> pluralize(count, noun) end)

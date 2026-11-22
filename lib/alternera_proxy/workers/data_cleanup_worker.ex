@@ -11,7 +11,8 @@ defmodule AlterneraProxy.Workers.DataCleanupWorker do
   pipeline/mock/spy module versions (`AlterneraProxy.CompiledVersionPruner`,
   bounded by the tenant's `compiled_versions_to_keep`) and the versions of
   deleted pipelines, mocks and spies that the tenant's retention has
-  expired (`AlterneraProxy.DeletedVersionPruner`).
+  expired (`AlterneraProxy.DeletedVersionPruner`), then the uploaded step
+  files nothing refers to any more (`AlterneraProxy.PluginFileCleanup`).
 
   ## Manual runs
 
@@ -52,6 +53,7 @@ defmodule AlterneraProxy.Workers.DataCleanupWorker do
   alias AlterneraProxy.Monitoring.CleanupStats
   alias AlterneraProxy.Partition.Period
   alias AlterneraProxy.Partition.UUIDv7
+  alias AlterneraProxy.PluginFileCleanup
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.Telemetry.PipelineMetricSnapshot
   alias AlterneraProxy.Telemetry.SystemMetricSnapshot
@@ -357,8 +359,25 @@ defmodule AlterneraProxy.Workers.DataCleanupWorker do
     # DataCleanupWorker only handles non-partitioned cleanup tasks.
     with {:ok, stats} <- cleanup_old_notifications(tenant, stats),
          {:ok, stats} <- prune_pipeline_metric_snapshots(tenant, stats),
-         {:ok, stats} <- prune_compiled_versions(tenant, stats) do
-      prune_deleted_versions(tenant, stats)
+         {:ok, stats} <- prune_compiled_versions(tenant, stats),
+         {:ok, stats} <- prune_deleted_versions(tenant, stats) do
+      remove_unreferenced_files(tenant, stats)
+    end
+  end
+
+  # After the versions: a file only a pruned version referred to goes in
+  # the same run. A failure is logged there and leaves the rest of the
+  # run's work standing.
+  defp remove_unreferenced_files(tenant, stats) do
+    case PluginFileCleanup.run(tenant.id) do
+      {:ok, %{removed: removed, bytes: bytes}} ->
+        {:ok,
+         stats
+         |> Map.put(:plugin_files_deleted, removed)
+         |> Map.update(:storage_freed_mb, 0.0, &(&1 + bytes / 1_048_576))}
+
+      {:error, _logged} ->
+        {:ok, Map.put(stats, :plugin_files_deleted, 0)}
     end
   end
 

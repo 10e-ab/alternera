@@ -410,14 +410,28 @@ functions, a start function, no memory or more than one, a shared or
 export of the interface, and a malformed `alternera.uses` section. A
 file the tenant stored before is taken without compiling. A new one
 must fit the tenant's quota (`Files.used_bytes/2`, read before the
-compile so a tenant at its quota costs none), counts against the
+compile so a tenant at its quota costs none; a file that does not fit
+first has the tenant's unreferenced files removed, `Files.reclaim/1`,
+and is measured once more), counts against the
 tenant's compiles a minute on this node (an ETS sliding window, read and
 written under a lock per tenant, a tenant's row dropped once its newest
 compile leaves the window; an attempt counts before it compiles, so a
 module that does not compile still counts), compiles, must answer interface version 0 within 5 s,
 and is stored with `Plugin.Provisional.Files.put/5` (the host keeps
 files by tenant, plugin and SHA-256, and refuses a file past the
-tenant's quota). The plugin gives the guards through `upload_settings/0`.
+tenant's quota). The file's `meta` keeps its imports, exports and
+declared parameters for display, and the name it was first stored under
+(`"name"`), which the editor's list of stored modules shows; a step
+names its module as it likes. The plugin gives the guards through
+`upload_settings/0`.
+
+An import that carries a module runs the same checks
+(`Plugin.Provisional.Files`, "Export and import"): `Upload.check_file/2`
+(the switch, the size, the outline and the section, no user and no
+compile) for the preview, `accept/5` as it lands, as the importing user
+and under the step's name for the module. The rate counts imports as
+uploads, so a file bringing more new modules than a minute allows is
+refused past that number and lands on a second import.
 
 A start function is refused because it runs while the module is
 instantiated, before the epoch deadline is armed: a start function
@@ -468,7 +482,11 @@ on import, a step whose digest its tenant has not stored
 (`Plugin.Provisional.Files`'s `pinned_files/1`). A compile that check
 makes on a cache miss counts against no tenant's compiles a minute: it
 needs the digest of a file some tenant stored, and the file was checked
-when it was uploaded.
+when it was uploaded. The host removes a stored file nothing refers to
+a day after it was stored; the pair set and the compiled cache are not
+told, which is harmless: no step can pin the file any more (a save
+needs it stored), so the pair is never asked for, and the cache ages the
+module out as it does any other.
 
 [[wasm-framework-kit]]
 === The kit

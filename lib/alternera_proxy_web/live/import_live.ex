@@ -11,6 +11,7 @@ defmodule AlterneraProxyWeb.ImportLive do
   alias AlterneraProxyWeb.ImportLive.RecordPick
   alias AlterneraProxyWeb.LiveUserAuth
   alias AlterneraProxyWeb.PipelineWriteAccess
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.TestWriteAccess
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
@@ -418,6 +419,33 @@ defmodule AlterneraProxyWeb.ImportLive do
                 </ul>
               </.callout>
             <% end %>
+
+            <%!-- The files the pipelines' steps pin (`ExportImport.StepFiles`):
+                 a module new to the tenant is stored as Apply runs. --%>
+            <div
+              :if={(@preview[:files] || []) != []}
+              id="import-preview-files"
+              class="alternera-card p-4 mb-6"
+            >
+              <h3 class="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-2">
+                Uploaded modules
+              </h3>
+              <ul class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                <li
+                  :for={file <- @preview.files}
+                  id={"import-preview-file-" <> String.slice(file.digest, 0, 12)}
+                >
+                  <span class="font-medium">{file.name || "unnamed module"}</span>
+                  <span class="text-gray-500 dark:text-gray-400">
+                    · {FormatHelpers.format_bytes(file.size)} ·
+                    <span class="font-mono">sha256:{String.slice(file.digest, 0, 8)}…</span>
+                    · {if file.new?,
+                      do: "new to this tenant, stored as the import runs",
+                      else: "stored here already"}
+                  </span>
+                </li>
+              </ul>
+            </div>
 
             <%= if @preview.valid and total_create == 0 and total_update == 0 and
                      total_settings == 0 do %>
@@ -956,6 +984,28 @@ defmodule AlterneraProxyWeb.ImportLive do
                   <li :for={stale <- Map.get(recipe_results, :landed_stale, [])}>
                     Stale: {stale}
                   </li>
+                </ul>
+              </div>
+              <% file_results = @results[:files] || %{} %>
+              <div
+                :if={Enum.any?([:stored, :failed], fn key -> Map.get(file_results, key, 0) > 0 end)}
+                id="import-results-files"
+                class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-sky-500 rounded-lg p-4"
+              >
+                <h3 class="text-sm font-semibold text-sky-700 dark:text-sky-400 mb-2">
+                  Uploaded modules
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                  <p>Stored: {Map.get(file_results, :stored, 0)}</p>
+                  <p>Stored here already: {Map.get(file_results, :unchanged, 0)}</p>
+                  <p>Failed: {Map.get(file_results, :failed, 0)}</p>
+                </div>
+                <ul
+                  :if={Map.get(file_results, :errors, []) != []}
+                  id="import-results-files-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- Map.get(file_results, :errors, [])}>{error}</li>
                 </ul>
               </div>
               <% schema_results = @results[:schemas] || %{} %>

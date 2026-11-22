@@ -584,6 +584,166 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditorTest do
       assert reported() == nil
     end
 
+    test "Use a stored module: beside Pick a module and beside Replace, never read-only" do
+      html = render_module(%{"direction" => "request", "source" => ""})
+      assert [drop] = Regex.run(~r/<div[^>]*id="p-module-drop".*?<\/div>\s*<\/div>/s, html)
+      assert drop =~ ~s(id="p-stored-modules-toggle")
+      assert drop =~ "Use a stored module"
+      refute html =~ ~s(id="p-stored-modules")
+
+      hex = stored()
+      html = render_module(module_settings(hex))
+      assert html =~ ~s(id="p-module-replace")
+      assert html =~ ~s(id="p-stored-modules-toggle")
+
+      html = render_module(module_settings(hex), read_only: true)
+      refute html =~ "p-stored-modules"
+
+      html =
+        render_module(%{"direction" => "request", "source" => ""},
+          read_only: true,
+          stored_modules: {:ok, []}
+        )
+
+      refute html =~ "p-stored-modules"
+    end
+
+    test "the toggle lists the tenant's stored modules as their cards show them" do
+      {:ok, %{digest: old}} =
+        Files.put(@tenant, plugin_id(), "old bytes", %{"uses" => %{}, "name" => "old.wasm"},
+          uploaded_by: "u1"
+        )
+
+      {:ok, %{digest: new}} =
+        Files.put(@tenant, plugin_id(), "new bytes!", %{"uses" => @uses, "name" => "new.wasm"})
+
+      {:ok, %{digest: unnamed}} = Files.put(@tenant, plugin_id(), "no meta", %{})
+
+      settings = module_settings(old)
+
+      {:noreply, socket} = module_event(settings, "stored_modules_toggle", %{})
+      assert {:ok, rows} = socket.assigns.stored_modules
+      assert Enum.map(rows, & &1.hex) |> Enum.sort() == Enum.sort([old, new, unnamed])
+
+      html = render_module(settings, stored_modules: socket.assigns.stored_modules)
+      assert html =~ ~s(id="p-stored-modules")
+
+      row = fn hex ->
+        [row] =
+          Regex.run(~r/<li[^>]*id="p-stored-module-#{String.slice(hex, 0, 12)}".*?<\/li>/s, html)
+
+        row
+      end
+
+      new_row = row.(new)
+      assert new_row =~ "new.wasm"
+      assert new_row =~ "10 bytes"
+      assert new_row =~ "sha256:" <> String.slice(new, 0, 8) <> "…"
+      assert new_row =~ ~s(data-copy-text="sha256:#{new}")
+      assert new_row =~ "Store sessions (get, put)"
+      assert new_row =~ "Pipeline enrich"
+      assert new_row =~ "Not used by any pipeline"
+      assert new_row =~ ~s(id="p-stored-module-#{String.slice(new, 0, 12)}-pick")
+
+      old_row = row.(old)
+      assert old_row =~ "old.wasm"
+      assert old_row =~ "Uploaded by u1"
+      assert old_row =~ "it can only log"
+      assert old_row =~ "Current"
+      refute old_row =~ "-pick"
+
+      assert row.(unnamed) =~ "unnamed module"
+
+      {:noreply, socket} = module_event(settings, "stored_modules_toggle", %{}, socket.assigns)
+      assert socket.assigns.stored_modules == nil
+    end
+
+    test "with nothing stored the list says so" do
+      {:noreply, socket} =
+        module_event(%{"direction" => "request", "source" => ""}, "stored_modules_toggle", %{})
+
+      assert socket.assigns.stored_modules == {:ok, []}
+
+      html =
+        render_module(%{"direction" => "request", "source" => ""},
+          stored_modules: socket.assigns.stored_modules
+        )
+
+      assert html =~ "No modules are stored for this tenant yet."
+    end
+
+    test "picking a stored module pins it as an upload does and closes the list" do
+      {:ok, %{digest: hex}} =
+        Files.put(
+          @tenant,
+          plugin_id(),
+          "picked bytes",
+          %{"uses" => %{"stores" => %{"sessions" => ["get"]}}, "name" => "picked.wasm"},
+          uploaded_by: "u1"
+        )
+
+      settings =
+        module_settings(String.duplicate("c", 64), %{
+          "bindings" => %{
+            "stores" => %{"sessions" => "real_sessions", "gone" => "x"},
+            "secrets" => %{"old" => "y"}
+          }
+        })
+
+      {:noreply, socket} = module_event(settings, "stored_modules_toggle", %{})
+
+      {:noreply, socket} =
+        StepEditor.handle_event(
+          TestModuleLanguage.language(),
+          "stored_module_pick",
+          %{"digest" => hex},
+          socket
+        )
+
+      expected = %{
+        "direction" => "request",
+        "source" => "",
+        "module" => %{"digest" => "sha256:" <> hex, "name" => "picked.wasm"},
+        "bindings" => %{"stores" => %{"sessions" => "real_sessions"}}
+      }
+
+      assert socket.assigns.settings == expected
+      assert reported() == expected
+      assert socket.assigns.stored_modules == nil
+      assert %{info: {:ok, %{size: 12}}, uses: %Uses{}} = socket.assigns.module_meta[hex]
+
+      html = render_module(expected, module_meta: socket.assigns.module_meta)
+      assert html =~ ~s(id="p-module-card")
+      assert html =~ "picked.wasm"
+      assert html =~ "12 bytes"
+    end
+
+    test "the pinned module and a digest not in the open list are not picked" do
+      hex = stored()
+      settings = module_settings(hex)
+
+      {:noreply, socket} = module_event(settings, "stored_modules_toggle", %{})
+
+      for digest <- [hex, String.duplicate("e", 64)] do
+        {:noreply, after_pick} =
+          StepEditor.handle_event(
+            TestModuleLanguage.language(),
+            "stored_module_pick",
+            %{"digest" => digest},
+            socket
+          )
+
+        assert after_pick.assigns.settings == settings
+        assert reported() == nil
+      end
+
+      # Nor with the list closed.
+      {:noreply, _socket} =
+        module_event(settings, "stored_module_pick", %{"digest" => String.duplicate("e", 64)})
+
+      assert reported() == nil
+    end
+
     test "kept_bindings/2 drops undeclared names and empty kinds" do
       {:ok, uses} = Uses.parse([Jason.encode!(%{"pipelines" => ["enrich"]})])
 

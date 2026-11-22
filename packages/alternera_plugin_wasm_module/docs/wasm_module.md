@@ -45,7 +45,8 @@ it with the reason when:
 - its `alternera.uses` section is not well formed;
 - the tenant compiled more new modules in the last minute than the node
   allows (10 unless changed), or its modules would hold more than the
-  tenant's share (256 MB unless changed);
+  tenant's share (256 MB unless changed) even after the modules nothing
+  uses are removed (see [Removing unused modules](#removing-unused-modules));
 - it does not compile, or does not report interface version 0 within
   5 s.
 
@@ -56,6 +57,36 @@ which picks another file; dropping a file on the card replaces the
 module too. Replacing keeps the bindings of the names the new module
 still declares. The Text layout and compare show the module's name and
 digest, never its bytes.
+
+## Using a module stored before
+
+**Use a stored module** lists the modules the tenant has stored, newest
+first: each one's name, size, digest, what it declares, who uploaded it
+and when, and the pipelines whose steps use it now (or that none does).
+Pick one and the step takes it at once, as if you had uploaded the same
+file again: nothing is checked or compiled, since it was when it was
+first stored. The name shown is the one the file was first stored
+under; each step may call it as it likes.
+
+## Export and import
+
+An export carries each step's module with the pipeline, named by its
+digest, and an import checks it and stores it as an upload into the step
+would, with the same limits. A release carries the modules its pipelines
+pin. See [Import and export](import-export.md) for where the modules sit
+in the files and what the preview shows.
+
+## Removing unused modules
+
+A stored module is removed when nothing refers to it: no pipeline, no
+earlier revision of one (so no release), no unsaved edit and no recipe
+uses its digest, and it was stored more than a day ago. That runs with
+the tenant's hourly cleanup (the [**Storage**](app:/tenants/{tenant}?tenants_tab=storage)
+tab's **Run Cleanup Now** too), and at once when a new module does not
+fit the tenant's share. Since every revision of a pipeline is kept, a
+module stays as long as any revision that used it does; what goes in
+practice is a module uploaded and replaced before the pipeline was
+saved, or one whose pipelines were deleted and their history pruned.
 
 ## The configuration
 

@@ -252,6 +252,7 @@ schemas/<name>.yaml    Export all, or the schemas you ticked
 api_definitions/<name>.yaml  Export all, or the API definitions you ticked
 tests/<type>s/<name>.yaml
 bodies/<sha256>.bin
+files/<plugin>/<sha256>.<ext>   modules uploaded into the pipelines' steps
 ```
 
 File names are lower-cased with punctuation replaced; when two
@@ -273,6 +274,35 @@ valid UTF-8 is treated as binary. A single-file YAML export carries only
 inline bodies: a test with a larger or binary body exports with the
 reference and imports without that body, so use the ZIP when those
 bodies matter.
+
+A module uploaded into a WebAssembly module step travels with the
+pipeline, named by its digest: as `files/wasm_module/<sha256>.wasm` in
+a ZIP, and in a single pipeline or release file as a `files` list at the
+end, each entry the plugin, the `sha256:` digest and the bytes in
+base64. The pipeline itself holds only the step's digest and file name,
+as the [Text layout](pipelines.md) shows it. The `files` list is read
+apart from the rest of the file, so the modules do not count against
+the 10 MB limit on a YAML file; up to 100 MB of them travel in one
+file. The assistant's single pipeline and release exports leave the
+bytes out and name the modules they left out (its release export
+carries them when asked to); **Export all**, the release download and
+the API's release export carry them.
+
+On import, each carried module must match its digest. The preview lists
+the modules the pipelines use under **Uploaded modules**, saying which
+are new to the tenant, and checks each new one as an upload into the
+step would, without compiling it. A step whose module the tenant does
+not have and the file does not carry is an error naming the step and
+the digest. Apply then stores each new module as an upload would, just
+before it writes the first pipeline that uses it: the same size limit,
+compile, room in the tenant's share of module storage, uploads per
+minute and switch. A module the tenant has already is taken as it is,
+and a pipeline the import skips (one that exists, under **Create
+only**) stores none. When a file brings more new modules than the
+tenant may compile in a minute, each module past the limit is refused
+and the pipelines that use it are not written; the results say so under
+**Uploaded modules**. The modules stored so far stay, so importing the
+file again a minute later finishes it.
 
 A pipeline file reads in the editor's order: at every level what it is
 (id, description, type or plugin), then when it runs (host pattern and
@@ -627,9 +657,9 @@ under `variables_left`.
 
 ## Format versions
 
-A file carries `format_version: 11`. A file without the field is read as
+A file carries `format_version: 16`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 11. Please upgrade." An older file
+N. This system supports up to version 16. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -687,6 +717,11 @@ is brought up to date as it is read, one version at a time:
 - Version 14 adds the tenant's API definitions, under
   `api_definitions/`, matched by name as schemas are. A file of an
   older version imports none. A pipeline release carries none.
+- Version 15 adds an API definition's examples, and those each of its
+  releases holds.
+- Version 16 adds the modules uploaded into the pipelines' steps, under
+  `files/` or in a `files` list. A file of an older version carries none:
+  a step's module must then be stored in the target tenant already.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

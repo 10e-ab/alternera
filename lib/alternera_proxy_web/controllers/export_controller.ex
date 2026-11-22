@@ -5,7 +5,7 @@ defmodule AlterneraProxyWeb.ExportController do
 
   require Ash.Query
 
-  alias AlterneraProxy.ExportImport.{Archive, Exporter}
+  alias AlterneraProxy.ExportImport.{Archive, Exporter, StepFiles}
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
@@ -75,6 +75,7 @@ defmodule AlterneraProxyWeb.ExportController do
         yaml =
           exported
           |> Exporter.with_requires(Exporter.with_triggers([pipeline], [exported]), tenant_id)
+          |> StepFiles.put_files([pipeline], tenant_id)
           |> Exporter.to_yaml()
 
         send_yaml(conn, yaml, "pipeline-#{sanitize(pipeline.name)}.yaml")

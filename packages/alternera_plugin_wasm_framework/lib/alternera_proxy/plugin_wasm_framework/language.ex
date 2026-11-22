@@ -631,14 +631,19 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
     do: %{"source" => Map.fetch!(starter, side), "reads_body" => true}
 
   @doc """
-  The digests of the stored files a step's settings pin
-  (`Plugin.Provisional.Files.pinned_files/1`): its module's.
+  The stored files a step's settings pin
+  (`Plugin.Provisional.Files.pinned_files/1`): its module's, with the
+  step's name for it.
   """
-  @spec pinned_files(map()) :: [String.t()]
+  @spec pinned_files(map()) :: [AlterneraProxy.Plugin.Provisional.Files.pinned()]
   def pinned_files(settings) do
     case settings["module"] || settings[:module] do
-      %{"digest" => "sha256:" <> hex} -> [hex]
-      _none -> []
+      %{"digest" => "sha256:" <> hex} = module when is_binary(hex) ->
+        name = module["name"]
+        [%{digest: hex, name: if(is_binary(name), do: name)}]
+
+      _none ->
+        []
     end
   end
 

@@ -107,6 +107,17 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   def import_context, do: %{@import_key => true}
 
   @import_schemas_key :import_schemas
+  @import_files_key :import_files
+
+  @doc """
+  The changeset context key under which an import's preview lends the
+  files it carries (a `MapSet` of `{plugin_id, digest}`, each one its
+  plugin's checks pass) to the save check: a step pinning one is not
+  refused as unstored, since Apply stores it just before it writes the
+  pipeline (`ExportImport.StepFiles`).
+  """
+  @spec import_files_key() :: atom()
+  def import_files_key, do: @import_files_key
 
   @doc """
   The changeset context key under which an import preview lends its file's
@@ -328,11 +339,13 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   end
 
   # A step that pins an uploaded file names one the tenant stored
-  # (`StoredFileRefs`), on an import too.
+  # (`StoredFileRefs`), on an import too: there one the file carries
+  # counts (`import_files_key/0`).
   defp check_stored_files(changeset, lists) do
     tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
+    lent = Map.get(changeset.context, @import_files_key, MapSet.new())
 
-    case StoredFileRefs.step_errors(lists, tenant_id) do
+    case StoredFileRefs.step_errors(lists, tenant_id, lent) do
       [] ->
         changeset
 

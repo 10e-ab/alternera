@@ -47,9 +47,13 @@ defmodule AlterneraProxy.Pipelines.Hooks do
   @callback freeze_pipeline_tests(pipeline_ids :: [String.t()], tenant_id :: String.t()) ::
               {:ok, %{String.t() => [map()]}} | {:error, term()}
 
-  @doc "`ExportImport.Exporter.export_release/2` as YAML: a release's file."
-  @callback export_release_yaml(release :: map(), scope :: term()) ::
-              {:ok, String.t()} | {:error, term()}
+  @doc """
+  `ExportImport.Exporter.export_release/2` as YAML: a release's file.
+  With `include_files?` false the uploaded files its steps pin are left
+  out of it and named by digest in `files_left_out`.
+  """
+  @callback export_release_yaml(release :: map(), scope :: term(), include_files? :: boolean()) ::
+              {:ok, %{yaml: String.t(), files_left_out: [String.t()]}} | {:error, term()}
 
   @doc "See `c:invalidate_variable_cache/1`."
   def invalidate_variable_cache(tenant_id), do: impl().invalidate_variable_cache(tenant_id)
@@ -58,8 +62,9 @@ defmodule AlterneraProxy.Pipelines.Hooks do
   def freeze_pipeline_tests(pipeline_ids, tenant_id),
     do: impl().freeze_pipeline_tests(pipeline_ids, tenant_id)
 
-  @doc "See `c:export_release_yaml/2`."
-  def export_release_yaml(release, scope), do: impl().export_release_yaml(release, scope)
+  @doc "See `c:export_release_yaml/3`."
+  def export_release_yaml(release, scope, include_files?),
+    do: impl().export_release_yaml(release, scope, include_files?)
 
   @doc """
   `Testing.AssertionSchemas.test_uses/1`: `{name, use}` for each registry

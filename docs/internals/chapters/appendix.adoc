@@ -205,7 +205,7 @@ that parent could then call its siblings.
 | Kernel, `Proxy`, and in that order each other; `Testing.Assertions` the Kernel alone; `Testing` also `Telemetry` and `Conformance`
 
 | Above them
-| `Search`, `ExportImport`, `CompiledVersionPruner`, `DeletedVersionPruner`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
+| `Search`, `ExportImport`, `CompiledVersionPruner`, `DeletedVersionPruner`, `PluginFileCleanup`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
 | what each one lists
 
 | Web
@@ -241,6 +241,9 @@ connection count, and only `Workers` and the web layer call it. It reaches the
 proxy with a plain dep, so it needs no hook. `CompiledVersionPruner` is a
 one-module boundary for the same reason, and `DeletedVersionPruner` one
 that needs the Kernel alone: it reads the version tables by name.
+`PluginFileCleanup` is the same, reading the tables that can name an
+uploaded step file by name; `Plugins` (the host's `reclaim`) and
+`Workers` call it.
 
 A helper that needs nothing above the Kernel lives in it, and `Proxy` calls
 down to it: `HeaderUtils`, `HttpUtils`, `OrderedMap`, `VariablePlaceholders`

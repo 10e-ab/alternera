@@ -11,9 +11,12 @@ module path and an empty starter, and every callback is
 upload card and the binding rows; the configuration's colouring is the
 colocated hook `.WasmModuleConfigMode`, a JSON stream parser registered
 as the `wasm_module_config` mode. The plugin implements
-`Plugin.Provisional.Files`: `pinned_files/1` answers the step's digest,
-which the proxy checks against the tenant's stored files when a pipeline
-is saved or imported.
+`Plugin.Provisional.Files`: `pinned_files/1` answers the step's digest
+and its name for the module, which the proxy checks against the
+tenant's stored files when a pipeline is saved or imported;
+`check_file/1` and `accept_file/4` are `Upload.check_file/2` and
+`Upload.accept/5`, which an import runs on a module it carries
+(<<wasm-module-plugin-transfer>>); `file_extension/0` is `wasm`.
 
 `upload_settings/0` reads the node's guards from the application env of
 `:alternera_plugin_wasm_module`, which `config/runtime.exs` sets from
@@ -28,7 +31,8 @@ keeps.
 
 The proxy keeps the files in `Pipelines.PluginFile` (`plugin_files`):
 one row per tenant, plugin and SHA-256, the first upload kept (an
-upsert that changes nothing), never changed and never removed yet.
+upsert that changes nothing), never changed, and removed once nothing
+refers to it (<<wasm-module-plugin-removal>>).
 `Plugins.PluginFiles` writes a row as the uploading user, so the
 resource's policy (a tenant admin, as for a pipeline, or a super admin
 where the licence allows the bypass) decides, and refuses a write with no
@@ -43,6 +47,60 @@ be counted refuses the upload. Anyone who may
 edit the tenant's pipelines may upload: the module runs in the same
 sandbox as a JavaScript step, with the same memory and time limits, and
 reaches only what its section declares and the step binds.
+
+The step editor's **Use a stored module** lists the tenant's stored
+modules (`Files.list/2`, the host's `plugin_files_list/2`: newest first,
+no bytes, each with `used_in`, the names of the pipelines whose rows hold
+its digest now, read with the same substring match as removal). A pick
+pins the digest and the name the file was first stored under
+(`meta["name"]`), as a finished upload does, keeping the bindings the
+module still declares; it compiles and counts nothing, since the file is
+the tenant's already.
+
+[[wasm-module-plugin-transfer]]
+==== Export and import
+
+A module travels with its pipeline, by digest (`ExportImport.StepFiles`,
+xref:index.adoc#programmatic-surfaces[programmatic surfaces]): `files/wasm_module/<digest>.wasm`
+in an archive, a `files` list (plugin, `sha256:` digest, base64 bytes)
+in a single pipeline or release file. The pipeline's document keeps only
+`module: {digest, name}`, so the Text layout, the release compare's text
+diff and the import picks show a changed module as a changed digest and
+name, never its bytes; `describe/1` (the cards) shows the name and the
+short digest. A release pins its pipelines' revisions, so its export
+carries the modules those revisions pin.
+
+An import checks each carried file against its digest, runs
+`check_file/1` on each module a pipeline pins that the tenant lacks for
+the preview and lends the ones it passes to the save check. Apply lends
+nothing: just before it writes each pipeline it runs `accept_file/4` on
+the modules that pipeline pins and the tenant lacks: the upload's
+checks, compile, quota, rate (an import counts as uploads) and switch,
+as the importing user. A pipeline the import skips stores none, and one
+whose module is refused is refused by its save. A single file's `files`
+list is read apart from its YAML, so an 8 MiB module (some 11 MB of
+base64) fits past the 10 MB YAML limit. A module neither stored nor carried is a preview error
+naming the step and the digest.
+
+[[wasm-module-plugin-removal]]
+==== Removal
+
+`AlterneraProxy.PluginFileCleanup` removes a tenant's stored files that
+nothing refers to and that were stored more than 24 hours ago: no row of
+the tenant's pipelines, pipeline versions, releases, editing drafts (the
+log included) or recipes' `pipeline_text` holds the digest's 64 hex
+digits. Every run of exactly 64 hex digits is read out of each row's
+text, one pass per table, and only when the tenant has a file old
+enough to go. That is deliberately wide: a digest found anywhere keeps
+the file longer, never removes one in use.
+Every revision of an existing pipeline is a version, so a module stays
+while any revision that pinned it does, and a release pins versions that
+`DeletedVersionPruner` keeps; tests, mocks and spies hold no step
+settings. It runs in the tenant's data cleanup after the version
+pruner, and through `Files.reclaim/1` when an upload or import does not
+fit the quota. A module picked from the stored list in an editor and
+removed before the save makes the save refuse the step, naming the
+digest; uploading it again stores it anew.
 
 [[wasm-module-plugin-example]]
 ==== The example and the test module

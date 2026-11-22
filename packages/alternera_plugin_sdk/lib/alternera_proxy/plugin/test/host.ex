@@ -596,6 +596,19 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   end
 
   @impl true
+  def plugin_files_list(tenant_id, plugin_id) do
+    {:ok,
+     for {{^tenant_id, ^plugin_id, _d}, file} <- files() do
+       file |> Map.delete(:bytes) |> Map.put(:used_in, [])
+     end
+     |> Enum.sort_by(& &1.inserted_at, {:desc, DateTime})}
+  end
+
+  # The stand-in has no pipelines to refer to its files, so it keeps them.
+  @impl true
+  def plugin_files_reclaim(_tenant_id), do: {:ok, %{removed: 0, bytes: 0}}
+
+  @impl true
   def plugin_file_get(tenant_id, plugin_id, digest, what) do
     found =
       Enum.find_value(files(), fn

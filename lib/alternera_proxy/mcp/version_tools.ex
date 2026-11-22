@@ -5,7 +5,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
 
   use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
-  alias AlterneraProxy.ExportImport.{Archive, Exporter, Importer, VersionCompare}
+  alias AlterneraProxy.ExportImport.{Archive, Exporter, Importer, StepFiles, VersionCompare}
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
@@ -232,7 +232,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
     end
 
     action :export_pipeline, :map do
-      description "Export a single pipeline as YAML."
+      description "Export a single pipeline as YAML. The uploaded files its steps pin (WebAssembly modules) are not in the text: files_left_out names them by digest, and export_all carries them."
 
       argument :pipeline_id, :uuid do
         allow_nil? false
@@ -254,7 +254,10 @@ defmodule AlterneraProxy.Mcp.VersionTools do
               |> Exporter.export_pipeline(nil, nil, scope: scope, triggers: :read)
               |> Exporter.to_yaml()
 
-            {:ok, %{yaml: yaml, name: rule.name}}
+            # The files its steps pin stay out of a text meant to be read
+            # (`StepFiles`): named, so an import elsewhere knows what it
+            # needs. Export all's archive carries them.
+            {:ok, %{yaml: yaml, name: rule.name, files_left_out: StepFiles.digests([rule])}}
 
           {:error, error} ->
             Logger.error("MCP export_pipeline failed: #{inspect(error)}")

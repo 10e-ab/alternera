@@ -95,6 +95,18 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
       (`%{"digest" => "sha256:<hex>", "name" => <file name>}`), keeping
       the `bindings` of the parameters it still declares; a refusal is
       shown in its own words and changes nothing.
+    * **Use a stored module** (`<prefix>-stored-modules-toggle`, beside
+      **Pick a module** and beside **Replace**, `stored_modules_toggle`)
+      opens a list of the modules the tenant stores for this plugin
+      (`<prefix>-stored-modules`, read with `Files.list/2` as it opens,
+      newest first), one row each (`<prefix>-stored-module-<12 hex>`): the
+      name the file was first stored under, its size, the short digest
+      with a copy button, what it declares, who uploaded it and when, and
+      the pipelines that pin it now. **Use** (`…-pick`,
+      `stored_module_pick`) pins that module as a finished upload does,
+      keeping the bindings it still declares, with no upload, check or
+      compile: the tenant stores it already. The module the step pins
+      now is marked **Current** and cannot be picked.
     * **What it uses** (`<prefix>-bindings`): one row per parameter the
       module declares (`Uses.params/1`, from the compiled module on this
       node, else from the declaration stored with the file), each with a
@@ -206,6 +218,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
       |> assign_new(:module_checking, fn -> nil end)
       |> assign_new(:module_error, fn -> nil end)
       |> assign_new(:module_meta, fn -> %{} end)
+      |> assign_new(:stored_modules, fn -> nil end)
       |> assign_new(:tenant_names, fn -> nil end)
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
       |> assign_new(:editor_src, fn -> static_path(socket, "/assets/js/lua_editor.js") end)
@@ -457,6 +470,41 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
   def handle_event(%Language{step_module?: true}, "module_error_dismiss", _params, socket),
     do: {:noreply, assign(socket, :module_error, nil)}
 
+  # **Use a stored module**: the tenant's stored modules, read as the list
+  # opens; closed again by the same button.
+  def handle_event(%Language{step_module?: true} = lang, "stored_modules_toggle", _params, socket) do
+    if socket.assigns[:stored_modules] do
+      {:noreply, assign(socket, :stored_modules, nil)}
+    else
+      {:noreply,
+       assign(socket, :stored_modules, stored_modules(lang, socket.assigns[:tenant_id]))}
+    end
+  end
+
+  # A stored module picked from the list: pinned as a finished upload is.
+  def handle_event(
+        %Language{step_module?: true} = lang,
+        "stored_module_pick",
+        %{"digest" => hex},
+        socket
+      ) do
+    current = module_hex(settings(socket.assigns.settings))
+
+    with {:ok, rows} <- socket.assigns[:stored_modules] || :closed,
+         %{} = row <- Enum.find(rows, &(&1.hex == hex)),
+         true <- hex != current do
+      socket = assign(socket, :stored_modules, nil)
+      pin_module(lang, hex, row.name, {:ok, row.info}, row.uses, socket)
+    else
+      _other ->
+        Logger.warning(
+          "#{lang.name} editor ignored stored_module_pick of sha256:#{hex}: not a pickable row of the open list"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
   # A parameter's picker: `<prefix>-bind-<kind>-<name>`, a blank value
   # unbinding it.
   def handle_event(%Language{step_module?: true} = lang, "bind", params, socket) do
@@ -641,16 +689,23 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
 
   # The accepted module pinned by digest under its file name, keeping the
   # bindings of the parameters it still declares.
-  defp accepted_module(lang, accepted, info, socket) do
-    hex = accepted.digest
+  defp accepted_module(lang, accepted, info, socket),
+    do: pin_module(lang, accepted.digest, accepted.name, info, accepted.uses, socket)
+
+  # A module the tenant stores pinned by digest under `name`, keeping the
+  # bindings of the parameters it still declares (none when what it
+  # declares is not known), with what is known of it for the card: a
+  # finished upload and a module picked from the stored ones alike.
+  defp pin_module(lang, hex, name, info, uses, socket) do
     settings = settings(socket.assigns.settings)
+    kept = if uses, do: kept_bindings(settings["bindings"], uses), else: %{}
 
     settings =
       settings
-      |> Map.put("module", %{"digest" => "sha256:" <> hex, "name" => accepted.name})
-      |> put_bindings(kept_bindings(settings["bindings"], accepted.uses))
+      |> Map.put("module", %{"digest" => "sha256:" <> hex, "name" => name})
+      |> put_bindings(kept)
 
-    meta = %{info: info_result(lang, hex, info), uses: accepted.uses}
+    meta = %{info: info_result(lang, hex, info), uses: uses}
 
     socket =
       socket
@@ -682,12 +737,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
 
     if is_binary(hex) and not Map.has_key?(socket.assigns.module_meta, hex) do
       info = stored_info(lang, socket.assigns.tenant_id, hex)
-
-      uses =
-        case UploadedModules.lookup(hex) do
-          {:ok, entry} -> entry.uses
-          :miss -> stored_uses(lang, hex, info)
-        end
+      uses = known_uses(lang, hex, info)
 
       assign(
         socket,
@@ -700,6 +750,65 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
   end
 
   defp module_meta(socket, _lang), do: socket
+
+  # What a stored module declares: from the compiled module on this node,
+  # else from the declaration stored with the file.
+  defp known_uses(lang, hex, info) do
+    case UploadedModules.lookup(hex) do
+      {:ok, entry} -> entry.uses
+      :miss -> stored_uses(lang, hex, info)
+    end
+  end
+
+  # The tenant's stored modules of this plugin, newest first, each as the
+  # list shows it and as a pick pins it; `{:error, sentence}` when they
+  # cannot be read.
+  defp stored_modules(lang, tenant_id) when is_binary(tenant_id) do
+    case Files.list(tenant_id, plugin_id(lang)) do
+      {:ok, files} ->
+        {:ok, Enum.map(files, &stored_module_row(lang, &1))}
+
+      {:error, message} ->
+        Logger.error(
+          "#{lang.name} editor could not list tenant #{tenant_id}'s stored modules: #{message}"
+        )
+
+        {:error, "The stored modules could not be read."}
+    end
+  end
+
+  defp stored_modules(lang, _tenant_id) do
+    Logger.warning("#{lang.name} editor cannot list stored modules: no tenant")
+    {:error, "The step's tenant is not known, so its stored modules cannot be listed."}
+  end
+
+  defp stored_module_row(lang, file) do
+    info = Map.delete(file, :used_in)
+    meta = if is_map(file[:meta]), do: file.meta, else: %{}
+    uses = known_uses(lang, file.digest, {:ok, info})
+
+    %{
+      hex: file.digest,
+      name: stored_name(meta),
+      size: file[:size],
+      uploaded_by: file[:uploaded_by],
+      inserted_at: file[:inserted_at],
+      used_in: file[:used_in] || [],
+      uses: uses,
+      uses_words: uses && Enum.map(Uses.params(uses), &param_words/1),
+      info: info
+    }
+  end
+
+  defp stored_name(meta) do
+    case Map.get(meta, "name") || Map.get(meta, :name) do
+      name when is_binary(name) and name != "" -> name
+      _none -> "unnamed module"
+    end
+  end
+
+  defp param_words({kind, name, nil}), do: Uses.label(kind) <> " " <> name
+  defp param_words({kind, name, ops}), do: "#{Uses.label(kind)} #{name} (#{Enum.join(ops, ", ")})"
 
   defp stored_info(_lang, nil, _hex), do: {:error, "no tenant"}
 
@@ -1442,6 +1551,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
       params: params,
       checking: assigns.module_checking,
       error: assigns.module_error,
+      stored: assigns[:stored_modules],
       messages: messages,
       binding_messages: Enum.map(other_messages, &elem(&1, 1)),
       max_bytes: lang.plugin.upload_settings().max_bytes,
@@ -1541,13 +1651,16 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
           <p class="text-xs text-gray-600 dark:text-gray-300">
             Drop a compiled .wasm module here, or pick one.
           </p>
-          <label
-            id={"#{@prefix}-module-pick"}
-            for={@upload.ref}
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer"
-          >
-            Pick a module
-          </label>
+          <div class="flex flex-wrap items-center justify-center gap-2">
+            <label
+              id={"#{@prefix}-module-pick"}
+              for={@upload.ref}
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer"
+            >
+              Pick a module
+            </label>
+            <.stored_modules_toggle prefix={@prefix} open={@stored != nil} myself={@myself} />
+          </div>
           <p class="text-xs text-gray-500 dark:text-gray-300">
             At most {Upload.format_bytes(@max_bytes)}.
           </p>
@@ -1610,14 +1723,17 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
               </span>
             </p>
           </div>
-          <label
-            :if={@uploading?}
-            id={"#{@prefix}-module-replace"}
-            for={@upload.ref}
-            class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer shrink-0"
-          >
-            Replace
-          </label>
+          <div :if={not @read_only} class="flex flex-wrap items-center justify-end gap-2 shrink-0">
+            <.stored_modules_toggle prefix={@prefix} open={@stored != nil} myself={@myself} />
+            <label
+              :if={@uploading?}
+              id={"#{@prefix}-module-replace"}
+              for={@upload.ref}
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm cursor-pointer"
+            >
+              Replace
+            </label>
+          </div>
         </div>
         <.callout
           :if={@info == :not_found}
@@ -1635,6 +1751,14 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
           What is stored of this module could not be read.
         </p>
       </div>
+
+      <.stored_modules_list
+        :if={@stored != nil and not @read_only}
+        prefix={@prefix}
+        stored={@stored}
+        current={@hex}
+        myself={@myself}
+      />
 
       <div
         :for={entry <- @entries}
@@ -1778,6 +1902,142 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
           <li :for={message <- @binding_messages}>{message}</li>
         </ul>
       </div>
+    </div>
+    """
+  end
+
+  attr(:prefix, :string, required: true)
+  attr(:open, :boolean, required: true)
+  attr(:myself, :any, required: true)
+
+  # Opens and closes the list of the tenant's stored modules.
+  defp stored_modules_toggle(assigns) do
+    ~H"""
+    <button
+      type="button"
+      id={"#{@prefix}-stored-modules-toggle"}
+      phx-click="stored_modules_toggle"
+      phx-target={@myself}
+      aria-expanded={to_string(@open)}
+      aria-controls={"#{@prefix}-stored-modules"}
+      class="alternera-btn alternera-btn-outline alternera-btn-sm"
+    >
+      <.icon name="hero-archive-box" class="w-4 h-4" /> Use a stored module
+    </button>
+    """
+  end
+
+  attr(:prefix, :string, required: true)
+  attr(:stored, :any, required: true)
+  attr(:current, :string, default: nil)
+  attr(:myself, :any, required: true)
+
+  # The tenant's stored modules, each as the module's card shows it, with
+  # **Use** to pin it; the pinned one marked Current.
+  defp stored_modules_list(assigns) do
+    ~H"""
+    <div
+      id={"#{@prefix}-stored-modules"}
+      class="rounded border border-gray-200 dark:border-gray-700 p-2 space-y-2"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-medium text-gray-700 dark:text-gray-300">Stored modules</span>
+        <button
+          type="button"
+          id={"#{@prefix}-stored-modules-close"}
+          phx-click="stored_modules_toggle"
+          phx-target={@myself}
+          class="alternera-icon-btn"
+          aria-label="Close the stored modules"
+        >
+          <.icon name="hero-x-mark" class="w-4 h-4" />
+        </button>
+      </div>
+      <%= case @stored do %>
+        <% {:error, sentence} -> %>
+          <p id={"#{@prefix}-stored-modules-error"} class="text-xs text-red-600 dark:text-red-400">
+            {sentence}
+          </p>
+        <% {:ok, []} -> %>
+          <p id={"#{@prefix}-stored-modules-empty"} class="text-xs text-gray-500 dark:text-gray-300">
+            No modules are stored for this tenant yet.
+          </p>
+        <% {:ok, rows} -> %>
+          <ul class="divide-y divide-gray-200 dark:divide-gray-700">
+            <li
+              :for={row <- rows}
+              id={"#{@prefix}-stored-module-#{String.slice(row.hex, 0, 12)}"}
+              data-current={row.hex == @current && "true"}
+              class="flex items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
+            >
+              <div class="min-w-0 space-y-0.5">
+                <p class="text-sm font-medium text-gray-900 dark:text-gray-100 break-all">
+                  <.icon
+                    name="hero-cube"
+                    class="w-4 h-4 inline -mt-0.5 mr-1 text-gray-500 dark:text-gray-400"
+                  />{row.name}
+                </p>
+                <p class="flex flex-wrap items-center gap-x-2 text-xs text-gray-600 dark:text-gray-300">
+                  <span :if={is_integer(row.size)}>{Upload.format_bytes(row.size)}</span>
+                  <span class="inline-flex items-center gap-1">
+                    <code class="font-mono" title={"sha256:#{row.hex}"}>{short_digest(row.hex)}</code>
+                    <.copy_button
+                      id={"#{@prefix}-stored-module-#{String.slice(row.hex, 0, 12)}-copy"}
+                      text={"sha256:#{row.hex}"}
+                      title="Copy the module's digest"
+                    />
+                  </span>
+                </p>
+                <p class="text-xs text-gray-600 dark:text-gray-300">
+                  <span class="font-medium">What it uses:</span>
+                  <%= cond do %>
+                    <% row.uses_words == nil -> %>
+                      not known here.
+                    <% row.uses_words == [] -> %>
+                      no stores, pipelines, variables or secrets; it can only log.
+                    <% true -> %>
+                      {Enum.join(row.uses_words, ", ")}
+                  <% end %>
+                </p>
+                <p
+                  :if={row.uploaded_by || uploaded_at(row.inserted_at)}
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  <span :if={row.uploaded_by}>Uploaded by {row.uploaded_by}</span>
+                  <span :if={uploaded_at(row.inserted_at)}>
+                    {if row.uploaded_by, do: "on", else: "Uploaded"} {uploaded_at(row.inserted_at)}
+                  </span>
+                </p>
+                <p :if={row.used_in != []} class="text-xs text-gray-600 dark:text-gray-300">
+                  Used in: {Enum.join(row.used_in, ", ")}
+                </p>
+                <p :if={row.used_in == []} class="text-xs text-gray-500 dark:text-gray-400 italic">
+                  Not used by any pipeline
+                </p>
+              </div>
+              <%= if row.hex == @current do %>
+                <.badge
+                  id={"#{@prefix}-stored-module-#{String.slice(row.hex, 0, 12)}-current"}
+                  color="gray"
+                  class="shrink-0"
+                >
+                  Current
+                </.badge>
+              <% else %>
+                <button
+                  type="button"
+                  id={"#{@prefix}-stored-module-#{String.slice(row.hex, 0, 12)}-pick"}
+                  phx-click="stored_module_pick"
+                  phx-value-digest={row.hex}
+                  phx-target={@myself}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm shrink-0"
+                >
+                  Use
+                </button>
+              <% end %>
+            </li>
+          </ul>
+      <% end %>
     </div>
     """
   end
