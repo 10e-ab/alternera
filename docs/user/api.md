@@ -113,7 +113,8 @@ more than one, and the number of days (up to 365) after it.
 `POST /api/auth/api-keys` trades an email and password for a new key,
 with no browser: what the [command-line client](cli.md)'s `login` does.
 It takes `email`, `password`, `tenant` (the key's tenant, by id, slug or
-name), `name` (default *alternera cli*) and `expires_in_days` (default
+name, among the tenants you are in; a value shaped like an id is read as
+an id), `name` (default *alternera cli*) and `expires_in_days` (default
 90, at most 365), and answers the key once:
 
 ```json

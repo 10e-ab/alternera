@@ -44,7 +44,8 @@ enough to start. A first installation has no key and no user to sign in
 with but its super admin; mint one at the
 [server's console](api.md#creating-an-api-key).
 
-Every command takes `--context`, `--tenant` (a name, slug or id),
+Every command takes `--context`, `--tenant` (a name, slug or id; a
+value shaped like an id is read as one),
 `-o table|json|yaml` and `--yes`. A command that changes or deletes
 something asks first, and refuses without a terminal unless `--yes` is
 given.
