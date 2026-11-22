@@ -217,6 +217,58 @@ defmodule AlterneraProxy.Pipelines.RunnerJsonDocTest do
     end
   end
 
+  # The response phase starts afresh (`fresh_phase/1`) but keeps what the
+  # request phase noted, and a response step's read of the request body
+  # counts for the request side.
+  test "the response phase keeps the request side's record and adds its own reads to it" do
+    request = run(readers(1), order(7))
+    assert_received {:read, {:ok, 7}, _shared?}
+    assert request.exchange.body_index.request == %{setting: "auto", built: "json"}
+
+    response = fn exchange, on_send ->
+      pipeline =
+        Runner.prepare_pipeline(
+          %{id: "p", name: "Docs", on_receive: [], on_send: on_send, on_error: []},
+          %{tenant_id: "t", pipeline_id: "p", pipeline_name: "Docs"}
+        )
+
+      Runner.run_body([pipeline], :response_body, ~s({"ok":true}), "application/json", exchange)
+    end
+
+    # Nothing on the response side reads the request: its record stands.
+    append = %{
+      "plugin" => "set",
+      "settings" => %{
+        "values" => [%{"to" => %{"in" => "response_body", "path" => "more"}, "value" => "1"}]
+      }
+    }
+
+    result = response.(request.exchange, [append])
+    assert result.exchange.body_index.request == %{setting: "auto", built: "json"}
+
+    # A request phase that built nothing, then a response step that reads
+    # a path of the request body: the request side records the index.
+    request = run([step(BodyWriter, 0, %{})], order(8))
+    assert request.exchange.body_index.request == %{setting: "auto", built: "none"}
+
+    copy = %{
+      "plugin" => "set",
+      "settings" => %{
+        "values" => [
+          %{
+            "to" => %{"in" => "response_body", "path" => "seen"},
+            "from" => %{"in" => "request_body", "path" => "order.id"}
+          }
+        ]
+      }
+    }
+
+    result = response.(request.exchange, [copy])
+    assert Jason.decode!(result.body)["seen"] == 8
+    assert result.exchange.body_index.request == %{setting: "auto", built: "json"}
+    assert %{setting: "auto"} = result.exchange.body_index.response
+  end
+
   test "the strongest setting of the matched pipelines applies: always, then off, then auto" do
     pipelines = fn values -> Enum.map(values, &%{request_body_index: &1}) end
 
