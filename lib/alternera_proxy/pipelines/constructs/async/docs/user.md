@@ -125,7 +125,8 @@ site, needs `proxy_user_id`: without it the step fails with
 
 - **Time.** A run ends at `run_timeout_ms`, 10 seconds when left empty
   and at most 600 seconds. The run's time is not taken from this
-  pipeline's deadline.
+  pipeline's deadline. The step's own **Timeout** under **Policy** bounds
+  only the step, which starts the run and goes on.
 - **How many at once.** A tenant has at most its
   [**Async runs**](tenant-settings.md#async-runs) setting's runs in
   flight on each proxy node, 50 unless changed, and `max_parallel` limits

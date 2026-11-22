@@ -220,8 +220,10 @@ No Configuration step runs for a source, so each is set here. The calls
 go out as the trigger's proxy user. A poll asks for at most ten
 messages, waits up to 20 seconds for the first (less where the
 trigger's **Long poll wait** says, in whole seconds), and hides each for the
-trigger's hold, at most SQS's 12 hours; how many a poll asks for and how
-long the hold is are in
+trigger's hold. SQS keeps a message hidden for at most 12 hours, more
+than any trigger's hold: the longest is 2 hours 30 minutes 30 seconds (a
+15-minute timeout for each of ten messages, and 30 seconds to settle).
+How many a poll asks for and how long the hold is are in
 [Polls, holds and pauses](pipeline-triggers.md#polls-holds-and-pauses). It runs the
 pipeline once per message, then deletes a message the pipeline answered
 with a 2xx, and makes any other visible again after its retry time,

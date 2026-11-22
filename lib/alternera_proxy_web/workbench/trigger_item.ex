@@ -66,6 +66,7 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.BodySteps
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Pipeline
@@ -74,6 +75,7 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
   alias AlterneraProxy.Pipelines.Triggers.Source
   alias AlterneraProxy.Pipelines.Triggers.Timing
   alias AlterneraProxy.Pipelines.Triggers.Validate
+  alias AlterneraProxy.Settings
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor.PluginSettingsGroup
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
@@ -224,6 +226,39 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
     end
   end
 
+  defp follow_stored(%{trigger: trigger} = state, current_user) do
+    case read_trigger(trigger.id, state.tenant_id, current_user) do
+      {:ok, stored} ->
+        follow_enabled(state, stored.enabled)
+
+      # Deleted elsewhere: a Save says so.
+      {:error, :not_found} ->
+        state
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} Could not read trigger #{trigger.id} again in tenant #{state.tenant_id}: " <>
+            inspect(error)
+        )
+
+        state
+    end
+  end
+
+  defp follow_enabled(%{saved_form: saved, form: form, trigger: trigger} = state, enabled) do
+    stored = to_string(enabled)
+
+    form =
+      if form["enabled"] == saved["enabled"], do: Map.put(form, "enabled", stored), else: form
+
+    %{
+      state
+      | trigger: %{trigger | enabled: enabled},
+        saved_form: Map.put(saved, "enabled", stored),
+        form: form
+    }
+  end
+
   @impl Workbench.Item
   def key(%{tenant_id: tenant_id, trigger: nil, kind: kind, for_pipeline: nil}),
     do: key(tenant_id, {:new, kind})
@@ -263,6 +298,17 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
   @impl Workbench.Item
   def handle_info({:trigger_item, key, state, effects}, %{key: key}, _ctx),
     do: {:ok, state, effects}
+
+  # The tenant's triggers changed (switched on or off on the Triggers tab,
+  # saved by an agent): a saved trigger's tab reads its Enabled again, so
+  # the switch follows one made elsewhere, unless it was changed here.
+  def handle_info({:triggers_changed, tenant_id}, %{state: %{trigger: %Trigger{}} = state}, ctx) do
+    if to_string(tenant_id) == to_string(state.tenant_id) do
+      {:ok, follow_stored(state, ctx.current_user), []}
+    else
+      :unhandled
+    end
+  end
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
 
@@ -365,7 +411,8 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
       for_pipeline: for_pipeline,
       pipelines: pipelines,
       proxy_users: proxy_users,
-      pipeline_served: nil
+      pipeline_served: nil,
+      pipeline_body: nil
     }
     |> refresh_source()
     |> refresh_served()
@@ -383,7 +430,43 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
     served =
       if id in [nil, ""], do: {id, true}, else: {id, CallTargets.served?(tenant_id, id)}
 
-    %{state | pipeline_served: served}
+    state
+    |> Map.put(:pipeline_served, served)
+    |> Map.put(:pipeline_body, body_effect(state, id))
+  end
+
+  # What a source trigger's runs make of each message's body when the
+  # tenant has body transformations off (`BodySteps.affected/2`): `:refuse`
+  # fails every message `body_unavailable`, retried until the setting is
+  # on; `:bypass` skips the pipeline's body steps. Nil while the setting is
+  # on, for a schedule (its run has no body), or for a pipeline without a
+  # body step. Read with the served flag, on every change and every tick,
+  # the pipeline only while the setting is off.
+  defp body_effect(%{kind: :source, tenant_id: tenant_id} = state, id)
+       when id not in [nil, ""] do
+    if Settings.body_transformations_enabled?(tenant_id),
+      do: nil,
+      else: read_body_effect(state, id)
+  end
+
+  defp body_effect(_state, _id), do: nil
+
+  defp read_body_effect(%{tenant_id: tenant_id}, id) do
+    case Ash.get(Pipeline, id, tenant: tenant_id, authorize?: false) do
+      {:ok, pipeline} ->
+        BodySteps.affected(tenant_id, [pipeline])[to_string(pipeline.id)]
+
+      {:error, %Ash.Error.Invalid{errors: [%Ash.Error.Query.NotFound{} | _]}} ->
+        nil
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} Could not read pipeline #{id} of tenant #{tenant_id} for its body steps: " <>
+            inspect(error)
+        )
+
+        nil
+    end
   end
 
   # The picked source's settings and standing, read again only when the
@@ -748,7 +831,13 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
   defp proxy_user_suggestions(users) do
     Enum.map(users, fn user ->
       notes = [user.display_name, if(not user.granted?, do: "not granted to pipelines")]
-      %{value: user.name, description: notes |> Enum.reject(&is_nil/1) |> Enum.join(" · ")}
+
+      %{
+        value: user.name,
+        description: notes |> Enum.reject(&is_nil/1) |> Enum.join(" · "),
+        # Found by the display name too: the name is often generated.
+        search: user.display_name
+      }
     end)
   end
 
@@ -993,7 +1082,7 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
             {acc, [ErrorMessage.human(error) | rest]}
 
           field ->
-            message = ErrorMessage.field_message(error)
+            message = ErrorMessage.field_message(in_form_units(error))
             {Map.update(acc, field, [message], &(&1 ++ [message])), rest}
         end
       end)
@@ -1008,6 +1097,20 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
   end
 
   defp field_errors(error), do: {%{}, ErrorMessage.human(error)}
+
+  # An error on a field stored in ms but typed in seconds (`@form_field`)
+  # names its limits in seconds, as the field reads: "less than or equal to
+  # 900", not 900000.
+  defp in_form_units(%{field: field, vars: vars} = error)
+       when is_map_key(@form_field, field) and is_list(vars) do
+    %{error | vars: Enum.map(vars, fn {key, value} -> {key, ms_as_seconds(value)} end)}
+  end
+
+  defp in_form_units(error), do: error
+
+  defp ms_as_seconds(ms) when is_integer(ms) and rem(ms, 1000) == 0, do: div(ms, 1000)
+  defp ms_as_seconds(ms) when is_integer(ms), do: ms / 1000
+  defp ms_as_seconds(value), do: value
 
   defp error_field(%{field: field}) when is_atom(field) and not is_nil(field) do
     Map.get(@form_field, field, to_string(field))
@@ -1147,6 +1250,7 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
         pipeline_suggestions: pipeline_suggestions(state.pipelines),
         pipeline_error: name_error(state.form, state.errors, "pipeline", "pipeline"),
         pipeline_unserved?: match?({_id, false}, state.pipeline_served),
+        pipeline_body: Map.get(state, :pipeline_body),
         proxy_user_suggestions: proxy_user_suggestions(state.proxy_users),
         proxy_user_error: name_error(state.form, state.errors, "proxy_user", "proxy user"),
         modes: @schedule_modes,
@@ -1240,6 +1344,21 @@ defmodule AlterneraProxyWeb.Workbench.TriggerItem do
                 >
                   <:title>The proxy does not serve this pipeline</:title>
                   It is disabled, or, where the tenant uses releases, not in an active release yet. Every run fails until it is.
+                </.callout>
+                <.callout
+                  :if={@pipeline_body && is_nil(@pipeline_error)}
+                  id={@dom_prefix <> "pipeline-body"}
+                  kind={:warning}
+                  size={:sm}
+                  class="mt-2"
+                >
+                  <:title>Body transformations are off for this tenant</:title>
+                  <span :if={@pipeline_body == :refuse}>
+                    This pipeline has body steps, which fail with body_unavailable: every message's run fails and the message is retried until the tenant's Allow body transformations is on.
+                  </span>
+                  <span :if={@pipeline_body == :bypass}>
+                    This pipeline's body steps are skipped (Over the limit: Bypass): its runs never see a message's body until the tenant's Allow body transformations is on.
+                  </span>
                 </.callout>
               </div>
               <div>

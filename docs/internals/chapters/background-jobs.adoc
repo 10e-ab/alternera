@@ -312,6 +312,11 @@ run is a task under `AlterneraProxy.TaskSupervisor`
 
 `Triggers.run_now/1` casts `:run_now` to this node's runner, or
 broadcasts `{:run_now, id}` for the coordinator of the node that runs it.
+A trigger that is off has no runner: its one run starts on this node,
+under `AlterneraProxy.TaskSupervisor`. No `max_parallel` bounds it, so the
+task holds `{:run_once, id}` in the triggers' registry while it runs and
+a second Run now meanwhile is refused. `State.flush/5` writes its result
+as a runner's, keeping the runs-in-row counts the state holds.
 It refuses a source trigger, which runs when a message arrives, and a
 consumer's runner ignores the cast.
 

@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
 
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.Trigger
+  alias AlterneraProxy.Pipelines.Triggers
   alias AlterneraProxy.Pipelines.Triggers.Coordinator
   alias AlterneraProxy.Pipelines.Triggers.Lease
   alias AlterneraProxy.Pipelines.Triggers.Run
@@ -804,6 +805,50 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
       check.() -> :ok
       attempts == 0 -> flunk("the runner never got there")
       true -> Process.sleep(20) && wait_until(check, attempts - 1)
+    end
+  end
+
+  describe "Run now" do
+    # A trigger that is off has no runner: Run now runs it once on this
+    # node and writes its state as a runner would, so it can be tried
+    # before it is switched on.
+    test "runs a trigger that is off once and writes its state", ctx do
+      previous = Application.get_env(:alternera_proxy, :pipeline_triggers_enabled)
+      Application.put_env(:alternera_proxy, :pipeline_triggers_enabled, true)
+
+      on_exit(fn ->
+        Application.put_env(:alternera_proxy, :pipeline_triggers_enabled, previous)
+      end)
+
+      trigger = trigger!(ctx, callee(ctx, [return_step("")]), %{record_runs: false})
+      refute trigger.enabled
+
+      assert :ok = Triggers.run_now(trigger)
+
+      wait_until(fn -> match?({:ok, _}, Ash.get(TriggerState, trigger.id, authorize?: false)) end)
+      state = Ash.get!(TriggerState, trigger.id, authorize?: false)
+      assert %{started: 1, failures_in_row: 0} = state
+      assert state.done + state.empty == 1
+      assert [_one] = state.last_runs
+      refute Runner.whereis(trigger.id)
+    end
+
+    # No max_parallel bounds an off trigger's run, so a Run now while one
+    # is going (its key held here, as the run's task holds it) is refused.
+    test "refuses a second run of a trigger that is off while one is going", ctx do
+      previous = Application.get_env(:alternera_proxy, :pipeline_triggers_enabled)
+      Application.put_env(:alternera_proxy, :pipeline_triggers_enabled, true)
+
+      on_exit(fn ->
+        Application.put_env(:alternera_proxy, :pipeline_triggers_enabled, previous)
+      end)
+
+      trigger = trigger!(ctx, callee(ctx, [return_step("")]), %{record_runs: false})
+      {:ok, _owner} = Registry.register(Runner.registry(), {:run_once, trigger.id}, nil)
+
+      assert {:error, message} = Triggers.run_now(trigger)
+      assert message =~ "still going"
+      assert {:error, _none} = Ash.get(TriggerState, trigger.id, authorize?: false)
     end
   end
 end

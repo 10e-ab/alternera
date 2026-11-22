@@ -55,7 +55,9 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
   (for a caller that encodes once and shares it between many inputs). An
   entry may also be a map `%{value: ..., label: ..., description: ...}`:
   the label (default: the value) is shown, with the description on a line
-  under it. In `"template"` mode an entry with `literal: true` is written
+  under it. A `search` text is matched too, after the value: an entry
+  whose value is a generated name is found by the name people know it by
+  (a proxy user by its display name). In `"template"` mode an entry with `literal: true` is written
   as its value, not as a `${value}` reference.
   The inner block renders inside the wrapper, after the input.
 
@@ -375,7 +377,14 @@ defmodule AlterneraProxy.Plugin.Editor.SuggestInput do
             if (query === null) return;
             if (lower === query && !this.reference()) return;
             if (taken.has(lower)) return;
-            const match = fuzzy(lower, query);
+            // An entry found by other words too (a proxy user's display name
+            // beside its generated username) ranks after every match of its
+            // value, and is shown unmarked.
+            const match =
+              fuzzy(lower, query) ||
+              (suggestion.search && fuzzy(suggestion.search.toLowerCase(), query)
+                ? { tier: 3, score: 0, indices: [] }
+                : null);
             if (match) ranked.push({ suggestion, order, ...match });
           });
 

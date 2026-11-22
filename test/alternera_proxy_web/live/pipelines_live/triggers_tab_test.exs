@@ -101,6 +101,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
 
   defp reload(trigger), do: Ash.get!(Trigger, trigger.id, authorize?: false)
 
+  @body_step %{
+    "id" => "append",
+    "plugin" => "transform",
+    "settings" => %{"actions" => [%{"action" => "append", "value" => "!"}]}
+  }
+
+  # The tenant's Allow body transformations switched off, and a pipeline
+  # with a body step, which then fails with body_unavailable.
+  defp body_reader!(ctx) do
+    off =
+      ctx.tenant
+      |> Ash.Changeset.for_update(:update, %{body_transformations_enabled: false},
+        authorize?: false
+      )
+      |> Ash.update!(authorize?: false)
+
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(off.id, off)
+
+    insert_pipeline(%{
+      tenant_id: ctx.tenant.id,
+      name: "Body reader",
+      private: true,
+      before: [@body_step]
+    })
+  end
+
   defp set_timezone(user, zone) do
     Ash.update!(user, %{timezone: zone}, action: :update_preferences, authorize?: false)
   end
@@ -354,7 +380,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
 
       {:ok, view, _html} = live(ctx.conn, @tab_path)
 
-      assert has_element?(view, "#{row(trigger)} [data-col-id=timing]", "0 6 * * * (Etc/UTC)")
+      assert has_element?(view, "#{row(trigger)} [data-col-id=timing]", "0 6 * * *")
+      # The cron's zone on a line of its own, where the cell does not cut it.
+      assert has_element?(view, "#pipelines-trigger-zone-#{trigger.id}", "in Etc/UTC")
       assert has_element?(view, "#pipelines-trigger-next-#{trigger.id}", "15:00:00")
       assert has_element?(view, "#pipelines-trigger-next-#{trigger.id}", "(JST)")
 
@@ -409,6 +437,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
       refute reload(trigger).enabled
       assert has_element?(view, "#pipelines-triggers-error")
       assert has_element?(view, "#pipelines-trigger-enabled-#{trigger.id}[aria-checked=false]")
+    end
+
+    test "a consumer whose body steps cannot run is marked, a schedule is not", ctx do
+      pipeline = body_reader!(ctx)
+      consumer = consumer!(ctx, %{pipeline_id: pipeline.id, name: "reads"})
+      schedule = trigger!(ctx, %{pipeline_id: pipeline.id, name: "ticks"})
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(view, "#pipelines-trigger-body-#{consumer.id}", "Body steps fail")
+      refute has_element?(view, "#pipelines-trigger-body-#{schedule.id}")
     end
 
     test "Run now on an unlicensed install says why", ctx do
@@ -491,6 +529,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
       view
       |> form("#p0-trigger-form", %{"trigger_form" => params})
       |> render_change()
+    end
+
+    test "warns that a consumer's pipeline cannot run its body steps", ctx do
+      pipeline = body_reader!(ctx)
+      trigger = consumer!(ctx, %{pipeline_id: pipeline.id, name: "reads"})
+      view = mount_workbench(ctx.conn, TriggerItem.key(ctx.tenant.id, trigger.id))
+
+      assert has_element?(view, "#p0-trigger-pipeline-body", "body_unavailable")
+
+      # Another pipeline, without body steps, has no warning.
+      change(view, %{"pipeline_name" => ctx.pipeline.name})
+      refute has_element?(view, "#p0-trigger-pipeline-body")
+    end
+
+    # A switch on the Triggers tab, or an agent's save, reaches an open
+    # editor of the trigger (`{:triggers_changed, tenant_id}`); a switch
+    # changed in the editor itself is kept.
+    test "the Enabled switch follows the trigger switched elsewhere", ctx do
+      trigger = trigger!(ctx)
+      view = mount_workbench(ctx.conn, TriggerItem.key(ctx.tenant.id, trigger.id))
+      refute has_element?(view, "#p0-trigger-enabled[checked]")
+
+      {:ok, on} = Ash.update(trigger, %{enabled: true}, authorize?: false)
+      assert has_element?(view, "#p0-trigger-enabled[checked]")
+
+      change(view, %{"enabled" => "false"})
+      {:ok, _on_again} = Ash.update(on, %{description: "touched"}, authorize?: false)
+      refute has_element?(view, "#p0-trigger-enabled[checked]")
     end
 
     test "creates a trigger with an input and takes its key", ctx do
@@ -803,10 +869,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
       assert has_element?(reopened, "#p0-trigger-poll-wait ~ p", "waits at most 1000 ms")
       assert reload(trigger).poll_wait_ms == 1_000
 
+      # The limit is named in seconds, as the field is typed.
       change(reopened, %{"poll_wait_s" => "90"})
       reopened |> element("#wb-trigger-save") |> render_click()
-      assert has_element?(reopened, "#p0-trigger-poll-wait ~ p", "less than or equal to")
+      assert has_element?(reopened, "#p0-trigger-poll-wait ~ p", "less than or equal to 60")
+      refute has_element?(reopened, "#p0-trigger-poll-wait ~ p", "60000")
       assert reload(trigger).poll_wait_ms == 1_000
+
+      change(reopened, %{"poll_wait_s" => "1", "timeout_s" => "5000"})
+      reopened |> element("#wb-trigger-save") |> render_click()
+      assert has_element?(reopened, "#p0-trigger-timeout ~ p", "less than or equal to 900")
+      refute has_element?(reopened, "#p0-trigger-timeout ~ p", "900000")
+      change(reopened, %{"timeout_s" => "60"})
 
       change(reopened, %{"poll_wait_s" => ""})
       reopened |> element("#wb-trigger-save") |> render_click()

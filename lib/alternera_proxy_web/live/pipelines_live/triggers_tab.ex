@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
 
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.BodySteps
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Trigger
   alias AlterneraProxy.Pipelines.Triggers
@@ -50,6 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
   alias AlterneraProxy.Pipelines.Triggers.Source
   alias AlterneraProxy.Pipelines.Triggers.State
   alias AlterneraProxy.Pipelines.Triggers.Timing
+  alias AlterneraProxy.Settings
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -69,6 +71,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
      |> assign(:triggers, [])
      |> assign(:states, %{})
      |> assign(:pipeline_names, %{})
+     |> assign(:pipeline_bodies, %{})
      |> assign(:upcoming, %{})
      |> assign(:upcoming_warned, MapSet.new())
      |> assign(:expanded, MapSet.new())
@@ -243,30 +246,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
     end
   end
 
+  defp run_now(%{assigns: %{licensed: false}} = socket, trigger) do
+    Logger.warning("#{@log} Run now of #{trigger.id} refused: :pipeline_triggers unlicensed")
+
+    assign(
+      socket,
+      :error,
+      "#{trigger.name} cannot run: triggers run only where the pipeline triggers feature is licensed."
+    )
+  end
+
   defp run_now(socket, trigger) do
-    cond do
-      not socket.assigns.licensed ->
-        Logger.warning("#{@log} Run now of #{trigger.id} refused: :pipeline_triggers unlicensed")
+    case Triggers.run_now(trigger) do
+      :ok ->
+        socket |> assign(:error, nil) |> put_flash(:info, "#{trigger.name} starts a run")
 
-        assign(
-          socket,
-          :error,
-          "#{trigger.name} cannot run: triggers run only where the pipeline triggers feature is licensed."
-        )
-
-      not trigger.enabled ->
-        Logger.warning("#{@log} Run now of #{trigger.id} refused: the trigger is off")
-        assign(socket, :error, "#{trigger.name} is off: switch it on to run it.")
-
-      true ->
-        case Triggers.run_now(trigger) do
-          :ok ->
-            socket |> assign(:error, nil) |> put_flash(:info, "#{trigger.name} starts a run")
-
-          {:error, message} ->
-            Logger.warning("#{@log} Run now of #{trigger.id} refused: #{message}")
-            assign(socket, :error, "#{trigger.name} cannot run now: #{message}")
-        end
+      {:error, message} ->
+        Logger.warning("#{@log} Run now of #{trigger.id} refused: #{message}")
+        assign(socket, :error, "#{trigger.name} cannot run now: #{message}")
     end
   end
 
@@ -294,7 +291,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
   # -- loading ----------------------------------------------------------------
 
   defp load(%{assigns: %{tenant_id: tenant_id}} = socket) when not is_binary(tenant_id) do
-    socket |> assign(:triggers, []) |> assign(:states, %{}) |> assign(:pipeline_names, %{})
+    socket
+    |> assign(:triggers, [])
+    |> assign(:states, %{})
+    |> assign(:pipeline_names, %{})
+    |> assign(:pipeline_bodies, %{})
   end
 
   defp load(socket) do
@@ -317,6 +318,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
     |> assign(:triggers, triggers)
     |> assign(:states, load_states(tenant_id, user, socket.assigns.states))
     |> assign(:pipeline_names, pipeline_names(tenant_id, user, triggers))
+    |> assign(:pipeline_bodies, pipeline_bodies(tenant_id, user, triggers))
     |> put_upcoming()
   end
 
@@ -411,6 +413,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
     end
   end
 
+  # What the tenant's body transformations being off makes of each source
+  # trigger's pipeline (`BodySteps.affected/2`): `:refuse`, every message
+  # fails `body_unavailable` and is retried; `:bypass`, the body steps are
+  # skipped. Read only while the setting is off; a schedule's run has no
+  # body, so its pipeline is left out.
+  defp pipeline_bodies(tenant_id, user, triggers) do
+    ids = for %{mode: :source, pipeline_id: id} <- triggers, uniq: true, do: id
+
+    if ids == [] or Settings.body_transformations_enabled?(tenant_id) do
+      %{}
+    else
+      Pipeline
+      |> Ash.Query.filter(id in ^ids)
+      |> Ash.read(actor: user, tenant: tenant_id)
+      |> case do
+        {:ok, pipelines} ->
+          BodySteps.affected(tenant_id, pipelines)
+
+        {:error, error} ->
+          Logger.error(
+            "#{@log} Could not read the consumed pipelines of tenant #{tenant_id} for " <>
+              "their body steps: #{inspect(error)}"
+          )
+
+          %{}
+      end
+    end
+  end
+
   # -- render ---------------------------------------------------------------
 
   @impl true
@@ -492,7 +523,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
       <.alternera_expandable_table
         :if={@triggers != []}
         id="pipelines-triggers-table"
-        rows={trigger_rows(@triggers, @states, @pipeline_names, @upcoming)}
+        rows={trigger_rows(@triggers, @states, @pipeline_names, @pipeline_bodies, @upcoming)}
         row_id={& &1.id}
         row_label={& &1.trigger.name}
         expanded_ids={@expanded}
@@ -540,6 +571,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
           >
             {row.trigger.pipeline_id}
           </span>
+          <.alternera_badge
+            :if={row.body}
+            id={"pipelines-trigger-body-#{row.id}"}
+            color={if(row.body == :refuse, do: "amber", else: "gray")}
+            title={body_title(row.body)}
+          >
+            {if(row.body == :refuse, do: "Body steps fail", else: "Body steps skipped")}
+          </.alternera_badge>
         </:col>
         <:col :let={row} label="Timing">
           <div class="flex items-center gap-1 min-w-0 whitespace-nowrap">
@@ -547,8 +586,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
               {mode_label(row.trigger.mode)}
             </.alternera_badge>
             <span class="truncate text-gray-700 dark:text-gray-300" title={timing(row.trigger)}>
-              {timing(row.trigger)}
+              {timing_head(row.trigger)}
             </span>
+          </div>
+          <%!-- A cron's zone on a line of its own: beside the badge and the
+               expression it was cut off. --%>
+          <div
+            :if={row.trigger.mode == :cron}
+            id={"pipelines-trigger-zone-#{row.id}"}
+            class="text-xs text-gray-500 dark:text-gray-300 truncate"
+            title={row.trigger.timezone}
+          >
+            in {row.trigger.timezone}
           </div>
           <div
             :if={row.next_run}
@@ -645,7 +694,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
 
   # One table row per trigger, with its state, its pipeline's name and, for
   # a consumer, its message counters in words and its health.
-  defp trigger_rows(triggers, states, pipeline_names, upcoming) do
+  defp trigger_rows(triggers, states, pipeline_names, pipeline_bodies, upcoming) do
     Enum.map(triggers, fn trigger ->
       state = Map.get(states, trigger.id)
 
@@ -654,6 +703,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
         trigger: trigger,
         state: state,
         pipeline_name: Map.get(pipeline_names, trigger.pipeline_id),
+        body: if(trigger.mode == :source, do: pipeline_bodies[to_string(trigger.pipeline_id)]),
         next_run: Map.get(upcoming, trigger.id),
         messages: if(trigger.mode == :source, do: message_counts(state)),
         health: if(trigger.mode == :source, do: consumer_health(trigger, state))
@@ -958,6 +1008,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
     |> Enum.reject(&is_nil/1)
     |> Enum.join(", ")
   end
+
+  defp body_title(:refuse),
+    do:
+      "Body transformations are off for this tenant: the pipeline's body steps fail with body_unavailable, so every message's run fails and the message is retried until the setting is on"
+
+  defp body_title(:bypass),
+    do:
+      "Body transformations are off for this tenant: the pipeline's body steps are skipped, so its runs never see a message's body"
+
+  # What the row shows beside the badge: a cron's expression alone, its
+  # zone going on the line under it.
+  defp timing_head(%{mode: :cron, cron: cron}), do: cron
+  defp timing_head(trigger), do: timing(trigger)
 
   defp batch_text(nil), do: nil
   defp batch_text(batch), do: "#{batch} per poll"
