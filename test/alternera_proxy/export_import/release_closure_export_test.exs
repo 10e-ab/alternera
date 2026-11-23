@@ -195,10 +195,11 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosureExportTest do
     schema!(ctx.dev, "shop/Order", %{"type" => "object"})
     definition!(ctx)
 
-    pipeline!(ctx.dev, ctx.dev_user, %{
-      "plugin" => "validate_api",
-      "settings" => %{"api_definition" => "Shop", "api_definition_version" => "^1.0"}
-    })
+    naming =
+      pipeline!(ctx.dev, ctx.dev_user, %{
+        "plugin" => "validate_api",
+        "settings" => %{"api_definition" => "Shop", "api_definition_version" => "^1.0"}
+      })
 
     {_release, yaml} = export!(ctx)
     missing = "API definition Shop: left out, but this tenant has none of that name"
@@ -217,14 +218,14 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosureExportTest do
       assert Ash.read!(Pipeline, tenant: ctx.prod.id, authorize?: false) == []
     end
 
-    # Without its pipelines nothing names it; with one here it is not missing.
-    {:ok, preview} =
-      Importer.validate(yaml, ctx.prod.id,
-        leave_out_api_definitions: ["Shop"],
-        include_pipelines: false
-      )
+    # Without its pipelines, or the one that names it unticked, nothing
+    # names it; with one here it is not missing.
+    for opts <- [[include_pipelines: false], [leave_out: [to_string(naming.id)]]] do
+      {:ok, preview} =
+        Importer.validate(yaml, ctx.prod.id, [leave_out_api_definitions: ["Shop"]] ++ opts)
 
-    refute Enum.any?(preview.errors, &(&1 =~ missing))
+      refute Enum.any?(preview.errors, &(&1 =~ missing)), inspect(preview.errors)
+    end
 
     {:ok, _here} =
       ApiDefinition.create(

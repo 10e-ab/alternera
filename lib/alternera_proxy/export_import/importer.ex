@@ -675,7 +675,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # on `parsed.errors`, which a preview lists and Apply refuses.
   defp refuse_missing_definitions(parsed, left_out, tenant_id, opts) do
     left_out_names = for %{"name" => name} <- left_out.api_definitions, do: name
-    users = definition_users(parsed, left_out_names, opts)
+    users = definition_users(parsed, left_out_names, tenant_id, opts)
 
     errors =
       for name <- StepSettings.unknown_names(tenant_id, users |> Map.keys() |> Enum.sort()) do
@@ -686,19 +686,45 @@ defmodule AlterneraProxy.ExportImport.Importer do
     if errors == [], do: parsed, else: %{parsed | errors: parsed.errors ++ errors}
   end
 
+  # The file's pipelines without those `:leave_out` names, keyed as
+  # `pick_pipelines/5` keys them. Every one when the tenant's pipelines
+  # cannot be read (logged by `tenant_pipelines/1`): the pick step then
+  # refuses the import anyway.
+  defp kept_pipelines(parsed, tenant_id, opts) do
+    pipelines = for %{} = pipeline <- Map.get(parsed, :pipelines) || [], do: pipeline
+
+    case Keyword.get(opts, :leave_out, []) do
+      [] ->
+        pipelines
+
+      keys ->
+        leave_out = MapSet.new(keys)
+
+        case tenant_pipelines(tenant_id) do
+          {:ok, rows} ->
+            for {key, data, _existing} <- keyed_pipelines(pipelines, rows),
+                key not in leave_out,
+                do: data
+
+          {:error, _logged} ->
+            pipelines
+        end
+    end
+  end
+
   defp naming([pipeline]), do: "the pipeline #{pipeline} names it"
   defp naming(pipelines), do: "the pipelines #{Enum.join(pipelines, ", ")} name it"
 
   # `%{definition name => [pipeline name]}` for `names` the file's
-  # pipelines name, unless the import leaves its pipelines out.
-  defp definition_users(_parsed, [], _opts), do: %{}
+  # pipelines name, unless the import leaves its pipelines out, all of them
+  # or the one (`:leave_out`).
+  defp definition_users(_parsed, [], _tenant_id, _opts), do: %{}
 
-  defp definition_users(parsed, names, opts) do
+  defp definition_users(parsed, names, tenant_id, opts) do
     if Keyword.get(opts, :include_pipelines, true) do
       names = MapSet.new(names)
 
-      for pipeline <- Map.get(parsed, :pipelines) || [],
-          is_map(pipeline),
+      for pipeline <- kept_pipelines(parsed, tenant_id, opts),
           name <- pipeline |> Flow.sections() |> StepSettings.named_definitions(),
           name in names,
           reduce: %{} do
