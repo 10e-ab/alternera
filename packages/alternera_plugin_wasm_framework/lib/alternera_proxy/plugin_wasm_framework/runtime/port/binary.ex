@@ -12,6 +12,11 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
     3. `priv/native/<target>/alternera_wasm_host` in the package, where
        `mix alternera.wasm_host` puts it (`Mix.Tasks.Alternera.WasmHost`).
 
+  The first two are the operator's to set and are trusted as they are:
+  no checksum is checked (`--fetch` checks one for the third), only that
+  the file is executable (`available/0`), and the program runs with the
+  node's privileges.
+
   The engine settings (`args/1`) are the same for the serving processes
   and the compile process, so a module compiled by one loads in the
   others: the node's ceiling per call (`MemoryLimit.ceiling_mib/0`), how

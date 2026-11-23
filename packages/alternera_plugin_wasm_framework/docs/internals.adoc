@@ -133,7 +133,11 @@ BEAM. `mix alternera.wasm_host` builds it with `cargo build --release
 place, `--fetch` downloads a release build from
 `ALTERNERA_WASM_HOST_URL` and checks it against
 `priv/native/checksums.term`, data read with `file:consult/1`); `ALTERNERA_WASM_HOST_PATH` or the
-`:host_path` env names another. The binary is not committed.
+`:host_path` env names another. A binary named that way is trusted as
+it is: no checksum is checked, only that it is an executable file, and
+it runs with the node's privileges, so whoever can set the node's
+environment or config already decides what runs. The binary is not
+committed.
 
 The engine: Cranelift at speed, epoch interruption, exceptions on (Lua
 5.4's guest needs them), `memory64` off, copy-on-write memory images and
