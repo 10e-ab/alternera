@@ -593,6 +593,21 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     definition a step names cannot be deleted or renamed. Drift does not
     list the pipeline as undocumented.
     """,
+    "api_docs" => """
+    settings: {"api_definitions": ["<name>"...] (none for every one),
+               "api_definitions_version": "^1" | "draft" (none: newest release),
+               "try_it_out": false, "title": "<page title>"}. Answers the
+    request with an HTML page of browsable API docs for the tenant's API
+    definitions (list_api_definitions), their examples included. On a path
+    under a definition's base path, on one of its hosts, it shows that one;
+    elsewhere all of them with a picker (?api=<name> picks the first). The
+    page loads its files from its own path with ?alternera-api-docs=<file>,
+    so match the pipeline with GET and "starts with /docs" or "equals
+    without query". Before only: it answers instead of the upstream. A save
+    refuses a listed name the tenant has none of, or one with no release
+    when no version is given; a listed definition cannot be deleted or
+    renamed.
+    """,
     "anypoint_mq" => """
     settings: {"operation": "publish|consume|ack|nack", "destination": "<queue>",
                "proxy_user_id": "<id>", "broker_url", "organization_id",
