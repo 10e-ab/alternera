@@ -29,14 +29,25 @@ defmodule AlterneraProxy.Testing.LoadTestProbe do
   proxy itself did per request does not, which makes it the figure that can
   show a single-digit improvement.
 
+  Reductions count only the BEAM's own work. `cpu.outside` is the node's
+  running total of pipeline step work that ran outside it (WebAssembly
+  guests, plugin hosts: `Pipelines.OutsideWork`), so a run whose reductions
+  per request leave such work out can say so. The CPU time the node's
+  child processes of the operating system spent (a WebAssembly port
+  runtime, a plugin host) takes a scan of them, so `outside_cpu/0` is a call
+  of its own, like `spool/0`, made at the baseline, at the end of the run
+  and after it settles.
+
   Everything here is a plain read. The process scan is one `Process.info/2`
   per live process, a few milliseconds at ten thousand processes, which is why
   the sampler's default interval is 250 ms rather than a tick.
   """
 
+  alias AlterneraProxy.Pipelines.OutsideWork
   alias AlterneraProxy.Proxy.ConnectionTracker
   alias AlterneraProxy.Proxy.RecordingTasks
   alias AlterneraProxy.Telemetry.RecordingBufferDepth
+  alias AlterneraProxy.Testing.ChildProcessCpu
   alias AlterneraProxy.Testing.PipelineProbe
 
   @default_top_n 5
@@ -68,7 +79,8 @@ defmodule AlterneraProxy.Testing.LoadTestProbe do
           cpu: %{
             reductions: non_neg_integer(),
             runtime_ms: non_neg_integer(),
-            schedulers: [{pos_integer(), non_neg_integer(), non_neg_integer()}] | nil
+            schedulers: [{pos_integer(), non_neg_integer(), non_neg_integer()}] | nil,
+            outside: %{steps: non_neg_integer(), us: non_neg_integer()}
           }
         }
 
@@ -119,6 +131,14 @@ defmodule AlterneraProxy.Testing.LoadTestProbe do
   @spec spool() :: %{files: non_neg_integer(), bytes: non_neg_integer()}
   def spool, do: PipelineProbe.spool_summary(:all)
 
+  @doc """
+  CPU time the node's child processes of the operating system have spent
+  (`Testing.ChildProcessCpu`): `%{cpu_ms, processes}`, or nil where it
+  cannot be read. A process scan, so not part of `snapshot/1`.
+  """
+  @spec outside_cpu() :: %{cpu_ms: float(), processes: non_neg_integer()} | nil
+  def outside_cpu, do: ChildProcessCpu.read()
+
   # Cumulative since the VM started; only differences mean anything.
   #
   #   * `reductions` — the VM's own unit of work, independent of the clock and
@@ -131,11 +151,18 @@ defmodule AlterneraProxy.Testing.LoadTestProbe do
   #     `PerformanceMetrics` does at boot.
   #   * `runtime_ms` — OS CPU time of every VM thread, spinning included. A
   #     cross-check on the other two, and the one that is in real milliseconds.
+  #   * `outside` — the pipeline steps that ran work outside the BEAM and its
+  #     wall-clock µs (`Pipelines.OutsideWork`): what `reductions` leaves out.
   defp cpu_counters do
     {reductions, _since_last} = :erlang.statistics(:reductions)
     {runtime_ms, _since_last} = :erlang.statistics(:runtime)
 
-    %{reductions: reductions, runtime_ms: runtime_ms, schedulers: scheduler_counters()}
+    %{
+      reductions: reductions,
+      runtime_ms: runtime_ms,
+      schedulers: scheduler_counters(),
+      outside: OutsideWork.totals()
+    }
   end
 
   # Normal schedulers are ids 1..S and dirty-CPU schedulers follow them. The

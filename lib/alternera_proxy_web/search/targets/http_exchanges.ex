@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   import AlterneraProxyWeb.Filters.AlterneraFilterCheckboxGroup
 
   alias AlterneraProxy.MaskedSearch
+  alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.RecordedCaller
   alias AlterneraProxy.Proxy.SiteCache
@@ -24,6 +25,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   alias AlterneraProxy.Search.Types
   alias AlterneraProxyWeb.Components.BlockedAddressNote
   alias AlterneraProxyWeb.Components.Duration
+  alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.Live.Shared.ExchangePipelineChanges
   alias AlterneraProxyWeb.Live.Shared.MaskingReveal
   alias AlterneraProxyWeb.ProxyMonitor.FilterHelpers
@@ -785,7 +787,9 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
       ExtraColumns.column("Pipeline Response", :pipeline_response_us, :duration_us, "w-36"),
       ExtraColumns.column("Pipeline Outbound", :pipeline_outbound_us, :duration_us, "w-32"),
       ExtraColumns.column("Pipeline Engine", :pipeline_evaluation_time_us, :duration_us, "w-32"),
-      ExtraColumns.column("Pipeline Reductions", :pipeline_reductions, :reductions, "w-32"),
+      ExtraColumns.column("Pipeline Reductions", :pipeline_reductions, :reductions, "w-32",
+        outside: &outside_title/1
+      ),
       ExtraColumns.column("Evaluation Mode", :pipeline_evaluation_mode, :text, "w-32"),
       ExtraColumns.column("Test Matching", :test_matching_time_us, :duration_us, "w-32"),
       ExtraColumns.column("Test Matching Mode", :test_matching_mode, :text, "w-36"),
@@ -1167,4 +1171,16 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
 
   defp unknown_last(nil), do: {1, nil}
   defp unknown_last(us), do: {0, us}
+
+  # The `!` on the Pipeline Reductions column: the steps ran work outside
+  # the BEAM that the count leaves out (`pipeline_time.outside`).
+  defp outside_title(row) do
+    with metadata when is_map(metadata) and not is_struct(metadata) <- Map.get(row, :metadata),
+         %{outside: [_ | _] = kinds} = time <-
+           ExchangeMetadata.get(metadata, :pipeline_time) do
+      OutsideMark.title(:steps, time.outside_us, kinds)
+    else
+      _none -> nil
+    end
+  end
 end

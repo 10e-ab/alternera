@@ -10,7 +10,9 @@ defmodule AlterneraProxy.Search.TimelinePipelineExecutions do
   * `load_duration_batch/3`: avg, p95 and max of one microsecond column,
     `step_time_us` (the time in this pipeline's own steps) or
     `response_time_us` (the exchange's, copied onto the row), or of
-    `reductions`, the BEAM reductions the pipeline's steps cost. Rows
+    `reductions`, the BEAM reductions the pipeline's steps cost, with
+    `outside`, how many of them ran work outside the BEAM that those
+    reductions leave out. Rows
     without the value are left out of the aggregates, so a bucket with none
     is a gap rather than a 0.
   """
@@ -84,7 +86,8 @@ defmodule AlterneraProxy.Search.TimelinePipelineExecutions do
             "PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY ?)",
             field(e, ^column)
           ),
-        max: fragment("MAX(?)", field(e, ^column))
+        max: fragment("MAX(?)", field(e, ^column)),
+        outside: fragment("COUNT(*) FILTER (WHERE ? IS NOT NULL)", e.outside_kinds)
       })
 
     result = timed(query, bucket_start)
@@ -96,7 +99,14 @@ defmodule AlterneraProxy.Search.TimelinePipelineExecutions do
       p95: to_float(result.p95),
       max: to_float(result.max)
     }
+    |> with_outside(result.outside, column)
   end
+
+  # On the reductions graph, how many of the bucket's executions ran work
+  # outside the BEAM (`outside_kinds` set), which their reductions leave
+  # out: the chart marks the count as incomplete.
+  defp with_outside(bucket, outside, :reductions), do: Map.put(bucket, :outside, outside || 0)
+  defp with_outside(bucket, _outside, _column), do: bucket
 
   defp in_bucket(base_query, bucket_start, bucket_end) do
     base_query

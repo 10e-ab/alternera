@@ -1162,6 +1162,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       :summary,
       :execution_time_us,
       :reductions,
+      :outside_us,
+      :outside_kinds,
       :success,
       :error_message,
       :status_code,

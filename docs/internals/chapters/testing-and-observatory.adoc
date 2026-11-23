@@ -323,7 +323,17 @@ compared on: it has no clock in it, so contention from the load generator
 sharing the machine does not move it, and its run-to-run CV is 0.1 to 2%
 against 10 to 15% for throughput. Scheduler microseconds per request are
 reported beside it but are throughput inverted once the node is saturated.
-Reductions undercount NIF work, TLS encryption included. A second pair of
+Reductions undercount NIF work, TLS encryption included, and see
+nothing of a step's work outside the BEAM: a WebAssembly guest or a
+plugin host's process (<<recording>>). The probe returns
+`Pipelines.OutsideWork`'s totals with the counters (`cpu.outside`: the
+steps that ran some and their µs), and `outside_cpu/0`, the CPU of the
+BEAM's descendant OS processes (`Testing.ChildProcessCpu`: `/proc` on
+Linux, `ps` elsewhere), which the sampler reads at the baseline, the end
+and after the settle. They are stored as `node_outside_us_per_request`,
+`node_outside_steps_per_request` and `node_outside_cpu_us_per_request`
+(the first and last with `_settled`). A child process that exits during
+the run takes its CPU with it. A second pair of
 figures runs to the post-cleanup snapshot, which charges the recording
 flush to the requests that caused it. That snapshot is taken after a fixed
 wait, not when the node is idle, so it also records how many rows each
@@ -372,7 +382,11 @@ list has a Red/Req column: reductions per request at Heavy load
 Medium load overstate the figure, since the node's background work is
 spread over only 100 and 500 requests; Heavy, Peak and Overload agree
 within about 1%, and Heavy keeps a normal figure when a run breaks at
-Peak.
+Peak. A reductions figure of a run whose steps ran work outside the BEAM
+carries a `!` (`OutsideMark`) in the run list, the Proxy node block and
+the trends chart's heading, and the compare page puts a warning callout
+above the deltas when one run did such work and the other none, or a
+note when both did.
 
 ==== Pipeline profiles, doors and modes
 

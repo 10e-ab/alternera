@@ -24,6 +24,7 @@ defmodule AlterneraProxyWeb.Search.ExtraColumns do
 
   use Phoenix.Component
   import AlterneraProxyWeb.Components.Duration, only: [format_us: 1, format_ms: 1]
+  import AlterneraProxyWeb.Components.OutsideMark, only: [outside_mark: 1]
 
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
@@ -41,9 +42,12 @@ defmodule AlterneraProxyWeb.Search.ExtraColumns do
 
   @doc """
   An extra column: `label`, the row field it shows (or a 1-arity function
-  of the row), the format and the Tailwind width class.
+  of the row), the format and the Tailwind width class. A reduction
+  column takes `outside:`, a 1-arity function of the row answering the
+  `!` mark's title when its count leaves out work outside the BEAM
+  (`Components.OutsideMark`), nil otherwise.
   """
-  def column(label, field_or_fun, format, width) do
+  def column(label, field_or_fun, format, width, opts \\ []) do
     {field, value} =
       if is_function(field_or_fun, 1), do: {nil, field_or_fun}, else: {field_or_fun, nil}
 
@@ -59,7 +63,8 @@ defmodule AlterneraProxyWeb.Search.ExtraColumns do
       # A column of a field sorts like the type's own columns (the database
       # orders by the attribute, the scan's in-memory sort reads it off the
       # row); one computed from the row has nothing to order by.
-      sortable: not is_nil(field)
+      sortable: not is_nil(field),
+      outside: Keyword.get(opts, :outside)
     }
   end
 
@@ -75,7 +80,10 @@ defmodule AlterneraProxyWeb.Search.ExtraColumns do
 
   @doc "One extra column's cell content."
   def cell(assigns) do
-    assigns = assign(assigns, :text, format(value(assigns.column, assigns.row), assigns))
+    assigns =
+      assigns
+      |> assign(:text, format(value(assigns.column, assigns.row), assigns))
+      |> assign(:outside, outside(assigns.column, assigns.row))
 
     ~H"""
     <span
@@ -86,10 +94,13 @@ defmodule AlterneraProxyWeb.Search.ExtraColumns do
       ]}
       data-title-from-text
     >
-      {@text}
+      {@text}<.outside_mark :if={@outside && @text != "-"} title={@outside} />
     </span>
     """
   end
+
+  defp outside(%{outside: fun}, row) when is_function(fun, 1), do: fun.(row)
+  defp outside(_column, _row), do: nil
 
   defp value(%{value: fun}, row) when is_function(fun, 1), do: fun.(row)
   defp value(%{field: field}, row), do: Map.get(row, field)

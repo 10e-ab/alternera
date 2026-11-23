@@ -45,6 +45,8 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
   """
 
   use Phoenix.Component
+
+  alias AlterneraProxyWeb.Components.OutsideMark
   import AlterneraProxyWeb.CoreComponents, only: [icon: 1]
   import AlterneraProxyWeb.Components.Disclosure, only: [collapse_toggle: 1]
 
@@ -100,6 +102,13 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
     """
 
   attr :target, :any, default: nil
+
+  attr :outside_note, :string,
+    default: nil,
+    doc: """
+    The `!` mark's title when the graph's reduction counts leave out work
+    outside the BEAM (`Components.OutsideMark`); nil draws no mark.
+    """
 
   attr :can_unzoom, :boolean,
     default: false,
@@ -193,6 +202,11 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
           >
             {label}
           </button>
+          <OutsideMark.outside_mark
+            :if={@outside_note}
+            id={"#{@id}-outside"}
+            title={@outside_note}
+          />
         </div>
 
         <%!-- Clickable area to collapse (fills remaining space) --%>

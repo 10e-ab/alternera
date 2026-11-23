@@ -389,7 +389,8 @@ defmodule AlterneraProxy.Pipelines.StepOutcomesTest do
       assert StepOutcomes.costs([pipeline("p", steps), %{id: "no data"}]) == %{
                time: %{request: 39, request_body: 0, response: 4, response_body: 75},
                outbound: 26,
-               reductions: 1_750
+               reductions: 1_750,
+               outside: nil
              }
 
       assert StepOutcomes.total_reductions([pipeline("p", steps)]) == 1_750
@@ -399,8 +400,39 @@ defmodule AlterneraProxy.Pipelines.StepOutcomesTest do
       assert StepOutcomes.costs([]) == %{
                time: %{request: 0, request_body: 0, response: 0, response_body: 0},
                outbound: 0,
-               reductions: 0
+               reductions: 0,
+               outside: nil
              }
+    end
+
+    # Work outside the BEAM (`Plugin.Provisional.Reductions.add_outside/2`)
+    # is summed like the reductions it is missing from, its names merged.
+    test "sums the work outside the BEAM and merges what ran it" do
+      steps = [
+        %{
+          path: "on_receive/0",
+          phase: :request,
+          reductions: 100,
+          outside_us: 1_200,
+          outside: ["WebAssembly"],
+          response: %{phase: :response, reductions: 10, outside_us: 300, outside: ["WebAssembly"]}
+        },
+        %{
+          path: "on_receive/1",
+          phase: :request,
+          reductions: 0,
+          calls: [
+            %{phase: :request, reductions: 5, outside_us: 40, outside: ["Camel host"]}
+          ]
+        },
+        %{path: "on_send/0", phase: :response, reductions: 7}
+      ]
+
+      assert %{reductions: 122, outside: %{us: 1_540, kinds: ["Camel host", "WebAssembly"]}} =
+               StepOutcomes.costs([pipeline("p", steps)])
+
+      assert StepOutcomes.costs([pipeline("p", [%{phase: :request, reductions: 3}])]).outside ==
+               nil
     end
   end
 

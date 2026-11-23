@@ -46,6 +46,8 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     :cache,
     :time_us,
     :reductions,
+    :outside_us,
+    :outside,
     :memory_peak_bytes,
     :memory_limit_bytes,
     :memory_factor,
@@ -323,12 +325,14 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   @typedoc """
   What the applied pipelines' steps cost an exchange (`costs/1`): their own
   time by phase, the part of it spent waiting on calls outside the proxy,
-  and their reductions.
+  their reductions, and the work they ran outside the BEAM, which the
+  reductions leave out (`nil` when they ran none).
   """
   @type costs :: %{
           time: %{atom() => non_neg_integer()},
           outbound: non_neg_integer(),
-          reductions: non_neg_integer()
+          reductions: non_neg_integer(),
+          outside: %{us: non_neg_integer(), kinds: [String.t()]} | nil
         }
 
   @doc """
@@ -343,17 +347,21 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
       token fetch, an Authorize step's too), a called pipeline's included.
       Part of the steps' time, not added to it;
     * `reductions`: each entry's `reductions` (`Plugin.Provisional.Reductions`), every
-      phase's. An entry recorded before steps counted them adds nothing.
+      phase's. An entry recorded before steps counted them adds nothing;
+    * `outside`: each entry's `outside_us` and the names in its `outside`
+      (`Plugin.Provisional.Reductions.add_outside/2`), work the reductions
+      do not count; `nil` when no step ran any.
 
   It runs on every exchange a pipeline applied to, more than once, so it is
   one pass with a tuple for the sums rather than one walk per figure.
   """
   @spec costs([map()]) :: costs()
   def costs(pipelines) when is_list(pipelines) do
-    {request, request_body, response, response_body, outbound, reductions} =
+    {request, request_body, response, response_body, outbound, reductions, outside_us,
+     outside_kinds} =
       for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
           step <- steps,
-          reduce: {0, 0, 0, 0, 0, 0},
+          reduce: {0, 0, 0, 0, 0, 0, 0, []},
           do: (acc -> walk(step, acc))
 
     %{
@@ -364,9 +372,13 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
         response_body: response_body
       },
       outbound: outbound,
-      reductions: reductions
+      reductions: reductions,
+      outside: outside(outside_us, outside_kinds)
     }
   end
+
+  defp outside(_us, []), do: nil
+  defp outside(us, kinds), do: %{us: us, kinds: kinds |> Enum.uniq() |> Enum.sort()}
 
   @later_phases [:request, :request_body, :response, :response_body]
 
@@ -418,6 +430,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     |> add_time(Map.get(entry, :phase), Map.get(entry, :time_us))
     |> add_outbound(Map.get(entry, :summary))
     |> add_reductions(Map.get(entry, :reductions))
+    |> add_outside(Map.get(entry, :outside), Map.get(entry, :outside_us))
     |> walk_calls(Map.get(entry, :calls))
     |> walk_later(Map.get(entry, :request))
     |> walk_later(Map.get(entry, :request_body))
@@ -432,7 +445,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   defp walk_later(acc, _none), do: acc
 
   # The sums are positions in the accumulator: the four phases' time, then
-  # outbound time, then reductions.
+  # outbound time, then reductions, then the time and names outside the BEAM.
   defp add_time(acc, :request, us) when is_integer(us), do: add(acc, 1, us)
   defp add_time(acc, :request_body, us) when is_integer(us), do: add(acc, 2, us)
   defp add_time(acc, :response, us) when is_integer(us), do: add(acc, 3, us)
@@ -444,6 +457,13 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
 
   defp add_reductions(acc, n) when is_integer(n), do: add(acc, 6, n)
   defp add_reductions(acc, _none), do: acc
+
+  defp add_outside(acc, [_ | _] = kinds, us) do
+    acc = if is_integer(us), do: add(acc, 7, us), else: acc
+    :erlang.setelement(8, acc, kinds ++ :erlang.element(8, acc))
+  end
+
+  defp add_outside(acc, _kinds, _us), do: acc
 
   defp add(acc, position, n),
     do: :erlang.setelement(position, acc, :erlang.element(position, acc) + n)

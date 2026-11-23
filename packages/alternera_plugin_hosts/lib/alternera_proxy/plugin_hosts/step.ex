@@ -136,12 +136,14 @@ defmodule AlterneraProxy.PluginHosts.Step do
   alias AlterneraProxy.Plugin.Provisional.Analysis
   alias AlterneraProxy.Plugin.Provisional.Inputs, as: InputRows
   alias AlterneraProxy.Plugin.Provisional.Outbound
+  alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.SavedOutput
   alias AlterneraProxy.Plugin.Secret
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.PluginHosts
   alias AlterneraProxy.PluginHosts.Definition
   alias AlterneraProxy.PluginHosts.HttpCall
+  alias AlterneraProxy.PluginHosts.Pool
 
   @keys ~w(host inputs source content_type targets target direction)
   # A Try waits this long for the host (`try_call/5`).
@@ -519,6 +521,8 @@ defmodule AlterneraProxy.PluginHosts.Step do
          {:ok, definition} <- written(kind, opts, Map.get(context, :tenant_id)) do
       started = System.monotonic_time(:microsecond)
       deadline = Map.get(context, :time_left_ms) || 5_000
+      # A wait for a member left over from an earlier call is not this one's.
+      _ = Pool.take_waited_us()
 
       cond do
         PluginHosts.http?(kind, opts.host, Map.get(context, :tenant_id)) ->
@@ -528,6 +532,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
                 definition: definition
               )
 
+            spent = outside(kind, started)
             result = scrubbed(result, secrets(kind, opts.host, context, definition))
 
             answered_http(
@@ -537,7 +542,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
               {inputs, opts},
               context,
               {input, body},
-              elapsed(started)
+              spent
             )
           end
 
@@ -558,7 +563,7 @@ defmodule AlterneraProxy.PluginHosts.Step do
             )
             |> scrubbed(secrets(kind, opts.host, context, definition))
 
-          answered(step, result, {inputs, opts}, context, input, elapsed(started))
+          answered(step, result, {inputs, opts}, context, input, outside(kind, started))
       end
     end
   end
@@ -988,6 +993,18 @@ defmodule AlterneraProxy.PluginHosts.Step do
   end
 
   defp elapsed(started), do: System.monotonic_time(:microsecond) - started
+
+  # The host's work ran in a process of the operating system, not on the
+  # BEAM's schedulers, so the step's reductions leave it out: the call's
+  # time, less any wait for a member to start (`Pool.take_waited_us/0`), is
+  # noted beside them (`Plugin.Provisional.Reductions.add_outside/2`) under
+  # the kind's name ("Camel host"). The whole call is the step's
+  # `outbound_us`, which this answers.
+  defp outside(kind, started) do
+    spent = elapsed(started)
+    Reductions.add_outside("#{kind.host_label()} host", max(spent - Pool.take_waited_us(), 0))
+    spent
+  end
 
   # Each row's value resolved by its place in the settings, or read from
   # its location; a missing `from` left out, and an empty value left out

@@ -585,6 +585,7 @@
             title="Reductions"
             tooltip="The work every pipeline's steps did per exchange, every phase's: the BEAM's reduction count (a Script's sandbox included). Not a time, so it does not move with the machine's load; the figure to compare builds on."
             unit={:reductions}
+            outside_note={__MODULE__.outside_note(Map.get(@perf_metrics, :pipeline_outside))}
             avg={Map.get(@perf_metrics, :pipeline_reductions_avg)}
             p95={Map.get(@perf_metrics, :pipeline_reductions_p95)}
             p95_worst={Map.get(@perf_metrics, :pipeline_reductions_p95_worst)}
@@ -783,7 +784,10 @@
                   class="tabular-nums"
                   title="The pipeline's steps' reductions per exchange, every phase's (the BEAM's work counter)"
                 >
-                  {__MODULE__.format_reductions(row.reductions_avg)}
+                  {__MODULE__.format_reductions(row.reductions_avg)}<OutsideMark.outside_mark
+                    :if={__MODULE__.outside_note(Map.get(row, :outside))}
+                    title={__MODULE__.outside_note(Map.get(row, :outside))}
+                  />
                 </span>
               </:col>
               <:col
@@ -1449,6 +1453,21 @@
               </span>
               per request
             </span>
+            <OutsideMark.outside_mark
+              :if={
+                __MODULE__.outside_note(
+                  Map.get(@instance_health.reductions, :outside),
+                  "this minute"
+                )
+              }
+              id="instance-health-reductions-outside"
+              title={
+                __MODULE__.outside_note(
+                  Map.get(@instance_health.reductions, :outside),
+                  "this minute"
+                )
+              }
+            />
             <span
               :if={@instance_health.reductions.per_request == nil}
               id="instance-health-reductions-pending"

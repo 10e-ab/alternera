@@ -207,7 +207,10 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
         "memory: peak_bytes of the step's own process and its limit_bytes; reserved_bytes " <>
         "is what the held-bytes budget reserved for it, factor times the bodies it reads, " <>
         "and waited_ms how long it waited in line for that memory. " <>
-        "An outbound exchange's costs are its own pipelines', not added to this exchange's totals."
+        "An outbound exchange's costs are its own pipelines', not added to this exchange's totals. " <>
+        "outside_us and outside: work a step ran outside the BEAM (a WebAssembly guest, a plugin " <>
+        "host's call), in wall-clock µs, which its reductions do not count: compare such steps on " <>
+        "time, not reductions."
     )
   end
 
@@ -269,6 +272,8 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
             steps: shown
           }
           |> put_if(:outbound_us, outbound_us(tree))
+          |> put_if(:outside_us, Map.get(execution, :outside_us))
+          |> put_if(:outside, Map.get(execution, :outside_kinds))
           |> put_if(:status_code, execution.status_code)
           |> put_if(:failed_step, failed_step(tree))
 
@@ -658,6 +663,8 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
         :pipeline_id,
         :exchange_id,
         :reductions,
+        :outside_us,
+        :outside_kinds,
         :step_time_us,
         :execution_time_us,
         :status_code,
@@ -680,6 +687,9 @@ defmodule AlterneraProxy.Mcp.PipelinePerformanceTools do
                    status_code: e.status_code,
                    success: e.success
                  }
+                 # Work outside the BEAM the reductions leave out.
+                 |> put_if(:outside_us, e.outside_us)
+                 |> put_if(:outside, e.outside_kinds)
                end
            }}
 

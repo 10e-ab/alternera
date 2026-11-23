@@ -218,6 +218,15 @@ defmodule AlterneraProxy.Observatory.MetricsParser do
     {"cpu_us_per_request_settled", "node_cpu_us_per_request_settled", "us"},
     {"cpu_reductions_per_request", "node_reductions_per_request", "reductions"},
     {"cpu_reductions_per_request_settled", "node_reductions_per_request_settled", "reductions"},
+    # Work the reductions leave out: pipeline steps' wall-clock time outside
+    # the BEAM (WebAssembly guests, plugin hosts), how many steps per request
+    # ran some, and the node's child processes' CPU. 0 is an answer here
+    # (none ran); a run against a build without the counter has no key.
+    {"cpu_outside_us_per_request", "node_outside_us_per_request", "us"},
+    {"cpu_outside_us_per_request_settled", "node_outside_us_per_request_settled", "us"},
+    {"cpu_outside_steps_per_request", "node_outside_steps_per_request", "steps"},
+    {"outside_cpu_us_per_request", "node_outside_cpu_us_per_request", "us"},
+    {"outside_cpu_us_per_request_settled", "node_outside_cpu_us_per_request_settled", "us"},
     {"cpu_cores_busy", "node_cores_busy", "cores"},
     {"peak_growth_mb", "node_memory_peak_growth", "MB"},
     {"peak_binary_growth_mb", "node_binary_peak_growth", "MB"},

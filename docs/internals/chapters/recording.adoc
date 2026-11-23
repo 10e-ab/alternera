@@ -636,6 +636,40 @@ and the two map writes come to about 6 reductions per step, against some
 580 for a one-header Rewrite step's request phase and about 23,000 for a
 whole exchange under the `headers` profile.
 
+Reductions see only what the BEAM's schedulers run. A WebAssembly
+guest runs on wasmex's own threads or in the port runtime's OS
+processes, and a plugin host's step waits while
+a Camel or Command process does the work, so their counts leave most of
+the step out. The plugin says so through the SDK:
+`Reductions.add_outside(kind, us)` adds wall-clock microseconds and the
+name of what ran them (`"WebAssembly"`, `"Camel host"`, `"Command host"`)
+to a sum in the process dictionary. The WebAssembly framework's
+`Language` adds the guest's running time after each `alternera_run`
+call: the runtime's `guest_us` when it reports it (`Runtime.Wasmex` and
+`Runtime.Port` both count from each slot grant and stop the clock on
+every host call), else
+the call's elapsed time less the host calls it served, which run in the
+calling process and are counted already. The wait for a slot is not
+work and is left out. `PluginHosts.Step` adds its host call's time, its
+`outbound_us`, less the time the call waited for a pool member to be
+ready (`PluginHosts.Pool.take_waited_us/0`), since a member starting is
+no work of the host's; a call forwarded to another node waits there, and
+that wait stays in. The runner takes the sum
+(`Reductions.take_outside/0`) before and after each step, puts an
+enclosing step's back after a nested one (`put_outside/1`, for a
+script's `pipeline.call`), and sets the outcome's `outside_us` and
+`outside` (the kinds, sorted); a Call or For each step records none of
+its own. A step run in a task of the runner's sends its sum home with
+its count (`note_outside/1`). Each such step also adds to
+`Pipelines.OutsideWork`, two node-wide `:counters` (steps and µs) the
+load-test probe reads. A failed step's outcome keeps no costs, so its
+work outside is lost with its reductions. A dirty NIF (a JSON decode, a
+compression) also runs off the normal schedulers, and its count is only
+the call's; nothing marks it, because such NIFs are short and run inside
+most steps alike. The process that serves a host call (the host
+member's GenServer) or a wasmex call is a BEAM process of its own whose
+reductions the step does not count.
+
 A step's own time leaves out what its phase costs the door around it,
 and on a held body that is most of it: decoding the body, building the
 exchange and each step's context, re-encoding and re-framing the result.
@@ -679,7 +713,10 @@ Continue is outside pipeline time already. A row recorded before
 `outbound` existed reads it as nil. `reductions` is no time: every
 applied pipeline's steps' reductions, every phase's, called pipelines'
 included; the match window is not
-counted. A row recorded before it reads it as nil. The wait for a held body is in none of them,
+counted. A row recorded before it reads it as nil. `outside_us` and
+`outside` are the steps' work outside the BEAM, summed, and the kinds
+that ran it (`costs/1`'s `outside`), both nil when there was none; the
+views mark `reductions` with a `!` when they are set. The wait for a held body is in none of them,
 and neither is the execution's record, which is built and written off the
 request path. A request phase that `Pipelines.BodyMatch` ran
 provisionally and then ran again on the body counts once, the second

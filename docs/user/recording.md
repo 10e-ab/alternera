@@ -375,7 +375,10 @@ failed calls too) and on fetching an auth profile's token. A Call step
 to another pipeline is not outbound in itself; the Request steps of the
 pipeline it calls are. Last come the steps' **reductions**, the work
 every pipeline's steps did as the Erlang VM counts it, which does not
-change with the machine's load (matching is not in it). Each step's own
+change with the machine's load (matching is not in it). A **!** after
+the reductions means some steps ran work outside the VM (a WebAssembly,
+Camel or Command step), which the count leaves out; the tooltip says how
+long it took. Each step's own
 time and reductions are in the execution. Exchanges recorded before the
 split show the request-head time alone: matching and the request-head
 steps.

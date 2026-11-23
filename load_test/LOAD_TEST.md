@@ -222,6 +222,12 @@ reductions 18,815 ± 55 against 18,411 ± 332 per request (2% less work).
   encryption happens, so a change that only moves bytes through `:ssl`
   differently can be invisible here. Process hops, message passing, parsing,
   ETS and map work all show.
+* *Reductions* see nothing of pipeline steps that run their work outside the
+  VM: WebAssembly steps (JavaScript, Lua, a module) and plugin hosts (Camel,
+  Command). A run with such steps prints a `! not counted` line under *CPU
+  per request* with their time per request and, when it could be read, the
+  CPU of the proxy's child processes; the Observatory marks the run's
+  reductions with a `!`. Compare such runs on time as well.
 * *Incl. deferred* closes the account at the post-cleanup snapshot, so work
   the proxy put off past the traffic (the recording flush) is charged to the
   requests that caused it. Idle time adds nothing to either figure.

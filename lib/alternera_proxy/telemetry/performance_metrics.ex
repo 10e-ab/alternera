@@ -386,7 +386,9 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   `executions_written`, and
   `request_avg`/`request_p95`/`response_avg`/`response_p95`, its steps'
   own time per side in µs, and `reductions_avg`/`reductions_p95`, its
-  steps' reductions per exchange (a row written before them reads 0). Averages are weighted by `matched`; each p95 is
+  steps' reductions per exchange (a row written before them reads 0), and
+  `outside`, the exchanges whose steps of it ran work outside the BEAM,
+  which those reductions leave out. Averages are weighted by `matched`; each p95 is
   the worst minute's, since a percentile of the merged population cannot be
   rebuilt from per-minute ones.
 
@@ -540,6 +542,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       response_p95: max_field(rows, :response_p95),
       reductions_avg: weighted_avg(rows, :reductions_avg, :matched),
       reductions_p95: max_field(rows, :reductions_p95),
+      outside: sum_field(rows, :outside),
       async_started: sum_field(rows, :async_started),
       async_refused: sum_field(rows, :async_refused),
       async_skipped: sum_field(rows, :async_skipped),
@@ -1517,6 +1520,9 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       request: %{},
       response: %{},
       reductions: %{},
+      # Exchanges whose steps of this pipeline ran work outside the BEAM,
+      # which `reductions` leaves out.
+      outside: 0,
       step_timeouts: %{}
     }
   end
@@ -1582,6 +1588,9 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       pipeline_outbound: %{},
       # The reductions the steps spent per exchange (not a time).
       pipeline_reductions: %{},
+      # Exchanges whose steps ran work outside the BEAM, which the
+      # reductions leave out (`Plugin.Provisional.Reductions.add_outside/2`).
+      pipeline_outside: 0,
       pipeline_executions_written: 0,
       # Pool occupancy and stream-budget usage, sampled on the 5s pool tick.
       # Registered outlives live until the idle timeout, so the pair together
@@ -2207,6 +2216,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       response_p95: response.p95,
       reductions_avg: reductions.avg,
       reductions_p95: reductions.p95,
+      outside: window.outside,
       step_timeouts: step_timeout_rows(window.step_timeouts),
       async_started: window.async_started,
       async_refused: window.async_refused,
@@ -2334,6 +2344,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       pipeline_outbound_p95: pipeline_outbound.p95,
       pipeline_reductions_avg: pipeline_reductions.avg,
       pipeline_reductions_p95: pipeline_reductions.p95,
+      pipeline_outside: window.pipeline_outside,
       pipeline_executions_written: window.pipeline_executions_written,
       pool_hosts_max: pool_hosts.max,
       pool_http1_live_avg: http1_live.avg,
@@ -2624,7 +2635,8 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
     :ws_bytes_u2c,
     :front_door_refusals,
     :tenant_quota_rejections,
-    :pipeline_executions_written
+    :pipeline_executions_written,
+    :pipeline_outside
   ]
 
   # Stage overheads carry no sample count of their own, so they weight by the
@@ -3364,7 +3376,11 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
     %{
       per_second: if(elapsed_s >= 1, do: round(reductions / elapsed_s)),
       per_request: if(requests >= @reductions_min_requests, do: round(reductions / requests)),
-      requests: requests
+      requests: requests,
+      # Exchanges whose pipeline steps ran work outside the BEAM, which the
+      # node's reductions leave out (`pipeline_outside`).
+      outside:
+        Enum.reduce(state.metrics.tenants, 0, fn {_id, w}, acc -> acc + w.pipeline_outside end)
     }
   end
 
@@ -3635,6 +3651,9 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
         shard
       )
 
+      if Map.get(m, :outside, 0) > 0,
+        do: MetricsAccumulator.count(tenant_id, :pipeline_outside, 1, shard)
+
       for %{id: pipeline_id, request_us: request_us, response_us: response_us} = cost <-
             Map.get(meta, :pipelines, []),
           is_binary(pipeline_id) do
@@ -3654,6 +3673,9 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
           MetricsAccumulator.histogram(scope, :request, request_us, shard)
           MetricsAccumulator.histogram(scope, :response, response_us, shard)
           MetricsAccumulator.histogram(scope, :reductions, Map.get(cost, :reductions, 0), shard)
+
+          if Map.get(cost, :outside?) == true,
+            do: MetricsAccumulator.count(scope, :outside, 1, shard)
         end
 
         for %{step_id: step_id, plugin: plugin, phase: phase} <- Map.get(cost, :timeouts, []) do

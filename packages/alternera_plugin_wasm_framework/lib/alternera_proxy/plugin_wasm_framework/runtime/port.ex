@@ -28,6 +28,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port do
     4. hands the port back. The host drops the instance after it answered,
        so Wasmtime resets its slot while the node already has the result.
 
+  The time a slot is held is the guest's running time, reported as
+  `guest_us`: the guest's work outside the BEAM, which its reductions
+  leave out.
+
   A module a process has not loaded answers "not loaded" and is loaded
   from its compiled file and called again, once. The host interrupts a
   guest at its deadline itself (an epoch ticker on a thread of its own) and
@@ -128,6 +132,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port do
       deadline: now() + limits.timeout_ms,
       tenant: Map.get(limits, :tenant),
       slot: nil,
+      # The guest's running time so far: a slot is held exactly while it
+      # runs (`stopped_running/1`), never during a host call.
+      ran_us: 0,
+      running_since: nil,
       claims: [],
       # What the guest may hold without a claim: the free floor is not
       # claimed, only growth past it.
@@ -209,10 +217,11 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port do
   defp with_slot(call, port, os_pid) do
     case Slots.acquire(self(), call.tenant, call.deadline) do
       {:ok, slot} ->
-        {result, stats, call} = run(%{call | slot: slot}, port, os_pid, :first)
+        {result, stats, call} = run(started_running(call, slot), port, os_pid, :first)
+        call = stopped_running(call)
         if call.slot, do: Slots.release(call.slot)
         release_claims(call)
-        {result, stats, call.host.state}
+        {result, %{stats | guest_us: call.ran_us}, call.host.state}
 
       :busy ->
         {:timeout, no_stats(), call.host.state}
@@ -239,7 +248,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port do
           load(call, port, os_pid)
 
         {:result, kind, memory, payload, call} ->
-          {result(kind, payload, call), %{memory_bytes: memory}, call}
+          {result(kind, payload, call), %{memory_bytes: memory, guest_us: 0}, call}
 
         {:stopped, reason, call} ->
           Logger.error("A WebAssembly host process stopped in a call: #{reason}")
@@ -309,6 +318,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port do
   defp host_call(call, port, os_pid, op, arg) do
     # The guest waits off the processor while the host call runs, which
     # may run another language step (on this same port, lent meanwhile).
+    call = stopped_running(call)
     Slots.release(call.slot)
     call = %{call | slot: nil}
     Pool.lend(call.lender, port, call.depth)
@@ -319,7 +329,13 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port do
       :ok ->
         case Slots.acquire(self(), call.tenant, call.deadline) do
           {:ok, slot} ->
-            answer(%{call | slot: slot}, port, os_pid, Protocol.host_reply(reply), "a host call")
+            answer(
+              started_running(call, slot),
+              port,
+              os_pid,
+              Protocol.host_reply(reply),
+              "a host call"
+            )
 
           :busy ->
             # Past the deadline: the host unwinds the guest and answers a
@@ -459,6 +475,17 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port do
     {{:error, {:trap, "the runtime stopped unexpectedly"}}, no_stats(), call.host.state}
   end
 
-  defp no_stats, do: %{memory_bytes: 0}
+  # `guest_us` is 0 where the guest never ran (no port, no slot); a call
+  # that got a slot reports its running time (`with_slot/3`).
+  defp no_stats, do: %{memory_bytes: 0, guest_us: 0}
+
+  defp started_running(call, slot), do: %{call | slot: slot, running_since: now_us()}
+
+  defp stopped_running(%{running_since: nil} = call), do: call
+
+  defp stopped_running(call),
+    do: %{call | ran_us: call.ran_us + now_us() - call.running_since, running_since: nil}
+
+  defp now_us, do: System.monotonic_time(:microsecond)
   defp now, do: System.monotonic_time(:millisecond)
 end

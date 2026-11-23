@@ -130,14 +130,20 @@ before the recording gate and only for an exchange a pipeline applied
 to, with the exchange's `pipeline_time` (<<recording>>) as measurements
 and each pipeline's own share in the metadata
 (`ExchangeMetadata.pipeline_costs/1`: its steps' own time per side, their
-reductions, and whether its execution failed). The tenant row takes the
+reductions, whether its execution failed, and whether its steps ran work
+outside the BEAM, `outside?`). The tenant row takes the
 exchange's three parts, `pipeline_match_*`, `pipeline_request_*` and
 `pipeline_response_*`, `pipeline_outbound_*`, the part of request and
 response spent waiting on outbound calls (the event's `outbound_us`, 0
 for an exchange without one), and `pipeline_reductions_*`, the steps'
 reductions (the event's `reductions`, a count rather than a time), all
 weighted by `pipeline_exchanges`, as `reverse_handshakes` weights its own
-series. The pipeline row takes `reductions_*` from its share alike. These
+series. The pipeline row takes `reductions_*` from its share alike. Two
+counters say how many of those exchanges' steps ran work outside the
+BEAM, which the reductions leave out: the tenant row's
+`pipeline_outside` (the event's `outside`, 1 or 0) and the pipeline
+row's `outside` (its share's `outside?`). The Metrics tab marks a
+reductions figure with a `!` when its rows hold any. These
 series, the tenant's five and a pipeline's three, are histograms like the
 other per-request durations (the buckets are log-scaled and carry no
 unit), so a pipeline that stops applying leaves no rows behind. The

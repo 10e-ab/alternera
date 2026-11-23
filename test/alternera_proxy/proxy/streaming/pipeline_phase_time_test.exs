@@ -156,7 +156,8 @@ defmodule AlterneraProxy.Proxy.Streaming.PipelinePhaseTimeTest do
              request_us: time["request"],
              response_us: time["response"],
              outbound_us: time["outbound"],
-             reductions: time["reductions"]
+             reductions: time["reductions"],
+             outside: if(time["outside"], do: 1, else: 0)
            }
 
     assert cost.request_us > 0 and cost.response_us > 0

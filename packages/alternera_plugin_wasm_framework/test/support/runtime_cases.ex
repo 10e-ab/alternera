@@ -113,10 +113,34 @@ defmodule AlterneraProxy.PluginWasmFramework.RuntimeCases do
         assert {{:ok, _reply}, _stats, 200} = call(prepared, "hostloop 200", @limits, host)
       end
 
+      test "a call reports how long its guest ran, outside its host calls",
+           %{prepared: prepared} do
+        host = %{
+          state: nil,
+          call: fn _op, _arg, state ->
+            Process.sleep(30)
+            {{:ok, "[]"}, state}
+          end,
+          body: fn _which, _offset, _len, state -> {:none, state} end
+        }
+
+        started = System.monotonic_time(:microsecond)
+
+        assert {{:ok, _reply}, %{guest_us: guest_us}, nil} =
+                 call(prepared, ~s(host kit.op ["x"]), @limits, host)
+
+        elapsed = System.monotonic_time(:microsecond) - started
+        assert guest_us >= 0
+        # The 30 ms the host call took is not the guest's.
+        assert guest_us <= elapsed - 30_000
+      end
+
       test "a call past its time ends as :timeout and leaves no message behind",
            %{prepared: prepared} do
         started = System.monotonic_time(:millisecond)
-        assert {:timeout, _stats, nil} = call(prepared, "loop", %{@limits | timeout_ms: 100})
+        assert {:timeout, stats, nil} = call(prepared, "loop", %{@limits | timeout_ms: 100})
+        # The guest ran until it was stopped, outside the BEAM's schedulers.
+        assert stats.guest_us > 0
         assert System.monotonic_time(:millisecond) - started < 400
         Process.sleep(50)
         refute_received _anything

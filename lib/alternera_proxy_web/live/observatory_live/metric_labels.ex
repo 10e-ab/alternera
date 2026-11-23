@@ -45,6 +45,12 @@ defmodule AlterneraProxyWeb.ObservatoryLive.MetricLabels do
     "node_cpu_us_per_request_settled" => "CPU per request incl. clean-up",
     "node_reductions_per_request" => "Reductions per request",
     "node_reductions_per_request_settled" => "Reductions per request incl. clean-up",
+    "node_outside_us_per_request" => "Outside the BEAM per request (not in reductions)",
+    "node_outside_us_per_request_settled" => "Outside the BEAM per request incl. clean-up",
+    "node_outside_steps_per_request" => "Steps outside the BEAM per request",
+    "node_outside_cpu_us_per_request" => "Child processes' CPU per request",
+    "node_outside_cpu_us_per_request_settled" =>
+      "Child processes' CPU per request incl. clean-up",
     "node_cores_busy" => "Cores busy",
     "node_memory_peak_growth" => "Peak memory growth",
     "node_binary_peak_growth" => "Peak binary memory growth",
@@ -97,13 +103,18 @@ defmodule AlterneraProxyWeb.ObservatoryLive.MetricLabels do
     node_cores_busy
     node_peak_connections
     node_peak_process_count
+    node_outside_us_per_request
+    node_outside_us_per_request_settled
+    node_outside_steps_per_request
+    node_outside_cpu_us_per_request
+    node_outside_cpu_us_per_request_settled
   ))
 
   # The "Proxy node" block on the run detail page, in display order. A
   # `node_*` name listed nowhere here lands at the end of the last group.
   @node_groups [
     {"CPU",
-     ~w(node_cpu_us_per_request node_cpu_us_per_request_settled node_reductions_per_request node_reductions_per_request_settled node_cores_busy)},
+     ~w(node_cpu_us_per_request node_cpu_us_per_request_settled node_reductions_per_request node_reductions_per_request_settled node_outside_us_per_request node_outside_us_per_request_settled node_outside_steps_per_request node_outside_cpu_us_per_request node_outside_cpu_us_per_request_settled node_cores_busy)},
     {"Memory",
      ~w(node_memory_peak_growth node_binary_peak_growth node_memory_settled_growth node_memory_peak_total node_max_process_memory)},
     {"Queues and load",

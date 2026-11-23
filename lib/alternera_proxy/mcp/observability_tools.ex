@@ -349,6 +349,8 @@ defmodule AlterneraProxy.Mcp.ObservabilityTools do
                          success: e.success,
                          execution_time_us: e.execution_time_us,
                          reductions: e.reductions,
+                         outside_us: e.outside_us,
+                         outside: e.outside_kinds,
                          error_message: e.error_message,
                          inserted_at: e.inserted_at
                        }

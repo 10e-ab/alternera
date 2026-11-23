@@ -13,6 +13,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
   alias AlterneraProxy.Observatory.{PerformanceMetric, RunAbort, TestResult, TestRun}
+  alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.ObservatoryLive.ConformanceComponents
   alias AlterneraProxyWeb.ObservatoryLive.DownloadComponents
   alias AlterneraProxyWeb.ObservatoryLive.MetricLabels
@@ -501,7 +502,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
                                 {format_metric_label(metric.metric_name)}
                               </td>
                               <td class="text-right font-mono">
-                                {node_metric_value(metric.value, metric.unit)}
+                                {node_metric_value(metric.value, metric.unit)}<OutsideMark.outside_mark
+                                  :if={reductions_outside_title(node_metrics, metric.metric_name)}
+                                  id={"proxy-node-outside-#{scenario_number}-#{metric.metric_name}"}
+                                  title={reductions_outside_title(node_metrics, metric.metric_name)}
+                                />
                               </td>
                               <td class="text-gray-500 dark:text-gray-300">
                                 {node_metric_unit(metric.unit)}
@@ -649,6 +654,36 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
   # for differences of a percent or less (their run-to-run spread is 0.1-2%).
   defp node_metric_value(value, "us"), do: "#{round(value)}"
   defp node_metric_value(value, unit), do: format_metric_value(value, unit)
+
+  # The `!` on a scenario's reductions per request when its pipeline steps
+  # ran work outside the BEAM (`node_outside_us_per_request`), which the
+  # count leaves out; nil on any other row, and when none ran.
+  defp reductions_outside_title(node_metrics, name)
+       when name in ["node_reductions_per_request", "node_reductions_per_request_settled"] do
+    suffix = if String.ends_with?(name, "_settled"), do: "_settled", else: ""
+    value = &node_value(node_metrics, &1)
+
+    case value.("node_outside_us_per_request" <> suffix) || value.("node_outside_us_per_request") do
+      us when is_number(us) and us > 0 ->
+        cpu =
+          value.("node_outside_cpu_us_per_request" <> suffix) ||
+            value.("node_outside_cpu_us_per_request")
+
+        OutsideMark.load_title(us, cpu)
+
+      _none ->
+        nil
+    end
+  end
+
+  defp reductions_outside_title(_node_metrics, _name), do: nil
+
+  defp node_value(metrics, name) do
+    case Enum.find(metrics, &(&1.metric_name == name)) do
+      %{value: value} -> value
+      nil -> nil
+    end
+  end
 
   defp node_metric_unit("us"), do: "µs"
   defp node_metric_unit(unit), do: unit

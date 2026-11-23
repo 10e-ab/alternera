@@ -5,6 +5,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   """
   use Phoenix.Component
   import AlterneraProxyWeb.Components.Duration, only: [format_us: 1, format_us: 2]
+  import AlterneraProxyWeb.Components.OutsideMark, only: [outside_mark: 1]
   use Gettext, backend: AlterneraProxyWeb.Gettext
   use AlterneraProxyWeb, :verified_routes
 
@@ -34,6 +35,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   alias AlterneraProxyWeb.Components.DiffComponents
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.Components.MaskedValue
+  alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.Components.RecordedCallerFields
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
@@ -1641,7 +1643,11 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
               class="text-gray-500 dark:text-gray-300"
               title={pipeline_time_explanation()}
             >
-              {pipeline_time_pieces_text(@pieces, " · ")}
+              {pipeline_time_pieces_text(@pieces, " · ", false)}<.outside_mark
+                :if={pipeline_outside_title(@pieces)}
+                id={"#{@dom_id_prefix}exchange-pipeline-outside-#{@exchange.id}"}
+                title={pipeline_outside_title(@pieces)}
+              />
             </span>
             <%!-- A row recorded before `pipeline_time`, or without it:
                   the request-head pass (host check, pipeline lookup,
@@ -2438,15 +2444,38 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   # `matching 5µs<sep>request 3µs<sep>response 2.89ms`, then
   # `<sep>of which outbound 2.5ms` when the steps waited on calls outside the
   # proxy: a part of request and response, not a fourth piece. Then
-  # `<sep>12.3k reductions`, the steps' work count, when the row has it.
-  defp pipeline_time_pieces_text(pieces, separator) do
+  # `<sep>12.3k reductions`, the steps' work count, when the row has it,
+  # and, with `noted`, what of the steps' work ran outside the BEAM and is
+  # not in that count; without it the caller draws the mark itself.
+  defp pipeline_time_pieces_text(pieces, separator, noted \\ true) do
     Enum.map_join(
       [matching: pieces.match, request: pieces.request, response: pieces.response],
       separator,
       fn {label, us} -> "#{label} #{format_us(us)}" end
     ) <>
       outbound_text(Map.get(pieces, :outbound), separator) <>
-      reductions_text(Map.get(pieces, :reductions), separator)
+      reductions_text(Map.get(pieces, :reductions), separator) <>
+      if(noted, do: outside_note(pieces), else: "")
+  end
+
+  # The steps' work outside the BEAM (`pipeline_time.outside`), which the
+  # reductions leave out: the mark's title, nil when there was none.
+  defp pipeline_outside_title(pieces) do
+    case Map.get(pieces, :outside) do
+      [_ | _] = kinds -> OutsideMark.title(:steps, Map.get(pieces, :outside_us), kinds)
+      _none -> nil
+    end
+  end
+
+  defp outside_note(pieces) do
+    case Map.get(pieces, :outside) do
+      [_ | _] = kinds ->
+        " (incomplete: #{format_us(Map.get(pieces, :outside_us) || 0)} ran outside the BEAM, " <>
+          "#{Enum.join(kinds, ", ")})"
+
+      _none ->
+        ""
+    end
   end
 
   defp reductions_text(n, separator) when is_integer(n) and n > 0,

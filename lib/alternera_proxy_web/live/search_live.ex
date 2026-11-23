@@ -165,7 +165,7 @@ defmodule AlterneraProxyWeb.SearchLive do
     filters filter_errors active_filter_count deep_link_time_range
     query_structure search_mode current_saved_search query_modified
     timeline_graph timeline_has_data timeline_resolution timeline_bucket_duration
-    timeline_elapsed_ms timeline_count_accumulator timeline_buckets timeline_init
+    timeline_elapsed_ms timeline_count_accumulator timeline_outside timeline_buckets timeline_init
     total_count sort_restricted sort_row_threshold sort_field sort_direction
     count_within_sort_threshold range_within_sort_threshold
     search_elapsed_ms
@@ -978,6 +978,7 @@ defmodule AlterneraProxyWeb.SearchLive do
      |> finish_search_timing()
      |> finish_timeline_timing()
      |> assign(:timeline_count_accumulator, 0)
+     |> assign(:timeline_outside, 0)
      |> assign(:sort_row_threshold, sort_row_threshold(socket))
      |> assign(:count_within_sort_threshold, count_within_sort_threshold)
      |> assign(:total_count, total_count)
@@ -3506,9 +3507,17 @@ defmodule AlterneraProxyWeb.SearchLive do
     # both read it, then showed an empty chart instead of the overlay.
     has_data = buckets != [] or (not is_first and socket.assigns.timeline_has_data)
 
+    # Executions whose steps ran work outside the BEAM, on the Reductions
+    # graph (`TimelinePipelineExecutions`): its header marks the count as
+    # incomplete while any are in range.
+    outside =
+      if(is_first, do: 0, else: Map.get(socket.assigns, :timeline_outside, 0)) +
+        Enum.sum(Enum.map(buckets, &(Map.get(&1, :outside) || 0)))
+
     socket
     |> assign(:timeline_has_data, has_data)
     |> assign(:timeline_count_accumulator, running_count)
+    |> assign(:timeline_outside, outside)
     |> hold_timeline_buckets(graph_type, formatted, is_first, next_continuation == nil)
     |> persist_chart(next_continuation == nil)
     # Keep :loading until at least one non-empty bucket arrives — avoids flashing
@@ -4524,6 +4533,7 @@ defmodule AlterneraProxyWeb.SearchLive do
     |> assign(:timeline_started_at, nil)
     |> assign(:timeline_elapsed_ms, nil)
     |> assign(:timeline_count_accumulator, 0)
+    |> assign(:timeline_outside, 0)
     |> assign(:total_count, 0)
   end
 
@@ -4552,6 +4562,7 @@ defmodule AlterneraProxyWeb.SearchLive do
     |> assign(:timeline_started_at, nil)
     |> assign(:timeline_elapsed_ms, nil)
     |> assign(:timeline_count_accumulator, 0)
+    |> assign(:timeline_outside, 0)
     |> assign(:timeline_buckets, %{})
     |> assign(:timeline_init, nil)
     |> assign(:count_within_sort_threshold, nil)
@@ -5762,6 +5773,7 @@ defmodule AlterneraProxyWeb.SearchLive do
     |> assign(:timeline_resolution, resolution)
     |> assign(:timeline_bucket_duration, bucket_duration)
     |> assign(:timeline_count_accumulator, 0)
+    |> assign(:timeline_outside, 0)
     # Cache the threshold once per search so it's consistent across all batches and
     # visible in tests without config manipulation.
     |> assign(:sort_row_threshold, sort_row_threshold(socket))
@@ -5863,6 +5875,7 @@ defmodule AlterneraProxyWeb.SearchLive do
       |> assign(:timeline_task_pid, nil)
       |> assign(:timeline_timeout_ref, nil)
       |> assign(:timeline_count_accumulator, 0)
+      |> assign(:timeline_outside, 0)
       # A scan that reached the bottom of the range counted the matches
       # itself; otherwise the total is unknown.
       |> assign(
@@ -6241,6 +6254,7 @@ defmodule AlterneraProxyWeb.SearchLive do
     socket
     |> assign(:total_count, nil)
     |> assign(:timeline_count_accumulator, 0)
+    |> assign(:timeline_outside, 0)
     |> assign(:displayed_count, 0)
     |> assign(:current_page, 1)
     |> assign(:per_page, @page_size)
@@ -7229,4 +7243,16 @@ defmodule AlterneraProxyWeb.SearchLive do
   defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
   defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
   defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
+
+  # The Reductions graph's `!`: how many executions in range ran work outside
+  # the BEAM, which their reductions leave out; nil on any other graph.
+  defp timeline_outside_note("step_reductions", n) when is_integer(n) and n > 0 do
+    executions = if n == 1, do: "1 execution", else: "#{n} executions"
+
+    "Incomplete: #{executions} in this range ran work outside the BEAM " <>
+      "(WebAssembly steps, plugin hosts), which reductions do not count. " <>
+      "Compare such steps on time, not reductions."
+  end
+
+  defp timeline_outside_note(_graph, _n), do: nil
 end

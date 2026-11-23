@@ -71,6 +71,10 @@ defmodule AlterneraProxy.Pipelines.Explore.StepCosts do
       positive(sum(runs, &field(field(&1, "summary") || %{}, "outbound_us")))
     )
     |> put_if(:outbound, if(outbound != [], do: outbound))
+    # Work outside the BEAM the reductions leave out (a WebAssembly guest, a
+    # plugin host's call): its wall-clock µs and what ran it.
+    |> put_if(:outside_us, positive(sum(runs, &field(&1, "outside_us"))))
+    |> put_if(:outside, outside_kinds(runs))
     |> put_if(:memory, memory(runs))
     |> put_called(entry, called)
   end
@@ -236,4 +240,11 @@ defmodule AlterneraProxy.Pipelines.Explore.StepCosts do
   end
 
   def field(_value, _key), do: nil
+
+  defp outside_kinds(runs) do
+    case runs |> Enum.flat_map(&List.wrap(field(&1, "outside"))) |> Enum.uniq() do
+      [] -> nil
+      kinds -> Enum.sort(kinds)
+    end
+  end
 end

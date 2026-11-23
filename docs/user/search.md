@@ -355,7 +355,10 @@ bucket), **Processing Time** or **Response Time** (average, p95 and
 maximum per bucket; a bucket with nothing timed is a gap), or
 **Reductions** (average, p95 and maximum of the reductions each
 execution's steps cost, the BEAM's count of work done, as the
-**Reductions** column shows it; a bucket where no step ran is a gap). Narrow the
+**Reductions** column shows it; a bucket where no step ran is a gap).
+A **!** beside the chart's buttons, and after a value in the
+**Reductions** column, means steps ran work outside the VM (a
+WebAssembly, Camel or Command step) that the count leaves out. Narrow the
 search to one pipeline to chart that pipeline alone. **Timestamp**,
 **Pipeline** (by revision), **Processing**, **Response** and **Status**
 sort the table, newest first by default; the tree's levels are

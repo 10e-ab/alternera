@@ -78,6 +78,7 @@
       graph={@timeline_graph}
       can_unzoom={@zoom_history != []}
       graph_types={@target.timeline_graphs()}
+      outside_note={timeline_outside_note(@timeline_graph, @timeline_outside)}
     />
 
     <%!-- Conditional render based on search mode --%>

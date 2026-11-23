@@ -17,6 +17,13 @@
 # baseline and after the settle. A settled reading that still holds bytes,
 # claims or extra spool files is a leak, which the settled ceilings turn into
 # a failed run.
+#
+# Reductions count only the BEAM's own work. Each snapshot also carries the
+# node's total of pipeline step work that ran outside it (`cpu.outside`:
+# WebAssembly guests, plugin hosts), and the CPU time of the node's child
+# processes of the operating system (`LoadTestProbe.outside_cpu/0`, a process
+# scan) is read at the baseline, the end and after the settle, so a run whose
+# reductions per request leave such work out says so and says how much.
 
 defmodule LoadTest.ProxySampler do
   @probe AlterneraProxy.Testing.LoadTestProbe
@@ -77,6 +84,17 @@ defmodule LoadTest.ProxySampler do
     end
   end
 
+  @doc "CPU the proxy node's child processes have spent (`%{cpu_ms, processes}`), or nil."
+  def outside_cpu do
+    if available?() do
+      case :rpc.call(LoadTest.Common.proxy_node(), @probe, :outside_cpu, [], @rpc_timeout_ms) do
+        %{cpu_ms: _} = cpu -> cpu
+        # A proxy build that predates the call, or a host it cannot read.
+        _other -> nil
+      end
+    end
+  end
+
   @doc "One snapshot, or nil when the proxy cannot be sampled."
   def snapshot(top_n \\ 5) do
     if available?() do
@@ -99,14 +117,21 @@ defmodule LoadTest.ProxySampler do
       interval_ms = Keyword.get(opts, :interval_ms, @default_interval_ms)
       baseline = snapshot()
       baseline_spool = spool()
+      baseline_outside_cpu = outside_cpu()
       sampler = start(interval_ms)
 
       try do
         result = fun.()
         summary = summarize(baseline, stop(sampler))
 
-        {result,
-         summary && put_if(summary, :baseline_spool_files, baseline_spool && baseline_spool.files)}
+        summary =
+          summary &&
+            summary
+            |> put_if(:baseline_spool_files, baseline_spool && baseline_spool.files)
+            |> put_if(:baseline_outside_cpu_ms, baseline_outside_cpu && baseline_outside_cpu.cpu_ms)
+            |> put_if(:outside_cpu_ms, outside_cpu_since(baseline_outside_cpu))
+
+        {result, summary}
       rescue
         error ->
           stop(sampler)
@@ -148,6 +173,23 @@ defmodule LoadTest.ProxySampler do
             "_settled"
           )
         )
+        |> put_if(
+          :outside_cpu_ms_settled,
+          summary[:baseline_outside_cpu_ms] &&
+            outside_cpu_since(%{cpu_ms: summary[:baseline_outside_cpu_ms]})
+        )
+    end
+  end
+
+  # The child processes' CPU since `baseline`, in ms; nil when either
+  # reading is missing. Never negative: a process that exited took its time
+  # with it.
+  defp outside_cpu_since(nil), do: nil
+
+  defp outside_cpu_since(%{cpu_ms: before}) do
+    case outside_cpu() do
+      %{cpu_ms: now} -> Float.round(max(now - before, 0.0), 1)
+      nil -> nil
     end
   end
 
@@ -260,6 +302,9 @@ defmodule LoadTest.ProxySampler do
   #   cores_busy   the same, as an average number of busy cores.
   #   runtime_ms   OS CPU time of every VM thread, spinning included.
   #   reductions   the VM's own unit of work; no clock involved.
+  #   outside      pipeline steps that ran work outside the BEAM, and its
+  #                wall-clock µs, which `reductions` leaves out; absent
+  #                against a probe that predates the counter.
   #
   # Empty against a proxy whose probe predates the counters.
   defp cpu_between(%{cpu: %{} = from, at_ms: t0}, %{cpu: %{} = to, at_ms: t1}, suffix)
@@ -274,7 +319,13 @@ defmodule LoadTest.ProxySampler do
       "cpu_cores_busy#{suffix}": cores_busy && Float.round(cores_busy, 2),
       "cpu_core_ms#{suffix}": cores_busy && Float.round(cores_busy * wall_ms, 1)
     }
+    |> Map.merge(outside_between(Map.get(from, :outside), Map.get(to, :outside), suffix))
   end
+
+  defp outside_between(%{steps: s0, us: us0}, %{steps: s1, us: us1}, suffix),
+    do: %{"cpu_outside_steps#{suffix}": s1 - s0, "cpu_outside_us#{suffix}": us1 - us0}
+
+  defp outside_between(_from, _to, _suffix), do: %{}
 
   defp cpu_between(_from, _to, _suffix), do: %{}
 
@@ -309,6 +360,9 @@ defmodule LoadTest.ProxySampler do
       core_ms = Map.get(acc, :"cpu_core_ms#{suffix}")
       runtime_ms = Map.get(acc, :"cpu_runtime_ms#{suffix}")
       reductions = Map.get(acc, :"cpu_reductions#{suffix}")
+      outside_us = Map.get(acc, :"cpu_outside_us#{suffix}")
+      outside_steps = Map.get(acc, :"cpu_outside_steps#{suffix}")
+      outside_cpu_ms = Map.get(acc, :"outside_cpu_ms#{suffix}")
 
       acc
       |> put_if(
@@ -322,6 +376,20 @@ defmodule LoadTest.ProxySampler do
       |> put_if(
         :"cpu_reductions_per_request#{suffix}",
         reductions && round(reductions / requests)
+      )
+      # Work the reductions leave out: the steps' wall-clock time outside
+      # the BEAM, how many steps ran some, and the child processes' CPU.
+      |> put_if(
+        :"cpu_outside_us_per_request#{suffix}",
+        outside_us && Float.round(outside_us / requests, 1)
+      )
+      |> put_if(
+        :"cpu_outside_steps_per_request#{suffix}",
+        outside_steps && Float.round(outside_steps / requests, 3)
+      )
+      |> put_if(
+        :"outside_cpu_us_per_request#{suffix}",
+        outside_cpu_ms && Float.round(outside_cpu_ms * 1000 / requests, 1)
       )
     end)
     |> Map.put(:cpu_requests, requests)
@@ -505,6 +573,17 @@ defmodule LoadTest.ProxySampler do
         "#{with_spread(s.cpu_reductions_per_request, spread[:cpu_reductions_per_request])} reductions" <>
         "  (#{s[:cpu_cores_busy]} cores busy, #{s.cpu_requests} requests)"
     )
+
+    if (s[:cpu_outside_us_per_request] || 0) > 0 do
+      IO.puts(
+        "       ! not counted #{fmt(s.cpu_outside_us_per_request)} µs per request ran outside the BEAM " <>
+          "(#{fmt(s[:cpu_outside_steps_per_request])} steps per request: WebAssembly, plugin hosts)" <>
+          if(s[:outside_cpu_us_per_request],
+            do: ", child processes' CPU #{fmt(s.outside_cpu_us_per_request)} µs per request",
+            else: ""
+          )
+      )
+    end
 
     if settled = s[:cpu_us_per_request_settled] do
       IO.puts(

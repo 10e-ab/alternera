@@ -225,7 +225,9 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadataTest do
                request: 100,
                response: 2_899,
                outbound: 0,
-               reductions: 0
+               reductions: 0,
+               outside_us: nil,
+               outside: nil
              }
 
       assert ExchangeMetadata.facts(meta) == %{
@@ -234,17 +236,27 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadataTest do
                  "request" => 100,
                  "response" => 2_899,
                  "outbound" => 0,
-                 "reductions" => 0
+                 "reductions" => 0,
+                 "outside_us" => nil,
+                 "outside" => nil
                }
              }
 
-      # A row recorded before `outbound` and `reductions` existed reads them
-      # as nil.
+      # A row recorded before `outbound`, `reductions` and the work outside
+      # the BEAM existed reads them as nil.
       assert ExchangeMetadata.get(
                %{"pipeline_time" => %{"match" => 8, "request" => 100, "response" => 2_899}},
                :pipeline_time
              ) ==
-               %{match: 8, request: 100, response: 2_899, outbound: nil, reductions: nil}
+               %{
+                 match: 8,
+                 request: 100,
+                 response: 2_899,
+                 outbound: nil,
+                 reductions: nil,
+                 outside_us: nil,
+                 outside: nil
+               }
     end
 
     test "reductions are every phase's steps', called pipelines' included" do
@@ -307,7 +319,9 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadataTest do
                request: 70,
                response: 0,
                outbound: 0,
-               reductions: 0
+               reductions: 0,
+               outside_us: nil,
+               outside: nil
              }
     end
 
@@ -333,7 +347,9 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadataTest do
                request: 430,
                response: 90,
                outbound: 0,
-               reductions: 0
+               reductions: 0,
+               outside_us: nil,
+               outside: nil
              }
 
       assert meta.pipeline_phase_us == %{request_body: 400, response: 20, response_body: nil}
