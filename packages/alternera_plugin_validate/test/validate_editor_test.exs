@@ -106,7 +106,7 @@ defmodule AlterneraProxy.Plugins.ValidateEditorTest do
 
     assert html =~ "&quot;value&quot;:&quot;^1.1.0&quot;"
     assert html =~ ~s(id="p-namespace-0-version-draft")
-    assert html =~ "Pick a release, such as ^1.1.0."
+    assert html =~ "Pick a release, such as ^1.1.0, to read that one."
   end
 
   test "names a namespace no definition has" do
