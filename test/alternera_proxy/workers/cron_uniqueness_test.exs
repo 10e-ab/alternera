@@ -37,7 +37,8 @@ defmodule AlterneraProxy.Workers.CronUniquenessTest do
     {AlterneraProxy.Workers.TrustedRootsUpdateChecker, 24 * @hourly},
     {AlterneraProxy.Observatory.ScheduleWorker, 60},
     {AlterneraProxy.Observatory.StuckRunCleanupWorker, 5 * 60},
-    {AlterneraProxy.Workers.HealthCheckWorker, 5 * 60}
+    {AlterneraProxy.Workers.HealthCheckWorker, 5 * 60},
+    {AlterneraProxy.Resources.TenantSweeper, 24 * @hourly}
   ]
 
   # The expiry checker deliberately throttles below its cron: the 4-hourly tick

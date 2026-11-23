@@ -757,6 +757,10 @@ config :alternera_proxy, :user_guide, AlterneraProxyWeb.UserDocs
 # What the plugin SDK asks of the pipelines (`AlterneraProxy.Plugin.Host`).
 config :alternera_plugin_sdk, :host, AlterneraProxy.Plugins.PluginHost
 
+# What a resource package's policies and changes ask of the proxy
+# (`AlterneraProxy.Resource.Host`, spec 069).
+config :alternera_resource_sdk, :host, AlterneraProxy.Resources.Host
+
 # Who else is in a step's settings, on a plugin editor's Configuration line
 # (`AlterneraProxy.Plugin.Editor.section_toggle/1`).
 config :alternera_plugin_editor, :presence, AlterneraProxyWeb.PipelinesLive.Editor.StepFields

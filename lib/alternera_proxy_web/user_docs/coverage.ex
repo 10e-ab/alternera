@@ -171,6 +171,13 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     ),
     page.(:admin, AlterneraProxyWeb.AdminLive, "/admin", :admin, "admin_live.html.heex"),
     page.(
+      :resources,
+      AlterneraProxyWeb.ResourcesLive,
+      "/resources and /resources/:resource",
+      :resources,
+      "resources_live.html.heex"
+    ),
+    page.(
       :tenant,
       AlterneraProxyWeb.TenantShowLive,
       "/tenants/:id",
@@ -451,6 +458,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "/admin?admin_tab=assistant",
       :admin_system_assistant,
       "admin/assistant_card.html.heex"
+    ),
+    tab.(
+      :admin_resource_packages,
+      @admin_bar,
+      "resource_packages",
+      "/admin?admin_tab=resource_packages",
+      :admin_resource_packages,
+      "admin/resource_packages_tab.ex"
     ),
     tab.(
       :admin_notifications,

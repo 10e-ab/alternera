@@ -16,7 +16,8 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   (`PluginHost.Identity`), and a Response cache step's lookup and fill
   (`Store.ResponseLookup`, `Store.FillObserver`), and the tenant a plugin
   host entry names by slug (`Accounts.Tenant`, read once the repo runs;
-  a disabled tenant's hosts do not start). It sits in the Plugins boundary, which reaches
+  a disabled tenant's hosts do not start), and a resource record by its
+  lookup key from `Resources.Cache`, once the licence includes resources. It sits in the Plugins boundary, which reaches
   the auth profiles of `Testing`.
   """
 
@@ -47,6 +48,7 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   alias AlterneraProxy.Proxy.CallerLimits.Rate
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Proxy.Streaming.Http1Head
+  alias AlterneraProxy.Resources.Cache, as: ResourceCache
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
 
@@ -429,6 +431,34 @@ defmodule AlterneraProxy.Plugins.PluginHost do
 
   @impl true
   def response_cache_give_up(%{fill: fill}), do: ResponseLookup.give_up(fill, false)
+
+  # A resource record by its lookup key (spec 069): `Resources.Cache` reads
+  # as the system, so the licence is checked here, for the Lua module and the
+  # step alike (the step's `feature:` refuses it before this at run time).
+  # The cache logs a failed read; a refusal is logged here.
+  @impl true
+  def resource_get(tenant_id, name, key) do
+    case AlterneraProxy.Resources.availability() do
+      :ok ->
+        ResourceCache.lookup(tenant_id, name, key)
+
+      {:error, :unlicensed} ->
+        Logger.warning(
+          "Resource lookup of #{name} in tenant #{tenant_id} refused: the licence does not include resources"
+        )
+
+        {:error, :unlicensed}
+
+      # The licence gained the feature after boot; the step reports it as
+      # unlicensed, the log says why.
+      {:error, :restart_needed} ->
+        Logger.warning(
+          "Resource lookup of #{name} in tenant #{tenant_id} refused: resources were licensed after this node started, and the resource repo starts only at boot"
+        )
+
+        {:error, :unlicensed}
+    end
+  end
 
   # `YamlSource.write/1` logs, then raises, on a map it cannot write.
   @impl true

@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.ImportLive do
       |> assign(:include_recipes, true)
       |> assign(:include_schemas, true)
       |> assign(:include_api_definitions, true)
+      |> assign(:include_resources, true)
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
@@ -102,8 +103,8 @@ defmodule AlterneraProxyWeb.ImportLive do
   # Importing a pipeline is a pipeline write, which needs the tenant admin role. For
   # anyone else the pipelines in a file are left out: the Include row shows them
   # unticked and disabled, and Apply never hands them to the importer. A
-  # recipe's write needs the same role, and so does a registry schema's, so
-  # their ticks follow the pipelines'.
+  # recipe's write needs the same role, and so does a registry schema's and
+  # a resource package's record's, so their ticks follow the pipelines'.
   # The file's tests are gated the same way (`assign_test_import_access/4`);
   # its settings are governed by their own policies.
   defp assign_pipeline_import_access(socket, user, tenant_id, memberships) do
@@ -119,6 +120,7 @@ defmodule AlterneraProxyWeb.ImportLive do
       :include_api_definitions,
       can_import_pipelines and socket.assigns.include_api_definitions
     )
+    |> assign(:include_resources, can_import_pipelines and socket.assigns.include_resources)
   end
 
   defp refuse_pipeline_import(socket, event, access) do
@@ -131,6 +133,7 @@ defmodule AlterneraProxyWeb.ImportLive do
     |> assign(:include_recipes, false)
     |> assign(:include_schemas, false)
     |> assign(:include_api_definitions, false)
+    |> assign(:include_resources, false)
     |> assign(:error, PipelineWriteAccess.refusal_message(access, "import pipelines"))
   end
 
@@ -339,24 +342,32 @@ defmodule AlterneraProxyWeb.ImportLive do
             <% recipe_summary = Map.get(@preview.summary, :recipes, %{}) %>
             <% schema_summary = Map.get(@preview.summary, :schemas, %{}) %>
             <% definition_summary = Map.get(@preview.summary, :api_definitions, %{}) %>
+            <%!-- The resource packages' records (format 18), one count per
+                  resource, summed here while they are ticked. --%>
+            <% resource_summary = Map.get(@preview.summary, :resources, %{}) %>
+            <% resource_total =
+              resource_totals(if(@include_resources, do: resource_summary, else: %{})) %>
             <% total_create =
               Map.get(@preview.summary.tests, :create, 0) +
                 Map.get(@preview.summary.pipelines, :create, 0) +
                 Map.get(recipe_summary, :create, 0) +
                 Map.get(schema_summary, :create, 0) +
-                Map.get(definition_summary, :create, 0) %>
+                Map.get(definition_summary, :create, 0) +
+                resource_total.create %>
             <% total_update =
               Map.get(@preview.summary.tests, :update, 0) +
                 Map.get(@preview.summary.pipelines, :update, 0) +
                 Map.get(recipe_summary, :replace, 0) +
                 Map.get(schema_summary, :update, 0) +
-                Map.get(definition_summary, :update, 0) %>
+                Map.get(definition_summary, :update, 0) +
+                resource_total.update %>
             <% total_unchanged =
               Map.get(@preview.summary.tests, :skip, 0) +
                 Map.get(@preview.summary.pipelines, :skip, 0) +
                 Map.get(recipe_summary, :skip, 0) +
                 Map.get(schema_summary, :skip, 0) +
-                Map.get(definition_summary, :skip, 0) %>
+                Map.get(definition_summary, :skip, 0) +
+                resource_total.skip %>
             <%!-- The settings the import changes, those left out not
                   counted; listed under the tiles. --%>
             <% total_settings = settings_count(@preview, @settings_left_out) %>
@@ -480,13 +491,15 @@ defmodule AlterneraProxyWeb.ImportLive do
             <% has_definitions =
               Enum.any?(@preview.changes, &(&1.resource_type == "api_definition")) or
                 definition_summary |> Map.values() |> Enum.sum() > 0 %>
+            <% has_resources = resource_summary != %{} %>
             <%= if Enum.any?([
                      has_tests,
                      has_pipelines,
                      has_settings,
                      has_recipes,
                      has_schemas,
-                     has_definitions
+                     has_definitions,
+                     has_resources
                    ]) do %>
               <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
@@ -666,6 +679,42 @@ defmodule AlterneraProxyWeb.ImportLive do
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">API definitions</span>
                 </label>
+                <%!-- The resource packages' records: a record's write needs
+                     the tenant admin role, as a pipeline's does. --%>
+                <label
+                  :if={has_resources}
+                  class={[
+                    "inline-flex items-center gap-1.5",
+                    if(@can_import_pipelines,
+                      do: "cursor-pointer",
+                      else: "cursor-not-allowed opacity-60"
+                    )
+                  ]}
+                  title={
+                    if(@can_import_pipelines,
+                      do: nil,
+                      else: "Importing resource records needs the tenant admin role"
+                    )
+                  }
+                >
+                  <input
+                    id="import-include-resources"
+                    type="checkbox"
+                    checked={@include_resources}
+                    disabled={not @can_import_pipelines}
+                    phx-click="toggle_include"
+                    phx-value-group="resources"
+                    class="alternera-check"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">Resources</span>
+                  <span
+                    :if={not @can_import_pipelines}
+                    id="import-resources-read-only-note"
+                    class="text-xs text-gray-600 dark:text-gray-300"
+                  >
+                    (needs the tenant admin role)
+                  </span>
+                </label>
               </div>
             <% end %>
 
@@ -696,6 +745,60 @@ defmodule AlterneraProxyWeb.ImportLive do
               left_out={@settings_left_out}
             />
 
+            <%!-- The resource packages' records, a row per resource file:
+                  what importing it does, or why this build skips it. --%>
+            <% resource_refusals =
+              for %{resource_type: "resource_records", action: :refused} = change <-
+                    @preview.changes,
+                  into: %{},
+                  do: {change.name, change[:errors] || []} %>
+            <div
+              :if={@include_resources and has_resources}
+              id="import-resources"
+              class="mb-6"
+            >
+              <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300 mb-2">
+                Resources
+              </h3>
+              <table class="alternera-table alternera-table-compact text-xs">
+                <thead>
+                  <tr>
+                    <th>Resource</th>
+                    <th class="text-right">New</th>
+                    <th class="text-right">Changed</th>
+                    <th class="text-right">
+                      {if @import_mode == "create_only", do: "Skipped", else: "Unchanged"}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    :for={{name, counts} <- Enum.sort_by(resource_summary, &elem(&1, 0))}
+                    id={"import-resource-" <> RecordPick.dom_id(name)}
+                  >
+                    <td>
+                      <span class="font-mono">{name}</span>
+                      <span
+                        :if={Map.has_key?(resource_refusals, name)}
+                        class="alternera-pill alternera-pill-orange ml-1"
+                      >
+                        refused
+                      </span>
+                      <ul
+                        :if={Map.get(resource_refusals, name, []) != []}
+                        class="mt-1 space-y-0.5 text-orange-700 dark:text-orange-300"
+                      >
+                        <li :for={reason <- resource_refusals[name]}>{reason}</li>
+                      </ul>
+                    </td>
+                    <td class="text-right" data-count="create">{Map.get(counts, :create, 0)}</td>
+                    <td class="text-right" data-count="update">{Map.get(counts, :update, 0)}</td>
+                    <td class="text-right" data-count="skip">{Map.get(counts, :skip, 0)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
             <% recipe_changes = Enum.filter(@preview.changes, &(&1.resource_type == "recipe")) %>
             <RecordPick.recipes
               :if={@include_recipes and recipe_changes != []}
@@ -712,6 +815,7 @@ defmodule AlterneraProxyWeb.ImportLive do
                   "recipe" -> false
                   "schema" -> false
                   "api_definition" -> false
+                  "resource_records" -> false
                   "pipeline" -> @include_pipelines and is_nil(@pipeline_pick)
                   _ -> true
                 end
@@ -729,12 +833,14 @@ defmodule AlterneraProxyWeb.ImportLive do
                       change.action == :create &&
                         "alternera-pill-green",
                       change.action == :update &&
-                        "alternera-pill-blue"
+                        "alternera-pill-blue",
+                      change.action == :refused &&
+                        "alternera-pill-orange"
                     ]}>
                       {change.action}
                     </span>
                     <span class="text-xs text-gray-500 dark:text-gray-300">
-                      {change.resource_type}
+                      {String.replace(change.resource_type, "_", " ")}
                     </span>
                     <span class="text-sm font-medium text-gray-900 dark:text-white">
                       {change.name}
@@ -1090,6 +1196,29 @@ defmodule AlterneraProxyWeb.ImportLive do
                   <li :for={error <- Map.get(definition_results, :errors, [])}>{error}</li>
                 </ul>
               </div>
+              <%!-- The resource packages' records, a card per resource. --%>
+              <div
+                :for={{name, counts} <- Enum.sort_by(@results[:resources] || %{}, &elem(&1, 0))}
+                id={"import-results-resource-" <> RecordPick.dom_id(name)}
+                class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4"
+              >
+                <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
+                  Resource <span class="font-mono">{name}</span>
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                  <p>Created: {Map.get(counts, :created, 0)}</p>
+                  <p>Updated: {Map.get(counts, :updated, 0)}</p>
+                  <p>Unchanged: {Map.get(counts, :unchanged, 0)}</p>
+                  <p>Skipped: {Map.get(counts, :skipped, 0)}</p>
+                  <p>Failed: {Map.get(counts, :failed, 0)}</p>
+                </div>
+                <ul
+                  :if={Map.get(counts, :errors, []) != []}
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- Map.get(counts, :errors, [])}>{error}</li>
+                </ul>
+              </div>
               <%!-- Only a file whose pipelines carry triggers writes any. --%>
               <div
                 :if={trigger_results = @results[:triggers]}
@@ -1346,6 +1475,19 @@ defmodule AlterneraProxyWeb.ImportLive do
     end
   end
 
+  # A resource package's record is written as the tenant admin role allows.
+  def handle_event("toggle_include", %{"group" => "resources"}, socket) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+
+    case PipelineWriteAccess.check(user, tenant_id) do
+      :granted ->
+        {:noreply, assign(socket, :include_resources, !socket.assigns.include_resources)}
+
+      access ->
+        {:noreply, refuse_pipeline_import(socket, "toggle_include", access)}
+    end
+  end
+
   def handle_event("toggle_include", %{"group" => "schemas"}, socket) do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
@@ -1506,7 +1648,7 @@ defmodule AlterneraProxyWeb.ImportLive do
   # The groups whose write needs the pipelines' tenant admin role.
   defp pipeline_role_needed?(assigns) do
     assigns.include_pipelines or assigns.include_recipes or assigns.include_schemas or
-      assigns.include_api_definitions
+      assigns.include_api_definitions or assigns.include_resources
   end
 
   defp apply_import(socket, variables) do
@@ -1620,7 +1762,8 @@ defmodule AlterneraProxyWeb.ImportLive do
     [
       include_pipelines: assigns[:include_pipelines] != false,
       include_schemas: assigns[:include_schemas] != false,
-      include_api_definitions: assigns[:include_api_definitions] != false
+      include_api_definitions: assigns[:include_api_definitions] != false,
+      include_resources: assigns[:include_resources] != false
     ]
   end
 
@@ -1732,6 +1875,14 @@ defmodule AlterneraProxyWeb.ImportLive do
   defp upload_error_to_string(:not_accepted), do: "Invalid file type. Use .yaml, .yml, or .zip"
   defp upload_error_to_string(:too_many_files), do: "Only one file at a time"
   defp upload_error_to_string(err), do: inspect(err)
+
+  # The resource packages' counts (`summary.resources`, one entry per
+  # resource) summed.
+  defp resource_totals(summary) do
+    Enum.reduce(Map.values(summary), %{create: 0, update: 0, skip: 0}, fn counts, acc ->
+      Map.new(acc, fn {key, total} -> {key, total + Map.get(counts, key, 0)} end)
+    end)
+  end
 
   # Whether an import wrote records of a kind, so the Results step links there.
   defp written?(counts), do: Map.get(counts, :created, 0) + Map.get(counts, :updated, 0) > 0

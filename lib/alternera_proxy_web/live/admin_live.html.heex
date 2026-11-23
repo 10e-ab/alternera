@@ -66,6 +66,12 @@
           group="Installation"
           count={if @installation_notifications != [], do: length(@installation_notifications)}
         />
+        <:tab
+          :if={"resource_packages" in @shown_pages}
+          id="resource_packages"
+          label="Resource packages"
+          group="Installation"
+        />
         <:tab :if={"license" in @shown_pages} id="license" label="License" group="Installation" />
       </.side_nav>
     </div>
@@ -111,6 +117,15 @@
           current_user={@current_user}
           timezone={@timezone}
           notifications_revision={@notifications_revision}
+        />
+      <% end %>
+
+      <%!-- Resource packages that left the build, their data still kept (spec 069) --%>
+      <%= if @active_tab == "resource_packages" and "resource_packages" in @shown_pages do %>
+        <.live_component
+          module={AlterneraProxyWeb.Admin.ResourcePackagesTab}
+          id="resource-packages-tab"
+          current_user={@current_user}
         />
       <% end %>
 

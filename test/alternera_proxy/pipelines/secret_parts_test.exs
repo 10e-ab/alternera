@@ -209,6 +209,12 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
         "key" => "k",
         "value" => "{{secret.TOKEN}}"
       },
+      # Its key is a plain template: a secret there is not resolved.
+      "resource_lookup" => %{
+        "resource" => "finance.vat_code",
+        "key" => "{{secret.TOKEN}}",
+        "target" => %{"in" => "vars", "name" => "vat"}
+      },
       # The exchange guards, Close and the pivots read no template.
       "throttle" => %{"max_concurrent" => 1},
       # Its key resolves with no secret (`allow_secret?: false`).

@@ -52,7 +52,7 @@ defmodule AlterneraProxy.Plugins.Script.AutoStream do
   # What the record function may name without declaring it: the Script
   # helpers and the standard libraries, none of which keeps state between
   # records unless assigned to, which is refused.
-  @free_names ~w(obj arr map merge blank omit_blank fail json xml tenant store
+  @free_names ~w(obj arr map merge blank omit_blank fail json xml tenant store resources
                  string table math utf8 os tostring tonumber type pairs ipairs next select
                  error assert pcall xpcall unpack rawlen setmetatable getmetatable)
 

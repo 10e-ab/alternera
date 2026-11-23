@@ -1459,6 +1459,50 @@ defmodule AlterneraProxy.Mcp do
       description "Delete a variable. Always available, even without a licence."
     end
 
+    # Resource tools (spec 069): generic over every hosted resource
+    tool :list_resources, AlterneraProxy.Mcp.ResourceTools, :list_resources do
+      description """
+      The tenant's resources (reference data such as currencies, units of measure, VAT codes):
+      `name` ("<package>.<resource>", the `resource` argument of the other resource tools),
+      `label`, `lookup_key`, `fields` and `mcp_actions` (the actions open to MCP). Start here.
+      """
+    end
+
+    tool :query_resource_records, AlterneraProxy.Mcp.ResourceTools, :query_resource_records do
+      description """
+      A page of a resource's records and the `count` that match. `filter`: field to a value or
+      to {"op", "value"} (eq, not_eq, contains, gt, gte, lt, lte); `sort`: ["-code"]; `limit`
+      at most 200 (default 50); `offset`.
+      """
+    end
+
+    tool :get_resource_record, AlterneraProxy.Mcp.ResourceTools, :get_resource_record do
+      description """
+      One record by `id` or `key` (its lookup key value, e.g. "SEK"); `not_found` if none.
+      """
+    end
+
+    tool :create_resource_record, AlterneraProxy.Mcp.ResourceTools, :create_resource_record do
+      description """
+      Create a record from `fields` (decimals and dates as strings, a reference as the target's id);
+      `invalid` names each wrong field. Needs tenant_admin.
+      """
+    end
+
+    tool :update_resource_record, AlterneraProxy.Mcp.ResourceTools, :update_resource_record do
+      description """
+      Change the `fields` given of a record found by `id` or `key`; `invalid` names each wrong
+      field. Needs tenant_admin.
+      """
+    end
+
+    tool :delete_resource_record, AlterneraProxy.Mcp.ResourceTools, :delete_resource_record do
+      description """
+      Delete a record found by `id` or `key`; `restricted` names the records still referring to
+      it. Needs tenant_admin; most resources do not open delete to MCP.
+      """
+    end
+
     # Pipeline store tools (spec 062)
     tool :list_stores, AlterneraProxy.Mcp.StoreTools, :list_stores do
       description """
@@ -2428,6 +2472,7 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.ObservabilityTools
     resource AlterneraProxy.Mcp.SavedSearchTools
     resource AlterneraProxy.Mcp.StoreTools
+    resource AlterneraProxy.Mcp.ResourceTools
     resource AlterneraProxy.Mcp.CertificateTools
     resource AlterneraProxy.Mcp.TrustStoreTools
     resource AlterneraProxy.Mcp.ReverseProxyTools

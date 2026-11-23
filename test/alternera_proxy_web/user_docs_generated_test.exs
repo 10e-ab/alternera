@@ -12,6 +12,7 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.StepKinds
   alias AlterneraProxyWeb.UserDocs
+  alias AlterneraProxyWeb.UserDocs.Builder
   alias AlterneraProxyWeb.UserDocs.Generated
   alias AlterneraProxyWeb.UserDocs.Omitted
 
@@ -147,7 +148,10 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
 
       for {domain, resource} <- resources do
         type = AshJsonApi.Resource.Info.type(resource)
-        assert page.html =~ ~s(<h3 id="#{type}"), "#{inspect(resource)} (#{type}) missing"
+        # The heading's id is GitHub's: a resource package's dotted type
+        # (`finance.currency`) loses its dot.
+        id = Builder.slugify(type)
+        assert page.html =~ ~s(<h3 id="#{id}"), "#{inspect(resource)} (#{type}) missing"
         assert Generated.JsonApi.domain_title(domain) in h2_texts(page)
       end
 
@@ -180,6 +184,10 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
           do: assert(row =~ cell("yes"), "#{feature} should be marked free"),
           else: assert(row =~ cell("no"), "#{feature} should not be marked free")
       end
+    end
+
+    test "lists the resources feature (spec 069)" do
+      assert page!("reference-licensing").html =~ code(:resources)
     end
   end
 

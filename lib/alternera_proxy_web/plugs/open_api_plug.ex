@@ -10,12 +10,12 @@ defmodule AlterneraProxyWeb.OpenApiPlug do
   @cache_key {__MODULE__, :spec}
 
   @domains [
-    AlterneraProxy.Pipelines,
-    AlterneraProxy.Proxy,
-    AlterneraProxy.Testing,
-    AlterneraProxy.Accounts,
-    AlterneraProxy.SSL
-  ]
+             AlterneraProxy.Pipelines,
+             AlterneraProxy.Proxy,
+             AlterneraProxy.Testing,
+             AlterneraProxy.Accounts,
+             AlterneraProxy.SSL
+           ] ++ AlterneraProxy.Resources.Registry.domains()
 
   @impl true
   def init(opts), do: opts

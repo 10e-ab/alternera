@@ -342,6 +342,18 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
         "A Circuit breaker step, or a Request step's call inside a Circuit breaker, was refused because the circuit is open after repeated failures; nothing was sent. error.status is 503, and the answer's Retry-After says when the circuit lets a trial through."
     },
     %{
+      type: "resource_not_found",
+      source: "step",
+      description:
+        "A Resource lookup step without a default found no record with the key, or the key resolved to nothing (Lua resources.get returns nil instead)."
+    },
+    %{
+      type: "resource_error",
+      source: "step",
+      description:
+        "A Resource lookup step, or Lua's resources.get, could not read the resource: the read failed, the resource is not in this build or has no lookup key, or the licence does not include resources."
+    },
+    %{
       type: "cache_miss",
       source: "step",
       description:

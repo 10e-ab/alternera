@@ -93,8 +93,14 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # since a pipeline release refuses a step that names an API with no
     # Active version and the agent otherwise cannot set one; about 250
     # bytes, with its descriptions cut to the minimum.
-    config_only: %{tools: 162_750, count: 213},
-    masked: %{tools: 200_300, count: 253},
+    # 166,000 and 203,500, 219 and 259 on 2026-11-24: the six resource
+    # tools of spec 069 (list_resources,
+    # query/get/create/update/delete_resource_record), so the assistant reads
+    # and edits a tenant's reference data; about 3,200 bytes with their
+    # descriptions cut to the minimum, listed only where a resource package
+    # is installed.
+    config_only: %{tools: 166_000, count: 219},
+    masked: %{tools: 203_500, count: 259},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

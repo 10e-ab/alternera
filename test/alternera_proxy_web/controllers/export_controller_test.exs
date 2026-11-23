@@ -102,7 +102,9 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
                "environments" => 0,
                "variables" => 0,
                "reverse_sites" => 0,
-               "proxy_users" => 0
+               "proxy_users" => 0,
+               # Format 18: the finance package's records, none here.
+               "resource_records" => 0
              }
   end
 

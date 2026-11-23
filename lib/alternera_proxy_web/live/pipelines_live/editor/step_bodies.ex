@@ -54,6 +54,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraProxyWeb.PipelinesLive.Plugins.PivotEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor
+  alias AlterneraProxyWeb.PipelinesLive.Plugins.ResourceLookupEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor
@@ -1333,6 +1334,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   defp editor_module({:builtin, :pivot}), do: PivotEditor
   defp editor_module({:builtin, :rate_limit}), do: RateLimitEditor
   defp editor_module({:builtin, :request}), do: RequestEditor
+  defp editor_module({:builtin, :resource_lookup}), do: ResourceLookupEditor
   defp editor_module({:builtin, :respond}), do: RespondEditor
   defp editor_module({:builtin, :return}), do: ReturnEditor
   defp editor_module({:builtin, :store}), do: StoreEditor

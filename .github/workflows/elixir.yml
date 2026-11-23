@@ -59,6 +59,7 @@ jobs:
     outputs:
       build: ${{ steps.decide.outputs.build }}
       packages: ${{ steps.decide.outputs.packages }}
+      resource_packages: ${{ steps.decide.outputs.resource_packages }}
       plugins_file: ${{ steps.decide.outputs.plugins_file }}
     steps:
     - id: decide
@@ -72,8 +73,10 @@ jobs:
           sdk map throttle circuit_breaker response_cache validate validate_api
           serve_api anypoint_mq sqs set rewrite transform script request
           hosts camel command wasm_framework javascript lua54 wasm_module
+        # The resource packages, which test against a database of their own.
+        RESOURCE_PACKAGES: resource_sdk resources_finance
       run: |
-        build=true packages="$PACKAGES" plugins_file=true
+        build=true packages="$PACKAGES" plugins_file=true resource_packages="$RESOURCE_PACKAGES"
         case "$EVENT" in
           pull_request)
             files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')
@@ -92,18 +95,28 @@ jobs:
               done
               packages="${selected# }"
             fi
+            # Both when the SDK or this file changes, the finance package alone
+            # when only it does.
+            if ! changed '^(packages/alternera_resource_sdk/|\.github/workflows/elixir\.yml$)'; then
+              if changed '^packages/alternera_resources_finance/'; then
+                resource_packages="resources_finance"
+              else
+                resource_packages=""
+              fi
+            fi
             changed '^(examples/|config/|packages/alternera_plugin_(sdk|editor)/|mix\.(exs|lock)$|plugins\.lock$|\.github/workflows/elixir\.yml$)' \
               || plugins_file=false
             ;;
           schedule)
             since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
             count=$(gh api "repos/$REPO/commits?sha=main&since=$since&per_page=1" --jq length)
-            if [ "$count" -eq 0 ]; then build=false packages="" plugins_file=false; fi
+            if [ "$count" -eq 0 ]; then build=false packages="" resource_packages="" plugins_file=false; fi
             ;;
         esac
         {
           echo "build=$build"
           echo "packages=$packages"
+          echo "resource_packages=$resource_packages"
           echo "plugins_file=$plugins_file"
         } | tee -a "$GITHUB_OUTPUT"
 
@@ -379,6 +392,54 @@ jobs:
           esac
         done
         exit $status
+
+  # The resource packages (`packages/alternera_resource_sdk` and the packages
+  # built on it) test with the SDK's kit and no proxy around, like the plugin
+  # packages, but against a Postgres of their own: their resources are tables.
+  resource_packages:
+    name: Resource packages
+    # Only a Credo or Sobelow failure fails a run, and so mails: this job's
+    # failure keeps its red check on the PR but leaves the run green.
+    continue-on-error: true
+    needs: changes
+    if: needs.changes.outputs.resource_packages != ''
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/${{ github.repository }}/ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          PGDATA: /tmp/pgdata
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      MIX_ENV: test
+      DATABASE_HOST: postgres
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Fix workspace ownership
+      run: chown -R ci:ci "$GITHUB_WORKSPACE"
+    - name: Run the resource packages' own tests
+      env:
+        PACKAGES: ${{ needs.changes.outputs.resource_packages }}
+      run: |
+        for name in $PACKAGES; do
+          echo "::group::alternera_$name"
+          runuser -u ci -- sh -c "cd packages/alternera_$name && mix deps.get && mix test --warnings-as-errors"
+          echo "::endgroup::"
+        done
 
   # The browser code's own tests (`*.test.mjs` beside what they test: the
   # editor's completion dialects, the hooks' state, the editor's find):

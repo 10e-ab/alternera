@@ -61,6 +61,21 @@ config :alternera_proxy, AlterneraProxy.Repo,
   queue_target: 1_000,
   queue_interval: 5_000
 
+# The resource packages' repo (spec 069): the same database, a small pool of
+# its own (`RESOURCE_REPO_POOL_SIZE` in runtime.exs). Started only when the
+# licence includes resources and a package is configured.
+config :alternera_resource_sdk, AlterneraProxy.Resource.Repo,
+  username: System.get_env("DB_USER") || "postgres",
+  password: System.get_env("DB_PASSWORD") || "postgres",
+  hostname: System.get_env("DB_HOST") || "localhost",
+  database: System.get_env("DB_NAME") || "alternera_proxy_dev",
+  port: String.to_integer(System.get_env("DB_PORT") || "5432"),
+  stacktrace: true,
+  show_sensitive_data_on_connection_error: true,
+  pool_size: 5,
+  queue_target: 1_000,
+  queue_interval: 5_000
+
 # TrafficRepo for high-throughput traffic inserts (synchronous_commit=off)
 config :alternera_proxy, AlterneraProxy.TrafficRepo,
   username: System.get_env("DB_USER") || "postgres",

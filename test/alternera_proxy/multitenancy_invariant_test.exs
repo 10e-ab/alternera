@@ -137,10 +137,13 @@ defmodule AlterneraProxy.MultitenancyInvariantTest do
     # the :alternera_proxy OTP app. Domains defined in a separate OTP app
     # (e.g. an umbrella child or extracted library) would be silently missed
     # by this guard. Add such apps explicitly here if that ever changes.
+    # Resource-package domains (spec 069) are checked by the registry test
+    # below; the fixtures in test/support/resource_fixtures are ones.
     declared =
       :alternera_proxy
       |> Application.spec(:modules)
       |> Enum.filter(&ash_domain?/1)
+      |> Enum.reject(&function_exported?(&1, :__resource_package__, 0))
       |> Enum.sort()
 
     listed = Enum.sort(@domains)
@@ -154,6 +157,31 @@ defmodule AlterneraProxy.MultitenancyInvariantTest do
              Missing from @domains (add them): #{inspect(missing)}
              Listed but no longer a domain: #{inspect(extra)}
            """
+  end
+
+  # Resource packages (spec 069) are their own OTP apps, so the domain guard
+  # above cannot see them; the registry lists them. Their resources must keep
+  # attribute multitenancy AND the policy prefix that scopes every read and
+  # write to the actor's role in the tenant, whatever a package writes.
+  test "every resource of a registered resource package is tenant-scoped and keeps the policy prefix" do
+    alias AlterneraProxy.Resource.Verifiers
+
+    entries = AlterneraProxy.Resources.Registry.all()
+    assert entries != [], "the test build registers the finance package"
+
+    offenders =
+      for %{module: resource} <- entries,
+          problems =
+            resource
+            |> Verifiers.problems()
+            |> Enum.filter(fn {rule, _} ->
+              rule in [Verifiers.Multitenancy, Verifiers.Policies]
+            end),
+          not tenant_id_multitenant?(resource) or problems != [],
+          do: {resource, problems}
+
+    assert offenders == [],
+           "resource package resources break tenant scoping: #{inspect(offenders)}"
   end
 
   # ---- helpers ----

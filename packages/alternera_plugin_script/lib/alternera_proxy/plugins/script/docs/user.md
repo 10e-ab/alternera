@@ -105,6 +105,7 @@ reads the response too. A script gets these globals:
 | `input` | In a called pipeline, the inputs the caller passed (`input.item_number`, `nil` when not passed); empty outside a call. See [Calling another pipeline](#calling-another-pipeline-from-a-script) |
 | `tenant.var("NAME")`, `tenant.secret("NAME")` | The tenant's [variables](pipelines.md#tenant-variables-and-secrets): a plain one's value, and a secret one's reference text `{{secret.NAME}}`, which the proxy resolves where it sends a request; a name it does not define, or one of the other kind, stops the script and fails the step with `unresolved_variable` |
 | `store` | The tenant's [pipeline stores](caching-and-store.md#lua-store-functions): `store.get`, `store.put`, `store.update`, `store.delete` and `store.list`, with the Store step's semantics. A failure the script cannot handle fails the step with the store's error type (`store_value_too_large`, `store_invalid_value`, …), which a try catches by name |
+| `resources` | `resources.get("<package>.<resource>", key)` reads the tenant's record of a [resource](resources.md#in-pipelines) by its lookup key, as a table, or `nil` when no record has the key. Any other failure (an unknown resource, one without a lookup key, a read that failed) fails the step with `resource_error`, which a try catches by name |
 
 A body is a Lua string: its bytes as they are, whatever the content
 type. It is the one the proxy holds for body steps: decompressed when it

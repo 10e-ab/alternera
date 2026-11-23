@@ -40,10 +40,12 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   alias AlterneraProxy.Assistant.ToolScope
   alias AlterneraProxy.AssistantTraffic
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Mcp.ResourceTools
   alias AlterneraProxy.Mcp.SessionStore
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.PluginTools
   alias AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
+  alias AlterneraProxy.Resources.Registry, as: ResourceRegistry
   alias AlterneraProxy.Settings
   alias AshAi.Mcp.Server
 
@@ -265,6 +267,9 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
        @observatory_tools},
       {"the assistant feature is disabled", Licensing.feature_enabled?(:assistant),
        [:assistant_permission, :propose_form_values]},
+      {"the resources feature is disabled or no resource package is installed",
+       AlterneraProxy.Resources.available?() and ResourceRegistry.all() != [],
+       ResourceTools.tools()},
       # A plugin's tools while the plugin is not installed (an experimental
       # one without `:experimental_plugins`).
       {"its plugin is not installed", false,

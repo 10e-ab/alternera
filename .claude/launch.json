@@ -12,6 +12,16 @@
       "autoPort": true
     },
     {
+      "name": "phoenix-system-test",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && ALTERNERA_PROXY_PORT=8890 ALTERNERA_REVERSE_PROXY_HTTP_PORT=18080 ALTERNERA_REVERSE_PROXY_TLS_PORT=18443 ALTERNERA_PROXY_PRO=true TEST_MODE_ENABLED=true ALTERNERA_REVERSE_PROXY_ENABLED=true mix phx.server"
+      ],
+      "port": 4009,
+      "autoPort": true
+    },
+    {
       "name": "phoenix-free",
       "runtimeExecutable": "bash",
       "runtimeArgs": [

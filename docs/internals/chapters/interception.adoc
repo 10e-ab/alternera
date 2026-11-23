@@ -1151,6 +1151,12 @@ A plugin documents itself. `use AlterneraProxy.Plugin, docs: "…"` embeds a
 Markdown file in `user_doc/0`, and
 `AlterneraProxyWeb.UserDocs.PluginPages` turns it into the page
 `plugin-<id>` in the Pipeline plugins section, gated by the plugin's `feature`.
+A resource package does the same through its domain's `docs:`
+(<<resource-packages>>): `AlterneraProxyWeb.UserDocs.ResourcePages` builds
+`resource-<package id>` in the Resource packages section, gated by
+`:resources`, from the embedded page (or front matter of its own when there
+is none) followed by a reference generated from the registry entries, and
+`UserDocs.resource_path/1` gives a resource's screen its help link.
 `UserDocs.Coverage.plugins_without_page/0` lists the core plugins, whose
 prose stays in `pipelines.md`. For a model, `guide: "…"` embeds the notes
 `get_pipeline_guide` serves under the plugin's id (`guide/0`), and
@@ -1452,6 +1458,140 @@ no node has, else its default. A step id is therefore given when its
 step is created and kept after, through a reorder, a move into a
 container, into another section or into On error, and through a client (an
 MCP tool, an old export) that sends the nodes back without ids.
+
+[[resource-packages]]
+==== Resource packages
+
+A resource package contributes reference data (currencies, units of
+measure, VAT codes) as Ash resources, built on
+`packages/alternera_resource_sdk`. Its domain uses
+`AlterneraProxy.Resource.Domain` with an `id`, and each resource uses
+`AlterneraProxy.Resource`, which writes what the proxy relies on: the table
+in the Postgres schema `resources_<package id>` on
+`AlterneraProxy.Resource.Repo`, attribute multitenancy on `tenant_id` with
+a unique `(tenant_id, <primary key>)` key, references matched on the tenant
+so no record can name another tenant's, the paper trail in `:snapshot` mode with a version on destroy
+and an `actor_id` on each version, and a policy prefix (a bypass for the
+system actor, the licence check on everything but destroy, the tenant role).
+A resource with `cache` on (`true`, 60 000 ms, or `[ttl_ms: n]`) also gets a
+change that reports each committed write to the host
+(`Transformers.AddCacheChange`); one without it reads the database on every
+lookup. The contract's rules are nine. A package compiles before the proxy and names none of its modules;
+its checks ask `AlterneraProxy.Resource.Host`, which
+`config :alternera_resource_sdk, :host` sets to
+`AlterneraProxy.Resources.Host`. There a read needs an enabled membership
+or an API key whose effective role is `tenant_admin`, `test_admin` or
+`log_viewer`, a write needs `tenant_admin`, and the licence is the
+`:resources` feature. The contract's rules
+(`AlterneraProxy.Resource.Verifiers`) run as a Spark persister, not as
+verifiers, because Spark reports a verifier's error as a compile warning
+and a resource that breaks the contract must fail the build.
+
+`config :alternera_proxy, :resource_domains` lists the package domains.
+`Resources.Registry` reads the list with `Application.compile_env/3` and
+builds one entry per resource (`all/0`, cached in `:persistent_term`). At the
+top of `Application.start/2`, after the plugin checks,
+`Registry.check_configured!/0` refuses a module that is not a package, one
+whose `sdk:` is not `AlterneraProxy.Resource.sdk_version/0`, and a package id
+or resource name taken twice, and `Registry.check_build!/0` refuses a runtime
+list that differs from the build's. The first-party
+`alternera_resources_finance` package is a dependency of every build and is
+hosted only where the key lists it; `config/test.exs` does.
+
+`AlterneraProxy.Resource.Repo` has a configuration of its own
+(`config :alternera_resource_sdk, AlterneraProxy.Resource.Repo`): the main
+database with a pool of its own (`RESOURCE_REPO_POOL_SIZE`, default 5)
+unless `RESOURCE_DATABASE_URL` names another, with `RESOURCE_REPO_SSL`,
+`RESOURCE_REPO_SSL_CACERTFILE`, `RESOURCE_REPO_QUEUE_TARGET` and
+`RESOURCE_REPO_TIMEOUT` (`config/runtime.exs`). When a package is registered,
+the application adds a child for it after `Licensing.Loader`, which reads the
+licence from the database; the child starts the repo when the boot snapshot
+includes `:resources` and answers `:ignore` otherwise, so a licence that gains
+the feature later starts it at the next boot. Until then every surface asks
+`AlterneraProxy.Resources.availability/0` (the live licence, then
+`TenantCleanup.repo_running?/0`) rather than the licence alone: the nav
+entry, the JSON:API routes and the MCP tools stay hidden, the SDK's
+`Checks.Licensed` refuses, a lookup answers `:unlicensed` with a log line
+naming the restart, and the Resources page shows a "Restart needed"
+callout. Its default dynamic repo is
+`config :alternera_resource_sdk, :dynamic_repo` at compile time;
+`config/test.exs` sets it to `AlterneraProxy.Repo`, so resource queries run
+on the test's sandbox connection and the repo is not started there.
+`SeparateDatabaseTest` starts a named instance on
+`alternera_proxy_resources_test` and points its process at it.
+
+Because the resource database may be another one, no foreign key runs from
+a resource table to `tenants`, in either setup; references between
+resources are real foreign keys, matched on the tenant. `Accounts.Tenant`'s destroy calls
+`Resources.TenantCleanup.delete_tenant/1` after its transaction commits
+(`Accounts.Changes.DeleteTenantResources`), which deletes the tenant's rows
+and versions in one transaction on the resource repo, a resource that
+references another before the one it references. A failed cleanup is logged
+and does not fail the destroy. `Resources.TenantSweeper`, an Oban job on the
+`maintenance` queue at 02:41 daily and once at boot, reads the tenant ids the
+resource tables hold, asks the main repo which of them exist, and deletes
+the rest, logging what it removed; reading in that order keeps a tenant
+created during the sweep out of the missing set.
+
+A package's migrations are the `priv/resource_repo/migrations` of its
+application. `Resources.Migrator.migrate_all/1` runs them in registry order
+through `AlterneraProxy.Resource.Migrations.migrate/3`, which creates the
+package's schema and runs `Ecto.Migrator` with the schema as its prefix, so
+each package's `schema_migrations` lives inside its schema. A package that
+leaves the build keeps its schema and data; nothing drops it.
+
+`Resources.Orphans` lists the `resources_*` schemas no registered package
+has (names read from the resource repo's `information_schema`, matched
+against `^resources_[a-z][a-z0-9_]{0,30}$` and always quoted), with each
+table's row count; `drop/3` runs `DROP SCHEMA … CASCADE` for a super admin
+who typed the package id, and logs it with the actor. The Admin page's
+**Resource packages** tab shows them.
+
+Every surface reads and writes records through `Resources.Records`, with
+the tenant and the actor, so the resource's own policies decide: `list/3`
+(filters on public attributes with `eq`, `not_eq`, `contains` (case
+ignored), `gt`, `gte`, `lt`, `lte`; sort; at most 200 a page, default 50),
+`get/3` by id or lookup key, `keys/3`, `create/3`, `update/4`, `delete/3`
+(refused with `{:referenced, …}` naming the referencing records, at most
+20 per resource), `versions/3`, `deleted/2`, `restore/3` (an update to a
+version's values, or a create with the old id for a deleted record) and
+CSV export, preview and import. A CSV file's reference columns hold the
+target's lookup key; an import saves each valid row in its own action and
+reports the rest by line. `versions/3` and `deleted/2` read with
+`authorize?: false`: their callers check the licence first.
+
+* *UI.* `ResourcesLive` at `/resources` and `/resources/:resource`, in the
+  navigation after Pipelines when the licence includes `:resources` and a
+  package is registered; `ResourceExportController` serves
+  `/resources/:resource/export.csv`.
+* *REST.* `AshJsonApiRouter` and `OpenApiPlug` mount
+  `Registry.domains/0`. Routes come from each resource's `expose api:`
+  (xref:plugins.adoc#resource-sdk-extension[The `alternera_resource`
+  section]); without `:resources`, `FeatureFlagRoutes` answers 404 for
+  `/tenants/*/resources/…` and drops those paths from the OpenAPI document.
+* *MCP.* `Mcp.ResourceTools`, six generic tools (`list_resources`,
+  `query_resource_records`, `get_resource_record`, `create_resource_record`,
+  `update_resource_record`, `delete_resource_record`), each naming a resource
+  as `<package>.<resource>` and refused `not_exposed` for an action the
+  resource's `expose mcp:` lacks. `McpNormalizeInput` hides them without the
+  licence or with no package registered; `Assistant.ToolScope` offers them,
+  the writes behind a card.
+* *Pipelines.* The `resource_lookup` step and Lua's `resources.get` call
+  `Plugin.Host.resource_get/3`, which `Plugins.PluginHost` answers, after a
+  licence check, from `Resources.Cache.lookup/3`.
+
+`Resources.Cache` serves those lookups. For a resource with `cache` on it
+keeps this node's copy in an ETS table owned by its process, keyed
+`{tenant, resource, key}`, for the resource's `ttl_ms`; a key with no record
+is kept as `:not_found`, and the table holds at most 50,000 entries (the
+expired go first when full, then all). A committed write reaches
+`Resources.Host.changed/3` through the resource's `NotifyHost` change, and
+the cache drops the key here and broadcasts the drop on `"resources:changes"`
+to every node; `:all` drops a resource's keys for a tenant. A lookup takes the
+resource's generation before it reads the database and keeps what it read
+only if no drop bumped it since. A resource without the cache reads the
+database on every lookup. Lookups run as the system; records are maps of the
+public attributes with string keys, as JSON reads them.
 
 [[pipeline-conventions]]
 *Conventions.* A tenant's rules for the names and texts it writes are

@@ -23,6 +23,7 @@ What travels:
 | Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all** only | Id, the pipeline it was saved from, version history |
 | Schemas          | Name, description, labels, format and text (YAML, as written) of each stored JSON Schema a Validate JSON step, a pipeline parameter, a test's `json_schema` assertion or another schema refers to as `registry:<name>` | Id, revision, version history |
 | API definitions  | Name, description, labels, namespace, base path and OpenAPI document (its YAML text, as written) of each [API definition](api-definitions.md), and its hosts or its reverse site by name; its [releases](api-definitions.md#releases), each with its document, schemas and the library versions it took | Id, revision, the schema revisions it recorded, version history |
+| [Resource](resources.md) records | Every record of each resource the build hosts, by its id: its fields as the records show them; **Export all** only, and only with the resources licence | The records' history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy, plus the assistant's [context](assistant.md#context-and-notes): your own texts (`assistant`), the parts turned off (`assistant_switches`), your migration guides (`assistant_guides`) and your notes per plugin (`assistant_plugin_notes`) | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth
@@ -85,6 +86,13 @@ this": untick what you want to leave out or keep as it is.
 - **Recipes** the import creates or replaces are listed, a replaced
   one with what it changes. There is no tick per recipe: untick
   **Recipes** under **Include:** to leave them all out.
+- **Resources** lists each [resource](resources.md) the file carries
+  records for (`finance.currency`) with how many records the import
+  creates, changes and leaves as they are (skips, under **Create only**).
+  A resource this build does not host is marked **refused** with the
+  reason, its records counted as skipped; the rest of the file still
+  imports. There is no tick per resource: untick **Resources** under
+  **Include:** to leave them all out.
 - **API definitions** and **Schemas** the import creates or updates are
   listed with a tick each, an updated one with what it changes; a
   schema's name holds its namespace (`orders/Order`). One the import
@@ -266,6 +274,7 @@ environments/<name>.yaml       Export all only
 variables/<environment>__<key>.yaml  Export all only; global__<key> for a global one
 reverse_sites/<name>.yaml      Export all only
 proxy_users/<name>.yaml        Export all only
+resources/<package>.<resource>.json  Export all only, one per resource, JSON
 bodies/<sha256>.bin
 files/<plugin>/<sha256>.<ext>   modules uploaded into the pipelines' steps
 ```
@@ -346,6 +355,15 @@ travels without its value**, and a **proxy user without its
 credentials**: no username, password, API key or client certificate.
 Which environment is active is the target's choice and does not travel.
 
+It also carries the records of every [resource](resources.md) the
+build hosts, one JSON file per resource, `resources/finance.currency.json`
+for the currencies of the `finance` package. The file holds
+`format_version`, `"resource_type": "resource_records"`, `resource`
+(the resource's name) and `records`, each record's fields and its `id`;
+a decimal or a date is written as text (`"25.0"`, `"2026-01-01"`). A
+resource with no records still gets its file, with an empty list.
+Without the resources licence the ZIP carries no `resources/` files.
+
 Settings are grouped by the field groups the tenant page shows, one
 section each, so a file reads alongside the tenant page's
 [settings groups](tenant-settings.md#settings-groups). **ssl**
@@ -408,9 +426,10 @@ this tenant". The writes need the roles the resources demand:
 - Tests need Test Admin or Administrator. For a Log Viewer the **Tests**
   checkbox is unticked and disabled, marked "(needs the test admin
   role)".
-- Recipes, schemas and API definitions need the Administrator role, as
-  pipelines do: for anyone else the **Recipes**, **Schemas** and **API
-  definitions** checkboxes are unticked and disabled.
+- Recipes, schemas, API definitions and resource records need the
+  Administrator role, as pipelines do: for anyone else the **Recipes**,
+  **Schemas**, **API definitions** and **Resources** checkboxes are
+  unticked and disabled.
 
 Over the API an import by a key without the test role counts each test
 as failed; MCP's `import_apply` needs the Administrator role.
@@ -456,8 +475,8 @@ where the import would write it, a pipeline whose save would be refused
 single-file export whose `resource_type` is not `test`, `pipeline`,
 `pipeline_release` or `tenant_settings`, or a document that is not a
 mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
-**Settings**, **Recipes**, **Schemas** and **API definitions** leave a
-group out. Nothing is written until you apply.
+**Settings**, **Recipes**, **Schemas**, **API definitions** and
+**Resources** leave a group out. Nothing is written until you apply.
 
 Schemas are written first, before the tests and pipelines, so a
 pipeline whose Validate JSON step refers to a schema in the same file
@@ -617,8 +636,10 @@ lists it as a failed settings group, while the rest of the file lands.
 and **Failed** for tests and for pipelines, **Created**, **Replaced**,
 **Unchanged**, **Skipped** and **Failed** for recipes,
 **Created**, **Updated**, **Unchanged**, **Skipped** and **Failed** for
-schemas and for API definitions (each shown when the file carries
-any), and **Updated**,
+schemas, for API definitions and for each resource whose records the
+file carries (each shown when the file carries any; a resource this
+build does not host with its records skipped and the reason), and
+**Updated**,
 **Unchanged** and **Failed** settings groups. Below them, the variables
 the [Variables step](#the-variables-step) created or updated, any it
 could not write, and the ones still missing. A recipe that landed stale
@@ -704,6 +725,34 @@ same, with `created`, `updated`, `unchanged`, `skipped`, `failed` and
 `errors`. `include_environments`, `include_variables`,
 `include_reverse_sites` and `include_proxy_users` leave a group out.
 
+The [resource](resources.md) records of an **Export all** ZIP are
+written after those, a resource that others refer to before the ones
+that refer to it, and a unit of measure after the base unit it names,
+whatever order the file lists them in. A record is matched by its `id`,
+then by its lookup key (a currency's code), and counted as the groups
+above are: created, skipped under `create_only`, **Unchanged** when it
+holds the values the file states, updated otherwise. A new record keeps
+the file's `id` unless that id is taken in this installation, as it is
+when you copy into another tenant of the same one; it then gets a new
+id, and the file's records that refer to it follow. A record that
+refers to one neither here nor in the file fails with that reason, and
+the rest still land. The preview's summary and apply's results hold
+them under `resources`, one entry per resource by its name
+(`"finance.currency"`), the summary with `create`, `update` and `skip`,
+the results with `created`, `updated`, `unchanged`, `skipped`, `failed`
+and `errors`. A file for a resource this build does not have is skipped
+with "package `finance` is not in this build": its records count as
+`skipped`, and the preview lists it as refused, with a warning, without
+refusing the rest of the file. Without the resources licence every
+resource file is skipped the same way, the reason saying the feature is
+not licensed. Cached lookups of each imported resource are dropped, so
+pipelines read the new values at once. `include_resources`, `true` or
+`false` and `true` when omitted, leaves them all out, as unticking
+**Resources** on the import page does; MCP's `import_apply` takes it
+too, and MCP's `export_all` writes the records as **Export all** does.
+A resource file that is not valid JSON is an error in the preview naming
+the file, and nothing is imported until it is fixed or removed.
+
 `secrets` holds the values of the file's secret variables, which an
 export never carries: `{"KEY": "value", "staging/KEY": "value"}`, a
 global variable by its key and another by `<environment>/<key>`, as a
@@ -720,9 +769,9 @@ for password sign-in, a new password; read them on the
 
 ## Format versions
 
-A file carries `format_version: 17`. A file without the field is read as
+A file carries `format_version: 18`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 17. Please upgrade." An older file
+N. This system supports up to version 18. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -788,6 +837,9 @@ is brought up to date as it is read, one version at a time:
 - Version 17 adds the tenant's environments, variables, reverse sites
   and proxy users to the **Export all** ZIP. A file of an older version
   imports none of them.
+- Version 18 adds the [resource](resources.md) records to the **Export
+  all** ZIP, under `resources/`. A file of an older version carries none
+  and needs no change.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

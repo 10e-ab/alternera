@@ -78,7 +78,7 @@ defmodule AlterneraProxyWeb.Layouts do
     default: nil,
     doc: """
     Which nav item to highlight — :monitor, :search, :tests, :pipelines,
-    :observatory, :docs, :settings or :admin; nil highlights none.
+    :resources, :observatory, :docs, :settings or :admin; nil highlights none.
 
     A literal from the caller on purpose. This used to be derived from
     `current_uri` inside this function, and a value computed in a function
@@ -301,6 +301,17 @@ defmodule AlterneraProxyWeb.Layouts do
           label_class="hidden md:inline"
           shortcut="G P"
         />
+        <%!-- Resources (spec 069): only with the licence and a resource package in the build. --%>
+        <%= if resources_nav?() do %>
+          <.nav_link
+            navigate={"/resources" <> nav_query(@current_uri)}
+            active={@active_section == :resources}
+            icon="hero-table-cells"
+            label="Resources"
+            label_class="hidden md:inline"
+            shortcut="G R"
+          />
+        <% end %>
         <%= if AlterneraProxy.Features.observatory_enabled?() do %>
           <.nav_link
             navigate={"/observatory" <> observatory_nav_query(@current_uri)}
@@ -509,6 +520,13 @@ defmodule AlterneraProxyWeb.Layouts do
   #
   # URI.query_decoder, not URI.decode_query: it keeps duplicate keys like
   # methods[]=GET&methods[]=POST, which decode_query collapses to one value.
+  # The Resources entry: this node serves resources (the licence covers
+  # them and the repo runs) and the build holds a resource package.
+  defp resources_nav? do
+    AlterneraProxy.Resources.available?() and
+      AlterneraProxy.Resources.Registry.all() != []
+  end
+
   defp nav_query(nil), do: ""
 
   defp nav_query(current_uri) do

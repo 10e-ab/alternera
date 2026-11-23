@@ -5,7 +5,15 @@ defmodule AlterneraProxy.Mcp.VersionTools do
 
   use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
-  alias AlterneraProxy.ExportImport.{Archive, Exporter, Importer, StepFiles, VersionCompare}
+  alias AlterneraProxy.ExportImport.{
+    Archive,
+    Exporter,
+    Importer,
+    ResourceRecords,
+    StepFiles,
+    VersionCompare
+  }
+
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
@@ -285,7 +293,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, recipes, registry schemas, API definitions and settings as a base64-encoded ZIP archive."
+      description "Export all tests, pipelines, recipes, registry schemas, API definitions, settings and resource records as a base64-encoded ZIP archive."
 
       run fn _input, context ->
         tenant_id = context.tenant
@@ -301,14 +309,16 @@ defmodule AlterneraProxy.Mcp.VersionTools do
                ApiDefinition.list_for_tenant(tenant_id,
                  authorize?: false,
                  tenant: tenant_id
-               ) do
+               ),
+             {:ok, records} <- ResourceRecords.export(tenant_id) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
 
           case Archive.create_archive(tests, rules, tenant,
                  scope: scope,
                  recipes: recipes,
                  schemas: schemas,
-                 api_definitions: definitions
+                 api_definitions: definitions,
+                 resource_records: records
                ) do
             {:ok, zip_binary} ->
               {:ok,
@@ -318,7 +328,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
                  pipelines: length(rules),
                  recipes: length(recipes),
                  schemas: length(schemas),
-                 api_definitions: length(definitions)
+                 api_definitions: length(definitions),
+                 resource_records: records |> Enum.map(&length(&1["records"])) |> Enum.sum()
                }}
 
             {:error, reason} ->
@@ -425,6 +436,11 @@ defmodule AlterneraProxy.Mcp.VersionTools do
         description "Apply the file's API definitions (default true)"
       end
 
+      argument :include_resources, :boolean do
+        default true
+        description "Apply the file's resource records (default true)"
+      end
+
       argument :leave_out_schemas, {:array, :string} do
         default []
         description @leave_out_schemas
@@ -457,6 +473,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
               include_recipes: input.arguments.include_recipes,
               include_schemas: input.arguments.include_schemas,
               include_api_definitions: input.arguments.include_api_definitions,
+              include_resources: input.arguments.include_resources,
               leave_out_schemas: input.arguments.leave_out_schemas,
               leave_out_api_definitions: input.arguments.leave_out_api_definitions,
               variables: input.arguments[:variables]

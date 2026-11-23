@@ -13,7 +13,9 @@ defmodule AlterneraProxyWeb.UserDocs do
   the code (tenant settings, MCP tools, JSON:API routes, licensed features,
   installed plugins)
   and it goes through the same builder, so those pages cannot drift. A
-  plugin brings its own page (`UserDocs.PluginPages`), read from its module.
+  plugin brings its own page (`UserDocs.PluginPages`), read from its module,
+  and so does each resource package (`UserDocs.ResourcePages`): its written
+  page, if any, with a reference generated from its resources.
 
   Each file starts with a YAML front matter block:
 
@@ -71,7 +73,16 @@ defmodule AlterneraProxyWeb.UserDocs do
 
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.StepKinds
-  alias AlterneraProxyWeb.UserDocs.{Builder, Generated, Page, PluginPages, Search, Written}
+
+  alias AlterneraProxyWeb.UserDocs.{
+    Builder,
+    Generated,
+    Page,
+    PluginPages,
+    ResourcePages,
+    Search,
+    Written
+  }
 
   # Every token colour in xcode_style is at least 5:1 on its background;
   # tango's yellow (attribute names, flags) was 2.4:1.
@@ -99,7 +110,8 @@ defmodule AlterneraProxyWeb.UserDocs do
             Enum.map(@generators, fn {slug, mod} ->
               Builder.build_page_from_string(slug, mod.markdown())
             end) ++
-            PluginPages.pages(StepKinds.documented()))
+            PluginPages.pages(StepKinds.documented()) ++
+            ResourcePages.pages(AlterneraProxy.Resources.Registry.domains()))
          |> Enum.sort_by(&{Map.fetch!(@section_order, &1.section), &1.order, &1.title})
   @slugs Enum.map(@built, & &1.slug)
 
@@ -148,6 +160,29 @@ defmodule AlterneraProxyWeb.UserDocs do
     |> Enum.filter(&Page.visible?(&1, edition))
     |> Enum.group_by(& &1.section)
     |> Enum.sort_by(fn {section, _pages} -> Map.fetch!(@section_order, section) end)
+  end
+
+  @doc """
+  The in-app path to resource `entry`'s section of its package's page
+  (`UserDocs.ResourcePages`): the first heading of the resource's label,
+  the package's own section on it when the written page has one, else its
+  reference. Here rather than in `ResourcePages`, which this module builds
+  from at compile time, so that the dependency runs one way.
+  """
+  @spec resource_path(AlterneraProxy.Resources.Registry.entry()) :: String.t()
+  def resource_path(entry) do
+    slug = ResourcePages.slug(entry.package_id)
+
+    case fetch(slug) do
+      {:ok, page} ->
+        case Enum.find(page.toc, &(elem(&1, 2) == entry.label)) do
+          {_level, id, _text, _gated} -> "/docs/#{slug}##{id}"
+          nil -> "/docs/#{slug}"
+        end
+
+      :error ->
+        "/docs/#{slug}"
+    end
   end
 
   @doc "Looks a page up by slug, whichever edition would show it."

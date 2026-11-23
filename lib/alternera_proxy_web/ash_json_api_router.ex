@@ -3,14 +3,17 @@ defmodule AlterneraProxyWeb.AshJsonApiRouter do
   JSON API router for Ash resources.
   """
   use AshJsonApi.Router,
-    domains: [
-      AlterneraProxy.Pipelines,
-      AlterneraProxy.Proxy,
-      AlterneraProxy.Testing,
-      AlterneraProxy.Accounts,
-      AlterneraProxy.SSL,
-      AlterneraProxy.Observatory
-    ],
+    domains:
+      [
+        AlterneraProxy.Pipelines,
+        AlterneraProxy.Proxy,
+        AlterneraProxy.Testing,
+        AlterneraProxy.Accounts,
+        AlterneraProxy.SSL,
+        AlterneraProxy.Observatory
+        # The resource packages' domains (spec 069): each resource that
+        # exposes `api:` routes under /tenants/:tenant_id/resources/<package>/<id>.
+      ] ++ AlterneraProxy.Resources.Registry.domains(),
     open_api: "/open_api"
 
   require Logger

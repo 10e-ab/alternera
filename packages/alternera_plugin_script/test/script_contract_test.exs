@@ -108,4 +108,57 @@ defmodule AlterneraProxy.Plugins.ScriptContractTest do
     assert {:cont, _request, %{writes: [{^user, "u-42"}], values: %{"body" => "u-42"}}} =
              PluginTest.run_step(step, :request, @request)
   end
+
+  # `resources.get` runs in the test process (`Script.Lua.run/3`), where the
+  # test host's records are: the step's sandbox worker is a process of its
+  # own.
+  describe "resources.get" do
+    defp lookup(source, resources \\ %{tenant_id: "t1"}) do
+      {:ok, prepared} = Script.Lua.prepare(source)
+
+      Script.Lua.run(
+        prepared,
+        %{req: %{headers: %{}}, res: nil, vars: %{}, mode: :value, resources: resources},
+        1_000_000
+      )
+    end
+
+    setup do
+      PluginTest.stub_resources(%{
+        "finance.vat_code" => %{"SE25" => %{"code" => "SE25", "rate" => "25"}}
+      })
+    end
+
+    test "a hit is a table of the record" do
+      assert {:ok, "25", _type} =
+               lookup(~s|return resources.get("finance.vat_code", "SE25").rate|)
+    end
+
+    test "a miss, or a nil key, is nil" do
+      assert {:ok, "nil nil", _type} =
+               lookup(
+                 ~s|return tostring(resources.get("finance.vat_code", "NOPE")) .. " " .. | <>
+                   ~s|tostring(resources.get("finance.vat_code", nil))|
+               )
+    end
+
+    test "another failure raises resource_error, which pcall catches" do
+      assert {:error, {:store_error, "resource_error", message}} =
+               lookup(~s|return resources.get("finance.nope", "SE25")|)
+
+      assert message =~ "no resource finance.nope"
+
+      assert {:ok, "false", _type} =
+               lookup(
+                 ~s|local ok = pcall(resources.get, "finance.nope", "x") return tostring(ok)|
+               )
+    end
+
+    test "a script that runs for no tenant has no resources" do
+      assert {:error, {:store_error, "resource_error", message}} =
+               lookup(~s|return resources.get("finance.vat_code", "SE25")|, nil)
+
+      assert message =~ "no tenant"
+    end
+  end
 end

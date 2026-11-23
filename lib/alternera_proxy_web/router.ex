@@ -184,6 +184,10 @@ defmodule AlterneraProxyWeb.Router do
     # Pages that moved: the old address answers with a redirect to the new
     # one, so bookmarks and links in old notes keep working.
     get "/stores", MovedPageController, :stores
+
+    # A resource's records of the current tenant as CSV (spec 069); the
+    # controller checks the licence and the read role.
+    get "/resources/:resource/export.csv", ResourceExportController, :export
   end
 
   # Browser-authenticated export routes (session auth, not API key)
@@ -236,6 +240,10 @@ defmodule AlterneraProxyWeb.Router do
       # Pipelines
       live "/pipelines", PipelinesLive.Index, :index
       live "/pipelines/:id/flow", PipelinesLive.Flow, :show
+
+      # Resources (spec 069): `:resource` is the full name, `finance.currency`
+      live "/resources", ResourcesLive, :index
+      live "/resources/:resource", ResourcesLive, :show
 
       # Import and the Export page
       live "/import", ImportLive, :index
@@ -451,6 +459,13 @@ defmodule AlterneraProxyWeb.Router do
         :add_tenant_member,
         :update_member_role,
         :remove_tenant_member,
+        # Resource tools (spec 069)
+        :list_resources,
+        :query_resource_records,
+        :get_resource_record,
+        :create_resource_record,
+        :update_resource_record,
+        :delete_resource_record,
         # Pipeline store tools (spec 062)
         :list_stores,
         :get_store_entry,

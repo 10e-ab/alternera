@@ -1173,7 +1173,10 @@ body read for inspection (`body_inspect_max_bytes/1`), a step's rate
 (`rate_check/4`, `Provisional.Rate`), a request's credentials and a
 call's (`authorization/3`, `call_authorization/3`,
 `Provisional.Credentials`) and the signed-in caller
-(`caller_claims/3`, `sign_caller/2`, `Provisional.Identity`). The proxy's
+(`caller_claims/3`, `sign_caller/2`, `Provisional.Identity`), and a
+resource record by its lookup key (`resource_get/3`, spec 069), the one
+optional callback: `Plugin.Host.resource_get/3` answers `{:error,
+:unsupported}` for a host without it. The proxy's
 host sits in its Plugins boundary, which reaches the auth profiles of
 `Testing` that the Pipelines boundary does not.
 
@@ -1185,7 +1188,8 @@ apply), the stores `Plugin.Test.secret_store/2` marked secret, a cache
 target to invalidate as `%{store: name, key: key}` (nothing resolved on
 the exchange), and the caller `Plugin.Test.sign_in/1` signed in (anonymous
 without one; a signature is `test-assertion.` and the claims as
-`key=value` pairs), and it reads a recorded body
+`key=value` pairs), the resource records `Plugin.Test.stub_resources/1`
+set (a name it did not set is an unknown resource), and it reads a recorded body
 from the exchange map's `request_body` or `response_body`. Its body spool
 keeps the bytes in memory and closes to an inline body (no spool options:
 an error). Its limits are the

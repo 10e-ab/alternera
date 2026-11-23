@@ -1,0 +1,581 @@
+<Layouts.app
+  flash={@flash}
+  current_scope={@current_scope}
+  current_user={@current_user}
+  user_tenants={@user_tenants}
+  default_tenant_id={@default_tenant_id}
+  static_changed?={@static_changed?}
+  current_uri={href(@tenant_query, "/resources")}
+  active_section={:resources}
+>
+  <div class="w-full" id="resources-page">
+    <div class="mb-6">
+      <nav
+        :if={@entry}
+        class="mb-1 text-sm text-gray-500 dark:text-gray-300"
+        aria-label="Breadcrumb"
+      >
+        <.link
+          id="resources-back"
+          navigate={href(@tenant_query, "/resources")}
+          class="hover:underline"
+        >
+          Resources
+        </.link>
+        <span aria-hidden="true">/</span> {@entry.package_id}
+      </nav>
+      <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
+        {if @entry, do: @entry.label, else: "Resources"}
+        <.help_link :if={is_nil(@entry)} topic={:resources} />
+        <.help_link
+          :if={@entry}
+          id="resource-help-link"
+          path={AlterneraProxyWeb.UserDocs.resource_path(@entry)}
+          heading={@entry.label}
+        />
+      </h1>
+      <p :if={@entry && @entry.description} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+        {@entry.description}
+      </p>
+      <p :if={!@entry} class="mt-1 text-sm text-gray-600 dark:text-gray-300">
+        Reference data the resource packages of this installation define, kept per tenant.
+      </p>
+    </div>
+
+    <%= cond do %>
+      <% @availability == {:error, :restart_needed} -> %>
+        <.callout id="resources-restart-needed" kind={:warning}>
+          <:title>Restart needed</:title>
+          The licence now covers resources, but this node started without it, and the store for
+          the records starts only when the node does. Restart it to use them.
+        </.callout>
+      <% not @licensed -> %>
+        <.callout id="resources-unlicensed" kind={:warning}>
+          <:title>Not covered by the licence</:title>
+          Licensing does not cover resources for this installation. The records stay in the
+          database and come back when the licence includes them again.
+        </.callout>
+      <% is_nil(@tenant_id) -> %>
+        <.callout id="resources-no-tenant" kind={:info}>
+          Choose a tenant to see its resources.
+        </.callout>
+      <% is_nil(@entry) -> %>
+        <.resource_index groups={@groups} tenant_query={@tenant_query} />
+      <% match?({:screen, _}, view(@entry)) -> %>
+        <%!-- A resource's own screen in place of the grid (spec 069, T036). --%>
+        <.live_component
+          module={@entry.screen}
+          id={"resource-screen-#{dom(@entry.name)}"}
+          tenant_id={@tenant_id}
+          resource={@entry}
+          current_user={@current_user}
+          licensed={@licensed}
+        />
+      <% true -> %>
+        <div class="space-y-4">
+          <div class="flex flex-wrap items-center gap-2">
+            <.alternera_button
+              :if={@can_write}
+              id="resource-new-record"
+              size="sm"
+              phx-click="new_record"
+            >
+              <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New record
+            </.alternera_button>
+            <.alternera_button
+              :if={@can_write}
+              id="resource-import"
+              variant="secondary"
+              size="sm"
+              phx-click="open_import"
+            >
+              <.icon name="hero-arrow-up-tray" class="w-4 h-4 mr-1" /> Import CSV
+            </.alternera_button>
+            <.link
+              id="resource-export"
+              href={href(@tenant_query, "/resources/#{@entry.name}/export.csv")}
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >
+              <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-1" /> Export CSV
+            </.link>
+            <span class="flex-1"></span>
+            <.alternera_button
+              id="resource-toggle-deleted"
+              variant="outline"
+              size="sm"
+              phx-click="toggle_deleted"
+              aria-pressed={to_string(@show_deleted)}
+            >
+              <.icon name="hero-trash" class="w-4 h-4 mr-1" /> Deleted records
+            </.alternera_button>
+          </div>
+
+          <.form
+            for={@filter_form}
+            id="resource-filter-form"
+            phx-submit="filter"
+            class="alternera-card p-3 flex flex-wrap items-end gap-2"
+          >
+            <.input
+              field={@filter_form[:field]}
+              type="select"
+              label="Filter"
+              options={
+                Enum.map(Grid.public_attributes(@entry), &{Grid.heading(&1.name), &1.name})
+              }
+              prompt="Field"
+              control_size="sm"
+              class="w-44"
+            />
+            <.input
+              field={@filter_form[:op]}
+              type="select"
+              options={Grid.ops()}
+              control_size="sm"
+              class="w-36"
+              aria-label="Operator"
+            />
+            <.input
+              field={@filter_form[:value]}
+              type="text"
+              placeholder="Value"
+              control_size="sm"
+              class="w-56"
+              aria-label="Value"
+            />
+            <.alternera_button id="resource-filter-apply" type="submit" size="sm">
+              Filter
+            </.alternera_button>
+            <.alternera_button
+              :if={@grid.filter}
+              id="resource-filter-clear"
+              variant="danger-outline"
+              size="sm"
+              phx-click="clear_filter"
+            >
+              Clear
+            </.alternera_button>
+          </.form>
+
+          <.callout :if={@list_error} id="resource-list-error" kind={:error}>
+            {@list_error}
+          </.callout>
+          <.callout :if={@page_error} id="resource-page-error" kind={:error}>
+            {@page_error}
+          </.callout>
+
+          <div class="alternera-card overflow-x-auto">
+            <table id="resource-records" class="alternera-table text-sm">
+              <thead>
+                <tr>
+                  <th :for={field <- @entry.list_fields}>
+                    <button
+                      type="button"
+                      id={"resource-sort-#{field}"}
+                      phx-click="sort"
+                      phx-value-field={field}
+                      class="inline-flex items-center gap-1 uppercase hover:text-gray-900 dark:hover:text-white"
+                    >
+                      {Grid.heading(field)}
+                      <.icon
+                        :if={sort_dir(@grid, to_string(field)) == :asc}
+                        name="hero-chevron-up"
+                        class="w-3 h-3"
+                      />
+                      <.icon
+                        :if={sort_dir(@grid, to_string(field)) == :desc}
+                        name="hero-chevron-down"
+                        class="w-3 h-3"
+                      />
+                    </button>
+                  </th>
+                  <th class="text-right"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :if={@records == []} id="resource-records-empty">
+                  <td
+                    colspan={length(@entry.list_fields) + 1}
+                    class="text-center text-gray-500 dark:text-gray-300"
+                  >
+                    {if @grid.filter, do: "No records match the filter.", else: "No records yet."}
+                  </td>
+                </tr>
+                <tr :for={record <- @records} id={"record-#{record.id}"}>
+                  <td :for={field <- @entry.list_fields} data-field={field}>
+                    {cell(record, field, @ref_labels)}
+                  </td>
+                  <td class="text-right">
+                    <.actions_menu
+                      id={"record-actions-#{record.id}"}
+                      palette_scope={Grid.key_of(@entry, record)}
+                      fixed
+                    >
+                      <:group>
+                        <button
+                          :if={@can_write}
+                          type="button"
+                          id={"record-edit-#{record.id}"}
+                          phx-click="edit_record"
+                          phx-value-id={record.id}
+                          class="alternera-menu-item"
+                        >
+                          <.icon name="hero-pencil-square" class="w-4 h-4 mr-2" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          id={"record-history-#{record.id}"}
+                          phx-click="show_history"
+                          phx-value-id={record.id}
+                          class="alternera-menu-item"
+                        >
+                          <.icon name="hero-clock" class="w-4 h-4 mr-2" /> <span>History</span>
+                        </button>
+                      </:group>
+                      <:group :if={@can_write}>
+                        <button
+                          type="button"
+                          id={"record-delete-#{record.id}"}
+                          phx-click="delete_record"
+                          phx-value-id={record.id}
+                          data-confirm={"Delete #{Grid.key_of(@entry, record)}?"}
+                          class="alternera-menu-item alternera-menu-item-danger"
+                        >
+                          <.icon name="hero-trash" class="w-4 h-4 mr-2" /> <span>Delete</span>
+                        </button>
+                      </:group>
+                    </.actions_menu>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <.alternera_pagination
+            id="resource-pagination"
+            current_page={@grid.page}
+            total_pages={Grid.total_pages(@count)}
+            total_count={@count}
+            per_page={Grid.per_page()}
+            page_event="page"
+          />
+
+          <.alternera_section
+            :if={@show_deleted}
+            title="Deleted records"
+            description="Records deleted and not restored. Restoring one brings back its last version."
+            class="mt-6"
+          >
+            <p
+              :if={@deleted == []}
+              id="resource-deleted-empty"
+              class="text-sm text-gray-500 dark:text-gray-300"
+            >
+              No deleted records.
+            </p>
+            <table :if={@deleted != []} id="resource-deleted" class="alternera-table text-sm">
+              <thead>
+                <tr>
+                  <th>Record</th>
+                  <th>Deleted</th>
+                  <th>By</th>
+                  <th class="text-right"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr :for={version <- @deleted} id={"deleted-#{version.id}"}>
+                  <td class="font-mono">{deleted_key(@entry, version)}</td>
+                  <td>{time(version.version_inserted_at, @timezone)}</td>
+                  <td>{History.actor(version, @deleted_actors)}</td>
+                  <td class="text-right whitespace-nowrap">
+                    <button
+                      type="button"
+                      id={"deleted-history-#{version.id}"}
+                      phx-click="show_history"
+                      phx-value-id={version.version_source_id}
+                      class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                    >
+                      History
+                    </button>
+                    <button
+                      :if={@can_write}
+                      type="button"
+                      id={"deleted-restore-#{version.id}"}
+                      phx-click="restore_deleted"
+                      phx-value-version={version.id}
+                      class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                    >
+                      Restore
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </.alternera_section>
+        </div>
+    <% end %>
+  </div>
+
+  <%!-- New record / Edit --%>
+  <.alternera_modal
+    :if={@form}
+    id="record-modal"
+    title={if @form_mode == :create, do: "New record", else: "Edit record"}
+    on_cancel="close_form"
+    size="md"
+  >
+    <:body>
+      <.form
+        for={@form}
+        id="record-form"
+        phx-change="validate_record"
+        phx-submit="save_record"
+        class="space-y-4"
+      >
+        <.callout :if={@form_errors != []} id="record-form-errors" kind={:error}>
+          <:title>Not saved</:title>
+          <p :for={message <- @form_errors}>{message}</p>
+        </.callout>
+        <RecordForm.record_fields
+          form={@form}
+          fields={@form_fields}
+          options={@form_options}
+          record={@form_record}
+        />
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_form">Cancel</.alternera_button>
+      <.alternera_button id="record-save" type="submit" form="record-form">Save</.alternera_button>
+    </:actions>
+  </.alternera_modal>
+
+  <%!-- History --%>
+  <.alternera_modal
+    :if={@history}
+    id="history-modal"
+    title={"History of #{@history.label}"}
+    on_cancel="close_history"
+    size="3xl"
+  >
+    <:body>
+      <div class="space-y-4">
+        <.callout :for={message <- @history.errors} id="history-error" kind={:error}>
+          {message}
+        </.callout>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-sm text-gray-600 dark:text-gray-300">
+            Select two versions to compare them.
+          </span>
+          <span class="flex-1"></span>
+          <.alternera_button
+            id="history-compare"
+            variant="secondary"
+            size="sm"
+            disabled={length(@history.selected) != 2}
+            phx-click="compare_versions"
+          >
+            Compare
+          </.alternera_button>
+        </div>
+
+        <.comparison
+          :if={@history.compare}
+          pair={@history.compare}
+          refs={@history.refs}
+          timezone={@timezone}
+        />
+
+        <ol id="history-versions" class="space-y-3">
+          <li
+            :for={row <- @history.rows}
+            id={"version-#{row.version.id}"}
+            class="alternera-card p-3"
+          >
+            <div class="flex flex-wrap items-center gap-2 mb-2">
+              <input
+                type="checkbox"
+                id={"version-select-#{row.version.id}"}
+                class="alternera-check"
+                checked={to_string(row.version.id) in @history.selected}
+                phx-click="toggle_version"
+                phx-value-version={row.version.id}
+                aria-label="Select for comparison"
+              />
+              <.alternera_badge color={action_color(row.version)}>
+                {History.action(row.version)}
+              </.alternera_badge>
+              <span class="text-sm text-gray-700 dark:text-gray-200">
+                {History.actor(row.version, @history.actors)}
+              </span>
+              <span class="text-xs text-gray-500 dark:text-gray-300">
+                {time(row.version.version_inserted_at, @timezone)}
+              </span>
+              <span class="flex-1"></span>
+              <button
+                :if={@can_write}
+                type="button"
+                id={"version-restore-#{row.version.id}"}
+                phx-click="restore_version"
+                phx-value-version={row.version.id}
+                data-confirm="Restore this version? It is saved as a new change."
+                class="alternera-btn alternera-btn-outline alternera-btn-xs"
+              >
+                Restore
+              </button>
+            </div>
+            <%= if row.version.version_action_type == :destroy do %>
+              <p class="text-sm text-gray-500 dark:text-gray-300">
+                The record was deleted; this version holds its last values.
+              </p>
+            <% else %>
+              <VersionDiff.version_changes changes={row.changes} max_height="max-h-48" />
+            <% end %>
+          </li>
+        </ol>
+      </div>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_history">Close</.alternera_button>
+    </:actions>
+  </.alternera_modal>
+
+  <%!-- Import CSV --%>
+  <.alternera_modal
+    :if={@import}
+    id="import-modal"
+    title={"Import CSV into #{@entry && @entry.label}"}
+    on_cancel="close_import"
+    size="3xl"
+  >
+    <:body>
+      <div class="space-y-4">
+        <.callout :if={@import.error} id="import-error" kind={:error}>{@import.error}</.callout>
+
+        <%= cond do %>
+          <% @import.report -> %>
+            <div id="import-report" class="space-y-3">
+              <.callout kind={if @import.report.failed == [], do: :success, else: :warning}>
+                <:title>Import finished</:title>
+                <span id="import-created">{@import.report.created}</span>
+                created, <span id="import-updated">{@import.report.updated}</span>
+                updated, <span id="import-failed">{length(@import.report.failed)}</span>
+                failed.
+              </.callout>
+              <table
+                :if={@import.report.failed != []}
+                id="import-failed-rows"
+                class="alternera-table alternera-table-compact text-sm"
+              >
+                <thead>
+                  <tr>
+                    <th>Line</th>
+                    <th>Key</th>
+                    <th>Errors</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr :for={row <- @import.report.failed} id={"import-failed-#{row.line}"}>
+                    <td class="font-mono">{row.line}</td>
+                    <td class="font-mono">{Grid.text(row.key)}</td>
+                    <td>{errors_of(row)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          <% @import.preview -> %>
+            <div id="import-preview" class="space-y-3">
+              <p class="text-sm text-gray-600 dark:text-gray-300">
+                Nothing is saved yet. Each row creates a record, or updates the record with the
+                same key; rows with errors are skipped.
+              </p>
+              <table class="alternera-table alternera-table-compact text-sm">
+                <thead>
+                  <tr>
+                    <th>Line</th>
+                    <th>Action</th>
+                    <th>Key</th>
+                    <th>Errors</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr :for={row <- @import.preview.rows} id={"import-row-#{row.line}"}>
+                    <td class="font-mono">{row.line}</td>
+                    <td>
+                      <.alternera_badge color={
+                        if row.action == :create, do: "green", else: "blue"
+                      }>
+                        {if row.action == :create, do: "create", else: "update"}
+                      </.alternera_badge>
+                    </td>
+                    <td class="font-mono">{Grid.text(row.key)}</td>
+                    <td class={row.errors != [] && "text-red-700 dark:text-red-300"}>
+                      {errors_of(row)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          <% true -> %>
+            <form id="import-upload-form" phx-change="validate_csv" phx-submit="preview_csv">
+              <p class="mb-2 text-sm text-gray-600 dark:text-gray-300">
+                A file with the header of an export; the <code>id</code>
+                column is ignored and a column may be left out.
+              </p>
+              <.live_file_input upload={@uploads.csv} class="text-sm" />
+              <div
+                :for={entry <- @uploads.csv.entries}
+                class="mt-2 flex items-center gap-2 text-sm"
+              >
+                <span class="font-mono">{entry.client_name}</span>
+                <button
+                  type="button"
+                  phx-click="cancel_csv"
+                  phx-value-ref={entry.ref}
+                  class="alternera-icon-btn"
+                  aria-label="Remove the file"
+                >
+                  <.icon name="hero-x-mark" class="w-4 h-4" />
+                </button>
+                <p
+                  :for={err <- upload_errors(@uploads.csv, entry)}
+                  class="text-red-600 dark:text-red-400"
+                >
+                  {upload_error(err)}
+                </p>
+              </div>
+              <p
+                :for={err <- upload_errors(@uploads.csv)}
+                class="mt-2 text-sm text-red-600 dark:text-red-400"
+              >
+                {upload_error(err)}
+              </p>
+            </form>
+        <% end %>
+      </div>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_import">
+        {if @import.report, do: "Close", else: "Cancel"}
+      </.alternera_button>
+      <.alternera_button
+        :if={is_nil(@import.preview) and is_nil(@import.report)}
+        id="import-preview-button"
+        type="submit"
+        form="import-upload-form"
+      >
+        Preview
+      </.alternera_button>
+      <.alternera_button
+        :if={@import.preview}
+        id="import-run"
+        phx-click="run_import"
+        disabled={Enum.all?(@import.preview.rows, &(&1.errors != []))}
+      >
+        Import
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+</Layouts.app>

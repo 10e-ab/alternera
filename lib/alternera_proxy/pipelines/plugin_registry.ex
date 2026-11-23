@@ -70,6 +70,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.ServeApi,
     AlterneraProxy.Plugins.ApiDocs,
     AlterneraProxy.Plugins.Store,
+    AlterneraProxy.Plugins.ResourceLookup,
     AlterneraProxy.Plugins.Request,
     AlterneraProxy.Plugins.AnypointMq,
     AlterneraProxy.Plugins.Sqs,

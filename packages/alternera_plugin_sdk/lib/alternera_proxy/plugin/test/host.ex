@@ -39,7 +39,9 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   response is kept when its status is one the cache keeps. Stored files
   (`Plugin.Provisional.Files`) live in the calling process, or in the
   process it was started from (`$callers`), so a task a test starts sees
-  them; the uploader is the user id given.
+  them; the uploader is the user id given. A resource's records
+  (`resource_get/3`) are the ones `AlterneraProxy.Plugin.Test.stub_resources/1`
+  set in the calling process; a name it did not set is an unknown resource.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -432,6 +434,32 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   @doc false
   def put_caller(subject) when is_binary(subject) or is_nil(subject),
     do: Process.put({__MODULE__, :caller}, subject)
+
+  # The records `Plugin.Test.stub_resources/1` set in the calling process,
+  # by resource name and key (the key as text, as the proxy compares it).
+  @impl true
+  def resource_get(_tenant_id, name, key) do
+    case Process.get({__MODULE__, :resources}, %{}) do
+      %{^name => records} ->
+        case Map.fetch(records, to_string(key)) do
+          {:ok, record} -> {:ok, record}
+          :error -> :not_found
+        end
+
+      _none ->
+        {:error, :unknown_resource}
+    end
+  end
+
+  @doc false
+  def put_resources(resources) when is_map(resources) do
+    resources =
+      Map.new(resources, fn {name, records} ->
+        {name, Map.new(records, fn {key, record} -> {to_string(key), record} end)}
+      end)
+
+    Process.put({__MODULE__, :resources}, resources)
+  end
 
   defp cached(name), do: Process.get({__MODULE__, :cache, name}, %{})
 

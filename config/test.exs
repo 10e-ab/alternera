@@ -241,6 +241,18 @@ config :alternera_proxy, AlterneraProxy.ObanRepo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 4
 
+# The resource packages (spec 069). The first-party finance package is
+# opt-in everywhere else; the tests host it. `AlterneraProxy.Resource.Repo`
+# is not started here: its default dynamic repo is the main Repo, so resource
+# queries run on the test's sandbox connection. A second sandboxed connection
+# cannot work: a tenant inserted on Repo's is uncommitted, and the foreign key
+# from a resource row on the other waits for it (research R3).
+config :alternera_proxy, :resource_domains, [AlterneraProxy.Resources.Finance]
+config :alternera_resource_sdk, :dynamic_repo, AlterneraProxy.Repo
+config :alternera_resource_sdk, AlterneraProxy.Resource.Repo, database: "alternera_proxy_test"
+# The boot-time sweep would write outside the sandbox; the tests call it.
+config :alternera_proxy, :sweep_resource_tenants_on_boot, false
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :alternera_proxy, AlterneraProxyWeb.Endpoint,

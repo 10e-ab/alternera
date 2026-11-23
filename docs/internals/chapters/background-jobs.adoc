@@ -96,6 +96,12 @@ pinned to it (<<boot-and-supervision>>).
   raises at once, `DEGRADED` only after two consecutive observations
   (<<observability>>).
 
+| `Resources.TenantSweeper`
+| 02:41 daily, and once at boot
+| Deletes resource-package records whose tenant no longer exists, which a
+  failed tenant cleanup leaves; a no-op with no package registered or no
+  running resource repo (<<resource-packages>>).
+
 | `Workers.CertificateExpiryChecker`, `Workers.ApiKeyExpiryChecker`
 | every 4 hours; certificates effectively once per 20 hours
 | Warn 30 days before expiry, escalate at 7, keep warning after, clear on

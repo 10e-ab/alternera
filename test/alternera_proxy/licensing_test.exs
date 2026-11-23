@@ -310,4 +310,12 @@ defmodule AlterneraProxy.LicensingTest do
       end
     end
   end
+
+  describe ":resources (spec 069)" do
+    test "is a gated feature with a description" do
+      assert :resources in Licensing.features()
+      refute :resources in Licensing.free_features()
+      assert Licensing.description(:resources) =~ "resource packages"
+    end
+  end
 end

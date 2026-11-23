@@ -5,7 +5,14 @@ defmodule AlterneraProxyWeb.ExportController do
 
   require Ash.Query
 
-  alias AlterneraProxy.ExportImport.{Archive, Exporter, StepFiles, TenantResources}
+  alias AlterneraProxy.ExportImport.{
+    Archive,
+    Exporter,
+    ResourceRecords,
+    StepFiles,
+    TenantResources
+  }
+
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Pipeline
@@ -127,7 +134,9 @@ defmodule AlterneraProxyWeb.ExportController do
   registry schemas (`Pipelines.Schema`) and API definitions
   (`Pipelines.ApiDefinition`), read as the actor, and the environments,
   variables (secrets without their values), reverse sites and proxy users
-  (without their credentials), by name (`ExportImport.TenantResources`).
+  (without their credentials), by name (`ExportImport.TenantResources`),
+  and the resource packages' records, read with the system actor, none
+  without the resources licence (`ExportImport.ResourceRecords`).
   """
   def export_all(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
@@ -139,7 +148,8 @@ defmodule AlterneraProxyWeb.ExportController do
          {:ok, schemas} <- Schema.list_for_tenant(tenant_id, actor: actor, tenant: tenant_id),
          {:ok, definitions} <-
            ApiDefinition.list_for_tenant(tenant_id, actor: actor, tenant: tenant_id),
-         {:ok, resources} <- TenantResources.export(tenant_id) do
+         {:ok, resources} <- TenantResources.export(tenant_id),
+         {:ok, records} <- ResourceRecords.export(tenant_id) do
       scope = MaskingAccess.scope(actor, tenant_id)
 
       tests
@@ -148,7 +158,8 @@ defmodule AlterneraProxyWeb.ExportController do
         recipes: recipes,
         schemas: schemas,
         api_definitions: definitions,
-        tenant_resources: resources
+        tenant_resources: resources,
+        resource_records: records
       )
       |> send_archive(conn, tenant)
     else

@@ -67,6 +67,20 @@ defmodule AlterneraProxy.PluginContractTest do
         "value" => "v"
       }
     ],
+    "resource_lookup" => [
+      %{
+        "resource" => "finance.vat_code",
+        "key" => "${var.code}",
+        "target" => %{"in" => "vars", "name" => "vat"}
+      },
+      %{
+        "direction" => "response",
+        "resource" => "finance.currency",
+        "key" => "SEK",
+        "default" => nil,
+        "targets" => [%{"output" => "found", "to" => %{"in" => "vars", "name" => "found"}}]
+      }
+    ],
     "validate" => [
       %{"direction" => "request", "schema" => %{"type" => "object"}},
       %{"direction" => "response", "schema" => %{"type" => "object"}}

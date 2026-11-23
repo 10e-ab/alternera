@@ -1155,7 +1155,47 @@ session must stick to one node.
   sites of a cycle (a swap), which no order can write. A name the tenant lacks is left unset
   with a warning. Writes run as the actor when there is one.
   `include_environments`, `include_variables`, `include_reverse_sites`
-  and `include_proxy_users` leave a group out. The exporter covers
+  and `include_proxy_users` leave a group out. Format version 18 adds
+  the records of the resource packages (`ExportImport.ResourceRecords`):
+  Export All reads every hosted resource of the tenant with the system
+  actor and passes them to `Archive.create_archive/4` as
+  `resource_records:`, one JSON entry per resource,
+  `resources/<package_id>.<resource_id>.json`, holding `format_version`,
+  `resource_type: resource_records`, `resource` (the registry name) and
+  `records`, each record's public attributes and primary key as `Jason`
+  writes them (a decimal or a date as text), never `tenant_id`;
+  `resource_counts` then counts their records as `resource_records`.
+  `Format.migrate/2` from 17 changes nothing. Apply writes them after the
+  four groups above, as the actor when there is one, else the system
+  actor, resource by resource in the reverse of
+  `Resources.TenantCleanup.tables/1`'s order, so a referenced resource
+  lands before the ones that reference it, and within a resource that
+  references itself a record after the parent it names (records whose
+  reference is unset or names no record still waiting go first; a cycle
+  goes in file order). A record is matched in the target tenant by its
+  primary key, then by its lookup key, and counted as the other groups
+  count. A new record keeps its id unless some row of the resource's
+  table holds it, in any tenant (read with one `SELECT` on the resource
+  repo below the tenant scope; a copy into another tenant of the same
+  install finds the source's ids taken): it then gets a new id, and the
+  file's references to it, of the same resource and of later ones,
+  follow it. A reference that names a record neither in the tenant nor
+  imported fails its record; the rest go on. After each resource,
+  `Resources.Host.changed(tenant, name, :all)` drops its cached lookups.
+  The results and the preview's summary hold one group per resource
+  under `resources`, keyed by the resource's name. A file whose resource
+  this build does not host, and every file when the `:resources` licence
+  is off or the resource repo is not running, is skipped with its reason
+  (``package `x` is not in this build``): counted `skipped` in the
+  results, a `:refused` change (`ExportImport.Refusals`) and a warning in
+  the preview, never a preview error. Without the licence the export
+  writes no `resources/` entries, since the resource repo starts only
+  with it. The importer's `include_resources` option leaves the group
+  out; the import endpoint and the MCP `import_apply` take it by that
+  name, and the MCP `export_all` writes the records as Export All does.
+  A `resources/` entry that is not valid JSON is logged and becomes a
+  preview error naming the file (``resources/x.json is not valid JSON``),
+  which an unparsable YAML entry does not. The exporter covers
   nothing else; certificate material is deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB
