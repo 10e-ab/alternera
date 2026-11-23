@@ -281,6 +281,26 @@ defmodule AlterneraProxy.PluginWasmFramework.PortRuntimeTest do
     assert File.exists?(prepared.path)
   end
 
+  test "a port is lent no deeper than the instances its process holds" do
+    port = Port.open({:spawn, "cat"}, [:binary])
+    Pool.hold(port)
+    deepest = Binary.instances()
+
+    try do
+      for depth <- 1..(deepest - 1) do
+        :ok = Pool.lend(self(), port, depth)
+        next = depth + 1
+        assert {:ok, _holder, ^port, ^next} = Pool.held_port()
+      end
+
+      :ok = Pool.lend(self(), port, deepest)
+      assert Pool.held_port() == :none
+    after
+      Pool.unhold(port)
+      Port.close(port)
+    end
+  end
+
   defp alive?(os_pid), do: Compiler.alive_pid?(os_pid)
 
   defp eventually(check, tries \\ 50) do

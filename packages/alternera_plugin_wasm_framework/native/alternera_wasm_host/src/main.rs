@@ -702,11 +702,19 @@ impl std::fmt::Display for AllocationRefused {
 impl std::error::Error for AllocationRefused {}
 
 /// A guest whose language aborts on a refused allocation traps; it says so
-/// through `alternera_allocation_refused`, asked after the trap.
+/// through `alternera_allocation_refused`, asked after the trap within
+/// what is left of the call's deadline (at most a second): the node kills
+/// the process shortly past the deadline, so the question never outlives
+/// it. Past the deadline it is not asked and the trap stands.
 fn refused_after_trap(store: &mut Store<Ctx>, instance: &wasmtime::Instance) -> bool {
+    let now = Instant::now();
+    if now >= store.data().deadline {
+        return false;
+    }
     match instance.get_typed_func::<(), i32>(&mut *store, "alternera_allocation_refused") {
         Ok(func) => {
-            store.data_mut().deadline = Instant::now() + Duration::from_millis(1_000);
+            let deadline = store.data().deadline.min(now + Duration::from_millis(1_000));
+            store.data_mut().deadline = deadline;
             store.set_epoch_deadline(1);
             matches!(func.call(&mut *store, ()), Ok(1))
         }

@@ -212,14 +212,21 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
   parked in a host call, taken (`:busy`, one depth deeper) so no other
   caller borrows it meanwhile. Answers the holder, the port and the
   borrow's depth; end it with `give_back/3`. `:none` when no holder up the
-  chain is parked: the call checks out a process of its own.
+  chain is parked, or when a borrow would stack more calls in its process
+  than the host holds instances for (`Binary.instances/0`; sibling Async
+  tasks, each parked in a host call, stack one deeper each): the call
+  checks out a process of its own.
   """
   @spec held_port() :: {:ok, pid(), port(), pos_integer()} | :none
   def held_port do
+    deepest = Binary.instances() - 1
+
     # `$callers` is OTP's own record of who started this process.
     Enum.find_value([self() | Process.get(:"$callers", [])], :none, fn pid ->
       @table
-      |> :ets.select([{{{pid, :"$1"}, :"$2", :lendable}, [], [{{:"$1", :"$2"}}]}])
+      |> :ets.select([
+        {{{pid, :"$1"}, :"$2", :lendable}, [{:"=<", :"$2", deepest}], [{{:"$1", :"$2"}}]}
+      ])
       |> Enum.find_value(fn {port, depth} ->
         if swap({pid, port}, depth, :lendable, depth + 1, :busy),
           do: {:ok, pid, port, depth + 1}

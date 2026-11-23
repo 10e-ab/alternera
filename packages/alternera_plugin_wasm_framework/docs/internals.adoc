@@ -149,7 +149,11 @@ ticks: a sleeping ticker wakes late (on macOS a 2 ms sleep took about
 3), and a count of ticks ran half as long again as the time it stood
 for. Each call
 gets a fresh instance whose store has the same empty WASI context and
-limits as wasmex's; the host writes the result frame before it drops the
+limits as wasmex's; after a trap the host asks
+`alternera_allocation_refused` as the worker does, within what is left
+of the call's deadline (at most a second) and not at all past it, so the
+question never outlives the node's backstop. The host writes the result
+frame before it drops the
 instance, so the slot's reset happens while the node already has the
 answer. On Linux the process sets no core dumps and `PR_SET_PDEATHSIG`,
 so it dies with the node; it serves on a thread with a 64 MiB stack.
@@ -202,7 +206,9 @@ and `:lendable` while it is parked in a host call (`Pool.lend/3`). A
 borrower takes a lendable port by moving its row one depth deeper and
 `:busy` in one ETS operation, so two borrowers never share it, and a
 caller whose holder's guest is running is lent nothing and checks out a
-process of its own. A borrow's end moves the row back a depth
+process of its own; so does one whose borrow would stack more calls than
+the process holds instances for (9, `Binary.instances/0`), which sibling
+Async tasks parked in host calls of their own could otherwise do. A borrow's end moves the row back a depth
 (`Pool.give_back/3`); the driver leaving its host call takes it back only
 at its own depth (`Pool.reclaim/4`). The host runs the calls in a process
 as a stack, so a driver cannot resume above a borrow still running, or
