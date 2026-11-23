@@ -121,16 +121,18 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
   A fingerprint of the binary and its engine settings: a compiled module
   is named by it, so a file compiled by another build or other settings
   is never loaded. Kept once per path and recomputed when the settings,
-  the size or the modification time change, so a binary rebuilt in place
-  while the node runs gets a new one.
+  the size, the modification time or the inode change, so a binary
+  rebuilt while the node runs gets a new one: `mix alternera.wasm_host`
+  installs by rename, a new inode even within the same second.
   """
   @spec fingerprint() :: {:ok, String.t()} | {:error, String.t()}
   def fingerprint do
     path = path()
     key = {__MODULE__, :fingerprint, path}
 
-    with {:ok, %File.Stat{size: size, mtime: mtime}} <- File.stat(path, time: :posix),
-         stamp = {args(), size, mtime},
+    with {:ok, %File.Stat{size: size, mtime: mtime, inode: inode}} <-
+           File.stat(path, time: :posix),
+         stamp = {args(), size, mtime, inode},
          {:stale, _cached} <- cached(key, stamp),
          {:ok, digest} <- hash(path, args()) do
       print = digest |> Base.encode16(case: :lower) |> binary_part(0, 16)

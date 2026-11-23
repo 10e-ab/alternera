@@ -17,7 +17,7 @@ defmodule Mix.Tasks.Alternera.WasmHost do
 
   **Fetch** downloads `alternera_wasm_host-<version>-<target>.tar.gz`
   from `ALTERNERA_WASM_HOST_URL` (the base of the package's releases) and
-  checks it against `priv/native/checksums.exs`, the SHA-256 per target
+  checks it against `priv/native/checksums.term`, the SHA-256 per target
   for the package's version; a target with no entry there is refused, so
   nothing unverified is put in place. The package has no releases of its
   own yet, so the file lists none and building is the way today.
@@ -77,7 +77,7 @@ defmodule Mix.Tasks.Alternera.WasmHost do
 
     expected =
       Map.get(sums, {version, target}) ||
-        Mix.raise("no checksum for #{version} on #{target} in priv/native/checksums.exs")
+        Mix.raise("no checksum for #{version} on #{target} in priv/native/checksums.term")
 
     url = "#{base}/alternera_wasm_host-#{version}-#{target}.tar.gz"
     Mix.shell().info("Fetching #{url}")
@@ -108,17 +108,41 @@ defmodule Mix.Tasks.Alternera.WasmHost do
     end
   end
 
+  # Data, never evaluated: one `{{version, target}, sha256}` term each.
   defp checksums do
-    path = Path.join(@root, "priv/native/checksums.exs")
-    {sums, _binding} = Code.eval_file(path)
-    sums
+    path = Path.join(@root, "priv/native/checksums.term")
+
+    case :file.consult(path) do
+      {:ok, terms} ->
+        Map.new(terms, fn
+          {{version, target}, sum}
+          when is_binary(version) and is_binary(target) and is_binary(sum) ->
+            {{version, target}, sum}
+
+          other ->
+            Mix.raise("#{path} holds #{inspect(other)}, not {{version, target}, sha256}")
+        end)
+
+      {:error, reason} ->
+        Mix.raise("could not read #{path}: #{:file.format_error(reason)}")
+    end
   end
 
+  # The package's own version, from its loaded application spec rather
+  # than from whichever project Mix runs in.
   defp package_version do
-    Path.join(@root, "mix.exs")
-    |> File.read!()
-    |> then(&Regex.run(~r/version: "([^"]+)"/, &1))
-    |> List.last()
+    app = :alternera_plugin_wasm_framework
+
+    case Application.load(app) do
+      :ok -> :ok
+      {:error, {:already_loaded, ^app}} -> :ok
+      {:error, reason} -> Mix.raise("could not load #{app}: #{inspect(reason)}")
+    end
+
+    case Application.spec(app, :vsn) do
+      nil -> Mix.raise("#{app} has no version")
+      vsn -> List.to_string(vsn)
+    end
   end
 
   # Copied beside the target and renamed over it: a new file, never the

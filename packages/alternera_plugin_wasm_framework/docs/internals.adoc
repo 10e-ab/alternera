@@ -132,7 +132,7 @@ BEAM. `mix alternera.wasm_host` builds it with `cargo build --release
 --locked` into `priv/native/<target>/` (`--check` says whether one is in
 place, `--fetch` downloads a release build from
 `ALTERNERA_WASM_HOST_URL` and checks it against
-`priv/native/checksums.exs`); `ALTERNERA_WASM_HOST_PATH` or the
+`priv/native/checksums.term`, data read with `file:consult/1`); `ALTERNERA_WASM_HOST_PATH` or the
 `:host_path` env names another. The binary is not committed.
 
 The engine: Cranelift at speed, epoch interruption, exceptions on (Lua
