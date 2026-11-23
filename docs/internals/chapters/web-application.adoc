@@ -2889,7 +2889,19 @@ The file's tests, schemas, API definitions and settings take ticks of
 their own (`ImportLive.RecordPick`, a `MapSet` each in the LiveView):
 `:leave_out_schemas` and `:leave_out_api_definitions` hold names, taken off
 the file before its schemas are lent to the pipelines' save check, so that
-what refers to a schema left out reads only the tenant's; `:leave_out_tests`
+what refers to a schema left out reads only the tenant's. A definition
+left out, or the whole group (`include_api_definitions: false`), that a
+pipeline the import writes names is an error when the tenant has none of
+that name (`refuse_missing_definitions/4`, through
+`StepSettings.unknown_names/2`): the pipeline's save check skips the name on
+an import, since the file's definitions are written before its pipelines.
+A group left out whole (`include_schemas: false`,
+`include_api_definitions: false`) is every name of it left out, and the
+page's Pipelines, Schemas and API definitions boxes run the preview again
+with them (`flip_include/2`, `include_opts/1`), so what leaving a group out
+refuses shows before Apply. A group's box shows while the file has entries
+of it, left out ones included.
+`:leave_out_tests`
 holds test keys (`Importer.pick_key/2`, made unique in the file's order
 with `#2`, `#3` when two entries match the same record, as pipeline keys
 are) and `:leave_out_settings` holds
@@ -2913,8 +2925,10 @@ key is `replay:<exchange id>`, with `?pipeline=<id>` from a pipeline's pages,
 `load/2` reads the role (`TestWriteAccess`), the pipeline's name and revision,
 whether a draft of it is dirty (`Sessions.drafts/2`), a copy's direction and a
 new request's method and URL again, and a refusal opens nothing, so a reload
-reopens the request as it was opened. The masking is read when the tab is drawn
-(`ReplayHost.attrs/3`).
+reopens the request as it was opened. A save of the pipeline anywhere
+(`{:pipeline_changed, …}`, which the Workbench gives every tab) reads its name,
+revision and draft state again, so "Runs saved revision N." follows the save.
+The masking is read when the tab is drawn (`ReplayHost.attrs/3`).
 
 The component goes when another tab is selected, so it does not hold the work.
 After every event it sends the tab what the form and the response hold (its
@@ -3311,7 +3325,10 @@ except the sign-in, change-password and setup pages; its `static_changed?`
 attribute shows the new-deploy strip (<<web-new-deploys>>). Two
 LiveView behaviours are worth knowing before touching a form. A flash set
 inside a LiveComponent only reaches the parent if the same branch also
-navigates; a toast from a component is a `push_event` instead. And an
+navigates; a toast from a component is a `push_event` instead, which is
+why the Releases, Stores and Triggers tabs of Pipelines report their
+outcomes through `NotificationHelpers.notify_*` (a toast, the flash beside
+it). And an
 `<input type="number">` swallows the change event while the browser
 considers the value malformed, so server-side validation of junk text
 never runs; nothing in the app currently works around it, so a numeric

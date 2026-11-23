@@ -36,6 +36,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
   """
   use AlterneraProxyWeb, :live_component
 
+  # A component's own flash reaches the page only with a redirect, so its
+  # outcomes are toasts (which also set the flash).
+  import AlterneraProxyWeb.NotificationHelpers, only: [notify_success: 2]
+
   require Logger
   require Ash.Query
 
@@ -228,7 +232,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
 
         socket
         |> assign(:error, nil)
-        |> put_flash(:info, "Trigger #{updated.name} #{word}")
+        |> notify_success("Trigger #{updated.name} #{word}")
         |> load()
 
       {:error, error} ->
@@ -259,7 +263,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
   defp run_now(socket, trigger) do
     case Triggers.run_now(trigger) do
       :ok ->
-        socket |> assign(:error, nil) |> put_flash(:info, "#{trigger.name} starts a run")
+        socket |> assign(:error, nil) |> notify_success("#{trigger.name} starts a run")
 
       {:error, message} ->
         Logger.warning("#{@log} Run now of #{trigger.id} refused: #{message}")
@@ -275,7 +279,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
         socket
         |> assign(:error, nil)
         |> assign(:expanded, MapSet.delete(socket.assigns.expanded, trigger.id))
-        |> put_flash(:info, "Trigger #{trigger.name} deleted")
+        |> notify_success("Trigger #{trigger.name} deleted")
         |> load()
 
       {:error, error} ->

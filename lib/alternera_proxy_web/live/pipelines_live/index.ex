@@ -145,6 +145,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, SchemaRegistry.topic(tenant_id))
           # An API definition saved or deleted anywhere refreshes the APIs tab.
           Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ApiDefinitions.topic(tenant_id))
+          # Release control switched anywhere (the API, the MCP tools, another
+          # tab): the Releases tab reads its switches again. Every tenant's
+          # release events share this topic; rare, and filtered by tenant.
+          Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipelines:releases")
 
           # Live pipeline-execution updates for the Executions tab (batched via
           # StreamBuffer). handle_params activates/deactivates the stream
@@ -1973,6 +1977,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   def handle_info({:pipeline_test_run, _run_id, _counts}, socket),
     do: {:noreply, refresh_test_status(socket)}
 
+  # The tenant's release settings changed, or control was turned off
+  # (`:pipelines_released` on this topic), from any surface: the Releases
+  # tab, when shown, reads them again. Other tenants' events, and a deleted
+  # tenant's, are not this page's.
+  def handle_info({event, tenant_id, _node}, socket)
+      when event in [:release_settings_changed, :pipelines_released, :tenant_deleted] do
+    if event != :tenant_deleted and tenant_id == socket.assigns.tenant_id,
+      do: refresh_releases_tab(socket, :settings)
+
+    {:noreply, socket}
+  end
+
   # Batched pipeline executions from StreamBuffer - forward to the Executions tab
   def handle_info({:stream_batch, stream_type, batch}, socket) do
     if StreamTypes.extract_base_type(stream_type) == :pipeline_executions and
@@ -2118,6 +2134,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # A release moves the list's Not released pills.
   def handle_info({:pipelines_released, tenant_id}, socket) do
     socket = assign(socket, :release_control, release_control?(tenant_id))
+    # A release made live anywhere: the Releases tab's list and what is
+    # unreleased move with it.
+    refresh_releases_tab(socket, :released)
 
     if socket.assigns.active_tab == "pipelines",
       do: {:noreply, maybe_load_view(socket)},
@@ -5183,4 +5202,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp format_memory(bytes) when bytes < 1024, do: "#{bytes} B"
   defp format_memory(bytes) when bytes < 1_048_576, do: "#{Float.round(bytes / 1024, 1)} KB"
   defp format_memory(bytes), do: "#{Float.round(bytes / 1_048_576, 2)} MB"
+
+  defp refresh_releases_tab(socket, what) do
+    if socket.assigns.active_tab == "releases" do
+      send_update(AlterneraProxyWeb.PipelinesLive.ReleasesTab,
+        id: "pipelines-releases-tab-component",
+        settings_changed: what
+      )
+    end
+
+    :ok
+  end
 end

@@ -20,6 +20,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
   import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
 
+  # A component's own flash reaches the page only with a redirect, so its
+  # outcomes are toasts (which also set the flash).
+  import AlterneraProxyWeb.NotificationHelpers,
+    only: [notify_success: 2, notify_error: 2, notify_info: 2]
+
   require Ash.Query
   require Logger
 
@@ -65,6 +70,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   end
 
   @impl true
+  # Release settings changed elsewhere (`Releases` broadcasts it, the page
+  # forwards it): the switches follow. A change of control changes what is
+  # unreleased and the release list too, so that reads everything again;
+  # the requirement alone keeps the pipelines the user has chosen. A
+  # release made live anywhere (`:released`) reads everything again.
+  def update(%{settings_changed: :released}, socket), do: {:ok, load(socket)}
+
+  def update(%{settings_changed: :settings}, socket) do
+    %{tenant_id: tenant_id, current_user: user, tenant: shown} = socket.assigns
+
+    socket =
+      case read_tenant(tenant_id, user) do
+        nil ->
+          socket
+
+        %{release_control: control} = tenant when control == shown.release_control ->
+          socket
+          |> assign(:tenant, tenant)
+          |> assign_draft_links(tenant, socket.assigns.unreleased)
+
+        _changed ->
+          load(socket)
+      end
+
+    {:ok, socket}
+  end
+
   def update(assigns, socket) do
     tenant_changed? = assigns.tenant_id != socket.assigns.tenant_id
 
@@ -111,6 +143,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             checked={@tenant.release_control}
             disabled={!@can_write}
             phx-click="toggle_control"
+            phx-value-on={to_string(!@tenant.release_control)}
             phx-target={@myself}
             data-confirm={
               if @tenant.release_control and @unreleased != [],
@@ -140,6 +173,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             checked={@tenant.release_requires_released_apis}
             disabled={!@can_write}
             phx-click="toggle_requires_released_apis"
+            phx-value-on={to_string(!@tenant.release_requires_released_apis)}
             phx-target={@myself}
           />
         </div>
@@ -702,14 +736,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   end
 
   @impl true
-  def handle_event("toggle_control", _params, socket) do
+  # A switch sends the state it asks for (`on`), and the handler reads the
+  # tenant afresh: the API or an agent may have switched it since the tab
+  # drew it, and turning control on again would make another release.
+  def handle_event("toggle_control", params, socket) do
     with_write(socket, "change release control", fn socket ->
-      %{tenant: tenant, current_user: user} = socket.assigns
+      %{tenant_id: tenant_id, current_user: user} = socket.assigns
+      on = wanted(params, !socket.assigns.tenant.release_control)
 
       result =
-        if tenant.release_control,
-          do: Releases.turn_off(tenant, user),
-          else: Releases.turn_on(tenant, user)
+        case read_tenant(tenant_id, user) do
+          nil -> {:error, "the tenant could not be read"}
+          %{release_control: ^on} = tenant -> {:ok, tenant}
+          tenant when on -> Releases.turn_on(tenant, user)
+          tenant -> Releases.turn_off(tenant, user)
+        end
 
       case result do
         {:ok, _tenant} ->
@@ -727,11 +768,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
-  def handle_event("toggle_requires_released_apis", _params, socket) do
+  def handle_event("toggle_requires_released_apis", params, socket) do
     with_write(socket, "change whether releases require released API definitions", fn socket ->
-      %{tenant: tenant, current_user: user} = socket.assigns
+      %{tenant_id: tenant_id, current_user: user} = socket.assigns
+      on = wanted(params, !socket.assigns.tenant.release_requires_released_apis)
 
-      case Releases.require_released_apis(tenant, !tenant.release_requires_released_apis, user) do
+      result =
+        case read_tenant(tenant_id, user) do
+          nil -> {:error, "the tenant could not be read"}
+          %{release_requires_released_apis: ^on} = tenant -> {:ok, tenant}
+          tenant -> Releases.require_released_apis(tenant, on, user)
+        end
+
+      case result do
         {:ok, _tenant} ->
           socket |> assign(:control_refusal, nil) |> load()
 
@@ -775,8 +824,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
         case Releases.change_selection(tenant_id, id, user, add: MapSet.to_list(chosen)) do
           {:ok, release} ->
             socket
-            |> put_flash(
-              :info,
+            |> notify_success(
               "#{Releases.label(release)} now holds #{map_size(release.selection)}"
             )
             |> load()
@@ -819,7 +867,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
              note: text(params["note"])
            ) do
         {:ok, release} ->
-          socket |> put_flash(:info, "#{Releases.label(release)} is ready") |> load()
+          socket |> notify_success("#{Releases.label(release)} is ready") |> load()
 
         # Logged by `Releases.create/3`; the version field shows its own
         # errors, the callout every other reason in full.
@@ -867,7 +915,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
         {:ok, release} ->
           socket
           |> assign(:variables_for, nil)
-          |> put_flash(:info, "#{Releases.label(release)} is live")
+          |> notify_success("#{Releases.label(release)} is live")
           |> load()
 
         # The variables changed since the page was drawn: the forms open.
@@ -875,17 +923,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
           socket
           |> load()
           |> assign(:variables_for, id)
-          |> put_flash(:error, "The release #{VariableManifest.missing_text(missing)}")
+          |> notify_error("The release #{VariableManifest.missing_text(missing)}")
 
         {:error, {:trigger_kinds, clashes}} ->
-          put_flash(
+          notify_error(
             socket,
-            :error,
             "The release could not be activated: " <> Transfer.clash_text(clashes)
           )
 
+        # A draft link refused under Require released API definitions, or
+        # another check of the release: its reason, as Create release says.
+        {:error, %Ash.Error.Invalid{} = error} ->
+          {_version, message} = refusal_messages(error)
+          notify_error(socket, activation_refused(message))
+
         {:error, _logged} ->
-          put_flash(socket, :error, "The release could not be activated")
+          notify_error(socket, "The release could not be activated")
       end
     end)
   end
@@ -907,15 +960,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
       case result do
         %{failed: []} when writes == [] ->
-          put_flash(socket, :info, "Nothing to save: every field is empty or unticked")
+          notify_info(socket, "Nothing to save: every field is empty or unticked")
 
         %{failed: []} ->
-          put_flash(socket, :info, "Variables saved")
+          notify_success(socket, "Variables saved")
 
         %{failed: failed} ->
-          put_flash(
+          notify_error(
             socket,
-            :error,
             Enum.map_join(failed, "; ", &"#{&1.name} was not saved: #{&1.message}")
           )
       end
@@ -927,8 +979,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
       %{tenant: tenant, current_user: user} = socket.assigns
 
       case Releases.discard(tenant, id, user) do
-        :ok -> socket |> put_flash(:info, "Release deleted") |> load()
-        {:error, _logged} -> put_flash(socket, :error, "The release could not be deleted")
+        :ok -> socket |> notify_success("Release deleted") |> load()
+        {:error, _logged} -> notify_error(socket, "The release could not be deleted")
       end
     end)
   end
@@ -939,7 +991,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
       case Releases.set_preview_release(tenant, text(id), user) do
         {:ok, tenant} -> assign(socket, :tenant, tenant)
-        {:error, _logged} -> put_flash(socket, :error, "The preview could not be changed")
+        {:error, _logged} -> notify_error(socket, "The preview could not be changed")
       end
     end)
   end
@@ -958,7 +1010,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
        })}
     else
       {:error, _logged} ->
-        {:noreply, put_flash(socket, :error, "The release could not be exported")}
+        {:noreply, notify_error(socket, "The release could not be exported")}
     end
   end
 
@@ -968,10 +1020,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
       case Releases.roll_back(tenant_id, id, user) do
         {:ok, release} ->
-          socket |> put_flash(:info, "#{Releases.label(release)} is live") |> load()
+          socket |> notify_success("#{Releases.label(release)} is live") |> load()
 
         {:error, _logged} ->
-          put_flash(socket, :error, "The release could not be rolled back")
+          notify_error(socket, "The release could not be rolled back")
       end
     end)
   end
@@ -982,7 +1034,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
       case Releases.new_preview_token(tenant, user) do
         {:ok, token, tenant} -> socket |> assign(:tenant, tenant) |> assign(:new_token, token)
-        {:error, _logged} -> put_flash(socket, :error, "The token could not be created")
+        {:error, _logged} -> notify_error(socket, "The token could not be created")
       end
     end)
   end
@@ -993,7 +1045,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
       case Releases.revoke_preview_token(tenant, user) do
         {:ok, tenant} -> socket |> assign(:tenant, tenant) |> assign(:new_token, nil)
-        {:error, _logged} -> put_flash(socket, :error, "The token could not be revoked")
+        {:error, _logged} -> notify_error(socket, "The token could not be revoked")
       end
     end)
   end
@@ -1014,7 +1066,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
       if Licensing.feature_enabled?(:compiled_proxy_users) do
         case Releases.set_preview_proxy_users(tenant, ids, user) do
           {:ok, tenant} -> assign(socket, :tenant, tenant)
-          {:error, _logged} -> put_flash(socket, :error, "The proxy users could not be saved")
+          {:error, _logged} -> notify_error(socket, "The proxy users could not be saved")
         end
       else
         Logger.warning("[ReleasesTab] preview proxy users blocked: feature not licensed")
@@ -1030,7 +1082,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
       {:noreply, fun.(socket)}
     else
       PipelineWriteAccess.log_refusal("ReleasesTab #{action}", user, tenant_id, access)
-      {:noreply, put_flash(socket, :error, PipelineWriteAccess.refusal_message(access, action))}
+      {:noreply, notify_error(socket, PipelineWriteAccess.refusal_message(access, action))}
     end
   end
 
@@ -1113,6 +1165,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   end
 
   defp refusal_messages(error), do: {[], sentence(ErrorMessage.human(error))}
+
+  defp activation_refused(nil), do: "The release could not be activated"
+  defp activation_refused(message), do: "The release could not be activated: " <> message
 
   defp refusal(_title, nil), do: nil
   defp refusal(title, message), do: %{title: title, message: message}
@@ -1272,6 +1327,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
   defp list_or_empty({:ok, list}), do: list
   defp list_or_empty({:error, _logged}), do: []
+
+  defp wanted(%{"on" => "true"}, _default), do: true
+  defp wanted(%{"on" => "false"}, _default), do: false
+  defp wanted(_params, default), do: default
 
   defp read_tenant(tenant_id, user) do
     case Ash.get(Tenant, tenant_id, actor: user) do

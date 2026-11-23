@@ -4132,25 +4132,41 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   # Whether a release now would hold what the newest release holds (the
-  # list is highest version first). The revision alone misses a schema of
-  # the namespace changed in the registry and a dependency's new release.
+  # list is highest version first), by content (`Versions.changes_since/2`):
+  # the revision alone misses a schema of the namespace changed in the
+  # registry and a dependency's new release, and moves on a change saved
+  # back as it was. Only when the contents could not be read does the
+  # revision decide.
   defp release_status(_definition, [], _preview), do: "Not released yet."
 
-  defp release_status(definition, [newest | _older], preview) do
-    cond do
-      definition.revision > newest.revision ->
-        "Revision #{definition.revision} has changes since #{newest.version}, " <>
+  defp release_status(definition, [newest | _older], {:ok, %{changes: changes}}) do
+    moved? = definition.revision > newest.revision
+    described = Enum.map_join(changes, "; ", &Versions.describe_change/1)
+
+    case {moved?, changes} do
+      {true, []} ->
+        "Revision #{definition.revision} holds what #{newest.version} holds, " <>
           "made from revision #{newest.revision}."
 
-      match?({:ok, %{changes: [_ | _]}}, preview) ->
-        {:ok, %{changes: changes}} = preview
+      {true, _changes} ->
+        "Revision #{definition.revision} has changes since #{newest.version}, " <>
+          "made from revision #{newest.revision}: #{described}."
 
-        "Revision #{definition.revision} is released as #{newest.version}, but a release " <>
-          "now would differ: #{Enum.map_join(changes, "; ", &Versions.describe_change/1)}."
-
-      true ->
+      {false, []} ->
         "Revision #{definition.revision} is released as #{newest.version}."
+
+      {false, _changes} ->
+        "Revision #{definition.revision} is released as #{newest.version}, but a release " <>
+          "now would differ: #{described}."
     end
+  end
+
+  defp release_status(definition, [newest | _older], _not_read) do
+    if definition.revision > newest.revision,
+      do:
+        "Revision #{definition.revision} has changes since #{newest.version}, " <>
+          "made from revision #{newest.revision}.",
+      else: "Revision #{definition.revision} is released as #{newest.version}."
   end
 
   defp released_by_label(%{released_by_id: nil, imported: true}, _by), do: "import"

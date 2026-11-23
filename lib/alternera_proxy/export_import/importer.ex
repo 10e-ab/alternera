@@ -19,6 +19,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.ChangeRevert
   alias AlterneraProxy.Pipelines.Changes.ValidateSections
@@ -139,8 +140,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
       parsed =
         parsed
+        |> refuse_missing_definitions(left_out, tenant_id, opts)
         |> Map.put(:left_out, left_out)
-        |> lend_schemas(tenant_id, mode)
+        |> lend_schemas_previewed(left_out, tenant_id, mode, opts)
         |> lend_files()
         |> preview_access(tenant_id, opts)
         |> preview_picks(tenant_id, mode, opts)
@@ -651,11 +653,60 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # referring to a schema left out reads only what the tenant has. Returns
   # the file without them and what was taken off, by group; the file as
   # it is when nothing is left out.
+  #
+  # A group left out whole (`include_schemas: false`,
+  # `include_api_definitions: false`) is every name of it left out, so that
+  # the preview checks what refers to them as it does for one left out.
   defp leave_out_named(parsed, opts) do
     if names_left_out(opts, :leave_out_schemas) == [] and
-         names_left_out(opts, :leave_out_api_definitions) == [],
+         names_left_out(opts, :leave_out_api_definitions) == [] and
+         Keyword.get(opts, :include_schemas, true) and
+         Keyword.get(opts, :include_api_definitions, true),
        do: {parsed, %{schemas: [], api_definitions: []}},
        else: take_off_named(parsed, opts)
+  end
+
+  # A definition the import does not write (left out by name, or the whole
+  # group: `leave_out_named/2`) that a pipeline it writes
+  # names needs the tenant to have one of that name. The pipeline's save
+  # check skips the name on an import (`StepSettings.step_errors/3`: the
+  # file's definitions are written first), so without this the pipeline
+  # would land and its step fail at preparation. One error per definition,
+  # on `parsed.errors`, which a preview lists and Apply refuses.
+  defp refuse_missing_definitions(parsed, left_out, tenant_id, opts) do
+    left_out_names = for %{"name" => name} <- left_out.api_definitions, do: name
+    users = definition_users(parsed, left_out_names, opts)
+
+    errors =
+      for name <- StepSettings.unknown_names(tenant_id, users |> Map.keys() |> Enum.sort()) do
+        "API definition #{name}: left out, but this tenant has none of that name and " <>
+          naming(Map.fetch!(users, name))
+      end
+
+    if errors == [], do: parsed, else: %{parsed | errors: parsed.errors ++ errors}
+  end
+
+  defp naming([pipeline]), do: "the pipeline #{pipeline} names it"
+  defp naming(pipelines), do: "the pipelines #{Enum.join(pipelines, ", ")} name it"
+
+  # `%{definition name => [pipeline name]}` for `names` the file's
+  # pipelines name, unless the import leaves its pipelines out.
+  defp definition_users(_parsed, [], _opts), do: %{}
+
+  defp definition_users(parsed, names, opts) do
+    if Keyword.get(opts, :include_pipelines, true) do
+      names = MapSet.new(names)
+
+      for pipeline <- Map.get(parsed, :pipelines) || [],
+          is_map(pipeline),
+          name <- pipeline |> Flow.sections() |> StepSettings.named_definitions(),
+          name in names,
+          reduce: %{} do
+        acc -> Map.update(acc, name, [pipeline["name"]], &(&1 ++ [pipeline["name"]]))
+      end
+    else
+      %{}
+    end
   end
 
   # nil (a caller passing the option through unset) leaves nothing out.
@@ -663,15 +714,21 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   defp take_off_named(parsed, opts) do
     Enum.reduce(
-      [schemas: :leave_out_schemas, api_definitions: :leave_out_api_definitions],
+      [
+        {:schemas, :leave_out_schemas, :include_schemas},
+        {:api_definitions, :leave_out_api_definitions, :include_api_definitions}
+      ],
       {parsed, %{schemas: [], api_definitions: []}},
-      fn {group, option}, {parsed, left_out} ->
+      fn {group, option, include}, {parsed, left_out} ->
         names = MapSet.new(names_left_out(opts, option))
+        whole? = not Keyword.get(opts, include, true)
 
         {out, kept} =
           parsed
           |> Map.get(group, [])
-          |> Enum.split_with(&(is_map(&1) and is_binary(&1["name"]) and &1["name"] in names))
+          |> Enum.split_with(
+            &(is_map(&1) and is_binary(&1["name"]) and (whole? or &1["name"] in names))
+          )
 
         {Map.put(parsed, group, kept), Map.put(left_out, group, out)}
       end
@@ -1084,7 +1141,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
   (`"masking"`) and fields (`"masking.mask_headers"`) to leave as they are,
   and `:leave_out_schemas` and `:leave_out_api_definitions` the names of
   the schemas and API definitions not to import. A pipeline or definition
-  referring to a schema left out then needs the tenant to have it.
+  referring to a schema left out then needs the tenant to have it, and a
+  pipeline naming a definition left out (or all of them, with
+  `include_api_definitions: false`) needs a definition of that name here.
 
   `:include_tests`, `:include_pipelines`, `:include_settings`,
   `:include_recipes`, `:include_schemas` and `:include_api_definitions`
@@ -1138,7 +1197,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
          :ok <- refuse_unrecognised(parsed),
          {:ok, parsed} <- keep_access(parsed, tenant_id, Keyword.get(opts, :keep_access, false)),
          mode = release_mode(parsed, mode),
-         {parsed, _left_out} = leave_out_named(parsed, opts),
+         {parsed, left_out} = leave_out_named(parsed, opts),
+         :ok <- refuse_unrecognised(refuse_missing_definitions(parsed, left_out, tenant_id, opts)),
          parsed = lend_schemas(parsed, tenant_id, mode),
          {:ok, parsed} <- pick_pipelines(parsed, tenant_id, actor, mode, opts),
          {:ok, parsed} <- drop_tests(parsed, tenant_id, opts) do
@@ -3399,6 +3459,20 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp lend_schemas(parsed, _tenant_id, _mode), do: parsed
+
+  # The preview's lend: with the pipelines left out (`include_pipelines:
+  # false`, a test admin's import) the schemas left out are lent too, since
+  # a pipeline that is not written cannot miss one; only what is written is
+  # checked against what the import leaves out.
+  defp lend_schemas_previewed(parsed, left_out, tenant_id, mode, opts) do
+    if Keyword.get(opts, :include_pipelines, true) or left_out.schemas == [] do
+      lend_schemas(parsed, tenant_id, mode)
+    else
+      %{parsed | schemas: parsed.schemas ++ left_out.schemas}
+      |> lend_schemas(tenant_id, mode)
+      |> Map.put(:schemas, parsed.schemas)
+    end
+  end
 
   # The preview's: Apply stores each file just before the pipeline that
   # pins it, so its save finds it stored and nothing is lent.

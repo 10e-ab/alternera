@@ -41,13 +41,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesListTest do
 
     host = "responses-list-#{tenant.id}.example.com"
 
-    create_pipeline(tenant, %{
-      name: "gate",
-      host_pattern: host,
-      priority: 10,
-      before: [%{"id" => "deny", "plugin" => "respond", "settings" => %{"status" => 401}}],
-      implementation: [%{"id" => "next", "type" => "continue"}]
-    })
+    gate =
+      create_pipeline(tenant, %{
+        name: "gate",
+        host_pattern: host,
+        priority: 10,
+        before: [%{"id" => "deny", "plugin" => "respond", "settings" => %{"status" => 401}}],
+        implementation: [%{"id" => "next", "type" => "continue"}]
+      })
 
     pipeline =
       create_pipeline(tenant, %{
@@ -64,7 +65,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesListTest do
         do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
     end)
 
-    {:ok, conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline, user: user}
+    {:ok,
+     conn: log_in_user(conn, user), tenant: tenant, pipeline: pipeline, gate: gate, user: user}
   end
 
   defp assert_list(view, list) do
@@ -97,6 +99,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesListTest do
 
     assert_list(view, list)
     assert has_element?(view, "#pipeline-flow-section-implementation #{list}")
+  end
+
+  test "the heading names what the pivot adds, as a possessive", %{
+    conn: conn,
+    pipeline: pipeline,
+    gate: gate
+  } do
+    fold = "#pipeline-flow-implementation-responses-fold"
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    assert has_element?(view, fold, "and the upstream's")
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{gate}/flow")
+    assert has_element?(view, fold, "and the inner pipelines'")
+    refute has_element?(view, fold, "pipelines's")
   end
 
   test "the MCP tool returns the same", %{tenant: tenant, pipeline: pipeline} do

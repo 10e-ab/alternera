@@ -32,7 +32,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       a definition of that name exists; its version is `draft` or a range
       that one of its releases matches. An import skips the second half:
       its definitions are written before its pipelines, and a preview has
-      none of them stored yet. A name that is gone when the pipeline is
+      none of them stored yet; the import itself refuses a definition it
+      leaves out that a pipeline names and the tenant has not got
+      (`unknown_names/2`). A name that is gone when the pipeline is
       prepared fails the step's preparation instead;
     * `used_by/2`, the stored steps that name a definition, which a delete
       or a rename of it is refused while there are any;
@@ -611,6 +613,22 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
         is_binary(name) and name != "",
         uniq: true,
         do: name
+  end
+
+  @doc """
+  Which of `names` `tenant_id` has no API definition of. An import that
+  leaves a definition out refuses it while a pipeline it keeps names one
+  (`ExportImport.Importer`). Nothing when the names cannot be read
+  (logged): the step's preparation still fails on a missing one.
+  """
+  @spec unknown_names(String.t(), [String.t()]) :: [String.t()]
+  def unknown_names(_tenant_id, []), do: []
+
+  def unknown_names(tenant_id, names) do
+    case names(tenant_id) do
+      :any -> []
+      known -> Enum.reject(names, &Map.has_key?(known, &1))
+    end
   end
 
   # `{entry, key, value, version, mode}` for each field of `lists`' steps

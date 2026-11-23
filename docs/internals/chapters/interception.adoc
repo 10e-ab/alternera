@@ -6486,7 +6486,14 @@ from `SettingsCache`, which is per node: every write of these settings
 broadcasts `{:release_settings_changed, tenant_id, node}` on `pipelines:releases`
 and each other node's `Pipelines.Engine` reads the tenant into its cache
 (`Releases.reload_settings/1`), so a revoked token does not wait for the
-periodic reload. A proxy user in `release_preview_proxy_user_ids`
+periodic reload. The Pipelines page listens on the same topic for its own
+tenant: an open Releases tab reads its switches again
+(`ReleasesTab.update/2` with `settings_changed: :settings`), and everything
+again on a release made live anywhere (`{:pipelines_released, tenant_id}`
+on `pipelines:<tenant_id>`, `settings_changed: :released`). Its switches send the
+state they ask for, which the handler compares with the tenant read afresh,
+so a switch drawn before the API or an agent turned control on does not
+make a second release. A proxy user in `release_preview_proxy_user_ids`
 qualifies without a token, and so does a value from
 `Releases.replay_pass/1`: `replay.` and a single-use `InternalAuth` token
 marked `:release_preview`, which `ReplayModal` makes and `ReplayExecutor` puts
