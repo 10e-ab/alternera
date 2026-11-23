@@ -62,19 +62,21 @@ defmodule AlterneraProxy.Plugins.ApiDocs.Page do
 
   @doc """
   The page for `definitions` (each with `name`, `version`, and `json`, its
-  document as JSON), at `path`: `title`, `first` the name of the one to
-  show first (nil: the first), `try_it_out` whether requests may be sent.
+  document as JSON): `title`, `first` the name of the one to show first
+  (nil: the first), `try_it_out` whether requests may be sent. The page
+  names its files by query alone (`?alternera-api-docs=…`), a reference
+  that keeps the page's own path whatever it is, so the path needs no
+  encoding.
   """
   @spec render(%{
           title: String.t(),
-          path: String.t(),
           definitions: [map()],
           first: String.t() | nil,
           try_it_out: boolean()
         }) :: String.t()
-  def render(%{title: title, path: path, definitions: definitions} = page) do
+  def render(%{title: title, definitions: definitions} = page) do
     first = Enum.find_index(definitions, &(&1.name == page.first)) || 0
-    href = &(escape(path) <> "?" <> @asset_param <> "=" <> &1 <> "&amp;v=" <> @library_version)
+    href = &("?" <> @asset_param <> "=" <> &1 <> "&amp;v=" <> @library_version)
 
     """
     <!doctype html>

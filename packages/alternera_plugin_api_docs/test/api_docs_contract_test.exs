@@ -158,7 +158,7 @@ defmodule AlterneraProxy.Plugins.ApiDocsContractTest do
   test "the page's files come from its own path" do
     assert {:respond, answer, _result} = run(%{"api_definitions" => @read}, "a.test", "/docs")
     version = Page.library_version()
-    assert answer.body =~ ~s(src="/docs?alternera-api-docs=swagger-ui-bundle.js&amp;v=#{version}")
+    assert answer.body =~ ~s(src="?alternera-api-docs=swagger-ui-bundle.js&amp;v=#{version}")
 
     for {name, type} <- [
           {"swagger-ui-bundle.js", "text/javascript"},

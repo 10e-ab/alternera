@@ -199,7 +199,6 @@ defmodule AlterneraProxy.Plugins.ApiDocs do
     html =
       Page.render(%{
         title: opts.title,
-        path: path,
         definitions: shown,
         first: text(inputs, @api),
         try_it_out: opts.try_it_out
