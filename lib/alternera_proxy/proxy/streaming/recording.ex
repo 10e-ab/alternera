@@ -1189,7 +1189,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
             request_us: request,
             response_us: response,
             outbound_us: Map.get(time, :outbound) || 0,
-            reductions: Map.get(time, :reductions) || 0
+            reductions: Map.get(time, :reductions) || 0,
+            # 1 when a step ran work outside the BEAM, which `reductions`
+            # leaves out: the Metrics tab marks a window that held one.
+            outside: if(Map.get(time, :outside), do: 1, else: 0)
           },
           %{tenant_id: tenant_id, pipelines: ExchangeMetadata.pipeline_costs(meta)}
         )

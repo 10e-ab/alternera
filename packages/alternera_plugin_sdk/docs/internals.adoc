@@ -1363,7 +1363,12 @@ callback `Plugin.Host` declares.
 * `Provisional.Calls` runs a pipeline of the tenant from inside a step
   (xref:index.adoc#pipeline-calls[Pipeline calls]).
 * `Provisional.Reductions` and `StepHeap` are a step's work counter and the
-  heap limit of a body step. `Provisional.HeapPeak` is the most memory a
+  heap limit of a body step. A step whose work runs outside the BEAM's
+  schedulers (a WebAssembly guest, a plugin host's process) names it and
+  its wall-clock µs with `Reductions.add_outside/2`; the runner takes the
+  sum per step (`take_outside/0`, `put_outside/1` around a nested step,
+  `note_outside/1` for a sum sent from another process) and records it
+  beside the count, so the views can say the count is incomplete. `Provisional.HeapPeak` is the most memory a
   step's process reached: a meter (`start/0`, `watch/2`, `done/1`,
   `stop/1`) has the process's garbage collections traced on the one
   trace session `HeapPeak.Collector` keeps for the node, and that process

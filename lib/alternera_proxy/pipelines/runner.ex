@@ -158,6 +158,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.OutboundCall
+  alias AlterneraProxy.Pipelines.OutsideWork
   alias AlterneraProxy.Pipelines.OverLimitNotices
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Pipelines.Runner.Error
@@ -5123,6 +5124,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # A peak or a claim a step before this one left unread is not this step's.
     _ = HeapPeak.take()
     _ = BodyClaim.take_noted()
+    # What an enclosing step added outside the BEAM before it ran this one
+    # (a pipeline call's) is its own, and goes back to it afterwards.
+    outer_outside = Reductions.take_outside()
     reductions = Reductions.now()
     started = System.monotonic_time(:microsecond)
     # Only what this step builds is kept for its body.
@@ -5138,6 +5142,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     reductions = Reductions.now() - reductions
     memory = HeapPeak.take()
     claimed = BodyClaim.take_noted()
+    outside = Reductions.take_outside()
+    Reductions.put_outside(outer_outside)
 
     # A call step's callee charged its own steps to the same budget, and
     # so did the pipelines a script called (`pipeline.call`). Their
@@ -5148,7 +5154,18 @@ defmodule AlterneraProxy.Pipelines.Runner do
         else: {elapsed_us - called.us, max(reductions - called.reductions, 0)}
 
     frame = charge(frame, charged_us)
-    spent = %{us: charged_us, reductions: own_reductions, memory: memory, claimed: claimed}
+    # The steps a call step ran took their own work outside the BEAM, so
+    # what is left is the call step's, nothing in practice.
+    outside = if construct(step) in [:call, :for_each], do: nil, else: outside
+    OutsideWork.count(outside)
+
+    spent = %{
+      us: charged_us,
+      reductions: own_reductions,
+      outside: outside,
+      memory: memory,
+      claimed: claimed
+    }
 
     outcome
     |> refresh_upstream_url()
@@ -5279,10 +5296,18 @@ defmodule AlterneraProxy.Pipelines.Runner do
     out
     |> Map.put(:time_us, us)
     |> Map.put(:reductions, reductions)
+    |> put_outside(spent)
     |> put_memory(spent)
     |> put_claimed(spent)
     |> put_largest_record()
   end
+
+  # The step's work outside the BEAM (`Plugin.Provisional.Reductions.add_outside/2`):
+  # its time and what ran it, beside the reductions it is missing from.
+  defp put_outside(out, %{outside: %{us: us, kinds: kinds}}),
+    do: out |> Map.put(:outside_us, us) |> Map.put(:outside, kinds)
+
+  defp put_outside(out, _spent), do: out
 
   # The largest record a Script run per record from a file mapped
   # (`largest_record_bytes`), its claim being fixed whatever the body: off
@@ -5833,24 +5858,27 @@ defmodule AlterneraProxy.Pipelines.Runner do
         # reported its own to this process, not to the one measuring; so
         # did its peak. The JSON documents it built go to the exchange's
         # process too.
-        {Reductions.now(), {HeapPeak.take(), BodyClaim.take_noted()}, outcome,
-         JsonDoc.take_built()}
+        {{Reductions.now(), Reductions.take_outside()}, {HeapPeak.take(), BodyClaim.take_noted()},
+         outcome, JsonDoc.take_built()}
       end)
 
     yielded = Task.yield(task, wait) || Task.shutdown(task, :brutal_kill)
     HeapPeak.note(HeapPeak.stop(meter), heap && heap * :erlang.system_info(:wordsize))
 
     case yielded do
-      {:ok, {reductions, {noted, claimed}, {:raised, kind, reason, stacktrace}, _built}} ->
+      {:ok,
+       {{reductions, outside}, {noted, claimed}, {:raised, kind, reason, stacktrace}, _built}} ->
         # Raised, thrown or exited in the task: re-raised here, so the
         # caller reports it as it reports an inline step's.
         Reductions.add_elsewhere(reductions)
+        Reductions.note_outside(outside)
         HeapPeak.note(noted)
         BodyClaim.note(claimed)
         :erlang.raise(kind, reason, stacktrace)
 
-      {:ok, {reductions, {noted, claimed}, {:returned, result}, built}} ->
+      {:ok, {{reductions, outside}, {noted, claimed}, {:returned, result}, built}} ->
         Reductions.add_elsewhere(reductions)
+        Reductions.note_outside(outside)
         HeapPeak.note(noted)
         BodyClaim.note(claimed)
         Enum.each(built, fn {kind, doc} -> JsonDoc.note_built(kind, doc) end)

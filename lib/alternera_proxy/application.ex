@@ -39,6 +39,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Observatory.TestRun, as: ObservatoryTestRun
   alias AlterneraProxy.Pipelines.ExchangeCopyRefresh
   alias AlterneraProxy.Pipelines.Guards
+  alias AlterneraProxy.Pipelines.OutsideWork
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Store.Flight, as: StoreFlight
   alias AlterneraProxy.Pipelines.Store.Limits, as: StoreLimits
@@ -89,6 +90,10 @@ defmodule AlterneraProxy.Application do
     # uninstalled step in the first pipeline that names it.
     PluginRegistry.check_configured!()
     PluginRegistry.check_build!()
+
+    # The node's total of step work outside the BEAM, which the runner adds
+    # to from the first step on (`Pipelines.OutsideWork`).
+    OutsideWork.init()
 
     # The Throttle and Circuit breaker gates the containers reach, one per
     # kind, from the alternera_plugin_throttle and

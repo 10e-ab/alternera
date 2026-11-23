@@ -71,6 +71,8 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
         :summary,
         :execution_time_us,
         :reductions,
+        :outside_us,
+        :outside_kinds,
         :success,
         :error_message,
         :step_time_us,
@@ -239,6 +241,20 @@ defmodule AlterneraProxy.Pipelines.PipelineExecution do
     # is on its entry in `summary.steps`. Nil on a row written before steps
     # counted them.
     attribute :reductions, :integer do
+      public? true
+    end
+
+    # The work the execution's steps ran outside the BEAM's schedulers, in
+    # wall-clock µs, and the names of what ran it (a WebAssembly runtime, a
+    # plugin host: `Plugin.Provisional.Reductions.add_outside/2`), summed as
+    # `reductions` is (`Pipelines.StepOutcomes.costs/1`). The reductions do
+    # not count it, so a row with these set has an incomplete count. Nil
+    # when no step ran anything outside.
+    attribute :outside_us, :integer do
+      public? true
+    end
+
+    attribute :outside_kinds, {:array, :string} do
       public? true
     end
 

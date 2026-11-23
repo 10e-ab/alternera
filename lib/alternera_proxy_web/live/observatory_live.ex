@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   alias __MODULE__.DownloadComponents
   alias __MODULE__.ExchangeLink
   alias __MODULE__.PipelineAxes
+  alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.Periods
   alias AlterneraProxyWeb.ProxyMonitor.FilterHelpers
 
@@ -261,6 +262,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
          trends_initialized?: false,
          load_trend_empty?: true,
          load_trend_multi?: false,
+         load_trend_outside: nil,
          show_direct: true,
          date_from: "",
          date_to: "",
@@ -2923,7 +2925,13 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
 
                   <%!-- Reductions per Request Chart --%>
                   <div class="alternera-card p-6">
-                    <h2 class="text-lg font-medium mb-1">Reductions per Request</h2>
+                    <h2 class="text-lg font-medium mb-1">
+                      Reductions per Request<OutsideMark.outside_mark
+                        :if={@load_trend_outside}
+                        id="node-reductions-chart-outside"
+                        title={@load_trend_outside}
+                      />
+                    </h2>
                     <p
                       :if={@load_trend_multi?}
                       id="node-reductions-chart-help"
@@ -3983,7 +3991,12 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 —
               <% end %>
             </:col>
-            <:col :let={run} :if={@active_tab == "load"} label="Red/Req" class="w-24">
+            <:col
+              :let={run}
+              :if={@active_tab == "load"}
+              label="Red/Req"
+              class="w-24 whitespace-nowrap"
+            >
               <%= if reds = Map.get(run, :reductions_per_request) do %>
                 <span
                   class="font-mono"
@@ -3997,7 +4010,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 >
                   {format_reductions(reds)}
                 </span>
-                <span :if={reds >= 1000} class="text-xs text-gray-500 dark:text-gray-300">k</span>
+                <span :if={reds >= 1000} class="text-xs text-gray-500 dark:text-gray-300">k</span><OutsideMark.outside_mark
+                  :if={run_outside_title(run)}
+                  id={"run-outside-#{run.id}"}
+                  title={run_outside_title(run)}
+                />
               <% else %>
                 —
               <% end %>
@@ -6770,7 +6787,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
         Enum.map(
           @node_cpu_chart_metrics ++ @node_reductions_chart_metrics ++ @node_memory_chart_metrics,
           &elem(&1, 0)
-        )
+        ) ++ ["node_outside_us_per_request"]
 
     all_data =
       load_all_metric_trends(
@@ -6865,6 +6882,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
 
     socket
     |> assign(load_trend_empty?: not has_data, load_trend_multi?: multi?)
+    |> assign(:load_trend_outside, trend_outside_note(all_data, combos))
     |> push_event("observatory:init", %{
       chart_id: "response-time-chart",
       series_names: Enum.map(response_series, & &1.name),
@@ -7036,6 +7054,35 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
   # `group_metrics_into_series/1`. `PipelineAxes.filter_trend_metrics/4`.
   defp filter_trend_axes(query, {door, profile, mode}),
     do: PipelineAxes.filter_trend_metrics(query, door, profile, mode)
+
+  # The Reductions per Request chart's `!`: how many of the charted points
+  # (a run's scenario) had pipeline steps run work outside the BEAM, which
+  # their reductions leave out; nil when none did.
+  defp trend_outside_note(all_data, combos) do
+    charted = MapSet.new(combos)
+
+    points =
+      for {{"node_outside_us_per_request", scenario, protocol, payload, variant}, data} <-
+            all_data,
+          MapSet.member?(charted, {protocol, scenario, payload, variant}),
+          %{y: us} <- data,
+          is_number(us) and us > 0,
+          do: us
+
+    case points do
+      [] ->
+        nil
+
+      [_ | _] ->
+        n = length(points)
+        points_text = if n == 1, do: "1 point", else: "#{n} points"
+
+        "Incomplete: on #{points_text} of this chart the pipeline steps ran work outside " <>
+          "the BEAM (WebAssembly steps, plugin hosts), up to " <>
+          "#{format_us(Enum.max(points))} per request, which reductions do not count. " <>
+          "Compare such runs on time, not reductions."
+    end
+  end
 
   defp group_metrics_into_series(metrics) do
     metrics
@@ -7542,10 +7589,17 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
            MIN(CASE WHEN metric_name = 'min_response_time' THEN value END) as min_response_ms,
            MAX(CASE WHEN metric_name = 'max_response_time' THEN value END) as max_response_ms,
            AVG(CASE WHEN metric_name = 'node_reductions_per_request_settled' AND scenario_number = #{@run_list_reductions_scenario} THEN value END) as reductions_settled,
-           AVG(CASE WHEN metric_name = 'node_reductions_per_request' AND scenario_number = #{@run_list_reductions_scenario} THEN value END) as reductions
+           AVG(CASE WHEN metric_name = 'node_reductions_per_request' AND scenario_number = #{@run_list_reductions_scenario} THEN value END) as reductions,
+           AVG(CASE WHEN metric_name = 'node_outside_us_per_request' AND scenario_number = #{@run_list_reductions_scenario} THEN value END) as outside_us,
+           AVG(CASE WHEN metric_name = 'node_outside_cpu_us_per_request' AND scenario_number = #{@run_list_reductions_scenario} THEN value END) as outside_cpu_us,
+           AVG(CASE WHEN metric_name = 'node_outside_us_per_request_settled' AND scenario_number = #{@run_list_reductions_scenario} THEN value END) as outside_us_settled,
+           AVG(CASE WHEN metric_name = 'node_outside_cpu_us_per_request_settled' AND scenario_number = #{@run_list_reductions_scenario} THEN value END) as outside_cpu_us_settled
     FROM observatory_performance_metrics
     WHERE metric_name IN ('success_rate', 'throughput', 'avg_response_time', 'min_response_time', 'max_response_time',
-                          'node_reductions_per_request_settled', 'node_reductions_per_request')
+                          'node_reductions_per_request_settled', 'node_reductions_per_request',
+                          'node_outside_us_per_request', 'node_outside_cpu_us_per_request',
+                          'node_outside_us_per_request_settled',
+                          'node_outside_cpu_us_per_request_settled')
       AND test_run_id IN (#{id_placeholders})
     GROUP BY test_run_id
     """
@@ -7562,7 +7616,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                            min_resp,
                            max_resp,
                            reductions_settled,
-                           reductions
+                           reductions,
+                           outside_us,
+                           outside_cpu_us,
+                           outside_us_settled,
+                           outside_cpu_us_settled
                          ] ->
           stats =
             %{}
@@ -7579,6 +7637,22 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             |> maybe_put(:reductions_settled?, reductions_settled || reductions, fn _ ->
               reductions_settled != nil
             end)
+            # Work outside the BEAM the reductions leave out (`!` in Red/Req),
+            # over the same span as the reductions shown: including clean-up
+            # when those are the settled figure.
+            |> maybe_put(
+              :outside_us_per_request,
+              if(reductions_settled, do: outside_us_settled || outside_us, else: outside_us),
+              & &1
+            )
+            |> maybe_put(
+              :outside_cpu_us_per_request,
+              if(reductions_settled,
+                do: outside_cpu_us_settled || outside_cpu_us,
+                else: outside_cpu_us
+              ),
+              & &1
+            )
 
           {Ecto.UUID.load!(id), stats}
         end)
@@ -7588,6 +7662,13 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
         %{}
     end
   end
+
+  # The Red/Req column's `!`: at Heavy load the run's pipeline steps ran
+  # work outside the BEAM, which its reductions leave out.
+  defp run_outside_title(%{outside_us_per_request: us} = run) when is_number(us) and us > 0,
+    do: OutsideMark.load_title(us, Map.get(run, :outside_cpu_us_per_request))
+
+  defp run_outside_title(_run), do: nil
 
   # Reductions per request for the run list in thousands ("24.2", the
   # template adds the "k") so the column stays narrow; the exact figure is in

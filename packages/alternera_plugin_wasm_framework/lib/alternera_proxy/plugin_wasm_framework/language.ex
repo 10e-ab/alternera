@@ -180,6 +180,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Files
   alias AlterneraProxy.Plugin.Provisional.Reads
+  alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.SecretReads
   alias AlterneraProxy.Plugin.Provisional.Store
   alias AlterneraProxy.Plugin.Signature
@@ -1008,6 +1009,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
           try do
             started = System.monotonic_time(:microsecond)
             host = host(opts, context, body, limits, mode, uses)
+            # An enclosing language step's host time so far (this step runs
+            # inside one of its host calls) is its own: set aside and given
+            # back after this run.
+            outer_host_us = take_host_us()
 
             {result, stats, state} =
               module.runtime.call(module.prepared, "alternera_run", frame, limits, host)
@@ -1015,6 +1020,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
             HostCalls.close(state)
 
             elapsed = System.monotonic_time(:microsecond) - started
+            note_guest_time(stats, elapsed, take_host_us())
+            put_host_us(outer_host_us)
 
             result
             |> settle(lang, opts, context, state, %{
@@ -1174,7 +1181,46 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
         uses: uses
       )
 
-    %{state: state, call: &HostCalls.call/3, body: &HostCalls.body/4}
+    # Each host call is timed: it runs here, on the BEAM, so its work is in
+    # the step's reductions and not in the guest's time outside them
+    # (`note_guest_time/3`).
+    %{
+      state: state,
+      call: fn op, arg, state -> host_timed(fn -> HostCalls.call(op, arg, state) end) end,
+      body: fn which, offset, len, state ->
+        host_timed(fn -> HostCalls.body(which, offset, len, state) end)
+      end
+    }
+  end
+
+  @host_us {__MODULE__, :host_us}
+
+  defp host_timed(fun) do
+    started = System.monotonic_time(:microsecond)
+    result = fun.()
+    spent = System.monotonic_time(:microsecond) - started
+    Process.put(@host_us, (Process.get(@host_us) || 0) + spent)
+    result
+  end
+
+  defp take_host_us, do: Process.delete(@host_us) || 0
+
+  defp put_host_us(0), do: :ok
+  defp put_host_us(us), do: Process.put(@host_us, us) && :ok
+
+  # The guest ran on its runtime's threads or in a process of its own, not
+  # on the BEAM's schedulers, so the step's reductions leave it out: its
+  # time is noted beside them (`Plugin.Provisional.Reductions.add_outside/2`).
+  # The runtime's own `guest_us` when it reports one (the time the guest
+  # held a slot), else the whole call less its host calls.
+  defp note_guest_time(stats, elapsed, host_us) do
+    guest_us =
+      case stats do
+        %{guest_us: us} when is_integer(us) -> us
+        _none -> max(elapsed - host_us, 0)
+      end
+
+    Reductions.add_outside("WebAssembly", guest_us)
   end
 
   # A pipeline test run's script uses the run's private store, and writes

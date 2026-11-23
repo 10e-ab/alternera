@@ -2386,6 +2386,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       response_time_us: Map.get(execution, :response_time_us),
       status_code: Map.get(execution, :status_code),
       reductions: execution.reductions,
+      # Work outside the BEAM the reductions leave out; nil when none.
+      outside_us: Map.get(execution, :outside_us),
+      outside: Map.get(execution, :outside_kinds),
       success: execution.success,
       error_message: execution.error_message,
       inserted_at: execution.inserted_at

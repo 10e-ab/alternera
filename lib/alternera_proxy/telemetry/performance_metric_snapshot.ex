@@ -135,6 +135,7 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetricSnapshot do
         :pipeline_outbound_p95,
         :pipeline_reductions_avg,
         :pipeline_reductions_p95,
+        :pipeline_outside,
         :pipeline_executions_written,
         # Connection pools
         :pool_hosts_max,
@@ -455,6 +456,9 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetricSnapshot do
     # (`pipeline_time.reductions`): a count of work, not a time.
     attribute :pipeline_reductions_avg, :float, default: 0.0, public?: true, constraints: [min: 0]
     attribute :pipeline_reductions_p95, :float, default: 0.0, public?: true, constraints: [min: 0]
+    # Exchanges whose steps ran work outside the BEAM's schedulers
+    # (`pipeline_time.outside`), which the reductions above leave out.
+    attribute :pipeline_outside, :integer, default: 0, public?: true, constraints: [min: 0]
 
     # Execution rows written (`[:alternera_proxy, :pipelines, :execution,
     # :written]`): the recording cost no per-exchange time carries.

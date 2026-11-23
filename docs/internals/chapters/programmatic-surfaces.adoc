@@ -426,7 +426,8 @@ step's figures as `Explore.StepCosts` walks an execution's
 its later-phase sub-entries' (`request_body`, `response`,
 `response_body`), a Call step's callee nodes (`calls`) carry their own
 and the Call step records 0, so `total_time_us` and `total_reductions`
-add them, and a Request step's `summary.outbound_us` and its calls'
+add them, a node with work outside the BEAM carries `outside_us` and
+`outside` (what ran it; its `reductions` leave that work out), and a Request step's `summary.outbound_us` and its calls'
 method, status, attempt, time and `exchange_id` are kept, never their
 URL. `explain_exchange_performance` reads an exchange's executions by
 `exchange_id` from an hour before the exchange's own UUIDv7 time

@@ -115,6 +115,28 @@ defmodule AlterneraProxy.PluginHosts.OnDemandTest do
     assert running() == 1
   end
 
+  # A call that waits for a member to start says how long it waited, so a
+  # step leaves the start out of the host's work (`PluginHosts.Step`).
+  test "a call notes the wait for a member to start, and a call to a running one none" do
+    _ = Pool.take_waited_us()
+
+    assert {:ok, _greeting} =
+             PluginHosts.call(Camel, @name, "greet", %{"name" => "Ada"},
+               deadline_ms: 30_000,
+               tenant_id: "tenant-1"
+             )
+
+    assert Pool.take_waited_us() > 0
+
+    assert {:ok, _greeting} =
+             PluginHosts.call(Camel, @name, "greet", %{"name" => "Ada"},
+               deadline_ms: 30_000,
+               tenant_id: "tenant-1"
+             )
+
+    assert Pool.take_waited_us() == 0
+  end
+
   test "a check whose deadline is shorter than a start is not ready, and the start goes on" do
     assert {:error, :not_ready} =
              PluginHosts.check(Camel, @name, "tenant-1", "- route: {}", nil, deadline_ms: 50)

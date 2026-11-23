@@ -189,7 +189,17 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
         settle(unwinding)
       end)
 
-    call = %{ref: ref, worker: worker, monitor: monitor, host: host, deadline: deadline}
+    # `ran_us` is the guest's running time so far (`stopped_running/1`), 0
+    # until a slot is granted.
+    call = %{
+      ref: ref,
+      worker: worker,
+      monitor: monitor,
+      host: host,
+      deadline: deadline,
+      ran_us: 0,
+      running_since: nil
+    }
 
     # The slot is the worker's: it goes back when the worker exits.
     tenant = Map.get(limits, :tenant)
@@ -198,7 +208,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
     case Slots.acquire(worker, tenant, deadline) do
       {:ok, slot} ->
         send(worker, {ref, :go})
-        serve(Map.put(call, :slot, slot), deadline + @caller_slack_ms)
+
+        call
+        |> Map.merge(%{slot: slot, running_since: now_us()})
+        |> serve(deadline + @caller_slack_ms)
 
       :busy ->
         stop(call)
@@ -213,13 +226,14 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
         # The guest waits off its thread while the host call runs, which
         # may run another language step.
         Slots.release(call.slot)
+        call = stopped_running(call)
         {reply, state} = host_reply(call.host, request)
         call = %{call | host: %{call.host | state: state}}
 
         case Slots.acquire(worker, call.tenant, call.deadline) do
           {:ok, slot} ->
             send(worker, {ref, :host_reply, reply})
-            serve(%{call | slot: slot}, deadline)
+            serve(%{call | slot: slot, running_since: now_us()}, deadline)
 
           :busy ->
             stop(call)
@@ -227,14 +241,15 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
 
       {^ref, :done, {result, stats}} ->
         Process.demonitor(monitor, [:flush])
-        {result, stats, call.host.state}
+        {result, Map.put(stats, :guest_us, stopped_running(call).ran_us), call.host.state}
 
       {:DOWN, ^monitor, :process, ^worker, reason} ->
         flush(ref)
         # The reason may hold what the guest held: logged, never answered.
         Logger.error("A language module's runtime worker stopped: #{inspect(reason)}")
 
-        {{:error, {:trap, "the runtime stopped unexpectedly"}}, no_stats(), call.host.state}
+        {{:error, {:trap, "the runtime stopped unexpectedly"}},
+         Map.put(no_stats(), :guest_us, stopped_running(call).ran_us), call.host.state}
     after
       max(deadline - now(), 0) -> stop(call)
     end
@@ -250,8 +265,18 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex do
     end
 
     flush(ref)
-    {:timeout, no_stats(), call.host.state}
+    {:timeout, Map.put(no_stats(), :guest_us, stopped_running(call).ran_us), call.host.state}
   end
+
+  # The guest runs while it holds a slot, on wasmex's own threads, outside
+  # the BEAM's schedulers: from the slot's grant to the host call that
+  # gives it back, or to the end (`Runtime.t:stats/0`'s `guest_us`).
+  defp stopped_running(%{running_since: since, ran_us: ran} = call) when is_integer(since),
+    do: %{call | ran_us: ran + now_us() - since, running_since: nil}
+
+  defp stopped_running(call), do: call
+
+  defp now_us, do: System.monotonic_time(:microsecond)
 
   defp host_reply(host, {:call, op, arg}) do
     case host.call.(op, arg, host.state) do

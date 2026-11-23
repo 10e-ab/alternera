@@ -49,6 +49,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   alias AlterneraProxy.Search.QueryBuilder
   alias AlterneraProxy.Search.TimelinePipelineExecutions
   alias AlterneraProxy.Search.Types
+  alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.ProxyMonitor.FilterHelpers
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Search.ExtraColumns
@@ -101,6 +102,8 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
     :response_time_us,
     :status_code,
     :reductions,
+    :outside_us,
+    :outside_kinds,
     :caller_key,
     :caller_name,
     :usage_plan_id,
@@ -729,7 +732,7 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
       %{key: "url", label: "URL", display: "block", fill: true},
       # Hidden until a layout shows them (ExtraColumns).
       ExtraColumns.column("Engine Time", :execution_time_us, :duration_us, "w-28"),
-      ExtraColumns.column("Reductions", :reductions, :integer, "w-28"),
+      ExtraColumns.column("Reductions", :reductions, :integer, "w-28", outside: &outside_title/1),
       ExtraColumns.column("Error Message", :error_message, :text, "w-80"),
       ExtraColumns.column("Caller", &caller_column/1, :text, "w-40"),
       ExtraColumns.column("Usage Plan", &usage_plan_column/1, :text, "w-40"),
@@ -810,4 +813,16 @@ defmodule AlterneraProxyWeb.Search.Targets.PipelineExecutions do
   end
 
   defp host(_url), do: nil
+
+  # The `!` on the Reductions column: the execution's steps ran work outside
+  # the BEAM that the count leaves out (`PipelineExecution.outside_kinds`).
+  defp outside_title(row) do
+    case Map.get(row, :outside_kinds) do
+      [_ | _] = kinds ->
+        OutsideMark.title(:steps, Map.get(row, :outside_us), kinds)
+
+      _none ->
+        nil
+    end
+  end
 end

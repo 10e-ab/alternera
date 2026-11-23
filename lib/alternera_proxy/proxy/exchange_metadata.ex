@@ -99,13 +99,19 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   `reductions` is not a time: the reductions every applied pipeline's steps
   spent, every phase's (`Pipelines.StepOutcomes.total_reductions/1`), the
   work counter builds are compared on; nil on a row recorded before it.
+  `outside_us` and `outside` are the work those steps ran outside the
+  BEAM's schedulers, which `reductions` leaves out: its wall-clock µs and
+  the names of what ran it (`Pipelines.StepOutcomes.costs/1`'s `outside`),
+  both nil when no step ran any.
   """
   @type pipeline_time :: %{
           match: non_neg_integer(),
           request: non_neg_integer(),
           response: non_neg_integer(),
           outbound: non_neg_integer() | nil,
-          reductions: non_neg_integer() | nil
+          reductions: non_neg_integer() | nil,
+          outside_us: non_neg_integer() | nil,
+          outside: [String.t()] | nil
         }
 
   @typedoc """
@@ -122,7 +128,7 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
     test_kind: %{type: {:enum, [:mock, :spy]}, merge: :last, persist: true},
     auth_renewal: %{type: {:enum, [:renewed, :failed, :unrenewable]}, merge: :last, persist: true},
     pipeline_time: %{
-      type: {:map, [:match, :request, :response, :outbound, :reductions]},
+      type: {:map, [:match, :request, :response, :outbound, :reductions, :outside_us, :outside]},
       merge: :last,
       persist: true
     },
@@ -308,7 +314,9 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
       request: steps.request + phase.(:request_body),
       response: phase.(:response) + phase.(:response_body),
       outbound: costs.outbound,
-      reductions: costs.reductions
+      reductions: costs.reductions,
+      outside_us: costs.outside && costs.outside.us,
+      outside: costs.outside && costs.outside.kinds
     })
   end
 
@@ -317,7 +325,8 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   @doc """
   Each applied pipeline's own share of the exchange, for the per-pipeline
   metrics: its steps' own time on the request side (head and body) and the
-  response side, its steps' reductions (every phase's), whether its
+  response side, its steps' reductions (every phase's), whether they ran
+  work outside the BEAM that the reductions leave out, whether its
   execution failed, and the steps its timeouts ended
   (`Pipelines.StepOutcomes.timeouts/1`). The phases' cost around
   the steps (`pipeline_phase_us`) is the exchange's, shared by every
@@ -329,6 +338,7 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
             request_us: non_neg_integer(),
             response_us: non_neg_integer(),
             reductions: non_neg_integer(),
+            outside?: boolean(),
             failed?: boolean(),
             timeouts: [map()]
           }
@@ -343,6 +353,9 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
         request_us: steps.request + steps.request_body,
         response_us: steps.response + steps.response_body,
         reductions: costs.reductions,
+        # Whether its steps ran work outside the BEAM, which `reductions`
+        # leaves out (`Pipelines.StepOutcomes.costs/1`).
+        outside?: costs.outside != nil,
         failed?: match?(%{execution_data: %{success: false}}, pipeline),
         # An inline Async scope's run (`CallHarness.async_caller/3`),
         # which metrics count apart from the pipeline's matches.

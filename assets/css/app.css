@@ -571,6 +571,9 @@
   .alternera-pill-pink { @apply bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-300; }
   .alternera-pill-red { @apply bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300; }
   .alternera-pill-orange { @apply bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300; }
+  /* The `!` after a reduction count that leaves out work outside the BEAM
+     (`Components.OutsideMark`): the glyph says it, the amber only adds. */
+  .alternera-outside-mark { @apply ml-0.5 font-semibold text-amber-600 dark:text-amber-400 cursor-help; }
   .alternera-pill-amber { @apply bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300; }
   .alternera-pill-yellow { @apply bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300; }
   .alternera-pill-green { @apply bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300; }

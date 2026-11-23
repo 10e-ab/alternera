@@ -3259,7 +3259,10 @@ and errors by direction, the latter from `Search.TimelineErrorDirections`,
 for SSL errors; succeeded and failed executions, processing time
 (`step_time_us`), response time (`response_time_us`) and reductions
 (`reductions`), all four from
-`Search.TimelinePipelineExecutions`, for pipeline executions) and the Metrics tab
+`Search.TimelinePipelineExecutions`, for pipeline executions, whose
+reductions buckets also count the rows with `outside_kinds` set, so the
+chart's heading carries a `!` when steps in the range ran work outside
+the BEAM) and the Metrics tab
 graphs. `Search.Timeline` fills the search chart one bucket at a time, a
 single count query per window, batched several buckets per task to
 amortise the message round-trip; total fill time scales with the number

@@ -1551,6 +1551,8 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
       execution_data ->
         summary = StepVars.redact_summary(execution_data[:summary] || %{}, redaction, marks)
+        # One walk over the steps for every figure (`StepOutcomes.costs/1`).
+        costs = execution_costs(execution_data)
 
         %{
           id: Ecto.UUID.dump!(Uniq.UUID.uuid7()),
@@ -1565,8 +1567,10 @@ defmodule AlterneraProxy.Pipelines.Engine do
           conditions_matched: execution_data[:conditions_matched],
           summary: summary,
           execution_time_us: execution_data[:execution_time_us],
-          reductions: execution_reductions(execution_data),
-          step_time_us: execution_step_time(execution_data),
+          reductions: costs.reductions,
+          outside_us: costs.outside_us,
+          outside_kinds: costs.outside_kinds,
+          step_time_us: costs.step_time_us,
           success: execution_data[:success],
           error_message: execution_data[:error_message],
           # The exchange's, put on by the writer (`save_pipeline_executions/4`,
@@ -1581,22 +1585,23 @@ defmodule AlterneraProxy.Pipelines.Engine do
     end
   end
 
-  # The steps' reductions, every phase's; nil for execution data without
-  # steps (nothing ran that counted them).
-  defp execution_reductions(%{summary: %{steps: [_ | _]}} = execution_data),
-    do: StepOutcomes.total_reductions([%{execution_data: execution_data}])
+  # The steps' costs, every phase's (`StepOutcomes.costs/1`: reductions,
+  # own time, work outside the BEAM), as the record's columns; all nil for
+  # execution data without steps (nothing ran that counted them).
+  defp execution_costs(%{summary: %{steps: [_ | _]}} = execution_data) do
+    costs = StepOutcomes.costs([%{execution_data: execution_data}])
+    outside = costs.outside || %{us: nil, kinds: nil}
 
-  defp execution_reductions(_execution_data), do: nil
-
-  # The steps' own time, every phase's; nil without steps, like reductions.
-  defp execution_step_time(%{summary: %{steps: [_ | _]}} = execution_data) do
-    [%{execution_data: execution_data}]
-    |> StepOutcomes.step_time()
-    |> Map.values()
-    |> Enum.sum()
+    %{
+      reductions: costs.reductions,
+      outside_us: outside.us,
+      outside_kinds: outside.kinds,
+      step_time_us: Enum.sum(Map.values(costs.time))
+    }
   end
 
-  defp execution_step_time(_execution_data), do: nil
+  defp execution_costs(_execution_data),
+    do: %{reductions: nil, outside_us: nil, outside_kinds: nil, step_time_us: nil}
 
   defp dump_uuid(nil), do: nil
   defp dump_uuid(uuid) when is_binary(uuid), do: Ecto.UUID.dump!(uuid)

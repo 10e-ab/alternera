@@ -26,8 +26,17 @@ module; `call/5` runs one export of it with a `t:limits/0` (wall-clock
 guest's growth is claimed against the held-bytes budget) and a
 `t:host/0` that serves the guest's host calls, and answers the result,
 what the call used (`memory_bytes`, the guest's memory at its end, which
-is its peak since WebAssembly memory only grows) and the host's last
-state. `max_running/0` says how many guests may run at once, and an
+is its peak since WebAssembly memory only grows; optionally `guest_us`,
+the microseconds the guest ran, from each slot grant to the next host
+call or the end) and the host's last state. `Language` adds the guest's
+time to the step's work outside the BEAM after each run
+(`Plugin.Provisional.Reductions.add_outside("WebAssembly", us)`), since
+the guest runs on the runtime's threads or in its OS processes, where
+reductions do not see it: `guest_us` when the runtime reports it (both
+implementations do), else the call's elapsed time less the host calls
+it served. The host calls run in the calling process and are counted as
+reductions already; the wait for a slot is in neither.
+`max_running/0` says how many guests may run at once, and an
 implementation may also `preload/1` a module it should keep ready and
 `discard/1` one the node no longer keeps. The implementation is the
 application env's `:runtime`, read on every call: `:wasmex` (the

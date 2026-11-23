@@ -409,7 +409,9 @@ the most reductions, or with `by: time` the most step time, over the last
 `hours` (24 by default), optionally of one `pipeline`.
 `explain_exchange_performance` takes one exchange id and gives each
 pipeline that ran on it as a tree of its steps, each with its own time,
-reductions and time spent waiting on outbound calls; a called pipeline's
+reductions and time spent waiting on outbound calls (and `outside_us`
+with `outside`, when part of a step's work ran outside the VM, which its
+reductions leave out); a called pipeline's
 steps sit under its Call step, and the exchanges a Request step made
 through the proxy are followed and shown with their own pipelines'
 steps. Its `top_reductions` and `top_time` name the costliest steps by

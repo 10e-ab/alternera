@@ -647,7 +647,11 @@ the node. No clock is involved, so a busy host or another program on the
 machine does not move it, which makes the cost per request the steadiest
 figure for comparing two builds; lower is better. Work done in native
 code is undercounted, TLS encryption above all, so a TLS-heavy load
-costs more than the figure says. The cost per request is drawn only for
+costs more than the figure says. Pipeline steps that run their work
+outside the VM (WebAssembly steps such as JavaScript and Lua, Camel and
+Command steps) are left out of the count as well: a **!** after a
+pipeline reductions figure, or after the node's, says that exchanges in
+the range ran such steps, and its tooltip says how many. The cost per request is drawn only for
 a minute with at least 100 requests: the node's background work divided
 by a handful of requests reads as a cost they never had. A minute
 recorded before the proxy counted reductions is a gap, not a 0.

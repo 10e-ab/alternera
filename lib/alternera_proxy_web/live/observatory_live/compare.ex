@@ -15,6 +15,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
 
   alias AlterneraProxy.Conformance
   alias AlterneraProxy.Observatory.{PerformanceMetric, TestResult, TestRun}
+  alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.ObservatoryLive.ConformanceComponents
   alias AlterneraProxyWeb.ObservatoryLive.MetricLabels
   alias AlterneraProxyWeb.ObservatoryLive.PipelineAxes
@@ -230,6 +231,8 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
           scenario_number: scenario_number,
           old_value: old_value,
           new_value: new_value,
+          old_outside: reductions_outside(metrics1, metric_name, scenario_number),
+          new_outside: reductions_outside(metrics2, metric_name, scenario_number),
           unit: unit,
           delta: delta,
           pct_change: pct_change,
@@ -238,7 +241,88 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
       end)
       |> Enum.sort_by(fn d -> {d.scenario_number, d.metric_name} end)
 
-    %{type: :load, deltas: deltas}
+    %{type: :load, deltas: deltas, outside: outside_warning(metrics1, metrics2)}
+  end
+
+  # A reduction row's `!` for one run: that run's pipeline steps ran work
+  # outside the BEAM in the scenario, which the count leaves out.
+  defp reductions_outside(metrics, name, scenario)
+       when name in ["node_reductions_per_request", "node_reductions_per_request_settled"] do
+    suffix = if String.ends_with?(name, "_settled"), do: "_settled", else: ""
+    value = &metric_value(metrics, &1, scenario)
+
+    case value.("node_outside_us_per_request" <> suffix) || value.("node_outside_us_per_request") do
+      us when is_number(us) and us > 0 ->
+        OutsideMark.load_title(
+          us,
+          value.("node_outside_cpu_us_per_request" <> suffix) ||
+            value.("node_outside_cpu_us_per_request")
+        )
+
+      _none ->
+        nil
+    end
+  end
+
+  defp reductions_outside(_metrics, _name, _scenario), do: nil
+
+  defp metric_value(metrics, name, scenario) do
+    case Map.get(metrics, {name, scenario}) do
+      %{value: value} -> value
+      nil -> nil
+    end
+  end
+
+  @doc false
+  # Whether the two runs differ in work outside the BEAM, which their
+  # reductions leave out: `{:differ, text}` when one did some and the other
+  # none (or was recorded before it was measured), `{:both, text}` when both
+  # did, nil when neither did. Public for its test.
+  def outside_warning(metrics1, metrics2) do
+    a = most_outside(metrics1)
+    b = most_outside(metrics2)
+
+    case {did_some?(a), did_some?(b)} do
+      {false, false} ->
+        nil
+
+      {true, true} ->
+        {:both,
+         "Both runs did work outside the BEAM (WebAssembly steps, plugin hosts) that their " <>
+           "reductions leave out: up to #{format_us(a)} per request in Run A and " <>
+           "#{format_us(b)} in Run B. The reductions compare only the rest; compare " <>
+           "such runs on time as well."}
+
+      {true, false} ->
+        {:differ, differ_text("Run A", a, "Run B", b)}
+
+      {false, true} ->
+        {:differ, differ_text("Run B", b, "Run A", a)}
+    end
+  end
+
+  defp did_some?(us), do: is_number(us) and us > 0
+
+  defp differ_text(did, us, other, other_value) do
+    other_text =
+      if is_nil(other_value),
+        do: "#{other} was recorded before this was measured",
+        else: "#{other} did none"
+
+    "These runs cannot be compared on reductions: #{did} did work outside the BEAM " <>
+      "(WebAssembly steps, plugin hosts), up to #{format_us(us)} per request, that its " <>
+      "count leaves out, and #{other_text}. Compare them on time instead."
+  end
+
+  # The most µs per request any scenario of a run spent outside the BEAM;
+  # nil for a run recorded before it was measured.
+  defp most_outside(metrics) do
+    metrics
+    |> Enum.filter(fn {{name, _scenario}, _m} ->
+      name in ["node_outside_us_per_request", "node_outside_us_per_request_settled"]
+    end)
+    |> Enum.map(fn {_key, m} -> m.value end)
+    |> Enum.max(fn -> nil end)
   end
 
   defp load_metrics_map(run_id, actor) do
@@ -332,6 +416,24 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
 
           <%!-- Load Test Comparison --%>
           <%= if @comparison && @comparison.type == :load do %>
+            <.callout
+              :if={match?({:differ, _}, @comparison.outside)}
+              id="outside-work-warning"
+              kind={:warning}
+              class="mb-4"
+            >
+              <:title>Reductions leave work out</:title>
+              {elem(@comparison.outside, 1)}
+            </.callout>
+            <.callout
+              :if={match?({:both, _}, @comparison.outside)}
+              id="outside-work-note"
+              kind={:info}
+              class="mb-4"
+            >
+              <:title>Reductions leave work out</:title>
+              {elem(@comparison.outside, 1)}
+            </.callout>
             <.load_comparison deltas={@comparison.deltas} />
           <% end %>
 
@@ -579,10 +681,16 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
                     {MetricLabels.format_metric_label(d.metric_name)}
                   </td>
                   <td class="text-right font-mono">
-                    {format_value(d.old_value, d.unit)}
+                    {format_value(d.old_value, d.unit)}<OutsideMark.outside_mark
+                      :if={d.old_outside}
+                      title={d.old_outside}
+                    />
                   </td>
                   <td class="text-right font-mono">
-                    {format_value(d.new_value, d.unit)}
+                    {format_value(d.new_value, d.unit)}<OutsideMark.outside_mark
+                      :if={d.new_outside}
+                      title={d.new_outside}
+                    />
                   </td>
                   <td class={[
                     "px-4 py-2 text-sm text-right font-mono",

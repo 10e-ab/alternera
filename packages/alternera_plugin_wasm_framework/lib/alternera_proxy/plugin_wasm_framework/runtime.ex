@@ -94,8 +94,18 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime do
           | :timeout
           | :memory_limit
 
-  @typedoc "What a call used: `memory_bytes`, the guest's memory at its end (its peak)."
-  @type stats :: %{memory_bytes: non_neg_integer()}
+  @typedoc """
+  What a call used: `memory_bytes`, the guest's memory at its end (its
+  peak), and optionally `guest_us`, the wall-clock microseconds the guest
+  itself ran, outside the BEAM's schedulers: not waiting for a slot, nor
+  while the calling process served one of its host calls. A runtime that
+  does not say is taken to have run the guest for the whole call less its
+  host calls (`PluginWasmFramework.Language`).
+  """
+  @type stats :: %{
+          required(:memory_bytes) => non_neg_integer(),
+          optional(:guest_us) => non_neg_integer()
+        }
 
   @doc "Compiles `wasm` once, for any number of calls."
   @callback prepare(wasm :: binary()) :: {:ok, term()} | {:error, String.t()}

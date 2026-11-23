@@ -220,6 +220,11 @@ defmodule AlterneraProxy.PluginHosts.HttpCallTest do
       })
 
     assert result.exchange.vars["answer"] == %{"who" => "Ada"}
+
+    # The host did the work, which the step's reductions do not see: its
+    # outcome says so, with the call's time.
+    assert [%{outside: ["Camel host"], outside_us: us}] = result.outcomes
+    assert us > 0
   end
 
   test "an unknown operation fails the step operation_failed", ctx do

@@ -13,6 +13,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     only: [collapse_toggle: 1, disclosure_chevron: 1]
 
   import AlterneraProxyWeb.Components.Callout, only: [callout: 1]
+  import AlterneraProxyWeb.Components.OutsideMark, only: [outside_mark: 1]
 
   import AlterneraProxyWeb.Components.FilterActions,
     only: [clear_filters_button: 1, pause_button: 1, refresh_button: 1]
@@ -48,6 +49,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxyWeb.Components.CallResponse
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
+  alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.Components.RecordedCallerFields
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -507,7 +509,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             class="font-mono"
             title={"#{FormatHelpers.format_reductions_exact(execution_reductions(execution))} reductions in this pipeline's steps"}
           >
-            {FormatHelpers.format_reductions(execution_reductions(execution))}
+            {FormatHelpers.format_reductions(execution_reductions(execution))}<.outside_mark
+              :if={execution_outside_title(execution)}
+              title={execution_outside_title(execution)}
+            />
           </span>
           <span :if={!execution_reductions(execution)} class="text-gray-400">-</span>
         </:col>
@@ -853,7 +858,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
               :if={execution_reductions(@execution)}
               label="Step Reductions"
               value={FormatHelpers.format_reductions_exact(execution_reductions(@execution))}
-            />
+            >
+              <span id="execution-detail-reductions" class="font-mono text-sm">
+                {FormatHelpers.format_reductions_exact(execution_reductions(@execution))}<.outside_mark
+                  :if={execution_outside_title(@execution)}
+                  title={execution_outside_title(@execution)}
+                />
+              </span>
+            </.details_field>
           </.details_subsection>
 
           <.details_subsection
@@ -1298,6 +1310,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       |> assign(:names, cascade_names(assigns.executions))
       |> assign(:answered_id, first && answering_pipeline_id(first))
       |> assign(:reductions, cascade_reductions(assigns.executions))
+      |> assign(:outside_title, cascade_outside_title(assigns.executions))
 
     ~H"""
     <p :if={@executions == []} class="text-sm text-gray-500 dark:text-gray-300">
@@ -1313,6 +1326,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         names={@names}
         timezone={@timezone}
         reductions={@reductions}
+        outside_title={@outside_title}
         id_prefix={@id_prefix}
       />
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-6">
@@ -1367,6 +1381,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     default: nil,
     doc: "every execution's steps' reductions (`cascade_reductions/1`)"
 
+  attr :outside_title, :string,
+    default: nil,
+    doc: "the mark's title when the steps ran work outside the BEAM (`cascade_outside_title/1`)"
+
   attr :id_prefix, :string, default: ""
 
   defp cascade_header(assigns) do
@@ -1404,7 +1422,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           title="The reductions every pipeline's steps spent on this exchange, every phase's (the BEAM's work counter)"
         >
           <span class="text-gray-500 dark:text-gray-400">Reductions</span>
-          <span class="font-mono">{FormatHelpers.format_reductions_exact(@reductions)}</span>
+          <span class="font-mono">{FormatHelpers.format_reductions_exact(@reductions)}</span><.outside_mark
+            :if={@outside_title}
+            id={"#{@id_prefix}pipeline-executions-header-outside"}
+            title={@outside_title}
+          />
         </span>
         <.execution_mode_badge
           :if={execution_evaluation_mode(@execution)}
@@ -1573,7 +1595,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           title={"#{FormatHelpers.format_reductions_exact(execution_reductions(@execution))} reductions in this pipeline's own steps, every phase's"}
           class="text-xs font-mono text-gray-500 dark:text-gray-400"
         >
-          {FormatHelpers.format_reductions(execution_reductions(@execution))} red
+          {FormatHelpers.format_reductions(execution_reductions(@execution))} red<.outside_mark
+            :if={execution_outside_title(@execution)}
+            id={"#{@dom}-outside"}
+            title={execution_outside_title(@execution)}
+          />
         </span>
         <%!-- The pipeline: its flow, where it is edited, previewing this
              exchange; a Workbench tab with the Workbench on
@@ -2372,7 +2398,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             title={step_reductions_title(row.phase, row.reductions)}
             class="font-mono text-xs text-gray-500 dark:text-gray-300"
           >
-            {FormatHelpers.format_reductions(row.reductions)} red
+            {FormatHelpers.format_reductions(row.reductions)} red<.outside_mark
+              :if={row.outside_beam}
+              id={"#{@id}-#{row.position}-outside-beam"}
+              title={row.outside_beam}
+            />
           </span>
           <.step_memory memory={row.memory} phase={row.phase} />
           <span
@@ -2555,7 +2585,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             title={step_reductions_title("response", row.response.reductions)}
             class="ml-1 font-mono text-gray-500 dark:text-gray-300"
           >
-            {FormatHelpers.format_reductions(row.response.reductions)} red
+            {FormatHelpers.format_reductions(row.response.reductions)} red<.outside_mark
+              :if={row.response.outside_beam}
+              title={row.response.outside_beam}
+            />
           </span>
           <.step_memory memory={row.response.memory} phase="response" class="ml-1" />
           <p :if={row.response.error} class="mt-1 text-red-700 dark:text-red-400 break-all">
@@ -2586,7 +2619,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             title={step_reductions_title("#{body.side}_body", body.reductions)}
             class="ml-1 font-mono text-gray-500 dark:text-gray-300"
           >
-            {FormatHelpers.format_reductions(body.reductions)} red
+            {FormatHelpers.format_reductions(body.reductions)} red<.outside_mark
+              :if={body.outside_beam}
+              title={body.outside_beam}
+            />
           </span>
           <.step_memory memory={body.memory} phase={"#{body.side}_body"} class="ml-1" />
           <span :if={body.reason} class="ml-1 text-gray-500 dark:text-gray-300">
@@ -2750,6 +2786,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       calls: calls,
       time: step_row_time(time_us, calls),
       reductions: step_row_reductions(step_reductions(step), calls),
+      outside_beam: step_outside_title(step),
       memory: step_memory_of(step),
       phase: detail(step, :phase),
       step_id: step_id(detail(step, :id)),
@@ -2845,6 +2882,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         outcome
         |> Map.put(:time, phase_time(response))
         |> Map.put(:reductions, step_reductions(response))
+        |> Map.put(:outside_beam, step_outside_title(response))
         |> Map.put(:memory, step_memory_of(response))
     end
   end
@@ -3649,6 +3687,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       entries: entries,
       time: phase_time(recorded),
       reductions: step_reductions(recorded),
+      outside_beam: step_outside_title(recorded),
       memory: step_memory_of(recorded)
     }
   end
@@ -3701,6 +3740,18 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   end
 
   defp step_reductions(_entry), do: nil
+
+  # The `!` mark's title for a step entry whose work ran partly outside the
+  # BEAM (`outside_us`, `outside`: `Plugin.Provisional.Reductions.add_outside/2`),
+  # nil for one whose reductions are the whole of it.
+  defp step_outside_title(%{} = entry) do
+    case detail(entry, :outside) do
+      [_ | _] = kinds -> OutsideMark.title(:step, detail(entry, :outside_us), kinds)
+      _none -> nil
+    end
+  end
+
+  defp step_outside_title(_entry), do: nil
 
   defp phase_time(entry) do
     case step_time_us(entry) do
@@ -4367,6 +4418,28 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     case executions |> Enum.map(&execution_reductions/1) |> Enum.reject(&is_nil/1) do
       [] -> nil
       counts -> Enum.sum(counts)
+    end
+  end
+
+  # The mark's title for an execution whose steps ran work outside the BEAM
+  # (`PipelineExecution.outside_us`, `outside_kinds`), nil otherwise.
+  defp execution_outside_title(execution) do
+    case Map.get(execution, :outside_kinds) do
+      [_ | _] = kinds -> OutsideMark.title(:steps, Map.get(execution, :outside_us), kinds)
+      _none -> nil
+    end
+  end
+
+  # The cascade's alike: every execution's outside work, summed.
+  defp cascade_outside_title(executions) do
+    case Enum.filter(executions, &match?([_ | _], Map.get(&1, :outside_kinds))) do
+      [] ->
+        nil
+
+      outside ->
+        us = outside |> Enum.map(&(Map.get(&1, :outside_us) || 0)) |> Enum.sum()
+        kinds = outside |> Enum.flat_map(& &1.outside_kinds) |> Enum.uniq() |> Enum.sort()
+        OutsideMark.title(:steps, us, kinds)
     end
   end
 

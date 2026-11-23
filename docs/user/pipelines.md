@@ -4775,6 +4775,16 @@ body but not the time the body took to arrive, and a Script includes the
 process its script runs in. Executions recorded before the count existed
 show none.
 
+A **!** after the reductions means the count is incomplete: part of the
+step's work ran outside the Erlang VM, where it is not counted. A
+JavaScript, Lua or WebAssembly module step runs its program in
+WebAssembly, and a Camel or Command step waits while its host process
+does the work. The tooltip says how long that work took and what ran
+it. Compare such steps on time, not reductions. The execution's total,
+the Executions list and the exchange's pipeline time carry the same
+mark when any of their steps did. Short native work most steps share,
+such as decoding JSON or compressing a body, is not marked.
+
 A step that also changed the response head shows that on a
 **Response** line beneath it; a failed response step marks the
 execution failed, unless the request already did. A step that wrote

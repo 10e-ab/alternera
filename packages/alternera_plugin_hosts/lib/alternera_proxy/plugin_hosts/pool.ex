@@ -267,7 +267,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
   defp await_members(name, registry, deadline) do
     case Registry.lookup(registry, {:pool, name}) do
       [] ->
-        with :ok <- await_ready(name, registry, deadline - now()),
+        with :ok <- timed_wait(fn -> await_ready(name, registry, deadline - now()) end),
              [_ | _] = members <- Registry.lookup(registry, {:pool, name}) do
           {:ok, members}
         else
@@ -279,6 +279,26 @@ defmodule AlterneraProxy.PluginHosts.Pool do
       members ->
         {:ok, members}
     end
+  end
+
+  @waited {__MODULE__, :waited_us}
+
+  @doc """
+  The microseconds this process spent waiting for a pool's member to be
+  ready since the last take, 0 when it did not wait, and starts again. A
+  step reads it to leave the wait out of the time the host worked
+  (`PluginHosts.Step`): waiting for a member to start is no work of the
+  host's.
+  """
+  @spec take_waited_us() :: non_neg_integer()
+  def take_waited_us, do: Process.delete(@waited) || 0
+
+  defp timed_wait(fun) do
+    started = System.monotonic_time(:microsecond)
+    result = fun.()
+    waited = System.monotonic_time(:microsecond) - started
+    Process.put(@waited, (Process.get(@waited) || 0) + waited)
+    result
   end
 
   defp await_ready(_name, _registry, left) when left <= 0, do: {:error, :timeout}

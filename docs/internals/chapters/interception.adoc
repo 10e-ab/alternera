@@ -5829,7 +5829,8 @@ container), `outcome`, `time_us` (the step's own time, as it was
 charged to the budget: a Call step's is 0 and its callees carry theirs, a
 streamed step's is its filter's over the whole body), `reductions` (its
 work count alike, a Script's sandbox process included,
-`Plugin.Provisional.Reductions`), the plugin's own
+`Plugin.Provisional.Reductions`), `outside_us` and `outside` when part
+of its work ran outside the BEAM (<<recording>>), the plugin's own
 `summary`, `error` and
 `error_type` for a failure, a choice's `branch`, a try's `caught`, a
 call's nested `calls`; next to them `answered_by`, `error` and
@@ -5840,11 +5841,13 @@ sections as `Runner.prepare/2` returns them, ids included. A failed step,
 or a failure that ended the cascade, makes the row `success: false` and
 puts it in `error_message`. The later phases' outcomes are folded in by
 `StepOutcomes.record/3`, matched to the request phase's entries by path.
-When the record is built, its `reductions` column takes the steps'
-reductions in all, every phase's (`StepOutcomes.total_reductions/1`), and
-`step_time_us` their own time in all (`StepOutcomes.step_time/1`, the four
-phases summed, called pipelines' steps included), both nil for a row
-without steps. `step_time_us` is the pipeline's own; `execution_time_us`
+When the record is built, one walk over its steps
+(`StepOutcomes.costs/1`) gives its `reductions` column, the steps'
+reductions in all, every phase's, and `step_time_us`, their own time in
+all (the four phases summed, called pipelines' steps included), both nil
+for a row without steps; and `outside_us` and `outside_kinds`, the steps'
+work outside the BEAM and what ran it, nil when there was none, which
+the views mark on the `reductions`. `step_time_us` is the pipeline's own; `execution_time_us`
 is the cascade's engine window, alike on every row of a request. The
 writer puts the exchange's `response_time_us` (nil for a terminated
 exchange) and `status_code`, and its caller (`caller_key`, `caller_name`

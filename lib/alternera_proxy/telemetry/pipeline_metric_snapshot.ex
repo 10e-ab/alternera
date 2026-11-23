@@ -73,6 +73,7 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
         :response_p95,
         :reductions_avg,
         :reductions_p95,
+        :outside,
         :step_timeouts,
         :async_started,
         :async_refused,
@@ -276,6 +277,15 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
       public? true
       constraints min: 0
       description "Async steps that found no slot free and failed (async_full)"
+    end
+
+    attribute :outside, :integer do
+      allow_nil? false
+      default 0
+      public? true
+      constraints min: 0
+
+      description "Exchanges whose steps of this pipeline ran work outside the BEAM, which the reductions leave out"
     end
 
     attribute :async_skipped, :integer do

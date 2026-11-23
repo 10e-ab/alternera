@@ -12,8 +12,10 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
   import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.OutsideWork
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
+  alias AlterneraProxy.Plugin.Provisional.Reductions
 
   defmodule Boom do
     use AlterneraProxy.Plugin,
@@ -70,6 +72,24 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
 
     def editor, do: __MODULE__
     def describe(_settings), do: "spinner"
+  end
+
+  defmodule Outsider do
+    use AlterneraProxy.Plugin,
+      id: "outsider",
+      name: "Outsider",
+      description: "Says 1.5 ms of its work ran outside the BEAM.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+
+    def call(_inputs, _opts, _context) do
+      Reductions.add_outside("WebAssembly", 1_500)
+      {:ok, []}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "outsider"
   end
 
   defmodule Sleeper do
@@ -524,6 +544,24 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
         assert %{outcome: :failed, reductions: failed_reductions} = failed
         assert is_integer(failed_reductions) and failed_reductions >= 0
       end)
+    end
+
+    # Work a step says ran outside the BEAM goes on its own outcome only,
+    # beside the reductions it is missing from, and on the node's total.
+    test "an outcome carries the work its step ran outside the BEAM" do
+      pipeline = pipeline(%{on_receive: [raw(Spinner), raw(Outsider), raw(Spinner)]})
+      before = OutsideWork.totals()
+
+      assert %Result{outcomes: [first, outsider, last]} = Runner.run_request(pipeline, @request)
+
+      assert %{outside_us: 1_500, outside: ["WebAssembly"]} = outsider
+      refute Map.has_key?(first, :outside_us)
+      refute Map.has_key?(last, :outside_us)
+      assert Reductions.take_outside() == nil
+
+      after_run = OutsideWork.totals()
+      assert after_run.steps >= before.steps + 1
+      assert after_run.us >= before.us + 1_500
     end
 
     test "each outcome carries the plugin id and its summary" do

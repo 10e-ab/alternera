@@ -52,6 +52,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   alias AlterneraProxy.Telemetry.PerformanceMetrics
   alias AlterneraProxy.Telemetry.PerformanceMetricSnapshot
   alias AlterneraProxy.Telemetry.SystemMetricSnapshot
+  alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.Live.Shared.FrozenWindow
   alias AlterneraProxyWeb.Periods
   alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
@@ -2444,6 +2445,11 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
     values: [:us, :reductions],
     doc: "What the figures count: µs, or reductions (`Plugin.Provisional.Reductions`)."
 
+  attr :outside_note, :string,
+    default: nil,
+    doc:
+      "The `!` mark's title beside the heading when the counts leave work outside the BEAM out."
+
   attr :rest, :global
 
   def overhead_card(assigns) do
@@ -2456,7 +2462,11 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
         class="text-xs font-semibold text-gray-500 dark:text-gray-300 uppercase tracking-wider mb-2"
         title={@tooltip}
       >
-        {@title}
+        {@title}<OutsideMark.outside_mark
+          :if={@outside_note}
+          title={@outside_note}
+          data-outside-tile
+        />
       </h4>
       <div class="space-y-1">
         <.stat_row scope={:tenant} label="Avg" value={format_overhead(@avg, @unit)} />
@@ -2476,6 +2486,23 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
 
   defp format_overhead(value, :us), do: format_us(value, "–")
   defp format_overhead(value, :reductions), do: format_reductions(value)
+
+  @doc """
+  The `!` mark's title for reductions that leave out `n` exchanges' work
+  outside the BEAM (`pipeline_outside`, a pipeline row's `outside`), nil
+  when there were none. `span` names the stretch the figure covers.
+  """
+  def outside_note(n, span \\ "in this range")
+
+  def outside_note(n, span) when is_integer(n) and n > 0 do
+    exchanges = if n == 1, do: "1 exchange", else: "#{n} exchanges"
+
+    "Incomplete: on #{exchanges} #{span} the steps ran work outside the BEAM " <>
+      "(WebAssembly steps, plugin hosts), which reductions do not count. " <>
+      "Compare such steps on time, not reductions."
+  end
+
+  def outside_note(_n, _span), do: nil
 
   @doc """
   The share of the window's requests a pipeline applied to, as a tile hint,
