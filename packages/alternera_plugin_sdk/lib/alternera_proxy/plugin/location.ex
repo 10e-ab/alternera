@@ -1788,6 +1788,15 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   # `{:ok, fun.()}`, `{:killed, mib}` at the heap limit, or `{:down, reason}`.
+  #
+  # The process starts with a heap of `@bounded_min_heap_words`: one that
+  # scans a body (an index build, `JsonDoc.open/2`, whose `:json`
+  # validation makes a sub-binary of every string) collected about 1,500
+  # times on 8 MiB of records at the default 233 words, each collection
+  # four trace messages to the one `HeapPeak.Collector` every metered
+  # step calls; at 16 such builds at once its queue reached thousands and
+  # those calls waited milliseconds. At 32,768 words (256 KiB) it
+  # collected about 360 times.
   defp run_bounded(size, fun) do
     parent = self()
     ref = make_ref()
@@ -1795,7 +1804,7 @@ defmodule AlterneraProxy.Plugin.Location do
     meter = HeapPeak.start()
 
     {pid, monitor} =
-      spawn_monitor(fn ->
+      spawn_opt_monitor(words, fn ->
         HeapPeak.watch(meter, self())
 
         Process.flag(:max_heap_size, %{
@@ -1813,6 +1822,19 @@ defmodule AlterneraProxy.Plugin.Location do
     awaited = await_read(ref, pid, monitor, words)
     HeapPeak.note(HeapPeak.stop(meter), words * :erlang.system_info(:wordsize))
     awaited
+  end
+
+  @bounded_min_heap_words 32_768
+
+  # Never above a thirty-second of the process's limit: the heap grows in
+  # steps from its start and a collection copies into a second one, so a
+  # larger start holds more garbage at its peak and passes a limit a read
+  # fits under (at a 200,000-word limit a 16,384-word start stopped the
+  # index build of a 1.6 MB body that 8,192 did not). The 16M-word floor
+  # leaves the start at 32,768 in production.
+  defp spawn_opt_monitor(limit_words, fun) do
+    min_heap = min(@bounded_min_heap_words, div(limit_words, 32))
+    :erlang.spawn_opt(fun, [:monitor, {:min_heap_size, min_heap}])
   end
 
   defp await_read(ref, pid, monitor, words) do

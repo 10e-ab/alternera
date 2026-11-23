@@ -222,6 +222,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # which `json.decode` does not check again.
   @docs :json_docs
   @origins :json_origins
+  # The positions a level built from a document found: an object's members
+  # `[{key, span}]`, an array's element spans, by table, so the diff walks
+  # no level a second time (`level_spans/2`).
+  @level_spans :json_level_spans
   @roots :json_roots
   @validated :json_validated
   # Whether what the call returns is written to its own whole body, the
@@ -416,6 +420,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@lazy, %{}, &1))
       |> then(&:luerl.put_private(@docs, %{}, &1))
       |> then(&:luerl.put_private(@origins, %{}, &1))
+      |> then(&:luerl.put_private(@level_spans, %{}, &1))
       |> then(&:luerl.put_private(@roots, %{}, &1))
       |> then(&:luerl.put_private(@validated, [], &1))
       |> then(&:luerl.put_private(@batches, %{parents: %{}, of: %{}}, &1))
@@ -1707,6 +1712,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     st
     |> then(&:luerl.put_private(@docs, %{}, &1))
     |> then(&:luerl.put_private(@origins, %{}, &1))
+    |> then(&:luerl.put_private(@level_spans, %{}, &1))
     |> then(&:luerl.put_private(@roots, %{}, &1))
     |> then(&:luerl.put_private(@validated, [], &1))
     |> then(&:luerl.put_private(@body_target, false, &1))
@@ -1790,6 +1796,13 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   @spec origin(tuple(), tuple()) ::
           {:req | :res, non_neg_integer(), non_neg_integer(), atom()} | nil
   def origin(st, tref), do: Map.get(:luerl.get_private(@origins, st) || %{}, tref)
+
+  @doc false
+  # What the level of a `:level` table found in its document: an object's
+  # members as `[{key, span}]` in order, repeated keys included; an
+  # array's element spans; nil for any other table.
+  @spec level_spans(tuple(), tuple()) :: [tuple()] | nil
+  def level_spans(st, tref), do: Map.get(:luerl.get_private(@level_spans, st) || %{}, tref)
 
   @doc false
   # A table's untouched text: nil for a table built, or one that never was
@@ -2636,22 +2649,29 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp doc_level(tref, doc, {side, start}, st) do
     markers = :luerl.get_private(@markers, st)
 
-    {st, added, shared} =
+    {st, added, shared, found} =
       JsonDoc.reading(doc, fn ->
         acc = {st, [], shared_of(st)}
 
         case JsonDoc.kind(doc, start) do
           :object ->
             members = doc |> JsonDoc.fold_members(start, [], &[{&1, &2} | &3]) |> :lists.reverse()
-            build_doc_object(tref, doc, side, members, acc, markers)
+            {st, added, shared} = build_doc_object(tref, doc, side, members, acc, markers)
+            {st, added, shared, members}
 
           :array ->
             spans = doc |> JsonDoc.fold_elements(start, [], &[&1 | &2]) |> :lists.reverse()
-            build_doc_array(tref, doc, side, spans, acc, markers)
+            {st, added, shared} = build_doc_array(tref, doc, side, spans, acc, markers)
+            {st, added, shared, spans}
         end
       end)
 
-    add_lazy(added, put_shared(st, shared))
+    spans = Map.put(:luerl.get_private(@level_spans, st), tref, found)
+
+    st
+    |> put_shared(shared)
+    |> then(&:luerl.put_private(@level_spans, spans, &1))
+    |> then(&add_lazy(added, &1))
   end
 
   defp build_doc_array(tref, doc, side, spans, acc, markers) do

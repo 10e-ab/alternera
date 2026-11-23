@@ -582,7 +582,9 @@ under `JsonDoc.reading/2`), scalars read and decoded
 (`JsonLevel.scalar/1`), each object or array under it another lazy table
 over its span whatever its size, so no level is read before it is
 touched and no batch of records is built at once. Each table so built is
-recorded in the private `json_origins` map with its span and `:level`;
+recorded in the private `json_origins` map with its span and `:level`,
+and the members or element spans the level walk found in
+`json_level_spans`;
 `merge` and the other readers that build whole (`materialise_all/2`)
 read the span and record `:text`. `json.encode`, `from_lua/4` and a
 moved table read a span's bytes from the document (`entry_text/2`). The
@@ -595,7 +597,8 @@ The own side's root returned to the step's own whole body
 edits of its document (`Script.JsonEdits.edits/5`), compared from the
 root down: a table still lazy over the span it has in the document is
 unchanged; a table built from that span is compared member by member
-against the spans the document walk gives again (a `:level` table) or,
+against the spans its level walk found (a `:level` table, from
+`json_level_spans` rather than a second walk of the document) or,
 for a `:text` one, by its encoding against the span's; a scalar against
 the document's value there (`1.50` set back to 1.5 is no change); any
 table elsewhere than its span (an alias, `t[2] = t[1]`, a table of the

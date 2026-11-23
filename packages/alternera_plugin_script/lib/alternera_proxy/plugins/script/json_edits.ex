@@ -121,7 +121,7 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
     {indexed, keyed} = Lua.table_parts(tref, ctx.st)
 
     case JsonDoc.kind(ctx.doc, start) do
-      :object when indexed == [] -> object_diff(keyed, start, path, ctx)
+      :object when indexed == [] -> object_diff(tref, keyed, start, path, ctx)
       :array when keyed == [] -> array_diff(tref, indexed, start, span, path, ctx)
       _other -> put(path, encode(tref, ctx), span, ctx)
     end
@@ -129,9 +129,9 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
 
   # Each first member against its span, a key gone removed, a key added
   # appended.
-  defp object_diff(keyed, start, path, ctx) do
+  defp object_diff(tref, keyed, start, path, ctx) do
     now = Map.new(keyed, fn {key, value} -> {Lua.json_key(key), value} end)
-    members = first_members(ctx.doc, start)
+    members = first_members(tref, start, ctx)
 
     changed =
       Enum.flat_map(members, fn {key, span} ->
@@ -152,9 +152,15 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
     changed ++ added
   end
 
-  defp first_members(doc, start) do
-    doc
-    |> JsonDoc.fold_members(start, {[], %{}}, fn key, span, {acc, seen} ->
+  # An object's members, the first of a repeated key: as its level found
+  # them when it was built (`Lua.level_spans/2`), else walked again.
+  defp first_members(tref, start, ctx) do
+    members =
+      Lua.level_spans(ctx.st, tref) ||
+        ctx.doc |> JsonDoc.fold_members(start, [], &[{&1, &2} | &3]) |> :lists.reverse()
+
+    members
+    |> Enum.reduce({[], %{}}, fn {key, span}, {acc, seen} ->
       if is_map_key(seen, key),
         do: {acc, seen},
         else: {[{key, span} | acc], Map.put(seen, key, true)}
@@ -163,11 +169,17 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
     |> :lists.reverse()
   end
 
+  # An array's element spans, as its level found them, else walked again.
+  defp element_spans(tref, start, ctx) do
+    Lua.level_spans(ctx.st, tref) ||
+      ctx.doc |> JsonDoc.fold_elements(start, [], &[&1 | &2]) |> :lists.reverse()
+  end
+
   # Each element against its span, elements gone from the end removed
   # last to first; an array that grew, or one with many edits, written
   # whole.
   defp array_diff(tref, indexed, start, span, path, ctx) do
-    spans = ctx.doc |> JsonDoc.fold_elements(start, [], &[&1 | &2]) |> :lists.reverse()
+    spans = element_spans(tref, start, ctx)
     values = array_values(indexed)
     count = length(spans)
 
@@ -250,7 +262,7 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
     case JsonDoc.kind(ctx.doc, start) do
       :object when indexed == [] ->
         now = Map.new(keyed, fn {key, value} -> {Lua.json_key(key), value} end)
-        members = first_members(ctx.doc, start)
+        members = first_members(tref, start, ctx)
         known = MapSet.new(members, &elem(&1, 0))
 
         kept =
@@ -267,7 +279,7 @@ defmodule AlterneraProxy.Plugins.Script.JsonEdits do
         [?{, Enum.intersperse(kept ++ added, ?,), ?}]
 
       :array when keyed == [] ->
-        spans = ctx.doc |> JsonDoc.fold_elements(start, [], &[&1 | &2]) |> :lists.reverse()
+        spans = element_spans(tref, start, ctx)
         values = array_values(indexed)
         {old, new} = Enum.split(values, length(spans))
         kept = old |> Enum.zip(spans) |> Enum.map(fn {value, span} -> raw(value, span, ctx) end)
