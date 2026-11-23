@@ -49,7 +49,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
 
   @doc """
   The Rust target this node runs on: `aarch64-apple-darwin`,
-  `x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu`; another
+  `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu` or
+  `aarch64-unknown-linux-gnu`; another
   machine's is named as the BEAM names it.
   """
   @spec target() :: String.t()
