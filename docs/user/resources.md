@@ -26,11 +26,60 @@ opens it.
 [**Resources**](app:/resources) in the top navigation lists the resources of
 the current tenant, grouped by package, each with its number of records.
 Open one to see its records in a table with the columns the resource names.
+**API** beside the record buttons opens the resource's REST operations in
+the interactive API browser at `/api/json/swaggerui`, for a resource its
+package offers over the API (see [The API](api.md)).
 
-- **Filter** narrows the table by a field: equal to a value, or containing
-  it for text, which ignores case.
+### Searching
+
+The search box above the table has two modes.
+
+- **Simple** looks for the text you type in the columns **Search in**
+  names, and shows a record when any of them matches. A text column matches
+  when it contains the text, ignoring case; a column that refers to another
+  resource matches when the referred record's key contains it; a yes/no or
+  choice column matches its value or its label; a number or date column
+  matches when the text is that value exactly. **Search in** starts with the
+  key and the text columns of the table.
+- **Advanced** builds a query from conditions, as the
+  [**Search**](app:/search) page does: each condition picks a column, an
+  operator that fits the column (contains, starts with, equals, greater
+  than, is one of, …) and a value; conditions combine with AND or OR, groups
+  nest, NOT turns a group around, and a condition can be switched off
+  without removing it. **Search** runs the query. A condition whose value
+  does not fit its column, such as a word for a number, is named above the
+  table and nothing is searched until you correct it. "Does not equal" and
+  "does not contain" also show the records that leave the column empty.
+
+The search, the sort, the view and the page are in the address, so a link
+or a reload shows the same records.
+
+### Saved searches
+
+**Saved searches** keeps what the page shows under a name: the search in
+either mode, the columns searched, the sort, the view and its grouping, and
+the table's column layout. Pick one from the menu to show it again; a dot
+beside its name says that what shows has changed since, and **Save** keeps
+the changes in it. **Save as new…** saves a copy under another name,
+**New search** starts over, and **Delete** removes your own saved search.
+A saved search is yours; with sharing available you can share it with the
+tenant's members, who can use it but not change or delete it. Saved
+searches belong to their resource and are not listed on the Search page.
+
+### Table and tree
+
 - Click a column heading to sort by it, again to reverse the order.
+- **Columns** chooses which columns the table shows, in which order, and
+  their widths, and can save that as a named layout, shared with the tenant
+  if you like, as the Search page's tables do. A row expands to show every
+  field of the record.
 - The table shows a page of records at a time; move between pages below it.
+- **Tree** groups the records by a column, and within each group by the
+  next: **Organize by** adds a level, drag the levels to reorder them, and
+  each group shows how many records it holds. The tree starts grouped by
+  the first column that refers to another resource. It reads at most 1,000
+  records of the search and says so when there are more; narrow the search
+  to see the rest.
 
 Every member of the tenant can read the records. Creating, editing,
 deleting, restoring and importing need the tenant administrator role, and

@@ -26,9 +26,10 @@ defmodule AlterneraProxy.Resources.Records do
   the preview.
   """
 
-  import Ash.Expr, only: [ref: 1]
+  import Ash.Expr, only: [ref: 1, ref: 2]
 
   require Ash.Query
+  require Ash.Sort
   require Logger
 
   alias AlterneraProxy.Resource.Verifiers.Expose
@@ -68,8 +69,11 @@ defmodule AlterneraProxy.Resources.Records do
   - `:filter`: a map of public attribute to a value (equality) or
     `%{"op" => op, "value" => value}`, op one of #{Enum.join(@filter_ops, ", ")}
     (`contains` is case-insensitive);
+  - `:where`: an Ash filter expression on top of `:filter`, as
+    `Resources.Query` builds one for a simple or an advanced search;
   - `:sort`: `[{attribute, :asc | :desc}]`, by default the lookup key or the
-    first list field;
+    first list field; a `belongs_to` attribute sorts by the lookup key of
+    the record it names;
   - `:limit` (at most #{@max_limit}, default #{@default_limit}) and `:offset`.
 
   Returns `{:ok, %{records: [...], count: total}}`.
@@ -81,6 +85,7 @@ defmodule AlterneraProxy.Resources.Records do
     offset = opts |> Keyword.get(:offset, 0) |> max(0)
 
     with {:ok, query} <- base_query(entry, ctx, Keyword.get(opts, :filter, %{})),
+         query = where(query, Keyword.get(opts, :where)),
          {:ok, count} <- Ash.count(query, ash_opts(ctx)),
          {:ok, records} <-
            query
@@ -383,6 +388,9 @@ defmodule AlterneraProxy.Resources.Records do
     end)
   end
 
+  defp where(query, nil), do: query
+  defp where(query, expression), do: Ash.Query.filter(query, ^expression)
+
   # `contains` on a string ignores case; the other operators go through Ash's
   # filter input, which casts the value to the attribute's type.
   defp apply_filter(query, %{name: name, type: type}, "contains", value)
@@ -418,7 +426,23 @@ defmodule AlterneraProxy.Resources.Records do
         field = to_existing_attribute(field, public),
         field != nil,
         dir in [:asc, :desc],
-        do: {field, dir}
+        do: {sort_key(entry, field), dir}
+  end
+
+  # A `belongs_to` column sorts by the lookup key of the record it names,
+  # the text the list shows, not by the id it stores; any other column by
+  # its value.
+  defp sort_key(entry, field) do
+    with %{} = rel <-
+           Enum.find(ResourceInfo.relationships(entry.module), fn rel ->
+             rel.type == :belongs_to and rel.source_attribute == field
+           end),
+         %{lookup_key: key} when not is_nil(key) <-
+           Enum.find(Registry.all(), &(&1.module == rel.destination)) do
+      Ash.Sort.expr_sort(^ref([rel.name], key))
+    else
+      _ -> field
+    end
   end
 
   defp to_existing_attribute(field, public) when is_atom(field),

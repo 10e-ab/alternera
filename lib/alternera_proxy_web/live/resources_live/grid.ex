@@ -1,73 +1,111 @@
 defmodule AlterneraProxyWeb.ResourcesLive.Grid do
   @moduledoc """
-  The record grid of `AlterneraProxyWeb.ResourcesLive`: the URL parameters
-  that hold its sort, page and filter, the columns, the text of a cell, and
-  the lookup keys a `belongs_to` column shows in place of the target's id.
+  The record list of `AlterneraProxyWeb.ResourcesLive`: the URL parameters
+  that hold its state, the columns, the text of a cell, and the lookup keys
+  a `belongs_to` column shows in place of the target's id.
 
-  The URL parameters are `sort` and `dir` (a list field, `asc` or `desc`),
-  `page` (from 1) and `field`, `op` and `value` for the filter. Anything
-  else in them is ignored, and a sort or filter field must be a public
-  attribute, so a hand-written URL reaches `Resources.Records.list/3` only
-  as the page could have sent it.
+  The state, every part of it in the URL so a link or a reload shows the
+  same list:
+
+    * `sort` and `dir`: a public attribute, `asc` or `desc`;
+    * `page` (from 1), for the table;
+    * the search: `q` (the simple search's text) and `in` (the columns it
+      looks in, comma-separated; left out while they are the default,
+      `Resources.Query.default_search_in/1`), or `mode=advanced` with `adv`,
+      the advanced query structure as `AlterneraProxy.Search.QueryEncoder`
+      writes it;
+    * `view=tree` and `group` (the columns the tree groups by,
+      comma-separated, `none` for no grouping; left out while they are the
+      default, `ResourcesLive.Tree.default_group_by/1`);
+    * `saved`, the saved search the list came from, and `table_layout`
+      (`AlterneraProxyWeb.Search.TableLayouts`).
+
+  Anything else is ignored, and every column a parameter names must be a
+  public attribute, so a hand-written URL reaches `Resources.Records.list/3`
+  only as the page could have sent it.
   """
 
+  alias AlterneraProxy.Resources.Query
   alias AlterneraProxy.Resources.Records
   alias AlterneraProxy.Resources.Registry
+  alias AlterneraProxy.Search.QueryEncoder
   alias Ash.Resource.Info
 
   @per_page 50
-  @ops [
-    {"equals", "eq"},
-    {"contains", "contains"},
-    {"greater than", "gt"},
-    {"at least", "gte"},
-    {"less than", "lt"},
-    {"at most", "lte"}
-  ]
-  @op_values Enum.map(@ops, &elem(&1, 1))
+  @no_group "none"
 
-  @typedoc "The grid's state, as the URL holds it."
+  @typedoc "The list's state, as the URL holds it."
   @type state :: %{
           sort: {String.t(), :asc | :desc} | nil,
           page: pos_integer(),
-          filter: %{field: String.t(), op: String.t(), value: String.t()} | nil
+          mode: :simple | :advanced,
+          q: String.t(),
+          search_in: [String.t()],
+          query: map() | nil,
+          view: :table | :tree,
+          group_by: [String.t()],
+          saved: String.t() | nil,
+          layout: String.t() | nil
         }
+
+  @typedoc "A column of the table: an attribute, its heading and its `data-col-id`."
+  @type column :: %{field: atom(), key: String.t(), label: String.t(), builtin?: boolean()}
 
   @doc "Records per page."
   @spec per_page() :: pos_integer()
   def per_page, do: @per_page
 
-  @doc "The filter operators as `{label, value}`."
-  @spec ops() :: [{String.t(), String.t()}]
-  def ops, do: @ops
-
   @doc "The grid state the URL parameters `params` hold for `entry`."
   @spec parse(Registry.entry(), map()) :: state()
   def parse(entry, params) do
-    fields = Enum.map(entry.list_fields, &to_string/1)
     public = entry |> public_attributes() |> Enum.map(&to_string(&1.name))
 
     sort =
-      if params["sort"] in fields,
+      if params["sort"] in public,
         do: {params["sort"], if(params["dir"] == "desc", do: :desc, else: :asc)}
 
-    filter =
-      with field when is_binary(field) <- params["field"],
-           true <- field in public,
-           value when is_binary(value) <- params["value"],
-           value = String.trim(value),
-           true <- value != "" do
-        %{
-          field: field,
-          op: if(params["op"] in @op_values, do: params["op"], else: "eq"),
-          value: value
-        }
+    {mode, query} =
+      with "advanced" <- params["mode"],
+           {:ok, query} <- decode(params["adv"]) do
+        {:advanced, query}
       else
-        _ -> nil
+        _ -> {if(params["mode"] == "advanced", do: :advanced, else: :simple), nil}
       end
 
-    %{sort: sort, page: page(params["page"]), filter: filter}
+    %{
+      sort: sort,
+      page: page(params["page"]),
+      mode: mode,
+      q: if(is_binary(params["q"]), do: params["q"], else: ""),
+      search_in: columns_param(params["in"], public, Query.default_search_in(entry)),
+      query: query,
+      view: if(params["view"] == "tree", do: :tree, else: :table),
+      group_by: group_param(params["group"], public, default_group_by(entry)),
+      saved: blank_to_nil(params["saved"]),
+      layout: blank_to_nil(params["table_layout"])
+    }
   end
+
+  defp decode(encoded) when is_binary(encoded) and encoded != "" do
+    case QueryEncoder.decode(encoded) do
+      {:ok, query} when is_map(query) -> {:ok, query}
+      _ -> :error
+    end
+  end
+
+  defp decode(_encoded), do: :error
+
+  defp columns_param(value, public, default) when is_binary(value) do
+    case value |> String.split(",", trim: true) |> Enum.filter(&(&1 in public)) |> Enum.uniq() do
+      [] -> default
+      columns -> columns
+    end
+  end
+
+  defp columns_param(_value, _public, default), do: default
+
+  defp group_param(@no_group, _public, _default), do: []
+  defp group_param(value, public, default), do: columns_param(value, public, default)
 
   defp page(value) when is_binary(value) do
     case Integer.parse(value) do
@@ -78,75 +116,219 @@ defmodule AlterneraProxyWeb.ResourcesLive.Grid do
 
   defp page(_value), do: 1
 
-  @doc "The URL parameters of `state`, without the defaults."
-  @spec to_params(state()) :: map()
-  def to_params(state) do
-    sort =
+  defp blank_to_nil(value) when is_binary(value) and value != "", do: value
+  defp blank_to_nil(_value), do: nil
+
+  @doc "The URL parameters of `state` for `entry`, without the defaults."
+  @spec to_params(Registry.entry(), state()) :: map()
+  def to_params(entry, state) do
+    [
       case state.sort do
-        {field, dir} -> %{"sort" => field, "dir" => to_string(dir)}
-        nil -> %{}
-      end
+        {field, dir} -> [{"sort", field}, {"dir", to_string(dir)}]
+        nil -> []
+      end,
+      if(state.page > 1, do: [{"page", to_string(state.page)}], else: []),
+      search_params(entry, state),
+      if(state.view == :tree, do: [{"view", "tree"}], else: []),
+      group_params(entry, state),
+      if(state.saved, do: [{"saved", state.saved}], else: []),
+      if(state.layout, do: [{"table_layout", state.layout}], else: [])
+    ]
+    |> List.flatten()
+    |> Map.new()
+  end
 
-    filter =
-      case state.filter do
-        %{field: field, op: op, value: value} -> %{"field" => field, "op" => op, "value" => value}
-        nil -> %{}
-      end
+  defp search_params(_entry, %{mode: :advanced, query: query}) do
+    [{"mode", "advanced"} | if(query, do: [{"adv", QueryEncoder.encode(query)}], else: [])]
+  end
 
-    page = if state.page > 1, do: %{"page" => to_string(state.page)}, else: %{}
-    sort |> Map.merge(filter) |> Map.merge(page)
+  defp search_params(entry, %{q: q, search_in: search_in}) do
+    q = if String.trim(q) == "", do: [], else: [{"q", q}]
+
+    if search_in == Query.default_search_in(entry),
+      do: q,
+      else: [{"in", Enum.join(search_in, ",")} | q]
+  end
+
+  defp group_params(entry, %{group_by: group_by}) do
+    cond do
+      group_by == default_group_by(entry) -> []
+      group_by == [] -> [{"group", @no_group}]
+      true -> [{"group", Enum.join(group_by, ",")}]
+    end
   end
 
   @doc """
   The sort after a click on the heading of `field`: ascending first, then
-  the other way round.
+  the other way round. A field that is not a public attribute changes
+  nothing.
   """
-  @spec toggle_sort(state(), String.t()) :: state()
-  def toggle_sort(%{sort: {field, :asc}} = state, field),
-    do: %{state | sort: {field, :desc}, page: 1}
+  @spec toggle_sort(Registry.entry(), state(), String.t()) :: state()
+  def toggle_sort(entry, state, field) do
+    cond do
+      field not in Enum.map(public_attributes(entry), &to_string(&1.name)) -> state
+      state.sort == {field, :asc} -> %{state | sort: {field, :desc}, page: 1}
+      true -> %{state | sort: {field, :asc}, page: 1}
+    end
+  end
 
-  def toggle_sort(state, field), do: %{state | sort: {field, :asc}, page: 1}
+  @doc "Whether the list is narrowed by a search."
+  @spec searching?(state()) :: boolean()
+  def searching?(%{mode: :advanced, query: query}), do: query_conditions?(query)
+  def searching?(%{q: q}), do: String.trim(q) != ""
+
+  defp query_conditions?(%{} = group) do
+    Enum.any?(List.wrap(group["conditions"]), &(is_map(&1) and &1["value"] not in [nil, ""])) or
+      Enum.any?(List.wrap(group["groups"]), &query_conditions?/1)
+  end
+
+  defp query_conditions?(_query), do: false
 
   @doc """
-  The options for `Resources.Records.list/3`. A filter on a `belongs_to`
-  attribute takes the target's lookup key and is resolved to its id here:
-  `:no_match` when no record has that key, so the grid shows none.
+  The `:where` and `:sort` options of `Resources.Records.list/3` for
+  `state`, or the messages of a search that cannot run.
   """
-  @spec list_opts(Registry.entry(), map(), state()) :: {:ok, keyword()} | :no_match
-  def list_opts(entry, ctx, state) do
-    base = [limit: @per_page, offset: (state.page - 1) * @per_page]
-    base = if state.sort, do: [{:sort, [state.sort]} | base], else: base
+  @spec search_opts(Registry.entry(), Records.ctx(), state()) ::
+          {:ok, keyword()} | {:error, [String.t()]}
+  def search_opts(entry, ctx, state) do
+    where =
+      case state.mode do
+        :advanced -> Query.compile(entry, ctx, state.query)
+        :simple -> Query.simple(entry, ctx, state.q, state.search_in)
+      end
 
-    case state.filter do
-      nil ->
-        {:ok, base}
-
-      filter ->
-        with {:ok, condition} <- condition(entry, ctx, filter),
-             do: {:ok, [{:filter, condition} | base]}
+    with {:ok, where} <- where do
+      sort = if state.sort, do: [sort: [state.sort]], else: []
+      {:ok, [where: where] ++ sort}
     end
   end
 
-  defp condition(entry, ctx, %{field: field, op: op, value: value}) do
-    case reference(entry, field) do
-      nil ->
-        {:ok, %{field => %{"op" => op, "value" => value}}}
+  @doc "The options for a page of the table."
+  @spec page_opts(state()) :: keyword()
+  def page_opts(state), do: [limit: @per_page, offset: (state.page - 1) * @per_page]
 
-      {_rel, target} ->
-        case Records.get(target, ctx, {:key, value}) do
-          {:ok, record} -> {:ok, %{field => Map.get(record, primary_key(target))}}
-          {:error, _} -> :no_match
+  # -- columns ---------------------------------------------------------------
+
+  @doc """
+  Every column the table can show: the list fields first (the built-in
+  columns), then the resource's other public attributes. A column's key is
+  its heading made a slug, as the table's `data-col-id` is.
+  """
+  @spec columns(Registry.entry()) :: [column()]
+  def columns(entry) do
+    public = public_attributes(entry)
+
+    builtin =
+      Enum.filter(entry.list_fields, fn field -> Enum.any?(public, &(&1.name == field)) end)
+
+    others = for %{name: name} <- public, name not in builtin, do: name
+
+    {columns, _keys} =
+      Enum.map_reduce(
+        Enum.map(builtin, &{&1, true}) ++ Enum.map(others, &{&1, false}),
+        MapSet.new(),
+        fn {field, builtin?}, keys ->
+          label = heading(field)
+
+          # Two attributes whose headings slug alike (`code` and `Code`) are
+          # told apart by the attribute's name.
+          label = if MapSet.member?(keys, slug(label)), do: "#{label} (#{field})", else: label
+          key = slug(label)
+          {%{field: field, key: key, label: label, builtin?: builtin?}, MapSet.put(keys, key)}
         end
+      )
+
+    columns
+  end
+
+  @doc """
+  The table-layout target of `entry` (`AlterneraProxyWeb.Search.TableLayouts`):
+  its search type and its columns, the extra ones hidden until a layout
+  shows them. The column that fills the row is the first text list field
+  after the lookup key.
+  """
+  @spec layout_target(Registry.entry()) :: %{id: String.t(), table_columns: [map()]}
+  def layout_target(entry) do
+    columns = columns(entry)
+    fill = fill_field(entry)
+
+    %{
+      id: Query.search_type(entry),
+      table_columns:
+        Enum.map(columns, fn column ->
+          %{
+            key: column.key,
+            label: column.label,
+            display: "block",
+            fill: column.field == fill,
+            extra: not column.builtin?
+          }
+        end)
+    }
+  end
+
+  defp fill_field(entry) do
+    Enum.find(entry.list_fields, fn field ->
+      field != entry.lookup_key and
+        match?(
+          %{type: type} when type in [Ash.Type.String, Ash.Type.CiString],
+          Info.attribute(entry.module, field)
+        )
+    end)
+  end
+
+  @doc """
+  The columns the table shows for the table-layout columns `layout_columns`
+  (`TableLayouts`' `:table_columns`, nil for the built-in ones), in order.
+  """
+  @spec shown(Registry.entry(), [map()] | nil) :: [column()]
+  def shown(entry, nil), do: Enum.filter(columns(entry), & &1.builtin?)
+
+  def shown(entry, layout_columns) do
+    by_key = Map.new(columns(entry), &{&1.key, &1})
+    for %{"key" => key} <- layout_columns, column = by_key[key], do: column
+  end
+
+  @doc """
+  The table's own `:col` list: the columns shown first, in their order,
+  then the rest. The table renders every column and its LayoutTable hook
+  hides the ones the layout does not show, so a layout edit re-renders
+  nothing.
+  """
+  @spec render_columns(Registry.entry(), [map()] | nil) :: [column()]
+  def render_columns(entry, layout_columns) do
+    shown = shown(entry, layout_columns)
+    shown ++ Enum.reject(columns(entry), &(&1 in shown))
+  end
+
+  defp slug(label) do
+    label |> String.downcase() |> String.replace(~r/[^a-z0-9]+/, "-") |> String.trim("-")
+  end
+
+  @doc """
+  The columns of the tree's default grouping: the first reference among
+  the list fields, else the first list field that is not the lookup key.
+  """
+  @spec default_group_by(Registry.entry()) :: [String.t()]
+  def default_group_by(entry) do
+    reference = Enum.find(entry.list_fields, &reference(entry, &1))
+    other = Enum.find(entry.list_fields, &(&1 != entry.lookup_key))
+
+    case reference || other do
+      nil -> []
+      field -> [to_string(field)]
     end
   end
 
-  @doc "The public attributes of `entry`'s resource, the ones a filter may name."
+  # -- references and cells --------------------------------------------------
+
+  @doc "The public attributes of `entry`'s resource, the ones a search may name."
   @spec public_attributes(Registry.entry()) :: [Ash.Resource.Attribute.t()]
   def public_attributes(entry), do: Info.public_attributes(entry.module)
 
   @doc "A column heading: the attribute's name, humanized (`base_unit_id` is Base unit)."
   @spec heading(atom() | String.t()) :: String.t()
-  def heading(field), do: Phoenix.Naming.humanize(field)
+  def heading(field), do: Query.label(field)
 
   @doc """
   The `belongs_to` relationship whose source attribute is `field`, with the
@@ -201,6 +383,17 @@ defmodule AlterneraProxyWeb.ResourcesLive.Grid do
   @doc "The primary key attribute of `entry`'s resource."
   @spec primary_key(Registry.entry()) :: atom()
   def primary_key(entry), do: hd(Info.primary_key(entry.module))
+
+  @doc "A record's value of `field` as a cell shows it, a reference by its target's key."
+  @spec cell(struct(), atom(), map()) :: String.t()
+  def cell(record, field, ref_labels) do
+    value = Map.get(record, field)
+
+    case Map.get(ref_labels, field) do
+      nil -> text(value)
+      labels -> Map.get(labels, value) || text(value)
+    end
+  end
 
   @doc "A value as a cell shows it."
   @spec text(term()) :: String.t()

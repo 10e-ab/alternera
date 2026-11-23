@@ -1563,7 +1563,15 @@ reports the rest by line. `versions/3` and `deleted/2` read with
 * *UI.* `ResourcesLive` at `/resources` and `/resources/:resource`, in the
   navigation after Pipelines when the licence includes `:resources` and a
   package is registered; `ResourceExportController` serves
-  `/resources/:resource/export.csv`.
+  `/resources/:resource/export.csv`. A resource's list searches through
+  `Resources.Query`, which compiles the simple search (a text over chosen
+  columns, OR-ed) or the Search page's query-builder structure into an Ash
+  expression that `Records.list/3` takes as `:where`; a reference column
+  is searched, and sorted, through the target's lookup key. Its saved searches and
+  table layouts are `SavedSearch` and `TableLayout` rows under the search
+  type `resource:<package>.<resource>`, which the Search page and the saved
+  search MCP tools leave out. The tree view reads at most 1000 records, in
+  pages of 200, and groups them in memory (`ResourcesLive.Tree`).
 * *REST.* `AshJsonApiRouter` and `OpenApiPlug` mount
   `Registry.domains/0`. Routes come from each resource's `expose api:`
   (xref:plugins.adoc#resource-sdk-extension[The `alternera_resource`

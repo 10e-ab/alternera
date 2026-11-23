@@ -6,10 +6,14 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     * `/resources` (`:index`) lists the hosted resources (`Resources.Registry`)
       grouped by package, each with its number of records.
     * `/resources/:resource` (`:show`, the full name `finance.currency`)
-      shows a resource's records in a grid of its `list_fields`, 50 a page,
-      sorted by a clicked heading and narrowed by one filter, all three kept
-      in the URL (`ResourcesLive.Grid`). A resource with a `screen` shows
-      that LiveComponent instead (`view/1`).
+      shows a resource's records, the way the Search page shows traffic: a
+      table of 50 a page (`ResourcesLive.Grid`) whose columns, order and
+      widths are a table layout (`AlterneraProxyWeb.Search.TableLayouts`),
+      sorted by a clicked heading, or a tree grouped by columns
+      (`ResourcesLive.Tree`); narrowed by a simple search in chosen columns
+      or an advanced query (`Resources.Query`), which can be saved
+      (`ResourcesLive.Search`). All of it is kept in the URL. A resource with
+      a `screen` shows that LiveComponent instead (`view/1`).
 
   Every read and write goes through `Resources.Records` with the context
   `%{tenant_id, actor}`, so the resource's own policies decide in the end.
@@ -35,7 +39,15 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
   require Logger
 
+  import AlterneraProxyWeb.Components.AdvancedSearch, only: [advanced_search: 1]
+  import AlterneraProxyWeb.Components.ListView, only: [view_toggle: 1]
+  import AlterneraProxyWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
+
+  import AlterneraProxyWeb.Search.TableLayoutComponents,
+    only: [columns_button: 1, columns_modal: 1, save_columns_button: 1]
+
   alias AlterneraProxy.Resources.Host
+  alias AlterneraProxy.Resources.Query
   alias AlterneraProxy.Resources.Records
   alias AlterneraProxy.Resources.Registry
   alias AlterneraProxyWeb.Components.VersionDiff
@@ -43,6 +55,9 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   alias AlterneraProxyWeb.ResourcesLive.Grid
   alias AlterneraProxyWeb.ResourcesLive.History
   alias AlterneraProxyWeb.ResourcesLive.RecordForm
+  alias AlterneraProxyWeb.ResourcesLive.Search
+  alias AlterneraProxyWeb.ResourcesLive.Tree
+  alias AlterneraProxyWeb.Search.TableLayouts
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
@@ -52,6 +67,9 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
   @write_events ~w(new_record edit_record save_record delete_record restore_version
                    restore_deleted open_import preview_csv run_import)
+
+  @table_layout_events TableLayouts.events()
+  @builder_events Search.builder_events()
 
   @doc """
   Whether `user` may write the records of `tenant_id`: the system actor (a
@@ -83,6 +101,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
      |> assign(:page_title, "Resources")
      |> assign(:current_scope, user)
      |> assign(:tenant_id, tenant_id)
+     |> assign(:current_tenant_id, tenant_id)
      |> assign(:tenant_query, tenant_query)
      |> assign(:timezone, TimezoneHelpers.user_timezone(user))
      |> assign(:availability, AlterneraProxy.Resources.availability())
@@ -96,7 +115,22 @@ defmodule AlterneraProxyWeb.ResourcesLive do
      |> assign(:ref_labels, %{})
      |> assign(:list_error, nil)
      |> assign(:page_error, nil)
-     |> assign(:filter_form, filter_form(nil))
+     |> assign(:target, nil)
+     |> assign(:fields, %{})
+     |> assign(:draft, nil)
+     |> assign(:advanced_collapsed, false)
+     |> assign(:search_in_open, false)
+     |> assign(:search_in_rev, 0)
+     |> assign(:simple_q, "")
+     |> assign(:saved_searches, [])
+     |> assign(:current_saved, nil)
+     |> assign(:save_dialog, nil)
+     |> assign(:save_form, to_form(%{}, as: :saved_search))
+     |> assign(:table_layout_form, empty_table_layout_form())
+     |> assign(:tree_groups, [])
+     |> assign(:tree_records, [])
+     |> assign(:tree_expanded, MapSet.new())
+     |> assign(:tree_truncated, false)
      |> reset_panels()
      |> allow_upload(:csv, accept: ~w(.csv), max_entries: 1, max_file_size: 5_000_000)}
   end
@@ -124,21 +158,51 @@ defmodule AlterneraProxyWeb.ResourcesLive do
          |> push_navigate(to: page_path(socket, "/resources"))}
 
       entry ->
-        socket =
-          if socket.assigns.entry && socket.assigns.entry.name == entry.name,
-            do: socket,
-            else: reset_panels(socket)
-
+        same? = socket.assigns.entry && socket.assigns.entry.name == entry.name
+        socket = if same?, do: socket, else: open_entry(socket, entry)
         grid = Grid.parse(entry, params)
+        previous = socket.assigns.grid
+
+        # The draft follows the URL when the URL's query changes (a saved
+        # search loaded, the browser's Back), and otherwise keeps what the
+        # reader is editing through a sort or a page.
+        socket =
+          if !same? or is_nil(previous) or previous.query != grid.query or
+               previous.mode != grid.mode,
+             do: assign(socket, :draft, Search.draft(entry, grid)),
+             else: socket
 
         {:noreply,
          socket
-         |> assign(:entry, entry)
          |> assign(:page_title, entry.label)
          |> assign(:grid, grid)
-         |> assign(:filter_form, filter_form(grid.filter))
+         |> assign(
+           :current_saved,
+           Enum.find(socket.assigns.saved_searches, &(&1.id == grid.saved))
+         )
+         |> TableLayouts.sync_param(grid.layout)
          |> load_records()}
     end
+  end
+
+  # A resource opened: its fields, columns, layouts and saved searches.
+  defp open_entry(socket, entry) do
+    socket
+    |> reset_panels()
+    |> assign(:entry, entry)
+    |> assign(:grid, nil)
+    |> assign(:target, Grid.layout_target(entry))
+    |> assign(:fields, Query.fields(entry))
+    |> assign(:advanced_collapsed, false)
+    |> assign(:search_in_open, false)
+    |> assign(:simple_q, "")
+    |> assign(:tree_expanded, MapSet.new())
+    |> assign(:save_dialog, nil)
+    |> TableLayouts.init()
+    |> assign(
+      :saved_searches,
+      Search.list(entry, socket.assigns.current_user, socket.assigns.tenant_id)
+    )
   end
 
   # ---- Loading -------------------------------------------------------------
@@ -176,32 +240,73 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   defp load_records(%{assigns: %{entry: entry, grid: grid}} = socket) do
     if readable?(socket) and view(entry) == :grid,
       do: list_records(socket, entry, grid),
-      else: assign(socket, records: [], count: 0, ref_labels: %{}, list_error: nil)
+      else: empty_list(socket, nil)
+  end
+
+  defp empty_list(socket, error) do
+    assign(socket,
+      records: [],
+      count: 0,
+      ref_labels: %{},
+      list_error: error,
+      tree_groups: [],
+      tree_records: [],
+      tree_truncated: false
+    )
   end
 
   defp list_records(socket, entry, grid) do
-    with {:ok, opts} <- Grid.list_opts(entry, ctx(socket), grid),
-         {:ok, %{records: records, count: count}} <- Records.list(entry, ctx(socket), opts) do
-      assign(socket,
-        records: records,
-        count: count,
-        ref_labels: Grid.reference_labels(entry, ctx(socket), records, entry.list_fields),
-        list_error: nil
-      )
+    with {:ok, opts} <- Grid.search_opts(entry, ctx(socket), grid),
+         {:ok, records, count} <- read_records(socket, entry, grid, opts) do
+      fields = Enum.map(Grid.columns(entry), & &1.field)
+      ref_labels = Grid.reference_labels(entry, ctx(socket), records, fields)
+
+      socket =
+        assign(socket, records: records, count: count, ref_labels: ref_labels, list_error: nil)
+
+      if grid.view == :tree do
+        group_fields = Enum.map(grid.group_by, &String.to_existing_atom/1)
+        {groups, loose} = Tree.build(records, group_fields, ref_labels)
+
+        assign(socket,
+          tree_groups: groups,
+          tree_records: loose,
+          tree_truncated: count > length(records)
+        )
+      else
+        assign(socket, tree_groups: [], tree_records: [], tree_truncated: false)
+      end
     else
-      :no_match ->
-        assign(socket, records: [], count: 0, ref_labels: %{}, list_error: nil)
+      {:error, messages} when is_list(messages) ->
+        empty_list(socket, "The search could not run: " <> Enum.join(messages, "; "))
 
       {:error, error} ->
         Logger.warning("Resources page: listing #{entry.name} failed: #{inspect(error)}")
-
-        assign(socket,
-          records: [],
-          count: 0,
-          ref_labels: %{},
-          list_error: "The filter could not be applied: " <> messages(error)
-        )
+        empty_list(socket, "The search could not run: " <> messages(error))
     end
+  end
+
+  # A page of the table, or up to `Tree.limit/0` records for the tree, read
+  # a page of `Records.list/3`'s largest at a time.
+  defp read_records(socket, entry, %{view: :table} = grid, opts) do
+    case Records.list(entry, ctx(socket), opts ++ Grid.page_opts(grid)) do
+      {:ok, %{records: records, count: count}} -> {:ok, records, count}
+      {:error, _logged} = error -> error
+    end
+  end
+
+  defp read_records(socket, entry, %{view: :tree}, opts) do
+    Enum.reduce_while(Stream.iterate(0, &(&1 + 200)), {:ok, [], 0}, fn offset, {:ok, acc, _} ->
+      case Records.list(entry, ctx(socket), opts ++ [limit: 200, offset: offset]) do
+        {:ok, %{records: records, count: count}} ->
+          acc = acc ++ records
+          done? = records == [] or length(acc) >= min(count, Tree.limit())
+          {if(done?, do: :halt, else: :cont), {:ok, Enum.take(acc, Tree.limit()), count}}
+
+        {:error, _logged} = error ->
+          {:halt, error}
+      end
+    end)
   end
 
   defp reset_panels(socket) do
@@ -219,11 +324,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     |> assign(:import, nil)
   end
 
-  defp filter_form(nil), do: to_form(%{"field" => "", "op" => "eq", "value" => ""}, as: :filter)
-
-  defp filter_form(filter),
-    do:
-      to_form(%{"field" => filter.field, "op" => filter.op, "value" => filter.value}, as: :filter)
+  defp empty_table_layout_form, do: to_form(%{"name" => "", "shared" => "false"})
 
   # ---- Events --------------------------------------------------------------
 
@@ -258,25 +359,272 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     {:noreply, put_flash(socket, :error, message)}
   end
 
-  # The grid
+  # The list
 
-  defp event("sort", %{"field" => field}, socket),
-    do: {:noreply, patch_grid(socket, Grid.toggle_sort(socket.assigns.grid, field))}
+  defp event("sort", %{"field" => field}, socket) do
+    %{entry: entry, grid: grid} = socket.assigns
+    {:noreply, patch_grid(socket, Grid.toggle_sort(entry, grid, field))}
+  end
 
   defp event("page", %{"page" => page}, socket) do
-    grid =
-      Grid.parse(socket.assigns.entry, Map.put(Grid.to_params(socket.assigns.grid), "page", page))
-
-    {:noreply, patch_grid(socket, grid)}
+    %{entry: entry, grid: grid} = socket.assigns
+    params = entry |> Grid.to_params(grid) |> Map.put("page", page)
+    {:noreply, patch_grid(socket, Grid.parse(entry, params))}
   end
 
-  defp event("filter", %{"filter" => filter}, socket) do
-    params = socket.assigns.grid |> Grid.to_params() |> Map.drop(["page"]) |> Map.merge(filter)
-    {:noreply, patch_grid(socket, Grid.parse(socket.assigns.entry, params))}
+  defp event("set_view_mode", %{"mode" => mode}, socket) do
+    view = if mode == "tree", do: :tree, else: :table
+    {:noreply, patch_grid(socket, %{socket.assigns.grid | view: view, page: 1})}
   end
 
-  defp event("clear_filter", _params, socket),
-    do: {:noreply, patch_grid(socket, %{socket.assigns.grid | filter: nil, page: 1})}
+  # The simple search
+
+  defp event("simple_search", %{"q" => q}, socket),
+    do: {:noreply, patch_grid(socket, %{socket.assigns.grid | q: q, page: 1})}
+
+  defp event("toggle_search_in", _params, socket),
+    do: {:noreply, assign(socket, :search_in_open, not socket.assigns.search_in_open)}
+
+  defp event("close_search_in", _params, socket),
+    do: {:noreply, assign(socket, :search_in_open, false)}
+
+  defp event("set_search_in", params, socket) do
+    %{entry: entry, grid: grid} = socket.assigns
+    public = entry |> Grid.public_attributes() |> Enum.map(&to_string(&1.name))
+    chosen = params |> Map.get("in", []) |> List.wrap() |> Enum.filter(&(&1 in public))
+
+    # A search needs a column to look in; unticking the last one is refused.
+    if chosen == [] do
+      {:noreply,
+       socket
+       |> update(:search_in_rev, &(&1 + 1))
+       |> put_flash(:error, "Choose at least one column to search in")}
+    else
+      {:noreply, patch_grid(socket, %{grid | search_in: chosen, page: 1})}
+    end
+  end
+
+  # The advanced search's URL has no room for the simple text, so the page
+  # keeps it aside (`simple_q`) and puts it back on the way to Simple.
+  defp event("set_search_mode", %{"mode" => mode}, socket) do
+    %{grid: grid, draft: draft} = socket.assigns
+
+    {grid, socket} =
+      case mode do
+        "advanced" when grid.mode == :simple ->
+          query = if Grid.searching?(%{grid | mode: :advanced, query: draft}), do: draft
+          {%{grid | mode: :advanced, query: query, page: 1}, assign(socket, :simple_q, grid.q)}
+
+        "advanced" ->
+          {grid, socket}
+
+        _ ->
+          q = if grid.mode == :advanced, do: socket.assigns.simple_q, else: grid.q
+          {%{grid | mode: :simple, query: nil, q: q, page: 1}, socket}
+      end
+
+    {:noreply, socket |> assign(:advanced_collapsed, false) |> patch_grid(grid)}
+  end
+
+  defp event("clear_search", _params, socket) do
+    %{entry: entry, grid: grid} = socket.assigns
+
+    {:noreply,
+     socket
+     |> assign(:draft, Search.draft(entry, %{query: nil}))
+     |> patch_grid(%{grid | q: "", query: nil, page: 1})}
+  end
+
+  # The advanced search: the builder edits the draft, Search runs it.
+
+  defp event("toggle_advanced_search", _params, socket),
+    do: {:noreply, assign(socket, :advanced_collapsed, not socket.assigns.advanced_collapsed)}
+
+  defp event("advanced_search", _params, socket) do
+    %{grid: grid, draft: draft} = socket.assigns
+    {:noreply, patch_grid(socket, %{grid | mode: :advanced, query: draft, page: 1})}
+  end
+
+  defp event("prevent_submit", _params, socket), do: {:noreply, socket}
+
+  defp event(event, params, socket) when event in @builder_events do
+    %{entry: entry, draft: draft} = socket.assigns
+    {:noreply, assign(socket, :draft, Search.builder_event(entry, event, params, draft))}
+  end
+
+  # The tree
+
+  defp event("add_group_key", %{"key" => key}, socket) when key != "" do
+    %{entry: entry, grid: grid} = socket.assigns
+    group_by = Enum.uniq(grid.group_by ++ [key])
+
+    {:noreply,
+     patch_grid(
+       socket,
+       Grid.parse(entry, Map.put(Grid.to_params(entry, grid), "group", Enum.join(group_by, ",")))
+     )}
+  end
+
+  defp event("add_group_key", _params, socket), do: {:noreply, socket}
+
+  defp event("remove_group_key", %{"key" => key}, socket) do
+    grid = socket.assigns.grid
+    {:noreply, patch_grid(socket, %{grid | group_by: List.delete(grid.group_by, key)})}
+  end
+
+  defp event("reorder_group_keys", %{"from" => from, "to" => to}, socket)
+       when is_integer(from) and is_integer(to) do
+    grid = socket.assigns.grid
+
+    case Enum.at(grid.group_by, from) do
+      nil ->
+        {:noreply, socket}
+
+      key ->
+        group_by = grid.group_by |> List.delete_at(from) |> List.insert_at(to, key)
+        {:noreply, patch_grid(socket, %{grid | group_by: group_by})}
+    end
+  end
+
+  defp event("toggle_tree_group", %{"path" => path}, socket) do
+    expanded = socket.assigns.tree_expanded
+
+    expanded =
+      if MapSet.member?(expanded, path),
+        do: MapSet.delete(expanded, path),
+        else: MapSet.put(expanded, path)
+
+    {:noreply, assign(socket, :tree_expanded, expanded)}
+  end
+
+  defp event("expand_all_tree", _params, socket),
+    do:
+      {:noreply,
+       assign(socket, :tree_expanded, MapSet.new(Tree.paths(socket.assigns.tree_groups)))}
+
+  defp event("collapse_all_tree", _params, socket),
+    do: {:noreply, assign(socket, :tree_expanded, MapSet.new())}
+
+  # Saved searches
+
+  defp event("load_saved_search", %{"id" => id}, socket) do
+    %{entry: entry, saved_searches: searches} = socket.assigns
+
+    case Enum.find(searches, &(&1.id == id)) do
+      nil ->
+        Logger.warning("Resources page: no saved search #{inspect(id)} to load")
+        {:noreply, put_flash(socket, :error, "That saved search is no longer there")}
+
+      saved ->
+        {:noreply,
+         push_patch(socket,
+           to: page_path(socket, "/resources/#{entry.name}", Search.params(entry, saved))
+         )}
+    end
+  end
+
+  defp event("new_search", _params, socket) do
+    entry = socket.assigns.entry
+    {:noreply, push_patch(socket, to: page_path(socket, "/resources/#{entry.name}"))}
+  end
+
+  defp event("open_save_search", %{"as" => as}, socket) do
+    saved = socket.assigns.current_saved
+
+    form =
+      if as == "update" and saved,
+        do: %{
+          "name" => saved.name,
+          "description" => saved.description || "",
+          "shared" => to_string(saved.shared)
+        },
+        else: %{"name" => "", "description" => "", "shared" => "false"}
+
+    {:noreply,
+     socket
+     |> assign(:save_dialog, if(as == "update" and saved, do: :update, else: :new))
+     |> assign(:save_form, to_form(form, as: :saved_search))}
+  end
+
+  defp event("close_save_search", _params, socket),
+    do: {:noreply, assign(socket, :save_dialog, nil)}
+
+  defp event("save_search", %{"saved_search" => form}, socket) do
+    %{entry: entry, grid: grid, current_saved: current, save_dialog: dialog} = socket.assigns
+    who = %{user: socket.assigns.current_user, tenant_id: socket.assigns.tenant_id}
+    layout_id = TableLayouts.selected_id(socket)
+
+    result =
+      if dialog == :update and Search.owned?(current, who.user) do
+        Search.update(entry, grid, current, form, who, layout_id)
+      else
+        Search.create(entry, grid, form, who, layout_id)
+      end
+
+    case result do
+      {:ok, saved} ->
+        searches = Search.list(entry, who.user, who.tenant_id)
+
+        {:noreply,
+         socket
+         |> assign(:saved_searches, searches)
+         |> assign(:save_dialog, nil)
+         |> put_flash(:info, "Saved search \"#{saved.name}\"")
+         |> patch_grid(%{grid | saved: saved.id})}
+
+      {:error, error} ->
+        {:noreply,
+         socket
+         |> assign(:save_form, to_form(form, as: :saved_search))
+         |> put_flash(:error, "The search was not saved: " <> messages(error))}
+    end
+  end
+
+  defp event("delete_saved_search", _params, socket) do
+    %{entry: entry, grid: grid, current_saved: saved} = socket.assigns
+    who = %{user: socket.assigns.current_user, tenant_id: socket.assigns.tenant_id}
+
+    cond do
+      is_nil(saved) ->
+        {:noreply, socket}
+
+      not Search.owned?(saved, who.user) ->
+        refuse(socket, "delete_saved_search", "Only its owner may delete a saved search")
+
+      true ->
+        case Search.delete(saved, who) do
+          :ok ->
+            {:noreply,
+             socket
+             |> assign(:saved_searches, Search.list(entry, who.user, who.tenant_id))
+             |> put_flash(:info, "Deleted saved search \"#{saved.name}\"")
+             |> patch_grid(%{grid | saved: nil})}
+
+          {:error, error} ->
+            {:noreply,
+             put_flash(socket, :error, "The search was not deleted: " <> messages(error))}
+        end
+    end
+  end
+
+  # Table layouts (`AlterneraProxyWeb.Search.TableLayouts`): only a new
+  # selection changes the URL, as on the Search page.
+
+  defp event(event, params, socket) when event in @table_layout_events do
+    layout_before = TableLayouts.selected_id(socket)
+    url_before = TableLayouts.url_value(socket)
+    socket = TableLayouts.handle_event(event, params, socket)
+
+    socket =
+      if event == "save_table_layout_as" and TableLayouts.selected_id(socket) != layout_before,
+        do: assign(socket, :table_layout_form, empty_table_layout_form()),
+        else: socket
+
+    case TableLayouts.url_value(socket) do
+      ^url_before -> {:noreply, socket}
+      value -> {:noreply, patch_grid(socket, %{socket.assigns.grid | layout: value})}
+    end
+  end
 
   defp event("dismiss_error", _params, socket), do: {:noreply, assign(socket, :page_error, nil)}
 
@@ -469,8 +817,10 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   # ---- Event helpers -------------------------------------------------------
 
   defp patch_grid(socket, grid) do
+    entry = socket.assigns.entry
+
     push_patch(socket,
-      to: page_path(socket, "/resources/#{socket.assigns.entry.name}", Grid.to_params(grid))
+      to: page_path(socket, "/resources/#{entry.name}", Grid.to_params(entry, grid))
     )
   end
 
@@ -724,6 +1074,144 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     """
   end
 
+  attr :entry, :map, required: true
+  attr :record, :any, required: true
+  attr :can_write, :boolean, required: true
+
+  attr :prefix, :string,
+    required: true,
+    doc: "the ids' start: `record` in the table, `tree-record` in the tree"
+
+  # A record's Edit, History and Delete, in the table's row and the tree's.
+  defp record_actions(assigns) do
+    assigns = assign(assigns, :id, Map.get(assigns.record, Grid.primary_key(assigns.entry)))
+
+    ~H"""
+    <.actions_menu
+      id={"#{@prefix}-actions-#{@id}"}
+      palette_scope={Grid.key_of(@entry, @record)}
+      fixed
+      trigger_class="alternera-icon-btn"
+    >
+      <:trigger>
+        <.icon name="hero-ellipsis-vertical" class="w-4 h-4" />
+        <span class="sr-only">Actions for {Grid.key_of(@entry, @record)}</span>
+      </:trigger>
+      <:group>
+        <button
+          :if={@can_write}
+          type="button"
+          id={"#{@prefix}-edit-#{@id}"}
+          phx-click="edit_record"
+          phx-value-id={@id}
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-pencil-square" class="w-4 h-4 mr-2" /> <span>Edit</span>
+        </button>
+        <button
+          type="button"
+          id={"#{@prefix}-history-#{@id}"}
+          phx-click="show_history"
+          phx-value-id={@id}
+          class="alternera-menu-item"
+        >
+          <.icon name="hero-clock" class="w-4 h-4 mr-2" /> <span>History</span>
+        </button>
+      </:group>
+      <:group :if={@can_write}>
+        <button
+          type="button"
+          id={"#{@prefix}-delete-#{@id}"}
+          phx-click="delete_record"
+          phx-value-id={@id}
+          data-confirm={"Delete #{Grid.key_of(@entry, @record)}?"}
+          class="alternera-menu-item alternera-menu-item-danger"
+        >
+          <.icon name="hero-trash" class="w-4 h-4 mr-2" /> <span>Delete</span>
+        </button>
+      </:group>
+    </.actions_menu>
+    """
+  end
+
+  attr :entry, :map, required: true
+  attr :groups, :list, required: true
+  attr :records, :list, required: true
+  attr :expanded, :any, required: true
+  attr :ref_labels, :map, required: true
+  attr :can_write, :boolean, required: true
+  attr :depth, :integer, required: true
+
+  # A level of the tree: its groups, each with a count and, open, the level
+  # below; or the records of the innermost group.
+  defp tree_nodes(assigns) do
+    ~H"""
+    <div
+      :for={group <- @groups}
+      id={"resource-tree-group-#{Tree.dom(group.path)}"}
+      class={[@depth == 0 && "alternera-card", @depth > 0 && "rounded-lg"]}
+    >
+      <button
+        type="button"
+        id={"resource-tree-toggle-#{Tree.dom(group.path)}"}
+        phx-click="toggle_tree_group"
+        phx-value-path={group.path}
+        aria-expanded={to_string(MapSet.member?(@expanded, group.path))}
+        class={[
+          "w-full flex items-center gap-2 px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
+          @depth == 0 && "font-semibold"
+        ]}
+        style={"padding-left: #{@depth * 20 + 12}px"}
+      >
+        <.disclosure_chevron open={MapSet.member?(@expanded, group.path)} class="text-gray-400" />
+        <span class="text-gray-500 dark:text-gray-300 font-normal">{group.label}:</span>
+        <span class={[
+          "truncate min-w-0 text-gray-900 dark:text-white",
+          group.value == Tree.empty() && "italic text-gray-500 dark:text-gray-300"
+        ]}>
+          {group.value}
+        </span>
+        <span
+          class="ml-auto alternera-pill alternera-pill-round alternera-pill-gray"
+          title={"#{group.count} record(s)"}
+        >
+          {group.count}
+        </span>
+      </button>
+      <div :if={MapSet.member?(@expanded, group.path)} class="pb-1 space-y-0.5">
+        <.tree_nodes
+          entry={@entry}
+          groups={group.groups}
+          records={group.records}
+          expanded={@expanded}
+          ref_labels={@ref_labels}
+          can_write={@can_write}
+          depth={@depth + 1}
+        />
+      </div>
+    </div>
+    <div
+      :for={record <- @records}
+      id={"resource-tree-record-#{Map.get(record, Grid.primary_key(@entry))}"}
+      class="flex items-center gap-3 px-3 py-1.5 text-sm rounded-md hover:bg-gray-50 dark:hover:bg-gray-700/50"
+      style={"padding-left: #{@depth * 20 + 32}px"}
+    >
+      <span class="font-mono font-medium text-gray-900 dark:text-white">
+        {Grid.key_of(@entry, record)}
+      </span>
+      <span
+        :for={field <- Enum.reject(@entry.list_fields, &(&1 == @entry.lookup_key))}
+        class="truncate text-gray-600 dark:text-gray-300"
+      >
+        {Grid.cell(record, field, @ref_labels)}
+      </span>
+      <span class="ml-auto">
+        <.record_actions entry={@entry} record={record} can_write={@can_write} prefix="tree-record" />
+      </span>
+    </div>
+    """
+  end
+
   attr :pair, :any, required: true
   attr :refs, :map, default: %{}
   attr :timezone, :string, required: true
@@ -782,16 +1270,6 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   def action_color(_version), do: "blue"
 
   @doc false
-  def cell(record, field, ref_labels) do
-    value = Map.get(record, field)
-
-    case Map.get(ref_labels, field) do
-      nil -> Grid.text(value)
-      labels -> Map.get(labels, value) || Grid.text(value)
-    end
-  end
-
-  @doc false
   def time(timestamp, timezone), do: FormatHelpers.format_timestamp(timestamp, timezone)
 
   @doc false
@@ -803,8 +1281,24 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   end
 
   @doc false
-  def sort_dir(%{sort: {field, dir}}, field), do: dir
-  def sort_dir(_grid, _field), do: nil
+  def sort_field(%{sort: {field, _dir}}), do: String.to_existing_atom(field)
+  def sort_field(_grid), do: nil
+
+  @doc false
+  def sort_direction(%{sort: {_field, dir}}), do: dir
+  def sort_direction(_grid), do: :asc
+
+  @doc false
+  # The placeholder's list of the columns a simple search looks in.
+  def search_in_text(entry, search_in) do
+    labels = Map.new(Grid.columns(entry), &{to_string(&1.field), &1.label})
+    Enum.map_join(search_in, ", ", &Map.get(labels, &1, &1))
+  end
+
+  @doc false
+  # The columns the tree does not group by yet.
+  def unused_group_keys(entry, grid),
+    do: Enum.reject(Grid.columns(entry), &(to_string(&1.field) in grid.group_by))
 
   @doc false
   def errors_of(row), do: Enum.map_join(row.errors, "; ", &message/1)

@@ -6,9 +6,13 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
+  require Ash.Query
+
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Resources.Records
   alias AlterneraProxy.Resources.Registry
+  alias AlterneraProxy.Search.QueryEncoder
+  alias AlterneraProxy.Search.SavedSearch
   alias AlterneraProxyWeb.ResourcesLive
 
   @currencies "/resources/finance.currency"
@@ -43,7 +47,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
     view
     |> render()
     |> LazyHTML.from_fragment()
-    |> LazyHTML.query("#resource-records td[data-field=code]")
+    |> LazyHTML.query("#resource-records [data-field=code]")
     |> Enum.map(&LazyHTML.text/1)
     |> Enum.map(&String.trim/1)
   end
@@ -101,53 +105,279 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
 
     test "sorts by a clicked heading, again the other way", %{conn: conn} do
       {:ok, view, _html} = live(conn, @currencies)
+      heading = "#resizable-table-resource-records [data-col-id='code'][role='button']"
 
-      view |> element("#resource-sort-code") |> render_click()
+      view |> element(heading) |> render_click()
       assert_patch(view, @currencies <> "?dir=asc&sort=code")
       assert hd(codes(view)) == "QAA"
 
-      view |> element("#resource-sort-code") |> render_click()
+      view |> element(heading) |> render_click()
       assert_patch(view, @currencies <> "?dir=desc&sort=code")
       assert hd(codes(view)) == "QCC"
     end
 
-    test "filters by contains and by an operator", %{conn: conn} do
+    test "every column sorts, not only the list fields", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @currencies <> "?sort=decimals&dir=desc")
+      assert hd(codes(view)) in ~w(QAE QAJ QAO QAT QAY QBD QBI QBN QBS QBX QCC)
+    end
+
+    test "the simple search looks in the chosen columns", %{conn: conn} do
       {:ok, view, _html} = live(conn, @currencies)
+      assert has_element?(view, "#resource-search-text[placeholder='Search in Code, Name']")
 
-      view
-      |> form("#resource-filter-form", filter: %{field: "code", op: "contains", value: "qb"})
-      |> render_submit()
-
+      view |> form("#resource-simple-search", q: "qb") |> render_change()
+      assert_patch(view, @currencies <> "?q=qb")
       assert length(codes(view)) == 26
-      assert has_element?(view, "#resource-filter-clear")
+      assert has_element?(view, "#resource-search-clear")
 
-      render_patch(view, @currencies <> "?field=decimals&op=eq&value=0")
-      assert Enum.all?(codes(view), &(&1 in ~w(QAA QAF QAK QAP QAU QAZ QBE QBJ QBO QBT QBY QCD)))
+      # Name only: "Currency 1" is in the names, not in the codes.
+      view |> element("#resource-search-in-button") |> render_click()
+      view |> form("#resource-search-in-form") |> render_change(%{"in" => ["name"]})
+      assert_patch(view, @currencies <> "?in=name&q=qb")
+      assert codes(view) == []
 
-      view |> element("#resource-filter-clear") |> render_click()
+      render_patch(view, @currencies <> "?in=name&q=currency+1")
+      assert "QAB" in codes(view)
+
+      # A number column matches a text that reads as its value.
+      render_patch(view, @currencies <> "?in=decimals&q=4")
+      assert Enum.all?(codes(view), &(&1 in ~w(QAE QAJ QAO QAT QAY QBD QBI QBN QBS QBX QCC)))
+
+      view |> element("#resource-search-clear") |> render_click()
       assert length(codes(view)) == 50
     end
 
+    test "unticking the last column to search in is refused, and the box drawn ticked again",
+         %{conn: conn} do
+      {:ok, view, _html} = live(conn, @currencies <> "?in=name")
+      view |> element("#resource-search-in-button") |> render_click()
+      assert has_element?(view, "#resource-search-in-name-0[checked]")
+
+      view |> form("#resource-search-in-form") |> render_change(%{"in" => []})
+      assert has_element?(view, "#resource-search-in-name-1[checked]")
+      refute has_element?(view, "#resource-search-in-name-0")
+    end
+
+    test "the simple text comes back after a turn in the advanced search", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @currencies <> "?q=qb")
+
+      view |> element("#resource-search-mode-advanced") |> render_click()
+      assert_patch(view, @currencies <> "?mode=advanced")
+
+      view |> element("#resource-search-mode-simple") |> render_click()
+      assert_patch(view, @currencies <> "?q=qb")
+      assert has_element?(view, "#resource-search-text[value='qb']")
+    end
+
+    test "the advanced search builds a query and runs it", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @currencies)
+
+      view |> element("#resource-search-mode-advanced") |> render_click()
+      assert_patch(view, @currencies <> "?mode=advanced")
+      assert has_element?(view, "#resource-advanced-search .condition-row")
+
+      view
+      |> form("#condition-field-form--0")
+      |> render_change(%{"path" => "", "index" => "0", "field" => "decimals"})
+
+      view
+      |> form("#condition-value-text-form--0")
+      |> render_change(%{"path" => "", "index" => "0", "value" => "0"})
+
+      view |> element("#resource-advanced-run") |> render_click()
+      assert Enum.all?(codes(view), &(&1 in ~w(QAA QAF QAK QAP QAU QAZ QBE QBJ QBO QBT QBY QCD)))
+      assert length(codes(view)) == 11
+    end
+
+    test "an advanced query with OR groups and NOT", %{conn: conn} do
+      query = %{
+        "combinator" => "or",
+        "not" => false,
+        "conditions" => [
+          %{"field" => "code", "operator" => "eq", "value" => "QAA"},
+          %{"field" => "code", "operator" => "starts_with", "value" => "qc"}
+        ],
+        "groups" => []
+      }
+
+      {:ok, view, _html} =
+        live(conn, @currencies <> "?mode=advanced&adv=" <> QueryEncoder.encode(query))
+
+      assert codes(view) == ~w(QAA QCA QCB QCC)
+
+      negated = QueryEncoder.encode(Map.put(query, "not", true))
+      render_patch(view, @currencies <> "?mode=advanced&adv=" <> negated)
+      assert length(codes(view)) == 50
+      refute "QAA" in codes(view)
+    end
+
     test "a value the field cannot take shows the error", %{conn: conn} do
-      {:ok, view, _html} = live(conn, @currencies <> "?field=decimals&op=gt&value=many")
-      assert has_element?(view, "#resource-list-error")
+      query = %{
+        "combinator" => "and",
+        "conditions" => [%{"field" => "decimals", "operator" => "gt", "value" => "many"}],
+        "groups" => []
+      }
+
+      {:ok, view, _html} =
+        live(conn, @currencies <> "?mode=advanced&adv=" <> QueryEncoder.encode(query))
+
+      assert has_element?(view, "#resource-list-error", "Decimals")
       assert codes(view) == []
+    end
+
+    test "the Columns dialog shows another column", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @currencies)
+      refute has_element?(view, "#resource-records [data-col-id='id']")
+
+      view |> element("#search-columns-button") |> render_click()
+      render_click(view, "toggle_table_column", %{"key" => "id"})
+
+      assert has_element?(view, "#resource-records [data-col-id='id']")
+      assert has_element?(view, "#search-columns-modified")
+    end
+
+    test "links the resource's REST API", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @currencies)
+
+      assert has_element?(
+               view,
+               "#resource-api-link[href='/api/json/swaggerui#/finance.currency']"
+             )
     end
   end
 
   describe "a belongs_to column" do
-    test "shows the target's lookup key and filters by it", %{conn: conn, ctx: ctx, unit: unit} do
+    test "shows the target's lookup key and searches by it", %{conn: conn, ctx: ctx, unit: unit} do
       {:ok, kg} = Records.create(unit, ctx, %{code: "KG", name: "Kilogram"})
 
       {:ok, _g} =
         Records.create(unit, ctx, %{code: "G", name: "Gram", base_unit_id: kg.id, factor: "0.001"})
 
       {:ok, view, _html} = live(conn, "/resources/finance.unit_of_measure")
-      assert has_element?(view, "td[data-field=base_unit_id]", "KG")
+      assert has_element?(view, "[data-field=base_unit_id]", "KG")
       refute render(view) =~ kg.id |> to_string() |> then(&">#{&1}<")
 
-      render_patch(view, "/resources/finance.unit_of_measure?field=base_unit_id&value=KG")
+      render_patch(view, "/resources/finance.unit_of_measure?in=base_unit_id&q=kg")
       assert codes(view) == ["G"]
+
+      query = %{
+        "combinator" => "and",
+        "conditions" => [%{"field" => "base_unit_id", "operator" => "eq", "value" => "KG"}],
+        "groups" => []
+      }
+
+      render_patch(
+        view,
+        "/resources/finance.unit_of_measure?mode=advanced&adv=" <> QueryEncoder.encode(query)
+      )
+
+      assert codes(view) == ["G"]
+    end
+  end
+
+  describe "the tree" do
+    test "groups by the reference column, and by another level", %{
+      conn: conn,
+      ctx: ctx,
+      unit: unit
+    } do
+      {:ok, kg} = Records.create(unit, ctx, %{code: "KG", name: "Kilogram"})
+
+      {:ok, _} =
+        Records.create(unit, ctx, %{code: "G", name: "Gram", base_unit_id: kg.id, factor: "0.001"})
+
+      {:ok, _} =
+        Records.create(unit, ctx, %{code: "T", name: "Tonne", base_unit_id: kg.id, factor: "1000"})
+
+      {:ok, view, _html} = live(conn, "/resources/finance.unit_of_measure")
+      view |> element("#resource-view-toggle-tree") |> render_click()
+      assert_patch(view, "/resources/finance.unit_of_measure?view=tree")
+
+      kg_group = "#resource-tree-toggle-#{ResourcesLive.Tree.dom("KG")}"
+      empty_group = "#resource-tree-toggle-#{ResourcesLive.Tree.dom("(empty)")}"
+      assert has_element?(view, kg_group, "2")
+      assert has_element?(view, empty_group, "1")
+      refute has_element?(view, "#resource-tree-record-#{kg.id}")
+
+      view |> element(empty_group) |> render_click()
+      assert has_element?(view, "#resource-tree-record-#{kg.id}")
+
+      view |> form("#resource-add-group-key-form") |> render_change(%{"key" => "code"})
+      assert_patch(view, "/resources/finance.unit_of_measure?group=base_unit_id%2Ccode&view=tree")
+      view |> element("#resource-tree-expand-all") |> render_click()
+
+      assert has_element?(
+               view,
+               "#resource-tree-toggle-#{ResourcesLive.Tree.dom("KG" <> <<31>> <> "G")}"
+             )
+    end
+
+    test "groups of a number column come in the numbers' order", %{
+      conn: conn,
+      ctx: ctx,
+      unit: unit
+    } do
+      for {code, factor} <- [{"A", "1000"}, {"B", "2"}, {"C", "0.5"}] do
+        {:ok, _} = Records.create(unit, ctx, %{code: code, name: code, factor: factor})
+      end
+
+      {:ok, view, _html} = live(conn, "/resources/finance.unit_of_measure?view=tree&group=factor")
+
+      values =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#resource-tree > div[id^=resource-tree-group-] > button")
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.at(1)))
+
+      assert values == ~w(0.5 2 1000)
+    end
+  end
+
+  describe "saved searches" do
+    test "saves a search, loads it again and deletes it", %{conn: conn, ctx: ctx} do
+      currency!(ctx, "SEK", "Krona")
+      currency!(ctx, "EUR", "Euro")
+
+      {:ok, view, _html} = live(conn, @currencies <> "?q=sek&sort=name&dir=desc")
+      view |> element("#resource-saved-save-as") |> render_click()
+
+      view
+      |> form("#save-search-form", saved_search: %{name: "Krona only", description: ""})
+      |> render_submit()
+
+      [saved] =
+        SavedSearch
+        |> Ash.Query.filter(search_type == "resource:finance.currency")
+        |> Ash.read!(authorize?: false, tenant: ctx.tenant_id)
+
+      assert saved.simple_query == "sek"
+      assert saved.query_structure["sort"] == ["name", "desc"]
+      assert has_element?(view, "#resource-current-saved", "Krona only")
+
+      {:ok, view, _html} = live(conn, @currencies)
+      assert codes(view) == ["EUR", "SEK"]
+      view |> element("#resource-saved-#{saved.id}") |> render_click()
+      assert codes(view) == ["SEK"]
+      refute has_element?(view, "#resource-saved-modified")
+
+      render_patch(view, @currencies <> "?q=e&saved=#{saved.id}")
+      assert has_element?(view, "#resource-saved-modified")
+
+      # Save keeps the change and the dialog's new name in the same search.
+      view |> element("#resource-saved-update") |> render_click()
+
+      view
+      |> form("#save-search-form", saved_search: %{name: "E codes", description: "Has an E"})
+      |> render_submit()
+
+      assert [%{id: id, name: "E codes", description: "Has an E", simple_query: "e"}] =
+               Ash.read!(SavedSearch, authorize?: false, tenant: ctx.tenant_id)
+
+      assert id == saved.id
+
+      view |> element("#resource-saved-delete") |> render_click()
+      assert [] == Ash.read!(SavedSearch, authorize?: false, tenant: ctx.tenant_id)
     end
   end
 

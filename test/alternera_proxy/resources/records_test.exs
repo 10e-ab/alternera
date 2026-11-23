@@ -67,6 +67,30 @@ defmodule AlterneraProxy.Resources.RecordsTest do
                Records.list(currency, ctx, sort: [{"code", :desc}], limit: 2, offset: 1)
     end
 
+    test "sorts a reference by the key of the record it names", %{ctx: ctx, unit: unit} do
+      # Created so that the ids' order is unlikely to be the keys' order:
+      # the assertion holds either way only if the sort reads the key.
+      bases =
+        for code <- ~w(M KG L) do
+          {:ok, base} = Records.create(unit, ctx, %{code: code, name: code})
+          {code, base.id}
+        end
+        |> Map.new()
+
+      for {code, base} <- [{"CM", "M"}, {"G", "KG"}, {"ML", "L"}] do
+        {:ok, _} =
+          Records.create(unit, ctx, %{code: code, name: code, base_unit_id: bases[base]})
+      end
+
+      for {dir, expected} <- [asc: ~w(G ML CM), desc: ~w(CM ML G)] do
+        assert {:ok, %{records: records}} =
+                 Records.list(unit, ctx, sort: [{"base_unit_id", dir}, {"code", :asc}])
+
+        with_base = Enum.reject(records, &is_nil(&1.base_unit_id))
+        assert Enum.map(with_base, & &1.code) == expected
+      end
+    end
+
     test "refuses a field that is not a public attribute", %{ctx: ctx, currency: currency} do
       assert {:error, {:unknown_field, "tenant_id"}} =
                Records.list(currency, ctx, filter: %{"tenant_id" => ctx.tenant_id})

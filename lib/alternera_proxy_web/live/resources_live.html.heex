@@ -98,6 +98,19 @@
             >
               <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-1" /> Export CSV
             </.link>
+            <%!-- The resource's REST routes in Swagger UI, opened at its tag,
+                  where the reader authorizes with an API key and tries them. --%>
+            <.link
+              :if={@entry.expose.api != []}
+              id="resource-api-link"
+              href={"/api/json/swaggerui#/#{@entry.name}"}
+              target="_blank"
+              rel="noopener"
+              title="This resource's REST API, in the API browser"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >
+              <.icon name="hero-code-bracket" class="w-4 h-4 mr-1" /> API
+            </.link>
             <span class="flex-1"></span>
             <.alternera_button
               id="resource-toggle-deleted"
@@ -110,52 +123,232 @@
             </.alternera_button>
           </div>
 
-          <.form
-            for={@filter_form}
-            id="resource-filter-form"
-            phx-submit="filter"
-            class="alternera-card p-3 flex flex-wrap items-end gap-2"
-          >
-            <.input
-              field={@filter_form[:field]}
-              type="select"
-              label="Filter"
-              options={
-                Enum.map(Grid.public_attributes(@entry), &{Grid.heading(&1.name), &1.name})
-              }
-              prompt="Field"
-              control_size="sm"
-              class="w-44"
-            />
-            <.input
-              field={@filter_form[:op]}
-              type="select"
-              options={Grid.ops()}
-              control_size="sm"
-              class="w-36"
-              aria-label="Operator"
-            />
-            <.input
-              field={@filter_form[:value]}
-              type="text"
-              placeholder="Value"
-              control_size="sm"
-              class="w-56"
-              aria-label="Value"
-            />
-            <.alternera_button id="resource-filter-apply" type="submit" size="sm">
-              Filter
-            </.alternera_button>
-            <.alternera_button
-              :if={@grid.filter}
-              id="resource-filter-clear"
-              variant="danger-outline"
-              size="sm"
-              phx-click="clear_filter"
-            >
-              Clear
-            </.alternera_button>
-          </.form>
+          <%!-- The search: a simple search in chosen columns, or the Search
+                page's query builder; either can be saved. --%>
+          <div id="resource-search" class="alternera-card p-3 space-y-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <div role="radiogroup" aria-label="Search mode" class="alternera-segmented">
+                <button
+                  type="button"
+                  role="radio"
+                  id="resource-search-mode-simple"
+                  aria-checked={to_string(@grid.mode == :simple)}
+                  phx-click="set_search_mode"
+                  phx-value-mode="simple"
+                  class="alternera-segment px-3 py-1"
+                >
+                  Simple
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  id="resource-search-mode-advanced"
+                  aria-checked={to_string(@grid.mode == :advanced)}
+                  phx-click="set_search_mode"
+                  phx-value-mode="advanced"
+                  class="alternera-segment px-3 py-1"
+                >
+                  Advanced
+                </button>
+              </div>
+              <span
+                :if={@current_saved}
+                id="resource-current-saved"
+                class="inline-flex items-center gap-1 text-sm text-gray-700 dark:text-gray-200"
+              >
+                <.icon name="hero-bookmark" class="w-4 h-4 text-gray-500 dark:text-gray-300" />
+                {@current_saved.name}
+                <span
+                  :if={Search.modified?(@entry, @grid, @current_saved)}
+                  id="resource-saved-modified"
+                  class="text-amber-600 dark:text-amber-400"
+                  title="Changed since it was saved"
+                >
+                  •
+                </span>
+              </span>
+              <span class="flex-1"></span>
+              <.actions_menu
+                id="resource-saved-searches"
+                palette_scope="Saved searches"
+                trigger_class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                width="w-72"
+              >
+                <:trigger>
+                  <.icon name="hero-bookmark" class="w-4 h-4 mr-1" /> Saved searches
+                </:trigger>
+                <:group>
+                  <p
+                    :if={@saved_searches == []}
+                    id="resource-saved-empty"
+                    class="px-3 py-2 text-sm text-gray-500 dark:text-gray-300"
+                  >
+                    No saved searches yet.
+                  </p>
+                  <button
+                    :for={saved <- @saved_searches}
+                    type="button"
+                    id={"resource-saved-#{saved.id}"}
+                    phx-click="load_saved_search"
+                    phx-value-id={saved.id}
+                    class="alternera-menu-item"
+                    title={saved.description}
+                  >
+                    <.icon
+                      name={if(saved.shared, do: "hero-users", else: "hero-bookmark")}
+                      class="w-4 h-4 mr-2 shrink-0"
+                    />
+                    <span class="truncate">{saved.name}</span>
+                    <.icon
+                      :if={@current_saved && @current_saved.id == saved.id}
+                      name="hero-check"
+                      class="w-4 h-4 ml-auto shrink-0"
+                    />
+                  </button>
+                </:group>
+                <:group>
+                  <button
+                    :if={@current_saved && Search.owned?(@current_saved, @current_user)}
+                    type="button"
+                    id="resource-saved-update"
+                    phx-click="open_save_search"
+                    phx-value-as="update"
+                    class="alternera-menu-item"
+                  >
+                    <.icon name="hero-check" class="w-4 h-4 mr-2" /> Save
+                  </button>
+                  <button
+                    type="button"
+                    id="resource-saved-save-as"
+                    phx-click="open_save_search"
+                    phx-value-as="new"
+                    class="alternera-menu-item"
+                  >
+                    <.icon name="hero-bookmark-square" class="w-4 h-4 mr-2" /> Save as new…
+                  </button>
+                  <button
+                    :if={@current_saved}
+                    type="button"
+                    id="resource-saved-new"
+                    phx-click="new_search"
+                    class="alternera-menu-item"
+                  >
+                    <.icon name="hero-document-plus" class="w-4 h-4 mr-2" /> New search
+                  </button>
+                </:group>
+                <:group :if={@current_saved && Search.owned?(@current_saved, @current_user)}>
+                  <button
+                    type="button"
+                    id="resource-saved-delete"
+                    phx-click="delete_saved_search"
+                    data-confirm={"Delete the saved search #{@current_saved.name}?"}
+                    class="alternera-menu-item alternera-menu-item-danger"
+                  >
+                    <.icon name="hero-trash" class="w-4 h-4 mr-2" /> Delete
+                  </button>
+                </:group>
+              </.actions_menu>
+            </div>
+
+            <div :if={@grid.mode == :simple} class="flex flex-wrap items-center gap-2">
+              <form
+                id="resource-simple-search"
+                phx-change="simple_search"
+                phx-submit="simple_search"
+                class="flex-1 min-w-[16rem] relative"
+              >
+                <.icon
+                  name="hero-magnifying-glass"
+                  class="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400"
+                />
+                <input
+                  type="search"
+                  name="q"
+                  id="resource-search-text"
+                  value={@grid.q}
+                  phx-debounce="300"
+                  aria-label="Search"
+                  placeholder={"Search in " <> search_in_text(@entry, @grid.search_in)}
+                  class="alternera-input-sm w-full pl-8"
+                  autocomplete="off"
+                />
+              </form>
+              <div class="relative">
+                <button
+                  type="button"
+                  id="resource-search-in-button"
+                  phx-click="toggle_search_in"
+                  aria-expanded={to_string(@search_in_open)}
+                  title="Choose the columns the search looks in"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm gap-1"
+                >
+                  <.icon name="hero-adjustments-horizontal" class="w-3.5 h-3.5" />
+                  Search in · {length(@grid.search_in)}
+                </button>
+                <.popover_panel
+                  :if={@search_in_open}
+                  id="resource-search-in"
+                  on_close="close_search_in"
+                  class="right-0 w-64 max-h-80 overflow-y-auto p-2"
+                >
+                  <form id="resource-search-in-form" phx-change="set_search_in">
+                    <p class="px-1 pb-1 text-xs text-gray-500 dark:text-gray-300">
+                      Text columns match what contains the search; a reference column, the key
+                      of the record it names; any other column, a value equal to it.
+                    </p>
+                    <label
+                      :for={column <- Grid.columns(@entry)}
+                      class="flex items-center gap-2 px-1 py-1 text-sm text-gray-800 dark:text-gray-100 cursor-pointer"
+                    >
+                      <%!-- The id carries a revision the page bumps when it
+                            refuses a change, so the refused box is drawn
+                            afresh, ticked, rather than left as clicked. --%>
+                      <input
+                        type="checkbox"
+                        id={"resource-search-in-#{column.key}-#{@search_in_rev}"}
+                        name="in[]"
+                        value={column.field}
+                        checked={to_string(column.field) in @grid.search_in}
+                        class="alternera-check"
+                      />
+                      {column.label}
+                    </label>
+                  </form>
+                </.popover_panel>
+              </div>
+              <.alternera_button
+                :if={Grid.searching?(@grid)}
+                id="resource-search-clear"
+                variant="danger-outline"
+                size="sm"
+                phx-click="clear_search"
+              >
+                Clear
+              </.alternera_button>
+            </div>
+
+            <div :if={@grid.mode == :advanced} id="resource-advanced-search">
+              <.advanced_search query={@draft} fields={@fields} collapsed={@advanced_collapsed}>
+                <:action_buttons>
+                  <.alternera_button
+                    id="resource-advanced-run"
+                    size="sm"
+                    phx-click="advanced_search"
+                  >
+                    <.icon name="hero-magnifying-glass" class="w-4 h-4 mr-1" /> Search
+                  </.alternera_button>
+                  <.alternera_button
+                    id="resource-advanced-clear"
+                    variant="danger-outline"
+                    size="sm"
+                    phx-click="clear_search"
+                  >
+                    Clear
+                  </.alternera_button>
+                </:action_buttons>
+              </.advanced_search>
+            </div>
+          </div>
 
           <.callout :if={@list_error} id="resource-list-error" kind={:error}>
             {@list_error}
@@ -164,102 +357,173 @@
             {@page_error}
           </.callout>
 
-          <div class="alternera-card overflow-x-auto">
-            <table id="resource-records" class="alternera-table text-sm">
-              <thead>
-                <tr>
-                  <th :for={field <- @entry.list_fields}>
-                    <button
-                      type="button"
-                      id={"resource-sort-#{field}"}
-                      phx-click="sort"
-                      phx-value-field={field}
-                      class="inline-flex items-center gap-1 uppercase hover:text-gray-900 dark:hover:text-white"
-                    >
-                      {Grid.heading(field)}
-                      <.icon
-                        :if={sort_dir(@grid, to_string(field)) == :asc}
-                        name="hero-chevron-up"
-                        class="w-3 h-3"
-                      />
-                      <.icon
-                        :if={sort_dir(@grid, to_string(field)) == :desc}
-                        name="hero-chevron-down"
-                        class="w-3 h-3"
-                      />
-                    </button>
-                  </th>
-                  <th class="text-right"><span class="sr-only">Actions</span></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr :if={@records == []} id="resource-records-empty">
-                  <td
-                    colspan={length(@entry.list_fields) + 1}
-                    class="text-center text-gray-500 dark:text-gray-300"
+          <%!-- The view: the table's columns, or the tree's grouping. --%>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div :if={@grid.view == :tree} class="flex flex-wrap items-center gap-2">
+              <span class="text-sm text-gray-500 dark:text-gray-300">Organize by:</span>
+              <div
+                id="resource-group-by-keys"
+                phx-hook="SortableGroupBy"
+                class="flex items-center gap-2"
+              >
+                <div
+                  :for={key <- @grid.group_by}
+                  class={[
+                    "group-key-pill inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-full bg-blue-600 text-white",
+                    length(@grid.group_by) > 1 && "drag-handle cursor-grab"
+                  ]}
+                >
+                  <.icon
+                    :if={length(@grid.group_by) > 1}
+                    name="hero-bars-2"
+                    class="w-3 h-3 opacity-60"
+                  />
+                  {Grid.heading(key)}
+                  <button
+                    type="button"
+                    id={"resource-remove-group-key-#{key}"}
+                    phx-click="remove_group_key"
+                    phx-value-key={key}
+                    class="hover:bg-blue-800 rounded-full p-0.5 cursor-pointer"
+                    title={"Stop grouping by #{Grid.heading(key)}"}
                   >
-                    {if @grid.filter, do: "No records match the filter.", else: "No records yet."}
-                  </td>
-                </tr>
-                <tr :for={record <- @records} id={"record-#{record.id}"}>
-                  <td :for={field <- @entry.list_fields} data-field={field}>
-                    {cell(record, field, @ref_labels)}
-                  </td>
-                  <td class="text-right">
-                    <.actions_menu
-                      id={"record-actions-#{record.id}"}
-                      palette_scope={Grid.key_of(@entry, record)}
-                      fixed
-                    >
-                      <:group>
-                        <button
-                          :if={@can_write}
-                          type="button"
-                          id={"record-edit-#{record.id}"}
-                          phx-click="edit_record"
-                          phx-value-id={record.id}
-                          class="alternera-menu-item"
-                        >
-                          <.icon name="hero-pencil-square" class="w-4 h-4 mr-2" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          id={"record-history-#{record.id}"}
-                          phx-click="show_history"
-                          phx-value-id={record.id}
-                          class="alternera-menu-item"
-                        >
-                          <.icon name="hero-clock" class="w-4 h-4 mr-2" /> <span>History</span>
-                        </button>
-                      </:group>
-                      <:group :if={@can_write}>
-                        <button
-                          type="button"
-                          id={"record-delete-#{record.id}"}
-                          phx-click="delete_record"
-                          phx-value-id={record.id}
-                          data-confirm={"Delete #{Grid.key_of(@entry, record)}?"}
-                          class="alternera-menu-item alternera-menu-item-danger"
-                        >
-                          <.icon name="hero-trash" class="w-4 h-4 mr-2" /> <span>Delete</span>
-                        </button>
-                      </:group>
-                    </.actions_menu>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+                    <.icon name="hero-x-mark" class="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+              <form
+                :if={unused_group_keys(@entry, @grid) != []}
+                id="resource-add-group-key-form"
+                phx-change="add_group_key"
+                class="inline"
+              >
+                <select name="key" aria-label="Add a grouping level" class="alternera-input-xs">
+                  <option value="">+ Add level</option>
+                  <option :for={column <- unused_group_keys(@entry, @grid)} value={column.field}>
+                    {column.label}
+                  </option>
+                </select>
+              </form>
+              <button
+                :if={@tree_groups != []}
+                type="button"
+                id="resource-tree-expand-all"
+                phx-click="expand_all_tree"
+                class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+              >
+                <.icon name="hero-chevron-double-down" class="w-3.5 h-3.5" /> Expand all
+              </button>
+              <button
+                :if={MapSet.size(@tree_expanded) > 0}
+                type="button"
+                id="resource-tree-collapse-all"
+                phx-click="collapse_all_tree"
+                class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+              >
+                <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
+              </button>
+            </div>
+            <div :if={@grid.view == :table} class="flex items-center gap-2">
+              <.columns_button table_layout={@table_layout} modified={@table_layout_modified} />
+              <.save_columns_button
+                :if={@table_layout_modified}
+                table_layout={@table_layout}
+                current_user={@current_user}
+              />
+            </div>
+            <div class="flex items-center gap-2">
+              <.view_toggle
+                mode={@grid.view}
+                tree_mode={:tree}
+                event="set_view_mode"
+                id_prefix="resource-view-toggle"
+              />
+            </div>
           </div>
 
-          <.alternera_pagination
-            id="resource-pagination"
-            current_page={@grid.page}
-            total_pages={Grid.total_pages(@count)}
-            total_count={@count}
-            per_page={Grid.per_page()}
-            page_event="page"
-          />
+          <div :if={@grid.view == :table}>
+            <.alternera_expandable_table
+              id="resource-records"
+              rows={@records}
+              row_id={fn record -> Map.get(record, Grid.primary_key(@entry)) end}
+              empty_message={
+                if Grid.searching?(@grid),
+                  do: "No records match the search.",
+                  else: "No records yet."
+              }
+              timezone={@timezone}
+              sort_field={sort_field(@grid)}
+              sort_direction={sort_direction(@grid)}
+              sort_event="sort"
+              layout={TableLayouts.layout_json(@target, @table_columns, @table_fit, @table_fill)}
+              widths_event={TableLayouts.widths_event()}
+            >
+              <:col
+                :let={record}
+                :for={column <- Grid.shown(@entry, @table_columns)}
+                label={column.label}
+                field={column.field}
+                sortable
+              >
+                <span data-field={column.field}>{Grid.cell(record, column.field, @ref_labels)}</span>
+              </:col>
+              <:row_action :let={record}>
+                <div data-no-expand>
+                  <.record_actions
+                    entry={@entry}
+                    record={record}
+                    can_write={@can_write}
+                    prefix="record"
+                  />
+                </div>
+              </:row_action>
+              <:expanded :let={record}>
+                <.alternera_detail_list layout="grid" size="xs" cols={3}>
+                  <:item :for={column <- Grid.columns(@entry)} label={column.label}>
+                    <span class="font-mono break-all">
+                      {Grid.cell(record, column.field, @ref_labels)}
+                    </span>
+                  </:item>
+                </.alternera_detail_list>
+              </:expanded>
+            </.alternera_expandable_table>
+
+            <.alternera_pagination
+              id="resource-pagination"
+              current_page={@grid.page}
+              total_pages={Grid.total_pages(@count)}
+              total_count={@count}
+              per_page={Grid.per_page()}
+              page_event="page"
+            />
+          </div>
+
+          <div :if={@grid.view == :tree} id="resource-tree" class="space-y-1">
+            <.callout :if={@tree_truncated} id="resource-tree-truncated" kind={:info}>
+              The tree shows the first {Tree.limit()} of {@count} records. Narrow the search to
+              see the rest.
+            </.callout>
+            <.alternera_empty_state
+              :if={@records == []}
+              variant="card"
+              icon="hero-magnifying-glass"
+              message={
+                if Grid.searching?(@grid),
+                  do: "No records match the search.",
+                  else: "No records yet."
+              }
+            />
+            <.tree_nodes
+              :if={@records != []}
+              entry={@entry}
+              groups={@tree_groups}
+              records={@tree_records}
+              expanded={@tree_expanded}
+              ref_labels={@ref_labels}
+              can_write={@can_write}
+              depth={0}
+            />
+          </div>
 
           <.alternera_section
             :if={@show_deleted}
@@ -575,6 +839,53 @@
         disabled={Enum.all?(@import.preview.rows, &(&1.errors != []))}
       >
         Import
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+
+  <.columns_modal
+    :if={@entry && @show_columns_modal}
+    table_layouts={@table_layouts}
+    table_layout={@table_layout}
+    default_id={@table_layout_default_id}
+    modified={@table_layout_modified}
+    columns={TableLayouts.dialog_columns(@target, @table_columns, @table_builtin_shown)}
+    save_as={@columns_modal_save_as}
+    fit={@table_fit}
+    fill_key={TableLayouts.fill_key(@target, @table_columns, @table_fill, @table_builtin_shown)}
+    current_user={@current_user}
+    form={@table_layout_form}
+  />
+
+  <%!-- Save a search --%>
+  <.alternera_modal
+    :if={@save_dialog}
+    id="save-search-modal"
+    title={if @save_dialog == :update, do: "Save search", else: "Save search as new"}
+    on_cancel="close_save_search"
+    size="md"
+  >
+    <:body>
+      <.form for={@save_form} id="save-search-form" phx-submit="save_search" class="space-y-3">
+        <.input field={@save_form[:name]} type="text" label="Name" required />
+        <.input field={@save_form[:description]} type="textarea" label="Description" rows="2" />
+        <.input
+          :if={Search.sharing_enabled?()}
+          field={@save_form[:shared]}
+          type="checkbox"
+          label="Share with the tenant's members"
+        />
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          Keeps the search, the sort, the view and its grouping, and the table layout{if @table_layout,
+            do: " \"#{@table_layout.name}\"",
+            else: ""}.
+        </p>
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button variant="secondary" phx-click="close_save_search">Cancel</.alternera_button>
+      <.alternera_button id="save-search-submit" type="submit" form="save-search-form">
+        Save
       </.alternera_button>
     </:actions>
   </.alternera_modal>
