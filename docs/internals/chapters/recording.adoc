@@ -660,7 +660,10 @@ enclosing step's back after a nested one (`put_outside/1`, for a
 script's `pipeline.call`), and sets the outcome's `outside_us` and
 `outside` (the kinds, sorted); a Call or For each step records none of
 its own. A step run in a task of the runner's sends its sum home with
-its count (`note_outside/1`). Each such step also adds to
+its count (`note_outside/1`); a task stopped at its time-out or memory
+limit (`Task.shutdown(task, :brutal_kill)`) sends nothing home, so that
+step's outcome carries no work outside, though the time it ran still
+counts. Each such step also adds to
 `Pipelines.OutsideWork`, two node-wide `:counters` (steps and µs) the
 load-test probe reads. A failed step's outcome keeps no costs, so its
 work outside is lost with its reductions. A dirty NIF (a JSON decode, a
