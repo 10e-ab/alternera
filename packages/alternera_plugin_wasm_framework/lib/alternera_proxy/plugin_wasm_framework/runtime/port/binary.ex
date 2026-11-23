@@ -25,6 +25,9 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
   alias AlterneraProxy.PluginWasmFramework.MemoryLimit
 
   @name "alternera_wasm_host"
+  # The runner's depth limit plus the holder's own call; the package
+  # cannot read the runner, so the proxy's
+  # `test/alternera_proxy/plugins/wasm_host_instances_test.exs` pins the two.
   @instances 9
   @default_keep_resident 2 * 1_048_576
 
