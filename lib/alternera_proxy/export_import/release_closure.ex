@@ -23,6 +23,13 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
   `json_schema` expectations name (`Testing.AssertionSchemas`), so that
   they import with the release.
 
+  `definition_names` names every definition the release pinned, so that
+  the file can name the API versions the release recorded
+  (`PipelineRelease.api_versions`, `Exporter.export_release/2`). A carried
+  definition's document has no `active_version`: importing the file must
+  not move the target's Active versions, which live traffic reads at once
+  without release control; the imported release records its own.
+
   A definition's releases go with it as far as the release saw them: those
   made by its cutoff (`api_releases_as_of`, `Versions.cutoff/2`), so that a
   range picks on the target what it picked at the source. A release never
@@ -64,7 +71,13 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
   release something else than was tested.
   """
   @spec of(map(), [map()]) ::
-          {:ok, %{schemas: [map()], api_definitions: [map()]}} | {:error, term()}
+          {:ok,
+           %{
+             schemas: [map()],
+             api_definitions: [map()],
+             definition_names: %{String.t() => String.t()}
+           }}
+          | {:error, term()}
   def of(release, pipelines) do
     seed = %{
       refs:
@@ -86,7 +99,8 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
       {:ok,
        %{
          schemas: schemas |> Map.values() |> Enum.sort_by(& &1.name) |> Enum.map(&schema_doc/1),
-         api_definitions: definition_docs
+         api_definitions: definition_docs,
+         definition_names: Map.new(heads, &{&1.id, &1.name})
        }}
     end
   end
@@ -368,7 +382,8 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
   defp definition_docs([], _release), do: {:ok, []}
 
   # A reverse site is written by its name and a definition's releases go
-  # with it, as in an archive (`Archive.create_archive/4`).
+  # with it, as in an archive (`Archive.create_archive/4`), without its
+  # Active version (see the moduledoc).
   defp definition_docs(definitions, %{tenant_id: tenant_id} = release) do
     with {:ok, names} <- site_names(tenant_id),
          {:ok, releases} <- releases(definitions, release),
@@ -376,6 +391,7 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosure do
       {:ok,
        definitions
        |> Enum.sort_by(& &1.name)
+       |> Enum.map(&Map.put(&1, :active_version, nil))
        |> Enum.map(
          &ApiDefinitionImport.document(
            &1,

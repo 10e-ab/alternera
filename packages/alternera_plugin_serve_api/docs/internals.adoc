@@ -12,10 +12,11 @@ it through its settings, read by the proxy when the pipeline is prepared.
 `api_definition` is marked `api_definition: :document` in
 `settings_schema/0`. `ApiDefinitions.StepSettings.resolve_settings/4`
 reads the definition as it does for Validate API definition
-(<<validate-api-plugin-definition,The definition in the settings>>): the
-release `api_definition_version` picks (`Versions.resolve/4`, with that
-release's lookup), or with `draft` or none the revision at the identity's
-`schemas` source. It hands that to `StepSettings.document/3` instead of
+(<<validate-api-plugin-definition,The definition in the settings>>): with
+no `api_definition_version` the version it follows
+(`ApiDefinitions.ApiVersions`: Draft, recorded or Active), else the
+release its range picks (`Versions.resolve/4`, with that release's
+lookup), or with `draft` the revision at the identity's `schemas` source. It hands that to `StepSettings.document/3` instead of
 `Compile.compile/2`:
 `ApiDefinitions.OpenApi.merge/3` puts every registry schema the document
 reaches, through the step's schema lookup, under `components.schemas`

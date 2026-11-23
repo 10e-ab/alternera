@@ -65,8 +65,8 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # responses list shows and the agent otherwise worked out from every
     # outer pipeline's text and the sites' settings; about 500 bytes.
     # 206 and 246 on 2026-11-17: set_pipeline_release_control, the
-    # Releases tab's two switches, so a tenant a script or an agent builds
-    # can end under release control with released definitions required;
+    # Releases tab's switches then, so a tenant a script or an agent builds
+    # can end under release control;
     # about 500 bytes. 207 and 247 on 2026-11-18: format_yaml, the
     # schema and API definition editors' Format button, so a schema or a
     # document the agent writes is saved laid out as a person's Format
@@ -88,8 +88,13 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # 300 bytes. masked 200,100 on 2026-11-19: the staleness argument of
     # update_pipeline_test (#785) and generate_api_example (#786) were each
     # measured without the other and merged together 50 bytes over.
-    config_only: %{tools: 162_500, count: 212},
-    masked: %{tools: 200_100, count: 252},
+    # 162,750 and 200,300, 213 and 253 on 2026-11-23:
+    # make_api_definition_version_active, the APIs tab's Make active,
+    # since a pipeline release refuses a step that names an API with no
+    # Active version and the agent otherwise cannot set one; about 250
+    # bytes, with its descriptions cut to the minimum.
+    config_only: %{tools: 162_750, count: 213},
+    masked: %{tools: 200_300, count: 253},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

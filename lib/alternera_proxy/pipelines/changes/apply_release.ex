@@ -21,15 +21,22 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   revision nor moves `updated_at`, which an open editor reads as someone
   else's save.
 
-  A release pins every API definition and registry schema at its stored
-  revision. With the tenant's `release_requires_released_apis` on it reads
-  released ones only: a pipeline it holds that links to a draft
-  (`ApiDefinitions.DraftLinks`) refuses it, and its activation, a
-  rollback aside. It records when it was made (`api_releases_as_of`, a
-  rollback's the release's it goes back to; a ready release's is moved to
-  when it is activated), and live traffic picks among the API definition
-  releases made by then while it is active
-  (`ApiDefinitions.Versions.cutoff/2`). A ready release gets the next minor
+  A release records the Active version of every API definition that has
+  one (`api_versions`, `ApiDefinitions.ApiVersions`; a rollback's those of
+  the release it goes back to, an imported release's those its file
+  recorded, the `:api_versions` argument), which live traffic reads while it is
+  active; an activation keeps what was recorded when the release was
+  made, so an API version made active meanwhile waits for the next
+  release (a ready release that recorded none, made before releases
+  recorded them, takes the Active versions on activation). It uses released API versions only: a pipeline it holds whose
+  step reads a draft, or names an API with no recorded version, refuses
+  it and its activation (`ApiDefinitions.DraftLinks`), a rollback and
+  turning release control on aside. It also pins every API definition and
+  registry schema at its stored revision, and records when it was made
+  (`api_releases_as_of`, a rollback's the release's it goes back to; a
+  ready release's is moved to when it is activated): a step with a
+  version range of its own picks among the API definition releases made
+  by then while it is active (`ApiDefinitions.Versions.cutoff/2`). A ready release gets the next minor
   version unless one is given (`Pipelines.Semver`).
 
   The caches are cleared after the commit
@@ -43,6 +50,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
 
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks
   alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
@@ -101,7 +109,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
          {:ok, number} <- next_number(tenant_id),
          {:ok, set} <- chosen_set(changeset, tenant_id),
          :ok <- Revisions.pin(tenant_id, set),
-         :ok <- no_draft_links(changeset, tenant_id, set),
+         {:ok, api_versions} <- api_versions(changeset, tenant_id),
+         :ok <- no_draft_links(changeset, tenant_id, set, api_versions, activate?),
          {:ok, version} <- version(changeset, tenant_id, activate?),
          {:ok, as_of} <- api_releases_as_of(changeset, tenant_id),
          {:ok, tests} <- pinned_tests(changeset, set, tenant_id),
@@ -116,6 +125,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
       |> Ash.Changeset.force_change_attribute(:pinned_schemas, schemas)
       |> Ash.Changeset.force_change_attribute(:pinned_examples, examples)
       |> Ash.Changeset.force_change_attribute(:pinned_definitions, definitions)
+      |> Ash.Changeset.force_change_attribute(:api_versions, api_versions)
       |> Ash.Changeset.force_change_attribute(:selection, set)
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
       |> Ash.Changeset.force_change_attribute(:pinned_triggers, triggers)
@@ -132,9 +142,10 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
 
     with :ok <- lock(tenant_id),
          :ok <- still_ready(id),
-         # Prepared while the tenant did not require released API
-         # definitions, it is checked again in case it does now.
-         :ok <- DraftLinks.enforce(tenant_id, selection),
+         {:ok, recorded} <- recorded_versions(changeset.data),
+         # Its pipelines are read again at their revisions against the
+         # versions it recorded: an imported release was never checked.
+         :ok <- DraftLinks.check(tenant_id, selection, recorded),
          {:ok, items} <- over_live(selection, tenant_id),
          :ok <- Revisions.pin(tenant_id, items),
          {:ok, tests} <- tests_on_activation(tests, selection, tenant_id) do
@@ -145,6 +156,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
       # made after (`ApiDefinitions.Versions.cutoff/2`).
       |> Ash.Changeset.force_change_attribute(:api_releases_as_of, DateTime.utc_now())
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
+      |> Ash.Changeset.force_change_attribute(:api_versions, recorded)
       |> Ash.Changeset.force_change_attribute(
         :pinned_triggers,
         changeset.data.pinned_triggers || frozen_triggers(selection, tenant_id)
@@ -154,13 +166,51 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     end
   end
 
-  # A rollback goes back to a set a release made before and is never
-  # checked; otherwise `DraftLinks.enforce/2`, which checks only when the
-  # tenant requires released API definitions.
-  defp no_draft_links(changeset, tenant_id, set) do
+  # The versions a ready release recorded; one made before releases
+  # recorded them takes the Active versions now, as a release made now
+  # would, and records them on activation.
+  defp recorded_versions(%{api_versions: %{} = recorded}), do: {:ok, recorded}
+
+  defp recorded_versions(%{tenant_id: tenant_id}) do
+    case ApiVersions.active(tenant_id) do
+      {:ok, versions} -> {:ok, versions}
+      :error -> {:error, :api_versions_unread}
+    end
+  end
+
+  # A rollback goes back to a set a release made before, and turning
+  # release control on releases what is served: neither is checked
+  # (`ApiDefinitions.ApiVersions` says what such a release's definitions
+  # without a recorded version read).
+  # Otherwise the set must use released API versions
+  # (`ApiDefinitions.DraftLinks`).
+  defp no_draft_links(changeset, tenant_id, set, api_versions, activate?) do
+    # `:release`, the only create that activates, is used for those two.
+    if activate? or Ash.Changeset.get_argument(changeset, :from_release_id) != nil,
+      do: :ok,
+      else: DraftLinks.check(tenant_id, set, api_versions)
+  end
+
+  # The Active version of every API definition now, a rollback's
+  # release's, or the ones given (`:api_versions`, an imported release's,
+  # as its file recorded them) (`ApiDefinitions.ApiVersions`).
+  defp api_versions(changeset, tenant_id) do
+    given = Ash.Changeset.get_argument(changeset, :api_versions)
+
     case Ash.Changeset.get_argument(changeset, :from_release_id) do
-      nil -> DraftLinks.enforce(tenant_id, set)
-      _release_id -> :ok
+      nil when is_map(given) ->
+        {:ok, given}
+
+      nil ->
+        case ApiVersions.active(tenant_id) do
+          {:ok, versions} -> {:ok, versions}
+          :error -> {:error, :api_versions_unread}
+        end
+
+      release_id ->
+        with {:ok, versions} <- earlier_pins(release_id, tenant_id, "api_versions") do
+          {:ok, versions || %{}}
+        end
     end
   end
 
@@ -348,6 +398,11 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     )
 
     Ash.Changeset.add_error(changeset, message: DraftLinks.message(messages))
+  end
+
+  defp refuse(changeset, tenant_id, :api_versions_unread) do
+    Logger.error("Refused a release of tenant #{tenant_id}: its API versions could not be read")
+    Ash.Changeset.add_error(changeset, message: "the API versions could not be read; try again")
   end
 
   defp refuse(changeset, tenant_id, {:version_taken, version}) do

@@ -399,20 +399,7 @@ defmodule AlterneraProxy.Plugin.Test do
       when (is_atom(type) or is_binary(type)) and is_binary(message) do
     status = Map.get(extra, :status)
 
-    keys = [
-      :status,
-      :target,
-      :on_purpose,
-      :outputs,
-      :header_vars,
-      :request,
-      :response,
-      :outbound_us,
-      :calls,
-      :retry_after_ms
-    ]
-
-    Map.keys(extra) -- keys == [] and (is_nil(status) or status in 100..599)
+    Map.keys(extra) -- CallAdapter.failure_keys() == [] and (is_nil(status) or status in 100..599)
   end
 
   def stop?(_other), do: false

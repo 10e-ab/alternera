@@ -773,10 +773,53 @@ is not listed, while an entry says `draft`, or while no release of
 `common` matches. Two definitions may depend on different versions of the
 same library: each release holds its own copy.
 
+### Draft, Active and Live
+
+One version of each definition is in use at a time. The APIs list shows
+three things per definition:
+
+- **Draft**: the definition as it is saved, being edited. Preview traffic
+  and pipeline tests check against it, so a new version can be tried
+  before it is released. The list says when the draft has changes that
+  are not in the Active version.
+- **Active**: one release, exactly (`3.0.1`), that you choose with
+  **Make active** on the definition's **Releases** tab. This is the one
+  place to change which version the pipelines use.
+- **Live**: the version live traffic checks against.
+
+A [**Validate API definition**](plugin-validate_api.md) or
+[**Serve API definition**](plugin-serve_api.md) step names the
+definition and no version: it follows these three.
+
+With [release control](pipelines.md#releases) on, a pipeline release
+takes the Active version of every definition and keeps it. Live traffic
+checks against the versions the active pipeline release kept, so making
+another version active changes nothing live until the next pipeline
+release, and rolling back goes back to the versions the older release
+kept. A ready release keeps the versions it took when it was made; one
+made active while it waits goes live with the release after it. The
+release form lists the versions a release will use beside the ones live
+now, and warns when a definition's draft has changes that are not in
+its Active version: the release does not include them.
+
+A pipeline release uses released versions only. It is refused while a
+pipeline it holds names a definition that has no Active version (release
+the definition and make a version active), or has a step that reads
+`draft`. Turning release control on and a rollback are never refused.
+
+Without release control, **Make active** is the switch: live traffic
+checks against the new Active version on its next request. A definition
+with no Active version is checked as it is saved.
+
+Keep each major version as a definition of its own (`Orders API v2`,
+`Orders API v3`), each with its own base path and its own Active
+version, so both can be live side by side.
+
 ### Version ranges
 
-A step that uses a definition or a schema names a version range, and the
-highest release it matches is used:
+A step can name a version of its own, in **Own version**. That is rarely
+needed: it pins the step to a release whatever the Active version is. A
+range picks the highest release it matches:
 
 | Range | Matches |
 | --- | --- |
@@ -786,42 +829,15 @@ highest release it matches is used:
 | `1` or `1.x` | 1.0.0 and later, before 2.0.0 |
 | `1.4` or `1.4.x` | 1.4.0 and later, before 1.5.0 |
 | `*` | any release |
-| `draft` | no release: the definition as it is stored now |
+| `draft` | no release: the definition as it is stored now; a pipeline release refuses it |
 
 A caret range on a version below 1.0.0 is narrower: `^0.4.2` stops before
 0.5.0.
 
-A [**Validate API definition**](plugin-validate_api.md) step names the
-range in **Version**, beside the definition. A
-[stored schema](pipeline-schemas.md#versions-of-a-schema) takes it after
-its name: `registry:shop/Order@^1.4`, which a Validate JSON step's
-**Schema versions** writes for you. Under either field, a definition with
-no releases yet links to itself, so you can release it.
-
-### Releases and pipeline releases
-
-With [release control](pipelines.md#releases) on, a pipeline release
-pins every definition and stored schema as it is stored when the release
-is made. A step that uses one as `draft` (or with no version) reads that
-pinned copy, so saving the definition later changes live traffic only
-with the next release. **Not released** on the Releases tab lists those
-steps before you release.
-
-Turn on **Require released API definitions** on the Releases tab to
-refuse such a release instead: each step must then name a version range,
-so live traffic reads definition releases only. The refusal lists the
-pipelines and steps. A rollback is never refused.
-
-Live traffic then picks among the definition releases that existed when
-the active pipeline release went live. Releasing a new version of a
-definition does not change live traffic; the next pipeline release does,
-and rolling back to an earlier pipeline release goes back to the
-definition releases it used. Preview traffic and pipeline tests use every
-release.
-
-Without release control, a new definition release reaches every step
-whose range matches it on its next request.
-
-A step that still reads `draft` under release control, from a pipeline
-release made before versions existed, reads the revision that release
-pinned.
+A [stored schema](pipeline-schemas.md#versions-of-a-schema) takes a range
+after its name: `registry:shop/Order@^1.4`, which a Validate JSON step's
+**Schema versions** writes for you. Under release control, a range picks
+among the releases that existed when the active pipeline release went
+live; without, a new release reaches every range that matches it on its
+next request. A pipeline release pins every stored schema as it is saved,
+so a schema reference without a version reads that pinned copy.

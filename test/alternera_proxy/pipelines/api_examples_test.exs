@@ -861,6 +861,10 @@ defmodule AlterneraProxy.Pipelines.ApiExamplesTest do
       )
       |> Ash.create!(tenant: ctx.tenant.id)
 
+      # A release refuses a step naming an API with no Active version.
+      {:ok, _version} = Versions.release(ctx.tenant.id, ctx.definition.id, "1.0.0")
+      {:ok, _definition} = ApiDefinition.make_active(ctx.definition, "1.0.0", opts(ctx))
+
       {:ok, release} = Releases.create(ctx.tenant.id, ctx.user, name: "Orders")
       [found | _] = rows(ctx, ctx.definition)
       {:ok, _found} = ApiExample.update(found, %{source: "summary: later\n"}, opts(ctx))

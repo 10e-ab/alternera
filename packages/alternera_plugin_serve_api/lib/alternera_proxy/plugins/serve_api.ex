@@ -6,20 +6,27 @@ defmodule AlterneraProxy.Plugins.ServeApi do
   is served under the pipeline's own sign-in, release control and
   recording, like any other answer.
 
-      %{"api_definition" => "Orders API", "api_definition_version" => "^1.2", "format" => "yaml"}
+      %{"api_definition" => "Orders API", "format" => "yaml"}
 
   The definition is read when the pipeline is prepared, not while it
   runs: `api_definition` is marked `api_definition: :document`
   (`AlterneraProxy.Plugin.schema_field`), so the host hands `init/1` the
-  document of the release `api_definition_version` (a version range)
-  picks, or with `draft` or none the revision the traffic reads (the
-  active pipeline release's pin on live traffic under release control),
-  with every registry schema it reaches under `components.schemas` and
-  its base path as `servers`. A pipeline release refuses a draft link.
-  `init/1` writes the answer's body then, once: JSON here, YAML by the
-  host's writer (`Plugin.Host.write_yaml/1`). The host hands an
-  operation's named examples as a `Jason.OrderedObject` in the order set
-  for them, which both writers keep. Where no tenant is at
+  document of the version the step reads, with every registry schema it
+  reaches under `components.schemas` and its base path as `servers`.
+  With no `api_definition_version` (the usual case) the step follows the
+  definition's versions: preview traffic and pipeline tests read the
+  Draft (the definition as stored), live traffic the Live version (the
+  Active version the active pipeline release recorded under release
+  control, the Active version at once without; for a definition with no
+  Active version, the revision the traffic reads: the stored one, or the
+  active pipeline release's pin under release control).
+  `api_definition_version` is a rare override: a version range (`^1.2`)
+  serves the release it picks, `draft` the revision the traffic reads,
+  which a pipeline release refuses. `init/1` writes the answer's body
+  then, once: JSON here, YAML by the host's writer
+  (`Plugin.Host.write_yaml/1`). The host hands an operation's named
+  examples as a `Jason.OrderedObject` in the order set for them, which
+  both writers keep. Where no tenant is at
   hand (a save's checks, the editor) `init/1` sees the name and checks
   the rest.
 
@@ -156,7 +163,7 @@ defmodule AlterneraProxy.Plugins.ServeApi do
         configurable: false,
         api_definition: :document,
         description:
-          "The name of an API definition on the APIs tab. Which of its versions the step serves is api_definition_version."
+          "The name of an API definition on the APIs tab. Preview traffic and pipeline tests get its draft (the definition as stored); live traffic its Active version: under release control the one the active pipeline release recorded, without release control the Active version as soon as it is made active. api_definition_version overrides this."
       },
       %{
         key: "api_definition_version",
@@ -164,7 +171,7 @@ defmodule AlterneraProxy.Plugins.ServeApi do
         required: false,
         configurable: false,
         description:
-          "The release of the API definition the step serves: a version range (^1.4, ~1.4.2, 1.x, or an exact 1.4.0) picks the highest release it matches; draft, or none, serves the definition as it is stored. A pipeline release refuses a draft link. Under release control, live traffic picks among the releases made before the active pipeline release went live."
+          "Rarely given: the step's own version of the API definition, in place of following its Active version. A version range (^1.4, ~1.4.2, 1.x, or an exact 1.4.0) picks the highest release it matches (under release control, live traffic picks among the releases made before the active pipeline release went live); draft serves the definition as it is stored, which a pipeline release refuses. Empty, the step follows the definition: its draft for preview traffic and pipeline tests, its Active version for live traffic."
       },
       %{
         key: "format",
@@ -188,12 +195,12 @@ defmodule AlterneraProxy.Plugins.ServeApi do
 
   defp version_text(%{"api_definition_version" => version}) when is_binary(version) do
     case String.trim(version) do
-      "" -> " (draft)"
+      "" -> " (Active version)"
       version -> " #{version}"
     end
   end
 
-  defp version_text(_settings), do: " (draft)"
+  defp version_text(_settings), do: " (Active version)"
 
   @impl true
   def raises(_settings), do: ["api_definition_unread"]

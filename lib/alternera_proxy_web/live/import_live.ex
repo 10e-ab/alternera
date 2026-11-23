@@ -760,6 +760,26 @@ defmodule AlterneraProxyWeb.ImportLive do
                 {release_heading(@preview.release)}
               </:title>
               Importing writes its pipelines, and the schemas and API definitions they refer to, as they are in the file and adds a ready release. Nothing goes live until you activate it.
+              <div
+                :if={(@preview[:release_api_versions] || []) != []}
+                id="import-release-api-versions"
+                class="mt-3"
+              >
+                <div class="text-sm font-medium">API versions it uses</div>
+                <ul class="mt-1 space-y-0.5 text-sm">
+                  <li
+                    :for={row <- @preview.release_api_versions}
+                    id={"import-release-api-version-#{row.api_definition}"}
+                    class="flex items-center gap-2"
+                  >
+                    <span>{row.api_definition}</span>
+                    <span class="font-mono">{row.version}</span>
+                    <.alternera_badge :if={!row.available} color="orange">
+                      Not here, left out
+                    </.alternera_badge>
+                  </li>
+                </ul>
+              </div>
               <label
                 id="import-keep-access"
                 class="mt-3 flex items-start gap-2 cursor-pointer"

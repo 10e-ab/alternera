@@ -6,17 +6,19 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
 
     * **API definition** (`api_definition`), picked from the tenant's
       definitions (`api_definitions`, `AlterneraProxy.Plugin.Editor`), with
-      its base path and how many operations it has under it. A stored name
-      no definition has any more stays picked and says so.
-    * **Version** (`api_definition_version`), a version range of the picked
-      definition's releases (`^1.4`, `~1.4.2`, `1.x`, `1.4.0`) or `draft`,
-      suggested from its released versions (`versions`, highest first).
-      Picking a definition while the version is empty fills `^` and its
-      highest release; one with no releases stays on the draft. Under it
-      the releases, or for a definition with none a link to it, and a
-      warning while a definition that has releases is read as a draft,
-      which a pipeline release refuses while the tenant requires released
-      API definitions (`Plugin.Editor.DefinitionVersion`).
+      its base path and how many operations it has under it, and which
+      version the step checks against: the draft while you develop, the
+      Active version (`active_version`) in a release, or, for a definition
+      with no Active version, that one is needed before a pipeline release
+      (with a link to the definition where the page can open it). A
+      stored name no definition has any more stays picked and says so.
+    * **Own version (rare)** (`api_definition_version`), an override left
+      empty as a rule: a version range of the picked definition's releases
+      (`^1.4`, `~1.4.2`, `1.x`, `1.4.0`) or `draft`, suggested from its
+      released versions (`versions`, highest first,
+      `Plugin.Editor.DefinitionVersion.suggestions/1`). Picking a
+      definition sets no version. Under it the newest releases, and a
+      warning while it holds `draft`, which a pipeline release refuses.
     * **Check**, a checkbox per part of the message: Path parameters,
       Query parameters, Headers and Body on a request; Status, Headers and
       Body on a response. Each is on unless stored as `false`, and only
@@ -43,6 +45,9 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
 
   @row_input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
   @select_class "alternera-input-sm"
+
+  # How many released versions the line under Own version names.
+  @shown_versions 5
 
   @request_checks [
     {"path", "Path parameters"},
@@ -87,12 +92,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
         put_settings(socket, Map.delete(settings, "api_definition"))
 
       {"api-definition", definition} when is_binary(definition) ->
-        settings =
-          settings
-          |> Map.put("api_definition", definition)
-          |> default_version(socket.assigns.api_definitions, definition)
-
-        put_settings(socket, settings)
+        put_settings(socket, Map.put(settings, "api_definition", definition))
 
       {"api-definition-version", version} when is_binary(version) ->
         put_settings(socket, put_text(settings, "api_definition_version", version))
@@ -180,18 +180,6 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
     end
   end
 
-  # A definition picked while the version is empty links its highest
-  # release; one with no releases (or none known) stays on the draft.
-  defp default_version(%{"api_definition_version" => _} = settings, _definitions, _name),
-    do: settings
-
-  defp default_version(settings, definitions, name) do
-    case versions(picked(definitions, name)) do
-      [highest | _] -> Map.put(settings, "api_definition_version", "^" <> highest)
-      [] -> settings
-    end
-  end
-
   defp versions(definition), do: DefinitionVersion.versions(definition)
 
   # Only the keys the plugin reads, string keys; a check only as `false`,
@@ -225,6 +213,17 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
 
   defp picked(definitions, name), do: Enum.find(definitions, &(&1.name == name))
 
+  # The step's own version, trimmed, or nil when it follows the API's
+  # Active version (none given).
+  defp own_version(version) when is_binary(version) do
+    case String.trim(version) do
+      "" -> nil
+      version -> if String.downcase(version) == "draft", do: "draft", else: version
+    end
+  end
+
+  defp own_version(_version), do: nil
+
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
@@ -240,7 +239,10 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
         name: name,
         picked: picked,
         version: version,
+        own_version: own_version(version),
         versions: versions,
+        shown_versions: Enum.take(versions, @shown_versions),
+        more_versions: max(length(versions) - @shown_versions, 0),
         version_suggestions: DefinitionVersion.suggestions(versions),
         names: Enum.map(assigns.api_definitions, & &1.name),
         checks: if(side == "response", do: @response_checks, else: @request_checks),
@@ -303,6 +305,37 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
               else: "operations"}
           </p>
           <p
+            :if={@picked && is_nil(@own_version)}
+            id={"#{@prefix}-api-definition-follows"}
+            class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+          >
+            Checks against the draft while you develop.
+            <%= if @picked[:active_version] do %>
+              A release uses the Active version, <span class="font-mono">{@picked.active_version}</span>.
+            <% else %>
+              This API has no Active version yet: release it and make a version active before a pipeline release.
+              <a
+                :if={@picked[:href]}
+                id={"#{@prefix}-api-definition-versions-open"}
+                href={@picked.href}
+                data-workbench-open={@picked[:open_key]}
+                class="text-blue-600 hover:underline dark:text-blue-400"
+              >Open {@picked.name}</a>
+            <% end %>
+          </p>
+          <p
+            :if={@picked && @own_version}
+            id={"#{@prefix}-api-definition-follows"}
+            class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+          >
+            The step's own version, <span class="font-mono">{@own_version}</span>, replaces the API's Active version
+            <%= if @picked[:active_version] do %>
+              (<span class="font-mono">{@picked.active_version}</span>).
+            <% else %>
+              (it has none yet).
+            <% end %>
+          </p>
+          <p
             :if={@name && is_nil(@picked) && @api_definitions != []}
             id={"#{@prefix}-api-definition-missing"}
             class="mt-1 text-xs text-red-600 dark:text-red-400"
@@ -323,14 +356,14 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
             for={"#{@prefix}-api-definition-version"}
             class="block text-xs font-medium text-gray-700 dark:text-gray-300"
           >
-            Version
+            Own version (rare)
           </label>
           <.suggest_input
             id={"#{@prefix}-api-definition-version"}
             name={"#{@prefix}-api-definition-version"}
             value={@version}
             suggestions={@version_suggestions}
-            placeholder="draft"
+            placeholder="Active version"
             spellcheck="false"
             phx-change="change"
             phx-debounce="300"
@@ -339,11 +372,27 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Editor do
             class="alternera-input-sm w-48 font-mono"
             wrapper_class="mt-1"
           />
-          <DefinitionVersion.hints
-            id={"#{@prefix}-api-definition"}
-            definition={@picked}
-            version={@version}
-          />
+          <p
+            id={"#{@prefix}-api-definition-version-help"}
+            class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+          >
+            Leave empty to follow the API's Active version. A range picks a release; draft reads the stored definition and a pipeline release refuses it.
+          </p>
+          <p
+            :if={@versions != []}
+            id={"#{@prefix}-api-definition-versions"}
+            class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+          >
+            Releases: <span class="font-mono">{Enum.join(@shown_versions, ", ")}</span>
+            <span :if={@more_versions > 0}>and {@more_versions} older</span>
+          </p>
+          <p
+            :if={@own_version == "draft"}
+            id={"#{@prefix}-api-definition-version-draft"}
+            class="mt-1 text-xs text-amber-700 dark:text-amber-400"
+          >
+            The step reads the draft for live traffic too, and a pipeline release refuses it. Leave the field empty to follow the Active version.
+          </p>
         </div>
 
         <fieldset>

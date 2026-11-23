@@ -381,4 +381,56 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImportTest do
     results = import!(zip, ctx, :create_or_update)
     refute Enum.any?(results.api_definitions.errors, &(&1 =~ "release"))
   end
+
+  test "the Active version travels and is made active once its release is written", ctx do
+    definition = definition!(ctx.source)
+    {:ok, _release} = Versions.release(ctx.source.id, definition.id, "1.0.0")
+    {:ok, _release} = Versions.release(ctx.source.id, definition.id, "2.0.0")
+
+    {:ok, _definition} =
+      ApiDefinition.make_active(definition, "1.0.0", authorize?: false, tenant: ctx.source.id)
+
+    zip = export!(ctx.source)
+    {:ok, contents} = Archive.extract_archive(zip)
+    assert [%{"active_version" => "1.0.0"}] = contents.api_definitions
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id)
+    assert Enum.any?(preview.warnings, &(&1 =~ "release 1.0.0 becomes its Active version"))
+
+    # A definition new here still has its releases told.
+    assert Enum.any?(
+             preview.warnings,
+             &(&1 =~ "API definition Shop: the file holds releases 2.0.0, 1.0.0; 2 new here")
+           )
+
+    results = import!(zip, ctx, :create_only)
+    assert results.api_definitions.failed == 0, inspect(results.api_definitions.errors)
+    assert list(ApiDefinition, ctx.target)["Shop"].active_version == "1.0.0"
+  end
+
+  test "an Active version the definition has no release of here is left, with a warning",
+       ctx do
+    definition!(ctx.source)
+    {:ok, entries} = ctx.source |> export!() |> :zip.unzip([:memory])
+
+    entries =
+      Enum.map(entries, fn
+        {~c"api_definitions/" ++ _rest = name, yaml} ->
+          {:ok, doc} = YamlElixir.read_from_string(yaml)
+          {name, doc |> Map.put("active_version", "3.0.0") |> Exporter.to_yaml()}
+
+        entry ->
+          entry
+      end)
+
+    {:ok, {_name, zip}} = :zip.create(~c"x.zip", entries, [:memory])
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id)
+    assert Enum.any?(preview.warnings, &(&1 =~ "neither the file nor this tenant has"))
+
+    results = import!(zip, ctx, :create_only)
+    assert results.api_definitions.created == 1
+    assert results.api_definitions.failed == 0
+    assert list(ApiDefinition, ctx.target)["Shop"].active_version == nil
+  end
 end

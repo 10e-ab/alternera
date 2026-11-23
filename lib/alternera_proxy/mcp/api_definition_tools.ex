@@ -32,6 +32,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
@@ -57,16 +58,22 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     action :list_api_definitions, :map do
       description """
       List the tenant's API definitions: name, description, labels,
-      namespace, hosts or reverse site, base path and revision. Documents
-      are left out; get_api_definition reads one, with its title and
-      operation count.
+      namespace, hosts or reverse site, base path, revision, active_version
+      and live_version (what live traffic reads now). Documents are left
+      out; get_api_definition reads one, with its title and operation count.
       """
 
       run fn _input, context ->
         with_context(context, "list_api_definitions", fn tenant_id, opts ->
           case list(tenant_id, opts) do
             {:ok, definitions} ->
-              {:ok, %{api_definitions: Enum.map(definitions, &row/1), count: length(definitions)}}
+              live = live_versions(tenant_id)
+
+              {:ok,
+               %{
+                 api_definitions: Enum.map(definitions, &(&1 |> row() |> with_live(live))),
+                 count: length(definitions)
+               }}
 
             {:error, error} ->
               {:error, "Failed to list API definitions: #{ErrorMessage.detailed(error)}"}
@@ -98,6 +105,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
                 {:ok,
                  definition
                  |> summary()
+                 |> with_live(live_versions(tenant_id))
                  |> Map.merge(%{
                    source: source,
                    missing_schemas: missing,
@@ -573,6 +581,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
                    %{
                      name: definition.name,
                      revision: definition.revision,
+                     active_version: definition.active_version,
                      releases: Enum.map(releases, &release_row/1)
                    },
                    changes_since_newest(tenant_id, definition, releases)
@@ -598,6 +607,24 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
         with_context(context, "release_api_definition", fn tenant_id, opts ->
           with_definition(tenant_id, input.arguments.name, opts, fn definition ->
             release(tenant_id, definition, input.arguments, opts)
+          end)
+        end)
+      end
+    end
+
+    action :make_api_definition_version_active, :map do
+      description "Make one of an API definition's releases its Active version, which steps naming the API read: live at once without release control, else from the next pipeline release."
+
+      argument :name, :string, allow_nil?: false, description: "The definition's name"
+
+      argument :version, :string,
+        allow_nil?: false,
+        description: "An exact release, MAJOR.MINOR.PATCH"
+
+      run fn input, context ->
+        with_context(context, "make_api_definition_version_active", fn tenant_id, opts ->
+          with_definition(tenant_id, input.arguments.name, opts, fn definition ->
+            make_active(tenant_id, definition, input.arguments.version, opts)
           end)
         end)
       end
@@ -651,6 +678,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
              :add_pipeline_to_api_definition,
              :apply_api_definition_drift_fixes,
              :release_api_definition,
+             :make_api_definition_version_active,
              :delete_api_definition
            ]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
@@ -755,6 +783,39 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     end
   end
 
+  defp make_active(tenant_id, definition, version, opts) do
+    case ApiDefinition.make_active(definition, String.trim(version), opts) do
+      {:ok, saved} ->
+        {:ok,
+         %{
+           name: saved.name,
+           active_version: saved.active_version,
+           live_version: Map.get(live_versions(tenant_id) || %{}, saved.id)
+         }}
+
+      {:error, error} ->
+        Logger.warning(
+          "MCP make_api_definition_version_active: #{definition.name} not changed: " <>
+            inspect(error)
+        )
+
+        {:error, "The Active version was not changed: #{ErrorMessage.detailed(error)}"}
+    end
+  end
+
+  # What live traffic reads now, definition id => version
+  # (`ApiVersions.live/1`); nil when it cannot be read (logged there) or
+  # reads none.
+  defp live_versions(tenant_id) do
+    case ApiVersions.live(tenant_id) do
+      {:ok, versions} -> versions || %{}
+      :error -> nil
+    end
+  end
+
+  defp with_live(row, nil), do: row
+  defp with_live(row, live), do: Map.put(row, :live_version, Map.get(live, row.id))
+
   # Whether a release made now would differ from the highest one: the
   # definition's revision alone misses a schema of its namespace changed in
   # the registry and a dependency's new release (`Versions.changes_since/2`).
@@ -852,7 +913,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
   # The list leaves the document, its YAML text and the pinned schema
   # revisions unread: get_api_definition reads them.
   @listed ~w(id tenant_id name description labels namespace hosts reverse_site_id base_path
-             revision updated_at)a
+             revision active_version updated_at)a
 
   defp list(tenant_id, opts) do
     query = Ash.Query.select(ApiDefinition, @listed)
@@ -954,6 +1015,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       reverse_site_id: definition.reverse_site_id,
       base_path: definition.base_path,
       revision: definition.revision,
+      active_version: definition.active_version,
       updated_at: definition.updated_at
     }
   end

@@ -14,10 +14,10 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
       actions' policies, then the resources' through the actor).
     * **Release control.** Activating and a preview token need it on, as the
       tab offers them only then: without it a save is live already, and turning
-      it off revokes the token anyway. `set_control/2` switches it, and
-      whether a release needs released API definitions, as the tab's two
-      switches do, so a tenant built by a script can end released; turning
-      it on releases what is served first, so traffic does not change.
+      it off revokes the token anyway. `set_control/2` switches it, as the
+      tab's switch does, so a tenant built by a script can end released;
+      turning it on releases what is served first, so traffic does not
+      change.
     * **Masking.** `export/2` holds recorded values, shown under the caller's
       `MaskingAccess.scope/2`. The token is shown once, by `new_preview_token/2`;
       only its hash is stored.
@@ -27,8 +27,8 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   require Logger
 
   alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Releases
@@ -43,7 +43,8 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   def list(_args, context) do
     with {:ok, releases} <- Releases.list(context.tenant, context.actor) do
       current = current_id(releases)
-      views = Enum.map(releases, &view(&1, current))
+      names = api_names(context.tenant)
+      views = Enum.map(releases, &view(&1, current, names))
       {:ok, %{releases: views, count: length(views)}}
     end
   end
@@ -60,7 +61,8 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     with {:ok, %{releases: releases}} <- list(%{}, context),
          {:ok, release} <- Releases.get(context.tenant, id, context.actor),
          {:ok, items, unseen} <- Releases.variable_check(release) do
-      shown = Enum.find(releases, &(&1.id == id)) || view(release, nil)
+      shown =
+        Enum.find(releases, &(&1.id == id)) || view(release, nil, api_names(context.tenant))
 
       {:ok,
        Map.merge(shown, %{
@@ -90,7 +92,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     opts = args |> Map.take([:pipeline_ids, :version, :name, :note]) |> Map.to_list()
 
     with {:ok, release} <- Releases.create(context.tenant, context.actor, opts) do
-      {:ok, view(release, nil)}
+      {:ok, view(release, nil, api_names(release.tenant_id))}
     end
   end
 
@@ -106,7 +108,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     with {:ok, tenant} <- controlled_tenant(context) do
       case Releases.activate(tenant, id, context.actor) do
         {:ok, release} ->
-          {:ok, view(release, release.id)}
+          {:ok, view(release, release.id, api_names(release.tenant_id))}
 
         {:error, {:missing_variables, missing}} ->
           {:error,
@@ -174,87 +176,23 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   end
 
   @doc """
-  Switches release control and whether a release needs released API
-  definitions (`Releases.turn_on/2`, `turn_off/2`,
-  `require_released_apis/3`), each only when given and different from now.
-  The release that turning control on makes is checked for draft links
-  when released definitions are required, so the order follows the
-  request: a requirement being turned off goes first, one being turned on
-  goes last, and that release pins what is served, drafts included.
-
-  The two are separate writes. When the second fails after the first went
-  through, the error says what was changed. Answers both switches as they
-  are after, and `release`, the active release, while release control is on.
+  Switches release control (`Releases.turn_on/2`, `turn_off/2`) when
+  `release_control` is given and differs from now. Answers the switch as
+  it is after, and `release`, the active release, while it is on.
   """
   @spec set_control(map(), map()) :: result()
   def set_control(args, context) do
-    control = Map.get(args, :release_control)
-    required = Map.get(args, :require_released_apis)
-
-    steps =
-      if required == false,
-        do: [{:required, required}, {:control, control}],
-        else: [{:control, control}, {:required, required}]
-
     with {:ok, tenant} <- tenant(context),
-         {:ok, tenant} <- switch_in_order(tenant, steps, [], context),
+         {:ok, tenant} <- switch(tenant, Map.get(args, :release_control), context),
          {:ok, active} <- active_release(tenant, context) do
-      {:ok,
-       %{
-         release_control: tenant.release_control,
-         require_released_apis: tenant.release_requires_released_apis,
-         release: active
-       }}
+      {:ok, %{release_control: tenant.release_control, release: active}}
     end
   end
 
-  defp switch_in_order(tenant, [], _done, _context), do: {:ok, tenant}
-
-  defp switch_in_order(tenant, [step | rest], done, context) do
-    case switch(tenant, step, context) do
-      {:ok, ^tenant} ->
-        switch_in_order(tenant, rest, done, context)
-
-      {:ok, switched} ->
-        switch_in_order(switched, rest, [step | done], context)
-
-      {:error, error} when done == [] ->
-        {:error, error}
-
-      {:error, error} ->
-        Logger.error(
-          "Release control of tenant #{tenant.id} changed only in part " <>
-            "(#{Enum.map_join(done, ", ", &done_text/1)}): #{inspect(error)}"
-        )
-
-        {:error,
-         InvalidArgument.exception(
-           field: step_field(step),
-           message:
-             "#{Enum.map_join(done, " and ", &done_text/1)}, but then: " <>
-               ErrorMessage.detailed(error)
-         )}
-    end
-  end
-
-  defp switch(%{release_control: same} = tenant, {:control, same}, _context), do: {:ok, tenant}
-  defp switch(tenant, {_which, nil}, _context), do: {:ok, tenant}
-  defp switch(tenant, {:control, true}, context), do: Releases.turn_on(tenant, context.actor)
-  defp switch(tenant, {:control, false}, context), do: Releases.turn_off(tenant, context.actor)
-
-  defp switch(%{release_requires_released_apis: same} = tenant, {:required, same}, _context),
-    do: {:ok, tenant}
-
-  defp switch(tenant, {:required, required}, context),
-    do: Releases.require_released_apis(tenant, required, context.actor)
-
-  defp step_field({:control, _on}), do: :release_control
-  defp step_field({:required, _on}), do: :require_released_apis
-
-  defp done_text({:control, true}), do: "release control was turned on"
-  defp done_text({:control, false}), do: "release control was turned off"
-  defp done_text({:required, true}), do: "released API definitions were required"
-  defp done_text({:required, false}), do: "released API definitions were no longer required"
+  defp switch(tenant, nil, _context), do: {:ok, tenant}
+  defp switch(%{release_control: same} = tenant, same, _context), do: {:ok, tenant}
+  defp switch(tenant, true, context), do: Releases.turn_on(tenant, context.actor)
+  defp switch(tenant, false, context), do: Releases.turn_off(tenant, context.actor)
 
   # The release activated last, as `list/2` and the Releases tab call the
   # active one, read alone. By `activated_at`, not `number`: a ready
@@ -272,7 +210,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
         {:ok, nil}
 
       {:ok, release} ->
-        {:ok, view(release, release.id)}
+        {:ok, view(release, release.id, api_names(release.tenant_id))}
 
       {:error, error} = failed ->
         Logger.error(
@@ -326,7 +264,16 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     end
   end
 
-  defp view(release, current) do
+  # The definitions' names, to name a release's API versions by; a failed
+  # read (logged) names them by id.
+  defp api_names(tenant_id) do
+    case ApiVersions.names(tenant_id) do
+      {:ok, names} -> names
+      :error -> %{}
+    end
+  end
+
+  defp view(release, current, names) do
     %{
       id: release.id,
       number: release.number,
@@ -336,6 +283,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
       state: state(release, current),
       selection: release.selection,
       items: release.items,
+      api_versions: ApiVersions.named(release.api_versions, names),
       activated_at: release.activated_at,
       imported_from: release.imported_from,
       created_by_id: release.created_by_id,

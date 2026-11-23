@@ -14,15 +14,21 @@ read by the proxy when the pipeline is prepared.
 `Runner.Prepare.load/3` hands such a field to
 `ApiDefinitions.StepSettings.resolve_settings/4` after the registry
 references (`SchemaRegistry.resolve_settings/3`): the name is read
-(`ApiDefinition` by tenant and name). With a range in
-`api_definition_version` the release it picks is compiled
+(`ApiDefinition` by tenant and name). With no `api_definition_version`,
+the usual case, the step follows the definition's versions
+(`ApiDefinitions.ApiVersions`): the stored row (the Draft) for `:newest`
+traffic, or the version a ready release aimed at by the preview recorded;
+for `:live` traffic the release of the version the active pipeline
+release recorded, or the Active version without release control. With a
+range there, the release it picks is compiled
 (`ApiDefinitions.Versions.resolve/4`, its `schemas` as the lookup, its
-`version` in the compiled form); with `draft` or none, at the identity's
-`schemas` source, `:newest` the stored row, `:live` the active release's pin
+`version` in the compiled form); with `draft`, or with no version where
+the definition has none to follow, at the identity's `schemas` source,
+`:newest` the stored row, `:live` the active release's pin
 (`ApiDefinitions.pinned/1`, `revision_snapshot/3`; a definition the release
 does not pin fails the preparation) or the stored row without release
-control, and compiled by `ApiDefinitions.Compile.compile/2` with the
-step's schema lookup. The compiled form is `%{"name", "revision",
+control, compiled by `ApiDefinitions.Compile.compile/2` with the step's
+schema lookup. The compiled form is `%{"name", "revision",
 "version", "base_path", "operations"}`, the operations carrying their path, query,
 header and cookie parameters (the path item's merged under the
 operation's by `in` and name, OpenAPI's ignored headers left out, `style`

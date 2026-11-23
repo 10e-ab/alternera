@@ -6452,13 +6452,10 @@ History draws on the canvas.
 (`/tenants/:tenant_id/pipeline-releases`, `PipelineRelease`'s generic actions)
 and MCP (`Mcp.PipelinesTools`). A write needs a tenant admin. It refuses Activate
 and a new token without release control. `ReleaseApi.set_control/2`
-(`POST …/control`, `set_pipeline_release_control`) switches release control and
-`release_requires_released_apis` as the tab's two switches do, each only when
-given and different. The release that turning release control on makes is
-checked for draft links while released definitions are required, so a
-requirement being turned off is switched first and one being turned on last.
-The two are separate writes; when the second fails after the first, the error
-names what was changed.
+(`POST …/control`, `set_pipeline_release_control`) switches release control as
+the tab's switch does, only when given and different. Each release it answers
+carries `api_versions`, the API versions it recorded by definition name
+(`ApiDefinitions.ApiVersions.named/2`).
 The active release in its answers is the one activated last (latest
 `activated_at`), as on the Releases tab, not the highest number: a ready
 release activated after a newer one is the live one.
@@ -6487,12 +6484,12 @@ broadcasts `{:release_settings_changed, tenant_id, node}` on `pipelines:releases
 and each other node's `Pipelines.Engine` reads the tenant into its cache
 (`Releases.reload_settings/1`), so a revoked token does not wait for the
 periodic reload. The Pipelines page listens on the same topic for its own
-tenant: an open Releases tab reads its switches again
+tenant: an open Releases tab reads its Release control switch again
 (`ReleasesTab.update/2` with `settings_changed: :settings`), and everything
 again on a release made live anywhere (`{:pipelines_released, tenant_id}`
-on `pipelines:<tenant_id>`, `settings_changed: :released`). Its switches send the
-state they ask for, which the handler compares with the tenant read afresh,
-so a switch drawn before the API or an agent turned control on does not
+on `pipelines:<tenant_id>`, `settings_changed: :released`). The switch sends
+the state it asks for, which the handler compares with the tenant read
+afresh, so a switch drawn before the API or an agent turned control on does not
 make a second release. A proxy user in `release_preview_proxy_user_ids`
 qualifies without a token, and so does a value from
 `Releases.replay_pass/1`: `replay.` and a single-use `InternalAuth` token
@@ -6556,7 +6553,16 @@ document shapes (`Exporter.export_schema/1`,
 `ApiDefinitionImport.document/3` with the definition's releases made by
 the release's cutoff, `coalesce(api_releases_as_of, inserted_at)` as
 `Versions.cutoff/2` reads it, so a range picks on the target what it
-picked at the source). It walks from the pipelines breadth first: the
+picked at the source; without its `active_version`, so the import does
+not move the target's, which live traffic reads at once without release
+control). The release's
+own document carries `api_versions`, `[%{api_definition: name, version}]`
+from its recorded map by the names it pinned (`definition_names`). An
+import maps the names to the target's definitions, keeps a version only
+when the target holds that release (the rest logged and shown as left
+out in the preview), and passes them to `Releases.create/3` as
+`api_versions`, which `ApplyRelease` records in place of the Active
+versions. It walks from the pipelines breadth first: the
 registry references of their schema steps (`UsedBy.schema_steps/1`) and
 declared parameters, the definitions their steps name
 (`StepSettings.named_definitions/1`), the references in those
@@ -7035,7 +7041,7 @@ registry schema the document reaches, transitively
 (`ApiDefinitions.record_schema_revisions/2`). `Changes.ApplyRelease` pins
 every definition's revision in `PipelineRelease.pinned_definitions`
 (`ApiDefinitions.current_revisions/1`, or a rollback's release's pins),
-as it pins schemas; `ApiDefinitions.pinned/1` reads the active release's,
+as it pins schemas, and its Active version in `api_versions` (below); `ApiDefinitions.pinned/1` reads the active release's,
 and `revision_snapshot/3` the pinned revision's row from the versions.
 A write broadcasts `{:api_definitions_changed, tenant_id}` on
 `ApiDefinitions.topic/1` (`ApiDefinitions.saved/1`), which first drops
@@ -7382,21 +7388,36 @@ activated (a pipeline added to it since may name a definition release
 made after it was prepared), and copies the rolled-back release's on a
 rollback.
 
-`Changes.ApplyRelease` (and `Changes.EditSelection` for pipelines added)
-calls `ApiDefinitions.DraftLinks.enforce/2`, which, when the tenant's
-`release_requires_released_apis` is true (read from the row under the
-release lock, not from `SettingsCache`), refuses a set in which a
-pipeline at its revision links to a draft (`DraftLinks.check/2`): a step
-whose definition field has no `<key>_version` or `draft`, or a registry
-reference without a version or with `@draft` in a step's schema field or
-a `json` parameter's schema. When it is false (the default) the set is
-taken, and a draft link reads the revision the release pins in
-`pinned_definitions` and `pinned_schemas`. Activating a ready release
-calls `enforce/2` on its selection again, so one prepared while the
-setting was off is refused once it is on. A rollback is not checked.
-`ReleasesTab` lists the ticked pipelines' draft links before a release
-from `DraftLinks.by_pipeline/2`, read again only when the unreleased
-revisions change. A ready release made without a `version` gets
+Each API definition has an Active version (`ApiDefinition.active_version`),
+one of its releases exactly, set by the `make_active` action
+(`ApiDefinitions.ActiveVersion` trims the version and refuses one the
+definition has no release of, and nil). `make_active` keeps `updated_at`:
+it is not a save of the definition, so an editor's Save made against the
+row as read (`expected_updated_at`) still goes. `Changes.ApplyRelease`
+records in `PipelineRelease.api_versions` the Active version of every
+definition that has one (`ApiVersions.active/1`), or a rollback's
+release's; activating a ready release keeps what it recorded, so a
+version made active meanwhile waits for the next release. A ready release
+that recorded none (made before releases recorded them) takes the Active
+versions on activation and records them.
+`Changes.EditSelection` keeps a ready release's recorded versions and adds
+the Active version of a definition it recorded none of. A release
+(`:prepare`), its activation and a pipeline added to it are refused
+through `ApiDefinitions.DraftLinks.check/3` when a pipeline they hold, at
+its revision, has a step whose own version (`<key>_version`) is `draft`, or
+that gives no version and names a definition with no version among those
+the release records. `:release`, the create that goes live at once
+(turning release control on, a rollback), is not checked. Registry
+references without a version are not refused: the release pins every
+schema at its stored revision. `ReleasesTab` lists the ticked pipelines'
+refusals before a release from `DraftLinks.by_pipeline/3`, read again only
+when the unreleased revisions or the Active versions change, and the
+versions a release made now records beside the live ones, from
+`ApiVersions.overview/1` once per load, warning for each definition whose
+draft holds changes its Active version does not (`Versions.changes_since/2`
+against `Versions.contents/3`; the tenant-wide reads, `Versions.shared/1`,
+and the Active releases are read once for all the definitions). A
+ready release made without a `version` gets
 `Semver.next(versions, :minor)` of the tenant's; one made live at once
 (`:release`) has none unless given; an imported release whose version is
 taken gets the next minor, anyone else's is refused.
@@ -7411,14 +7432,25 @@ A pipeline's save (`Changes.ValidateSections`, `step_errors/3`) refuses a
 field that is not a name, or names no definition of the tenant; an
 import checks only the first, since its definitions are written before its
 pipelines. `Runner.Prepare.load/3`, after the registry references, calls
-`resolve_settings/4`: the definition read by name; with a range in the
-setting beside the field (`StepSettings.version_key/1`,
-`api_definition_version`), the release `Versions.resolve/4` picks, compiled
+`resolve_settings/4`: the definition read by name, then what the setting
+beside the field (`StepSettings.version_key/1`, `api_definition_version`)
+says. A range there picks the release `Versions.resolve/4` gives, compiled
 with a lookup of that release's `schemas` (`Versions.lookup/1`) and its
-`version` in the result; with `draft` or none, the stored row for
-`:newest` traffic and, for `:live` traffic under release control, the
-active release's pin (`pinned/1`, `revision_snapshot/3`; a definition the
-release did not pin fails the step's preparation). The save check also
+`version` in the result; `draft` reads the stored row for `:newest`
+traffic and, for `:live` traffic under release control, the active
+release's pin (`pinned/1`, `revision_snapshot/3`; a definition the
+release did not pin fails the step's preparation). With no version the
+step follows the definition's versions (`ApiDefinitions.ApiVersions`):
+`:newest` traffic reads the stored row (the Draft), or, when the identity
+carries `:api_versions` (a preview aimed at a ready release, which
+`Engine` takes from the same read of that release as its pipelines,
+`Releases.preview_set/1`, and keys its prepared candidates by), the
+release of the version recorded there; `:live` traffic reads the release
+of the version `ApiVersions.live/1` gives, the active pipeline release's
+`api_versions` under release control and the Active versions without.
+`Engine` reads that once per build of the live list and passes it in the
+identity as `:api_versions`; a step prepared without it reads it itself. An exact version reads its release whatever the
+cutoff. A definition with no version there reads what `draft` reads. The save check also
 refuses a version that is neither `draft` nor a range, and a range no
 release of the named definition matches (not on an import). `ApiDefinitions.Compile`
 turns it into what the step checks: per operation the path-item and

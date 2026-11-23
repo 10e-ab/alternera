@@ -113,7 +113,16 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       email, or "import" / "system" without a user), when, its notes, the
       dependency versions it took and how many schemas it holds. A line
       says whether the stored revision has changes since the newest
-      release. Writers get a Release form: the version, prefilled with the
+      release. The definition's Active version (`active_version`) is
+      marked Active, and the version live traffic reads
+      (`ApiDefinitions.ApiVersions.live/1`) Live; a line above the list
+      names the Active version, or says there is none yet. Writers get
+      Make active on every other release (`ApiDefinition.make_active/3`,
+      after a confirm that says what it does to live traffic: under
+      release control it goes live with the next pipeline release, without
+      it live traffic checks against it at once), disabled while the tab
+      has unsaved changes, since the write moves the stored row on; a
+      refusal shows above the list. Writers get a Release form: the version, prefilled with the
       next minor (`Semver.next/2`) and set by Patch / Minor / Major, and
       notes; above it, what a release made now would take and hold, or why
       it would be refused (`Versions.contents/2`). While the tab has
@@ -159,8 +168,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Mcp.DriftFixes
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.AddPipeline
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
@@ -625,7 +636,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       # The Docs sub-tab's releases to pick from, and the one picked (nil:
       # the saved definition), kept across a save.
       docs_versions: Map.get(keep, :docs_versions, []),
-      docs_version: Map.get(keep, :docs_version)
+      docs_version: Map.get(keep, :docs_version),
+      # The last refusal of Make active, shown above the list.
+      active_error: nil
     }
 
     state = state |> Map.put(:draft, Map.get(keep, :draft)) |> with_report()
@@ -690,7 +703,22 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           {:error, message}
       end
 
-    %{list: list, by: released_by(list), preview: preview}
+    %{
+      list: list,
+      by: released_by(list),
+      preview: preview,
+      live: live_version(tenant_id, definition.id)
+    }
+  end
+
+  # The version live traffic reads for the definition (`ApiVersions.live/1`):
+  # nil when it reads no release, `:error` when that could not be read
+  # (logged by `live/1`).
+  defp live_version(tenant_id, definition_id) do
+    case ApiVersions.live(tenant_id) do
+      {:ok, versions} -> Map.get(versions || %{}, definition_id)
+      :error -> :error
+    end
   end
 
   # How a release now would differ from the highest one (`[]` with none).
@@ -1356,6 +1384,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     })
   end
 
+  # Make active: one of the definition's releases becomes its Active
+  # version (`ApiDefinition.make_active/3`).
+  def handle_event("make_active", %{"version" => version}, socket) do
+    with_write(socket, "make an API version active", &make_active(&1, version))
+  end
+
+  def handle_event("dismiss_active_error", _params, socket),
+    do: push_state(socket, %{socket.assigns.state | active_error: nil})
+
   def handle_event("release", %{"release" => params}, socket) do
     state = %{socket.assigns.state | release_form: release_form_of(params)}
     socket = assign(socket, :state, state)
@@ -2010,8 +2047,11 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # once read, is read again.
   defp after_write_elsewhere(state, user) do
     case ApiDefinitionForm.get(state.definition.id, state.tenant_id, user) do
-      {:ok, %{updated_at: updated_at}} when updated_at == state.definition.updated_at ->
-        refresh_releases(state, user)
+      # Only the Active version may have moved (`make_active` keeps
+      # `updated_at`): it is taken in with the Releases list.
+      {:ok, %{updated_at: updated_at} = stored} when updated_at == state.definition.updated_at ->
+        definition = %{state.definition | active_version: stored.active_version}
+        refresh_releases(%{state | definition: definition}, user)
 
       {:ok, definition} ->
         moved_elsewhere(state, definition, user)
@@ -2658,6 +2698,60 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   defp unsaved_release_message,
     do: "Save or discard your changes first: a release is made from the saved definition."
+
+  # Makes `version` the definition's Active version. It waits for unsaved
+  # changes, as Release does, so that what the tab shows is the saved
+  # definition the release belongs to. The write keeps `updated_at`
+  # (`ApiDefinition`'s `make_active`), so a Save elsewhere is not refused;
+  # the row's new `active_version` is taken in, and the write's own
+  # broadcast reads only the Releases list again.
+  defp make_active(socket, version) do
+    %{current_user: user} = socket.assigns
+    state = socket.assigns.state
+    definition = state.definition
+
+    if dirty?(state) do
+      Logger.warning(
+        "#{@log} making #{version} active on API definition #{definition.id} refused for " <>
+          "#{user_id(user)}: the tab has unsaved changes"
+      )
+
+      push_state(socket, %{state | active_error: unsaved_active_message()})
+    else
+      case ApiDefinition.make_active(definition, version, actor: user, tenant: state.tenant_id) do
+        {:ok, updated} ->
+          definition = %{
+            definition
+            | active_version: updated.active_version,
+              updated_at: updated.updated_at
+          }
+
+          state = with_releases(%{state | definition: definition, active_error: nil}, user)
+
+          push_state(socket, state, [
+            {:notify, :success, "#{updated.active_version} is the Active version"}
+          ])
+
+        {:error, error} ->
+          Logger.error(
+            "#{@log} making #{version} active on API definition #{definition.id} failed for " <>
+              "#{user_id(user)}: #{inspect(error)}"
+          )
+
+          push_state(socket, %{
+            state
+            | active_error: AlterneraProxy.ErrorMessage.human(error)
+          })
+      end
+    end
+  end
+
+  defp unsaved_active_message,
+    do: "Save or discard your changes first: making a version active writes the definition."
+
+  # What making a version active does to live traffic.
+  defp make_active_effect(true), do: "Goes live with the next pipeline release."
+  defp make_active_effect(false), do: "Live traffic checks against it at once."
 
   # ---- Re-import ----
 
@@ -4073,6 +4167,49 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
             No releases yet.
           </p>
 
+          <p
+            :if={list != []}
+            id={@dom_prefix <> "api-definition-active-status"}
+            class="text-sm text-gray-600 dark:text-gray-300"
+          >
+            <%= if @state.definition.active_version do %>
+              Active version <span class="font-mono">{@state.definition.active_version}</span>:
+              what the next pipeline release takes{if @state.release_control?,
+                do: ".",
+                else: ", and what live traffic checks against."}
+            <% else %>
+              No Active version yet: make a release active before a pipeline release holds a pipeline that names {@state.definition.name}.
+            <% end %>
+            <span :if={@state.can_write?} id={@dom_prefix <> "api-definition-make-active-effect"}>
+              Making a version active: {make_active_effect(@state.release_control?)}
+            </span>
+          </p>
+          <.callout
+            :if={releases.live == :error}
+            id={@dom_prefix <> "api-definition-live-unread"}
+            kind={:warning}
+            size={:sm}
+          >
+            The version live traffic reads could not be read.
+          </.callout>
+          <.callout
+            :if={@state.active_error}
+            id={@dom_prefix <> "api-definition-active-error"}
+            kind={:error}
+            size={:sm}
+          >
+            {@state.active_error}
+            <button
+              type="button"
+              id={@dom_prefix <> "api-definition-active-error-dismiss"}
+              phx-click="dismiss_active_error"
+              phx-target={@myself}
+              class="ml-2 underline"
+            >
+              Dismiss
+            </button>
+          </.callout>
+
           <div :if={list != []} class="alternera-card overflow-x-auto">
             <table
               id={@dom_prefix <> "api-definition-releases-table"}
@@ -4087,6 +4224,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                   <th>Notes</th>
                   <th>Dependencies</th>
                   <th class="text-right">Schemas</th>
+                  <th :if={@state.can_write?}><span class="sr-only">Make active</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -4094,7 +4232,27 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                   :for={release <- list}
                   id={@dom_prefix <> "api-definition-release-#{release.id}"}
                 >
-                  <td class="whitespace-nowrap font-mono">{release.version}</td>
+                  <td class="whitespace-nowrap">
+                    <span class="font-mono">{release.version}</span>
+                    <.alternera_badge
+                      :if={release.version == @state.definition.active_version}
+                      id={@dom_prefix <> "api-definition-release-active-#{release.id}"}
+                      color="blue"
+                      variant="small"
+                      title="The Active version: what the next pipeline release takes"
+                    >
+                      Active
+                    </.alternera_badge>
+                    <.alternera_badge
+                      :if={release.version == releases.live}
+                      id={@dom_prefix <> "api-definition-release-live-#{release.id}"}
+                      color="emerald"
+                      variant="small"
+                      title="The version live traffic checks against"
+                    >
+                      Live
+                    </.alternera_badge>
+                  </td>
                   <td class="whitespace-nowrap tabular-nums">revision {release.revision}</td>
                   <td
                     id={@dom_prefix <> "api-definition-release-by-#{release.id}"}
@@ -4119,6 +4277,24 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                     class="text-right tabular-nums"
                   >
                     {map_size(release.schemas || %{})}
+                  </td>
+                  <td :if={@state.can_write?} class="whitespace-nowrap text-right">
+                    <.alternera_button
+                      :if={release.version != @state.definition.active_version}
+                      id={@dom_prefix <> "api-definition-make-active-#{release.id}"}
+                      variant="outline"
+                      size="xs"
+                      disabled={@dirty?}
+                      phx-click="make_active"
+                      phx-value-version={release.version}
+                      phx-target={@myself}
+                      data-confirm={
+                        "Make #{release.version} the Active version of #{@state.definition.name}? " <>
+                          make_active_effect(@state.release_control?)
+                      }
+                    >
+                      Make active
+                    </.alternera_button>
                   </td>
                 </tr>
               </tbody>

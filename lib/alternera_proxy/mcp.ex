@@ -619,7 +619,7 @@ defmodule AlterneraProxy.Mcp do
          AlterneraProxy.Mcp.PipelinesTools,
          :set_pipeline_release_control do
       description """
-      Switch release control, and whether a release needs released API definitions and schemas, as the Releases tab's switches do; give either or both. Turning control on releases what is served now; off, what is stored goes live. The same as POST /tenants/:tenant_id/pipeline-releases/control.
+      Switch release control on or off, as the Releases tab's switch does. Turning control on releases what is served now; off, what is stored goes live. The same as POST /tenants/:tenant_id/pipeline-releases/control.
       """
     end
 
@@ -1332,6 +1332,12 @@ defmodule AlterneraProxy.Mcp do
          AlterneraProxy.Mcp.ApiDefinitionTools,
          :release_api_definition do
       description "Release an API definition as stored under a new MAJOR.MINOR.PATCH version."
+    end
+
+    tool :make_api_definition_version_active,
+         AlterneraProxy.Mcp.ApiDefinitionTools,
+         :make_api_definition_version_active do
+      description "Make a release of an API definition its Active version."
     end
 
     tool :delete_api_definition, AlterneraProxy.Mcp.ApiDefinitionTools, :delete_api_definition do

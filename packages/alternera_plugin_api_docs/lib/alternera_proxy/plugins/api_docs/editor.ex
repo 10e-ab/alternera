@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Plugins.ApiDocs.Editor do
       more stays listed, ticked, and says so.
     * **Version** (`api_definitions_version`): empty for each one's newest
       release, a version range, or `draft`; a warning under `draft`,
-      which a pipeline release refuses while the tenant requires released
-      API definitions.
+      which a pipeline release refuses: it uses released API versions
+      only.
     * **Try it out** (`try_it_out`, stored only as `false`) and **Title**
       (`title`).
 
@@ -285,7 +285,7 @@ defmodule AlterneraProxy.Plugins.ApiDocs.Editor do
             id={"#{@prefix}-version-draft"}
             class="mt-1 text-xs text-amber-700 dark:text-amber-400"
           >
-            The docs show unreleased drafts. A pipeline release refuses this while the tenant requires released API definitions.
+            The docs show unreleased drafts. A pipeline release refuses this: it uses released API versions only.
           </p>
         </div>
 

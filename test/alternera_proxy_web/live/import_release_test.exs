@@ -80,6 +80,21 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
              Releases.list(ctx.target.id, ctx.admin)
   end
 
+  test "the API versions the release uses are listed, one not here marked", %{conn: conn} = ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.target, ctx.admin)
+
+    yaml =
+      ctx.yaml
+      |> YamlElixir.read_from_string!()
+      |> Map.put("api_versions", [%{"api_definition" => "Shop", "version" => "2.0.0"}])
+      |> Exporter.to_yaml()
+
+    view = upload(conn, %{ctx | yaml: yaml})
+
+    assert has_element?(view, "#import-release-api-versions", "2.0.0")
+    assert has_element?(view, "#import-release-api-version-Shop", "Not here, left out")
+  end
+
   test "Keep this environment's access is sent with the import", %{conn: conn} = ctx do
     {:ok, _tenant} = Releases.turn_on(ctx.target, ctx.admin)
 

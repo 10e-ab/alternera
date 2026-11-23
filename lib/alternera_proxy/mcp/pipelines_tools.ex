@@ -1563,7 +1563,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
     action :create_pipeline_release, :map do
       description """
-      A ready release: the chosen pipelines pinned at their current revisions, with their tests frozen. Nothing live changes until it is activated. Refused while a pipeline links to a draft API definition or schema. The same as POST /tenants/:tenant_id/pipeline-releases.
+      A ready release: the chosen pipelines pinned at their current revisions, with their tests frozen. Nothing live changes until it is activated. Refused while a step names an API with no Active version, or links to a draft API definition or schema. The same as POST /tenants/:tenant_id/pipeline-releases.
       """
 
       argument :pipeline_ids, {:array, :uuid},
@@ -1623,13 +1623,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
     action :set_pipeline_release_control, :map do
       description """
-      Switch release control, and whether a release needs released API definitions and schemas, as the Releases tab's switches do; give either or both. Turning control on releases what is served now; off, what is stored goes live. The same as POST /tenants/:tenant_id/pipeline-releases/control.
+      Switch release control, as the Releases tab's switch does. Turning it on releases what is served now; off, what is stored goes live. The same as POST /tenants/:tenant_id/pipeline-releases/control.
       """
 
       argument :release_control, :boolean, description: "On (true) or off (false)"
-
-      argument :require_released_apis, :boolean,
-        description: "Refuse a release whose steps read a draft definition or schema"
 
       run fn input, context -> ReleaseApi.set_control(input.arguments, context) end
     end

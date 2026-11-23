@@ -17,6 +17,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Plugin.Provisional.JsonSchema
+  alias AlterneraProxy.Repo
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.TestHelpers
 
@@ -526,78 +527,188 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
       |> Ash.create(tenant: ctx.tenant.id)
     end
 
-    test "refuses a pipeline that links to a draft, takes one with a version", ctx do
-      {:ok, _tenant} = Releases.require_released_apis(ctx.tenant, true, ctx.user)
+    defp released_shop!(ctx) do
       common = by_namespace!(ctx, "common")
       release!(ctx, common, "1.0.0")
       shop = shop!(ctx, %{"common" => "^1"})
       release!(ctx, shop, "1.0.0")
+      shop
+    end
 
-      {:ok, draft} = pipeline!(ctx, %{"api_definition" => "Shop"})
+    defp update_steps!(pipeline, settings, ctx) do
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{before: [step(settings)]}, opts(ctx))
+      |> Ash.update!()
+    end
+
+    test "refuses a step whose API has no Active version, or that reads the draft", ctx do
+      shop = released_shop!(ctx)
+      {:ok, pipeline} = pipeline!(ctx, %{"api_definition" => "Shop"})
 
       assert {:error, error} = Releases.create(ctx.tenant.id, ctx.user, [])
-      assert Exception.message(error) =~ "a release reads released API definitions"
+      assert Exception.message(error) =~ "a release uses released API versions only"
 
       assert Exception.message(error) =~
-               "Create order: step check: api_definition Shop has no version"
+               "Create order: step check: Shop has no Active version"
 
-      assert {:error, error} = Releases.turn_on(ctx.tenant, ctx.user)
-      assert Exception.message(error) =~ "has no version"
-
-      {:ok, _versioned} =
-        draft
-        |> Ash.Changeset.for_update(
-          :update,
-          %{before: [step(%{"api_definition" => "Shop", "api_definition_version" => "^1"})]},
-          opts(ctx)
-        )
-        |> Ash.update()
-
+      {:ok, _shop} = ApiDefinition.make_active(shop, "1.0.0", opts(ctx))
       assert {:ok, release} = Releases.create(ctx.tenant.id, ctx.user, [])
-      assert release.version == "1.0.0"
-    end
+      assert release.api_versions == %{shop.id => "1.0.0"}
 
-    test "takes a draft link unless the tenant requires released definitions", ctx do
-      shop!(ctx, nil)
-      {:ok, _draft} = pipeline!(ctx, %{"api_definition" => "Shop"})
+      update_steps!(
+        pipeline,
+        %{"api_definition" => "Shop", "api_definition_version" => "draft"},
+        ctx
+      )
 
-      assert {:ok, release} = Releases.create(ctx.tenant.id, ctx.user, [])
-      assert release.pinned_definitions != %{}
-      assert {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-
-      {:ok, _tenant} = Releases.require_released_apis(tenant, true, ctx.user)
       assert {:error, error} = Releases.create(ctx.tenant.id, ctx.user, [])
-      assert Exception.message(error) =~ "api_definition Shop has no version"
+      assert Exception.message(error) =~ "api_definition Shop reads the draft"
+
+      # A range of the step's own picks a release, and passes.
+      update_steps!(
+        pipeline,
+        %{"api_definition" => "Shop", "api_definition_version" => "^1"},
+        ctx
+      )
+
+      assert {:ok, _release} = Releases.create(ctx.tenant.id, ctx.user, [])
     end
 
-    test "a ready release made before the switch is refused on activation", ctx do
+    test "turning release control on is not refused, and serves what was served", ctx do
       shop!(ctx, nil)
+      {:ok, _pipeline} = pipeline!(ctx, %{"api_definition" => "Shop"})
+
+      assert {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      live = %{tenant_id: ctx.tenant.id, schemas: :live}
+      assert prepared([step(%{"api_definition" => "Shop"})], live) =~ ~s(base_path: "/v1")
+    end
+
+    test "a ready release keeps the versions it recorded; Activate puts them live", ctx do
+      shop = released_shop!(ctx)
+      {:ok, shop} = ApiDefinition.make_active(shop, "1.0.0", opts(ctx))
+      {:ok, _pipeline} = pipeline!(ctx, %{"api_definition" => "Shop"})
       {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-      {:ok, _draft} = pipeline!(ctx, %{"api_definition" => "Shop"})
       {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, [])
 
-      {:ok, tenant} = Releases.require_released_apis(tenant, true, ctx.user)
-      assert {:error, error} = Releases.activate(tenant, ready.id, ctx.user)
-      assert Exception.message(error) =~ "api_definition Shop has no version"
+      {:ok, _saved} = ApiDefinition.update(shop, %{base_path: "/v2"}, opts(ctx))
+      release!(ctx, by_namespace!(ctx, "shop"), "1.1.0")
+      {:ok, _shop} = ApiDefinition.make_active(by_namespace!(ctx, "shop"), "1.1.0", opts(ctx))
 
-      {:ok, tenant} = Releases.require_released_apis(tenant, false, ctx.user)
       assert {:ok, active} = Releases.activate(tenant, ready.id, ctx.user)
-      assert active.activated_at
+      assert active.api_versions == %{shop.id => "1.0.0"}
+
+      live = %{tenant_id: ctx.tenant.id, schemas: :live}
+      settings = %{"api_definition" => "Shop"}
+      assert prepared([step(settings)], live) =~ ~s(version: "1.0.0")
+
+      # The next release takes 1.1.0; preview traffic and tests read the draft.
+      assert {:ok, next} = Releases.create(ctx.tenant.id, ctx.user, [])
+      assert next.api_versions == %{shop.id => "1.1.0"}
+      assert {:ok, _active} = Releases.activate(tenant, next.id, ctx.user)
+      assert prepared([step(settings)], live) =~ ~s(version: "1.1.0")
+
+      newest = %{tenant_id: ctx.tenant.id, schemas: :newest}
+      assert prepared([step(settings)], newest) =~ ~s(base_path: "/v2")
+      refute prepared([step(settings)], newest) =~ ~s(version: "1.1.0")
+
+      # A preview aimed at a ready release reads what it recorded.
+      aimed = Map.put(newest, :api_versions, %{shop.id => "1.0.0"})
+      assert prepared([step(settings)], aimed) =~ ~s(version: "1.0.0")
+
+      # A rollback goes back to what the older release recorded.
+      assert {:ok, back} = Releases.roll_back(ctx.tenant.id, active.id, ctx.user)
+      assert back.api_versions == %{shop.id => "1.0.0"}
+      assert prepared([step(settings)], live) =~ ~s(version: "1.0.0")
     end
 
-    test "adding a draft-linked pipeline to a ready release follows the setting", ctx do
-      shop!(ctx, nil)
-      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-      {:ok, other} = pipeline!(ctx, %{"api_definition" => "Shop"})
-      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [other.id])
+    test "without release control live traffic reads the Active version at once", ctx do
+      shop = released_shop!(ctx)
+      {:ok, _saved} = ApiDefinition.update(shop, %{base_path: "/v2"}, opts(ctx))
+      live = %{tenant_id: ctx.tenant.id, schemas: :live}
+      settings = %{"api_definition" => "Shop"}
 
-      {:ok, draft} =
+      # No Active version yet: the definition as stored.
+      assert prepared([step(settings)], live) =~ ~s(base_path: "/v2")
+
+      {:ok, _shop} = ApiDefinition.make_active(by_namespace!(ctx, "shop"), "1.0.0", opts(ctx))
+      assert prepared([step(settings)], live) =~ ~s(version: "1.0.0")
+    end
+
+    test "Make active takes one of the definition's releases only", ctx do
+      shop = released_shop!(ctx)
+
+      assert {:error, error} = ApiDefinition.make_active(shop, "2.0.0", opts(ctx))
+      assert Exception.message(error) =~ "Shop has no release 2.0.0"
+
+      assert {:error, _error} = ApiDefinition.make_active(shop, nil, opts(ctx))
+
+      assert {:ok, %{active_version: "1.0.0"}} =
+               ApiDefinition.make_active(shop, "1.0.0", opts(ctx))
+
+      # What is stored is the release's version exactly.
+      shop = by_namespace!(ctx, "shop")
+
+      assert {:ok, %{active_version: "1.0.0"} = made} =
+               ApiDefinition.make_active(shop, " 1.0.0 ", opts(ctx))
+
+      # Not a save: an editor's Save made against the row as read still goes.
+      assert made.updated_at == shop.updated_at
+      assert by_namespace!(ctx, "shop").updated_at == shop.updated_at
+
+      assert {:ok, _saved} =
+               ApiDefinition.update(
+                 shop,
+                 %{description: "Still mine", expected_updated_at: shop.updated_at},
+                 opts(ctx)
+               )
+    end
+
+    test "a ready release that recorded no versions takes the Active ones on activation", ctx do
+      shop = released_shop!(ctx)
+      {:ok, shop} = ApiDefinition.make_active(shop, "1.0.0", opts(ctx))
+      {:ok, _pipeline} = pipeline!(ctx, %{"api_definition" => "Shop"})
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, [])
+
+      # As a release made before releases recorded their API versions.
+      Repo.query!("UPDATE pipeline_releases SET api_versions = NULL WHERE id = $1", [
+        Ecto.UUID.dump!(ready.id)
+      ])
+
+      assert {:ok, active} = Releases.activate(tenant, ready.id, ctx.user)
+      assert active.api_versions == %{shop.id => "1.0.0"}
+    end
+
+    test "a pipeline added to a ready release reads its versions, or the Active one", ctx do
+      shop = released_shop!(ctx)
+      {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+      {:ok, other} =
         Pipeline
         |> Ash.Changeset.for_create(
           :create,
           %{
             tenant_id: ctx.tenant.id,
-            name: "Draft linked",
+            name: "Other",
+            host_pattern: @host,
+            priority: 80,
+            conditions: [],
+            implementation: [%{"id" => "upstream", "type" => "upstream"}]
+          },
+          opts(ctx)
+        )
+        |> Ash.create(tenant: ctx.tenant.id)
+
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [other.id])
+      assert ready.api_versions == %{}
+
+      {:ok, linked} =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: ctx.tenant.id,
+            name: "Linked",
             host_pattern: @host,
             priority: 90,
             conditions: [],
@@ -608,19 +719,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.VersionsTest do
         )
         |> Ash.create(tenant: ctx.tenant.id)
 
-      {:ok, tenant} = Releases.require_released_apis(tenant, true, ctx.user)
-
       assert {:error, error} =
-               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user, add: [draft.id])
+               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user, add: [linked.id])
 
-      assert Exception.message(error) =~ "api_definition Shop has no version"
+      assert Exception.message(error) =~ "Shop has no Active version"
 
-      {:ok, _tenant} = Releases.require_released_apis(tenant, false, ctx.user)
+      {:ok, _shop} = ApiDefinition.make_active(shop, "1.0.0", opts(ctx))
 
       assert {:ok, changed} =
-               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user, add: [draft.id])
+               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user, add: [linked.id])
 
-      assert Map.has_key?(changed.selection, draft.id)
+      assert changed.api_versions == %{shop.id => "1.0.0"}
+      assert {:ok, _active} = Releases.activate(tenant, ready.id, ctx.user)
     end
 
     test "gets the next minor version, or the one given once", ctx do

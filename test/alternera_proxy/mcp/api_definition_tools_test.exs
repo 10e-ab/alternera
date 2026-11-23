@@ -122,6 +122,39 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
             }} = run(:list_api_definition_releases, %{name: "Shop"}, ctx)
   end
 
+  test "a release is made the Active version, which the list and the releases show", ctx do
+    assert {:ok, _imported} =
+             run(
+               :import_api_definition,
+               %{name: "Shop", namespace: "shop", hosts: [@host], text: @openapi_30},
+               ctx
+             )
+
+    assert {:ok, %{api_definitions: [%{active_version: nil}]}} =
+             run(:list_api_definitions, %{}, ctx)
+
+    # Not a release of it: refused, nothing changes.
+    assert {:error, error} =
+             run(:make_api_definition_version_active, %{name: "Shop", version: "1.0.0"}, ctx)
+
+    assert Exception.message(error) =~ "no release 1.0.0"
+
+    assert {:ok, _release} = run(:release_api_definition, %{name: "Shop", version: "1.0.0"}, ctx)
+
+    # Without release control live traffic reads the Active version at once.
+    assert {:ok, %{name: "Shop", active_version: "1.0.0", live_version: "1.0.0"}} =
+             run(:make_api_definition_version_active, %{name: "Shop", version: "1.0.0"}, ctx)
+
+    assert {:ok, %{api_definitions: [%{active_version: "1.0.0", live_version: "1.0.0"}]}} =
+             run(:list_api_definitions, %{}, ctx)
+
+    assert {:ok, %{active_version: "1.0.0", live_version: "1.0.0"}} =
+             run(:get_api_definition, %{name: "Shop"}, ctx)
+
+    assert {:ok, %{active_version: "1.0.0"}} =
+             run(:list_api_definition_releases, %{name: "Shop"}, ctx)
+  end
+
   test "a document is inferred from the recorded traffic, and a definition checked against it",
        ctx do
     {:ok, _pid} = AlterneraProxy.SettingsCache.start_test_instance(self())

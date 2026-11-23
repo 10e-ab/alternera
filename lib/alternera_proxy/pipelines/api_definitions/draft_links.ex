@@ -1,150 +1,146 @@
 defmodule AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks do
   @moduledoc """
-  The links of a pipeline to something unreleased, which a pipeline
-  release refuses (`Changes.ApplyRelease`, `Changes.EditSelection`) when
-  the tenant requires released API definitions (`enforce/2`): a released
-  pipeline then reads only released contracts. Otherwise the release pins
-  what they read at its stored revision.
+  A pipeline release uses released API versions only
+  (`ApiDefinitions.ApiVersions`): live traffic then always checks against
+  a version with a name. A release (`Changes.ApplyRelease`), its activation
+  and a pipeline added to a ready one (`Changes.EditSelection`) are
+  refused while a pipeline they hold, at its revision, has a step that
+  names an API definition and:
 
-    * a step that names an API definition with no version, or `draft`
-      (`ApiDefinitions.StepSettings.draft_links/1`);
-    * a registry reference with no version, or `@draft`, in a step's
-      schema field (`SchemaRegistry.schema_fields/1`) or a `json`
-      parameter's schema (`Declarations.schema_of/1`).
+    * says `draft` as its own version; or
+    * gives no version of its own, and the definition has no version in
+      the versions the release records (its Active version when the
+      release is made).
+
+  A step with a version range of its own reads the release the range
+  picks and passes. A Serve API docs step (a `:documents` field) reads
+  each definition's newest release without a version of its own, so it is
+  refused only for `draft`, the drafts of the definitions it lists or of
+  every one. A rollback is not checked: it goes back to what was
+  live. Registry references without a version (`registry:orders/Order`)
+  are not refused: the release pins every schema at its stored revision.
   """
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
-  alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Revisions
-  alias AlterneraProxy.Pipelines.SchemaRegistry
-  alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
-  alias AlterneraProxy.Pipelines.SchemaRegistry.UsedBy
-  alias AlterneraProxy.Pipelines.Semver
-  alias AlterneraProxy.Repo
-  alias Ecto.Adapters.SQL
 
   @shown 8
 
   @doc """
   Checks `set` (pipeline id => revision) of `tenant_id`, each pipeline read
-  at its revision: `:ok`, or `{:error, {:draft_links, messages}}`, each
-  message naming the pipeline. A revision that cannot be read is left to
-  the release's own check (`Revisions.pin/2`).
+  at its revision, against `versions` (definition id => version, what the
+  release records): `:ok`, or `{:error, {:draft_links, messages}}`, each
+  message naming the pipeline; `{:error, reason}` when the definitions
+  cannot be read. A revision that cannot be read is left to the release's
+  own check (`Revisions.pin/2`).
   """
-  @spec check(String.t(), %{String.t() => pos_integer()}) ::
-          :ok | {:error, {:draft_links, [String.t()]}}
-  def check(tenant_id, set) do
-    messages = tenant_id |> by_pipeline(set) |> Enum.sort() |> Enum.flat_map(&elem(&1, 1))
-    if messages == [], do: :ok, else: {:error, {:draft_links, messages}}
+  @spec check(String.t(), %{String.t() => pos_integer()}, ApiVersions.versions()) ::
+          :ok | {:error, {:draft_links, [String.t()]}} | {:error, term()}
+  def check(tenant_id, set, versions) do
+    with {:ok, by_pipeline} <- by_pipeline(tenant_id, set, versions) do
+      messages = by_pipeline |> Enum.sort() |> Enum.flat_map(&elem(&1, 1))
+      if messages == [], do: :ok, else: {:error, {:draft_links, messages}}
+    end
   end
 
   @doc """
-  The messages of `check/2` by pipeline id, for the pipelines of `set`
-  that have any; each message names its pipeline.
-  """
-  @spec by_pipeline(String.t(), %{String.t() => pos_integer()}) :: %{
-          String.t() => [String.t()]
-        }
-  def by_pipeline(tenant_id, set) do
-    set
-    |> Enum.flat_map(fn {id, revision} ->
-      case Revisions.fetch_whole(tenant_id, id, revision) do
-        {:ok, pipeline, _saved_at} ->
-          case of(pipeline) do
-            [] -> []
-            messages -> [{id, for(message <- messages, do: "#{pipeline.name}: #{message}")}]
-          end
-
-        {:error, error} ->
-          Logger.warning(
-            "Pipeline #{id} revision #{revision} of tenant #{tenant_id} could not be read " <>
-              "for its draft links: #{inspect(error)}"
-          )
-
-          []
-      end
-    end)
-    |> Map.new()
-  end
-
-  @doc """
-  `check/2` when the tenant requires released API definitions
-  (`release_requires_released_apis`), else `:ok`: a release then pins each
-  definition and schema at its stored revision. The setting is read from
-  the row, not the settings cache, so a release made just after the switch
-  sees it; `{:error, reason}` when it cannot be read.
+  `check/3` against the Active versions as they are now
+  (`ApiVersions.active/1`): what a release made now would record.
   """
   @spec enforce(String.t(), %{String.t() => pos_integer()}) ::
           :ok | {:error, {:draft_links, [String.t()]}} | {:error, term()}
   def enforce(tenant_id, set) do
-    case required?(tenant_id) do
-      {:ok, true} -> check(tenant_id, set)
-      {:ok, false} -> :ok
-      {:error, error} -> {:error, error}
+    case ApiVersions.active(tenant_id) do
+      {:ok, versions} -> check(tenant_id, set, versions)
+      :error -> {:error, :api_versions_unread}
     end
   end
 
-  defp required?(tenant_id) do
-    case SQL.query(
-           Repo,
-           "SELECT release_requires_released_apis FROM tenants WHERE id = $1",
-           [Ecto.UUID.dump!(tenant_id)]
-         ) do
-      {:ok, %{rows: [[required]]}} ->
-        {:ok, required == true}
+  @doc """
+  The messages of `check/3` by pipeline id, for the pipelines of `set`
+  that have any; each message names its pipeline. `versions` nil reads the
+  Active versions now. `{:ok, map}` or `{:error, reason}` (logged).
+  """
+  @spec by_pipeline(String.t(), %{String.t() => pos_integer()}, ApiVersions.versions() | nil) ::
+          {:ok, %{String.t() => [String.t()]}} | {:error, term()}
+  def by_pipeline(tenant_id, set, versions \\ nil) do
+    with {:ok, versions} <- versions_or_active(tenant_id, versions),
+         {:ok, ids} <- StepSettings.ids_by_name(tenant_id) do
+      {:ok,
+       set
+       |> Enum.flat_map(fn {id, revision} ->
+         case Revisions.fetch_whole(tenant_id, id, revision) do
+           {:ok, pipeline, _saved_at} ->
+             case of(pipeline, ids, versions) do
+               [] -> []
+               messages -> [{id, for(message <- messages, do: "#{pipeline.name}: #{message}")}]
+             end
 
-      {:ok, %{rows: []}} ->
-        {:error, :tenant_not_found}
+           {:error, error} ->
+             Logger.warning(
+               "Pipeline #{id} revision #{revision} of tenant #{tenant_id} could not be read " <>
+                 "for its API links: #{inspect(error)}"
+             )
 
-      {:error, error} ->
-        Logger.error(
-          "Could not read whether tenant #{tenant_id} requires released API definitions: " <>
-            inspect(error)
-        )
-
-        {:error, error}
+             []
+         end
+       end)
+       |> Map.new()}
     end
   end
 
-  @doc "The refusal `check/2`'s messages make, as one sentence and a list."
+  defp versions_or_active(_tenant_id, %{} = versions), do: {:ok, versions}
+
+  defp versions_or_active(tenant_id, nil) do
+    case ApiVersions.active(tenant_id) do
+      {:ok, versions} -> {:ok, versions}
+      :error -> {:error, :api_versions_unread}
+    end
+  end
+
+  @doc "The refusal `check/3`'s messages make, as one sentence and a list."
   @spec message([String.t()]) :: String.t()
   def message(messages) do
     {shown, rest} = Enum.split(messages, @shown)
     more = if rest == [], do: "", else: "; and #{length(rest)} more"
 
-    "a release reads released API definitions and schemas only; give these a version " <>
-      "range: " <> Enum.join(shown, "; ") <> more
+    "a release uses released API versions only: " <> Enum.join(shown, "; ") <> more
   end
 
-  @doc "What of `pipeline` reads a draft, as messages."
-  @spec of(map()) :: [String.t()]
-  def of(pipeline) do
-    lists = Flow.sections(pipeline)
-
-    definitions = for {_section, message} <- StepSettings.draft_links(lists), do: message
-
-    steps =
-      for {entry, module, settings} <- UsedBy.schema_steps(lists),
-          name <- SchemaRegistry.settings_references(module, settings),
-          draft?(name),
-          do: "step #{entry.label}: registry:#{name} has no version (it reads the draft)"
-
-    parameters =
-      for parameter <- List.wrap(Map.get(pipeline, :parameters)),
-          is_map(parameter),
-          schema = Declarations.schema_of(parameter),
-          schema != nil,
-          name <- Closure.references(schema),
-          draft?(name),
-          uniq: true,
-          do:
-            "parameter #{parameter["name"]}: registry:#{name} has no version (it reads the draft)"
-
-    definitions ++ steps ++ parameters
+  @doc """
+  What of `pipeline` a release cannot take, as messages: `ids` the tenant's
+  definitions by name, `versions` the versions the release records.
+  """
+  @spec of(map(), %{String.t() => String.t()}, ApiVersions.versions()) :: [String.t()]
+  def of(pipeline, ids, versions) do
+    for {label, key, name, version} <- StepSettings.links(Flow.sections(pipeline)),
+        message <- link_message(key, name, version, ids, versions),
+        uniq: true,
+        do: "step #{label}: #{message}"
   end
 
-  defp draft?(reference), do: reference |> Closure.split_version() |> elem(1) |> Semver.draft?()
+  defp link_message(key, name, version, ids, versions) do
+    cond do
+      name == :all and StepSettings.own_version(version) == :draft ->
+        ["#{key} reads the drafts of every API definition (give it a version range)"]
+
+      StepSettings.own_version(version) == :draft ->
+        ["#{key} #{name} reads the draft (leave its version empty to follow the Active version)"]
+
+      StepSettings.own_version(version) != nil ->
+        []
+
+      true ->
+        case Map.fetch(ids, name) do
+          {:ok, id} when is_map_key(versions, id) -> []
+          {:ok, _id} -> ["#{name} has no Active version: release it and make a version active"]
+          # A name that is gone fails the pipeline's own save check.
+          :error -> []
+        end
+    end
+  end
 end

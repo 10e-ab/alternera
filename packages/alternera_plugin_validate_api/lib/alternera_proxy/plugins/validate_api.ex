@@ -41,12 +41,17 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
   The definition is read when the pipeline is prepared, not while it
   runs: `api_definition` is marked `api_definition: true`
   (`AlterneraProxy.Plugin.schema_field`), so the host hands `init/1` the
-  definition compiled: the release that `api_definition_version` (a
-  version range, `^1.4`) picks, or with `draft` or none the revision the
-  traffic reads (the active release's on live traffic under release
-  control). Where no tenant is at
-  hand (a save's checks, the editor) `init/1` sees the name and checks
-  the rest.
+  definition compiled. With no `api_definition_version` (the usual case)
+  the step follows the definition's versions: preview traffic and
+  pipeline tests read the Draft (the definition as stored), live traffic
+  the Live version (the Active version the active pipeline release
+  recorded under release control, the Active version at once without; for
+  a definition with no Active version, the revision the traffic reads:
+  the stored one, or the active pipeline release's pin under release
+  control). `api_definition_version` is a rare override: a version range
+  (`^1.4`) reads the release it picks, `draft` the revision the traffic
+  reads, which a pipeline release refuses. Where no tenant is at hand (a
+  save's checks, the editor) `init/1` sees the name and checks the rest.
 
   A mismatch fails with status 400 on a request (404 when no path of the
   definition matches, 405 when the path has no operation for the method)
@@ -430,7 +435,29 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   defp head_only(opts), do: %{opts | checks: MapSet.delete(opts.checks, "body")}
 
-  defp answer(outcome, opts) do
+  # The execution names the version of the API it checked against
+  # (`api_version`: the release's, or "draft" for the stored definition).
+  defp answer(outcome, opts), do: outcome |> answer_outcome(opts) |> with_version(opts)
+
+  defp with_version({:ok, sets, %{} = details, extra}, opts),
+    do: {:ok, sets, Map.put(details, :api_version, api_version(opts)), extra}
+
+  # A failure's map takes only the SDK's keys: the version goes in the
+  # failed step's own summary.
+  defp with_version({:error, type, message, %{} = extra}, opts),
+    do:
+      {:error, type, message,
+       Map.update(
+         extra,
+         :summary,
+         %{api_version: api_version(opts)},
+         &Map.put(&1, :api_version, api_version(opts))
+       )}
+
+  defp api_version(%{definition: %{version: version}}) when is_binary(version), do: version
+  defp api_version(_opts), do: "draft"
+
+  defp answer_outcome(outcome, opts) do
     case outcome do
       {:valid, key, nil} ->
         {:ok, [], %{validated: true, operation: key},
@@ -862,7 +889,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         configurable: false,
         api_definition: true,
         description:
-          "The name of an API definition on the APIs tab. Which of its versions the step checks against is api_definition_version."
+          "The name of an API definition on the APIs tab. Preview traffic and pipeline tests check against its draft (the definition as stored); live traffic against its Active version: under release control the one the active pipeline release recorded, without release control the Active version as soon as it is made active. api_definition_version overrides this."
       },
       %{
         key: "api_definition_version",
@@ -870,7 +897,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
         required: false,
         configurable: false,
         description:
-          "The release of the API definition the step checks against: a version range (^1.4, ~1.4.2, 1.x, or an exact 1.4.0) picks the highest release it matches; draft, or none, reads the definition as it is stored. A pipeline release pins the stored definition a draft link reads, or refuses it when the tenant requires released API definitions. Under release control, live traffic picks among the releases made before the active pipeline release went live."
+          "Rarely given: the step's own version of the API definition, in place of following its Active version. A version range (^1.4, ~1.4.2, 1.x, or an exact 1.4.0) picks the highest release it matches (under release control, live traffic picks among the releases made before the active pipeline release went live); draft reads the definition as it is stored, which a pipeline release refuses. Empty, the step follows the definition: its draft for preview traffic and pipeline tests, its Active version for live traffic."
       },
       check("path", "On a request: the operation's path parameters."),
       check("query", "On a request: the operation's query parameters."),
@@ -955,12 +982,12 @@ defmodule AlterneraProxy.Plugins.ValidateApi do
 
   defp version_text(%{"api_definition_version" => version}) when is_binary(version) do
     case String.trim(version) do
-      "" -> " (draft)"
+      "" -> " (Active version)"
       version -> " #{version}"
     end
   end
 
-  defp version_text(_settings), do: " (draft)"
+  defp version_text(_settings), do: " (Active version)"
 
   # The statuses a request mismatch answers with (`failure_status/1`, and
   # the 404 and 405 an operation lookup gives), declared so the error

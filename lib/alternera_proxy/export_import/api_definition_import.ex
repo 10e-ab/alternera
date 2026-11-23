@@ -18,7 +18,11 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
   file's document that still holds named examples has them taken out
   (`ApiDefinitions.Examples.extract/1`) and imported as examples. Its releases (`Pipelines.ApiDefinitionRelease`) go
   with it under `releases`, each whole: document, schemas with their
-  bodies, the dependencies it took.
+  bodies, the dependencies it took. Its Active version
+  (`ApiDefinition.active_version`) goes with it as `active_version`; an
+  import makes that release active here once the file's releases are
+  written (`make_active`), and leaves the Active version as it is, with a
+  warning, when this tenant's definition has no release of it.
 
   On import a definition is matched by its name: created when the tenant
   has none, skipped under Create only when it has one, left as it is when
@@ -81,6 +85,12 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
       if definition.base_path, do: Map.put(base, "base_path", definition.base_path), else: base
 
     base = if examples == [], do: base, else: Map.put(base, "examples", examples)
+
+    base =
+      case Map.get(definition, :active_version) do
+        version when is_binary(version) -> Map.put(base, "active_version", version)
+        _none -> base
+      end
 
     base =
       if releases == [],
@@ -203,11 +213,12 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
         skip: length(unchanged) + length(skipped)
       }
 
-      release_lines =
-        release_warnings(definitions, by_name, Enum.map(errors, &elem(&1, 0)), mode, tenant_id)
+      refused = Enum.map(errors, &elem(&1, 0))
+      release_lines = release_warnings(definitions, by_name, refused, mode, tenant_id)
+      active_lines = active_warnings(definitions, by_name, refused, mode, tenant_id)
 
       {summary, changes, Enum.map(errors, &refusal_line/1),
-       duplicate_warnings(definitions) ++ release_lines}
+       duplicate_warnings(definitions) ++ release_lines ++ active_lines}
     else
       {:error, message} -> {%{create: 0, update: 0, skip: 0}, [], [message], []}
     end
@@ -258,11 +269,96 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
       blocked =
         MapSet.new(Enum.map(skipped, & &1["name"]) ++ Enum.map(refusals, &elem(&1, 0)) ++ failed)
 
-      write_releases(results, definitions, blocked, tenant_id, actor)
+      results
+      |> write_releases(definitions, blocked, tenant_id, actor)
+      |> make_active(definitions, blocked, tenant_id, opts)
     else
       {:error, message} ->
         Enum.reduce(definitions, results, &failure(&2, &1["name"], message))
     end
+  end
+
+  # ---- Active versions ---------------------------------------------------------
+
+  # The file's Active version of each definition written or unchanged, made
+  # active here once its releases are written; one this tenant's
+  # definition has no release of is left as it is, with a warning.
+  defp make_active(results, definitions, blocked, tenant_id, opts) do
+    with {:ok, by_name} <- stored(tenant_id),
+         {:ok, existing} <- stored_versions(tenant_id) do
+      definitions
+      |> Enum.uniq_by(& &1["name"])
+      |> Enum.reject(&MapSet.member?(blocked, &1["name"]))
+      |> Enum.reduce(results, fn data, acc ->
+        with version when is_binary(version) <- data["active_version"],
+             %ApiDefinition{} = definition <- Map.get(by_name, data["name"]),
+             false <- definition.active_version == version do
+          make_one_active(acc, definition, version, Map.get(existing, definition.id, %{}), opts)
+        else
+          _nothing_to_do -> acc
+        end
+      end)
+    else
+      _failed ->
+        failure(results, "(Active versions)", "the stored definitions could not be read")
+    end
+  end
+
+  defp make_one_active(results, definition, version, here, opts) do
+    if Map.has_key?(here, version) do
+      case ApiDefinition.make_active(definition, version, opts) do
+        {:ok, _definition} ->
+          results
+
+        {:error, error} ->
+          Logger.warning(
+            "Failed to make release #{version} of API definition #{definition.name} " <>
+              "active on import: #{inspect(error)}"
+          )
+
+          failure(results, definition.name, "Active version #{version}: #{error_line(error)}")
+      end
+    else
+      Logger.warning(
+        "Import: API definition #{definition.name} has no release #{version} here; its " <>
+          "Active version is left as it is"
+      )
+
+      results
+    end
+  end
+
+  # What the preview says of the file's Active versions: one that changes
+  # here, and one this tenant's definition would have no release of.
+  defp active_warnings(definitions, by_name, refused, mode, tenant_id) do
+    existing =
+      case stored_versions(tenant_id) do
+        {:ok, existing} -> existing
+        :error -> %{}
+      end
+
+    # A binding in a comprehension's filters is a filter too, and a new
+    # definition's stored nil would drop it: `stored` is read in the body.
+    for data <- Enum.uniq_by(definitions, & &1["name"]),
+        data["name"] not in refused,
+        version = data["active_version"],
+        is_binary(version),
+        line = active_line(data, version, Map.get(by_name, data["name"]), existing, mode),
+        do: line
+  end
+
+  defp active_line(_data, _version, %{} = _stored, _existing, :create_only), do: nil
+  defp active_line(_data, version, %{active_version: version}, _existing, _mode), do: nil
+
+  defp active_line(data, version, stored, existing, _mode) do
+    here = if stored, do: Map.get(existing, stored.id, %{}), else: %{}
+    in_file? = Enum.any?(file_releases(data), &(&1["version"] == version))
+
+    if in_file? or Map.has_key?(here, version),
+      do: "API definition #{data["name"]}: release #{version} becomes its Active version",
+      else:
+        "API definition #{data["name"]}: the file makes release #{version} active, which " <>
+          "neither the file nor this tenant has; its Active version is left as it is"
   end
 
   # ---- Releases ----------------------------------------------------------------
@@ -425,11 +521,14 @@ defmodule AlterneraProxy.ExportImport.ApiDefinitionImport do
         :error -> %{}
       end
 
+    # A binding among a comprehension's filters filters too: a new
+    # definition's stored nil would drop it, so `stored` is read in a
+    # generator of one.
     for data <- Enum.uniq_by(definitions, & &1["name"]),
         data["name"] not in refused,
         releases = file_releases(data),
         releases != [],
-        stored = Map.get(by_name, data["name"]),
+        stored <- [Map.get(by_name, data["name"])],
         not (stored != nil and mode == :create_only),
         line <- release_lines(data, releases, stored, existing, tenant_id),
         do: line

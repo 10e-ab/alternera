@@ -6,6 +6,7 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
 
   import Phoenix.LiveViewTest
 
+  alias AlterneraProxy.Plugins.ValidateApi
   alias AlterneraProxy.Plugins.ValidateApi.Editor
 
   @prefix "p"
@@ -15,13 +16,15 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
       name: "Orders",
       base_path: "/v1",
       operations: ["GET /orders/{id}"],
-      versions: ["2.0.0", "1.4.2", "1.4.0", "1.3.0", "1.2.0", "1.1.0", "1.0.0"]
+      versions: ["2.0.0", "1.4.2", "1.4.0", "1.3.0", "1.2.0", "1.1.0", "1.0.0"],
+      active_version: "1.4.2"
     },
     %{
       name: "Stock",
       base_path: nil,
       operations: [],
       versions: [],
+      active_version: nil,
       href: "/pipelines?pipelines_tab=apis",
       open_key: "api-definition:t:stock"
     }
@@ -59,15 +62,12 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
   end
 
   describe "picking a definition" do
-    test "fills ^ and the highest release while the version is empty" do
-      assert %{"api_definition" => "Orders", "api_definition_version" => "^2.0.0"} =
-               change(%{}, "api-definition", "Orders")
-    end
-
-    test "leaves a definition with no releases on the draft" do
-      settings = change(%{}, "api-definition", "Stock")
-      assert settings["api_definition"] == "Stock"
-      refute Map.has_key?(settings, "api_definition_version")
+    test "sets no version: the step follows the API's Active version" do
+      for name <- ["Orders", "Stock"] do
+        settings = change(%{}, "api-definition", name)
+        assert settings["api_definition"] == name
+        refute Map.has_key?(settings, "api_definition_version")
+      end
     end
 
     test "keeps a version already there" do
@@ -99,28 +99,48 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
     refute html =~ ~s(id="p-api-definition-version-draft")
   end
 
-  test "warns while a definition with releases is read as a draft" do
-    for version <- [nil, "draft"] do
-      settings =
-        if version,
-          do: %{"api_definition" => "Orders", "api_definition_version" => version},
-          else: %{"api_definition" => "Orders"}
+  test "warns while the step's own version is draft, and only then" do
+    html = render_with(%{"api_definition" => "Orders", "api_definition_version" => "draft"})
+    assert html =~ ~s(id="p-api-definition-version-draft")
+    assert html =~ "a pipeline release refuses it"
 
-      html = render_with(settings)
-      assert html =~ ~s(id="p-api-definition-version-draft")
-      assert html =~ "a pipeline release refuses while the tenant requires released API definitions"
-    end
+    refute render_with(%{"api_definition" => "Orders"}) =~ ~s(id="p-api-definition-version-draft")
   end
 
-  test "says a definition with no releases reads the draft, and links to it" do
+  test "under the API's name: the draft while developing, the Active version in a release" do
+    html = render_with(%{"api_definition" => "Orders"})
+
+    assert html =~ ~s(id="p-api-definition-follows")
+    assert html =~ "Checks against the draft while you develop."
+    assert html =~ "A release uses the Active version,"
+    assert html =~ ~s(<span class="font-mono">1.4.2</span>.)
+  end
+
+  test "says an API with no Active version needs one before a pipeline release, and links to it" do
     html = render_with(%{"api_definition" => "Stock"})
 
-    assert html =~ "Stock has no releases yet, so the step reads the draft."
+    assert html =~ "Checks against the draft while you develop."
+    assert html =~ "This API has no Active version yet: release it and make a version active"
     assert html =~ ~s(id="p-api-definition-versions-open")
     assert html =~ ~s(data-workbench-open="api-definition:t:stock")
     assert html =~ ~s(href="/pipelines?pipelines_tab=apis")
     refute html =~ ~s(id="p-api-definition-version-draft")
     refute html =~ ~s(id="p-api-definition-versions")
+  end
+
+  test "a step with its own version says it replaces the Active version" do
+    html = render_with(%{"api_definition" => "Orders", "api_definition_version" => "^2.0.0"})
+
+    assert html =~ "replaces the API's Active version"
+    refute html =~ "Checks against the draft while you develop."
+  end
+
+  test "labels the version an optional override" do
+    html = render_with(%{"api_definition" => "Orders"})
+
+    assert html =~ "Own version (rare)"
+    assert html =~ "Leave empty to follow the API's Active version."
+    assert html =~ ~s(placeholder="Active version")
   end
 
   test "has no Version field until a definition is picked" do
@@ -131,5 +151,16 @@ defmodule AlterneraProxy.Plugins.ValidateApiEditorTest do
     assert render_with(%{"direction" => "response"}) =~ "Response check set to skip"
     refute render_with(%{"direction" => "request"}) =~ "Response check"
     assert render_with(%{"direction" => "request"}) =~ "Request check set to skip"
+  end
+
+  test "the step's description names the Active version when it has no version of its own" do
+    assert ValidateApi.describe(%{"direction" => "request", "api_definition" => "Orders"}) ==
+             "Checks the request against API definition Orders (Active version)"
+
+    assert ValidateApi.describe(%{
+             "direction" => "request",
+             "api_definition" => "Orders",
+             "api_definition_version" => "^1.4"
+           }) == "Checks the request against API definition Orders ^1.4"
   end
 end

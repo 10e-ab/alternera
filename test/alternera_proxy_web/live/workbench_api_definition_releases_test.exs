@@ -7,7 +7,9 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionReleasesTest do
   form (prefilled with the next minor, Patch / Minor / Major, a preview of
   what a release would hold), a refusal shown above it, the form held while
   the tab has unsaved changes, a release made elsewhere read again, and a
-  reader seeing the list without the form.
+  reader seeing the list without the form; Make active on a release, with
+  its Active and Live badges without release control (under it:
+  `WorkbenchApiDefinitionMakeActiveTest`).
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -322,5 +324,68 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionReleasesTest do
 
     assert has_element?(view, "#p0-api-definition-release-#{release.id}")
     refute has_element?(view, "#p0-api-definition-release-form")
+  end
+
+  describe "Make active" do
+    setup ctx do
+      {:ok, first} = Versions.release(ctx.tenant.id, ctx.definition.id, "1.0.0", actor: ctx.user)
+      {:ok, second} = Versions.release(ctx.tenant.id, ctx.definition.id, "1.1.0", actor: ctx.user)
+      {:ok, first: first, second: second}
+    end
+
+    test "makes a release the Active version; without release control it is live at once",
+         ctx do
+      view = open_releases(ctx)
+
+      assert has_element?(view, "#p0-api-definition-active-status", "No Active version yet")
+      assert has_element?(view, "#p0-api-definition-make-active-#{ctx.first.id}")
+      assert has_element?(view, "#p0-api-definition-make-active-#{ctx.second.id}")
+
+      assert has_element?(
+               view,
+               "#p0-api-definition-make-active-#{ctx.first.id}[data-confirm*='Live traffic checks against it at once.']"
+             )
+
+      view |> element("#p0-api-definition-make-active-#{ctx.first.id}") |> render_click()
+
+      assert {:ok, %{active_version: "1.0.0"}} =
+               Ash.get(ApiDefinition, ctx.definition.id,
+                 actor: ctx.user,
+                 tenant: ctx.tenant.id
+               )
+
+      refute has_element?(view, "#p0-api-definition-make-active-#{ctx.first.id}")
+      assert has_element?(view, "#p0-api-definition-make-active-#{ctx.second.id}")
+      assert has_element?(view, "#p0-api-definition-release-active-#{ctx.first.id}", "Active")
+      assert has_element?(view, "#p0-api-definition-release-live-#{ctx.first.id}", "Live")
+      refute has_element?(view, "#p0-api-definition-release-active-#{ctx.second.id}")
+      assert has_element?(view, "#p0-api-definition-active-status", "Active version 1.0.0")
+    end
+
+    test "waits for unsaved changes", ctx do
+      view = open_releases(ctx)
+      view |> element("#p0-api-definition-tabs button[phx-value-tab=document]") |> render_click()
+
+      view
+      |> form("#p0-api-definition-document-form", %{"document" => "openapi: 3.1.0\npaths: {}\n"})
+      |> render_change()
+
+      view |> element("#p0-api-definition-tabs button[phx-value-tab=releases]") |> render_click()
+
+      assert has_element?(view, "#p0-api-definition-make-active-#{ctx.first.id}[disabled]")
+    end
+
+    test "a reader sees the badges without Make active", ctx do
+      {:ok, _definition} =
+        ApiDefinition.make_active(ctx.definition, "1.0.0", actor: ctx.user, tenant: ctx.tenant.id)
+
+      reader = create_user()
+      create_membership(reader, ctx.tenant, "log_viewer")
+
+      view = open_releases(ctx, log_in_user(build_conn(), reader))
+
+      assert has_element?(view, "#p0-api-definition-release-active-#{ctx.first.id}")
+      refute has_element?(view, "#p0-api-definition-make-active-#{ctx.second.id}")
+    end
   end
 end

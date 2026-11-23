@@ -196,13 +196,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
   (the definition's `ApiExample`s as stored, `%{"operation", "key",
   "revision", "body"}` by operation and key) and `dependencies`, or
   `{:error, message}`. Also the preview of a release.
+
+  `shared`, for many definitions of one tenant read together
+  (`shared/1`): the tenant-wide reads made once for all of them.
   """
-  @spec contents(String.t(), ApiDefinition.t()) :: {:ok, map()} | {:error, String.t()}
-  def contents(tenant_id, definition) do
+  @spec contents(String.t(), ApiDefinition.t(), map()) :: {:ok, map()} | {:error, String.t()}
+  def contents(tenant_id, definition, shared \\ %{}) do
     with {:ok, ranges} <- dependencies(definition.document),
-         {:ok, deps} <- dependency_releases(tenant_id, definition.namespace, ranges),
-         {:ok, revisions} <- current_revisions(tenant_id),
-         {:ok, schemas} <- reach_all(tenant_id, definition, revisions, deps),
+         {:ok, deps} <- dependency_releases(tenant_id, definition.namespace, ranges, shared),
+         {:ok, revisions} <- shared_or(shared, :revisions, fn -> current_revisions(tenant_id) end),
+         {:ok, schemas} <- reach_all(tenant_id, definition, revisions, deps, shared),
          {:ok, examples} <- examples(tenant_id, definition) do
       {:ok,
        %{
@@ -379,6 +382,30 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
     end
   end
 
+  @doc """
+  The tenant-wide reads `contents/3` makes, made once to be shared by
+  many calls: `{:ok, shared}` or `{:error, message}` (logged by the reads).
+  """
+  @spec shared(String.t()) :: {:ok, map()} | {:error, String.t()}
+  def shared(tenant_id) do
+    with {:ok, entries} <- index_or_message(tenant_id),
+         {:ok, revisions} <- current_revisions(tenant_id) do
+      {:ok,
+       %{
+         index: entries,
+         revisions: revisions,
+         stored: SchemaRegistry.snapshot(tenant_id, :newest)
+       }}
+    end
+  end
+
+  defp shared_or(shared, key, read) do
+    case Map.fetch(shared, key) do
+      {:ok, value} -> {:ok, value}
+      :error -> read.()
+    end
+  end
+
   defp current_revisions(tenant_id) do
     case SchemaRegistry.current_revisions(tenant_id) do
       {:ok, revisions} -> {:ok, revisions}
@@ -388,8 +415,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
   end
 
   # `%{namespace => full release}` for each dependency.
-  defp dependency_releases(tenant_id, own, ranges) do
-    with {:ok, entries} <- index_or_message(tenant_id) do
+  defp dependency_releases(tenant_id, own, ranges, shared) do
+    with {:ok, entries} <- shared_or(shared, :index, fn -> index_or_message(tenant_id) end) do
       Enum.reduce_while(Enum.sort(ranges), {:ok, %{}}, fn {namespace, range}, {:ok, acc} ->
         with :ok <- not_own(namespace, own),
              :ok <- released_range(namespace, range),
@@ -414,9 +441,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
 
   # Every schema the release holds: its own namespace's, and through the
   # document and their bodies, the ones they reach.
-  defp reach_all(tenant_id, definition, revisions, deps) do
+  defp reach_all(tenant_id, definition, revisions, deps, shared) do
     own = ApiDefinitions.schema_names(tenant_id, definition.namespace)
-    stored = SchemaRegistry.snapshot(tenant_id, :newest)
+    stored = Map.get_lazy(shared, :stored, fn -> SchemaRegistry.snapshot(tenant_id, :newest) end)
     start = Enum.uniq(own ++ ApiDefinitions.document_references(definition.document))
     reach(start, %{definition: definition, revisions: revisions, deps: deps, stored: stored}, %{})
   end

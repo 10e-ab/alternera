@@ -1029,7 +1029,23 @@ session must stick to one node.
   out by name, so the preview checks what refers to them. A release export
   (`Exporter.export_release/2`) carries the schemas and API definitions
   its pipelines refer to (`ExportImport.ReleaseClosure`, in the
-  interception chapter's release section). Version 14 adds the
+  interception chapter's release section), and the API versions the
+  release recorded (`PipelineRelease.api_versions`) as `api_versions`, a
+  list of `api_definition` (the name the release pinned) and `version`;
+  a definition the release did not pin is left out, logged. A carried
+  definition has no `active_version`, so importing the file leaves the
+  target's Active versions as they are (without release control live
+  traffic reads them at once). The importer reads `api_versions` (a list, or a map of
+  name => version) after the file's definitions and their releases are
+  written, maps each name to the target's definition id and keeps a
+  version only when the target has that release (one left out is
+  logged), and passes them to `Releases.create/3` as `:api_versions`,
+  the `:prepare` action's argument that `Changes.ApplyRelease` records in
+  place of the target's Active versions and checks
+  (`DraftLinks.check/3`) against; a file without them records the
+  Active versions here. The preview answers `:release_api_versions`,
+  each with `available` (the target or the file has that release), and
+  a warning for one that is not. Version 14 adds the
   tenant's API definitions (`Pipelines.ApiDefinition`), passed as
   `api_definitions:` the same way and written to
   `api_definitions/<name>.yaml` by
@@ -1038,7 +1054,8 @@ session must stick to one node.
   document's YAML text) and either
   `hosts` or `reverse_site`, the
   site's name (an id means nothing in another tenant), not the revision
-  nor the recorded `schema_revisions`; and `releases`, each
+  nor the recorded `schema_revisions`; `active_version` when it has
+  one; and `releases`, each
   `Pipelines.ApiDefinitionRelease` whole (version, revision, base path,
   document, `schemas` with bodies, `dependencies`, notes), lowest version
   first. After the definitions are written, a file release whose version
@@ -1046,7 +1063,12 @@ session must stick to one node.
   is kept, and a failure line says when the file's document or schema
   bodies differ. Releases of a definition skipped (Create only) or refused
   are not written; the preview adds a warning per definition with how many
-  are new and which differ. `Format.migrate/2` from 13 empties
+  are new and which differ. Then each written or unchanged definition
+  whose file `active_version` differs from the stored one gets it
+  through `make_active` when the target's definition has that release;
+  otherwise it is left, logged, and the preview's warning says so (it
+  also says when a release becomes the Active version).
+  `Format.migrate/2` from 13 empties
   the document's `:api_definitions`. Apply writes them right after the
   schemas (`ApiDefinitionImport.apply/5`), since a definition's save
   refuses a `registry:` reference the tenant does not have; they are
