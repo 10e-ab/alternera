@@ -1069,6 +1069,13 @@ kind, message}}`), and the second, under the heap limit for the value's
 length, reads the value's bytes and decodes them. A process stopped at
 its heap limit fails the read with a warning logged; the body itself is
 never loaded, and a value within the inline threshold claims nothing.
+Each such process starts with a heap of 32,768 words, or a
+thirty-second of its limit when that is less (`run_bounded/2`): at the
+default start, an index build over 8 MiB of records collected some
+1,500 times, four trace messages to the one `HeapPeak.Collector` each,
+and with many builds at once every metered step's calls to the collector
+waited behind them. A larger start holds more garbage at its peak, so it
+stays far below the limit.
 
 `Location.write/3` of a body by a path edits the body's document
 (`JsonDoc.put/3`, <<plugin-sdk-json-doc-edits>>) at any size:
