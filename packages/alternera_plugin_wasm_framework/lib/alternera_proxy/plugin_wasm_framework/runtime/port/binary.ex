@@ -136,6 +136,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
          {:stale, _cached} <- cached(key, stamp),
          {:ok, digest} <- hash(path, args()) do
       print = digest |> Base.encode16(case: :lower) |> binary_part(0, 16)
+      # A put scans every process (persistent_term's global GC); it runs
+      # once per path and again only when the binary or its settings change.
       :persistent_term.put(key, {stamp, print})
       {:ok, print}
     else

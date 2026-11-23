@@ -117,7 +117,8 @@ defmodule Mix.Tasks.Alternera.WasmHost do
         Map.new(terms, fn
           {{version, target}, sum}
           when is_binary(version) and is_binary(target) and is_binary(sum) ->
-            {{version, target}, sum}
+            # Compared with lowercase hex, however the file writes it.
+            {{version, target}, String.downcase(sum)}
 
           other ->
             Mix.raise("#{path} holds #{inspect(other)}, not {{version, target}, sha256}")
