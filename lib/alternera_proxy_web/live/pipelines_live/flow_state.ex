@@ -227,7 +227,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     document_id = document_id || elem(Sessions.new_key(tenant_id, :pipeline), 2)
     {start, notice} = PipelineEditorHost.new_pipeline(seed, user, tenant_id)
 
-    case Sessions.open(Sessions.key(tenant_id, :pipeline, document_id), seed: start_seed(start)) do
+    # A seeded pipeline's changes are measured against a blank one, so
+    # what the seed filled in is unsaved and Create is offered at once.
+    blank = tenant_id |> PipelineEditorHost.blank_pipeline() |> blank_seed()
+    opts = [seed: start_seed(start), base_seed: blank]
+
+    case Sessions.open(Sessions.key(tenant_id, :pipeline, document_id), opts) do
       {:ok, _pid} ->
         pipeline =
           start

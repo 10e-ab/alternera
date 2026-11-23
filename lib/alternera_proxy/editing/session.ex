@@ -193,6 +193,10 @@ defmodule AlterneraProxy.Editing.Session do
     :rate_per_s,
     :poll_timer,
     seed: %{},
+    # What a new document's changes are measured against: `seed` unless
+    # the opener gave another (`base_seed`), as for a pipeline seeded from
+    # an exchange or an operation, whose seeded fields are its changes.
+    base_seed: nil,
     errors: %{},
     clients: %{},
     observers: %{},
@@ -401,6 +405,7 @@ defmodule AlterneraProxy.Editing.Session do
     state = %__MODULE__{
       key: key,
       seed: Keyword.get(opts, :seed, %{}),
+      base_seed: Keyword.get(opts, :base_seed),
       tenant_id: tenant_id,
       kind: kind,
       document_id: document_id,
@@ -879,6 +884,9 @@ defmodule AlterneraProxy.Editing.Session do
       kind: state.kind,
       document_id: state.document_id,
       document: document,
+      # A new document seeded apart from its base starts with unsaved
+      # changes: what the seed filled in is there to be saved.
+      dirty: stored == nil and seeded_apart?(state),
       base_updated_at: base_updated_at,
       base_version_id: base_version_id
     })
@@ -1086,7 +1094,7 @@ defmodule AlterneraProxy.Editing.Session do
   defp base_document(%{stored: nil} = state) do
     case state.base_cache do
       {:new, doc} -> {doc, state.base_cache}
-      _ -> state.seed |> document_of(state).new() |> then(&{&1, {:new, &1}})
+      _ -> new_base(state) |> document_of(state).new() |> then(&{&1, {:new, &1}})
     end
   end
 
@@ -1096,6 +1104,15 @@ defmodule AlterneraProxy.Editing.Session do
       _ -> stored |> document_of(state).from_stored() |> then(&{&1, {stored.updated_at, &1}})
     end
   end
+
+  # The seed a new document's changes are read against (`base_seed`).
+  defp new_base(%{base_seed: nil, seed: seed}), do: seed
+  defp new_base(%{base_seed: base_seed}), do: base_seed
+
+  defp seeded_apart?(%{base_seed: nil}), do: false
+
+  defp seeded_apart?(state),
+    do: document_of(state).new(state.seed) != document_of(state).new(state.base_seed)
 
   # ── saving ──────────────────────────────────────────────────────────────
 

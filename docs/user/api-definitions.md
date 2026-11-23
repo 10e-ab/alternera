@@ -370,7 +370,7 @@ How it is handled:
   **Create pipeline**, which opens a new pipeline for the operation: the
   definition's first host, the operation's method and its path, after the
   base path, as a template, named after its `operationId`. Nothing is saved until you
-  save it.
+  press **Create**, which is offered at once.
 
 For an operation a pipeline answers, the facts the two state are compared:
 the path parameters, the request body's schema, the responses' schemas,
@@ -658,7 +658,7 @@ whole.
 
 When someone saves the definition outside the draft while it has unsaved
 changes, the tab says so and offers **Take theirs** (drop the draft's
-changes) or **Keep mine** (save the draft over theirs, at once). Without unsaved
+changes and show the saved version, as **Discard** does) or **Keep mine** (save the draft over theirs, at once). Without unsaved
 changes, the tab shows the saved version at once.
 
 The editor completes the [`x-alternera-dependencies`](#libraries-a-definition-uses)

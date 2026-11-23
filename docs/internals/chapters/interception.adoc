@@ -1789,9 +1789,11 @@ step per request.
    (`Pipelines.UnfilledSettings`, from `Changes.ValidateSections`, not on
    an import): an enabled step leaving a required configurable key empty,
    when no enabled Configuration step sets `plugins.<id>.<key>` in the
-   pipeline, in a pipeline that can wrap it (`Nesting.wrappers/2`) or in
-   one that calls it (`Callers.callers_in/2`), anywhere in it and under
-   any conditions. Only when nothing could fill the key does it warn.
+   pipeline before the step (`ConfiguredBy.before/2`: `Runner.Fill`
+   never fills a step from a later one), or in a pipeline that can wrap
+   it (`Nesting.wrappers/2`) or one that calls it
+   (`Callers.callers_in/2`), anywhere in it and under any conditions.
+   Only when nothing could fill the key does it warn.
    Beside it, `Pipelines.PluginSaveWarnings` asks each enabled step's
    plugin for warnings of its own (`Plugin.save_warnings/3`,
    <<plugin-contract>>), as `"Step <id>: …"`, also not on an import,

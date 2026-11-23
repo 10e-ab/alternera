@@ -79,6 +79,17 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
 
       assert RateLimit.describe(%{"requests" => 10, "per_seconds" => 1, "burst" => 20}) ==
                "Rate limit: 10 per 1 s, burst 20 per ${caller.key}"
+
+      # A rate left to a Configuration step.
+      assert RateLimit.describe(%{"key" => "${client_ip}"}) ==
+               "Rate limit per ${client_ip}, the rate from Configuration"
+
+      # Half a rate: the part set is shown, the other named as Configuration's.
+      assert RateLimit.describe(%{"requests" => 10}) ==
+               "Rate limit: 10 requests per ${caller.key}, the period from Configuration"
+
+      assert RateLimit.describe(%{"per_seconds" => 60}) ==
+               "Rate limit per 60 s per ${caller.key}, the requests from Configuration"
     end
   end
 

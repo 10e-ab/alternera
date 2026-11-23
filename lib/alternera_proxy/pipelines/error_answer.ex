@@ -221,7 +221,13 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   def sentence("store_invalid_value", _status), do: "A value could not be stored."
   def sentence("store_type_mismatch", _status), do: "A stored value has the wrong type."
   def sentence("store_unavailable", _status), do: "The store did not answer in time."
-  def sentence("validation", _status), do: "The body is not valid."
+  # Validate JSON and Validate API: 404 and 405 are Validate API's path and
+  # method refusals, 400 any other request check, 502 the response's (or a
+  # part of the message the step could not read).
+  def sentence("validation", 404), do: "The API has no operation at this path."
+  def sentence("validation", 405), do: "The API does not take this method at this path."
+  def sentence("validation", 400), do: "The request does not match what the pipeline expects."
+  def sentence("validation", _status), do: "The message did not pass the pipeline's checks."
   def sentence("connection", _status), do: "The upstream could not be reached."
   def sentence("tls", _status), do: "The secure connection to the upstream failed."
 

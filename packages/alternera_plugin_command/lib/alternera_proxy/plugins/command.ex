@@ -16,12 +16,14 @@ defmodule AlterneraProxy.Plugins.Command do
 
       config :alternera_plugin_command,
         hosts: [
-          %{name: "pricing", executable: "/opt/pricing/bin/host",
+          %{name: "pricing", pool: %{min: 2, max: 2},
+            executable: "/opt/pricing/bin/host",
             args: ["--config", "/etc/pricing.toml"], protocol: :msgpack,
             tenant: "acme"}
         ]
 
-  (`executable`, `args`, `cd`, `env` and `log_path`), and the suffix of
+  (`executable`, `args`, `cd`, `env` and `log_path`; `pool` and the rest
+  as for every plugin host, `PluginHosts`), and the suffix of
   their HTTP channel, `.command.internal` (`Plugin.Provisional.Upstream`,
   `PluginHosts.Endpoint`). An Apache Camel route has a plugin of its own,
   `Plugins.Camel`.

@@ -8,10 +8,11 @@ defmodule AlterneraProxy.Pipelines.UnfilledSettings do
   warning says so at save, when the step is written, instead of at the
   first request.
 
-  A Configuration step counts when it is in the pipeline itself, in a
-  pipeline of the tenant that can wrap it (`Pipelines.Nesting.wrappers/2`)
-  or in one that calls it (`Pipelines.Callers`), anywhere in it and
-  whatever conditions it runs under: which steps run depends on the
+  A Configuration step counts when it is in the pipeline itself before the
+  step (`Pipelines.ConfiguredBy.before/2`: `Runner.Fill` never fills a step
+  from a later one), or anywhere in a pipeline of the tenant that can wrap
+  it (`Pipelines.Nesting.wrappers/2`) or in one that calls it
+  (`Pipelines.Callers`), whatever conditions it runs under: which steps run depends on the
   request, so the check warns only when nothing could fill the setting.
   A disabled step is not checked, and a disabled Configuration step does
   not count.
@@ -41,9 +42,9 @@ defmodule AlterneraProxy.Pipelines.UnfilledSettings do
         []
 
       empty ->
-        own = set_keys(lists)
+        walk = ConfiguredBy.walk(lists)
 
-        case Enum.reject(empty, &MapSet.member?(own, {&1.plugin, &1.key})) do
+        case Enum.reject(empty, &set_before?(walk, &1)) do
           [] -> []
           unfilled -> unfilled |> without(others(lists, pipeline)) |> Enum.map(&message/1)
         end
@@ -65,6 +66,14 @@ defmodule AlterneraProxy.Pipelines.UnfilledSettings do
         Plugin.empty_setting?(Map.get(settings, key)) do
       %{step: Node.id(node), plugin: plugin, key: key, label: Map.get(field, :label) || key}
     end
+  end
+
+  # Whether a Configuration step of the pipeline before `item`'s step sets
+  # its setting.
+  defp set_before?(walk, %{step: step, plugin: plugin, key: key}) do
+    walk
+    |> ConfiguredBy.before(step)
+    |> Enum.any?(&match?({^plugin, ^key, _step, _set}, &1))
   end
 
   # The `{plugin, key}` pairs the enabled Configuration steps among

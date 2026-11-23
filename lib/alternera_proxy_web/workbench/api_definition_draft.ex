@@ -342,6 +342,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionDraft do
 
   def resolve(state, _choice), do: {:error, state}
 
+  @doc """
+  The tab's working copy set to the draft's copy (its document, settings
+  and labels), so that `sync/1` has nothing to send: what a tab shows when
+  it cannot read the stored definition after the draft went back to it
+  (Discard, Take theirs). `:error` without a draft.
+  """
+  def follow(%{draft: %{doc: %{} = doc}} = state), do: {:ok, take(state, doc)}
+  def follow(_state), do: :error
+
   @doc "The others in the draft (not this tab), for the tab to name."
   def others(%{draft: %{clients: clients, client_id: own}}),
     do: Enum.reject(clients || [], &(&1[:id] == own))

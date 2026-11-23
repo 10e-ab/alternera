@@ -320,11 +320,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
     )
   end
 
-  # The cut of the other pipelines' Configuration steps for the step `id`
-  # when it runs on the request head (`ConfiguredBy.cut/2`), else none.
+  # The pipeline's place against the other pipelines' Configuration steps
+  # (`ConfiguredBy.cut/2`), marked `head?` when the step `id` runs on the
+  # request head.
   defp head_cut(ctx, id) do
-    if id != nil and MapSet.member?(Map.get(ctx, :head_ids, MapSet.new()), id),
-      do: Map.get(ctx, :configured_cut)
+    case Map.get(ctx, :configured_cut) do
+      %{} = cut ->
+        %{cut | head?: id != nil and MapSet.member?(Map.get(ctx, :head_ids, MapSet.new()), id)}
+
+      nil ->
+        nil
+    end
   end
 
   @doc """

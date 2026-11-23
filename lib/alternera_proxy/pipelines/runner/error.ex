@@ -263,7 +263,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       type: "validation",
       source: "step",
       description:
-        "A Validate step's body did not match its JSON Schema, or the proxy did not hold the body to check (a request without a body, or a pipeline whose over_limit is bypass)."
+        "A Validate JSON step's body did not match its JSON Schema, a Validate API definition step's message did not match the definition (a path it lacks: 404, a method it lacks there: 405, a parameter, header, cookie, content type or body: 400 on a request, 502 on a response), or the proxy did not hold the body to check (a request without a body, or a pipeline whose over_limit is bypass)."
     },
     %{
       type: "connection",

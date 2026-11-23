@@ -124,4 +124,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.InferTest do
 
     refute Map.has_key?(document, "components")
   end
+
+  test "one request is counted in the singular" do
+    {document, _summary} = Infer.document("T", [sample("GET", "/page", %{response: :not_json})])
+
+    assert document["paths"]["/page"]["get"]["summary"] == "Inferred from 1 request"
+    assert document["info"]["description"] =~ "Inferred from 1 request recorded in the last"
+  end
 end

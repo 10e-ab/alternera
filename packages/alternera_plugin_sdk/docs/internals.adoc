@@ -1719,7 +1719,8 @@ attributes to spread, `choice_label/5` a select's first choice and
 `title/3` its hover. The placeholder and the choice name the effective
 value in brackets ("From Configuration (5000 or 30000, else 60000)"): the
 values set (`value_text/2`, worded by an editor's `labels:`), then the
-default unless one is certain. The hover lists each value with where it
+default unless one is certain; the proxy leaves out of the prop what a
+certain one overrides. The hover lists each value with where it
 comes from, and is nil for a key the step sets itself, whose value wins.
 An editor mounted without the prop falls back to `%{}` through
 `assign_new`, and every field then names the default.

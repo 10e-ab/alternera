@@ -2459,14 +2459,16 @@ steps set the setting, the brackets name their values, then the
 plugin's default unless one of them always runs before the step (**From
 Configuration (5000 or 30000, else 60000)**): one of this pipeline's at
 the top of a section, outside any container, for a step that is not in
-**On error**. Which applies depends on the request, so hovering an empty
-field lists each value with the pipeline, host, conditions and step it
-comes from. A
+**On error**. Such a step overrides what ran before it, so the brackets
+then leave out the values of this pipeline's earlier Configuration steps
+and of the pipelines around this one. Which applies depends on the
+request, so hovering an empty field lists each value with the pipeline,
+host, conditions and step it comes from. A
 required setting left empty, such as a Request's URL, says that a
 Configuration step must set it: without one the step fails with
 `not_configured`. Saving the pipeline warns about such a step when no
-Configuration step in the pipeline, in a pipeline around it or in one
-that calls it sets that setting.
+Configuration step before it in the pipeline, in a pipeline around it or
+in one that calls it sets that setting.
 
 Under its own editor a step lists, under **Set by Configuration steps**,
 every Configuration step of the tenant that sets one of its plugin's

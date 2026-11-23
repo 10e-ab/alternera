@@ -353,6 +353,26 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
                Jason.decode!(body(error, :pipeline))
     end
 
+    # Validate API refuses a path, a method or a parameter, not only a
+    # body; at none each says which of them by its status.
+    test "a validation failure at none says what was refused, by its status" do
+      for {status, sentence} <- [
+            {404, "The API has no operation at this path."},
+            {405, "The API does not take this method at this path."},
+            {400, "The request does not match what the pipeline expects."},
+            {502, "The message did not pass the pipeline's checks."}
+          ] do
+        error =
+          Error.new("validation", "the cookie session is required",
+            status: status,
+            step: %{"plugin" => "validate_api"}
+          )
+
+        assert %{"error" => %{"code" => "validation", "message" => ^sentence}} =
+                 Jason.decode!(body(error, :none))
+      end
+    end
+
     test "every proxy type has a sentence" do
       for %{type: type} <- Error.types() do
         assert is_binary(ErrorAnswer.sentence(type, 404)), "no sentence for #{type}"

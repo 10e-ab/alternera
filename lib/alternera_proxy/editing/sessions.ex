@@ -324,7 +324,9 @@ defmodule AlterneraProxy.Editing.Sessions do
   @doc """
   The session of `key`, started when none runs. Options go to
   `Editing.Session.start_link/1`: `seed` (the fields a document not saved
-  yet starts with), `idle_ms`. A new pipeline's draft that was created or
+  yet starts with), `base_seed` (the fields its changes are measured
+  against, `seed` when not given: a document seeded apart from it starts
+  with those changes unsaved), `idle_ms`. A new pipeline's draft that was created or
   discarded stays closed: `{:error, {:draft_ended, info}}`
   (`Editing.EndedDrafts`). One that merely idled out starts again.
   """

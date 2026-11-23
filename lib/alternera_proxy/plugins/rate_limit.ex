@@ -189,13 +189,27 @@ defmodule AlterneraProxy.Plugins.RateLimit do
     {_on_refusal, settings} = CallAdapter.pop_on_refusal(settings)
 
     case init(settings) do
-      {:ok, %{rate: rate, key: key}} -> "Rate limit: #{describe_rate(rate)} per #{key}"
-      {:error, _errors} -> "Rate limit"
+      {:ok, %{rate: %{requests: nil, per_seconds: nil}, key: key}} ->
+        "Rate limit per #{key}, the rate from Configuration"
+
+      {:ok, %{rate: %{requests: nil, per_seconds: s}, key: key}} ->
+        "Rate limit per #{s} s per #{key}, the requests from Configuration"
+
+      {:ok, %{rate: %{requests: n, per_seconds: nil}, key: key}} ->
+        "Rate limit: #{n} requests per #{key}, the period from Configuration"
+
+      {:ok, %{rate: rate, key: key}} ->
+        "Rate limit: #{describe_rate(rate)} per #{key}"
+
+      {:error, _errors} ->
+        "Rate limit"
     end
   end
 
   def describe(_settings), do: "Rate limit"
 
+  # A rate left to a Configuration step (`configurable_fields/0`) reads as
+  # such above, rather than "per s".
   defp describe_rate(%{requests: n, per_seconds: s, burst: b}) do
     base = "#{n} per #{s} s"
     if b == n, do: base, else: base <> ", burst #{b}"

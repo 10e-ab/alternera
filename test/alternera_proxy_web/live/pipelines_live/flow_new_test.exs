@@ -729,6 +729,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
       refute has_element?(view, "#pipeline-flow-seed-notice")
     end
 
+    # What the seed filled in is the draft's change: Create is offered
+    # without an edit, where a blank pipeline has nothing to create yet.
+    test "the seeded draft is unsaved, so Create is offered at once",
+         %{conn: conn, tenant: tenant} do
+      exchange = seed_exchange(tenant)
+      path = FlowComponents.new_flow_path(%{"from_exchange" => exchange.id})
+
+      {:ok, view, _html} = live(conn, path)
+
+      assert has_element?(view, "#pipeline-flow-edit-save:not([disabled])", "Create")
+      assert has_element?(view, "#pipeline-flow-edit-changes", "unsaved changes in the draft")
+
+      {:ok, view, _html} = live(conn, path <> "&pipeline_layout=parallel")
+      assert has_element?(view, "#pipeline-flow-parallel-save:not([disabled])", "Create")
+
+      {:ok, blank, _html} = live(conn, FlowComponents.new_flow_path(%{}))
+      assert has_element?(blank, "#pipeline-flow-edit-save[disabled]", "Create")
+    end
+
     test "a seed the exchange cannot give opens a blank pipeline and says why",
          %{conn: conn} do
       path = FlowComponents.new_flow_path(%{"from_exchange" => Ecto.UUID.generate()})
