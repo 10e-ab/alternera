@@ -128,6 +128,20 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
       keyword the splitter does not take: the body is read and decoded
       whole, under a claim, as every check did before the document.
 
+  ## The Script JSON profiles
+
+  One Script step on each side sets `"lt"` on the body's first record and
+  returns the body, so a run compares the two ways a script edits a JSON
+  body. No body limit, so a large body is spooled.
+
+    * `script_json:decode`: `json.decode` of the body string, the change,
+      and `json.encode`: the body is read whole into the script, and the
+      whole body is encoded again.
+    * `script_json:json`: the change on `res.json` (`req.json`) and
+      `return res.json`: the body is read through its JSON document, over
+      its file when spooled, and only the changed record is written
+      (`Script.JsonEdits`).
+
   ## The response-cache profiles
 
   A pair that differs only in the cache (spec 062), so a run measures what
@@ -211,7 +225,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
   @body_profiles ~w(transform:stream transform:full script:stream script:full javascript:full
                    wasm:full large_body:request
                    secrets:body json_index:auto json_index:off json_index:always
-                   json_write:auto json_write:off validate:split validate:whole)
+                   json_write:auto json_write:off validate:split validate:whole
+                   script_json:decode script_json:json)
   @caller_name "#{@name_prefix} caller"
 
   # The script profiles' sources, per side (`"req"` or `"res"`): the stream
@@ -263,7 +278,8 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
                javascript:full wasm:full branching request_step secrets secrets:body
                large_body:request upstream
                response_cache json_index:auto json_index:off json_index:always json_write:auto
-               json_write:off validate:split validate:whole)
+               json_write:off validate:split validate:whole script_json:decode
+               script_json:json)
 
   # The records the JSON index profiles read, one per Set step: the first,
   # two inside a 100-record body (`/medium`) and one inside a 1 MiB payload
@@ -1012,6 +1028,32 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
          on_receive: [full.("req", "req.body")],
          on_send: [full.("res", "res.body")]
        }}
+    ]
+  end
+
+  defp definitions("script_json:" <> way, _caller, _opts) when way in ["decode", "json"] do
+    edit = fn mark, side ->
+      source =
+        if way == "decode",
+          do: """
+          if not #{side}.body or #{side}.body == "" then return nil end
+          local records = json.decode(#{side}.body)
+          if records[1] then records[1].lt = "#{mark}" end
+          return json.encode(records)
+          """,
+          else: """
+          local records = #{side}.json
+          if not records then return nil end
+          if records[1] then records[1].lt = "#{mark}" end
+          return records
+          """
+
+      script(source, %{})
+    end
+
+    [
+      {"script_json #{way}",
+       %{body_max_bytes: 0, on_receive: [edit.("req", "req")], on_send: [edit.("res", "res")]}}
     ]
   end
 

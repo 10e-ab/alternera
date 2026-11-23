@@ -105,7 +105,8 @@ defmodule AlterneraProxy.Observatory do
                         javascript:full wasm:full branching request_step secrets secrets:body
                         large_body:request
                         json_index:auto json_index:off json_index:always json_write:auto
-                        json_write:off validate:split validate:whole)
+                        json_write:off validate:split validate:whole
+                        script_json:decode script_json:json)
 
   # The protocols the reverse door takes (`load_test.exs` exits 2 on others).
   @reverse_door_protocols ~w(http https http2)
@@ -144,6 +145,7 @@ defmodule AlterneraProxy.Observatory do
   #   json-index             4 profiles x 2 protocols x 2 payloads = 16 runs, ~30 min
   #   json-write             3 profiles x 2 protocols x 2 payloads = 12 runs, ~8 min
   #   json-validate          3 profiles x 2 protocols x 2 payloads = 12 runs, ~8 min
+  #   json-script            3 profiles x 2 protocols x 2 payloads = 12 runs, ~10 min
   @presets %{
     "pipeline-smoke" => %{
       "pipeline_profiles" => ~w(none headers transform:full),
@@ -222,6 +224,17 @@ defmodule AlterneraProxy.Observatory do
     # against no pipelines.
     "json-validate" => %{
       "pipeline_profiles" => ~w(none validate:split validate:whole),
+      "doors" => ~w(forward),
+      "modes" => ~w(interpreted),
+      "protocols" => ~w(http http2),
+      "payloads" => ~w(medium large),
+      "methods" => ~w(get post)
+    },
+    # A Script editing one record of each body: by `json.decode` and
+    # `json.encode` of the whole body, against `res.json` written back as
+    # edits of the body's document, against no pipelines.
+    "json-script" => %{
+      "pipeline_profiles" => ~w(none script_json:decode script_json:json),
       "doors" => ~w(forward),
       "modes" => ~w(interpreted),
       "protocols" => ~w(http http2),

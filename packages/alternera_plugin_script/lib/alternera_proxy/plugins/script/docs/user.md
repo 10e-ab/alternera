@@ -97,8 +97,8 @@ reads the response too. A script gets these globals:
 
 | Global | What it holds |
 |--------|---------------|
-| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number), `req.client_ip` (`${client_ip}`), `req.client_cert` (a reverse site's verified [client certificate](reverse-proxy.md#client-certificates), `${client_cert.<field>}`; nil without one), `req.caller` (the [signed-in caller](reverse-proxy.md#asking-callers-to-sign-in), `${caller.<field>}`: a table of `id`, `name`, `method`, `subject`, `issuer`, `key` (one name per caller, `${caller.key}`), and `groups` and `scopes` as lists, each left out when it has none; nil for an anonymous caller), `req.path_params` (the values of the pipeline's [path template](pipelines.md#path-templates) by name, `${path.<name>}`; an empty table without one) and `req.allowed_methods` (a list, `${allowed_methods}`: see [Answering 405](pipelines.md#answering-405-when-the-path-takes-another-method)). On a response step, the request as it was forwarded |
-| `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
+| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number), `req.client_ip` (`${client_ip}`), `req.client_cert` (a reverse site's verified [client certificate](reverse-proxy.md#client-certificates), `${client_cert.<field>}`; nil without one), `req.caller` (the [signed-in caller](reverse-proxy.md#asking-callers-to-sign-in), `${caller.<field>}`: a table of `id`, `name`, `method`, `subject`, `issuer`, `key` (one name per caller, `${caller.key}`), and `groups` and `scopes` as lists, each left out when it has none; nil for an anonymous caller), `req.path_params` (the values of the pipeline's [path template](pipelines.md#path-templates) by name, `${path.<name>}`; an empty table without one), `req.allowed_methods` (a list, `${allowed_methods}`: see [Answering 405](pipelines.md#answering-405-when-the-path-takes-another-method)) and `req.json` (the body as JSON tables, see [The body as tables](#the-body-as-tables-reqjson-and-resjson)). On a response step, the request as it was forwarded |
+| `res` | On a response step, the response: `res.headers`, `res.body`, `res.json` and `res.content_type`. `nil` on a request step |
 | `vars` | This pipeline's [variables](pipelines.md#sources-targets-and-variables), by name |
 | `context` | The [context](pipelines.md#context) the pipelines around this one (and this one) wrote, by name; a copy |
 | `steps` | The [outputs](pipelines.md#step-outputs) of the earlier steps of the pipeline, read only: `steps["item"].body` (a table when the body is JSON), `.status`, `.headers["etag"]`, `.outputs.ids`; `steps.ghost` is `nil` for a step that did not run, and writing to `steps` stops the script |
@@ -124,11 +124,11 @@ not have to stamp it into a header with a Rewrite first.
 
 Which bodies a step holds is worked out from its text when it is saved,
 not by running it. A step holds its section's body when its text names
-`req.body` (on the request) or `res.body` (on the response), or when it
-writes that body; otherwise it runs before the body is read and holds
+`req.body` or `req.json` (on the request) or `res.body` or `res.json`
+(on the response), or when it writes that body; otherwise it runs before the body is read and holds
 none, so a request script that sets a header from `req.headers` does
 not hold or delay the request. A response script that names `req.body`
-has the request body kept until the response. When the text uses `req`
+or `req.json` has the request body kept until the response. When the text uses `req`
 or `res` in a way that cannot be followed (`local r = req`, `req[name]`)
 the step holds every body its section allows. A `local`, a function
 parameter or a loop variable you name `req` or `res` is your own
@@ -156,6 +156,7 @@ What the chunk returns is written there:
 |----------|--------|
 | a string | written as it is, byte for byte, to a body, a header or a query parameter; to a variable as a JSON string |
 | a table, a number, a boolean | to a variable, as the JSON value; a number to **Response status**; to anything else the step fails (`script must return a string (use json.encode(...) for JSON) or nil; got a table`) |
+| `res.json` (`req.json` on a request step), to the side's whole body | the body with only what the script changed in the table written: see [The body as tables](#the-body-as-tables-reqjson-and-resjson) |
 | a value and a second string | the value as above; for a body target the second is the message's new `Content-Type`, for any other target it is ignored, so a script written for a body can be pointed at a variable as it is |
 | nothing, or `nil` | the target as it was; the values set in `outputs` are still written and kept |
 
@@ -395,6 +396,54 @@ reads a few fields of a large body uses little more memory than the body
 itself; one that reads every record builds them all, as it must. For
 such a script `json.decode(s, {lazy = false})` builds every table at
 once, which takes less time when all of them are read anyway.
+
+### The body as tables: `req.json` and `res.json`
+
+`res.json` is the response body as JSON tables, read the way
+`json.decode(res.body)` reads it, a part at a time as the script touches
+it; `req.json` is the request body. Return it to write the body back
+with only your changes in it:
+
+```
+res.json.order.status = "paid"
+res.json.internal_id = nil
+return res.json
+```
+
+Everything the script did not change keeps its bytes: spacing, key
+order and number spellings (`1.50` stays `1.50`, where `json.encode`
+writes `1.5`). A value read and set back to the same value is no change.
+A key the script adds goes after the object's other keys, written
+compact; a key set to `nil` is removed, and so is an element dropped from
+the end of an array (`table.remove(res.json.items)`). An array that
+grows, or one with many changes, is written again whole, its untouched
+elements still as they came. Returning `res.json` without touching it
+leaves the body as it was.
+
+The body is read through the proxy's [JSON index](pipelines.md#body-index)
+of it, the one other steps share. A large body the proxy keeps in a file
+is read from the file a part at a time and changed over it, never read
+whole for the script: reading a few fields of a 1 GB body costs the
+index and those fields. `res.body` still holds the body as a string, and
+a script that names it reads the body whole, as before; one that names
+only `res.json` does not.
+
+`res.json` is `nil` when the body is empty or is not JSON, so test it
+(`if not res.json then return nil end`) where a step sees both kinds. A
+JSON body that is a single value (`42`, `"text"`) is that value, and
+returning it leaves the body as it came, quotes included. Only
+the step's own side, returned to its own whole body, is written as
+changes: `res.json` returned to a variable is written as a JSON value,
+and any other table returned to a body still fails the step (use
+`json.encode`). After a [`pipeline.call`](#calling-another-pipeline-from-a-script)
+the bodies may have changed, so `res.json` and `req.json` are `nil`, and
+a `json` table read before the call can no longer be returned as the
+body.
+
+A script that reads every record builds every table, as
+`json.decode` does: on a body kept in a file that runs into the step's
+memory limit, which a [script per record](#a-script-per-record) does
+not.
 
 `tonumber` returns an integer for integer text (`tonumber("42")` is `42`,
 and `json.encode` writes `42`), as Lua 5.3 does; decimal and exponent

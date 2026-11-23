@@ -28,6 +28,9 @@ defmodule AlterneraProxy.Plugin.JsonDocTest do
         constant({:lit, "1.5e3"}),
         map(string(:printable, max_length: 12), &{:lit, Jason.encode!(&1)}),
         map(string(:alphanumeric, min_length: 20, max_length: 200), &{:lit, Jason.encode!(&1)}),
+        # Past the 32 bytes `JsonDoc` walks one by one before it skips to
+        # the next quote or backslash, escapes included.
+        map(string(:printable, min_length: 30, max_length: 120), &{:lit, Jason.encode!(&1)}),
         constant({:lit, ~s("tab\\tquote\\"slash\\\\")})
       ])
 
@@ -199,6 +202,16 @@ defmodule AlterneraProxy.Plugin.JsonDocTest do
       assert JsonDoc.fetch(doc, []) == {:ok, value}
       assert JsonDoc.fetch(doc, ["a"]) == :error
     end
+  end
+
+  test "a small value's end is found past long strings with escapes in them" do
+    long = String.duplicate("x", 40)
+    text = ~s([{"a": "#{long}\\"#{long}\\\\"}, {"a": "#{long}\\\\", "b": 2}, 3])
+    {:ok, doc} = JsonDoc.open(text, min_entry_bytes: 4_096)
+
+    assert JsonDoc.fetch(doc, ["1", "b"]) == {:ok, 2}
+    assert JsonDoc.fetch(doc, ["2"]) == {:ok, 3}
+    assert JsonDoc.fetch(doc, ["0", "a"]) == {:ok, long <> ~s(") <> long <> "\\"}
   end
 
   test "the first of a repeated key is read" do

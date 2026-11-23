@@ -26,6 +26,10 @@ A step, as create_pipeline, update_pipeline and apply_editing_ops take it:
   with `json.encode(t)`.
 - A body is a string. JSON is the script's own job: `json.decode`, change
   the table, `json.encode`. Setting a field to `nil` removes it.
+- `res.json` (`req.json` on the request) is the body already as tables;
+  `return res.json` after changing it writes only the changes, the rest
+  of the body byte for byte. Prefer it for a field edit of a large body:
+  it never loads the whole body. It is nil when the body is not JSON.
 - There is no `print`, `io` or `require`, and `os` has only `os.date`,
   `os.time`, `os.difftime` and `os.clock`, always in UTC: write a date
   with `os.date("%Y-%m-%d", seconds)` (`now("unix")` is the time now),

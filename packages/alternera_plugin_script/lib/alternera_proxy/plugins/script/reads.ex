@@ -168,12 +168,29 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
   end
 
   @doc """
-  Whether the script reads `base`'s body (`"req"` or `"res"`), as far as
-  the analysis can tell: an `unknown` result reads every body.
+  Whether the script reads `base`'s body (`"req"` or `"res"`), as a
+  string or through its JSON document, as far as the analysis can tell:
+  an `unknown` result reads every body.
   """
   @spec reads_body?(t(), String.t()) :: boolean()
-  def reads_body?(%{unknown: true}, _base), do: true
-  def reads_body?(%{fields: fields}, base), do: "#{base}.body" in fields
+  def reads_body?(analysis, base),
+    do: reads_body_text?(analysis, base) or reads_json?(analysis, base)
+
+  @doc """
+  Whether the script reads `base`'s body as a string (`req.body`): an
+  `unknown` result may.
+  """
+  @spec reads_body_text?(t(), String.t()) :: boolean()
+  def reads_body_text?(%{unknown: true}, _base), do: true
+  def reads_body_text?(%{fields: fields}, base), do: "#{base}.body" in fields
+
+  @doc """
+  Whether the script reads `base`'s body through its JSON document
+  (`req.json`): an `unknown` result may.
+  """
+  @spec reads_json?(t(), String.t()) :: boolean()
+  def reads_json?(%{unknown: true}, _base), do: true
+  def reads_json?(%{fields: fields}, base), do: "#{base}.json" in fields
 
   @doc """
   Whether the script uses the `context` table itself rather than a named

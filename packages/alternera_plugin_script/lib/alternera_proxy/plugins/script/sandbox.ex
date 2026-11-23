@@ -88,6 +88,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
 
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Host
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.Provisional.HeapPeak
   alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.StepHeap
@@ -364,16 +365,20 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   given (`Script.Lua.run/3` turns every one of them into Lua tables in the
   call process, read or not, so each counts). A string counts its bytes,
   any other value its external size.
+
+  A body read through its JSON document (`req.json`, a message's `json`)
+  whose text is not in the call counts the document's index and
+  `@json_working_bytes` for the part of it the script reads: a script
+  that reads a few fields of a large body held in a file holds that, and
+  one that reads it all reaches the heap limit sized from it.
   """
   @spec input_bytes(map()) :: non_neg_integer()
   def input_bytes(env) do
     bodies =
       for message <- [Map.get(env, :req), Map.get(env, :res)],
           is_map(message),
-          body = Map.get(message, :body),
-          is_binary(body) or Body.file?(body),
           reduce: 0,
-          do: (sum -> sum + body_size(body))
+          do: (sum -> sum + message_bytes(message))
 
     steps =
       for {_id, outputs} <- Map.get(env, :steps) || %{}, reduce: 0 do
@@ -397,8 +402,23 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   # counts as its size, which starts the call's peak meter. The run sets
   # its heap limit itself (`:max_heap_words`, `Plugins.Script`): it holds a
   # window of the file at a time, not the file.
-  defp body_size(body) when is_binary(body), do: byte_size(body)
-  defp body_size(body), do: Body.size(body)
+  @json_working_bytes 1_048_576
+
+  defp message_bytes(message) do
+    case {Map.get(message, :body), Map.get(message, :json)} do
+      {body, _doc} when is_binary(body) ->
+        byte_size(body)
+
+      {_body, %JsonDoc{source: {:inline, text}}} ->
+        byte_size(text)
+
+      {_body, %JsonDoc{} = doc} ->
+        JsonDoc.index_bytes(doc) + min(JsonDoc.size(doc), @json_working_bytes)
+
+      {body, _none} ->
+        if Body.file?(body), do: Body.size(body), else: 0
+    end
+  end
 
   # ── record scripts (046 3c) ───────────────────────────────────────────
 

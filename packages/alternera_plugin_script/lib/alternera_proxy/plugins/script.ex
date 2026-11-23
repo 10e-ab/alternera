@@ -23,7 +23,12 @@ defmodule AlterneraProxy.Plugins.Script do
   take is the step's failure (`invalid_result`), handled by the step's
   error policy (`Pipelines.Runner`). The plugin never decodes a body: JSON is the
   script's business, with `json.decode(req.body)` and `json.encode(value)`
-  (key order kept).
+  (key order kept), or with `req.json` / `res.json`, the body read through
+  its JSON document (`Plugin.JsonDoc`) as lazy tables: the own side's,
+  returned to its own whole body, is written as the edits that bring the
+  document to it (`Script.JsonEdits`), the untouched bytes as they came,
+  and a body held in a file is never read whole for a script that names
+  only its `json`.
 
   Which bodies a step holds is decided from its text, once
   (`Script.Reads`): a step runs in its direction's body phase when it
@@ -100,6 +105,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.Error
   alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Inputs
+  alias AlterneraProxy.Plugin.JsonDoc
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.MediaType
   alias AlterneraProxy.Plugin.Provisional.Analysis
@@ -192,7 +198,7 @@ defmodule AlterneraProxy.Plugins.Script do
                       (Lua.reset_bytes() + Lua.record_allowance_bytes()) *
                         Lua.record_worst_factor()
 
-  @decoding ["json.decode", "xml."]
+  @decoding ["json.decode", "xml.", "req.json", "res.json"]
   @char_list ~r/\b(upper|lower|reverse)\s*\(|gsub\s*\([^\n]*\bfunction\b/
 
   @impl AlterneraProxy.Plugin
@@ -207,7 +213,7 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   # A script that turns the body into Lua values: `json.decode`, the `xml`
-  # table's parse.
+  # table's parse, `req.json` / `res.json`.
   defp decodes?(source), do: String.contains?(source, @decoding)
 
   # A call whose body reaches the script as Lua values (a target that is
@@ -497,7 +503,8 @@ defmodule AlterneraProxy.Plugins.Script do
   # reads anything else, or reaches its message or the step outputs in a
   # way `Script.Reads` cannot follow.
   defp reads_any?(reads, target, direction) do
-    own_fields = ["#{Settings.base(direction)}.body", "#{Settings.base(direction)}.content_type"]
+    base = Settings.base(direction)
+    own_fields = ["#{base}.body", "#{base}.json", "#{base}.content_type"]
 
     not (target == %{in: Settings.own_body(direction), path: nil} and not reads.unknown and
            not Map.get(reads, :steps_unknown, false) and
@@ -569,6 +576,134 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp read_whole(body, context, _direction), do: {body, context}
 
+  # The JSON documents of the bodies the script reads as `req.json` /
+  # `res.json` (`Plugin.Inputs.json_doc/2`: the one an earlier step kept,
+  # or one built now, over the file for a body held in one, which is
+  # never read whole for it): `:own` for its own body, `:request` for the
+  # request body a response script reads. A body that is not there, is
+  # empty or is not JSON has none, and the script finds `json` nil.
+  defp json_docs(inputs, %{direction: direction} = opts, context, held) do
+    reads = reads(opts)
+    own = %{in: Settings.own_body(direction), path: nil}
+
+    own_doc =
+      if held not in [nil, <<>>] and Reads.reads_json?(reads, Settings.base(direction)),
+        do: json_doc(inputs, own, context)
+
+    request_doc =
+      if direction == :response and Reads.reads_json?(reads, "req") and
+           request_body?(context),
+         do: json_doc(inputs, %{in: :request_body, path: nil}, context)
+
+    %{}
+    |> then(&if(own_doc, do: Map.put(&1, :own, own_doc), else: &1))
+    |> then(&if(request_doc, do: Map.put(&1, :request, request_doc), else: &1))
+  end
+
+  defp request_body?(context) do
+    case Map.get(context, :view) do
+      %{request_body: body} -> body not in [nil, <<>>]
+      _none -> false
+    end
+  end
+
+  # The reasons `Inputs.json_doc/2` answers are what a body may well be
+  # (none, empty, not JSON), for which the script finds `json` nil, so
+  # they are noted at debug; a body file that cannot be read raises there
+  # and fails the step as any other read does.
+  defp json_doc(inputs, location, context) do
+    case Inputs.json_doc(inputs, location) do
+      {:ok, doc} ->
+        doc
+
+      {:error, reason} ->
+        Logger.debug(
+          "Script step #{inspect(Map.get(context, :step_id))}: no JSON document for " <>
+            "#{Location.describe(location)}: #{reason}"
+        )
+
+        nil
+    end
+  end
+
+  # The documents in the messages the script reads (`Script.Lua`'s
+  # `json`), with whether what it returns is written to its own whole
+  # body, where a returned `json` is written as edits; a body a kept
+  # document indexes is not validated again by `json.decode`.
+  defp with_docs(env, docs, direction, whole_body?) do
+    own = own_key(direction)
+
+    env
+    |> Map.put(:body_target, whole_body?)
+    |> put_doc(own, Map.get(docs, :own))
+    |> then(&if(direction == :response, do: put_doc(&1, :req, Map.get(docs, :request)), else: &1))
+  end
+
+  defp put_doc(env, _side, nil), do: env
+
+  defp put_doc(env, side, doc) do
+    case Map.get(env, side) do
+      %{} = message ->
+        Map.put(env, side, Map.put(message, :json, doc))
+
+      _none ->
+        env
+    end
+  end
+
+  # A returned `json` table's edits (`Script.JsonEdits`) applied to the
+  # body's document in this process: the edited document is the body to
+  # write (`Plugin.Location.write/3` takes it as `JsonDoc.body/1`, a body
+  # edited over its file staying a document the host writes out); no
+  # edits leave the body as it came, unwritten.
+  defp json_edited({:ok, {:json_edits, []}, content_type}, _doc, body, _context),
+    do: {:ok, body, content_type}
+
+  defp json_edited({:ok, {:json_edits, edits}, content_type}, %JsonDoc{} = doc, _body, context) do
+    case apply_edits(doc, edits) do
+      {:ok, edited} ->
+        {:ok, edited, content_type}
+
+      {:error, reason} ->
+        Logger.error(
+          "Script step #{inspect(Map.get(context, :step_id))}: could not write json back: " <>
+            inspect(reason)
+        )
+
+        {:error, {:result, "json could not be written back to the body: #{reason}"}}
+    end
+  end
+
+  defp json_edited(result, _doc, _body, _context), do: result
+
+  defp apply_edits(doc, edits) do
+    Enum.reduce_while(edits, {:ok, doc}, fn edit, {:ok, doc} ->
+      case apply_edit(doc, edit) do
+        {:ok, doc} -> {:cont, {:ok, doc}}
+        {:error, _reason} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp apply_edit(doc, {:put_raw, segments, raw}), do: JsonDoc.put_raw(doc, segments, raw)
+  defp apply_edit(doc, {:remove, segments}), do: JsonDoc.remove(doc, segments)
+
+  # What the script returned, as the step's `body` output: a body edited
+  # through its document is that body's text when it is in memory, and
+  # none when it is held in a file.
+  defp returned_value(result) do
+    case returned(result) do
+      %JsonDoc{} = doc ->
+        case JsonDoc.body(doc) do
+          text when is_binary(text) -> text
+          _held -> nil
+        end
+
+      value ->
+        value
+    end
+  end
+
   # Whether a Full body script run per record (`Script.AutoStream`) reads
   # its body from the file it is held in and writes its result to a file
   # of its own (`Script.Lua`'s `run_file_records/5`): in a body phase that
@@ -580,6 +715,64 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp file_run?(_body, _auto, _source, _context), do: false
 
+  # The script's own body for this run: `auto`, the Full body script's
+  # streaming (set only for one that does not read its body through
+  # `json`, never for a record script), the body (a body held in a file is
+  # read whole here, in the step's process, unless the script runs per
+  # record from the file or reads it only through its document,
+  # `req.json` / `res.json`), and the body its message carries: nil for
+  # one left in its file for `json` alone, which is no string the script
+  # can read.
+  defp body_for_run(held, docs, whole_body?, %{source: source} = opts, context) do
+    text? = Reads.reads_body_text?(reads(opts), Settings.base(opts.direction))
+
+    auto = auto_stream(held, docs, whole_body?, opts)
+
+    {body, context} =
+      cond do
+        file_run?(held, auto, source, context) -> {held, context}
+        Body.file?(held) and not text? -> {held, context}
+        true -> read_whole(held, context, opts.direction)
+      end
+
+    env_body = if Body.file?(body) and auto == nil, do: nil, else: body
+    {auto, body, env_body, context}
+  end
+
+  defp auto_stream(held, docs, whole_body?, opts) do
+    if whole_body? and (is_binary(held) or Body.file?(held)) and not Map.has_key?(docs, :own),
+      do: Map.get(opts, :auto_stream)
+  end
+
+  # A record script (`each`) on its own whole body runs per element.
+  defp with_records(env, opts, whole_body?) do
+    if whole_body? and Map.get(opts, :records, false),
+      do:
+        env
+        |> Map.put(:records, true)
+        |> Map.put(:records_at, Map.get(opts, :records_at, []))
+        |> Map.put(:hooks, Map.get(opts, :hooks, []))
+        |> Map.put(:keep_head, Map.get(opts, :keep_head, false))
+        |> Map.put(:records_as, Map.get(opts, :records_as))
+        |> Map.put(:omit, Map.get(opts, :omit)),
+      else: env
+  end
+
+  defp run_limits(context, source, env) do
+    context
+    |> Map.get(:script_limits, [])
+    |> Keyword.put_new(:claim_factor, claim_factor(source, env.mode))
+    |> Keyword.put_new(:presize_heap, presize_heap?(source, env.mode))
+    # The tenant's script cache keeps the state.
+    |> Keyword.put_new(:tenant_id, Map.get(context, :tenant_id))
+    |> then(fn limits ->
+      case Map.get(context, :time_left_ms) do
+        ms when is_integer(ms) and ms > 0 -> Keyword.put_new(limits, :timeout_ms, ms)
+        _none -> limits
+      end
+    end)
+  end
+
   # One run of the script. The step's time left is the sandbox's wall
   # clock; `script_limits` in the context replaces the sandbox's heap and
   # time limits (a test's own).
@@ -588,47 +781,16 @@ defmodule AlterneraProxy.Plugins.Script do
     context = Map.put(context, :view, view(inputs, opts))
     target = target(opts)
     whole_body? = target == %{in: Settings.own_body(opts.direction), path: nil}
-    # Set only for a Full body script, never a record script.
-    auto =
-      if whole_body? and (is_binary(held) or Body.file?(held)), do: Map.get(opts, :auto_stream)
-
-    # A body held in a file is read whole here, in the step's process,
-    # unless the script runs per record from the file.
-    {body, context} =
-      if file_run?(held, auto, source, context),
-        do: {held, context},
-        else: read_whole(held, context, opts.direction)
-
-    env = env(body, opts, context, if(string_target?(target), do: :string, else: :value))
-    # A record script (`each`) on its own whole body runs per element.
-    records? = whole_body? and Map.get(opts, :records, false)
+    docs = json_docs(inputs, opts, context, held)
+    {auto, body, env_body, context} = body_for_run(held, docs, whole_body?, opts, context)
 
     env =
-      if records?,
-        do:
-          env
-          |> Map.put(:records, true)
-          |> Map.put(:records_at, Map.get(opts, :records_at, []))
-          |> Map.put(:hooks, Map.get(opts, :hooks, []))
-          |> Map.put(:keep_head, Map.get(opts, :keep_head, false))
-          |> Map.put(:records_as, Map.get(opts, :records_as))
-          |> Map.put(:omit, Map.get(opts, :omit)),
-        else: env
+      env_body
+      |> env(opts, context, if(string_target?(target), do: :string, else: :value))
+      |> with_docs(docs, opts.direction, whole_body?)
+      |> with_records(opts, whole_body?)
 
-    limits =
-      context
-      |> Map.get(:script_limits, [])
-      |> Keyword.put_new(:claim_factor, claim_factor(source, env.mode))
-      |> Keyword.put_new(:presize_heap, presize_heap?(source, env.mode))
-      # The tenant's script cache keeps the state.
-      |> Keyword.put_new(:tenant_id, Map.get(context, :tenant_id))
-      |> then(fn limits ->
-        case Map.get(context, :time_left_ms) do
-          ms when is_integer(ms) and ms > 0 -> Keyword.put_new(limits, :timeout_ms, ms)
-          _none -> limits
-        end
-      end)
-
+    limits = run_limits(context, source, env)
     calls = calls(context, opts, env.mode)
     started = System.monotonic_time(:microsecond)
     {result, calls} = run_source({source, hash}, auto, env, limits, calls, context)
@@ -637,12 +799,13 @@ defmodule AlterneraProxy.Plugins.Script do
     {secret_read?, result} = split_secret_read(result)
     {values, result} = split_outputs(result)
     {result, counts} = record_counts(result)
+    result = json_edited(result, Map.get(docs, :own), body, context)
 
     result
     |> encoded_type(body)
     |> settle(opts, {target, whole_body?, body}, elapsed, limits, context)
     |> put_counts(counts)
-    |> put_values(returned(result), values)
+    |> put_values(returned_value(result), values)
     |> mark_secret(secret_read?, target, opts)
     |> after_calls(calls)
   end
@@ -881,9 +1044,15 @@ defmodule AlterneraProxy.Plugins.Script do
     do: settle_failure(failure, limits, context)
 
   # The write of what the script returned, to its place (`settle/6`).
+  # A body edited through `json` (`json_edited/4`) is written here even
+  # under a target row: its `body` output is none for a body held in a
+  # file (`returned_value/1`), so the row would have nothing to write, and
+  # the SDK skips a row whose place the step wrote itself.
   defp returned_write(opts, target, whole_body?, value, body) do
     cond do
-      target == nil or Map.get(opts, :target_row?, false) -> []
+      target == nil -> []
+      whole_body? and match?(%JsonDoc{}, value) -> [{target, value}]
+      Map.get(opts, :target_row?, false) -> []
       whole_body? and value == body -> []
       true -> [{target, value}]
     end
