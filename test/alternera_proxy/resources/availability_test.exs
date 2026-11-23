@@ -5,7 +5,7 @@ defmodule AlterneraProxy.ResourcesAvailabilityTest do
   test points this process at a repo that is not running to stand for it
   (`put_dynamic_repo/1` is per process).
   """
-  use AlterneraProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Plugins.PluginHost

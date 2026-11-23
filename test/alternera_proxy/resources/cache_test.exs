@@ -5,6 +5,7 @@ defmodule AlterneraProxy.Resources.CacheTest do
   The cache's tables are the node's, so the file runs alone.
   """
 
+  # async: false — the cache's ETS tables are the node's.
   use AlterneraProxy.DataCase, async: false
 
   import AlterneraProxy.TestHelpers

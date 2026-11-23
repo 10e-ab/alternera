@@ -5,6 +5,7 @@ defmodule AlterneraProxy.Resources.TenantCleanupTest do
   transaction, and the sweeper removes what a failed cleanup left.
   """
 
+  # async: false — the sweeper deletes across every tenant's resource tables.
   use AlterneraProxy.DataCase, async: false
 
   @moduletag :use_oban_repo

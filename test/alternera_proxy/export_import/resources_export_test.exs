@@ -7,7 +7,7 @@ defmodule AlterneraProxy.ExportImport.ResourcesExportTest do
   skipped with its refusal, and the lookup cache dropped afterwards.
   """
 
-  # The lookup cache's tables are the node's.
+  # async: false — the import drops the lookup cache, whose tables are the node's.
   use AlterneraProxy.DataCase, async: false
 
   import AlterneraProxy.TestHelpers

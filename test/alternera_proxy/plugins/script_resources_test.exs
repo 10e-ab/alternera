@@ -6,6 +6,7 @@ defmodule AlterneraProxy.Plugins.ScriptResourcesTest do
   in a sandbox worker, which reads the database through the shared
   sandbox connection.
   """
+  # async: false — the script's sandbox worker shares the test's connection.
   use AlterneraProxy.DataCase, async: false
 
   import AlterneraProxy.TestHelpers

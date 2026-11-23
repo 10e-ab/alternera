@@ -1,6 +1,7 @@
 defmodule AlterneraProxy.Resources.OrphansTest do
   @moduledoc "Orphaned resource packages (spec 069, FR-016, T038)."
 
+  # async: false — creates and drops a resources_* schema, DDL on the shared catalog.
   use AlterneraProxy.DataCase, async: false
 
   import AlterneraProxy.LogLevelHelpers

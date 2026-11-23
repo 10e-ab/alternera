@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.ImportResourcesApiTest do
   MCP: `include_resources` leaves them out of an apply, and MCP's
   `export_all` writes them as the Export All download does.
   """
-  # The lookup cache an import clears is the node's.
+  # async: false — the lookup cache an import clears is the node's.
   use AlterneraProxyWeb.ConnCase, async: false
 
   import AlterneraProxy.TestHelpers

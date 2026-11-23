@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Resources.SeparateDatabaseTest do
   run across the two.
   """
 
+  # async: false — a named repo on a second database runs outside the sandbox.
   use AlterneraProxy.DataCase, async: false
 
   @moduletag :separate_resource_db

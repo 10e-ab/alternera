@@ -3,6 +3,7 @@ defmodule AlterneraProxy.Resources.MigratorTest do
   # (`mix alternera.resources.migrate`); this checks what that left and that a
   # second run changes nothing. A first run cannot happen here: the migrator
   # migrates from a Task, which deadlocks on a sandboxed connection.
+  # async: false — the migrator runs on the package's shared schema.
   use AlterneraProxy.DataCase, async: false
 
   alias AlterneraProxy.Repo

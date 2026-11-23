@@ -7,7 +7,7 @@ defmodule AlterneraProxyWeb.ImportResourcesTest do
   shown refused, and Results counting what Apply wrote.
   """
 
-  # The resources' lookup cache tables are the node's.
+  # async: false — the resources' lookup cache tables are the node's.
   use AlterneraProxyWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
