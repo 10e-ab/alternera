@@ -168,7 +168,10 @@ defmodule AlterneraProxy.Plugins.ApiDocs do
       {:ok, content_type, body} ->
         answer = %{
           status: 200,
-          headers: [{"cache-control", "public, max-age=31536000, immutable"}],
+          headers: [
+            {"cache-control", "public, max-age=31536000, immutable"},
+            {"x-content-type-options", "nosniff"}
+          ],
           body: body,
           content_type: content_type
         }

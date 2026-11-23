@@ -54,7 +54,7 @@ pipeline whose step shows every definition carries none of them.
 path and host (`%{in: :url}`) and two query parameters, which
 `signature/2` declares. With `alternera-api-docs` set to a file the page
 loads (`Page.asset/1`: `swagger-ui-bundle.js`, `swagger-ui.css`,
-`init.js`) it answers with that file and a year's `cache-control`; the
+`init.js`) it answers with that file, a year's `cache-control` and `nosniff`; the
 page names them with `&v=<library version>`, so a new version is a new
 URL. Any other request gets the page.
 

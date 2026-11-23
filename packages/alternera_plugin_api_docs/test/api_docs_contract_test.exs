@@ -174,6 +174,7 @@ defmodule AlterneraProxy.Plugins.ApiDocsContractTest do
       assert asset.content_type =~ type
       assert byte_size(asset.body) > 100
       assert {"cache-control", "public, max-age=31536000, immutable"} in asset.headers
+      assert {"x-content-type-options", "nosniff"} in asset.headers
     end
   end
 
