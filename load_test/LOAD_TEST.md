@@ -327,7 +327,7 @@ are tried first and never match: 12 on the same host under
 | `lua54:full` | The same in a Lua 5.4 step by `json.decode` and `json.encode`; holds, no body limit, a Body × memory limit |
 | `script:trivial`, `javascript:trivial`, `lua54:trivial` | One step per side that returns `1` into a variable, on the head: what a step's call costs with no body |
 | `<guest profile>@port` | The JavaScript, Lua 5.4 and WebAssembly module profiles on the port runtime (pooled OS processes of the framework's host program) instead of wasmex inside the node; pipelines named `... port`. Needs `mix alternera.wasm_host` on the proxy's machine |
-| `wasm:full` | The same in a WebAssembly module step running `json_transform.wasm`, a Rust module (`packages/alternera_plugin_wasm_module/guest/json-transform`) configured with `{"set": {"lt": "MARK"}}`; holds, no body limit. The install stores the module for the tenant as one of its admins |
+| `wasm:full` | The same in a WebAssembly module step running `json_transform.wasm`, a Rust module (`packages/alternera_plugin_wasm_module/guest/json-transform`) configured with `{"set": {"lt": "MARK"}}`; holds, no body limit, a Body × memory limit. The install stores the module for the tenant as one of its admins |
 | `branching` | A three-way choice on a header and a Fail inside a try that fires on about 1 request in 10 |
 | `request_step` | A Request step to the first mock's `/health`, then a Respond step with its status: the request itself never goes upstream |
 | `secrets` | The secret `LOADTEST_KEY` into a request header and a query parameter |

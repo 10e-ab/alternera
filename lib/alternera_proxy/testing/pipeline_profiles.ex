@@ -71,7 +71,7 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
       Rust example module `json_transform.wasm`
       (`packages/alternera_plugin_wasm_module/guest/json-transform`),
       configured `{"set": {"lt": "req"}}`; it holds the body and writes
-      each record as it reads it. The install stores the module for the
+      each record as it reads it, with a Body × memory limit. The install stores the module for the
       tenant first, as an upload into the step would (its checks and
       compile), and is refused while the WebAssembly module plugin is not
       installed (`:experimental_plugins` off).
@@ -1462,7 +1462,9 @@ defmodule AlterneraProxy.Testing.PipelineProfiles do
         "settings" => %{
           "module" => %{"digest" => "sha256:" <> digest, "name" => @wasm_module_name},
           "source" => ~s({"set": {"lt": "#{mark}"}}),
-          "memory_limit" => %{"mode" => "body", "factor" => 4}
+          # The language's Body × factor (8): the module peaks near six
+          # times the body (24 of 32 MiB on a 4 MiB one).
+          "memory_limit" => %{"mode" => "body"}
         }
       }
     end
