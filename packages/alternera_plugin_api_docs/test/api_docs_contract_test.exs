@@ -136,6 +136,17 @@ defmodule AlterneraProxy.Plugins.ApiDocsContractTest do
              run(%{"api_definitions" => read}, "shop.test", "/v2/docs")
   end
 
+  test "an IPv6 Host with a port is matched without the port" do
+    v6 = %{@orders | "hosts" => ["[::1]"]}
+    read = %{"definitions" => [v6, @payments]}
+
+    assert {:respond, _answer, %{summary: %{shown: ["Orders"]}}} =
+             run(%{"api_definitions" => read}, "[::1]:8080", "/v1/docs")
+
+    assert {:respond, _answer, %{summary: %{shown: ["Orders"]}}} =
+             run(%{"api_definitions" => read}, "[::1]", "/v1/docs")
+  end
+
   test "?api= picks the one shown first" do
     assert {:respond, answer, _result} =
              run(%{"api_definitions" => @read}, "docs.test", "/docs", %{"api" => "Payments"})

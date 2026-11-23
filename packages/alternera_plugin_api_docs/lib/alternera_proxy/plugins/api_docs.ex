@@ -132,7 +132,7 @@ defmodule AlterneraProxy.Plugins.ApiDocs do
            revision: read["revision"],
            version: read["version"],
            base_path: read["base_path"],
-           hosts: Enum.map(List.wrap(read["hosts"]), &String.downcase/1),
+           hosts: Enum.map(List.wrap(read["hosts"]), &bare_ipv6(String.downcase(&1))),
            json: json
          }}
 
@@ -254,15 +254,23 @@ defmodule AlterneraProxy.Plugins.ApiDocs do
     path == base or String.starts_with?(path, base <> "/")
   end
 
-  # `Host` may carry a port; the definitions' hosts do not.
+  # `Host` may carry a port; the definitions' hosts do not. An IPv6
+  # literal is compared without its brackets: `[::1]:8080`, `[::1]` and
+  # `::1` (as the URL's host reads) are all `::1`.
   defp host(nil), do: nil
 
   defp host(host) do
-    case String.split(String.downcase(host), ":") do
+    host = String.downcase(host)
+
+    case String.split(host, ":") do
+      _ipv6 when binary_part(host, 0, 1) == "[" -> bare_ipv6(host)
       [name, _port] -> name
-      _bare_or_ipv6 -> String.downcase(host)
+      _bare -> host
     end
   end
+
+  defp bare_ipv6("[" <> rest), do: hd(String.split(rest, "]"))
+  defp bare_ipv6(host), do: host
 
   defp text(inputs, location) do
     case Inputs.read(inputs, location) do

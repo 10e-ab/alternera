@@ -59,7 +59,8 @@ page names them with `&v=<library version>`, so a new version is a new
 URL. Any other request gets the page.
 
 Which definitions it shows (`ApiDocs.by_path/3`): those whose hosts
-cover the request's host (port dropped, lower case; `*.example.com`
+cover the request's host (port dropped, lower case, an IPv6 literal
+without its brackets; `*.example.com`
 covers a host under example.com, not example.com itself) and whose base
 path the path is under, the longest base path when several are; a definition
 without a base path, or with `/`, never matches. None matching shows
