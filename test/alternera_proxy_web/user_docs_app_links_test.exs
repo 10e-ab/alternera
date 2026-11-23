@@ -81,13 +81,14 @@ defmodule AlterneraProxyWeb.UserDocsAppLinksTest do
     for page <- UserDocs.all() do
       placeholders = length(String.split(page.html, Builder.tenant_placeholder())) - 1
 
-      in_links =
-        page
-        |> app_links()
-        |> Enum.count(&String.contains?(&1, "/tenants/" <> Builder.tenant_placeholder()))
+      # `DocsLive.resolve_app_links/3` fills every `/tenants/{tenant}` in the
+      # page, in links and in code alike (a resource page's REST paths), so
+      # that is where the placeholder may stand.
+      resolved =
+        length(String.split(page.html, "/tenants/" <> Builder.tenant_placeholder())) - 1
 
-      assert placeholders == in_links,
-             "#{page.slug}: {tenant} outside a tenant app link (#{placeholders} vs #{in_links})"
+      assert placeholders == resolved,
+             "#{page.slug}: {tenant} outside a /tenants/ path (#{placeholders} vs #{resolved})"
     end
   end
 
