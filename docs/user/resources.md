@@ -119,6 +119,9 @@ its history, and restoring its last version brings it back.
 **Export CSV** downloads the tenant's records of the resource: a header row
 with the attribute names, then a row per record. A field that refers to
 another resource's record holds that record's key, not its internal id.
+A text that starts with `=`, `+`, `-` or `@` is written with a leading `'`
+so a spreadsheet shows it as text rather than running it as a formula;
+importing the file takes the `'` off again.
 
 **Import CSV** reads a file with the same header (the `id` column is
 ignored, and a column may be left out). Before anything is saved, a preview

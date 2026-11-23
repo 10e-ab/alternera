@@ -15,7 +15,10 @@ defmodule AlterneraProxy.Resources.Records do
 
   `export_csv/2` writes a header of the public attributes, the primary key
   first, then a row per record. A `belongs_to` column holds the target's
-  lookup key, not its id, so a file reads the way a person writes it.
+  lookup key, not its id, so a file reads the way a person writes it. A
+  text that a spreadsheet would run as a formula (one starting with `=`,
+  `+`, `-`, `@`, a tab or a carriage return) is written with a leading `'`,
+  and a file read back takes it off, so the round trip keeps every value.
   `preview_csv/3` reads a file without saving it: what each row would do
   (create, or update the record with the same lookup key) and the errors the
   row's changeset already has. `import_csv/3` saves every valid row, each in
@@ -529,13 +532,32 @@ defmodule AlterneraProxy.Resources.Records do
 
   defp csv_text(nil), do: ""
   defp csv_text(%Decimal{} = value), do: Decimal.to_string(value, :normal)
-  defp csv_text(value) when is_binary(value), do: value
+  defp csv_text(value) when is_binary(value), do: neutralise_formula(value)
   defp csv_text(value) when is_atom(value), do: Atom.to_string(value)
   defp csv_text(value) when is_number(value), do: to_string(value)
   defp csv_text(%Date{} = value), do: Date.to_iso8601(value)
   defp csv_text(%DateTime{} = value), do: DateTime.to_iso8601(value)
   defp csv_text(%Time{} = value), do: Time.to_iso8601(value)
   defp csv_text(value), do: Jason.encode!(value)
+
+  # A spreadsheet runs a cell that starts with `=`, `+`, `-`, `@`, a tab or a
+  # carriage return as a formula, so a text that a tenant member wrote could
+  # run in the spreadsheet of whoever exports it. Such a text is written with
+  # a leading `'`, which the spreadsheet shows as text, and an import takes
+  # the `'` off again (`restore_formula/1`). A text already starting with
+  # `'`s before such a character gets one more, so the round trip gives back
+  # every value exactly. Numbers, dates and the like are never prefixed.
+  @formula_like ~r/\A'*[=+\-@\t\r]/
+
+  defp neutralise_formula(text) do
+    if Regex.match?(@formula_like, text), do: "'" <> text, else: text
+  end
+
+  defp restore_formula("'" <> rest = text) do
+    if Regex.match?(@formula_like, rest), do: rest, else: text
+  end
+
+  defp restore_formula(text), do: text
 
   defp belongs_to(entry, attribute) do
     Enum.find(ResourceInfo.relationships(entry.module), fn rel ->
@@ -588,7 +610,9 @@ defmodule AlterneraProxy.Resources.Records do
               |> Enum.reject(fn {values, _line} ->
                 Enum.all?(values, &(String.trim(&1) == ""))
               end)
-              |> Enum.map(fn {values, line} -> {line, values} end)
+              |> Enum.map(fn {values, line} ->
+                {line, Enum.map(values, &restore_formula/1)}
+              end)
 
             {:ok, columns, lines}
 

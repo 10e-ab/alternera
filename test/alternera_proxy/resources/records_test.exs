@@ -269,6 +269,34 @@ defmodule AlterneraProxy.Resources.RecordsTest do
       assert Enum.any?(rows, &String.ends_with?(&1, ",G,Gram,0.001,KG"))
     end
 
+    test "writes a formula-like text as text, and an import gives back the same value", %{
+      ctx: ctx,
+      unit: unit
+    } do
+      names = ["=HYPERLINK(\"x\")", "+1", "@SUM(A1)", "'=already", "Plain", "it's"]
+
+      for {name, n} <- Enum.with_index(names) do
+        {:ok, _} = Records.create(unit, ctx, %{code: "U#{n}", name: name})
+      end
+
+      {:ok, csv} = Records.export_csv(unit, ctx)
+      csv = IO.iodata_to_binary(csv)
+
+      assert csv =~ ~s|U0,"'=HYPERLINK(""x"")",|
+      assert csv =~ "U1,'+1,"
+      assert csv =~ "U2,'@SUM(A1),"
+      assert csv =~ "U3,''=already,"
+      assert csv =~ "U4,Plain,"
+      assert csv =~ "U5,it's,"
+
+      # Import the file back over the same records: every name stays as it was.
+      {:ok, report} = Records.import_csv(unit, ctx, csv)
+      assert report.failed == []
+
+      {:ok, %{records: records}} = Records.list(unit, ctx, sort: [{"code", :asc}])
+      assert Enum.map(records, & &1.name) == names
+    end
+
     test "imports 200 rows with 3 bad ones: saves 197, reports the 3 by line", %{
       ctx: ctx,
       currency: currency

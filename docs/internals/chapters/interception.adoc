@@ -1556,8 +1556,11 @@ ignored), `gt`, `gte`, `lt`, `lte`; sort; at most 200 a page, default 50),
 20 per resource), `versions/3`, `deleted/2`, `restore/3` (an update to a
 version's values, or a create with the old id for a deleted record) and
 CSV export, preview and import. A CSV file's reference columns hold the
-target's lookup key; an import saves each valid row in its own action and
-reports the rest by line. `versions/3` and `deleted/2` read with
+target's lookup key; a text a spreadsheet would run as a formula (starting
+with `=`, `+`, `-`, `@`, a tab or a carriage return, after any `'`s) is
+written with one more leading `'`, which an import takes off again. An
+import saves each valid row in its own action and reports the rest by
+line. `versions/3` and `deleted/2` read with
 `authorize?: false`: their callers check the licence first.
 
 * *UI.* `ResourcesLive` at `/resources` and `/resources/:resource`, in the
