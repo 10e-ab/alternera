@@ -34,11 +34,14 @@
       aria-label="Documentation pages"
       class="alternera-card w-full shrink-0 lg:w-80 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6.5rem)] lg:overflow-y-auto p-3"
     >
+      <%!-- The search stays at the top of the list while it scrolls: sticky
+           inside the nav's own scroll box, pulled out over the nav's p-3 so
+           its card-coloured background hides the rows passing beneath. --%>
       <form
         id="docs-search-form"
         phx-change="search"
         phx-submit="open_first"
-        class="mb-4"
+        class="sticky -top-3 z-10 -mx-3 -mt-3 mb-1 p-3 bg-white dark:bg-gray-800"
         data-palette-exclude
       >
         <label for="docs-search" class="sr-only">Search the docs</label>
