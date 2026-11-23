@@ -1,0 +1,19 @@
+[package]
+name = "alternera_wasm_host"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# Pinned to the version wasmex 0.15.1 carries, so both runtimes accept
+# the same modules.
+wasmtime = { version = "=47.0.2", default-features = false, features = ["cranelift", "pooling-allocator", "runtime", "std", "parallel-compilation", "gc", "gc-drc"] }
+wasmtime-wasi = { version = "=47.0.2", default-features = false, features = ["p1"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "abort"
+strip = "debuginfo"

@@ -292,6 +292,38 @@ if config_env() != :test do
   if val = env_int.("ALTERNERA_WASM_UPLOADED_CACHE_BYTES") do
     config :alternera_plugin_wasm_framework, uploaded_cache_bytes: val
   end
+
+  # The language steps' runtime: wasmex in the node (default) or `port`,
+  # guests in OS processes of the framework's host program, which
+  # `mix alternera.wasm_host` builds (Runtime.Port). Its pool: processes
+  # kept warm (default: the node's processors) and at most (four times
+  # that); a process idle past ALTERNERA_WASM_PORT_IDLE_MS goes.
+  case System.get_env("ALTERNERA_WASM_RUNTIME") do
+    nil -> :ok
+    "port" -> config :alternera_plugin_wasm_framework, runtime: :port
+    "wasmex" -> config :alternera_plugin_wasm_framework, runtime: :wasmex
+    other -> raise "ALTERNERA_WASM_RUNTIME must be port or wasmex, got #{inspect(other)}"
+  end
+
+  wasm_pool =
+    [
+      if(val = env_int.("ALTERNERA_WASM_PORT_MIN"), do: {:port_min, val}),
+      if(val = env_int.("ALTERNERA_WASM_PORT_MAX"), do: {:port_max, val}),
+      if(val = env_int.("ALTERNERA_WASM_PORT_IDLE_MS"), do: {:port_idle_ms, val})
+    ]
+    |> Enum.reject(&is_nil/1)
+
+  if wasm_pool != [], do: config(:alternera_plugin_wasm_framework, wasm_pool)
+
+  if path = System.get_env("ALTERNERA_WASM_HOST_PATH") do
+    config :alternera_plugin_wasm_framework, host_path: path
+  end
+
+  # Where the port runtime keeps its compiled modules (default: the
+  # system's temporary directory, which must not be mounted noexec).
+  if dir = System.get_env("ALTERNERA_WASM_CACHE_DIR") do
+    config :alternera_plugin_wasm_framework, cache_dir: dir
+  end
 end
 
 # Web sign-in throttle (Accounts.SignInThrottle; on by default). "false" turns

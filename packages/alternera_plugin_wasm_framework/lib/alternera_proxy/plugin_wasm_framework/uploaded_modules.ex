@@ -62,15 +62,20 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModules do
     end
   end
 
-  @doc "The entry for `digest` when it is compiled on this node, marked used."
-  @spec lookup(String.t()) :: {:ok, entry()} | :miss
-  def lookup(digest) do
+  @doc """
+  The entry for `digest` when it is compiled on this node for `runtime`,
+  marked used. An entry another runtime compiled (the runtime was
+  switched, as a load profile does) is a miss: the compile that follows
+  replaces it.
+  """
+  @spec lookup(String.t(), module()) :: {:ok, entry()} | :miss
+  def lookup(digest, runtime \\ Runtime.impl()) do
     case :ets.lookup(@table, digest) do
-      [{^digest, entry, _used}] ->
+      [{^digest, %{module: %{runtime: ^runtime}} = entry, _used}] ->
         :ets.update_element(@table, digest, {3, System.monotonic_time()})
         {:ok, entry}
 
-      [] ->
+      _other ->
         :miss
     end
   end
@@ -84,7 +89,7 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModules do
   @spec fetch(String.t(), (-> {:ok, binary()} | {:error, String.t()}), map(), module()) ::
           {:ok, entry()} | {:error, String.t()} | :not_ready
   def fetch(digest, read, info \\ %{}, runtime \\ Runtime.impl()) do
-    case lookup(digest) do
+    case lookup(digest, runtime) do
       {:ok, entry} ->
         {:ok, entry}
 
@@ -147,7 +152,7 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModules do
 
     # A caller that waited behind another's compile of the same file.
     reply =
-      case lookup(digest) do
+      case lookup(digest, runtime) do
         {:ok, entry} -> {:ok, entry}
         :miss -> compile_now(wasm, digest, info, runtime)
       end
@@ -156,6 +161,7 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModules do
   end
 
   def handle_call(:clear, _from, state) do
+    :ets.foldl(fn {_d, e, _u}, :ok -> discard(e.module) end, :ok, @table)
     :ets.delete_all_objects(@table)
     :ets.delete_all_objects(@owned)
     {:reply, :ok, state}
@@ -175,6 +181,9 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModules do
         size: byte_size(wasm)
       }
 
+      # Another runtime's entry for the digest is replaced and not
+      # discarded: a call may still be running on it, and a port
+      # runtime's file goes with the boot's cache directory.
       keep(digest, entry)
 
       Logger.info(
@@ -201,6 +210,13 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModules do
     end
   end
 
+  # What a runtime holds for an evicted module goes with it (a compiled
+  # file, for `Runtime.Port`).
+  defp discard(%{runtime: runtime, prepared: prepared}) do
+    if function_exported?(runtime, :discard, 1), do: runtime.discard(prepared)
+    :ok
+  end
+
   # Keeps the entry and drops the least recently used until the files
   # fit the budget; a file larger than the whole budget is kept alone.
   defp keep(digest, entry) do
@@ -220,6 +236,7 @@ defmodule AlterneraProxy.PluginWasmFramework.UploadedModules do
             {:halt, left}
           else
             :ets.delete(@table, d)
+            discard(e.module)
             {:cont, left - e.size}
           end
         end)

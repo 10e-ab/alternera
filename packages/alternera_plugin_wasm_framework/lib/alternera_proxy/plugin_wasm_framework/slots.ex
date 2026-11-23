@@ -1,25 +1,22 @@
-defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
+defmodule AlterneraProxy.PluginWasmFramework.Slots do
   @moduledoc """
-  The node's limit on guests running at once, one less than wasmex's
-  threads.
+  The node's limit on guests running at once, shared fairly between
+  tenants. How many may run is the configured runtime's
+  (`Runtime.max_running/0`): `Runtime.Wasmex` lets one fewer run than its
+  threads, so one always stays free for its epoch tick (a guest keeps its
+  thread until the tick, and the tick is a task on the same threads: on a
+  two-thread node two endless scripts at once stopped every language step);
+  `Runtime.Port` lets as many run as the node has processors, since each
+  guest is an OS process of its own with its ticker on its own thread.
 
-  wasmex runs every guest on one runtime whose thread count is the
-  machine's available parallelism. A guest runs on its thread until the
-  next epoch tick (every 10 ms), and the tick is a task on the same
-  runtime: when every thread is inside a guest, nothing ticks, so no
-  guest yields, and one that loops forever, or was interrupted at its
-  deadline and waits for the tick to stop, holds its thread for good. On
-  a two-thread node two endless scripts at once stopped every language
-  step. A slot is therefore held while a guest may run, and one thread
-  always stays free for the tick.
-
-  The slot belongs to the call's worker process and is given back when it
-  exits, so a killed worker cannot leak one. The calling process gives it
-  back while the guest waits on a host call (the guest is off its thread
-  then, and a `pipeline.call` into another language step needs a slot of
-  its own) and takes one again before the guest resumes. A call that
-  cannot get one before its deadline is a time-out: waiting counts
-  against its time.
+  A slot is held while a guest may run. Its owner is a process: the
+  wasmex worker, or the caller of `Runtime.Port.call/5`; the slot goes
+  back when the owner exits, so a killed process cannot leak one. The
+  caller gives it back while the guest waits on a host call (the guest is
+  off the processor then, and a `pipeline.call` into another language step
+  needs a slot of its own) and takes one again before the guest resumes. A
+  call that cannot get one before its deadline is a time-out: waiting
+  counts against its time.
 
   The slots are shared fairly between tenants: when one frees, it goes to
   the waiting request whose tenant holds the fewest slots, and among
@@ -29,22 +26,36 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
   that names no tenant (a check on save or upload) counts under `nil`,
   a tenant of its own.
 
-  On a one-thread node the limit is still one, and an endless script can
-  hold that thread past its deadline; the application env's
-  `:max_running_calls` replaces the computed limit.
+  The application env's `:max_running_calls` replaces the runtime's
+  number. On a one-thread node wasmex's limit is still one, and an endless
+  script can hold that thread past its deadline.
   """
 
   use GenServer
 
   require Logger
 
+  alias AlterneraProxy.PluginWasmFramework.Runtime
+
   @doc """
   Starts the limit: `:name` (this module) and `:limit` (`limit/0`), which
-  tests set for an instance of their own.
+  tests set for an instance of their own. Without `:limit` it follows
+  `:follow` (`limit/0`) as it changes, checked on each request.
   """
   def start_link(opts) do
     name = Keyword.get(opts, :name, __MODULE__)
-    GenServer.start_link(__MODULE__, Keyword.get_lazy(opts, :limit, &limit/0), name: name)
+
+    init =
+      case Keyword.fetch(opts, :limit) do
+        {:ok, limit} ->
+          {limit, nil}
+
+        :error ->
+          follow = Keyword.get(opts, :follow, &limit/0)
+          {follow.(), follow}
+      end
+
+    GenServer.start_link(__MODULE__, init, name: name)
   end
 
   @doc """
@@ -81,20 +92,23 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
 
   @doc """
   How many guests may run at once: the application env's
-  `:max_running_calls`, else wasmex's thread count less one, and at
-  least one.
+  `:max_running_calls`, else the configured runtime's
+  (`Runtime.max_running/0`), and at least one.
   """
   @spec limit() :: pos_integer()
   def limit do
     case Application.get_env(:alternera_plugin_wasm_framework, :max_running_calls) do
       limit when is_integer(limit) and limit > 0 -> limit
-      _unset -> max(runtime_threads() - 1, 1)
+      _unset -> max(Runtime.impl().max_running(), 1)
     end
   end
 
-  # What wasmex sizes its runtime by: the processors this process may run
-  # on, held to a container's CPU quota.
-  defp runtime_threads do
+  @doc """
+  The processors this node may run on, held to a container's CPU quota:
+  what wasmex sizes its threads by, and what `Runtime.Port` lets run.
+  """
+  @spec processors() :: pos_integer()
+  def processors do
     available =
       case :erlang.system_info(:logical_processors_available) do
         :unknown -> :erlang.system_info(:logical_processors)
@@ -109,8 +123,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
   end
 
   @impl GenServer
-  def init(limit) do
-    if limit == 1 and runtime_threads() == 1 do
+  def init({limit, follow}) do
+    if limit == 1 and processors() == 1 do
       Logger.warning(
         "Language steps run on one processor: a script that loops forever " <>
           "can stop every language step on this node"
@@ -125,6 +139,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
     # request per tenant and a withdrawal finds its own at once.
     {:ok,
      %{
+       limit: limit,
+       follow: follow,
        free: limit,
        held: %{},
        holding: %{},
@@ -138,6 +154,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
 
   @impl GenServer
   def handle_cast({:acquire, slot, owner, tenant, reply_to}, state) do
+    state = follow_limit(state)
     monitor = Process.monitor(owner)
     seq = state.seq
     queue = Map.get(state.waiting, tenant, :gb_trees.empty())
@@ -222,7 +239,20 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Wasmex.Slots do
       else: Map.put(waiting, tenant, queue)
   end
 
-  defp grant(%{free: 0} = state), do: state
+  # A limit the env or the runtime changed (a load profile switches the
+  # runtime on a running node) applies from the next request on; slots
+  # held past a lower limit run to their end, and none is granted until
+  # the count is under it again.
+  defp follow_limit(%{follow: nil} = state), do: state
+
+  defp follow_limit(%{limit: limit, follow: follow} = state) do
+    case follow.() do
+      ^limit -> state
+      new -> %{state | limit: new, free: state.free + new - limit}
+    end
+  end
+
+  defp grant(%{free: free} = state) when free <= 0, do: state
   defp grant(%{waiting: waiting} = state) when map_size(waiting) == 0, do: state
 
   # The first waiting request of the tenant holding the fewest slots, the

@@ -102,7 +102,10 @@ defmodule AlterneraProxy.Observatory do
   @load_doors ~w(forward reverse)
   @pipeline_modes ~w(interpreted compiled)
   @pipeline_profiles ~w(none headers transform:stream transform:full script:stream script:full
-                        javascript:full wasm:full branching request_step secrets secrets:body
+                        script:trivial javascript:trivial javascript:full lua54:trivial
+                        lua54:full wasm:full javascript:trivial@port javascript:full@port
+                        lua54:trivial@port lua54:full@port wasm:full@port
+                        branching request_step secrets secrets:body
                         large_body:request
                         json_index:auto json_index:off json_index:always json_write:auto
                         json_write:off validate:split validate:whole
@@ -146,6 +149,7 @@ defmodule AlterneraProxy.Observatory do
   #   json-write             3 profiles x 2 protocols x 2 payloads = 12 runs, ~8 min
   #   json-validate          3 profiles x 2 protocols x 2 payloads = 12 runs, ~8 min
   #   json-script            3 profiles x 2 protocols x 2 payloads = 12 runs, ~10 min
+  #   wasm-runtimes          12 profiles x 2 payloads = 24 runs, ~30 min
   @presets %{
     "pipeline-smoke" => %{
       "pipeline_profiles" => ~w(none headers transform:full),
@@ -222,6 +226,21 @@ defmodule AlterneraProxy.Observatory do
     # Validate JSON on held bodies: a schema checked one record at a time
     # through the body's document, against the same schema decoded whole,
     # against no pipelines.
+    # The language steps on each WebAssembly runtime: wasmex in the node
+    # against the port runtime's OS processes (`@port`), on a step that
+    # costs only its call (`trivial`, on the head) and on a whole-body
+    # rewrite (`full`), with Script's interpreter beside them.
+    "wasm-runtimes" => %{
+      "pipeline_profiles" =>
+        ~w(none script:trivial javascript:trivial javascript:trivial@port lua54:trivial
+           lua54:trivial@port javascript:full javascript:full@port lua54:full lua54:full@port
+           wasm:full wasm:full@port),
+      "doors" => ~w(forward),
+      "modes" => ~w(interpreted),
+      "protocols" => ~w(http),
+      "payloads" => ~w(small large),
+      "methods" => ~w(get post)
+    },
     "json-validate" => %{
       "pipeline_profiles" => ~w(none validate:split validate:whole),
       "doors" => ~w(forward),

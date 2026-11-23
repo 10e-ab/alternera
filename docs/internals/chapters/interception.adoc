@@ -1037,8 +1037,8 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite` (xref:plugins.adoc#rewrite-p
 `Plugins.Map` and `Plugins.Command` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
 `:alternera_proxy, :experimental_plugins` is `true`, which
-`test/test_helper.exs` sets with `Application.put_env/3` and only the dev
-config's plugin host example (`EXTERNAL_PLUGINS_EXAMPLE=1`) sets otherwise.
+`test/test_helper.exs` sets with `Application.put_env/3` and `config/dev.exs`
+sets for every dev server; no other config sets it.
 `all/0` returns
 the shipped list, followed by the experimental one when the key is set,
 in display order; `fetch/1` finds a plugin of `all/0` by id;
@@ -9264,7 +9264,7 @@ applied.
 
 Map is an experimental plugin: `Pipelines.PluginRegistry` installs it only
 while `:alternera_proxy, :experimental_plugins` is `true`, which the test
-suite and the dev config's External example set, so elsewhere a Map step
+suite and the dev config set, so elsewhere a Map step
 is an unknown plugin's step. Its implementation, described below, stays in the code base with
 its tests until it ships.
 

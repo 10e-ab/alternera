@@ -12,7 +12,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Frame do
       meaning depends on the status.
     * A **host call's answer**: `0` and the operation's JSON answer, or `1`
       and two fields, the error's type and its message
-      (`Runtime.Wasmex` writes it from what the host function gave).
+      (the runtime writes it from what the host function gave).
     * What **`alternera_check`** answers: a JSON array of `{"line",
       "message"}` (`decode_check/1`).
 

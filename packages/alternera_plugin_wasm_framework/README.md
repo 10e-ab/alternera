@@ -10,9 +10,12 @@ ships its interpreter as one `.wasm` file and delegates its callbacks to
 It builds on `alternera_plugin_sdk` and `alternera_plugin_editor` and calls
 nothing of the proxy.
 
-- `PluginWasmFramework.Runtime`, `Runtime.Wasmex`: the runtime behaviour
-  and its implementation, a fresh instance per call;
-- `Runtime.Wasmex.Slots`: the node's limit on guests running at once,
+- `PluginWasmFramework.Runtime`, `Runtime.Wasmex`, `Runtime.Port`: the
+  runtime behaviour and its two implementations, a fresh instance per
+  call: wasmex inside the node (the default), or pooled OS processes of
+  the host program in `native/alternera_wasm_host/` (Rust, Wasmtime),
+  which `mix alternera.wasm_host` builds into `priv/native/<target>/`;
+- `PluginWasmFramework.Slots`: the node's limit on guests running at once,
   started by the package's application;
 - `PluginWasmFramework.Modules`: compiled modules, once per node;
 - `PluginWasmFramework.Frame`, `c_src/alternera_guest.h`: the guest
@@ -26,5 +29,7 @@ nothing of the proxy.
 `test/` runs everything against a test guest written in C
 (`test/guest/test_guest.c`, built by `test/guest/build.sh` with wasi-sdk
 34.0 into `test/fixtures/test_guest.wasm`), with no proxy around
-(`mix test`). The internals chapter is `docs/internals.adoc`, included by
+(`mix test`); `ALTERNERA_WASM_RUNTIME=port mix test` runs it on the port
+runtime, and the port's own tests skip while the host program is not
+built. The internals chapter is `docs/internals.adoc`, included by
 `docs/internals/plugins.adoc`.

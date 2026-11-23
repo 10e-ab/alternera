@@ -91,20 +91,32 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     ProxyUser |> Ash.read!(authorize?: false, tenant: tenant_id) |> Enum.map(& &1.display_name)
   end
 
-  test "profiles/0 lists the twenty-four profiles" do
-    assert PipelineProfiles.profiles() ==
-             ~w(none headers transform:stream transform:full script:stream script:full
-                javascript:full wasm:full branching request_step secrets secrets:body large_body:request upstream
-                response_cache json_index:auto json_index:off json_index:always json_write:auto
-                json_write:off validate:split validate:whole script_json:decode script_json:json)
+  @guest ~w(javascript:trivial javascript:full lua54:trivial lua54:full wasm:full)
+  @all ~w(none headers transform:stream transform:full script:stream script:full
+          script:trivial javascript:trivial javascript:full lua54:trivial lua54:full
+          wasm:full branching request_step secrets secrets:body large_body:request upstream
+          response_cache json_index:auto json_index:off json_index:always json_write:auto
+          json_write:off validate:split validate:whole script_json:decode
+          script_json:json) ++ Enum.map(@guest, &(&1 <> "@port"))
+
+  # A `@port` profile's install checks its source in the framework's host
+  # program (`mix alternera.wasm_host`): without it those tests skip.
+  @port_host? AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary.available?()
+
+  test "profiles/0 lists the thirty-three profiles" do
+    assert PipelineProfiles.profiles() == @all
+    assert length(@all) == 33
   end
 
-  for profile <- ~w(none headers transform:stream transform:full script:stream script:full
-                    javascript:full wasm:full branching request_step secrets secrets:body large_body:request upstream
-                    response_cache json_index:auto json_index:off json_index:always json_write:auto
-                    json_write:off validate:split validate:whole script_json:decode
-                    script_json:json),
-      mode <- ["interpreted", "compiled"] do
+  # A profile's pipelines are named by it: `javascript:full@port` is
+  # `javascript full port`.
+  defp profile_name(profile),
+    do: profile |> String.replace(":", " ") |> String.replace("@port", " port")
+
+  for profile <- @all, mode <- ["interpreted", "compiled"] do
+    if String.ends_with?(profile, "@port") and not @port_host?,
+      do: @tag(skip: "the WebAssembly host program is not built (mix alternera.wasm_host)")
+
     test "#{profile} installs and removes cleanly #{mode}", %{tenant_id: tenant_id} do
       profile = unquote(profile)
       mode = unquote(mode)
@@ -118,7 +130,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
 
       assert Enum.all?(
                own,
-               &String.starts_with?(&1, "LOADTEST PROFILE #{String.replace(profile, ":", " ")}")
+               &String.starts_with?(&1, "LOADTEST PROFILE #{profile_name(profile)} /")
              )
 
       # One pipeline per route, and the neighbours, but none for the baseline.
@@ -137,9 +149,11 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
       # Body steps run only with the tenant's body transformations on.
       assert Ash.get!(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled ==
                profile in ~w(transform:stream transform:full script:stream script:full
-                             javascript:full wasm:full large_body:request secrets:body json_index:auto json_index:off
-                             json_index:always json_write:auto json_write:off validate:split
-                             validate:whole script_json:decode script_json:json)
+                             javascript:full lua54:full wasm:full javascript:full@port
+                             lua54:full@port wasm:full@port large_body:request secrets:body
+                             json_index:auto json_index:off json_index:always json_write:auto
+                             json_write:off validate:split validate:whole script_json:decode
+                             script_json:json)
 
       if mode == "compiled" do
         assert is_integer(version)
@@ -325,6 +339,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
         {"script:stream", true},
         {"script:full", false},
         {"javascript:full", false},
+        {"lua54:full", false},
         {"wasm:full", false}
       ] do
     test "#{profile} rewrites a JSON array on both sides, streams? #{streams?}",
@@ -370,6 +385,61 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
     end
   end
 
+  # The trivial profiles measure the call: a constant into a variable, on
+  # the head, holding no body.
+  for profile <- ~w(script:trivial javascript:trivial lua54:trivial) do
+    test "#{profile} returns 1 into a variable on both sides, reading no body",
+         %{tenant_id: tenant_id} do
+      assert {:ok, _ids} = PipelineProfiles.install(tenant_id, unquote(profile), "interpreted")
+      pipeline = pipeline(tenant_id, "LOADTEST PROFILE #{profile_name(unquote(profile))} /small")
+      assert pipeline.body_max_bytes == nil
+
+      refute Ash.get!(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false).body_transformations_enabled
+
+      %{request: [request], response: [response]} = Flow.split(pipeline)
+
+      for {step, side} <- [{request, "req"}, {response, "res"}] do
+        assert step["settings"]["source"] == "return 1"
+        assert step["settings"]["target"] == %{"in" => "vars", "name" => "loadtest_#{side}"}
+
+        assert step["settings"]["reads_body"] ==
+                 if(unquote(profile) == "script:trivial", do: nil, else: false)
+      end
+
+      assert :ok = PipelineProfiles.remove_all(tenant_id)
+    end
+  end
+
+  # The guest profiles pick the WebAssembly runtime: wasmex as named, the
+  # port runtime with `@port`; anything else, and remove_all, put back
+  # what the first one found.
+  if not @port_host?,
+    do: @tag(skip: "the WebAssembly host program is not built (mix alternera.wasm_host)")
+
+  test "a guest profile sets the runtime and remove_all puts it back", %{tenant_id: tenant_id} do
+    runtime = fn -> Application.get_env(:alternera_plugin_wasm_framework, :runtime) end
+    found = runtime.()
+
+    assert {:ok, _} =
+             PipelineProfiles.install(tenant_id, "javascript:trivial@port", "interpreted")
+
+    assert runtime.() == :port
+    assert pipeline(tenant_id, "LOADTEST PROFILE javascript trivial port /small").enabled
+
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "javascript:trivial", "interpreted")
+    assert runtime.() == :wasmex
+    refute pipeline(tenant_id, "LOADTEST PROFILE javascript trivial port /small").enabled
+
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "lua54:full@port", "interpreted")
+    assert runtime.() == :port
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "headers", "interpreted")
+    assert runtime.() == found
+
+    assert {:ok, _} = PipelineProfiles.install(tenant_id, "wasm:full@port", "interpreted")
+    assert :ok = PipelineProfiles.remove_all(tenant_id)
+    assert runtime.() == found
+  end
+
   test "remove_all disables the profile pipelines and the next install keeps them, off",
        %{tenant_id: tenant_id} do
     assert {:ok, _} = PipelineProfiles.install(tenant_id, "script:full", "interpreted")
@@ -398,6 +468,10 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
         {"script:stream", "script"},
         {"script:full", "script"},
         {"javascript:full", "javascript"},
+        {"lua54:full", "lua54"},
+        {"javascript:trivial", "javascript"},
+        {"lua54:trivial", "lua54"},
+        {"script:trivial", "script"},
         {"wasm:full", "wasm_module"},
         {"transform:stream", "transform"},
         {"transform:full", "transform"},
@@ -478,6 +552,20 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
 
     assert {:error, :no_tenant_admin} =
              PipelineProfiles.install(tenant.id, "wasm:full", "interpreted")
+  end
+
+  if not @port_host?,
+    do: @tag(skip: "the WebAssembly host program is not built (mix alternera.wasm_host)")
+
+  test "an install that fails leaves the runtime as it found it" do
+    tenant = create_tenant()
+    found = Application.get_env(:alternera_plugin_wasm_framework, :runtime)
+
+    # No tenant admin: wasm:full@port cannot store its module.
+    assert {:error, :no_tenant_admin} =
+             PipelineProfiles.install(tenant.id, "wasm:full@port", "interpreted")
+
+    assert Application.get_env(:alternera_plugin_wasm_framework, :runtime) == found
   end
 
   test "an unknown profile and an unknown mode are errors", %{tenant_id: tenant_id} do

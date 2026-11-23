@@ -248,11 +248,12 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   @digest ~r/\Asha256:([0-9a-f]{64})\z/
   @max_name_bytes 255
   @max_source_bytes 64 * 1024
-  # The runtime's deadline is the step's time left less this: wasmex
-  # answers nothing at a timeout, so the call ends a little after its
-  # deadline (`Runtime.Wasmex`), and the step must answer before the
-  # runner stops it at its time left: the 50 ms the runtime waits past
-  # its deadline, and room for a loaded node.
+  # The runtime's deadline is the step's time left less this: a call
+  # ends a little after its deadline (wasmex answers nothing at a
+  # timeout and `Runtime.Wasmex` waits 50 ms past it; `Runtime.Port`
+  # waits for the host's time-out answer), and the step must answer
+  # before the runner stops it at its time left, with room for a loaded
+  # node.
   @deadline_margin_ms 200
   @default_time_ms 10_000
   @check_time_ms 2_000
@@ -1129,8 +1130,8 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   defp side(:request), do: :request
   defp side(:response), do: :response
 
-  # The runtime's limits: the step's time left less the margin wasmex's
-  # timeout needs, and the memory setting on this body.
+  # The runtime's limits: the step's time left less the margin a
+  # runtime's timeout needs, and the memory setting on this body.
   defp limits(opts, context, body_bytes) do
     time_left = Map.get(context, :time_left_ms) || @default_time_ms
 
@@ -1143,7 +1144,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
       %{
         timeout_ms: timeout,
         memory_bytes: MemoryLimit.bytes(opts.memory, body_bytes),
-        tenant: Map.get(context, :tenant_id)
+        tenant: Map.get(context, :tenant_id),
+        # The guest's growth past a free floor is claimed against the
+        # held-bytes budget, where the runtime sees it grow.
+        claim: true
       },
       Map.get(context, :runtime_limits) || %{}
     )
@@ -1291,6 +1295,13 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
     text = SecretReads.withhold(text, state.marks)
     warn(lang, context, "stopped: #{text}")
     {:error, :script_error, "the script stopped: #{text}"} |> with_memory(run)
+  end
+
+  # The guest grew past what the held-bytes budget had room for: refused
+  # as the application refuses its own claims.
+  defp settle({:error, {:claim_refused, kind, message}}, lang, _opts, context, _state, _run) do
+    warn(lang, context, "grew past the room the node had: #{message}")
+    claim_refused(kind, message, context)
   end
 
   defp settle(:timeout, lang, _opts, context, _state, run) do

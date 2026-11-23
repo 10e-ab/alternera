@@ -2431,7 +2431,8 @@ defmodule AlterneraProxy.Observatory.TestWorker do
   def run_label(protocol, nil), do: protocol
 
   def run_label(protocol, axes),
-    do: "pl-#{String.replace(axes.profile, ":", "_")}-#{axes.door}-#{axes.mode}-#{protocol}"
+    do:
+      "pl-#{String.replace(axes.profile, [":", "@"], "_")}-#{axes.door}-#{axes.mode}-#{protocol}"
 
   @doc """
   `run_label/2` for a run on a large table: `load_test.exs` adds `-stress`
@@ -2440,7 +2441,7 @@ defmodule AlterneraProxy.Observatory.TestWorker do
   """
   def run_label(protocol, axes, "stress") when is_map(axes),
     do:
-      "pl-#{String.replace(axes.profile, ":", "_")}-#{axes.door}-#{axes.mode}-stress-#{protocol}"
+      "pl-#{String.replace(axes.profile, [":", "@"], "_")}-#{axes.door}-#{axes.mode}-stress-#{protocol}"
 
   def run_label(protocol, axes, _table), do: run_label(protocol, axes)
 

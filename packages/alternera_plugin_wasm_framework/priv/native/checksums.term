@@ -1,0 +1,7 @@
+%% SHA-256 of each released alternera_wasm_host archive, for
+%% `mix alternera.wasm_host --fetch`: one term per archive, read with
+%% file:consult/1 (data, never evaluated), shaped
+%% {{PackageVersion, Target}, Sha256Hex}, for example
+%% {{"0.1.0", "x86_64-unknown-linux-gnu"}, "3a7b...e9"}.
+%% The package has no releases of its own yet, so there are none: build
+%% with `mix alternera.wasm_host` instead.

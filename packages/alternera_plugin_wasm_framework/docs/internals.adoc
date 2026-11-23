@@ -22,12 +22,19 @@ plugin's editor is a thin LiveComponent over `PluginWasmFramework.StepEditor`.
 can change without touching what is above it; nothing outside an
 implementation names the binding or its engine. `prepare/1` compiles a
 module; `call/5` runs one export of it with a `t:limits/0` (wall-clock
-`timeout_ms`, `memory_bytes` of guest memory) and a `t:host/0` that serves
-the guest's host calls, and answers the result, what the call used
-(`memory_bytes`, the guest's memory at its end, which is its peak since
-WebAssembly memory only grows) and the host's last state. The
-implementation is the application env's `:runtime`, by default
-`Runtime.Wasmex` on wasmex 0.15.1.
+`timeout_ms`, `memory_bytes` of guest memory, and `claim`, whether the
+guest's growth is claimed against the held-bytes budget) and a
+`t:host/0` that serves the guest's host calls, and answers the result,
+what the call used (`memory_bytes`, the guest's memory at its end, which
+is its peak since WebAssembly memory only grows) and the host's last
+state. `max_running/0` says how many guests may run at once, and an
+implementation may also `preload/1` a module it should keep ready and
+`discard/1` one the node no longer keeps. The implementation is the
+application env's `:runtime`, read on every call: `:wasmex` (the
+default) for `Runtime.Wasmex` on wasmex 0.15.1, inside the node; `:port`
+for `Runtime.Port`, in OS processes of the package's own host program
+(<<wasm-framework-port>>); or a module. The proxy's `config/runtime.exs`
+sets it from `ALTERNERA_WASM_RUNTIME` (`port` or `wasmex`).
 
 `PluginWasmFramework.Modules` compiles a module once per node and keeps
 it in `:persistent_term` under its SHA-256 digest. A language plugin
@@ -74,11 +81,16 @@ next epoch tick, which is itself a task on that runtime. When every
 thread is inside a guest nothing ticks, and a guest that loops, or was
 interrupted at its deadline and waits for the tick to stop, never lets
 go: on two threads, two endless scripts at once stopped every language
-step on the node. `Runtime.Wasmex.Slots`, started by the package's
-application, therefore lets one guest fewer run than there are threads
-(the processors the node may use, held to a container's CPU quota; the
-package's `max_running_calls` env replaces the number, and it is at
-least one).
+step on the node. `PluginWasmFramework.Slots`, started by the package's
+application, therefore lets as many guests run as the runtime's
+`max_running/0`: for wasmex one fewer than there are threads (the
+processors the node may use, held to a container's CPU quota),
+for the port runtime as many as there are processors, since its ticker
+is a thread of its own. The package's `max_running_calls` env replaces
+the number, and it is at least one. The limit is read again on each
+request, so a runtime switched on a running node (a load profile does)
+applies from the next request on; slots held past a lower limit run to
+their end.
 Slots are shared fairly between tenants (the `tenant` of the call's
 limits, `nil` for none): a freed slot goes to the waiting tenant that
 holds the fewest, and among equals to the one that has waited longest.
@@ -107,6 +119,158 @@ answers a trap whose message says only that the runtime stopped; its
 reason, which may hold what the guest held, is logged. A trap is
 `{:error, {:trap, message}}`;
 a store memory error when the guest grows is `:memory_limit`.
+
+[[wasm-framework-port]]
+=== The port runtime
+
+`Runtime.Port` runs guests in OS processes of `alternera_wasm_host`,
+the package's own host program (`native/alternera_wasm_host/`, a Rust
+crate on Wasmtime 47.0.2, the version wasmex 0.15.1 carries), each an
+Erlang port with `{:packet, 4}` framing. A fault, a hang or a compiler
+bug costs one OS process, never the node, and no Rust is linked into the
+BEAM. `mix alternera.wasm_host` builds it with `cargo build --release
+--locked` into `priv/native/<target>/` (`--check` says whether one is in
+place, `--fetch` downloads a release build from
+`ALTERNERA_WASM_HOST_URL` and checks it against
+`priv/native/checksums.term`, data read with `file:consult/1`); `ALTERNERA_WASM_HOST_PATH` or the
+`:host_path` env names another. A binary named that way is trusted as
+it is: no checksum is checked, only that it is an executable file, and
+it runs with the node's privileges, so whoever can set the node's
+environment or config already decides what runs. The binary is not
+committed.
+
+The engine: Cranelift at speed, epoch interruption, exceptions on (Lua
+5.4's guest needs them), `memory64` off, copy-on-write memory images and
+the pooling allocator, sized from the program's arguments (the same for
+every process and the compile process, so a compiled file loads in any
+of them): one memory and at most 4 tables of 1,000,000 elements per
+instance, 9 instances per process (one per nested call: the runner's
+depth limit plus one), memories of at most `max_memory_mib` (the node's
+ceiling per call) and 2 MiB of a reset instance's memory kept resident
+(`:keep_resident_bytes`). A thread ticks the epoch every 2 ms, and each
+tick compares the clock with the call's deadline rather than counting
+ticks: a sleeping ticker wakes late (on macOS a 2 ms sleep took about
+3), and a count of ticks ran half as long again as the time it stood
+for. Each call
+gets a fresh instance whose store has the same empty WASI context and
+limits as wasmex's; after a trap the host asks
+`alternera_allocation_refused` as the worker does, within what is left
+of the call's deadline (at most a second) and not at all past it, so the
+question never outlives the node's backstop. The host writes the result
+frame before it drops the
+instance, so the slot's reset happens while the node already has the
+answer. On Linux the process sets no core dumps and `PR_SET_PDEATHSIG`,
+so it dies with the node; it serves on a thread with a 64 MiB stack.
+
+The protocol (`Runtime.Port.Protocol`, version 1) is one tag byte and
+little-endian fields. The node sends `H` hello, `L` load (digest,
+pinned, the compiled file's path), `U` unload, `C` call (digest, flags,
+the time left of the call's deadline after the checkout, the slot and
+any load, memory limit, free bytes, export, input), `R` a host call's
+answer, `B` a body piece, `G` a growth answer and `X` cancel; the host
+answers `h`, `l`, `u` and, inside a call, asks with `c` (a host call),
+`b` (a body read, held to the room in guest memory) and `g` (growth),
+ending with `r`: outcome (ok, trap, timeout, memory limit, not loaded),
+the memory's size, then the reply or the trap's text, `wasm trap:` on
+its first line as wasmex words it. A process keeps at most 64 modules
+besides the pinned (shipped) ones, dropping the least recently used; a
+call on a module it does not have answers "not loaded", and the node
+loads it and calls once more.
+
+`Runtime.Port.Pool` owns the processes. `checkout/1` makes the caller
+the port's owner (`Port.connect/2`), so a call reads and writes the pipe
+itself, with no relay; the port is linked to its owner, so an owner
+killed in mid-call closes the port and the process reads end of file and
+exits. The pool starts `port_min` processes (default the slot limit)
+when warmed (the application warms it when the runtime is `Runtime.Port`
+at boot), grows on demand to `port_max` (four times `port_min`), closes
+idle ones past `port_min` after `port_idle_ms` (60,000), and replaces a
+process after `port_max_calls` calls (100,000) or when idle above
+`port_max_rss_mib` resident (512). Each new process says hello, whose
+protocol must match, and loads the shipped modules before it serves.
+A module shipped later (`Pool.preload/1`, a language loaded on its first
+use) is only noted: processes started from then on load it as they
+start, and one already running loads it, pinned, on the first call that
+answers "not loaded". The pool never waits on a host itself, so a load
+cannot hold up checkouts. Failed starts back off from 100 ms to 30 s; after five in a row the
+runtime is unavailable and calls fail at once with the reason, while the
+pool tries one start at each backoff, warmed or not, until one succeeds.
+A starter that crashes counts as a failed start. Every
+10 s it emits `[:alternera_proxy, :wasm_port, :pool]` (`ports`, `busy`,
+`idle`, `waiting`, `rss_bytes`), and `:start` and `:exit` events.
+`ALTERNERA_WASM_PORT_MIN`, `_MAX` and `_IDLE_MS` set the first three.
+
+A call takes its port first and its slot second, so a caller never holds
+a slot while it waits for a process. A guest parked in a `pipeline.call`
+keeps its process, so `port_max` bounds the language steps in flight,
+parked ones included. A call made while a holder up the caller's chain
+(`$callers`) is parked in a host call runs on that holder's port
+(`Pool.held_port/0`), in a second instance of the same process, so one
+request holds one process whatever its depth. The pool's table keeps a
+row per holder and port, `{{pid, port}, depth, state}`: `depth` counts
+the calls stacked in the process (the holder's own is 1, each borrow one
+more), `state` is `:busy` while the call at that depth drives the port
+and `:lendable` while it is parked in a host call (`Pool.lend/3`). A
+borrower takes a lendable port by moving its row one depth deeper and
+`:busy` in one ETS operation, so two borrowers never share it, and a
+caller whose holder's guest is running is lent nothing and checks out a
+process of its own; so does one whose borrow would stack more calls than
+the process holds instances for (9, `Binary.instances/0`), which sibling
+Async tasks parked in host calls of their own could otherwise do. A borrow's end moves the row back a depth
+(`Pool.give_back/3`); the driver leaving its host call takes it back only
+at its own depth (`Pool.reclaim/4`). The host runs the calls in a process
+as a stack, so a driver cannot resume above a borrow still running, or
+parked in a host call of its own: a borrower that outlives the host call
+that started it (an Async step's task) makes the driver wait, and at the
+driver's deadline the process is killed and the call is a time-out. A
+holder's rows go when its port does, so a step's task killed mid-call
+leaves none.
+
+A host function that raises or exits leaves its guest waiting for an
+answer that will not come: the process is killed, the call's slot and
+claims go back, the port is closed rather than checked in, and the
+error goes on to the caller.
+
+The host stops a guest at its deadline and answers a time-out; past the
+deadline the node cancels a host call it cannot resume, and kills the OS
+process when no result came 250 ms after the deadline, or after its last
+answer to the host when a host call ended past the deadline, then
+drains the port. A module reloaded after "not loaded" waits for the load
+no longer than the call's time left; a load with no answer by then is a
+time-out, and the process is killed rather than checked in, since its
+late `l` would reach the next owner's call. A process that dies in mid-call is a trap saying the runtime
+stopped unexpectedly, and the pool starts another.
+
+`prepare/1` compiles in a process of its own (`compile IN OUT`), never
+in a serving one, killed past `compile_timeout_ms` (120,000). It
+compiles, checks the interface's exports, runs `alternera_abi` in a
+throwaway instance of the same pooling allocator (so a module that does
+not fit the serving processes' slots is refused there), and writes the
+compiled form to the node's cache: a directory made fresh per boot under
+`:cache_dir` (`ALTERNERA_WASM_CACHE_DIR`; by default the system's
+temporary directory, which must not be mounted `noexec`, since the
+processes map the files as code), made by a `mkdir` that fails on an
+existing name, a link included, and checked by `lstat` to be a directory
+of mode 0700, with files named
+`<digest>-<fingerprint>-<n>.cwasm` (the fingerprint covers the binary
+and its arguments; `n` gives each compile a file of its own, so
+discarding an upload never removes the file of a shipped module with the
+same bytes). A serving process loads a compiled file as native code
+without checking it, so nothing an earlier boot left is read: a boot
+compiles its modules again, and removes the user's own directories of
+nodes that are gone: one whose OS process no longer runs, or one under
+the node's own pid that is not its directory (a container's node gets
+the same pid each boot, so a pid check alone would keep them all). A
+link there is never followed. `discard/1` removes an evicted upload's
+file.
+
+With `claim: true` (a language step's limits) the guest's growth past a
+free floor (`:guest_free_mib`, 8 MiB, the Body × floor) is claimed in
+4 MiB steps against the held-bytes budget as the host asks (`g`), and
+given back when the call ends; a refused claim ends the call as
+`{:error, {:claim_refused, kind, message}}`, which the step fails as the
+application's own refusals. wasmex claims nothing, since its growth is
+not seen until the call ends.
 
 [[wasm-framework-interface]]
 === The guest interface
@@ -285,10 +449,11 @@ Before the call the step claims what it brings into the call, the
 request frame and the body it holds, against the application's
 held-bytes budget (`Plugin.Host.claim_held_bytes/2`, factor 1) and gives
 it back after; a refused claim fails the step as the application's own
-refusals do (`Plugin.Host.claim_refusal/2`). The guest's own memory is
-not claimed: the limit and the ceiling bound it per call, and claiming
-the whole limit for every call would refuse steps under load that use a
-fraction of it.
+refusals do (`Plugin.Host.claim_refusal/2`). On wasmex the guest's own
+memory is not claimed: the limit and the ceiling bound it per call, and
+claiming the whole limit for every call would refuse steps under load
+that use a fraction of it. The port runtime claims the guest's growth
+past 8 MiB as it happens (<<wasm-framework-port>>).
 
 [[wasm-framework-editor]]
 === The step editor
@@ -460,7 +625,9 @@ and `rename/4` rewrites a store binding that names the old store and
 answers `:unknown` for any other kind.
 
 `UploadedModules` keeps the node's compiled uploads in an ETS table by
-digest, bounded by the size of their files (`:uploaded_cache_bytes` in
+digest, each entry for the runtime that compiled it (an entry of another
+runtime is a miss, and the compile replaces it without discarding it,
+since a call may still run on it), bounded by the size of their files (`:uploaded_cache_bytes` in
 the framework's env, 256 MiB), dropping the least recently used when a
 new one does not fit. It compiles one module at a time per node, uploads
 and cache misses alike, in its GenServer; a step waits at most its time
@@ -470,7 +637,8 @@ wait comes out of the step's time: the run's limits are computed from
 what is left after it. Each compile is logged with its
 tenant and emitted as `[:alternera_proxy, :wasm_module, :compile]`
 (`duration_ms`, `bytes`; `tenant_id`, `reason` `:upload` or `:miss`).
-There is no disk cache.
+wasmex keeps no disk cache; the port runtime's compiled files are its
+per-boot cache, and an evicted entry's file is removed with it.
 
 The compiled module is shared by digest, so a run first checks that its
 tenant stored the file: a node-local set of `{tenant, digest}` pairs,
