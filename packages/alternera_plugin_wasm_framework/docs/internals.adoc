@@ -184,7 +184,11 @@ idle ones past `port_min` after `port_idle_ms` (60,000), and replaces a
 process after `port_max_calls` calls (100,000) or when idle above
 `port_max_rss_mib` resident (512). Each new process says hello, whose
 protocol must match, and loads the shipped modules before it serves.
-Failed starts back off from 100 ms to 30 s; after five in a row the
+A module shipped later (`Pool.preload/1`, a language loaded on its first
+use) is only noted: processes started from then on load it as they
+start, and one already running loads it, pinned, on the first call that
+answers "not loaded". The pool never waits on a host itself, so a load
+cannot hold up checkouts. Failed starts back off from 100 ms to 30 s; after five in a row the
 runtime is unavailable and calls fail at once with the reason, while the
 pool tries one start at each backoff, warmed or not, until one succeeds.
 A starter that crashes counts as a failed start. Every
@@ -228,7 +232,9 @@ deadline the node cancels a host call it cannot resume, and kills the OS
 process when no result came 250 ms after the deadline, or after its last
 answer to the host when a host call ended past the deadline, then
 drains the port. A module reloaded after "not loaded" waits for the load
-no longer than the call's time left. A process that dies in mid-call is a trap saying the runtime
+no longer than the call's time left; a load with no answer by then is a
+time-out, and the process is killed rather than checked in, since its
+late `l` would reach the next owner's call. A process that dies in mid-call is a trap saying the runtime
 stopped unexpectedly, and the pool starts another.
 
 `prepare/1` compiles in a process of its own (`compile IN OUT`), never

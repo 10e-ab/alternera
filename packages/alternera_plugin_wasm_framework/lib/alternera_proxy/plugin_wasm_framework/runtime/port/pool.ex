@@ -113,8 +113,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
     after
       max(deadline - now(), 0) ->
         # Answered after any grant already sent, so the flush finds it.
-        # No time limit: the pool always answers, if late while it loads a
-        # shipped module into its idle processes (`preload/1`).
+        # No time limit: the pool never waits on a host, so it answers.
         :ok = GenServer.call(__MODULE__, {:withdraw, ref}, :infinity)
 
         receive do
@@ -241,11 +240,11 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
 
   @doc """
   Says that `module` (`Runtime.Port`) is a shipped language's: every
-  process loads it as it starts and keeps it, and the idle ones load it
-  now.
+  process loads it as it starts and keeps it; one already running loads
+  it on its first call that needs it.
   """
   @spec preload(struct()) :: :ok
-  def preload(module), do: GenServer.call(__MODULE__, {:preload, module}, 60_000)
+  def preload(module), do: GenServer.call(__MODULE__, {:preload, module})
 
   @doc "Whether `raw_digest` is a preloaded module's (a call loads it pinned)."
   @spec preloaded?(binary()) :: boolean()
@@ -329,16 +328,12 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
   @impl GenServer
   def handle_call({:withdraw, ref}, _from, state), do: {:reply, :ok, forget_waiter(state, ref)}
 
+  # Loads nothing here: a load waits on the host, and this server must keep
+  # answering checkouts. A process started from now on loads the module as
+  # it starts; one already running loads it, pinned, on its first call
+  # (`Runtime.Port` answers `not_loaded` with a load).
   def handle_call({:preload, module}, _from, state) do
     :ets.insert(@table, {{:preload, module.raw}, true})
-
-    Enum.each(state.idle, fn port ->
-      case Protocol.load_into(port, module.raw, true, module.path) do
-        :ok -> :ok
-        {:error, reason} -> Logger.error("A WebAssembly host could not load a module: #{reason}")
-      end
-    end)
-
     {:reply, :ok, %{state | preload: Map.put(state.preload, module.raw, module)}}
   end
 
@@ -639,7 +634,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
     Enum.reduce_while(preloads, :ok, fn module, :ok ->
       case Protocol.load_into(port, module.raw, true, module.path) do
         :ok -> {:cont, :ok}
-        {:error, reason} -> {:halt, {:error, "could not load a shipped module: #{reason}"}}
+        {_error, reason} -> {:halt, {:error, "could not load a shipped module: #{reason}"}}
       end
     end)
   end

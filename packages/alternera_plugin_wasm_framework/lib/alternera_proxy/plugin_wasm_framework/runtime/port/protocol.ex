@@ -116,10 +116,12 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Protocol do
 
   @doc """
   Loads a compiled module into the port this process owns and waits for
-  the answer, at most `timeout` ms.
+  the answer, at most `timeout` ms. `{:no_answer, reason}` when none came
+  in time: the host may still answer, so the process must not serve
+  another call.
   """
   @spec load_into(port(), binary(), boolean(), Path.t(), timeout()) ::
-          :ok | {:error, String.t()}
+          :ok | {:error, String.t()} | {:no_answer, String.t()}
   def load_into(port, raw, pinned?, path, timeout \\ 30_000) do
     if send_frame(port, load(raw, pinned?, path)) do
       receive do
@@ -132,7 +134,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Protocol do
         {^port, {:exit_status, status}} ->
           {:error, "the host exited with status #{status}"}
       after
-        timeout -> {:error, "the host did not answer a load within #{timeout} ms"}
+        timeout -> {:no_answer, "the host did not answer a load within #{timeout} ms"}
       end
     else
       {:error, "the host's port is closed"}

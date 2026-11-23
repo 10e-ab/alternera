@@ -265,6 +265,13 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port do
       {:error, reason} ->
         Logger.error("A WebAssembly host could not load #{module.digest}: #{reason}")
         {{:error, {:trap, "the runtime could not load the module"}}, no_stats(), call}
+
+      {:no_answer, reason} ->
+        # The host may still answer; that late frame would reach the
+        # port's next owner in the middle of its call. The process goes.
+        Logger.error("A WebAssembly host did not load #{module.digest}; killing it: #{reason}")
+        kill(port, os_pid)
+        {:timeout, no_stats(), call}
     end
   end
 
