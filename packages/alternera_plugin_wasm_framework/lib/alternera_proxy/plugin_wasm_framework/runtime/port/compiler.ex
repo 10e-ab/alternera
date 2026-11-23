@@ -18,10 +18,13 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler do
   each compile's file its own, so discarding one never removes a file
   another prepare of the same bytes uses). A serving
   process loads a compiled file as native code without checking it, so
-  the directory is made fresh when the node first needs it, with mode
-  0700, and nothing an earlier boot left is read: a boot compiles its
-  modules again. Directories of earlier boots whose node is gone are
-  removed then. It goes under `:cache_dir` in the framework's env, by
+  the directory is made fresh when the node first needs it, by a `mkdir`
+  that fails on any existing name (a symlink planted at a guessed name
+  included), then checked without following links to be a directory of
+  mode 0700. Nothing an earlier boot left is read: a boot compiles its
+  modules again. This user's directories of earlier boots whose node is
+  gone (its OS process no longer runs, or its pid is this node's own) are
+  removed then; a link is never followed. It goes under `:cache_dir` in the framework's env, by
   default the system's temporary directory; a host whose temporary
   directory is mounted `noexec` needs another, since the processes map
   the files as code.
@@ -193,19 +196,9 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler do
   defp make_dir do
     case :persistent_term.get(@dir_key, nil) do
       nil ->
-        root = cache_root()
-        remove_stale(root)
-        dir = Path.join(root, "#{@prefix}#{System.pid()}-#{System.unique_integer([:positive])}")
-
-        with :ok <- File.mkdir_p(dir),
-             :ok <- File.chmod(dir, 0o700) do
+        with {:ok, dir} <- make_dir_in(cache_root()) do
           :persistent_term.put(@dir_key, dir)
           {:ok, dir}
-        else
-          {:error, reason} ->
-            message = "could not make the WebAssembly cache #{dir}: #{:file.format_error(reason)}"
-            Logger.error(message)
-            {:error, message}
         end
 
       dir ->
@@ -213,20 +206,84 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler do
     end
   end
 
-  # Directories left by nodes that are gone: their OS process no longer
-  # runs. Best effort; a failure is logged and leaves them.
-  defp remove_stale(root) do
+  @doc false
+  # A fresh cache directory under `root`, with the stale ones removed.
+  @spec make_dir_in(Path.t()) :: {:ok, Path.t()} | {:error, String.t()}
+  def make_dir_in(root) do
+    with :ok <- File.mkdir_p(root),
+         {:ok, dir, uid} <- fresh_dir(root, 3) do
+      remove_stale(root, dir, uid)
+      {:ok, dir}
+    else
+      {:error, reason} ->
+        message = "could not make the WebAssembly cache under #{root}: #{format_reason(reason)}"
+        Logger.error(message)
+        {:error, message}
+    end
+  end
+
+  # A directory this call made, never one that was there: `mkdir` fails on
+  # any existing name, a symlink planted at it included (the root may be a
+  # shared temporary directory where the name can be guessed). Checked
+  # afterwards without following links: a directory, mode 0700. A taken
+  # name is tried again under a new one.
+  defp fresh_dir(_root, 0), do: {:error, :eexist}
+
+  defp fresh_dir(root, tries) do
+    dir = Path.join(root, "#{@prefix}#{System.pid()}-#{System.unique_integer([:positive])}")
+
+    case File.mkdir(dir) do
+      :ok ->
+        with :ok <- File.chmod(dir, 0o700),
+             {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} <- File.lstat(dir),
+             0o700 <- Bitwise.band(mode, 0o777) do
+          {:ok, dir, uid}
+        else
+          {:ok, %File.Stat{type: type}} -> {:error, {:not_a_directory, dir, type}}
+          {:error, reason} -> {:error, reason}
+          mode when is_integer(mode) -> {:error, {:mode, dir, mode}}
+        end
+
+      {:error, :eexist} ->
+        Logger.warning("The WebAssembly cache name #{dir} was taken; trying another")
+        fresh_dir(root, tries - 1)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  defp format_reason({:not_a_directory, dir, type}), do: "#{dir} is a #{type}, not a directory"
+
+  defp format_reason({:mode, dir, mode}),
+    do: "#{dir} has mode #{Integer.to_string(mode, 8)}, not 700"
+
+  defp format_reason(reason), do: :file.format_error(reason)
+
+  # Directories left by nodes that are gone, among this user's own
+  # directories (by lstat, so a link is never followed): one whose OS
+  # process no longer runs, or one under this node's own pid that is not
+  # this node's directory. That pid is this node's, so whoever made the
+  # other is gone: a container whose node gets the same pid each boot
+  # would otherwise keep every earlier boot's directory, its pid alive.
+  # Best effort; a failure is logged and leaves them.
+  defp remove_stale(root, own, uid) do
+    me = System.pid()
+
     case File.ls(root) do
       {:ok, names} ->
         for @prefix <> rest = name <- names,
+            path = Path.join(root, name),
+            path != own,
+            mine?(path, uid),
             [pid | _] = String.split(rest, "-"),
-            not alive?(pid) do
-          case File.rm_rf(Path.join(root, name)) do
+            pid == me or not alive?(pid) do
+          case File.rm_rf(path) do
             {:ok, _removed} ->
               :ok
 
-            {:error, reason, path} ->
-              Logger.warning("Could not remove #{path}: #{:file.format_error(reason)}")
+            {:error, reason, failed} ->
+              Logger.warning("Could not remove #{failed}: #{:file.format_error(reason)}")
           end
         end
 
@@ -235,6 +292,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Compiler do
       {:error, reason} ->
         Logger.warning("Could not list #{root}: #{:file.format_error(reason)}")
     end
+  end
+
+  defp mine?(path, uid) do
+    match?({:ok, %File.Stat{type: :directory, uid: ^uid}}, File.lstat(path))
   end
 
   defp alive?(pid) do

@@ -233,14 +233,20 @@ not fit the serving processes' slots is refused there), and writes the
 compiled form to the node's cache: a directory made fresh per boot under
 `:cache_dir` (`ALTERNERA_WASM_CACHE_DIR`; by default the system's
 temporary directory, which must not be mounted `noexec`, since the
-processes map the files as code), mode 0700, with files named
+processes map the files as code), made by a `mkdir` that fails on an
+existing name, a link included, and checked by `lstat` to be a directory
+of mode 0700, with files named
 `<digest>-<fingerprint>-<n>.cwasm` (the fingerprint covers the binary
 and its arguments; `n` gives each compile a file of its own, so
 discarding an upload never removes the file of a shipped module with the
 same bytes). A serving process loads a compiled file as native code
 without checking it, so nothing an earlier boot left is read: a boot
-compiles its modules again, and removes the directories of nodes that
-are gone. `discard/1` removes an evicted upload's file.
+compiles its modules again, and removes the user's own directories of
+nodes that are gone: one whose OS process no longer runs, or one under
+the node's own pid that is not its directory (a container's node gets
+the same pid each boot, so a pid check alone would keep them all). A
+link there is never followed. `discard/1` removes an evicted upload's
+file.
 
 With `claim: true` (a language step's limits) the guest's growth past a
 free floor (`:guest_free_mib`, 8 MiB, the Body × floor) is claimed in
