@@ -11,7 +11,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   ## The tab
 
-  Seven sub-tabs (`<.alternera_tabs>`), History only with version history
+  Eight sub-tabs (`<.alternera_tabs>`), History only with version history
   licensed:
 
     * **Drift**: `ApiDefinitions.Drift.report/2`, read when the tab opens,
@@ -81,6 +81,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       which the Workbench hands every tab). A definition without
       operations (one that only holds schemas) opens on this sub-tab; any
       other on Drift.
+    * **Docs**: the definition as browsable API docs (Swagger UI, the
+      `ApiDocs` hook and its own bundle, `assets/js/api_docs.js`), as a
+      Serve API step serves it (`ApiDefinitions.StepSettings.served/3`:
+      registry schemas and examples written in): the saved definition, or
+      a release picked from `Versions.index/1`. The hook asks for the
+      document (`api_docs_document`) and draws it; Try it out is off,
+      since the browser would call the API's hosts itself.
     * **Examples**: the definition's examples (`ApiExamples.Listing`),
       with their fit and Try; writers get New example for a picked
       operation, Delete, and an up and a down arrow on each row that
@@ -160,6 +167,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
+  alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
   alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
   alias AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
@@ -193,7 +201,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   @log "[Workbench.ApiDefinitionItem]"
 
-  @views ~w(drift document schemas examples releases settings history)
+  @views ~w(drift document docs schemas examples releases settings history)
 
   @release_parts %{"patch" => :patch, "minor" => :minor, "major" => :major}
   @empty_release_form %{"version" => "", "notes" => ""}
@@ -613,12 +621,17 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       # shown; its form's text, kept across a save.
       releases: nil,
       release_form: Map.get(keep, :release_form, @empty_release_form),
-      release_error: nil
+      release_error: nil,
+      # The Docs sub-tab's releases to pick from, and the one picked (nil:
+      # the saved definition), kept across a save.
+      docs_versions: Map.get(keep, :docs_versions, []),
+      docs_version: Map.get(keep, :docs_version)
     }
 
     state = state |> Map.put(:draft, Map.get(keep, :draft)) |> with_report()
 
     case view do
+      "docs" -> %{state | docs_versions: docs_versions(state)}
       "schemas" -> %{state | schemas: read_schemas(state, user)}
       "releases" -> with_releases(state, user)
       view when view in ["examples", "drift"] -> with_examples(state, user)
@@ -927,6 +940,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     push_state(socket, with_examples(%{state | view: view}, socket.assigns.current_user))
   end
 
+  # The Docs sub-tab reads the versions it picks from.
+  def handle_event("select_view", %{"tab" => "docs"}, socket) do
+    state = socket.assigns.state
+
+    push_state(socket, %{state | view: "docs", docs_versions: docs_versions(state)})
+  end
+
   # The Releases sub-tab likewise.
   def handle_event("select_view", %{"tab" => "releases"}, socket) do
     state = socket.assigns.state
@@ -935,6 +955,37 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
 
   def handle_event("select_view", %{"tab" => view}, socket) when view in @views,
     do: push_state(socket, %{socket.assigns.state | view: view})
+
+  # The Docs sub-tab's version: "" the saved definition, else a release.
+  def handle_event("docs_version", %{"version" => version}, socket) when is_binary(version) do
+    state = socket.assigns.state
+    version = if version in state.docs_versions, do: version
+    push_state(socket, %{state | docs_version: version})
+  end
+
+  # The ApiDocs hook asks for the document it draws. The definition is read
+  # again by id first, so a rename made elsewhere since the tab opened does
+  # not send it looking for the old name.
+  def handle_event("api_docs_document", %{"version" => version}, socket) do
+    state = socket.assigns.state
+    version = if is_binary(version) and version != "", do: version
+
+    reply =
+      with {:ok, definition} <- docs_definition(state, socket.assigns.current_user),
+           {:ok, %{"document" => document}} <-
+             StepSettings.served(state.tenant_id, definition.name, version) do
+        %{document: document}
+      else
+        {:error, reason} ->
+          Logger.warning(
+            "#{@log} no docs of #{state.definition.id} (#{version || "draft"}): #{reason}"
+          )
+
+          %{error: "The document could not be read: #{reason}"}
+      end
+
+    {:reply, reply, socket}
+  end
 
   # New schema: a new schema's tab with this definition's namespace fixed.
   def handle_event("new_schema", _params, socket) do
@@ -2064,7 +2115,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         :undocumented_open,
         :release_form,
         :traffic_window,
-        :examples_compiled
+        :examples_compiled,
+        :docs_versions,
+        :docs_version
       ])
 
   defp with_write(socket, action, fun) do
@@ -3021,6 +3074,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
       >
         <:tab id="drift" label="Drift" />
         <:tab id="document" label="Document" />
+        <:tab id="docs" label="Docs" />
         <:tab id="schemas" label="Schemas" />
         <:tab id="examples" label="Examples" />
         <:tab id="releases" label="Releases" />
@@ -3049,6 +3103,13 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           embedded
         />
       </div>
+
+      <.docs
+        :if={@state.view == "docs"}
+        state={@state}
+        dom_prefix={@dom_prefix}
+        myself={@myself}
+      />
 
       <.schemas
         :if={@state.view == "schemas"}
@@ -3281,6 +3342,112 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   end
 
   # ---- Examples ----
+
+  # The Docs sub-tab: a version picker and the ApiDocs hook's panel. The
+  # docs keep a white ground in both themes, as the library draws them
+  # for a light page only.
+  attr :state, :map, required: true
+  attr :dom_prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  defp docs(assigns) do
+    assigns =
+      assign(assigns,
+        versions: assigns.state.docs_versions,
+        version: assigns.state.docs_version
+      )
+
+    ~H"""
+    <div id={@dom_prefix <> "api-definition-docs"} class="space-y-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <h3 class="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-200">
+          Docs <.help_link topic={:api_definition_docs} />
+        </h3>
+        <form
+          id={@dom_prefix <> "api-definition-docs-version-form"}
+          phx-change="docs_version"
+          phx-target={@myself}
+          class="flex items-center gap-2"
+        >
+          <label
+            for={@dom_prefix <> "api-definition-docs-version"}
+            class="text-xs font-medium text-gray-700 dark:text-gray-300"
+          >
+            Version
+          </label>
+          <select
+            id={@dom_prefix <> "api-definition-docs-version"}
+            name="version"
+            class="alternera-input-sm w-56"
+          >
+            <option value="" selected={is_nil(@version)}>Saved definition (draft)</option>
+            <option :for={version <- @versions} value={version} selected={version == @version}>
+              Release {version}
+            </option>
+          </select>
+        </form>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          As a Serve API docs step shows it, examples included. Try an example from its own tab: Try it out is off here.
+        </p>
+      </div>
+      <div
+        id={@dom_prefix <> "api-definition-docs-panel"}
+        phx-hook="ApiDocs"
+        phx-target={@myself}
+        data-src={~p"/assets/js/api_docs.js"}
+        data-css={~p"/assets/js/api_docs.css"}
+        data-version={@version || ""}
+        data-revision={@state.definition.revision}
+        class="alternera-card overflow-hidden"
+      >
+        <div id={@dom_prefix <> "api-definition-docs-view"} phx-update="ignore">
+          <p
+            id={@dom_prefix <> "api-definition-docs-status"}
+            data-api-docs-status
+            class="px-4 py-3 text-sm text-gray-500 dark:text-gray-300"
+          >
+            Loading…
+          </p>
+          <div
+            id={@dom_prefix <> "api-definition-docs-target"}
+            data-api-docs-target
+            class="bg-white text-gray-900"
+          >
+          </div>
+        </div>
+      </div>
+    </div>
+    """
+  end
+
+  defp docs_definition(state, user) do
+    case ApiDefinitionForm.get(state.definition.id, state.tenant_id, user) do
+      {:ok, definition} ->
+        {:ok, definition}
+
+      {:error, error} ->
+        Logger.error(
+          "#{@log} API definition #{state.definition.id} of tenant #{state.tenant_id} not " <>
+            "read for its docs: #{inspect(error)}"
+        )
+
+        {:error, "the definition could not be read"}
+    end
+  end
+
+  defp docs_versions(state) do
+    case Versions.index(state.tenant_id) do
+      {:ok, entries} ->
+        entries
+        |> Enum.filter(&(&1.api_definition_id == state.definition.id))
+        |> Enum.map(& &1.version)
+        |> Semver.sort_desc()
+
+      # Logged by `Versions.index/1`.
+      :error ->
+        []
+    end
+  end
 
   attr :state, :map, required: true
   attr :traffic_examples, :atom, default: nil, doc: "From traffic's task: `:plan`, `:run` or nil"

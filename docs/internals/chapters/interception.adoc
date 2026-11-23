@@ -7396,7 +7396,10 @@ taken gets the next minor, anyone else's is refused.
 
 A step field marked `api_definition: true` or `:document` in its
 plugin's `settings_schema/0` names a definition
-(`ApiDefinitions.StepSettings`).
+(`ApiDefinitions.StepSettings`); one marked `:documents` lists several,
+or none for every definition (Serve API docs,
+xref:plugins.adoc#api-docs-plugin-definitions[its chapter], which says
+how it is read and checked).
 A pipeline's save (`Changes.ValidateSections`, `step_errors/3`) refuses a
 field that is not a name, or names no definition of the tenant; an
 import checks only the first, since its definitions are written before its

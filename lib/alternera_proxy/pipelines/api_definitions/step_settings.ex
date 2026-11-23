@@ -2,7 +2,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   @moduledoc """
   A step field that names an API definition (`api_definition: true` or
   `:document` in its plugin's `settings_schema/0`,
-  `AlterneraProxy.Plugin.schema_field`), as the proxy serves it:
+  `AlterneraProxy.Plugin.schema_field`), or several (`:documents`: a list
+  of names, none for every definition), as the proxy serves it:
 
     * `resolve_settings/4`, when a pipeline is prepared
       (`Runner.Prepare`): the name is replaced with the definition, for
@@ -22,7 +23,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       Its registry schemas come from the same lookup the step's own schema
       fields use (`SchemaRegistry`). A definition saved drops the tenant's
       prepared pipelines (`ApiDefinitions.saved/1`), so the next request
-      reads it again;
+      reads it again. A `:documents` field becomes `%{"definitions" =>
+      [document]}`, each with its `hosts`; its version setting reads the
+      newest release (`*`) when it has none, and the drafts only as
+      `draft` (`documents_draft?/1`, `documents_range/1`). With every
+      definition, one no release matches is left out;
     * `step_errors/3`, a pipeline's save check: the field holds a name, and
       a definition of that name exists; its version is `draft` or a range
       that one of its releases matches. An import skips the second half:
@@ -51,6 +56,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Refs.Walk
+  alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.SchemaRegistry.Closure
   alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.SystemActor
@@ -65,11 +71,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
     end
   end
 
-  # Each such key with what it is resolved to: `true` (compiled) or
-  # `:document`.
+  # Each such key with what it is resolved to: `true` (compiled),
+  # `:document` or `:documents`.
   defp modes(module) do
     for %{key: key, api_definition: mode} <- module.settings_schema(),
-        mode in [true, :document],
+        mode in [true, :document, :documents],
         do: {key, mode}
   end
 
@@ -109,27 +115,249 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   def resolve_settings(_module, settings, _identity, _lookup), do: {:ok, settings}
 
   defp resolve_fields(modes, settings, identity, lookup) do
-    Enum.reduce_while(modes, {:ok, settings}, fn {key, mode}, {:ok, acc} ->
-      case Map.get(acc, key) do
-        name when is_binary(name) ->
-          case resolve(name, mode, Map.get(acc, version_key(key)), identity, lookup) do
-            {:ok, compiled} ->
-              {:cont, {:ok, Map.put(acc, key, compiled)}}
+    Enum.reduce_while(modes, {:ok, settings}, fn
+      {key, :documents}, {:ok, acc} ->
+        case resolve_documents(
+               Map.get(acc, key),
+               Map.get(acc, version_key(key)),
+               identity,
+               lookup
+             ) do
+          {:ok, documents} ->
+            {:cont, {:ok, Map.put(acc, key, %{"definitions" => documents})}}
 
-            {:error, reason} ->
-              Logger.warning(
-                "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}): " <>
-                  "#{key} #{inspect(name)}: #{reason}"
-              )
+          :skip ->
+            {:cont, {:ok, acc}}
 
-              {:halt, {:error, ["#{key}: #{reason}"]}}
-          end
+          {:error, reason} ->
+            Logger.warning(
+              "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}): " <>
+                "#{key}: #{reason}"
+            )
 
-        # Not a name: left for the plugin to refuse.
-        _other ->
-          {:cont, {:ok, acc}}
+            {:halt, {:error, ["#{key}: #{reason}"]}}
+        end
+
+      {key, mode}, {:ok, acc} ->
+        resolve_field(key, mode, acc, identity, lookup)
+    end)
+  end
+
+  defp resolve_field(key, mode, acc, identity, lookup) do
+    case Map.get(acc, key) do
+      name when is_binary(name) ->
+        case resolve(name, mode, Map.get(acc, version_key(key)), identity, lookup) do
+          {:ok, compiled} ->
+            {:cont, {:ok, Map.put(acc, key, compiled)}}
+
+          {:error, reason} ->
+            Logger.warning(
+              "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}): " <>
+                "#{key} #{inspect(name)}: #{reason}"
+            )
+
+            {:halt, {:error, ["#{key}: #{reason}"]}}
+        end
+
+      # Not a name: left for the plugin to refuse.
+      _other ->
+        {:cont, {:ok, acc}}
+    end
+  end
+
+  @doc """
+  The definition `name` of `tenant_id` as a Serve API step serves it
+  (`document/3`, examples included), for the stored traffic's source
+  (`:newest`): its draft for `version` nil or `draft`, else the release
+  the range picks. `{:ok, %{"name", "revision", "version", "base_path",
+  "document"}}` or `{:error, reason}` (logged where it is read).
+  """
+  @spec served(String.t(), String.t(), String.t() | nil) :: {:ok, map()} | {:error, String.t()}
+  def served(tenant_id, name, version) do
+    identity = %{tenant_id: tenant_id, schemas: :newest}
+    resolve(name, :document, version, identity, SchemaRegistry.lookup(tenant_id, :newest))
+  end
+
+  # ---- :documents: several definitions, or all ----------------------------
+
+  @doc """
+  Whether the version setting of a `:documents` field reads the drafts:
+  only `draft` itself does. None, or blank, reads the newest release
+  (`*`), unlike a `:document` field, whose missing version is the draft.
+  """
+  @spec documents_draft?(term()) :: boolean()
+  def documents_draft?(version) when is_binary(version), do: String.trim(version) == "draft"
+  def documents_draft?(_version), do: false
+
+  @doc """
+  The version range a `:documents` field reads releases by: `*` (the
+  newest release) for none or blank, else the range as given.
+  """
+  @spec documents_range(term()) :: String.t()
+  def documents_range(version) when is_binary(version) do
+    case String.trim(version) do
+      "" -> "*"
+      range -> range
+    end
+  end
+
+  def documents_range(_version), do: "*"
+
+  # The names a `:documents` field holds: none or `[]` is every definition
+  # of the tenant (`:all`), a list of names those. Anything else is left
+  # for the plugin to refuse.
+  defp documents_names(nil), do: {:ok, :all}
+  defp documents_names([]), do: {:ok, :all}
+
+  defp documents_names(names) when is_list(names) do
+    if Enum.all?(names, &(is_binary(&1) and &1 != "")), do: {:ok, Enum.uniq(names)}, else: :skip
+  end
+
+  defp documents_names(_other), do: :skip
+
+  # `{:ok, [document]}`: each definition the field names (or all of them,
+  # by name) as `document/3` writes it, with the definition's `hosts`.
+  # A named definition that cannot be read fails the field; under `:all`,
+  # one without a release the range picks is left out, and one that
+  # cannot be read is left out and logged.
+  defp resolve_documents(value, version, identity, lookup) do
+    tenant_id = Map.get(identity, :tenant_id)
+    source = Map.get(identity, :schemas, :live)
+
+    with {:ok, names} <- documents_names(value),
+         {:ok, definitions} <- documents_definitions(tenant_id, names) do
+      if documents_draft?(version) do
+        read_drafts(definitions, names, tenant_id, source, lookup)
+      else
+        read_releases(definitions, names, tenant_id, documents_range(version), source)
+      end
+    end
+  end
+
+  defp documents_definitions(nil, _names), do: {:error, "no tenant to read API definitions from"}
+
+  defp documents_definitions(tenant_id, names) do
+    case list(tenant_id) do
+      {:ok, definitions} ->
+        by_name = Map.new(definitions, &{&1.name, &1})
+
+        case names do
+          :all ->
+            {:ok, Enum.sort_by(definitions, & &1.name)}
+
+          names ->
+            case Enum.reject(names, &Map.has_key?(by_name, &1)) do
+              [] -> {:ok, Enum.map(names, &Map.fetch!(by_name, &1))}
+              [name | _] -> {:error, "there is no API definition named #{name}"}
+            end
+        end
+
+      # Logged by `list/1`.
+      :error ->
+        {:error, "the API definitions could not be read"}
+    end
+  end
+
+  defp read_drafts(definitions, names, tenant_id, source, lookup) do
+    collect(definitions, names, fn definition ->
+      # Under all, one made since the active release went live is left out
+      # as an unreleased one is, without a warning on every preparation.
+      with {:ok, revision} <- draft_revision(definition, source, names),
+           {:ok, revision} <- with_examples(:document, revision, tenant_id, definition, source) do
+        read(:document, Map.put(revision, :name, definition.name), definition, lookup)
       end
     end)
+  end
+
+  defp read_releases(definitions, names, tenant_id, range, source) do
+    with :ok <- valid_range(range),
+         {:ok, entries} <- releases_index(tenant_id),
+         {:ok, cutoff} <- releases_cutoff(tenant_id, source) do
+      collect(definitions, names, fn definition ->
+        case Versions.pick(entries, {:definition, definition.id}, range, cutoff) do
+          {:ok, entry} ->
+            with {:ok, release} <- Versions.fetch(tenant_id, entry.id) do
+              read(
+                :document,
+                %{
+                  name: definition.name,
+                  revision: release.revision,
+                  version: release.version,
+                  base_path: release.base_path,
+                  document: release.document,
+                  examples: ApiExamples.from_release(release.examples)
+                },
+                definition,
+                Versions.lookup(release)
+              )
+            end
+
+          {:error, message} ->
+            if names == :all, do: :unreleased, else: {:error, message}
+        end
+      end)
+    end
+  end
+
+  # The hosts a definition covers now: its own, or its reverse site's
+  # (`ApiDefinitions.hosts/2`). A failed read (logged there) gives none, so
+  # the definition is not picked by path.
+  defp hosts(definition) do
+    case ApiDefinitions.hosts(definition) do
+      {:ok, hosts} -> hosts
+      :error -> []
+    end
+  end
+
+  defp valid_range(range) do
+    case Semver.parse_range(range) do
+      {:ok, _range} -> :ok
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  defp releases_index(tenant_id) do
+    case Versions.index(tenant_id) do
+      {:ok, entries} -> {:ok, entries}
+      :error -> {:error, "the releases could not be read"}
+    end
+  end
+
+  defp releases_cutoff(tenant_id, source) do
+    case Versions.cutoff(tenant_id, source) do
+      {:ok, cutoff} -> {:ok, cutoff}
+      :error -> {:error, "the active release could not be read"}
+    end
+  end
+
+  # Each definition read by `fun`, its hosts added. Under `:all` one with
+  # no release (`:unreleased`) is left out quietly, one that fails is left
+  # out and logged; a named one that fails fails them all.
+  defp collect(definitions, names, fun) do
+    Enum.reduce_while(definitions, {:ok, []}, fn definition, {:ok, acc} ->
+      case fun.(definition) do
+        {:ok, document} ->
+          {:cont, {:ok, [Map.put(document, "hosts", hosts(definition)) | acc]}}
+
+        :unreleased ->
+          {:cont, {:ok, acc}}
+
+        {:error, reason} when names == :all ->
+          Logger.warning(
+            "API definition #{definition.name} of tenant #{definition.tenant_id} left out " <>
+              "of the documents served: #{reason}"
+          )
+
+          {:cont, {:ok, acc}}
+
+        {:error, reason} ->
+          {:halt, {:error, "API definition #{definition.name}: #{reason}"}}
+      end
+    end)
+    |> case do
+      {:ok, documents} -> {:ok, Enum.reverse(documents)}
+      error -> error
+    end
   end
 
   @doc """
@@ -145,7 +373,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
 
     with {:ok, definition} <- by_name(tenant_id, name) do
       if Semver.draft?(version) do
-        with {:ok, revision} <- revision(definition, source),
+        with {:ok, revision} <- pinned_revision(definition, source),
              {:ok, revision} <- with_examples(mode, revision, tenant_id, definition, source) do
           read(mode, Map.put(revision, :name, name), definition, lookup)
         end
@@ -268,6 +496,22 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
     end
   end
 
+  defp pinned_revision(definition, source) do
+    case revision(definition, source) do
+      {:unpinned, message} -> {:error, message}
+      other -> other
+    end
+  end
+
+  defp draft_revision(definition, source, :all) do
+    case revision(definition, source) do
+      {:unpinned, _message} -> :unreleased
+      other -> other
+    end
+  end
+
+  defp draft_revision(definition, source, _names), do: pinned_revision(definition, source)
+
   defp revision(definition, :newest), do: {:ok, stored(definition)}
 
   defp revision(definition, :live) do
@@ -278,7 +522,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       {:ok, pins} ->
         case Map.fetch(pins, definition.id) do
           {:ok, revision} -> snapshot(definition, revision)
-          :error -> {:error, "API definition #{definition.name} is not in the active release"}
+          :error -> {:unpinned, "API definition #{definition.name} is not in the active release"}
         end
 
       # Logged by `pinned/1`.
@@ -322,9 +566,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
           do: {:any, :any},
           else: {names(tenant_id), releases(tenant_id)}
 
-      for {entry, key, value, version} <- steps,
-          message <-
-            field_error(key, value, names) ++ version_error(key, value, version, names, releases),
+      for {entry, key, value, version, mode} <- steps,
+          message <- named_errors(mode, key, value, version, names, releases),
           do: {entry.section, "step #{entry.label}: #{message}"}
     end
   end
@@ -336,12 +579,25 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   """
   @spec draft_links(map()) :: [{atom(), String.t()}]
   def draft_links(lists) do
-    for {entry, key, name, version} <- named(lists),
-        is_binary(name),
-        Semver.draft?(version),
-        do:
-          {entry.section,
-           "step #{entry.label}: #{key} #{name} has no version (it reads the draft)"}
+    for {entry, key, name, version, mode} <- named(lists),
+        message <- [draft_link(mode, key, name, version)],
+        message != nil,
+        uniq: true,
+        do: {entry.section, "step #{entry.label}: #{message}"}
+  end
+
+  defp draft_link(:documents, key, name, version) do
+    cond do
+      not documents_draft?(version) -> nil
+      name == :all -> "#{key} reads the drafts of every API definition"
+      is_binary(name) -> "#{key} #{name} reads the draft (#{version_key(key)} is draft)"
+      true -> nil
+    end
+  end
+
+  defp draft_link(_mode, key, name, version) do
+    if is_binary(name) and Semver.draft?(version),
+      do: "#{key} #{name} has no version (it reads the draft)"
   end
 
   @doc """
@@ -351,24 +607,64 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   """
   @spec named_definitions(map()) :: [String.t()]
   def named_definitions(lists) do
-    for {_entry, _key, name, _version} <- named(lists),
+    for {_entry, _key, name, _version, _mode} <- named(lists),
         is_binary(name) and name != "",
         uniq: true,
         do: name
   end
 
-  # `{entry, key, value, version}` for each field of `lists`' steps that
-  # names a definition (`Refs.Walk.nodes/1` entries), `version` the
-  # setting beside it (`version_key/1`).
+  # `{entry, key, value, version, mode}` for each field of `lists`' steps
+  # that names a definition (`Refs.Walk.nodes/1` entries), `version` the
+  # setting beside it (`version_key/1`). A `:documents` field gives one
+  # per name it lists, or one with `:all` when it lists none.
   defp named(lists) do
     for %{node: node} = entry <- Walk.nodes(lists),
         Node.type(node) == :step,
         {:ok, module} <- [PluginRegistry.fetch(Walk.field(node, "plugin"))],
-        (keys = fields(module)) != [],
+        (keys = modes(module)) != [],
         settings = Walk.fetch_settings(node),
         is_map(settings),
-        key <- keys,
-        do: {entry, key, Map.get(settings, key), Map.get(settings, version_key(key))}
+        {key, mode} <- keys,
+        value <- values(mode, Map.get(settings, key)),
+        do: {entry, key, value, Map.get(settings, version_key(key)), mode}
+  end
+
+  defp values(:documents, value) when value in [nil, []], do: [:all]
+  defp values(:documents, names) when is_list(names), do: names
+  defp values(_mode, value), do: [value]
+
+  defp named_errors(:documents, key, :all, version, _names, _releases),
+    do: documents_version_error(key, version)
+
+  defp named_errors(:documents, key, name, version, names, releases) when is_binary(name) do
+    with [] <- field_error(key, name, names),
+         [] <- documents_version_error(key, version) do
+      if documents_draft?(version),
+        do: [],
+        else: release_error(key, name, documents_range(version), names, releases)
+    end
+  end
+
+  defp named_errors(:documents, key, _value, _version, _names, _releases),
+    do: ["#{key}: list the names of API definitions, or none for all of them"]
+
+  defp named_errors(_mode, key, value, version, names, releases),
+    do: field_error(key, value, names) ++ version_error(key, value, version, names, releases)
+
+  defp documents_version_error(key, version) do
+    cond do
+      documents_draft?(version) ->
+        []
+
+      not (is_binary(version) or is_nil(version)) ->
+        ["#{version_key(key)}: a version range (^1.4) or draft"]
+
+      true ->
+        case Semver.parse_range(documents_range(version)) do
+          {:ok, _range} -> []
+          {:error, message} -> ["#{version_key(key)}: #{message}"]
+        end
+    end
   end
 
   @doc """
@@ -387,7 +683,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       {:ok, pipelines} ->
         uses =
           for pipeline <- Enum.sort_by(pipelines, & &1.name),
-              {entry, _key, ^name, _version} <- named(Flow.sections(pipeline)),
+              {entry, _key, ^name, _version, _mode} <- named(Flow.sections(pipeline)),
               uniq: true,
               do: "#{pipeline.name} (step #{entry.label})"
 

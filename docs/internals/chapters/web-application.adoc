@@ -3318,6 +3318,32 @@ never runs; nothing in the app currently works around it, so a numeric
 field's server-side validation only sees values the browser already
 accepted.
 
+[[web-api-docs-tab]]
+==== The API definition's Docs tab
+
+The Docs sub-tab of `Workbench.ApiDefinitionItem` draws the definition
+with Swagger UI (npm `swagger-ui-dist`, pinned in `assets/package.json`),
+which lives in an esbuild entry of its own, `assets/js/api_docs.js` (the
+`:api_docs` profile, `priv/static/assets/js/api_docs.js` and the
+`api_docs.css` the import of its style sheet writes beside it). The
+`ApiDocs` hook (`assets/js/hooks/api_docs.js`) sits on the tab's panel,
+appends the style sheet and the script from `data-css` and `data-src` on
+its first mount in a page, then pushes `api_docs_document` `{version}`
+to the component and draws the reply's document
+(`StepSettings.served/3`: the saved definition for `""`, else the
+release of that version, as a Serve API step serves it) into a
+`phx-update="ignore"` child, or shows its `error`. The component reads
+the definition again by id first (`ApiDefinitionForm.get/3`), so a
+rename made elsewhere does not send it to an old name. A patch that
+changes `data-version` (the Version picker, `docs_version`) or
+`data-revision` (a save, here or elsewhere, reloads the tab) reads it
+again; `docs_version` and `docs_versions` are kept across that reload.
+Try it out is off (`supportedSubmitMethods: []`): the browser would
+call the API's hosts itself. The docs keep a white ground in the dark
+theme, as the library has none of its own. The Serve API docs step
+carries its own copy of the same version
+(xref:plugins.adoc#api-docs-plugin-page[its chapter]).
+
 [[web-lua-editor]]
 ==== The Script step's code editor
 

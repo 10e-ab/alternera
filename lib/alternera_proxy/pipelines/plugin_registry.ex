@@ -68,6 +68,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.Validate,
     AlterneraProxy.Plugins.ValidateApi,
     AlterneraProxy.Plugins.ServeApi,
+    AlterneraProxy.Plugins.ApiDocs,
     AlterneraProxy.Plugins.Store,
     AlterneraProxy.Plugins.Request,
     AlterneraProxy.Plugins.AnypointMq,
