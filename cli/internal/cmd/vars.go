@@ -39,6 +39,30 @@ func (a *app) varsCommand() *cobra.Command {
 		},
 	}
 	list.Flags().StringVar(&env, "env", "", "only this environment's variables")
+	c.AddCommand(list)
+
+	var getEnv string
+	get := &cobra.Command{
+		Use: "get KEY", Short: "Show one variable, global or (with --env) of an environment (a secret masked)",
+		Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			rows, err := a.variables()
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if r["key"] == args[0] && r["environment"] == envOrNil(getEnv) {
+					return a.printOne(r)
+				}
+			}
+			if getEnv != "" {
+				return fmt.Errorf("no variable %s in environment %s", args[0], getEnv)
+			}
+			return fmt.Errorf("no global variable %s (pass --env for an environment's)", args[0])
+		},
+	}
+	get.Flags().StringVar(&getEnv, "env", "", "the environment (default: the global variable)")
+	c.AddCommand(get)
 
 	var setEnv, description, fromFile string
 	var secret bool
@@ -141,7 +165,7 @@ does a secret: --secret=false makes a secret plain.`,
 	}
 	unset.Flags().StringVar(&unsetEnv, "env", "", "the environment (default: the global variable)")
 
-	c.AddCommand(list, set, unset)
+	c.AddCommand(set, unset)
 	return c
 }
 

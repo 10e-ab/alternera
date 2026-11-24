@@ -132,7 +132,7 @@ whose password must be changed first `403`: sign in on the web once.
 
 ### Tenants, users and members
 
-Three plain JSON routes, beside the JSON:API, set up an installation
+Plain JSON routes, beside the JSON:API, set up an installation
 from a script:
 
 - `POST /api/admin/tenants` with `name` and optionally `slug` creates a
@@ -141,6 +141,8 @@ from a script:
   creates an account (a **Super Admin** key with no tenant). A super
   admin's key for one tenant acts there as its **Administrator** and is
   refused here.
+- `GET /api/admin/users` lists the accounts as `id`, `email`, `name`,
+  `super_admin` and `disabled` (a **Super Admin** key with no tenant).
 - `GET /api/tenants/:tenant_id/members` lists the members by email and
   role, `PUT /api/tenants/:tenant_id/members/:email` with `role`
   (`tenant_admin`, `test_admin` or `log_viewer`) adds one (`201`) or

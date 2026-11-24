@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -168,6 +169,47 @@ func (a *app) usersCommand() *cobra.Command {
 	}
 	create.Flags().StringVar(&name, "name", "", "the user's display name")
 	c.AddCommand(create)
+
+	users := func() ([]map[string]any, error) {
+		cl, err := a.client()
+		if err != nil {
+			return nil, err
+		}
+		var out struct {
+			Data []map[string]any `json:"data"`
+		}
+		if err := cl.JSON("GET", "/api/admin/users", nil, &out); err != nil {
+			return nil, err
+		}
+		return out.Data, nil
+	}
+	c.AddCommand(&cobra.Command{
+		Use: "list", Aliases: []string{"ls"}, Short: "List the accounts",
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			rows, err := users()
+			if err != nil {
+				return err
+			}
+			return a.print(rows, []string{"email", "name", "super_admin", "disabled"})
+		},
+	})
+	c.AddCommand(&cobra.Command{
+		Use: "get EMAIL", Short: "Show one account, by email or id",
+		Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			rows, err := users()
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if strings.EqualFold(fmt.Sprint(r["email"]), strings.TrimSpace(args[0])) || r["id"] == args[0] {
+					return a.printOne(r)
+				}
+			}
+			return fmt.Errorf("no account %s", args[0])
+		},
+	})
 	return c
 }
 
@@ -186,6 +228,23 @@ func (a *app) membersCommand() *cobra.Command {
 				return err
 			}
 			return a.print(rows, []string{"email", "role", "disabled"})
+		},
+	})
+
+	c.AddCommand(&cobra.Command{
+		Use: "get EMAIL", Short: "Show one member's role",
+		Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			rows, err := a.members()
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if strings.EqualFold(fmt.Sprint(r["email"]), strings.TrimSpace(args[0])) {
+					return a.printOne(r)
+				}
+			}
+			return fmt.Errorf("%s is not a member of this tenant", args[0])
 		},
 	})
 

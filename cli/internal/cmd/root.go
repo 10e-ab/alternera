@@ -120,7 +120,10 @@ func (a *app) rootCommand() *cobra.Command {
 		Long: `alternera talks to an Alternera install over its HTTP APIs, locally or
 remotely: export a tenant's configuration and import it elsewhere, script a
 setup with apply, and work with tenants, sites, users, environments,
-variables, API definitions, pipelines and tests.
+variables, certificates, auth profiles, trusted issuers, stores, triggers,
+API definitions and their releases, pipelines, tests and tenant settings.
+Every kind has list and get; save -f creates or changes one by name, so a
+setup script is safe to run again.
 
 Start with:
   alternera context add local --url http://localhost:4000
@@ -145,9 +148,17 @@ Start with:
 		a.exportCommand(),
 		a.importCommand(),
 		a.applyCommand(),
+		a.settingsCommand(),
 	)
 	for _, r := range resources {
-		root.AddCommand(a.resourceCommand(r))
+		c := a.resourceCommand(r)
+		if r.use == "apis" {
+			a.apiCommands(c)
+		}
+		root.AddCommand(c)
+	}
+	for _, r := range toolResources {
+		root.AddCommand(a.toolResourceCommand(r))
 	}
 	return root
 }

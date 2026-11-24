@@ -286,6 +286,62 @@ func (c *Client) PlainJSONAPI(method, path string, in map[string]any, out any) e
 	return nil
 }
 
+// Tool calls one of the install's MCP tools with the API key, as an
+// assistant would, and decodes its JSON answer into `out` (ignored when
+// nil). Settings with no JSON:API route (auth profiles, trusted issuers,
+// stores, triggers, API definition imports and releases, tenant settings)
+// are reached this way, through the same checks the tool applies for an
+// assistant. `args` nil calls a tool that takes no input; otherwise they
+// go as its `input`. No MCP session is opened: a call stands alone, so it
+// works through a load balancer, and it acts in the key's tenant (a
+// tenant-bound key's, else the key's default).
+func (c *Client) Tool(name string, args map[string]any, out any) error {
+	arguments := map[string]any{}
+	if args != nil {
+		arguments["input"] = args
+	}
+	req := map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": name, "arguments": arguments},
+	}
+	var answer struct {
+		Error *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Result *struct {
+			IsError bool `json:"isError"`
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"result"`
+	}
+	if err := c.JSON(http.MethodPost, "/mcp", req, &answer); err != nil {
+		return err
+	}
+	switch {
+	case answer.Error != nil:
+		return &APIError{Status: http.StatusBadRequest, Message: name + ": " + answer.Error.Message}
+	case answer.Result == nil || len(answer.Result.Content) == 0:
+		return &APIError{Status: http.StatusBadGateway, Message: name + ": the install answered nothing"}
+	}
+	text := answer.Result.Content[0].Text
+	if answer.Result.IsError {
+		return &APIError{Status: http.StatusUnprocessableEntity, Message: name + ": " + text}
+	}
+	if out == nil {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(text), out); err != nil {
+		// A tool that answers in words (a confirmation) rather than JSON.
+		if s, ok := out.(*any); ok {
+			*s = text
+			return nil
+		}
+		return fmt.Errorf("%s: reading its answer: %w", name, err)
+	}
+	return nil
+}
+
 // Upload posts a file as multipart `file` with `fields` beside it.
 func (c *Client) Upload(path, filename string, content []byte, fields map[string]string, out any) error {
 	var buf bytes.Buffer
