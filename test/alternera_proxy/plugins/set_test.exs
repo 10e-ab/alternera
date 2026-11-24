@@ -266,6 +266,43 @@ defmodule AlterneraProxy.Plugins.SetTest do
       assert exchange.request.headers["X-Env"] == "staging"
     end
 
+    # The step's view holds no request head, so it refuses the header row
+    # that the runner writes as the body's Content-Type: the rows after it
+    # still run and the runner writes them all.
+    test "a row the step's view refuses but the runner takes keeps the rows after it" do
+      p =
+        pipeline(:on_receive, [
+          %{"to" => header("Content-Type"), "value" => "application/x-test"},
+          %{"to" => body_field("a"), "value" => "changed"},
+          %{"to" => var("after"), "value" => "yes"}
+        ])
+
+      %Result{
+        status: :cont,
+        body: body,
+        content_type: type,
+        exchange: exchange,
+        outcomes: [[out]]
+      } =
+        Runner.run_body(
+          [p],
+          :request_body,
+          ~s({"a":"orig"}),
+          "application/json",
+          Runner.exchange(nil)
+        )
+
+      assert Jason.decode!(body) == %{"a" => "changed"}
+      assert type == "application/x-test"
+      assert exchange.vars["after"] == "yes"
+
+      assert out.summary.set == [
+               "request header Content-Type",
+               "request body at a",
+               "variable after"
+             ]
+    end
+
     test "a JSON value keeps its type in a body field and a variable" do
       p = pipeline(:on_receive, [%{"to" => body_field("n"), "value" => %{"a" => [1, true]}}])
 

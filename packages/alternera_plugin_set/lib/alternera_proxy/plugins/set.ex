@@ -277,23 +277,26 @@ defmodule AlterneraProxy.Plugins.Set do
   # Rows run in order on the step's inputs; a row's write is put in them
   # (`Inputs.with_write/3`) so the rows after it read it, and the inputs
   # are returned: they hold the step's writes, which the runner adopts. A
-  # row whose write the inputs refuse stops the rows, and the writes so
-  # far, that one last, are returned instead, for the runner to refuse
-  # with its own message.
+  # row whose write the inputs refuse does not stop the rows: the step's
+  # view can refuse what the runner's accepts (a header of a head the view
+  # does not hold, the body's Content-Type the runner keeps itself), so
+  # every row still runs, the rows after it reading the inputs without
+  # that write, and the writes, all of them in order, are returned
+  # instead, for the runner to write or to refuse with its own message.
   @impl true
   def call(inputs, %{rows: rows}, _context) do
     rows
-    |> Enum.reduce_while({:ok, inputs, []}, fn row, {:ok, inputs, writes} ->
+    |> Enum.reduce_while({:ok, inputs, [], false}, fn row, {:ok, inputs, writes, refused?} ->
       case value(row, inputs) do
-        {:ok, value} -> written(row.to, value, inputs, writes)
+        {:ok, value} -> {:cont, written(row.to, value, inputs, writes, refused?)}
         {failure, reason} -> {:halt, {failure, reason}}
       end
     end)
     |> case do
-      {:ok, inputs, writes} ->
+      {:ok, inputs, writes, false} ->
         {:ok, inputs, summary(rows, Enum.reverse(writes))}
 
-      {:refused, writes} ->
+      {:ok, _inputs, writes, true} ->
         writes = Enum.reverse(writes)
         {:ok, writes, summary(rows, writes)}
 
@@ -302,10 +305,10 @@ defmodule AlterneraProxy.Plugins.Set do
     end
   end
 
-  defp written(to, value, inputs, writes) do
+  defp written(to, value, inputs, writes, refused?) do
     case Inputs.with_write(inputs, to, value) do
-      {:ok, inputs} -> {:cont, {:ok, inputs, [{to, value} | writes]}}
-      {:error, _reason} -> {:halt, {:refused, [{to, value} | writes]}}
+      {:ok, inputs} -> {:ok, inputs, [{to, value} | writes], refused?}
+      {:error, _reason} -> {:ok, inputs, [{to, value} | writes], true}
     end
   end
 

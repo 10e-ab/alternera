@@ -33,9 +33,13 @@ step's inputs (`Inputs.with_write/3`), so a later row reads what an
 earlier one wrote, and the step returns the inputs (`{:ok, inputs,
 summary}`), whose view the runner adopts as the exchange
 (xref:plugins.adoc#plugin-sdk-scratch[the scratch, adopted]). A write
-the inputs refuse ends the rows there: the step returns the rows'
-`{location, value}` pairs up to that one instead, and the runner refuses
-it again and fails the step with nothing written. A `from` with nothing there and no
+the inputs refuse does not end the rows: the step's view can refuse what
+the runner's takes (a header of a head the view does not hold, the
+body's Content-Type, which the runner keeps itself), so the rows after it
+still run, reading the inputs without that write, and the step returns
+all the rows' `{location, value}` pairs in order instead. The runner
+writes them, or refuses the write again and fails the step with nothing
+written. A `from` with nothing there and no
 default fails `missing_value`, one that cannot be read as asked (a body
 that is not JSON, a path through a value that is not an object)
 `unreadable_value`, and none of the rows take effect; `raises/1` names
