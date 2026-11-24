@@ -351,6 +351,11 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     state =
       if is_map(state.schemas), do: %{state | schemas: read_schemas(state, user)}, else: state
 
+    # A release holds the namespace's schemas, so the Releases sub-tab's
+    # preview (and whether Release is open) is read again too.
+    state =
+      if is_map(state.releases), do: with_releases(state, user), else: state
+
     {:ok, refresh_examples(state, user), []}
   end
 
@@ -4162,11 +4167,14 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
                   control_size="sm"
                   rows="2"
                 />
+                <%!-- Closed while the preview says a release would be
+                     refused: the callout above says why, and the preview is
+                     read again on every write that could change it. --%>
                 <.alternera_button
                   type="submit"
                   id={@dom_prefix <> "api-definition-release-submit"}
                   size="sm"
-                  disabled={@dirty?}
+                  disabled={@dirty? or match?({:error, _message}, releases.preview)}
                 >
                   Release
                 </.alternera_button>

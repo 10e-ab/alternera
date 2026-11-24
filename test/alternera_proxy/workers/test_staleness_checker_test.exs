@@ -993,6 +993,45 @@ defmodule AlterneraProxy.Workers.TestStalenessCheckerTest do
     end
   end
 
+  describe "traffic from before the mock's answer" do
+    # `created_at` is what the window and the answer's time are read from.
+    defp recorded_ago(exchange, seconds) do
+      import Ecto.Query
+
+      AlterneraProxy.Repo.update_all(
+        from(e in AlterneraProxy.Proxy.HttpExchange, where: e.id == ^exchange.id),
+        set: [created_at: DateTime.add(DateTime.utc_now(), -seconds, :second)]
+      )
+
+      exchange
+    end
+
+    test "an exchange older than the one the mock was updated from is no update",
+         %{tenant: tenant} do
+      tenant
+      |> create_exchange(%{response_text_body: ~s({"name":"Alice"})})
+      |> recorded_ago(7_200)
+
+      taken =
+        tenant
+        |> create_exchange(%{response_text_body: ~s({"name":"Bob"})})
+        |> recorded_ago(3_600)
+
+      mock =
+        create_mock_test(tenant, %{
+          response_text_body: ~s({"name":"Bob"}),
+          last_updated_from_exchange_id: taken.id
+        })
+
+      job = %Oban.Job{args: %{"tenant_id" => tenant.id, "test_id" => mock.id}}
+      assert {:ok, %{candidates_created: 0}} = TestStalenessChecker.perform(job)
+
+      # Newer traffic is compared as always.
+      create_exchange(tenant, %{response_text_body: ~s({"name":"Carol"})})
+      assert {:ok, %{candidates_created: 1}} = TestStalenessChecker.perform(job)
+    end
+  end
+
   describe "staleness detection with candidates" do
     test "does not create candidate when responses are identical", %{tenant: tenant} do
       body = ~s({"name":"Alice"})

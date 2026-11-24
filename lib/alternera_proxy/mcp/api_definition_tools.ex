@@ -58,9 +58,13 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
     action :list_api_definitions, :map do
       description """
       List the tenant's API definitions: name, description, labels,
-      namespace, hosts or reverse site, base path, revision, active_version
-      and live_version (what live traffic reads now). Documents are left
-      out; get_api_definition reads one, with its title and operation count.
+      namespace, hosts or reverse site, base path, revision, releases (the
+      released versions, the most recently released first, which is not
+      always the highest; empty when none is), active_version
+      (the release chosen as Active; nil when none is chosen, even if there
+      are releases) and live_version (what live traffic reads now). Documents
+      are left out; get_api_definition reads one, with its title and
+      operation count.
       """
 
       run fn _input, context ->
@@ -68,10 +72,15 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
           case list(tenant_id, opts) do
             {:ok, definitions} ->
               live = live_versions(tenant_id)
+              releases = release_versions(tenant_id)
 
               {:ok,
                %{
-                 api_definitions: Enum.map(definitions, &(&1 |> row() |> with_live(live))),
+                 api_definitions:
+                   Enum.map(
+                     definitions,
+                     &(&1 |> row() |> with_live(live) |> with_releases(releases))
+                   ),
                  count: length(definitions)
                }}
 
@@ -812,6 +821,20 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionTools do
       :error -> nil
     end
   end
+
+  # The released versions of each definition, the most recently released
+  # first (`Versions.index/1`'s order); nil when the
+  # releases cannot be read (logged in `Versions.index/1`), and the rows
+  # then go without the key rather than claim that none exists.
+  defp release_versions(tenant_id) do
+    case Versions.index(tenant_id) do
+      {:ok, entries} -> Enum.group_by(entries, & &1.api_definition_id, & &1.version)
+      :error -> nil
+    end
+  end
+
+  defp with_releases(row, nil), do: row
+  defp with_releases(row, releases), do: Map.put(row, :releases, Map.get(releases, row.id, []))
 
   defp with_live(row, nil), do: row
   defp with_live(row, live), do: Map.put(row, :live_version, Map.get(live, row.id))

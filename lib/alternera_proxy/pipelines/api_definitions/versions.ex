@@ -123,6 +123,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.Versions do
           released_by_id: user_id(actor)
         })
         |> then(&Ash.Changeset.for_create(ApiDefinitionRelease, :create, &1, actor: actor))
+        # Its `saved/3` hook drops the prepared pipelines here, inside the
+        # transaction, on purpose (see `release/4`): no warning about it.
+        |> Ash.Changeset.set_context(%{warn_on_transaction_hooks?: false})
         |> Ash.create(tenant: tenant_id)
         |> case do
           {:ok, release} ->

@@ -40,7 +40,8 @@ defmodule AlterneraProxy.FakeAgent do
   `{charlist, charlist}` pairs for `Port.open/2`'s `:env`. `opts`:
   `:delay_ms` (pause between stream events), `:sleep_before_result`
   (seconds), `:argv_log` (file the script appends its argv and stdin to),
-  `:document_id` (what `${DOCUMENT_ID}` in a fixture becomes).
+  `:document_id` (what `${DOCUMENT_ID}` in a fixture becomes),
+  `:int_no_result` (true: SIGINT exits 130 with no result line).
   """
   @spec fixture_env(String.t(), keyword()) :: [{charlist(), charlist()}]
   def fixture_env(name, opts \\ []) do
@@ -51,7 +52,8 @@ defmodule AlterneraProxy.FakeAgent do
        opts[:sleep_before_result] && to_string(opts[:sleep_before_result])},
       {"FAKE_AGENT_SLEEP_AT_END", opts[:sleep_at_end] && to_string(opts[:sleep_at_end])},
       {"FAKE_AGENT_ARGV_LOG", opts[:argv_log]},
-      {"FAKE_AGENT_DOCUMENT_ID", opts[:document_id]}
+      {"FAKE_AGENT_DOCUMENT_ID", opts[:document_id]},
+      {"FAKE_AGENT_INT_NO_RESULT", opts[:int_no_result] && "1"}
     ]
     |> Enum.reject(fn {_key, value} -> is_nil(value) end)
     |> Enum.map(fn {key, value} -> {String.to_charlist(key), String.to_charlist(value)} end)

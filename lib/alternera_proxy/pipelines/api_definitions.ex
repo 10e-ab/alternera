@@ -352,14 +352,25 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
   made for its first schema is dropped. Schemas are often written before
   the API that uses them. Any other holder is left, and the unique
   namespace refuses the create. Under the namespace's lock, in one
-  transaction. `{:ok, definition}` or `{:error, error}` (logged by the
-  caller, as `ApiDefinition.create/2`'s).
+  transaction, written with `announce: :after_commit` and announced
+  (`saved/1`, `changed/3`) once that transaction committed, so a page or
+  a cache never reloads the definition before it is there.
+  `{:ok, definition}` or `{:error, error}` (logged by the caller, as
+  `ApiDefinition.create/2`'s).
   """
   @spec create(map(), keyword()) :: {:ok, Ash.Resource.record()} | {:error, term()}
   def create(attrs, opts) do
     attrs = Map.new(attrs, fn {key, value} -> {attr_key(key), value} end)
     tenant_id = attrs[:tenant_id]
     namespace = attrs[:namespace]
+
+    opts =
+      Keyword.update(
+        opts,
+        :context,
+        in_transaction_context(),
+        &Map.merge(&1, in_transaction_context())
+      )
 
     Repo.transaction(fn ->
       with :ok <- lock_namespace(tenant_id, namespace),
@@ -371,15 +382,24 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions do
       end
     end)
     |> case do
+      {:ok, definition} ->
+        saved(definition.tenant_id)
+        changed(definition.tenant_id, definition.id, :changed)
+        {:ok, definition}
+
       # A refused write inside the transaction rolls it back with its
       # changeset: the caller gets the error class, as from a plain create.
       {:error, %Ash.Changeset{} = changeset} ->
         {:error, Ash.Error.to_error_class(changeset.errors, changeset: changeset)}
 
-      result ->
-        result
+      {:error, error} ->
+        {:error, error}
     end
   end
+
+  # `ApiDefinition.saved/3` leaves the announcement to `create/2`; the
+  # warning about a hook inside a surrounding transaction is moot then.
+  defp in_transaction_context, do: %{announce: :after_commit, warn_on_transaction_hooks?: false}
 
   @known_attrs ~w(tenant_id name description labels namespace hosts reverse_site_id base_path source document)a
   @attr_keys Map.new(@known_attrs, &{Atom.to_string(&1), &1})

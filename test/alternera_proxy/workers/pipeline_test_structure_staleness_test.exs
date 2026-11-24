@@ -6,6 +6,8 @@ defmodule AlterneraProxy.Workers.PipelineTestStructureStalenessTest do
   headers the pipelines read or a person watches. A value that changes is
   no update; `"compare" => "full"` compares values as a mock does. The
   sweeper dismisses a value-only update a structure-only test still holds.
+  Traffic recorded before the exchange the saved answer came from is not
+  compared at all.
   """
   use AlterneraProxy.DataCase, async: true
 
@@ -119,6 +121,33 @@ defmodule AlterneraProxy.Workers.PipelineTestStructureStalenessTest do
   end
 
   defp check(ctx), do: TestStalenessChecker.check_pipeline_test(ctx.saved.id, ctx.tenant.id)
+
+  describe "traffic from before the saved answer" do
+    # The answer was taken from an exchange that gained a key; traffic
+    # recorded before it still lacks the key, and offering that would take
+    # the update back.
+    test "an exchange older than the one the answer was updated from is no update", ctx do
+      taken = exchange(ctx.tenant, ctx.pipeline, ~s({"partNo":"1","stock":3,"bin":"B"}), -3_600)
+
+      upstream_stub(ctx)
+      |> Ash.Changeset.for_update(:update_answer, %{
+        response_text_body: ~s({"partNo":"1","stock":3,"bin":"B"}),
+        last_updated_from_exchange_id: taken.id
+      })
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      exchange(ctx.tenant, ctx.pipeline, ~s({"partNo":"1","stock":4}), -7_200)
+      check(ctx)
+
+      assert candidates(ctx) == []
+
+      newer(ctx, ~s({"partNo":"1","stock":5}))
+      check(ctx)
+
+      assert [candidate] = candidates(ctx)
+      assert candidate.diff_summary["paths_removed"] == ["$.bin"]
+    end
+  end
 
   describe "structure only (the default)" do
     test "a value that changed is no update", ctx do

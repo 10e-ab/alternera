@@ -44,7 +44,9 @@ defmodule AlterneraProxy.Testing.StubView do
   the stub's `kind`, `step_id` and own pipeline (`stub_pipeline_id`, the
   owner's or a called pipeline's; `pipeline_id` is the owner's), and
   `watched_headers`, nil until `StubDiff.prepare/1` reads which response
-  headers the pipelines read of the answer.
+  headers the pipelines read of the answer. `last_updated_from_exchange_id`
+  is the exchange the saved answer came from (the last update's, else the
+  one the test was saved from), as a mock's is.
   """
 
   alias AlterneraProxy.ReservedUpstreams
@@ -88,6 +90,7 @@ defmodule AlterneraProxy.Testing.StubView do
     :environment_id,
     :update_available,
     :last_staleness_check_at,
+    :last_updated_from_exchange_id,
     :updated_at,
     type: :mock,
     enabled: true
@@ -172,6 +175,10 @@ defmodule AlterneraProxy.Testing.StubView do
       ignored_diff_patterns: test.ignored_diff_patterns,
       update_available: stub.update_available,
       last_staleness_check_at: stub.last_staleness_check_at,
+      # The exchange the saved answer is (the last update's, else the one
+      # the test was saved from): the check reads no traffic older than it.
+      last_updated_from_exchange_id:
+        stub.last_updated_from_exchange_id || stub.source_exchange_id,
       updated_at: stub.updated_at
     }
   end

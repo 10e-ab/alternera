@@ -557,7 +557,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
           id={@dom_prefix <> "api-definition-hosts"}
           type="textarea"
           rows="3"
-          placeholder="shop.example.com\n*.api.example.com"
+          placeholder={hosts_placeholder()}
           class="mt-2 block w-full font-mono"
         />
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
@@ -692,4 +692,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionForm do
   defp messages(form, field) do
     for {message, _opts} <- Keyword.get_values(form.errors, field), do: message
   end
+
+  # One example host per line. A function, not a string literal in braces
+  # in the template: the HEEx formatter turns that into a plain attribute,
+  # where the escaped newline is two characters, not a line break.
+  defp hosts_placeholder, do: "shop.example.com\n*.api.example.com"
 end

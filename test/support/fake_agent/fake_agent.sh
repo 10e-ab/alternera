@@ -13,7 +13,8 @@
 # Env: FAKE_AGENT_FIXTURE (required unless --version), FAKE_AGENT_DELAY_MS,
 # FAKE_AGENT_SLEEP_BEFORE_RESULT, FAKE_AGENT_SLEEP_AT_END (read by the
 # escript), FAKE_AGENT_ARGV_LOG (file the argv, one value per line, and the
-# stdin line are appended to).
+# stdin line are appended to), FAKE_AGENT_INT_NO_RESULT (set: SIGINT exits
+# 130 with no result line, as the real CLI does while it is starting).
 set -u
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -61,6 +62,9 @@ fi
 on_int() {
   kill -KILL "$REPLAY" 2>/dev/null
   wait "$REPLAY" 2>/dev/null
+  if [ -n "${FAKE_AGENT_INT_NO_RESULT:-}" ]; then
+    exit 130
+  fi
   printf '{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming","num_turns":1,"errors":[],"session_id":"%s"}\n' "$SESSION"
   exit 0
 }

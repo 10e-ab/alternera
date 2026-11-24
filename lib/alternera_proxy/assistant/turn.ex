@@ -36,7 +36,10 @@ defmodule AlterneraProxy.Assistant.Turn do
 
   `stop/1` sends SIGINT to the agent, which then writes a `result` line
   with `terminal_reason: "aborted_streaming"` and exits 0; the owner gets a
-  `:turn_done` with `stopped?: true`. If the agent has not exited 5 s
+  `:turn_done` with `stopped?: true`. An agent stopped before it got that
+  far (still starting) exits 130 with no `result` line; that is a
+  `:turn_done` with `stopped?: true` too, on a `result` that counts
+  nothing but the time, not a `:no_result` failure. If the agent has not exited 5 s
   later its process tree gets SIGTERM, 5 s after that SIGKILL
   (`AlterneraProxy.Observatory.ProcessTree.kill_targets/1`, plus the agent's
   own process group, which still holds a child that outlived the agent).
@@ -520,9 +523,36 @@ defmodule AlterneraProxy.Assistant.Turn do
   defp outcome(state, status) do
     tail = stderr_tail(state)
 
-    if String.contains?(tail, @unknown_session),
-      do: {:error, :unknown_session},
-      else: {:error, {:no_result, status, tail}}
+    cond do
+      String.contains?(tail, @unknown_session) ->
+        {:error, :unknown_session}
+
+      # Stopped before the agent wrote its `result` line (a SIGINT while it
+      # starts up exits 130 with none): the user's Stop, not a failure.
+      state.stopping != nil ->
+        {:done, %{exit_status: status, result: stopped_result(state), stopped?: true}}
+
+      true ->
+        {:error, {:no_result, status, tail}}
+    end
+  end
+
+  # The `result` a turn stopped before the agent wrote one stands on:
+  # nothing counted but the time it ran.
+  defp stopped_result(state) do
+    %{
+      subtype: nil,
+      is_error: false,
+      terminal_reason: "aborted_streaming",
+      errors: [],
+      text: nil,
+      session_id: nil,
+      num_turns: 0,
+      duration_ms: System.monotonic_time(:millisecond) - state.started_at,
+      total_cost_usd: nil,
+      permission_denials: [],
+      queued_turns: 0
+    }
   end
 
   defp finish(state, outcome) do

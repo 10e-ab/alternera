@@ -737,8 +737,14 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
     # with (`StubDiff.prepare/1`).
     test = StubDiff.prepare(test)
 
-    # Look for exchanges within the tenant's staleness window
-    newer_than = DateTime.utc_now() |> DateTime.add(-settings.window_hours, :hour)
+    # Look for exchanges within the tenant's staleness window, and none
+    # older than the exchange the saved answer came from: traffic from
+    # before the answer was taken is not a newer version of it, and would
+    # offer the change just taken back in reverse.
+    newer_than =
+      DateTime.utc_now()
+      |> DateTime.add(-settings.window_hours, :hour)
+      |> not_before_answer(test, tenant_id)
 
     # At most this many candidates may be created: the sample size, and never
     # past the pending cap.
@@ -848,6 +854,38 @@ defmodule AlterneraProxy.Workers.TestStalenessChecker do
       CandidateSweeper.refresh_update_available(test, tenant_id)
 
       {:ok, %{created: findings, hidden: hidden_findings}}
+    end
+  end
+
+  # The later of the window's start and when the exchange the saved answer
+  # came from was recorded (`last_updated_from_exchange_id`, a mock's and a
+  # stub view's). An answer from no exchange (written by hand), or one whose
+  # exchange is no longer stored, has the window alone.
+  defp not_before_answer(window_start, test, tenant_id) do
+    with id when is_binary(id) <- Map.get(test, :last_updated_from_exchange_id),
+         %DateTime{} = taken_at <- answer_recorded_at(tenant_id, id),
+         :gt <- DateTime.compare(taken_at, window_start) do
+      taken_at
+    else
+      _window -> window_start
+    end
+  end
+
+  # By tenant and id, the table's key: the exchanges are partitioned by
+  # tenant, and the id alone would be looked up in every partition.
+  defp answer_recorded_at(tenant_id, exchange_id) do
+    import Ecto.Query
+
+    AlterneraProxy.Repo.one(
+      from(e in AlterneraProxy.Proxy.HttpExchange,
+        where: e.tenant_id == ^tenant_id and e.id == ^exchange_id,
+        select: e.created_at
+      )
+    )
+    |> case do
+      %NaiveDateTime{} = at -> DateTime.from_naive!(at, "Etc/UTC")
+      %DateTime{} = at -> at
+      nil -> nil
     end
   end
 

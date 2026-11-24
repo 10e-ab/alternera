@@ -184,7 +184,7 @@ defmodule AlterneraProxyWeb.Layouts do
         </.link>
         <div
           :if={show_navbar_memory?() && @navbar_memory}
-          class="hidden lg:inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+          class="hidden xl:inline-flex items-center gap-1 whitespace-nowrap shrink-0"
         >
           <span
             :if={@navbar_hibernating}
@@ -224,7 +224,7 @@ defmodule AlterneraProxyWeb.Layouts do
         data-palette-exclude
       >
         <.icon name="hero-magnifying-glass" class="w-3.5 h-3.5" />
-        <span x-cloak x-text="shortcutLabel" class="font-mono hidden lg:inline">
+        <span x-cloak x-text="shortcutLabel" class="font-mono hidden xl:inline">
           Command K
         </span>
       </button>
@@ -251,10 +251,14 @@ defmodule AlterneraProxyWeb.Layouts do
         ]}
       >
         <.icon name="hero-sparkles" class="w-3.5 h-3.5" />
-        <span class="hidden lg:inline">Assistant</span>
+        <span class="hidden xl:inline">Assistant</span>
       </button>
 
-      <%!-- Navigation (fills remaining space, right-aligned) --%>
+      <%!-- Navigation (fills remaining space, right-aligned). Labels show
+            in steps, the most used first (sm, lg, xl), so that the header of
+            an admin with the Observatory on fits each width: with the next
+            step's labels it ran past 768 and 1024 px and every page scrolled
+            sideways. --%>
       <nav
         class="flex-1 flex items-center justify-end gap-1"
         aria-label="Main"
@@ -290,7 +294,7 @@ defmodule AlterneraProxyWeb.Layouts do
           active={@active_section == :tests}
           icon="hero-beaker"
           label="Tests"
-          label_class="hidden md:inline"
+          label_class="hidden lg:inline"
           shortcut="G T"
         />
         <.nav_link
@@ -298,7 +302,7 @@ defmodule AlterneraProxyWeb.Layouts do
           active={@active_section == :pipelines}
           icon="hero-share"
           label="Pipelines"
-          label_class="hidden md:inline"
+          label_class="hidden lg:inline"
           shortcut="G P"
         />
         <%= if AlterneraProxy.Features.observatory_enabled?() do %>
@@ -307,7 +311,7 @@ defmodule AlterneraProxyWeb.Layouts do
             active={@active_section == :observatory}
             icon="hero-chart-bar-square"
             label="Observatory"
-            label_class="hidden md:inline"
+            label_class="hidden lg:inline"
             shortcut="G O"
           />
         <% end %>
@@ -316,7 +320,7 @@ defmodule AlterneraProxyWeb.Layouts do
           active={@active_section == :settings}
           icon="hero-cog-6-tooth"
           label="Settings"
-          label_class="hidden lg:inline"
+          label_class="hidden xl:inline"
           shortcut="G ,"
         />
         <%= if @current_user do %>
@@ -327,7 +331,7 @@ defmodule AlterneraProxyWeb.Layouts do
                 active={@active_section == :admin}
                 icon="hero-shield-check"
                 label="Admin"
-                label_class="hidden lg:inline"
+                label_class="hidden xl:inline"
                 shortcut="G A"
               />
             <% @current_user.current_tenant_id -> %>
@@ -336,7 +340,7 @@ defmodule AlterneraProxyWeb.Layouts do
                 active={@active_section == :admin}
                 icon="hero-shield-check"
                 label="Admin"
-                label_class="hidden lg:inline"
+                label_class="hidden xl:inline"
                 shortcut="G A"
               />
             <% true -> %>
@@ -347,7 +351,7 @@ defmodule AlterneraProxyWeb.Layouts do
           active={@active_section == :docs}
           icon="hero-book-open"
           label="Docs"
-          label_class="hidden lg:inline"
+          label_class="hidden xl:inline"
           shortcut="G D"
         />
 
@@ -989,7 +993,7 @@ defmodule AlterneraProxyWeb.Layouts do
   attr :active, :boolean, default: false
   attr :icon, :string, required: true
   attr :label, :string, required: true
-  attr :label_class, :string, default: "hidden lg:inline"
+  attr :label_class, :string, default: "hidden xl:inline"
   attr :shortcut, :string, default: nil
 
   # The anchor is written out rather than routed through `<.link navigate=>` on
