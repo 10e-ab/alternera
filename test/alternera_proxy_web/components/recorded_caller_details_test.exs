@@ -117,6 +117,42 @@ defmodule AlterneraProxyWeb.Components.RecordedCallerDetailsTest do
       assert caller =~ @key
     end
 
+    # Two executions expanded on one page each keep their own Step Reductions:
+    # a shared id made LiveView patch one panel's count into the other's and
+    # left the first blank.
+    test "give each execution's Step Reductions an id of its own, marked when work ran outside" do
+      inside = execution(%{reductions: 4_200})
+
+      outside =
+        execution(%{reductions: 8_711, outside_us: 198_000, outside_kinds: ["Camel host"]})
+
+      doc =
+        [inside, outside]
+        |> Enum.map_join(fn execution ->
+          render_component(&PipelineExecutionComponents.pipeline_execution_details/1,
+            execution: execution
+          )
+        end)
+        |> LazyHTML.from_fragment()
+
+      inside_span = LazyHTML.query(doc, "#execution-detail-reductions-#{inside.id}")
+      outside_span = LazyHTML.query(doc, "#execution-detail-reductions-#{outside.id}")
+
+      assert LazyHTML.text(inside_span) =~ "4,200"
+      assert LazyHTML.text(outside_span) =~ "8,711"
+      assert Enum.empty?(LazyHTML.query(inside_span, "[data-outside-mark]"))
+
+      assert [title] =
+               outside_span
+               |> LazyHTML.query("[data-outside-mark]")
+               |> LazyHTML.attribute("title")
+
+      assert title =~ "Camel host"
+
+      ids = doc |> LazyHTML.query("[id]") |> LazyHTML.attribute("id")
+      assert ids -- Enum.uniq(ids) == []
+    end
+
     test "have no Caller group for an execution with no caller or plan" do
       execution = execution(%{})
 

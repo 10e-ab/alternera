@@ -859,7 +859,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
               label="Step Reductions"
               value={FormatHelpers.format_reductions_exact(execution_reductions(@execution))}
             >
-              <span id="execution-detail-reductions" class="font-mono text-sm">
+              <span id={"execution-detail-reductions-#{@execution.id}"} class="font-mono text-sm">
                 {FormatHelpers.format_reductions_exact(execution_reductions(@execution))}<.outside_mark
                   :if={execution_outside_title(@execution)}
                   title={execution_outside_title(@execution)}
