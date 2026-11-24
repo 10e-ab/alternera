@@ -55,6 +55,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   import AlterneraProxyWeb.Components.AdvancedSearch, only: [advanced_search: 1]
   import AlterneraProxyWeb.Components.ListView, only: [view_toggle: 1]
   import AlterneraProxyWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
+  import AlterneraProxyWeb.Components.DetailPanel, only: [detail_actions: 1]
 
   import AlterneraProxyWeb.Search.TableLayoutComponents,
     only: [columns_button: 1, columns_modal: 1, save_columns_button: 1]
@@ -840,8 +841,14 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   end
 
   defp event("new_search", _params, socket) do
-    entry = socket.assigns.entry
-    {:noreply, push_patch(socket, to: page_path(socket, "/resources/#{entry.name}"))}
+    %{entry: entry, grid: grid} = socket.assigns
+    # A new search starts empty in the mode the reader is in.
+    params = if grid.mode == :advanced, do: %{"mode" => "advanced"}, else: %{}
+
+    {:noreply,
+     socket
+     |> assign(:draft, Search.draft(entry, %{query: nil}))
+     |> push_patch(to: page_path(socket, "/resources/#{entry.name}", params))}
   end
 
   defp event("open_save_search", %{"as" => as}, socket) do
@@ -1138,6 +1145,13 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     {:noreply, assign(socket, :expanded_ids, expanded)}
   end
 
+  # A resource without panels opens its rows in the browser; the table's
+  # RowExpander hook still reports each open and close, and there is nothing
+  # on the server to keep in step.
+  defp event(event, %{"id" => _id}, socket)
+       when event in ["client_expanded_row", "client_collapsed_row"],
+       do: {:noreply, socket}
+
   # The runner checks who may run the action, as it does for every button.
   defp event("run_on_matching", %{"action" => action_id}, socket) do
     action =
@@ -1399,7 +1413,9 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   attr :tenant_id, :string, required: true
   attr :workbench?, :boolean, required: true
 
-  # The hosted resources, a card per package, with the package's own pages.
+  # The hosted resources, a table per package under the package's name and
+  # its own pages, drawn as the Admin page's lists are: the whole row opens
+  # the resource.
   defp resource_index(assigns) do
     ~H"""
     <div id="resource-index" class="space-y-6">
@@ -1410,74 +1426,103 @@ defmodule AlterneraProxyWeb.ResourcesLive do
       >
         This installation is built without resource packages.
       </p>
-      <div :for={group <- @groups} id={"resource-package-#{group.package_id}"}>
-        <.alternera_section title={group.package_id} padding="compact">
-          <ul
+      <section
+        :for={group <- @groups}
+        id={"resource-package-#{group.package_id}"}
+        data-palette-section={package_title(group.package_id)}
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h2 class="text-lg font-semibold text-gray-900 dark:text-white">
+            {package_title(group.package_id)}
+          </h2>
+          <div
             :if={
               Map.get(@package_pages, group.package_id, []) != [] or
                 (@workbench? and Map.get(@package_items, group.package_id, []) != [])
             }
             id={"resource-package-pages-#{group.package_id}"}
-            class="flex flex-wrap gap-2 mb-3"
+            class="flex flex-wrap items-center gap-2"
           >
-            <li :for={page <- Map.get(@package_pages, group.package_id, [])}>
-              <.link
-                id={"resource-page-link-#{group.package_id}-#{page.id}"}
-                navigate={href(@tenant_query, page_url(group.package_id, page))}
-                title={page.description}
-                class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-              >
-                <.icon name="hero-squares-2x2" class="w-4 h-4 mr-1" /> {page.label}
-              </.link>
-            </li>
+            <.link
+              :for={page <- Map.get(@package_pages, group.package_id, [])}
+              id={"resource-page-link-#{group.package_id}-#{page.id}"}
+              navigate={href(@tenant_query, page_url(group.package_id, page))}
+              title={page.description}
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >
+              <.icon name="hero-squares-2x2" class="w-4 h-4 mr-1" /> {page.label}
+            </.link>
             <%!-- The package's Workbench items open as tabs (the Workbench
                   hook takes `data-workbench-open`). --%>
-            <li :for={
-              item <- if(@workbench?, do: Map.get(@package_items, group.package_id, []), else: [])
-            }>
-              <button
-                type="button"
-                id={"resource-item-link-#{group.package_id}-#{item.id}"}
-                data-workbench-open={ResourceUiItem.key(@tenant_id, group.package_id, item.id)}
-                title={item.description}
-                class="alternera-btn alternera-btn-secondary alternera-btn-sm"
-              >
-                <.icon name="hero-rectangle-stack" class="w-4 h-4 mr-1" /> {item.label}
-              </button>
-            </li>
-          </ul>
-          <table class="alternera-table text-sm">
-            <thead>
-              <tr>
-                <th>Resource</th>
-                <th>Description</th>
-                <th class="text-right">Records</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr :for={{entry, count} <- group.resources} id={"resource-#{dom(entry.name)}"}>
-                <td class="whitespace-nowrap">
-                  <.link
-                    id={"resource-link-#{dom(entry.name)}"}
-                    navigate={href(@tenant_query, "/resources/#{entry.name}")}
-                    class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    {entry.label}
-                  </.link>
-                  <div class="text-xs font-mono text-gray-500 dark:text-gray-300">{entry.name}</div>
-                </td>
-                <td class="text-gray-600 dark:text-gray-300">{entry.description}</td>
-                <td class="text-right font-mono" data-count>
-                  {if count, do: count, else: "?"}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </.alternera_section>
+            <button
+              :for={
+                item <- if(@workbench?, do: Map.get(@package_items, group.package_id, []), else: [])
+              }
+              type="button"
+              id={"resource-item-link-#{group.package_id}-#{item.id}"}
+              data-workbench-open={ResourceUiItem.key(@tenant_id, group.package_id, item.id)}
+              title={item.description}
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >
+              <.icon name="hero-rectangle-stack" class="w-4 h-4 mr-1" /> {item.label}
+            </button>
+          </div>
+        </div>
+        <.alternera_simple_table
+          id={"resource-table-#{group.package_id}"}
+          rows={group.resources}
+          row_id={fn {entry, _count} -> dom(entry.name) end}
+          row_navigate={fn {entry, _count} -> href(@tenant_query, "/resources/#{entry.name}") end}
+          row_label={fn {entry, _count} -> entry.label end}
+          empty_message="This package defines no resources."
+        >
+          <:col :let={{entry, _count}} label="Resource" class="w-72">
+            <span class="text-sm font-medium text-gray-900 dark:text-white">{entry.label}</span>
+            <div class="text-xs font-mono text-gray-500 dark:text-gray-300 truncate">
+              {entry.name}
+            </div>
+          </:col>
+          <:col :let={{entry, _count}} label="Description" class="hidden md:block">
+            <span class="text-gray-600 dark:text-gray-300">{entry.description}</span>
+          </:col>
+          <:col :let={{_entry, count}} label="Records" class="w-28 text-right">
+            <span data-count>{if count, do: count, else: "?"}</span>
+          </:col>
+        </.alternera_simple_table>
+      </section>
+    </div>
+    """
+  end
+
+  attr :grid, :map, required: true
+  attr :count, :integer, required: true
+  attr :records, :list, required: true
+  slot :inner_block, required: true
+
+  # The search panel's last line, as the Search page's: how many records
+  # show of how many match, and the panel's buttons on the right.
+  defp search_footer(assigns) do
+    ~H"""
+    <div class="flex items-center justify-between flex-wrap gap-2">
+      <span
+        id="resource-search-status"
+        class="text-sm text-gray-600 dark:text-gray-300 whitespace-nowrap"
+      >
+        <%= if @grid.view == :table do %>
+          Showing {length(@records)} of {@count} records
+        <% else %>
+          {@count} records
+        <% end %>
+      </span>
+      <div data-palette-section="Actions" class="flex items-center gap-2">
+        {render_slot(@inner_block)}
       </div>
     </div>
     """
   end
+
+  # A package's id as a heading: `finance` reads Finance.
+  defp package_title(package_id), do: Phoenix.Naming.humanize(package_id)
 
   attr :entry, :map, required: true
   attr :record, :any, required: true
@@ -1626,64 +1671,84 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   attr :can_write, :boolean, required: true
   attr :ui_ctx, UIContext, required: true
 
-  # The same actions as the row's menu, as buttons across the top of an
-  # expanded record, where the reader is looking: the package's actions
-  # first, then Edit and History, Delete last.
-  defp record_action_bar(assigns) do
+  # An open record's actions, as /tests lays out a test's: Edit, History,
+  # the package's actions, Delete last, as buttons on the right where the
+  # panel has room and an Actions menu where it has not (the `@container`
+  # on the expanded panel decides).
+  defp record_detail_actions(assigns) do
     assigns = with_record_actions(assigns)
+    id = assigns.id
+    key = Grid.key_of(assigns.entry, assigns.record)
+
+    package_actions =
+      for action <- assigns.ui_actions do
+        %{
+          key: "ui-#{action.id}",
+          label: action.label,
+          icon: action.icon || "hero-bolt",
+          tone: :secondary,
+          navigate: nil,
+          attrs: [
+            "phx-click": "run",
+            "phx-target": "#" <> ActionRunner.dom_id(assigns.ui_ctx),
+            "phx-value-action": action.id,
+            "phx-value-record": id,
+            title: action.description
+          ]
+        }
+      end
+
+    actions =
+      [
+        assigns.can_write &&
+          %{
+            key: "edit",
+            label: "Edit",
+            icon: "hero-pencil",
+            tone: :primary,
+            navigate: nil,
+            attrs: ["phx-click": "edit_record", "phx-value-id": id]
+          },
+        %{
+          key: "history",
+          label: "History",
+          icon: "hero-clock",
+          tone: :secondary,
+          navigate: nil,
+          attrs: ["phx-click": "show_history", "phx-value-id": id]
+        }
+      ] ++
+        package_actions ++
+        [
+          assigns.can_write &&
+            %{
+              key: "delete",
+              label: "Delete",
+              icon: "hero-trash",
+              tone: :danger,
+              navigate: nil,
+              attrs: [
+                "phx-click": "delete_record",
+                "phx-value-id": id,
+                "data-confirm": "Delete #{key}?"
+              ]
+            }
+        ]
+
+    assigns =
+      assigns
+      |> assign(:key, key)
+      |> assign(:actions, Enum.filter(actions, & &1))
 
     ~H"""
-    <div
-      id={"record-bar-#{@id}"}
-      class="flex flex-wrap items-center gap-2 mb-3"
-      role="toolbar"
-      aria-label={"Actions for #{Grid.key_of(@entry, @record)}"}
-      data-no-expand
-    >
-      <.alternera_button
-        :for={action <- @ui_actions}
-        id={"record-bar-ui-#{action.id}-#{@id}"}
-        variant="secondary"
-        size="sm"
-        phx-click="run"
-        phx-target={"#" <> ActionRunner.dom_id(@ui_ctx)}
-        phx-value-action={action.id}
-        phx-value-record={@id}
-        title={action.description}
-      >
-        <.icon name={action.icon || "hero-bolt"} class="w-4 h-4 mr-1" /> {action.label}
-      </.alternera_button>
-      <.alternera_button
-        :if={@can_write}
-        id={"record-bar-edit-#{@id}"}
-        variant="outline"
-        size="sm"
-        phx-click="edit_record"
-        phx-value-id={@id}
-      >
-        <.icon name="hero-pencil-square" class="w-4 h-4 mr-1" /> Edit
-      </.alternera_button>
-      <.alternera_button
-        id={"record-bar-history-#{@id}"}
-        variant="outline"
-        size="sm"
-        phx-click="show_history"
-        phx-value-id={@id}
-      >
-        <.icon name="hero-clock" class="w-4 h-4 mr-1" /> History
-      </.alternera_button>
-      <.alternera_button
-        :if={@can_write}
-        id={"record-bar-delete-#{@id}"}
-        variant="danger-outline"
-        size="sm"
-        class="ml-auto"
-        phx-click="delete_record"
-        phx-value-id={@id}
-        data-confirm={"Delete #{Grid.key_of(@entry, @record)}?"}
-      >
-        <.icon name="hero-trash" class="w-4 h-4 mr-1" /> Delete
-      </.alternera_button>
+    <div id={"record-details-actions-#{@id}"} class="flex items-start justify-end gap-3 mb-3">
+      <.detail_actions
+        id={"record-details-menu-#{@id}"}
+        prefix="record"
+        item_id={@id}
+        palette_scope={@key}
+        actions={@actions}
+      />
     </div>
     """
   end
@@ -1719,15 +1784,18 @@ defmodule AlterneraProxyWeb.ResourcesLive do
         style={"padding-left: #{@depth * 20 + 12}px"}
       >
         <.disclosure_chevron open={MapSet.member?(@expanded, group.path)} class="text-gray-400" />
-        <span class="text-gray-500 dark:text-gray-300 font-normal">{group.label}:</span>
-        <span class={[
-          "truncate min-w-0 text-gray-900 dark:text-white",
-          group.value == Tree.empty() && "italic text-gray-500 dark:text-gray-300"
-        ]}>
-          {group.value}
+        <%!-- The value alone, as /tests and /pipelines name a group; an
+             empty one reads "(no <field>)" as theirs do. --%>
+        <span
+          class="truncate min-w-0 text-gray-900 dark:text-white"
+          title={"#{group.label}: #{group.value}"}
+        >
+          {if group.value == Tree.empty(),
+            do: "(no #{String.downcase(group.label)})",
+            else: group.value}
         </span>
         <span
-          class="ml-auto alternera-pill alternera-pill-round alternera-pill-gray"
+          class="ml-auto text-xs text-gray-500 dark:text-gray-400"
           title={"#{group.count} record(s)"}
         >
           {group.count}

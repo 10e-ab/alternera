@@ -230,7 +230,7 @@ end
 | `screen M` | `use AlterneraProxy.Resource.UI, :surface` | in place of the generated table, tree and search |
 | `cell :field, M` | `use AlterneraProxy.Resource.UI, :slot` (`render/1` gets `value`, `record`, `field`, `ctx`; plain HTML, no LiveComponent) | the field's column, and the expanded row; a cell that raises is logged and the generated text shows instead |
 | `panel :id, "Label", M, description:` | `use AlterneraProxy.Resource.UI, :component` (gets `record`, `ctx`) | the expanded row, mounted only once the row is open |
-| `action :id, "Label" do … end` | an Ash action (`run :name`) or a handler (`handler M`, `use AlterneraProxy.Resource.UI, :handler`) | the toolbar (`on :resource`), each record's menu (`on :record`, the default, and `on :selection`), and **Label (N)** for every record the search matches (`on :selection`) |
+| `action :id, "Label" do … end` | an Ash action (`run :name`) or a handler (`handler M`, `use AlterneraProxy.Resource.UI, :handler`) | the toolbar (`on :resource`), each open record's buttons (`on :record`, the default, and `on :selection`), and **Label (N)** for every record the search matches (`on :selection`) |
 
 A domain declares a page of its own:
 
@@ -340,7 +340,7 @@ say; `visible {M, :fun}` decides per record.
 Buttons of your own run an action through the same dialog:
 `<.action_button ctx={@ctx} action={:deactivate} record={record}>` or
 `<.actions ctx={@ctx} on="record" record={record} />`, which offers the
-`on :selection` actions too, on that record alone, as the record's menu does.
+`on :selection` actions too, on that record alone, as the open record's buttons do.
 
 ### Look
 

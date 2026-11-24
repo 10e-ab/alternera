@@ -1587,7 +1587,7 @@ licence first.
   `screen` in place of the grid, a declared cell in its column, each panel
   in an expanded row (a resource with panels expands rows on the server,
   `toggle_expand`, so a panel mounts only for an open row), and one
-  `ActionRunner`; the actions sit in the toolbar, each record's menu and
+  `ActionRunner`; the actions sit in the toolbar, each open record's buttons and
   a **Run on matching** button that reads every record the search matches,
   in pages of 200 up to 5000. `/resources/:package/pages/:page` (`:page`)
   mounts a domain's page. A component's requests arrive in `handle_info/2`

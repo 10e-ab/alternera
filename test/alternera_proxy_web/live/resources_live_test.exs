@@ -61,10 +61,10 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, view, _html} = live(conn, "/resources")
 
       assert has_element?(view, "#resource-package-finance")
-      assert has_element?(view, "#resource-finance-currency [data-count]", "2")
-      assert has_element?(view, "#resource-finance-unit_of_measure [data-count]", "0")
-      assert has_element?(view, "#resource-finance-vat_code [data-count]", "0")
-      assert has_element?(view, "#resource-link-finance-currency[href='#{@currencies}']")
+      assert has_element?(view, "[data-row-id='finance-currency'] [data-count]", "2")
+      assert has_element?(view, "[data-row-id='finance-unit_of_measure'] [data-count]", "0")
+      assert has_element?(view, "[data-row-id='finance-vat_code'] [data-count]", "0")
+      assert has_element?(view, "a[data-row-id='finance-currency'][href='#{@currencies}']")
     end
 
     test "a resource's help link opens its package's page at its section", %{conn: conn} do
@@ -130,7 +130,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       view |> form("#resource-simple-search", q: "qb") |> render_change()
       assert_patch(view, @currencies <> "?q=qb")
       assert length(codes(view)) == 26
-      assert has_element?(view, "#resource-search-clear")
+      assert has_element?(view, "#resource-search-clear:not([disabled])")
 
       # Name only: "Currency 1" is in the names, not in the codes.
       view |> element("#resource-search-in-button") |> render_click()
@@ -246,6 +246,21 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
                "#resource-api-link[href='/api/json/swaggerui#/finance.currency']"
              )
     end
+
+    test "a row opened and closed in the browser logs nothing", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @currencies)
+      # The test config logs nothing; this module's warnings are what is checked.
+      Logger.put_module_level(ResourcesLive, :warning)
+      on_exit(fn -> Logger.delete_module_level(ResourcesLive) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          render_hook(view, "client_expanded_row", %{"id" => Ecto.UUID.generate()})
+          render_hook(view, "client_collapsed_row", %{"id" => Ecto.UUID.generate()})
+        end)
+
+      refute log =~ "ignoring"
+    end
   end
 
   describe "a belongs_to column" do
@@ -330,10 +345,19 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
         |> render()
         |> LazyHTML.from_fragment()
         |> LazyHTML.query("#resource-tree > div[id^=resource-tree-group-] > button")
-        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.at(1)))
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.at(0)))
 
       assert values == ~w(0.5 2 1000)
     end
+  end
+
+  defp adv(field, operator, value) do
+    QueryEncoder.encode(%{
+      "combinator" => "and",
+      "not" => false,
+      "conditions" => [%{"field" => field, "operator" => operator, "value" => value}],
+      "groups" => []
+    })
   end
 
   describe "saved searches" do
@@ -341,7 +365,16 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       currency!(ctx, "SEK", "Krona")
       currency!(ctx, "EUR", "Euro")
 
-      {:ok, view, _html} = live(conn, @currencies <> "?q=sek&sort=name&dir=desc")
+      sek_only = adv("code", "eq", "SEK")
+      e_codes = adv("code", "contains", "E")
+
+      # A Simple search offers none: saved searches are an Advanced feature.
+      {:ok, view, _html} = live(conn, @currencies)
+      refute has_element?(view, "#resource-saved-searches")
+
+      {:ok, view, _html} =
+        live(conn, @currencies <> "?mode=advanced&adv=#{sek_only}&sort=name&dir=desc")
+
       view |> element("#resource-saved-save-as") |> render_click()
 
       view
@@ -353,17 +386,17 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
         |> Ash.Query.filter(search_type == "resource:finance.currency")
         |> Ash.read!(authorize?: false, tenant: ctx.tenant_id)
 
-      assert saved.simple_query == "sek"
+      assert saved.search_mode == "advanced"
       assert saved.query_structure["sort"] == ["name", "desc"]
       assert has_element?(view, "#resource-current-saved", "Krona only")
 
-      {:ok, view, _html} = live(conn, @currencies)
+      {:ok, view, _html} = live(conn, @currencies <> "?mode=advanced")
       assert codes(view) == ["EUR", "SEK"]
       view |> element("#resource-saved-#{saved.id}") |> render_click()
       assert codes(view) == ["SEK"]
       refute has_element?(view, "#resource-saved-modified")
 
-      render_patch(view, @currencies <> "?q=e&saved=#{saved.id}")
+      render_patch(view, @currencies <> "?mode=advanced&adv=#{e_codes}&saved=#{saved.id}")
       assert has_element?(view, "#resource-saved-modified")
 
       # Save keeps the change and the dialog's new name in the same search.
@@ -373,9 +406,10 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       |> form("#save-search-form", saved_search: %{name: "E codes", description: "Has an E"})
       |> render_submit()
 
-      assert [%{id: id, name: "E codes", description: "Has an E", simple_query: "e"}] =
+      assert [%{id: id, name: "E codes", description: "Has an E", query_structure: structure}] =
                Ash.read!(SavedSearch, authorize?: false, tenant: ctx.tenant_id)
 
+      assert structure["query"]["conditions"] |> hd() |> Map.get("value") == "E"
       assert id == saved.id
 
       view |> element("#resource-saved-delete") |> render_click()
@@ -483,7 +517,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       sek = currency!(ctx, "SEK", "Krona")
       {:ok, view, _html} = live(conn, @currencies)
 
-      view |> element("#record-delete-#{sek.id}") |> render_click()
+      view |> element("#record-details-delete-#{sek.id}") |> render_click()
       assert codes(view) == []
       assert {:error, :not_found} = Records.get(currency, ctx, {:id, sek.id})
     end
@@ -497,7 +531,8 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, _g} = Records.create(unit, ctx, %{code: "G", name: "Gram", base_unit_id: kg.id})
       {:ok, view, _html} = live(conn, "/resources/finance.unit_of_measure")
 
-      view |> element("#record-delete-#{kg.id}") |> render_click()
+      render_click(view, "toggle_expand", %{"id" => kg.id})
+      view |> element("#record-details-delete-#{kg.id}") |> render_click()
       assert has_element?(view, "#resource-page-error", "Units of measure: G")
       assert {:ok, _} = Records.get(unit, ctx, {:id, kg.id})
     end
@@ -513,7 +548,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, _} = Records.update(currency, ctx, sek, %{name: "Swedish krona"})
       {:ok, view, _html} = live(conn, @currencies)
 
-      view |> element("#record-history-#{sek.id}") |> render_click()
+      view |> element("#record-details-history-#{sek.id}") |> render_click()
       assert has_element?(view, "#history-modal")
 
       {:ok, [latest, first]} = Records.versions(currency, ctx, sek.id)
@@ -546,7 +581,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, [_latest, first]} = Records.versions(currency, ctx, sek.id)
 
       {:ok, view, _html} = live(conn, @currencies)
-      view |> element("#record-history-#{sek.id}") |> render_click()
+      view |> element("#record-details-history-#{sek.id}") |> render_click()
       view |> element("#version-restore-#{first.id}") |> render_click()
 
       assert has_element?(view, "#history-error", "Code")
@@ -646,7 +681,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       vat = vat!(ctx, "SE25")
       {:ok, view, _html} = live(conn, @vat_codes)
 
-      view |> element("#record-ui-deactivate-#{vat.id}") |> render_click()
+      view |> element("#record-details-ui-deactivate-#{vat.id}") |> render_click()
       assert has_element?(view, "[role=dialog]", "stops being offered")
 
       view |> element("[role=dialog] form") |> render_submit(%{})
@@ -658,7 +693,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
              |> Map.get(:active)
 
       # Inactive now: the menu offers Deactivate no more.
-      refute has_element?(view, "#record-ui-deactivate-#{vat.id}")
+      refute has_element?(view, "#record-details-ui-deactivate-#{vat.id}")
     end
 
     test "a selection action runs on every record the search matches", %{conn: conn, ctx: ctx} do
@@ -913,14 +948,14 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, g} = Records.create(unit, ctx, %{code: "G", name: "Gram"})
       {:ok, view, _html} = live(conn, @units)
 
-      refute has_element?(view, "#record-bar-#{g.id}")
+      refute has_element?(view, "#record-details-actions-#{g.id}")
       render_click(view, "toggle_expand", %{"id" => g.id})
-      assert has_element?(view, "#record-bar-edit-#{g.id}", "Edit")
-      assert has_element?(view, "#record-bar-history-#{g.id}", "History")
-      assert has_element?(view, "#record-bar-delete-#{g.id}[data-confirm]", "Delete")
+      assert has_element?(view, "#record-details-edit-#{g.id}", "Edit")
+      assert has_element?(view, "#record-details-history-#{g.id}", "History")
+      assert has_element?(view, "#record-details-delete-#{g.id}[data-confirm]", "Delete")
 
-      # The same events as the row's menu.
-      view |> element("#record-bar-edit-#{g.id}") |> render_click()
+      # The same event as the row's pencil.
+      view |> element("#record-details-edit-#{g.id}") |> render_click()
       assert has_element?(view, "#record-form")
     end
 
@@ -940,7 +975,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
 
       conn = log_in_user(build_conn(), viewer)
       {:ok, view, _html} = live(conn, @vat_codes)
-      refute has_element?(view, "#record-ui-deactivate-#{vat.id}")
+      refute has_element?(view, "#record-details-ui-deactivate-#{vat.id}")
       refute has_element?(view, "#resource-run-matching-activate")
 
       runner =
@@ -982,14 +1017,14 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, view, _html} = live(log_in_user(build_conn(), viewer), @currencies)
 
       assert codes(view) == ["SEK"]
-      assert has_element?(view, "#record-history-#{sek.id}")
+      assert has_element?(view, "#record-details-history-#{sek.id}")
       assert has_element?(view, "#resource-export")
       refute has_element?(view, "#resource-new-record")
       refute has_element?(view, "#resource-import")
       refute has_element?(view, "#record-edit-#{sek.id}")
-      refute has_element?(view, "#record-delete-#{sek.id}")
+      refute has_element?(view, "#record-details-delete-#{sek.id}")
 
-      view |> element("#record-history-#{sek.id}") |> render_click()
+      view |> element("#record-details-history-#{sek.id}") |> render_click()
       assert has_element?(view, "#history-modal")
       refute has_element?(view, "[id^=version-restore-]")
     end
