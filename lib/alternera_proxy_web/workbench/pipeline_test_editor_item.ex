@@ -32,6 +32,19 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
   guards on `updated_at`). Saving a new test re-keys the tab to
   `"pipeline-test:<id>"`.
 
+  ## Changed elsewhere
+
+  A test review closed over the test's pipeline
+  (`{:pipeline_test_review_closed, pipeline_id}`, which every tab hears)
+  may have written it, so the tab reads it again (`reread/4`), as the
+  flow's editor does after a review or a tab switch. Only a test stored
+  since it was read is read: with nothing unsaved the tab takes it; with
+  unsaved changes the draft stays and `changed_elsewhere` is set, as it is
+  after a Save refused for the same reason. The draft line then says so
+  and offers **Read it again**, the stored test in place of the draft, or
+  **Keep my changes**, the draft on top of the stored test, which the next
+  Save writes over it (`take_stored/4`).
+
   The tabs are Request, Answers, Store seed, Expectations and Ignore
   (`PipelineTestEditorView`); the Last run panel beside them shows the
   latest Run, what failed and an Ignore this header / path for a header or
@@ -65,6 +78,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
 
   @behaviour AlterneraProxyWeb.Workbench.Item
 
+  require Logger
+
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Pipeline
@@ -77,6 +92,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
   alias AlterneraProxyWeb.Workbench.PipelineTestEditor
 
   @log "Workbench.PipelineTestEditorItem"
+
+  # What a test read again after a review keeps of the tab's state.
+  @kept [:active_tab, :last_run, :owner_draft, :close_warning]
 
   # ---- Item ------------------------------------------------------------------
 
@@ -225,6 +243,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
       owner_draft: nil,
       error: nil,
       close_warning: false,
+      # Stored since it was read while the draft had unsaved changes
+      # (`reread/4`, a Save refused): the draft line offers what to do.
+      changed_elsewhere: false,
       rev: 0
     }
   end
@@ -290,7 +311,94 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
     {:ok, saved, rekey ++ [{:notify, :success, "Saved test #{test.name}"}]}
   end
 
+  # A test review closed over the test's pipeline: a verdict may have
+  # written the test.
+  def handle_info(
+        {:pipeline_test_review_closed, pipeline_id},
+        %{state: %{test: %PipelineTest{} = test} = state, tenant_id: tenant_id},
+        ctx
+      ) do
+    if to_string(test.pipeline_id) == pipeline_id,
+      do: {:ok, reread(state, ctx.current_user, tenant_id, @kept), []},
+      else: {:ok, state, []}
+  end
+
   def handle_info(_message, _tab, _ctx), do: :unhandled
+
+  @doc """
+  `state` after its test was perhaps changed elsewhere: unchanged while the
+  stored test is what it was read as (one read, without the stubs); else
+  the stored test read again, the keys in `keep` kept, when nothing is
+  unsaved; else the draft kept and `changed_elsewhere` set. A new test, or
+  one that cannot be read, is left as it is.
+  """
+  @spec reread(map(), term(), String.t(), [atom()]) :: map()
+  def reread(%{test: %PipelineTest{} = test} = state, user, tenant_id, keep) do
+    cond do
+      not changed_since?(test, user, tenant_id) -> state
+      # `rev` moves so that the drawn editor takes it from the state.
+      dirty?(state) -> %{state | changed_elsewhere: true, rev: state.rev + 1}
+      true -> read_fresh(state, user, tenant_id, keep)
+    end
+  end
+
+  def reread(state, _user, _tenant_id, _keep), do: state
+
+  defp read_fresh(state, user, tenant_id, keep) do
+    case load(to_string(state.test.id), %{current_user: user, tenant_id: tenant_id}) do
+      {:ok, loaded} ->
+        loaded |> Map.merge(Map.take(state, keep)) |> Map.put(:rev, state.rev + 1)
+
+      {:error, reason} ->
+        Logger.warning("[#{@log}] test #{state.test.id} not read again: #{reason}")
+        state
+    end
+  end
+
+  @doc """
+  Whether `test` was stored since it was read (its `updated_at` moved on).
+  A test that cannot be read counts as unchanged; the read is logged.
+  """
+  @spec changed_since?(PipelineTest.t(), term(), String.t()) :: boolean()
+  def changed_since?(%PipelineTest{id: id, updated_at: seen}, user, tenant_id) do
+    case Ash.get(PipelineTest, id, tenant: tenant_id, actor: user) do
+      {:ok, %PipelineTest{updated_at: stored}} ->
+        DateTime.compare(stored, seen) == :gt
+
+      {:error, error} ->
+        Logger.warning("[#{@log}] test #{id} not read for its updated_at: #{inspect(error)}")
+        false
+    end
+  end
+
+  @doc """
+  The changes that settle a test changed elsewhere, for the editor to take
+  (`changed_elsewhere`): `:theirs` reads the stored test in place of the
+  draft; `:mine` keeps the draft on top of the stored test, unsaved, so
+  its Save is guarded by the stored test's `updated_at` and writes over it.
+  """
+  @spec take_stored(map(), :theirs | :mine, term(), String.t()) ::
+          {:ok, map()} | {:error, String.t()}
+  def take_stored(%{test: %PipelineTest{id: id}} = state, which, user, tenant_id) do
+    case load(to_string(id), %{current_user: user, tenant_id: tenant_id}) do
+      {:ok, fresh} ->
+        draft = if which == :mine, do: state.draft, else: fresh.draft
+
+        {:ok,
+         %{
+           test: fresh.test,
+           owner: fresh.owner,
+           loaded: fresh.loaded,
+           draft: draft,
+           error: nil,
+           changed_elsewhere: false
+         }}
+
+      {:error, reason} ->
+        Logger.warning("[#{@log}] test #{id} not read again: #{reason}")
+        {:error, "The test could not be read again."}
+    end
+  end
 
   @doc """
   The state after `test` was saved: the stored test, read back with its
@@ -314,6 +422,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
         draft: draft,
         loaded: draft,
         error: nil,
+        changed_elsewhere: false,
         rev: state.rev + 1
     }
   end

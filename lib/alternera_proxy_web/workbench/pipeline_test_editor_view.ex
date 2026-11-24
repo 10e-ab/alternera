@@ -77,6 +77,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   attr :can_take, :boolean, required: true
   attr :new_label, :map, default: nil
   attr :error, :string, default: nil
+  attr :changed_elsewhere, :boolean, default: false
   attr :target, :any, required: true
   attr :dom_prefix, :string, required: true
 
@@ -229,6 +230,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         running={@running}
         can_take={@can_take}
         error={@error}
+        changed_elsewhere={@changed_elsewhere}
         target={@target}
         dom_prefix={@dom_prefix}
       />
@@ -247,6 +249,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   attr :running, :boolean, required: true
   attr :can_take, :boolean, required: true
   attr :error, :string, default: nil
+
+  attr :changed_elsewhere, :boolean,
+    default: false,
+    doc: "the test was stored elsewhere since it was read, with unsaved changes here"
+
   attr :target, :any, required: true
   attr :dom_prefix, :string, required: true
   attr :class, :string, default: "mt-3"
@@ -328,8 +335,40 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
       >
         Save needs expectations: run the test, then take its result as expectations.
       </p>
+      <.callout
+        :if={@changed_elsewhere}
+        id={@dom_prefix <> "pte-changed-elsewhere"}
+        kind={:warning}
+        size={:sm}
+        class="basis-full"
+      >
+        <:title>Changed elsewhere</:title>
+        The test was saved elsewhere since you opened it, so your changes cannot
+        be saved over it as they are.
+        <div class="mt-2 flex flex-wrap gap-2">
+          <button
+            type="button"
+            id={@dom_prefix <> "pte-read-stored"}
+            phx-click="read_stored"
+            phx-target={@target}
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+          >
+            Read it again
+          </button>
+          <button
+            type="button"
+            id={@dom_prefix <> "pte-keep-mine"}
+            phx-click="keep_mine"
+            phx-target={@target}
+            title="Keep your changes; Save then writes them over the saved test"
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          >
+            Keep my changes
+          </button>
+        </div>
+      </.callout>
       <p
-        :if={@error}
+        :if={@error && !@changed_elsewhere}
         id={@dom_prefix <> "pte-error"}
         role="alert"
         class="basis-full text-right text-xs font-medium text-red-700 dark:text-red-400"

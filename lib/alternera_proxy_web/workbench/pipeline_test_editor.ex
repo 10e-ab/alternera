@@ -62,6 +62,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorForm, as: Form
+  alias AlterneraProxyWeb.Workbench.PipelineTestEditorItem
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorStep, as: Step
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorView, as: View
 
@@ -82,6 +83,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         socket
         |> assign(Map.take(state, [:test, :owner, :new_id, :draft, :loaded, :read_only]))
         |> assign(Map.take(state, [:masked, :active_tab, :last_run, :owner_draft, :error, :rev]))
+        |> assign(:changed_elsewhere, Map.get(state, :changed_elsewhere, false))
         |> assign_new(:running, fn -> false end)
         |> assign_new(:opened, fn -> [] end)
         |> assign_new(:text_unreadable, fn -> false end)
@@ -346,6 +348,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         can_take={@can_take}
         new_label={@new_label}
         error={@error}
+        changed_elsewhere={@changed_elsewhere}
         target={@myself}
         dom_prefix={@dom_prefix}
       />
@@ -902,6 +905,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
 
   def handle_event("save", _params, socket), do: {:noreply, save(socket)}
 
+  # The test was stored elsewhere since it was read, with unsaved changes
+  # here (`changed_elsewhere`): the stored test in place of the draft, or
+  # the draft kept on top of it (`PipelineTestEditorItem.take_stored/4`).
+  def handle_event("read_stored", _params, socket), do: {:noreply, take_stored(socket, :theirs)}
+  def handle_event("keep_mine", _params, socket), do: {:noreply, take_stored(socket, :mine)}
+
   # The assertion builder's events (`AssertionBuilder`), on the draft's
   # expectations (`AssertionBuilder.Tree`).
   def handle_event(event, params, socket) do
@@ -1209,14 +1218,36 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
             socket.assigns.notify.({:pte_saved, test})
             name_warning(socket, original, test)
 
-          # Logged by `save/5`.
+          # Logged by `save/5`. Refused because the test was stored
+          # since it was read: the draft line offers what to do.
           {:error, message} ->
-            socket |> put(:error, message) |> NotificationHelpers.notify_error(message)
+            socket
+            |> put(:error, message)
+            |> put(:changed_elsewhere, changed_elsewhere?(original, user, tenant_id))
+            |> NotificationHelpers.notify_error(message)
         end
 
       access ->
         TestWriteAccess.log_refusal("#{@log} save", user, tenant_id, access)
         message = TestWriteAccess.refusal_message(access, "change tests")
+        socket |> put(:error, message) |> NotificationHelpers.notify_error(message)
+    end
+  end
+
+  defp changed_elsewhere?(nil, _user, _tenant_id), do: false
+
+  defp changed_elsewhere?(original, user, tenant_id),
+    do: PipelineTestEditorItem.changed_since?(original, user, tenant_id)
+
+  defp take_stored(socket, which) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    case PipelineTestEditorItem.take_stored(socket.assigns, which, user, tenant_id) do
+      {:ok, changes} ->
+        socket |> assign(changes) |> report(changes) |> sync_text()
+
+      # Logged by `take_stored/4`.
+      {:error, message} ->
         socket |> put(:error, message) |> NotificationHelpers.notify_error(message)
     end
   end

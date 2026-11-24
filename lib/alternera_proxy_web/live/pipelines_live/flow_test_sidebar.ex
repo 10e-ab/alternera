@@ -57,7 +57,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
       <div class="flex flex-wrap items-center gap-2 px-3 py-1.5">
         <span
           id={"#{@id}-test-bar-name"}
-          class="alternera-pill alternera-pill-amber max-w-md truncate"
+          class="alternera-pill alternera-pill-amber max-w-full whitespace-normal break-words"
         >
           {if @editing.read_only, do: "Viewing test", else: "Editing test"}: {@name}
         </span>
@@ -69,6 +69,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
             running={@editing.running}
             can_take={@can_take}
             error={@editing.error}
+            changed_elsewhere={Map.get(@editing, :changed_elsewhere, false)}
             target={"##{root_id(@id)}"}
             dom_prefix={@prefix}
             class=""
@@ -108,6 +109,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
       assign(assigns,
         editing: editing,
         dirty?: Item.dirty?(editing),
+        # Nothing to save on a stored test left as it was read; a new one
+        # saves as it is.
+        savable?: Item.dirty?(editing) or is_nil(editing.test),
         expectations?: PipelineTestDraft.expectations?(editing.draft),
         prefix: prefix(assigns),
         root: "#" <> root_id(assigns.id)
@@ -150,6 +154,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
         phx-click="save"
         phx-target={@root}
         aria-describedby={if(not @expectations?, do: @prefix <> "pte-save-note")}
+        disabled={not @savable?}
         class="w-full sm:w-auto"
       >
         Save

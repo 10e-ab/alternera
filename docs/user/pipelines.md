@@ -4471,10 +4471,18 @@ where the pipeline's **Save** and **Discard** go (with a note beside
 fields editable. **Add Assertion** opens the row it adds. The pipeline cannot be edited meanwhile: its
 draft stays drawn and the tests run on it, and in Parallel and Text its
 editor is read-only. **Save** keeps the test, updates the list and runs
-the tests again. With unsaved changes, **Done**, another test, tab or
+the tests again; it is greyed out until something changes, except on a
+new test. With unsaved changes, **Done**, another test, tab or
 layout, and closing the Workbench tab ask first (**Keep editing** or
-**Discard and close**), as the browser does before you leave. If someone
-saved the test meanwhile, your save is refused and your changes stay.
+**Discard and close**), as the browser does before you leave.
+
+When the test is saved elsewhere while it is open (a verdict in **Review
+failures**, **Accept new result**, another member), the editor reads it
+again when the review closes or you come back to the tab. With unsaved
+changes it keeps them and says the test changed elsewhere, as it does if
+a **Save** is refused for that reason: **Read it again** drops your
+changes for the saved test, and **Keep my changes** keeps them, so the
+next **Save** writes them over it.
 
 A step's assertions are listed one line each with how the latest run
 went; open a line to edit it (a failed one starts open). A step's

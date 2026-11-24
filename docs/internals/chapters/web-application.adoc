@@ -1233,7 +1233,18 @@ the review session's messages and verdicts to it. While it is open the
 frame's `on_cancel` is nil, so Escape and the backdrop close the review
 alone. Closed, it routes `{:pipeline_test_review_closed, pipeline_id}`
 to every tab; that pipeline's flow tabs read their tests again and run
-them (`FlowTests.reread/2`). In
+them (`FlowTests.reread/2`), and the test open in the flow's editor
+(`FlowTestEditing.reread_open/2`) or in a test tab of that pipeline
+(`PipelineTestEditorItem`) is checked too, since a verdict may have
+written it and a save from the copy read before would be refused as
+stale. `PipelineTestEditorItem.reread/4` reads only the stored test's
+`updated_at` while it is unchanged; changed, an editor with nothing
+unsaved takes it, and one with unsaved changes keeps its draft and is
+marked `changed_elsewhere`, as a Save refused for that reason marks it.
+The draft line then offers Read it again (the stored test) or Keep my
+changes (the draft on the stored test, whose Save writes over it;
+`take_stored/4`). A flow tab shown again checks its open test the same
+way. In
 Configuration, which previews live (a separate Preview tab was folded
 into it: an older link's `view=preview` is ignored), the Match box and
 panel also show the dry

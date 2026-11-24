@@ -720,14 +720,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
       assert render(ctx.view) =~ "Status code"
     end
 
-    test "Discard goes back to what was read", ctx do
+    test "Discard goes back to what was read; Save waits for a change", ctx do
+      assert has_element?(ctx.view, "#{@p}-save[disabled]")
       node_at(ctx.view, @call_path)
       click(ctx.view, "#{@p}-step-add-called")
       assert has_element?(ctx.view, "#{@p}-dirty")
+      refute has_element?(ctx.view, "#{@p}-save[disabled]")
 
       click(ctx.view, "#{@p}-discard")
 
       refute has_element?(ctx.view, "#{@p}-dirty")
+      assert has_element?(ctx.view, "#{@p}-save[disabled]")
       refute has_element?(ctx.view, "[id^='pipeline-flow-pte-assertion-']")
       assert step_assertions(ctx, ctx.saved) == []
     end
@@ -909,19 +912,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
     end
   end
 
-  test "a test changed elsewhere refuses the later save, with its reason", ctx do
-    view = ctx.conn |> open_tests(ctx.pipeline) |> edit(ctx.saved)
-    rename(view, "Mine")
+  describe "a test changed elsewhere, with unsaved changes" do
+    setup ctx do
+      view = ctx.conn |> open_tests(ctx.pipeline) |> edit(ctx.saved)
+      rename(view, "Mine")
 
-    stored(ctx, ctx.saved)
-    |> Ash.Changeset.for_update(:update, %{name: "Theirs"})
-    |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+      stored(ctx, ctx.saved)
+      |> Ash.Changeset.for_update(:update, %{name: "Theirs"})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
 
-    click(view, "#{@p}-save")
+      click(view, "#{@p}-save")
+      {:ok, view: view}
+    end
 
-    assert has_element?(view, "#{@p}-error")
-    assert has_element?(view, "#{@p}-name[value='Mine']")
-    assert stored(ctx, ctx.saved).name == "Theirs"
+    test "the save is refused, and the editor says why", %{view: view} = ctx do
+      assert has_element?(view, "#{@p}-changed-elsewhere")
+      assert has_element?(view, "#{@p}-name[value='Mine']")
+      assert stored(ctx, ctx.saved).name == "Theirs"
+    end
+
+    test "Read it again takes the saved test", %{view: view} = ctx do
+      click(view, "#{@p}-read-stored")
+
+      refute has_element?(view, "#{@p}-changed-elsewhere")
+      assert has_element?(view, "#{@p}-name[value='Theirs']")
+      refute has_element?(view, "#{@p}-dirty")
+      assert stored(ctx, ctx.saved).name == "Theirs"
+    end
+
+    test "Keep my changes saves them over it", %{view: view} = ctx do
+      click(view, "#{@p}-keep-mine")
+
+      refute has_element?(view, "#{@p}-changed-elsewhere")
+      assert has_element?(view, "#{@p}-name[value='Mine']")
+      click(view, "#{@p}-save")
+
+      assert stored(ctx, ctx.saved).name == "Mine"
+    end
   end
 
   test "New test opens it; saved, it joins the list", ctx do
@@ -1034,6 +1061,49 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
       assert has_element?(view, "#{id}-tests-notice", "Saved test")
     end
 
+    # A review's verdict (Accept, Ignore) writes the test while the flow's
+    # editor has it open; a save from the old copy would be stale.
+    test "the review closing reads the open test again", %{view: view, pte: pte} = ctx do
+      render_hook(view, "open_test_review", %{
+        "pipeline" => to_string(ctx.pipeline.id),
+        "tenant" => to_string(ctx.tenant.id),
+        "mode" => "failures"
+      })
+
+      stored(ctx, ctx.saved)
+      |> Ash.Changeset.for_update(:update, %{name: "Fixed by the review"})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      send(view.pid, {:pipeline_test_review_closed})
+      assert has_element?(view, "#{pte}-name[value='Fixed by the review']")
+
+      rename(view, "Mine", "#{pte}-heading-form")
+      click(view, "#{pte}-save")
+
+      refute has_element?(view, "#{pte}-error")
+      assert stored(ctx, ctx.saved).name == "Mine"
+    end
+
+    test "the review closing over unsaved changes keeps them and says so",
+         %{view: view, pte: pte} = ctx do
+      rename(view, "Mine", "#{pte}-heading-form")
+
+      render_hook(view, "open_test_review", %{
+        "pipeline" => to_string(ctx.pipeline.id),
+        "tenant" => to_string(ctx.tenant.id),
+        "mode" => "failures"
+      })
+
+      stored(ctx, ctx.saved)
+      |> Ash.Changeset.for_update(:update, %{name: "Fixed by the review"})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      send(view.pid, {:pipeline_test_review_closed})
+
+      assert has_element?(view, "#{pte}-changed-elsewhere")
+      assert has_element?(view, "#{pte}-name[value='Mine']")
+    end
+
     test "closing the tab asks; Discard and close closes it", %{
       view: view,
       id: id,
@@ -1051,6 +1121,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
   end
 
   describe "the Workbench's test editor" do
+    test "a review closed over its pipeline reads the test again", ctx do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(ctx.conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+      render_hook(view, "open", %{"item" => "pipeline-test:#{ctx.saved.id}"})
+      render_async(view, 10_000)
+
+      render_hook(view, "open_test_review", %{
+        "pipeline" => to_string(ctx.pipeline.id),
+        "tenant" => to_string(ctx.tenant.id),
+        "mode" => "failures"
+      })
+
+      stored(ctx, ctx.saved)
+      |> Ash.Changeset.for_update(:update, %{name: "Fixed by the review"})
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      send(view.pid, {:pipeline_test_review_closed})
+      assert has_element?(view, "#p0-pte-name[value='Fixed by the review']")
+
+      rename(view, "Kept", "#p0-pte-heading-form")
+      click(view, "#p0-pte-save")
+      assert stored(ctx, ctx.saved).name == "Kept"
+    end
+
     test "shows a step's assertions and keeps them on save", ctx do
       expectations = stored(ctx, ctx.saved).expectations
 

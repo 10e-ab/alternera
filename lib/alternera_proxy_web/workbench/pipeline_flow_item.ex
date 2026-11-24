@@ -507,10 +507,16 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
 
   # The test review the Workbench showed over this pipeline's tab closed
   # (every tab hears it, `WorkbenchLive`): a verdict may have changed the
-  # tests, so they are read again and run at the next `take_run/1`.
+  # tests, so they are read again and run at the next `take_run/1`, and
+  # the one open for editing too when it has nothing unsaved (a save from
+  # the old copy is refused as stale).
   def handle_info({:pipeline_test_review_closed, pipeline_id}, %{state: state}, ctx) do
     if to_string(Map.get(state.pipeline || %{}, :id)) == pipeline_id,
-      do: {:ok, FlowTests.reread(state, ctx.current_user), []},
+      do:
+        {:ok,
+         state
+         |> FlowTests.reread(ctx.current_user)
+         |> FlowTestEditing.reread_open(ctx.current_user), []},
       else: {:ok, state, []}
   end
 
@@ -787,6 +793,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         fresh
         |> FlowTests.resume()
         |> FlowTests.reread(assigns.current_user)
+        |> FlowTestEditing.reread_open(assigns.current_user)
         |> FlowState.resume_dry_run()
       else
         fresh

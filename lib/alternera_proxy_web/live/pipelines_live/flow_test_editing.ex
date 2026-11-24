@@ -217,31 +217,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditing do
   defp continue(state, {:tab, tab}, user), do: FlowState.show_details_tab(state, tab, user)
   defp continue(state, _closed, _user), do: state
 
+  # What a test read again keeps of the editing.
+  @kept [:session, :pending, :active_tab, :last_run]
+
   @doc """
-  The test read again after a change made beside the editing (Accept new
-  result), when it is the one open with nothing unsaved. With unsaved
-  changes the draft stays, and its save is refused (`updated_at`).
+  The test `id`, open for editing, read again after a change made beside
+  the editing (Accept new result) when it was stored since it was read
+  (`Item.reread/4`): with nothing unsaved the editor takes it; with unsaved
+  changes the draft stays and the editor says the test changed elsewhere,
+  offering to read it again or keep the changes.
   """
   @spec reread(FlowState.t(), String.t(), term()) :: FlowState.t()
   def reread(state, id, user) do
     case editing(state) do
       %{test: %PipelineTest{id: ^id}} = editing ->
-        if Item.dirty?(editing), do: state, else: read_again(state, editing, user)
+        put(state, Item.reread(editing, user, state.tenant_id, @kept))
 
       _other ->
         state
     end
   end
 
-  defp read_again(state, editing, user) do
-    case Item.load(editing.test.id, %{current_user: user, tenant_id: state.tenant_id}) do
-      {:ok, loaded} ->
-        kept = Map.take(editing, [:session, :pending, :active_tab, :last_run])
-        put(state, loaded |> Map.merge(kept) |> Map.put(:rev, editing.rev + 1))
-
-      {:error, reason} ->
-        Logger.warning("Pipeline flow: could not read test #{editing.test.id} again: #{reason}")
-        state
+  @doc """
+  The test open for editing read again (`reread/3`) after its tests were
+  (`FlowTests.reread/2`: the test review closed, the tab shown again): a
+  verdict or a write elsewhere may have changed it.
+  """
+  @spec reread_open(FlowState.t(), term()) :: FlowState.t()
+  def reread_open(state, user) do
+    case editing(state) do
+      %{test: %PipelineTest{id: id}} when is_binary(id) -> reread(state, id, user)
+      _other -> state
     end
   end
 
