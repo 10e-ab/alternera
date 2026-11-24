@@ -11136,6 +11136,15 @@ sufficiently different live response becomes a `TestUpdateCandidate` the
 editor offers to adopt. `CandidateSweeper` retires candidates that a later
 ignore rule covers.
 
+The exchanges read are those of the tenant's `staleness_window_hours`
+recorded after the one the saved answer came from
+(`last_updated_from_exchange_id`: a mock's, or a pipeline test stub's,
+else the exchange its test was saved from; `StubView`), by that
+exchange's `created_at`. Traffic from before the answer was taken is not
+a newer version of it: compared, it would offer the change just taken
+back in reverse. An answer written by hand, or whose exchange is gone,
+has the window alone.
+
 Two gates run before anything is compared. A live exchange whose status
 *class* differs from the test's (2xx against 4xx against 5xx) is never an
 update source at all, and no ignore rule can override it: a 500 answering

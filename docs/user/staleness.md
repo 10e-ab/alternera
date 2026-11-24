@@ -89,7 +89,11 @@ without the gate.
 ## Findings
 
 A check reads the tenant's HTTP exchanges from the last
-`staleness_window_hours` (default 24) that were *not* answered by a mock
+`staleness_window_hours` (default 24), and none recorded before the
+exchange the saved answer came from (the one an update took, or the one
+the mock or test was made from): older traffic is not a newer version,
+and would offer a change you just took back in reverse. It reads those
+that were *not* answered by a mock
 and that completed — an exchange the client or upstream aborted, or that
 the proxy refused, is never a source. When the mock has a method
 condition only that method is read; a mock without one sees every

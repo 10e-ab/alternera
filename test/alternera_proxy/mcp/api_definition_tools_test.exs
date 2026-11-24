@@ -130,7 +130,7 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
                ctx
              )
 
-    assert {:ok, %{api_definitions: [%{active_version: nil}]}} =
+    assert {:ok, %{api_definitions: [%{active_version: nil, releases: []}]}} =
              run(:list_api_definitions, %{}, ctx)
 
     # Not a release of it: refused, nothing changes.
@@ -140,6 +140,12 @@ defmodule AlterneraProxy.Mcp.ApiDefinitionToolsTest do
     assert Exception.message(error) =~ "no release 1.0.0"
 
     assert {:ok, _release} = run(:release_api_definition, %{name: "Shop", version: "1.0.0"}, ctx)
+    assert {:ok, _release} = run(:release_api_definition, %{name: "Shop", version: "1.1.0"}, ctx)
+
+    # Released but none Active: the list names the releases, so an agent
+    # does not read the nil Active version as "nothing released".
+    assert {:ok, %{api_definitions: [%{active_version: nil, releases: ["1.1.0", "1.0.0"]}]}} =
+             run(:list_api_definitions, %{}, ctx)
 
     # Without release control live traffic reads the Active version at once.
     assert {:ok, %{name: "Shop", active_version: "1.0.0", live_version: "1.0.0"}} =

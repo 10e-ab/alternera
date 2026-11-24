@@ -325,7 +325,10 @@ server, or ran past the 30-minute ceiling.
 *Stopping.* `stop_turn/1` sends SIGINT to the agent. The CLI then still
 writes a `result` line, `terminal_reason: "aborted_streaming"`, and exits
 0, so a stopped turn is recognised by the turn's own record of the stop,
-not by an exit code; the row's outcome is `:stopped`. An agent still running 5 s later
+not by an exit code; the row's outcome is `:stopped`. An agent stopped
+while it is still starting exits 130 with no `result` line; `Turn` reads
+that as stopped too, on a result that counts nothing but the time, not as
+the agent exiting without a result. An agent still running 5 s later
 gets SIGTERM on its process tree (`Observatory.ProcessTree.kill_targets/1`),
 then SIGKILL; a turn whose server dies kills the tree at once. The first
 `stop_turn/1` of a turn broadcasts `{:turn_stopping, turn_id}`, and the

@@ -856,6 +856,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     refute has_element?(view, "#pipelines-apis-dialog-form")
   end
 
+  test "the Hosts box's placeholder puts each example host on a line of its own", ctx do
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open_dialog(view, "new")
+    use_hosts(view)
+
+    placeholder =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#api-definition-hosts")
+      |> LazyHTML.attribute("placeholder")
+
+    assert placeholder == ["shop.example.com\n*.api.example.com"]
+  end
+
   test "New with a reverse site follows the site's hostnames", ctx do
     hostname = "apis-#{System.unique_integer([:positive])}.example.com"
 

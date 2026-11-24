@@ -34,7 +34,14 @@ defmodule AlterneraProxy.Assistant.TurnTest do
 
   defp start_turn(dir, fixture, opts \\ []) do
     {fake_opts, turn_opts} =
-      Keyword.split(opts, [:sleep_before_result, :sleep_at_end, :argv_log, :input, :delay_ms])
+      Keyword.split(opts, [
+        :sleep_before_result,
+        :sleep_at_end,
+        :argv_log,
+        :input,
+        :delay_ms,
+        :int_no_result
+      ])
 
     spec = Claude.spec(input(dir, Keyword.get(fake_opts, :input, %{})))
 
@@ -235,6 +242,20 @@ defmodule AlterneraProxy.Assistant.TurnTest do
     assert info.stopped?
     assert info.result.terminal_reason == "aborted_streaming"
     assert System.monotonic_time(:millisecond) - started < 6_000
+  end
+
+  # A Stop while the agent is still starting: it exits 130 with no result
+  # line. That is the user's Stop, not a failure with an exit status.
+  test "stop before the agent wrote a result is a stopped turn, not a failure", %{dir: dir} do
+    turn = start_turn(dir, "simple_text", sleep_before_result: 30, int_no_result: true)
+    assert_receive {:turn_event, ^turn, {:assistant, _}}, 5_000
+
+    Turn.stop(turn)
+    {_events, {:done, info}} = collect(turn)
+
+    assert info.stopped?
+    assert info.exit_status == 130
+    assert %{is_error: false, num_turns: 0, terminal_reason: "aborted_streaming"} = info.result
   end
 
   # The ceiling is silence, not age: an agent that keeps writing (a long

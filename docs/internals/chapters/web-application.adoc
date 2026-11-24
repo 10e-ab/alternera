@@ -1824,8 +1824,9 @@ label operations, and its live check marks text that does not read as
 YAML. A save writes the fields that differ from the stored definition
 with `expected_updated_at`, which `SchemaRegistry.LockedSave` refuses
 with an `InvalidArgument` on that field (`Kinds.ApiDefinition.stale?/1`).
-The definition's after-transaction hook (`ApiDefinition.saved/3`, and
-`Mcp.DriftFixes` once its transaction committed) sends
+The definition's after-transaction hook (`ApiDefinition.saved/3`;
+`ApiDefinitions.create/2` and `Mcp.DriftFixes`, which write inside a
+transaction of their own, once it committed) sends
 `{:api_definition_changed, tenant_id, id, meta}` or
 `{:api_definitions_deleted, tenant_id, [id], meta}` on
 `ApiDefinitions.change_topic/1`, beside the id-less

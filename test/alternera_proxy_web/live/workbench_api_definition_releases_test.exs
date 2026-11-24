@@ -206,6 +206,56 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionReleasesTest do
     assert has_element?(view, "#p0-api-definition-release-schemas-#{release.id}", "1")
   end
 
+  test "Release stays closed while a release would be refused, and opens once it would not",
+       ctx do
+    {:ok, _money} =
+      Schema.create(
+        %{tenant_id: ctx.tenant.id, name: "common/Money", body: %{"type" => "object"}},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    paths = %{
+      "/prices" => %{
+        "get" => %{
+          "responses" => %{
+            "200" => %{
+              "description" => "ok",
+              "content" => %{
+                "application/json" => %{"schema" => %{"$ref" => "registry:common/Money"}}
+              }
+            }
+          }
+        }
+      }
+    }
+
+    document =
+      ctx.definition.document
+      |> Map.put("x-alternera-dependencies", %{"common" => "^2.0.0"})
+      |> Map.put("paths", paths)
+
+    ApiDefinition.update!(ctx.definition, %{document: document},
+      actor: ctx.user,
+      tenant: ctx.tenant.id
+    )
+
+    view = open_releases(ctx)
+
+    assert has_element?(view, "#p0-api-definition-release-preview-error", "common")
+    assert has_element?(view, "#p0-api-definition-release-submit[disabled]")
+
+    # The library released elsewhere: the preview is read again.
+    {:ok, definitions} =
+      ApiDefinition.list_for_tenant(ctx.tenant.id, actor: ctx.user, tenant: ctx.tenant.id)
+
+    common = Enum.find(definitions, &(&1.namespace == "common"))
+    {:ok, _release} = Versions.release(ctx.tenant.id, common.id, "2.1.0", actor: ctx.user)
+
+    assert has_element?(view, "#p0-api-definition-release-preview", "take common 2.1.0")
+    refute has_element?(view, "#p0-api-definition-release-submit[disabled]")
+  end
+
   test "the form waits for unsaved changes to be saved", ctx do
     view = mount_workbench(ctx.conn, ApiDefinitionItem.key(ctx.tenant.id, ctx.definition.id))
     view |> element("#p0-api-definition-tabs button[phx-value-tab=document]") |> render_click()
@@ -292,8 +342,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionReleasesTest do
         tenant: ctx.tenant.id
       )
 
-    view = open_releases(ctx)
-
+    # Read again on the schema's write, with no reopening.
     assert has_element?(
              view,
              "#p0-api-definition-release-status",
