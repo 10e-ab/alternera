@@ -4941,15 +4941,19 @@ saved. Pipeline tests and the editor's preview run what is saved; a
 under **Preview** and copy the token, shown once and valid 30 days
 unless revoked. Send it as the `ALTERNERA-RELEASE-PREVIEW` header, or the
 `alternera_release_preview` query parameter where a browser cannot set
-a header. **Preview traffic gets** chooses what that request runs: the
+a header. A page opened with the query parameter takes its own files
+(scripts, styles, images on the same host) into the preview too: the
+browser names the page in `Referer`, and the token is read from there.
+**Preview traffic gets** chooses what that request runs: the
 saved pipelines, or a ready release (what is live with that release's
 pipelines over it, as activating it would serve). Its Call steps call
 the same set, and so do its Request steps' calls through the forward
 side, whichever proxy user they act as; every other request runs what
 is live. Activating or
 deleting the release sets the choice back to the saved pipelines. The
-token is removed before the request goes on, valid or not, and redacted
-in the recording whatever the tenant's settings. It is read only from
+token is removed before the request goes on, valid or not, from a
+`Referer` too, and redacted in the recording whatever the tenant's
+settings. It is read only from
 the header section and the query: as an HTTP/1.1 trailer, on any
 tenant, the request is refused with `400`, and an upstream response with
 that trailer becomes a `502`; over HTTP/2 the trailer is dropped. Only

@@ -608,6 +608,51 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       assert request.url == "http://#{@host}/?a=1&b=2"
     end
 
+    test "a Referer on the request's host carries the token, for a page's own files", ctx do
+      referer = "http://#{@host}:8443/docs?a=1&#{Releases.query_param()}=#{ctx.token}"
+
+      for headers <- [%{"Referer" => referer}, %{"referer" => referer}] do
+        assert {:candidate, request} = Releases.preview(request(headers), ctx.tenant.id)
+        assert Map.values(request.headers) == ["http://#{@host}:8443/docs?a=1"]
+      end
+
+      only = "http://#{@host}/docs?#{Releases.query_param()}=#{ctx.token}"
+
+      assert {:candidate, request} =
+               Releases.preview(request(%{"Referer" => only}), ctx.tenant.id)
+
+      assert request.headers == %{"Referer" => "http://#{@host}/docs"}
+
+      # The request's own token is the one that counts.
+      headers = %{Releases.header() => "wrong", "Referer" => only}
+      assert {:live, request} = Releases.preview(request(headers), ctx.tenant.id)
+      assert request.headers == %{"Referer" => "http://#{@host}/docs"}
+    end
+
+    test "a Referer on another host gives no token, and loses it all the same", ctx do
+      referer = "https://elsewhere.test/p?#{Releases.query_param()}=#{ctx.token}"
+
+      assert {:live, request} = Releases.preview(request(%{"Referer" => referer}), ctx.tenant.id)
+      assert request.headers == %{"Referer" => "https://elsewhere.test/p"}
+      assert request.release_token_stripped
+
+      # A Referer without it is left as it came.
+      plain = %{"Referer" => "http://#{@host}/docs?a=1"}
+      assert {:live, request} = Releases.preview(request(plain), ctx.tenant.id)
+      assert request == request(plain)
+    end
+
+    test "the token is redacted from a recorded Referer", ctx do
+      scope = DataRedactor.scope(ctx.tenant.id)
+      referer = "http://#{@host}/docs?#{Releases.query_param()}=#{ctx.token}&keep=1"
+
+      assert %{"Referer" => redacted} =
+               DataRedactor.redact_headers(%{"Referer" => referer}, scope)
+
+      refute redacted =~ ctx.token
+      assert redacted =~ "keep=1"
+    end
+
     test "every casing of the header comes off", ctx do
       headers = %{"Alternera-Release-Preview" => "one", Releases.header() => "two"}
 

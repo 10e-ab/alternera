@@ -71,12 +71,29 @@ defmodule AlterneraProxy.DataRedactor do
     headers = AlterneraProxy.AssistantTraffic.redact(headers)
 
     case scope(scope) do
-      %Scope{headers: []} -> headers
-      %Scope{headers: names} -> redact_map_values(headers, names)
+      %Scope{headers: [], query_params: []} ->
+        headers
+
+      %Scope{headers: []} = scope ->
+        redact_referer(headers, scope)
+
+      %Scope{headers: names} = scope ->
+        headers |> redact_map_values(names) |> redact_referer(scope)
     end
   end
 
   def redact_headers(headers, _tenant_id), do: headers
+
+  # A `Referer` is a URL: the query params redacted in the request's own
+  # URL are redacted in it too, the release preview token among them
+  # (`Pipelines.Releases`).
+  defp redact_referer(headers, scope) do
+    Map.new(headers, fn {key, value} ->
+      if is_binary(value) and String.downcase(to_string(key)) == "referer",
+        do: {key, redact_url_query(value, scope)},
+        else: {key, value}
+    end)
+  end
 
   @doc """
   Redact query parameters based on current settings.
