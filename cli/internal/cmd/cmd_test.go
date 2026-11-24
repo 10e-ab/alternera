@@ -25,6 +25,16 @@ type fakeInstall struct {
 	members  []map[string]any
 	status   int    // forced status for every request, when set
 	body     string // the forced answer's body, when set
+
+	// MCP tool calls (tools_test.go): what was called, and the tenant the
+	// key acts in (tenantID when empty).
+	calls     []toolCall
+	keyTenant string
+	writes    []map[string]any // JSON:API writes, by their data
+	auth      []map[string]any // the auth profiles the fake keeps
+	caCerts   []map[string]any // the CA certificates the fake keeps
+	// refuseActivate: a release's activation answers 422.
+	refuseActivate bool
 }
 
 type upload struct {
@@ -65,12 +75,17 @@ func (f *fakeInstall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/zip")
 		w.Write([]byte("PK-zip"))
+	case r.URL.Path == "/api/json/tenants/"+tenantID+"/pipeline-releases" && r.Method == http.MethodPost:
+		json.NewEncoder(w).Encode(map[string]any{"id": "r7", "number": 7, "version": "2.1"})
 	case r.URL.Path == "/api/json/tenants/"+tenantID+"/pipeline-releases":
 		json.NewEncoder(w).Encode(map[string]any{"releases": []map[string]any{
 			{"id": "r3", "number": 3, "version": "1.2"},
 			{"id": "r5", "number": 5, "version": "3"},
 			{"id": "r6", "number": 6, "version": "2.0"},
 		}})
+	case f.refuseActivate && strings.HasSuffix(r.URL.Path, "/activate"):
+		w.WriteHeader(422)
+		w.Write([]byte(`{"error":"release control is off"}`))
 	case strings.HasPrefix(r.URL.Path, "/api/json/tenants/"+tenantID+"/pipeline-releases/"):
 		json.NewEncoder(w).Encode(map[string]any{"id": strings.TrimPrefix(r.URL.Path, "/api/json/tenants/"+tenantID+"/pipeline-releases/")})
 	case r.URL.Path == "/api/tenants/"+tenantID+"/members":
@@ -86,6 +101,9 @@ func (f *fakeInstall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			data(map[string]any{"results": map[string]any{"tenant_variables": map[string]any{"created": 0, "updated": 1, "failed": 0, "errors": []any{}}}, "errors": []any{}})
 		}
 	default:
+		if f.more(w, r) {
+			return
+		}
 		w.WriteHeader(404)
 		w.Write([]byte(`{"error":"no route ` + r.URL.Path + `"}`))
 	}

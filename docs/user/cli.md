@@ -77,22 +77,71 @@ new username and password there.
 | Command | What it works on |
 |---|---|
 | `tenants` | list, get, create, disable, enable, delete (a super admin key) |
-| `users create EMAIL` | an account (a super admin key) |
-| `members` | list, add, set-role, remove, by email |
-| `sites` | reverse sites: list, get, create, update, enable, disable, delete |
+| `users` | accounts: list, get, create (a super admin key with no tenant) |
+| `members` | list, get, add, set-role, remove, by email |
+| `sites` | reverse sites: list, get, create, update, save, enable, disable, delete |
 | `envs` | environments |
-| `vars` | variables: list, set, unset (`--env` for an environment's) |
+| `vars` | variables: list, get, set, unset (`--env` for an environment's) |
 | `proxy-users` | proxy users; create prints the new password once |
-| `apis` | API definitions: list, get, delete (bring them in with `import`) |
-| `pipelines`, `tests` | list, get, create, update, delete |
+| `apis` | API definitions: list, get, import, update, release, releases, activate, delete |
+| `pipelines`, `tests` | list, get, create, update, save, delete |
 | `releases` | pipeline releases: list, get, create, activate, export, and `control on\|off` |
+| `server-certs` | server certificates the reverse door presents |
+| `client-certs` | upstream client certificates; activate, deactivate |
+| `ca-certs` | upstream CA certificates the proxy trusts |
+| `proxy-client-certs` | the certificates clients present to the proxy |
+| `auth-profiles` | outbound sign-in profiles |
+| `issuers` | trusted token issuers |
+| `stores` | stores: list, get, save, update, and keys, entry, clear |
+| `triggers` | pipeline schedules; run starts one now |
+| `settings` | the tenant's settings by group: list, get, set |
 
-Records are named by their name (a proxy user by its display name) or
+Every kind has `list` and `get`. Records are named by their name (a proxy user by its display name) or
 id. `create -f FILE` and `update NAME -f FILE` take a YAML or JSON file
 of attributes, as the [JSON:API](reference-json-api.md) names them.
+`save -f FILE` creates the record the file names or, when one of that
+name exists, updates it, so a setup script can run it again.
+`--file-value KEY=PATH` (repeatable) reads one attribute from a file,
+a certificate's PEM, say, and `--env-value KEY=VAR` from an environment
+variable, which keeps a secret out of the file and the command line:
+
+```bash
+alternera ca-certs save -f partner-ca.yaml --file-value cert_pem=partner-ca.crt
+```
+
+```bash
+alternera auth-profiles save -f carrier.yaml --env-value client_secret=CARRIER_SECRET
+```
+
+A file names a record another one points at by its name: a site's
+`server_certificate: Shop`, a proxy client certificate's
+`proxy_user: Partners`, and the client writes the id.
+
+A CA certificate's subject, issuer, dates, serial, fingerprint and key
+come from its PEM unless the file states them. A certificate is fixed
+once made: `save` on one that exists changes its name and description
+and leaves the PEM alone, and warns when the file holds another
+certificate. Delete it and save again to replace it.
 `vars set KEY VALUE --secret` stores a secret; without a value it asks
 for one without echoing it. A variable stored as a secret stays one
 when `--secret` is left out; `--secret=false` makes it plain.
+
+`auth-profiles`, `issuers`, `stores`, `triggers`, `settings` and the
+`apis` commands beyond list, get and delete use the installation's
+[MCP tools](mcp.md), which act in the tenant the API key
+belongs to: the client refuses when that is not the `--tenant` one,
+so use a key made for the tenant. A trigger file names its pipeline
+and proxy user (`pipeline: Nightly`, `proxy_user: Pipelines`) and the
+client looks up their ids. `settings get GROUP` shows a group as
+`settings set GROUP -f FILE` takes it; a setting the file leaves out
+keeps its value.
+
+`apis import NAME -f openapi.yaml --host api.example.com` stores an
+OpenAPI file as the definition NAME, or over the one of that name;
+`apis release NAME --version 1.2.0` releases it as stored and
+`apis activate NAME 1.2.0` makes a release its Active version.
+`stores save -f FILE` sets a store's settings before any step has
+written to it.
 
 A release is named by its version, `#` and its number (`#3`), or its id.
 A bare `3` that is one release's version and another's number is
@@ -100,7 +149,8 @@ refused rather than guessed.
 
 Releases are read and made by a member of the tenant: a super admin's
 key works on them only where its user is a member (`members add`).
-Activating one needs release control on (`releases control on`). A
+Activating one needs release control on (`releases control on`);
+`releases create --activate` makes the new release the active one. A
 tenant is deleted only once it is disabled and empty; the answer names
 what is left.
 

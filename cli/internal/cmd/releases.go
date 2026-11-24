@@ -47,6 +47,7 @@ func (a *app) releasesCommand() *cobra.Command {
 
 	var version, name, note string
 	var pipelines []string
+	var activate bool
 	create := &cobra.Command{
 		Use: "create", Short: "Release the tenant's pipelines as they are now",
 		Args: cobra.NoArgs,
@@ -81,6 +82,20 @@ func (a *app) releasesCommand() *cobra.Command {
 			if err := cl.PlainJSONAPI("POST", base, body, &out); err != nil {
 				return err
 			}
+			if activate {
+				id, _ := out["id"].(string)
+				if id == "" {
+					return fmt.Errorf("the install answered no id for the new release")
+				}
+				var active map[string]any
+				if err := cl.PlainJSONAPI("POST", base+"/"+id+"/activate", map[string]any{}, &active); err != nil {
+					// The release exists: say so, so a rerun activates it
+					// rather than making another.
+					return fmt.Errorf("created release %v but could not activate it (alternera releases activate %v): %w",
+						out["version"], out["version"], err)
+				}
+				fmt.Fprintf(a.stderr, "activated release %v\n", out["version"])
+			}
 			return a.printOne(out)
 		},
 	}
@@ -88,6 +103,7 @@ func (a *app) releasesCommand() *cobra.Command {
 	create.Flags().StringVar(&name, "name", "", "a name for it")
 	create.Flags().StringVar(&note, "note", "", "a note")
 	create.Flags().StringSliceVar(&pipelines, "pipeline", nil, "release only these pipelines, by name (repeatable)")
+	create.Flags().BoolVar(&activate, "activate", false, "make it the one the tenant runs (needs release control on)")
 	c.AddCommand(create)
 
 	c.AddCommand(&cobra.Command{
@@ -111,7 +127,6 @@ func (a *app) releasesCommand() *cobra.Command {
 		},
 	})
 
-	var requireAPIs string
 	control := &cobra.Command{
 		Use:   "control on|off",
 		Short: "Turn release control on or off: with it on, the tenant runs its active release",
@@ -125,13 +140,6 @@ func (a *app) releasesCommand() *cobra.Command {
 				return err
 			}
 			body := map[string]any{"release_control": args[0] == "on"}
-			switch requireAPIs {
-			case "":
-			case "on", "off":
-				body["require_released_apis"] = requireAPIs == "on"
-			default:
-				return usagef("--require-released-apis takes on or off")
-			}
 			if args[0] == "off" {
 				ok, err := a.confirm("Turn release control off (the tenant then runs its pipelines as edited)")
 				if err != nil || !ok {
@@ -145,7 +153,6 @@ func (a *app) releasesCommand() *cobra.Command {
 			return a.printOne(out)
 		},
 	}
-	control.Flags().StringVar(&requireAPIs, "require-released-apis", "", "on or off: pipelines may only use released API definitions")
 	c.AddCommand(control)
 
 	var outFile string

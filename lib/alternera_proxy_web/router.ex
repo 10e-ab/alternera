@@ -726,6 +726,7 @@ defmodule AlterneraProxyWeb.Router do
 
     post "/tenants", AdminApiController, :create_tenant
     post "/users", AdminApiController, :create_user
+    get "/users", AdminApiController, :list_users
   end
 
   # Export/Import API routes (tenant API key authentication)

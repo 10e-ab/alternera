@@ -130,6 +130,7 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
     # Setup API for the command-line client (:tenant_api — API key)
     {:post, "/api/admin/tenants"},
     {:post, "/api/admin/users"},
+    {:get, "/api/admin/users"},
     {:get, "/api/tenants/:tenant_id/members"},
     {:put, "/api/tenants/:tenant_id/members/:email"},
     {:delete, "/api/tenants/:tenant_id/members/:email"},

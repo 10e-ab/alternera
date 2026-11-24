@@ -5,6 +5,8 @@ defmodule AlterneraProxyWeb.AdminApiController do
 
     * `POST /api/admin/tenants` — `name`, optionally `slug`.
     * `POST /api/admin/users` — `email`, `password`, optionally `name`.
+    * `GET /api/admin/users` — every account the super admin may read: id,
+      email, name, whether it is a super admin and whether it is disabled.
     * `GET /api/tenants/:tenant_id/members` — each member's email, role and
       whether the membership is disabled.
     * `PUT /api/tenants/:tenant_id/members/:email` — `role`: adds the user
@@ -36,7 +38,8 @@ defmodule AlterneraProxyWeb.AdminApiController do
   plug AlterneraProxyWeb.Plugs.AuthorizeTenant
        when action in [:list_members, :put_member, :delete_member]
 
-  plug :require_installation_key when action in [:create_tenant, :create_user]
+  plug :require_installation_key when action in [:create_tenant, :create_user, :list_users]
+  plug :require_super_admin when action in [:list_users]
   plug :require_member_manager when action in [:put_member, :delete_member]
 
   @forbidden "You don't have permission to perform this action"
@@ -90,6 +93,33 @@ defmodule AlterneraProxyWeb.AdminApiController do
   end
 
   def create_user(conn, _params), do: bad_request(conn, "email and password are required")
+
+  # The read policies decide which accounts the super admin sees: all of them
+  # with the licensed bypass, else those sharing a tenant with them.
+  def list_users(conn, _params) do
+    User
+    |> Ash.Query.for_read(:read, %{}, actor: actor(conn))
+    |> Ash.Query.sort(:email)
+    |> Ash.read()
+    |> case do
+      {:ok, users} ->
+        json(conn, %{
+          data:
+            Enum.map(users, fn u ->
+              %{
+                id: u.id,
+                email: to_string(u.email),
+                name: u.name,
+                super_admin: u.is_super_admin,
+                disabled: u.disabled
+              }
+            end)
+        })
+
+      {:error, error} ->
+        refuse(conn, "list users", error)
+    end
+  end
 
   def list_members(conn, %{"tenant_id" => tenant_id}) do
     UserTenantMembership
@@ -247,6 +277,14 @@ defmodule AlterneraProxyWeb.AdminApiController do
 
       _session_or_installation_key ->
         conn
+    end
+  end
+
+  # Listing accounts is the installation's business, as creating one is.
+  defp require_super_admin(conn, _opts) do
+    case actor(conn) do
+      %User{is_super_admin: true} -> conn
+      _other -> forbid(conn, "#{action_name(conn)} below super admin")
     end
   end
 

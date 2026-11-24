@@ -187,6 +187,38 @@ defmodule AlterneraProxyWeb.CliApiTest do
       assert conn |> delete("/api/tenants/#{tenant["id"]}/members/#{email}") |> response(204)
     end
 
+    test "a super admin lists the accounts, without their secrets", %{conn: conn} do
+      conn = super_admin_conn(conn)
+      other = create_user(%{name: "Listed"})
+      email = to_string(other.email)
+
+      rows = conn |> get("/api/admin/users") |> json_response(200) |> Map.fetch!("data")
+
+      assert %{"name" => "Listed", "super_admin" => false, "disabled" => false} =
+               Enum.find(rows, &(&1["email"] == email))
+
+      assert Enum.all?(
+               rows,
+               &(Map.keys(&1) |> Enum.sort() == ~w(disabled email id name super_admin))
+             )
+    end
+
+    test "only a super admin's installation key lists accounts", %{conn: conn} do
+      tenant = create_tenant()
+      admin = create_user()
+      create_membership(admin, tenant, "tenant_admin")
+      tenant_key = create_api_key(admin, tenant, %{role: :tenant_admin})
+
+      conn |> authenticated(tenant_key) |> get("/api/admin/users") |> json_response(403)
+
+      Licensing.put_test_override(:pro, true)
+      Licensing.put_test_override(:features, %{super_admin_bypass: true})
+      super_admin = create_user(%{is_super_admin: true})
+      pinned = create_api_key(super_admin, tenant, %{role: :tenant_admin})
+
+      conn |> authenticated(pinned) |> get("/api/admin/users") |> json_response(403)
+    end
+
     test "a super admin's key for one tenant may not create tenants or users", %{conn: conn} do
       Licensing.put_test_override(:pro, true)
       Licensing.put_test_override(:features, %{super_admin_bypass: true})
