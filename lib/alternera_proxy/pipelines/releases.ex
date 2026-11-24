@@ -220,15 +220,22 @@ defmodule AlterneraProxy.Pipelines.Releases do
   # The token out of the headers and the query, and the request without it.
   # Only a request that carries one is rewritten: `release_token_stripped`
   # tells the engine this request cannot go out as the bytes received.
+  #
+  # A `Referer` on the request's own host also carries it: a page previewed
+  # with the query parameter loads its own scripts and styles with a URL
+  # the page wrote, without the token, and the browser names the page in
+  # `Referer`. The parameter leaves every `Referer`, whichever host, so it
+  # never goes on.
   defp take_token(request) do
     {from_header, headers} = take_header(request[:headers])
+    {from_referer, headers, referer?} = take_referer(headers, request[:host])
     {from_query, query} = take_query(request[:query_string])
 
-    case from_header || from_query do
-      nil ->
+    case {from_header || from_query || from_referer, referer?} do
+      {nil, false} ->
         {nil, request}
 
-      token ->
+      {token, _referer?} ->
         {token,
          request
          |> Map.put(:release_token_stripped, true)
@@ -246,6 +253,49 @@ defmodule AlterneraProxy.Pipelines.Releases do
   end
 
   defp take_header(headers), do: {nil, headers}
+
+  # `{token, headers, rewritten?}`: the token from a `Referer` on `host`
+  # (nil from another host), and the headers with the parameter out of
+  # every `Referer`.
+  defp take_referer(headers, host) when is_map(headers) do
+    Enum.reduce(headers, {nil, headers, false}, fn {key, value}, {token, acc, rewritten?} ->
+      with "referer" <- String.downcase(to_string(key)),
+           true <- is_binary(value),
+           [base, query] <- String.split(value, "?", parts: 2),
+           {found, rest} when is_binary(found) <- take_query(query) do
+        referer = if rest == "", do: base, else: base <> "?" <> rest
+        token = token || if(same_host?(base, host), do: found)
+        {token, Map.put(acc, key, referer), true}
+      else
+        _not_ours -> {token, acc, rewritten?}
+      end
+    end)
+  end
+
+  defp take_referer(headers, _host), do: {nil, headers, false}
+
+  defp same_host?(url, host) when is_binary(host) do
+    case URI.parse(url) do
+      %URI{host: referer_host} when is_binary(referer_host) ->
+        String.downcase(referer_host) == host |> String.downcase() |> bare_host()
+
+      _no_host ->
+        false
+    end
+  end
+
+  defp same_host?(_url, _host), do: false
+
+  # `Host` may carry a port; an IPv6 literal keeps its brackets in `Host`
+  # and loses them in a parsed URI.
+  defp bare_host("[" <> rest), do: rest |> String.split("]") |> hd()
+
+  defp bare_host(host) do
+    case String.split(host, ":") do
+      [name, _port] -> name
+      _bare_or_ipv6 -> host
+    end
+  end
 
   defp take_query(query) when is_binary(query) and query != "" do
     {ours, others} =

@@ -6475,7 +6475,8 @@ tenant serves, and leaves that version active.
 `Engine.apply_pipelines/3` asks `Releases.preview/2` first. Only with
 release control on does it read anything of the request: it takes
 `alternera-release-preview` out of the headers and
-`alternera_release_preview` out of the query, valid or not (a trailer section
+`alternera_release_preview` out of the query and out of every `Referer`,
+valid or not (a trailer section
 never carries it: `H1Grammar.forbidden_trailer_fields/0` refuses the name on the
 H1 -> H1 path, whatever the tenant's settings, and the H2 paths drop it), and compares the
 SHA-256 of the value with `release_preview_token_hash` and its expiry, both
@@ -6490,7 +6491,12 @@ again on a release made live anywhere (`{:pipelines_released, tenant_id}`
 on `pipelines:<tenant_id>`, `settings_changed: :released`). The switch sends
 the state it asks for, which the handler compares with the tenant read
 afresh, so a switch drawn before the API or an agent turned control on does not
-make a second release. A proxy user in `release_preview_proxy_user_ids`
+make a second release. A `Referer` whose host is the request's (port dropped) supplies the
+token when neither the header nor the query does: a page previewed with
+the query parameter names its own scripts and styles without it, and the
+browser sends the page's URL in `Referer`. `DataRedactor.redact_headers/2`
+redacts the tenant's redacted query parameters, the token among them,
+inside a recorded `Referer`. A proxy user in `release_preview_proxy_user_ids`
 qualifies without a token, and so does a value from
 `Releases.replay_pass/1`: `replay.` and a single-use `InternalAuth` token
 marked `:release_preview`, which `ReplayModal` makes and `ReplayExecutor` puts
