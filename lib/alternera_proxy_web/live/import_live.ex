@@ -1660,7 +1660,10 @@ defmodule AlterneraProxyWeb.ImportLive do
       [
         include_tests: socket.assigns.include_tests,
         include_settings: socket.assigns.include_settings,
-        include_recipes: socket.assigns.include_recipes
+        include_recipes: socket.assigns.include_recipes,
+        # Apply only: the preview counts the file's records whatever is
+        # ticked, so the Resources box shows for a reader who cannot import.
+        include_resources: socket.assigns.include_resources
       ] ++ include_opts(socket.assigns) ++ pick_opts(socket.assigns)
 
     opts =
@@ -1762,8 +1765,7 @@ defmodule AlterneraProxyWeb.ImportLive do
     [
       include_pipelines: assigns[:include_pipelines] != false,
       include_schemas: assigns[:include_schemas] != false,
-      include_api_definitions: assigns[:include_api_definitions] != false,
-      include_resources: assigns[:include_resources] != false
+      include_api_definitions: assigns[:include_api_definitions] != false
     ]
   end
 
