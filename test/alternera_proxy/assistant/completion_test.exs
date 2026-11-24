@@ -275,5 +275,14 @@ defmodule AlterneraProxy.Assistant.CompletionTest do
       assert Completion.clean_line("") == ""
       assert Completion.clean_line(String.duplicate("a", 201)) == ""
     end
+
+    test "an answer in the transcript's tags gives the message, never a tag" do
+      assert Completion.clean_line("<user>\nYes, run the tests\n</user>") == "Yes, run the tests"
+      assert Completion.clean_line("<user>Check the logs</user>") == "Check the logs"
+      assert Completion.clean_line("<user>\nCheck the logs") == "Check the logs"
+      assert Completion.clean_line("<user>") == ""
+      assert Completion.clean_line("<assistant>\nI will run them.\n</assistant>") == ""
+      assert Completion.clean_line("Show the diff</user>") == "Show the diff"
+    end
   end
 end

@@ -331,13 +331,16 @@ defmodule AlterneraProxy.Assistant.Completion do
   @doc """
   The model's answer as a suggested message: one line, quotes around it
   and a leading label taken off, nothing when it is longer than a message
-  box line could hold (`@line_chars`).
+  box line could hold (`@line_chars`). A model may answer in the
+  transcript's own form: the message inside a `<user>` block is the
+  answer, and a turn written as `<assistant>` is no suggestion.
   """
   @spec clean_line(String.t()) :: String.t()
   def clean_line(text) when is_binary(text) do
     line =
       text
       |> clean()
+      |> unwrap_transcript_tags()
       |> String.split("\n", trim: true)
       |> Enum.map(&String.trim/1)
       |> Enum.find("", &(&1 != ""))
@@ -347,6 +350,22 @@ defmodule AlterneraProxy.Assistant.Completion do
       |> String.trim()
 
     if String.length(line) > @line_chars, do: "", else: line
+  end
+
+  # The transcript tags (`transcript/1`) out of an answer that copied
+  # them: what a `<user>` block holds, nothing for a turn the model wrote
+  # as the assistant, and any stray tag left alone on its line removed.
+  defp unwrap_transcript_tags(text) do
+    cond do
+      match = Regex.run(~r{<user>(.*?)(?:</user>|\z)}s, text, capture: :all_but_first) ->
+        hd(match)
+
+      Regex.match?(~r{\A\s*<assistant>}, text) ->
+        ""
+
+      true ->
+        String.replace(text, ~r{</?(?:user|assistant)>}, "")
+    end
   end
 
   defp reload_user(%{id: id}) do
