@@ -17,7 +17,10 @@ defmodule AlterneraResourcesFinance.MixProject do
 
   defp deps do
     [
-      {:alternera_resource_sdk, path: "../alternera_resource_sdk"}
+      {:alternera_resource_sdk, path: "../alternera_resource_sdk"},
+      # The VAT codes' and units' own actions.
+      {:alternera_resource_ui, path: "../alternera_resource_ui"},
+      {:lazy_html, ">= 0.1.0", only: :test}
     ]
   end
 end

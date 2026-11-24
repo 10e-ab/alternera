@@ -11,6 +11,29 @@ defmodule AlterneraProxy.Resources.Finance.UnitOfMeasure do
     list_fields([:code, :name, :base_unit_id, :factor])
     lookup_key(:code)
     expose(api: [:index, :get, :post, :patch, :delete], mcp: [:read, :create, :update])
+
+    ui do
+      panel(:conversions, "Conversions", AlterneraProxy.Resources.Finance.UI.ConversionsPanel,
+        description: "What one of the unit makes in the other units of its base unit."
+      )
+
+      view(:bases, "By base unit", AlterneraProxy.Resources.Finance.UI.BaseUnitsView,
+        icon: "hero-scale",
+        description:
+          "A column per base unit with its multiples; Convert opens the Unit converter."
+      )
+
+      action :convert, "Convert" do
+        on :resource
+        read_only(true)
+        handler(AlterneraProxy.Resources.Finance.Convert)
+        icon "hero-arrows-right-left"
+        description "Converts an amount between two units of the same base unit."
+        argument :amount, :decimal, allow_nil?: false
+        argument :from, :string, allow_nil?: false, description: "A unit's code (KG)."
+        argument :to, :string, allow_nil?: false, description: "A unit's code (G)."
+      end
+    end
   end
 
   attributes do

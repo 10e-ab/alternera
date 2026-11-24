@@ -43,7 +43,9 @@ defmodule AlterneraProxyWeb.Workbench do
   an API definition, `"api-definition:<tenant id>:<definition id>"`
   (`Workbench.ApiDefinitionItem`), and its history,
   `"api-definition-history:<tenant id>:<definition id>"`
-  (`Workbench.ApiDefinitionHistoryItem`).
+  (`Workbench.ApiDefinitionHistoryItem`), and a resource package's own
+  item, `"resource-ui:<tenant id>:<owner>:<item id>"` with `?arg=<value>`
+  (`Workbench.ResourceUiItem`).
   Two ways in:
 
     * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
@@ -75,6 +77,7 @@ defmodule AlterneraProxyWeb.Workbench do
   alias AlterneraProxyWeb.Workbench.ProxyUserItem
   alias AlterneraProxyWeb.Workbench.ReleaseCompareItem
   alias AlterneraProxyWeb.Workbench.ReplayItem
+  alias AlterneraProxyWeb.Workbench.ResourceUiItem
   alias AlterneraProxyWeb.Workbench.ReverseSiteItem
   alias AlterneraProxyWeb.Workbench.SchemaHistoryItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
@@ -316,7 +319,8 @@ defmodule AlterneraProxyWeb.Workbench do
           SchemaHistoryItem,
           ExampleItem,
           ApiDefinitionItem,
-          ApiDefinitionHistoryItem
+          ApiDefinitionHistoryItem,
+          ResourceUiItem
         ],
         &{&1.type(), &1}
       )

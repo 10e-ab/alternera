@@ -958,6 +958,14 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     end
   end
 
+  defp deactivate(module, tab, tabs) do
+    cond do
+      implements?(module, :deactivate, 2) -> {:ok, module.deactivate(tab, tabs.tabs)}
+      implements?(module, :deactivate, 1) -> {:ok, module.deactivate(tab)}
+      true -> :none
+    end
+  end
+
   # Each tab drawn before a change (in any pane), when the change stops
   # drawing it, lets go of what its component held (`Item.deactivate/1`).
   defp deactivate_left(tabs, before) do
@@ -968,8 +976,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     |> Enum.reject(&(&1 in drawn))
     |> Enum.reduce(tabs, fn left, tabs ->
       with %{type: module} = tab <- Tabs.get(before, left),
-           true <- implements?(module, :deactivate, 1) do
-        state = module.deactivate(tab)
+           {:ok, state} <- deactivate(module, tab, tabs) do
         if Tabs.open?(tabs, left), do: Tabs.put_state(tabs, left, state), else: tabs
       else
         _nothing_to_let_go -> tabs

@@ -760,6 +760,8 @@ config :alternera_plugin_sdk, :host, AlterneraProxy.Plugins.PluginHost
 # What a resource package's policies and changes ask of the proxy
 # (`AlterneraProxy.Resource.Host`, spec 069).
 config :alternera_resource_sdk, :host, AlterneraProxy.Resources.Host
+# A resource package's own UI reads and writes records the Resources page's way.
+config :alternera_resource_ui, :host, AlterneraProxy.Resources.UIHost
 
 # Who else is in a step's settings, on a plugin editor's Configuration line
 # (`AlterneraProxy.Plugin.Editor.section_toggle/1`).

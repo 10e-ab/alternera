@@ -363,6 +363,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :create_resource_record,
     :update_resource_record,
     :delete_resource_record,
+    :list_resource_changes,
     :create_variable,
     :update_variable,
     :delete_variable,

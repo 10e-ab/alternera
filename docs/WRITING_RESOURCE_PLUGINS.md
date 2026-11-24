@@ -83,7 +83,15 @@ end
 
 `sdk:` (default the current major, `AlterneraProxy.Resource.sdk_version/0`)
 is the contract the package is written against; the proxy refuses to boot
-with a package of another major. List only resources that
+with a package of another major.
+
+`authorize:` says whether code may skip the resources' policies. With
+`:always`, the default, every call is authorised and one that passes
+`authorize?: false` is refused, so the policies decide whoever calls, your
+own UI code included. Work your code does for the system (a scheduled
+refresh) passes the system actor, `actor: %{system: true}`. `:by_default` is
+Ash's own default, where a call may say `authorize?: false`; choose it only
+when your code needs that. List only resources that
 `use AlterneraProxy.Resource`: the domain adds each one's version resource by
 its name.
 
@@ -163,7 +171,7 @@ registered package.
 | `expose api:` | no | JSON:API routes: `:index`, `:get`, `:post`, `:patch`, `:delete`, on the primary action of each type |
 | `expose mcp:` | no | the action names the generic MCP tools may run |
 | `cache` | no | `false` (default), `true` (60 000 ms) or `[ttl_ms: n]`: keep pipeline and Lua lookups in each node's memory |
-| `screen` | no | a LiveComponent shown in place of the generated grid |
+| `ui do … end` | no | the resource's own UI: a `screen`, cells, panels and actions (see [Your own UI](#your-own-ui)) |
 
 Nothing is exposed over REST or MCP unless listed. Turn the cache on for a
 resource pipelines read on many requests: a lookup is then a memory read, a
@@ -173,6 +181,206 @@ node that missed the drop. Without it every lookup is one indexed query.
 A resource that breaks the contract does not compile; the error names the
 resource and each rule it breaks (`AlterneraProxy.Resource.Verifiers` lists
 them).
+
+## Your own UI
+
+The generated page (a table, a tree, a search, a form, history and CSV) is
+where a resource starts, not where it has to end. A package can add its own
+components to it, replace it, or add pages of its own, and write them as it
+likes: they are Phoenix LiveView components, with the proxy's look a
+function call away. The contract is the `alternera_resource_ui` package:
+
+```elixir
+# mix.exs
+{:alternera_resource_ui, path: "../alternera_resource_ui"},
+{:lazy_html, ">= 0.1.0", only: :test}
+```
+
+### What a resource declares
+
+```elixir
+alternera_resource do
+  label "VAT codes"
+  list_fields [:code, :rate, :active]
+
+  ui do
+    cell :active, MyPackage.UI.ActiveCell
+    panel :usage, "Usage", MyPackage.UI.UsagePanel,
+      description: "Where the code is used."
+
+    action :deactivate, "Deactivate" do
+      run :deactivate
+      confirm "The code stays in the history but stops being offered."
+      description "Stops offering the code without deleting it."
+      visible {__MODULE__, :active?}
+    end
+
+    action :recalculate, "Recalculate" do
+      on :resource
+      handler MyPackage.UI.Recalculate
+      description "Recomputes the rates from the source."
+      argument :as_of, :date, allow_nil?: false
+    end
+  end
+end
+```
+
+| Declaration | Written as | Where it shows |
+|---|---|---|
+| `screen M` | `use AlterneraProxy.Resource.UI, :surface` | in place of the generated table, tree and search |
+| `cell :field, M` | `use AlterneraProxy.Resource.UI, :slot` (`render/1` gets `value`, `record`, `field`, `ctx`; plain HTML, no LiveComponent) | the field's column, and the expanded row; a cell that raises is logged and the generated text shows instead |
+| `panel :id, "Label", M, description:` | `use AlterneraProxy.Resource.UI, :component` (gets `record`, `ctx`) | the expanded row, mounted only once the row is open |
+| `action :id, "Label" do … end` | an Ash action (`run :name`) or a handler (`handler M`, `use AlterneraProxy.Resource.UI, :handler`) | the toolbar (`on :resource`), each record's menu (`on :record`, the default, and `on :selection`), and **Label (N)** for every record the search matches (`on :selection`) |
+
+A domain declares a page of its own:
+
+```elixir
+alternera_ui do
+  page :overview, "Finance overview", MyPackage.UI.OverviewPage,
+    description: "How many records each resource holds."
+end
+```
+
+served at `/resources/<package id>/pages/<page id>` and linked under the
+package on the Resources page. A page and a screen are the same thing to
+write: a *surface*.
+
+A view and a Workbench item:
+
+| Declaration | Written as | Where it shows |
+|---|---|---|
+| `view :id, "Label", M, icon:, description:, limit:` | `use AlterneraProxy.Resource.UI, :component` (gets `records`, `count`, `truncated?`, `ctx`) | a button beside Table and Tree; the URL keeps it as `view=<id>`. It gets the records the search matches, up to `limit` (500); the page says when there are more. `:table` and `:tree` are the page's own and refused as ids |
+| `workbench_item :id, "Label", M, description:` (in `ui`, or in the domain's `alternera_ui`) | `use AlterneraProxy.Resource.UI, :surface` | a Workbench tab, opened from a button in the resource's toolbar (or under the package on the Resources page) or from a component with `UI.open(ctx, {:workbench, :id, arg})` |
+
+The finance package has three views (VAT codes **By country** and
+**Rates**, units **By base unit**) and a Workbench item, the **Unit
+converter**, which the units' By base unit view opens on a unit.
+
+A Workbench item may implement `load(arg, ctx)` (`{:ok, state}`, given to
+the component as `state`; `{:error, message}` opens nothing), `title(state)`
+(the tab's title) and `request_close(state)` (`{:ask, question}` keeps the
+tab open with the question), from `AlterneraProxy.Resource.UI.Surface`. Its
+`put_params` go into the tab and the key a reload opens. It needs the
+Workbench on; without it the buttons are not shown and `UI.open` says so.
+
+The `ui` section also takes `field :attribute, M` (a form input) and
+`form M` (the whole record form); the contract checks them, but the proxy
+does not draw them yet.
+
+The SDK refuses at compile time a cell or field that names no public
+attribute, two declarations with one id, an action with both or neither of
+`run` and `handler`, a `run` action with `argument`s (they come from the Ash
+action), and a `run` Ash action of the wrong type (`:create` or a generic
+action for `on :resource`, `:update` or `:destroy` for a record). A module
+of the wrong kind, or one that is not there, is refused when the proxy
+boots, and by the contract kit's `resource_ui_contract` in your tests.
+
+### The context
+
+Every component gets `ctx`, an `AlterneraProxy.Resource.UI.Context`: the
+tenant, the actor, the package, the resource (nil on a page), the viewer's
+time zone, whether the viewer may write (`can_write?`) and where the
+component is mounted. The host builds it from the session, never from a
+client's parameters. The actor is opaque: pass it on, never match on it.
+
+Read and write through `AlterneraProxy.Resource.UI.Records` (`list`, `all`,
+`get`, `create`, `update`, `delete`, `versions`, `restore`): the Resources page's
+own way, so the policies decide, the history records the change and a
+cached resource drops its key. Ash directly, with
+`AlterneraProxy.Resource.UI.opts(ctx)`, is as allowed and reaches what those
+do not. A package domain authorises every call: `authorize?: false` raises,
+so a component cannot step round the policies by accident. Work on the
+system's behalf takes `system_opts(ctx)`; use it for what the viewer did not
+ask for, never to get past a refusal. `can_write?` only hides controls; the
+policies decide at the write.
+
+`list` reads one page (at most 200 records). `all` reads every record a page
+at a time, up to `max:` (1000 by default), and answers `truncated?: true`
+when there are more: say so on screen rather than leave the rest out unsaid,
+as the finance package's Overview page and Conversions panel do.
+
+### Surfaces
+
+A surface is a LiveComponent that gets `id` (its root element's id),
+`prefix` (put it before every id it draws), `ctx`, `params` and `arg`. A
+LiveComponent cannot take messages or own the URL, so it asks the host:
+
+| Call | Does |
+|---|---|
+| `UI.put_params(ctx, map)` | keeps the map in the URL (as `ui_<key>`, beside the generated page's search, sort and page, which stay); it comes back as `params`, every value a string. A value is a string, a number, an atom or nil; anything else raises in the component |
+| `UI.flash(ctx, kind, text)` | the app's toast, `:info`, `:success`, `:warning` or `:error` |
+| `UI.subscribe(socket, topic)` / `UI.broadcast(ctx, topic, message)` | messages between the package's components, scoped to the package and the tenant, on every node; one arrives once, at each component that subscribed (pass its own `socket`), through `update/2` as `%{message: {topic, message}}`, until the reader leaves the page |
+| `UI.set_title(ctx, text)` | the page's title |
+| `UI.records_changed(ctx)` | the generated table reloads |
+| `UI.open(ctx, {:resource, module} \| {:page, id})` | navigates there |
+
+### Actions
+
+An action with `run` runs that Ash action with the viewer's context; its
+dialog asks for the action's public arguments and the attributes it
+accepts. An action with `handler` calls `handle_action(id, target, input,
+ctx)` with the `argument`s it declares, cast to their types, and answers
+`{:ok, message}`, `{:ok, message, download: {name, iodata}}` or
+`{:error, message}`. It runs in a task of its own, so a slow call does not
+hold the page; what it asks of the host meanwhile (`UI.flash/3`,
+`UI.open/2`) reaches the page when it is done. `target` is `:resource`, `{:record, record}` or
+`{:selection, records}`; a selection runs the action once per record, so
+each gets its own policy check and version, and the toast names the
+records that failed. A `confirm` question and any input go in one dialog.
+On one record (`{:record, record}`) the dialog starts from the record's
+values for the inputs that are its attributes; for a `run` action an input
+the reader empties is passed as nil, so the action clears it. On a
+selection the inputs start blank, and a blank one leaves each record's
+value as it is. If the reader moves to another resource while the dialog is
+open, it closes; a run still going finishes and reports its toast there.
+An action is offered only to a viewer who may write, unless it says
+`read_only true`, which only a `handler` action that changes nothing may
+say; `visible {M, :fun}` decides per record.
+
+Buttons of your own run an action through the same dialog:
+`<.action_button ctx={@ctx} action={:deactivate} record={record}>` or
+`<.actions ctx={@ctx} on="record" record={record} />`, which offers the
+`on :selection` actions too, on that record alone, as the record's menu does.
+
+### Look
+
+`use AlterneraProxy.Resource.UI` imports `AlterneraProxy.UIKit` (`icon`,
+`callout`, `badge`, `copy_button`, `disclosure`) and
+`AlterneraProxy.Resource.UI.Components` (`button`, `card`, `empty`,
+`value`, `record_table`, `actions`, `action_button`). The `alternera-*`
+classes of the proxy's stylesheet (`alternera-card`, `alternera-btn`,
+`alternera-table`, `alternera-input`, `alternera-segmented`) work in your
+markup: `mix alternera.plugin_assets` adds a resource package's sources to
+the Tailwind build. A status message is a `<.callout>`, never a tinted
+block; an outcome says itself in words, not in colour alone.
+
+### Testing it
+
+```elixir
+# test/test_helper.exs
+AlterneraProxy.Resource.Test.start_database!(MyPackage)
+AlterneraProxy.Resource.UI.Test.start!()
+ExUnit.start()
+```
+
+```elixir
+use AlterneraProxy.Resource.UI.Test
+
+resource_ui_contract MyPackage
+
+test "the overview picks a country", %{tenant: tenant} do
+  ctx = ui_ctx(tenant, AlterneraProxy.Resource.Test.Host.actor([tenant]), package: "my")
+  {:ok, view, _html} = live_ui(MyPackage.UI.OverviewPage, ctx)
+  view |> element("#subject-country-SE") |> render_click()
+  assert_receive {:resource_ui, {:put_params, %{"country" => "SE"}}}
+end
+```
+
+`live_ui/3` mounts a component in a harness that plays the host: the
+component's id is `subject`, toasts are drawn in `#harness-flash`, and every
+request to the host reaches the test as `{:resource_ui, request}`.
+`run_ui_action/5` runs a declared action without the dialog. The finance
+package is a worked example of each kind.
 
 ## Migrations
 
@@ -324,5 +532,8 @@ row counts, and can drop it there by typing its id.
 - **Stable:** `use AlterneraProxy.Resource` and `use AlterneraProxy.Resource.Domain`,
   the `alternera_resource` options, the contract kit, and what the proxy
   builds from a definition.
+- **Provisional:** the UI contract (`alternera_resource_ui`, the `ui` and
+  `alternera_ui` sections), at version 1 while the proxy grows the kinds it
+  draws; a component checks `AlterneraProxy.Resource.UI.version/0`.
 - **Provisional:** `AlterneraProxy.Resource.Host` and the SDK's modules
   under it, which the proxy implements and a package does not call.

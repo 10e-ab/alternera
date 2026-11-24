@@ -1503,6 +1503,13 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    tool :list_resource_changes, AlterneraProxy.Mcp.ResourceTools, :list_resource_changes do
+      description """
+      Who changed which records of a resource and when, newest first: `action`, `at`, `by`,
+      `changes` (field to from/to). `id` or `key` for one record; `since` (ISO 8601); `limit`.
+      """
+    end
+
     # Pipeline store tools (spec 062)
     tool :list_stores, AlterneraProxy.Mcp.StoreTools, :list_stores do
       description """

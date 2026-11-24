@@ -175,7 +175,7 @@ apply the rest, as described under
 
 ### Reading and editing resources [pro]
 
-Six tools work with the records of [resources](resources.md), each
+Seven tools work with the records of [resources](resources.md), each
 resource named `<package>.<resource>` (`finance.currency`):
 
 - `list_resources` lists the resources this installation has, with their
@@ -188,6 +188,11 @@ resource named `<package>.<resource>` (`finance.currency`):
   `delete_resource_record` take a record's `id` or its `key`, the value of
   the resource's lookup key; `create_resource_record` and
   `update_resource_record` take the `fields` to set.
+- `list_resource_changes` lists what changed in a resource's records,
+  newest first: each change's record, action, time, who made it and each
+  field's old and new value, as **History** shows them. Give `id` or `key`
+  for one record (a deleted record by its `id`), `since` (a date or date
+  and time) for recent changes only, and `limit` (at most 200).
 
 A resource's definition says which of these actions MCP may run; any other
 is refused with `not_exposed`, which names what the resource does allow.
@@ -195,7 +200,7 @@ A refused write names each field and its error, and a delete while other
 records refer to the record is refused with `restricted`, naming them. The
 tools work in the session's tenant: any role reads, writing needs
 `tenant_admin`. Without the `resources` gate, or with no resource package
-in the build, the six tools are not listed.
+in the build, the seven tools are not listed.
 
 ### Changing tenant settings
 

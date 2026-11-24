@@ -2512,7 +2512,11 @@ checks. Any other message is offered to the drawn tabs (the focused
 pane's first) and then the rest. On a page an editor has no `host_tag`
 and sends as before. A tab drawn joins its editing session; switching,
 moving it out of sight, closing or minimising leaves it
-(`Item.deactivate/1`) and keeps the draft.
+(`Item.deactivate/1`) and keeps the draft. An item that shares something
+between its tabs implements `Item.deactivate/2` instead, which also gets
+the tabs open after the change; `WorkbenchLive` takes it when an item has
+it (a resource UI tab leaves a PubSub topic only when no other tab hears
+it).
 
 [[workbench-called-drafts]]
 A preview runs the unsaved drafts of the pipelines it calls, and of the
@@ -2628,6 +2632,12 @@ Every write broadcasts `{:reverse_sites_changed, tenant_id}` on
 `"reverse_sites:<tenant_id>"` (`ReverseSiteForm.broadcast_changed/1`), and
 `TenantShowLive` reloads the site list when its Sites page is the one
 shown.
+
+A resource package's own Workbench item (`Workbench.ResourceUiItem`, keys
+`"resource-ui:<tenant id>:<owner>:<item id>"`) hosts a package's surface
+and answers what it asks of its host from `handle_info/3`; the plugins
+book describes it
+(xref:plugins.adoc#resource-ui-workbench[Workbench items]).
 
 A stored JSON Schema's editor (`Workbench.SchemaItem`) follows it under
 `schema:<tenant id>:<schema id>` and `schema:<tenant id>:new:<namespace>`

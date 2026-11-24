@@ -25,6 +25,15 @@ defmodule AlterneraProxy.Resource.Domain do
     needs `title`, `section: Resource packages`, `order`, `summary` and
     `verified`; the proxy appends a reference generated from the
     resources, and gates the page with the resources licence.
+  - `:authorize`: whether a call on the package's resources may skip their
+    policies. `:always` (the default): every call is authorised, and a call
+    that passes `authorize?: false` is refused with
+    `Ash.Error.Forbidden.DomainRequiresAuthorization`, so the policies
+    decide whoever calls, the package's own UI included. `:by_default`:
+    Ash's default, a call is authorised unless it says `authorize?: false`,
+    for a package whose own code does work on the system's behalf. Work
+    for the system under `:always` passes the system actor,
+    `%{system: true}`, which the policy prefix lets through.
 
   `use` expands to `use Ash.Domain` with `AshJsonApi.Domain` and
   `AshPaperTrail.Domain` and defines `__resource_package__/0`. The version
@@ -37,6 +46,7 @@ defmodule AlterneraProxy.Resource.Domain do
     id = Keyword.fetch!(opts, :id)
     sdk = Keyword.get(opts, :sdk, AlterneraProxy.Resource.sdk_version())
     docs = Keyword.get(opts, :docs)
+    authorize = Keyword.get(opts, :authorize, :always)
 
     unless AlterneraProxy.Resource.valid_id?(id) do
       raise ArgumentError,
@@ -47,9 +57,16 @@ defmodule AlterneraProxy.Resource.Domain do
       raise ArgumentError, "#{inspect(__CALLER__.module)}: sdk must be a positive integer"
     end
 
+    unless authorize in [:always, :by_default] do
+      raise ArgumentError,
+            "#{inspect(__CALLER__.module)}: authorize must be :always or :by_default, got " <>
+              inspect(authorize)
+    end
+
     {docs, docs_path} = read_docs(docs, __CALLER__)
 
-    {extensions, rest} = Keyword.pop(Keyword.drop(opts, [:id, :sdk, :docs]), :extensions, [])
+    {extensions, rest} =
+      Keyword.pop(Keyword.drop(opts, [:id, :sdk, :docs, :authorize]), :extensions, [])
 
     ash_opts =
       Keyword.merge([validate_config_inclusion?: false], rest)
@@ -61,7 +78,7 @@ defmodule AlterneraProxy.Resource.Domain do
         )
       )
 
-    package = %{id: id, sdk: sdk, docs: docs}
+    package = %{id: id, sdk: sdk, docs: docs, authorize: authorize}
 
     # A change to the page recompiles the domain.
     external = if docs_path, do: quote(do: @external_resource(unquote(docs_path)))
@@ -70,6 +87,10 @@ defmodule AlterneraProxy.Resource.Domain do
       unquote(external)
 
       use Ash.Domain, unquote(ash_opts)
+
+      authorization do
+        authorize unquote(authorize)
+      end
 
       @doc false
       def __resource_package__, do: unquote(Macro.escape(package))

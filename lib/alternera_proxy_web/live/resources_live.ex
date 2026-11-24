@@ -5,6 +5,9 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
     * `/resources` (`:index`) lists the hosted resources (`Resources.Registry`)
       grouped by package, each with its number of records.
+    * `/resources/:package/pages/:page` (`:page`) shows a page a package
+      declares in its domain (`alternera_ui`), listed under its package on
+      the index.
     * `/resources/:resource` (`:show`, the full name `finance.currency`)
       shows a resource's records, the way the Search page shows traffic: a
       table of 50 a page (`ResourcesLive.Grid`) whose columns, order and
@@ -14,6 +17,16 @@ defmodule AlterneraProxyWeb.ResourcesLive do
       or an advanced query (`Resources.Query`), which can be saved
       (`ResourcesLive.Search`). All of it is kept in the URL. A resource with
       a `screen` shows that LiveComponent instead (`view/1`).
+
+  A package's own UI (`AlterneraProxy.Resource.UI`) runs here as its host:
+  the screen gets `ctx` (`ui_ctx/2`), `params` (kept in the URL as `ui_*`
+  keys) and `prefix`; what it asks of the host arrives as
+  `{:alternera_resource_ui, key, request}` in `handle_info/2`. The
+  resource's declared actions show as toolbar buttons (`on: :resource`), in
+  each record's menu (`on: :record` and `:selection`) and as **Run on
+  matching** (`on: :selection`, every record the search matches; a search
+  matching more than 5000 is refused); an `AlterneraProxy.Resource.UI.ActionRunner` asks for their input
+  and runs them.
 
   Every read and write goes through `Resources.Records` with the context
   `%{tenant_id, actor}`, so the resource's own policies decide in the end.
@@ -46,11 +59,17 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   import AlterneraProxyWeb.Search.TableLayoutComponents,
     only: [columns_button: 1, columns_modal: 1, save_columns_button: 1]
 
+  alias AlterneraProxy.Resource.Info
+  alias AlterneraProxy.Resource.UI.ActionRunner
+  alias AlterneraProxy.Resource.UI.Actions, as: UIActions
+  alias AlterneraProxy.Resource.UI.Context, as: UIContext
   alias AlterneraProxy.Resources.Host
   alias AlterneraProxy.Resources.Query
   alias AlterneraProxy.Resources.Records
   alias AlterneraProxy.Resources.Registry
+  alias AlterneraProxy.Resources.UIHost
   alias AlterneraProxyWeb.Components.VersionDiff
+  alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.ResourcesLive.Grid
   alias AlterneraProxyWeb.ResourcesLive.History
@@ -59,11 +78,17 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   alias AlterneraProxyWeb.ResourcesLive.Tree
   alias AlterneraProxyWeb.Search.TableLayouts
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
+  alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ResourceUiItem
+  alias Phoenix.HTML.Safe
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
   # A reference select lists at most this many target records.
   @reference_options 200
+
+  # A selection action run on every matching record takes at most this many.
+  @matching_limit 5000
 
   @write_events ~w(new_record edit_record save_record delete_record restore_version
                    restore_deleted open_import preview_csv run_import)
@@ -131,6 +156,16 @@ defmodule AlterneraProxyWeb.ResourcesLive do
      |> assign(:tree_records, [])
      |> assign(:tree_expanded, MapSet.new())
      |> assign(:tree_truncated, false)
+     |> assign(:view_truncated, false)
+     |> assign(:ui_ctx, nil)
+     |> assign(:ui_params, %{})
+     |> assign(:ui_subscriptions, %{})
+     |> assign(:expanded_ids, MapSet.new())
+     |> assign(:package_page, nil)
+     |> assign(:package_pages, package_pages())
+     |> assign(:package_items, package_items())
+     |> assign(:workbench?, AlterneraProxy.Features.workbench_enabled?())
+     |> assign(:not_found, nil)
      |> reset_panels()
      |> allow_upload(:csv, accept: ~w(.csv), max_entries: 1, max_file_size: 5_000_000)}
   end
@@ -139,12 +174,71 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   def handle_params(params, _uri, socket) do
     case socket.assigns.live_action do
       :index ->
-        {:noreply,
-         socket |> assign(:entry, nil) |> assign(:page_title, "Resources") |> load_groups()}
+        {:noreply, index(socket, nil)}
+
+      :page ->
+        show_page(socket, params)
 
       :show ->
         show(socket, params)
     end
+  end
+
+  # The list of resources; `not_found` says what the URL named that is not
+  # here. It shows on the list itself, at that URL, rather than as a toast
+  # after a redirect: a bookmark opens the page with no socket to push one.
+  defp index(socket, not_found) do
+    socket
+    |> drop_ui_subscriptions()
+    |> assign(:entry, nil)
+    |> assign(:ui_ctx, nil)
+    |> assign(:package_page, nil)
+    |> assign(:not_found, not_found)
+    |> assign(:page_title, "Resources")
+    |> load_groups()
+  end
+
+  defp show_page(socket, %{"package" => package, "page" => page_id} = params) do
+    page =
+      socket.assigns.package_pages
+      |> Map.get(package, [])
+      |> Enum.find(&(to_string(&1.id) == page_id))
+
+    case page do
+      nil ->
+        Logger.warning("Resources page: unknown package page #{package}/#{page_id}")
+        {:noreply, index(socket, "There is no page #{page_id} in #{package}.")}
+
+      page ->
+        # A patch of the same page (its params) keeps what it subscribed to.
+        socket =
+          if socket.assigns.package_page == {package, page},
+            do: socket,
+            else: drop_ui_subscriptions(socket)
+
+        {:noreply,
+         socket
+         |> assign(:entry, nil)
+         |> assign(:not_found, nil)
+         |> assign(:package_page, {package, page})
+         |> assign(:ui_ctx, page_ctx(socket, package, page))
+         |> assign(:ui_params, ui_params(params))
+         |> assign(:page_title, page.label)}
+    end
+  end
+
+  # The Workbench items each hosted package declares, by package id.
+  defp package_items do
+    for domain <- Registry.domains(),
+        into: %{},
+        do: {domain.__resource_package__().id, Info.package_ui(domain).workbench_items}
+  end
+
+  # The pages each hosted package declares, by package id.
+  defp package_pages do
+    for domain <- Registry.domains(),
+        into: %{},
+        do: {domain.__resource_package__().id, Info.package_ui(domain).pages}
   end
 
   defp show(socket, %{"resource" => name} = params) do
@@ -152,10 +246,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
       nil ->
         Logger.warning("Resources page: unknown resource #{inspect(name)}")
 
-        {:noreply,
-         socket
-         |> put_flash(:error, "There is no resource #{name}")
-         |> push_navigate(to: page_path(socket, "/resources"))}
+        {:noreply, index(socket, "There is no resource #{name}.")}
 
       entry ->
         same? = socket.assigns.entry && socket.assigns.entry.name == entry.name
@@ -175,6 +266,9 @@ defmodule AlterneraProxyWeb.ResourcesLive do
         {:noreply,
          socket
          |> assign(:page_title, entry.label)
+         |> assign(:package_page, nil)
+         |> assign(:not_found, nil)
+         |> assign(:ui_params, ui_params(params))
          |> assign(:grid, grid)
          |> assign(
            :current_saved,
@@ -188,8 +282,11 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   # A resource opened: its fields, columns, layouts and saved searches.
   defp open_entry(socket, entry) do
     socket
+    |> drop_ui_subscriptions()
     |> reset_panels()
     |> assign(:entry, entry)
+    |> assign(:ui_ctx, ui_ctx(socket, entry))
+    |> assign(:expanded_ids, MapSet.new())
     |> assign(:grid, nil)
     |> assign(:target, Grid.layout_target(entry))
     |> assign(:fields, Query.fields(entry))
@@ -203,6 +300,212 @@ defmodule AlterneraProxyWeb.ResourcesLive do
       :saved_searches,
       Search.list(entry, socket.assigns.current_user, socket.assigns.tenant_id)
     )
+  end
+
+  # ---- A package's own UI ---------------------------------------------------
+
+  @doc """
+  The context a package's components get on this page for `entry`: the
+  session's tenant and user, never a client's parameters.
+  """
+  @spec ui_ctx(Phoenix.LiveView.Socket.t(), Registry.entry()) :: UIContext.t()
+  def ui_ctx(socket, entry) do
+    %UIContext{
+      tenant_id: socket.assigns.tenant_id,
+      actor: socket.assigns.current_user,
+      package_id: entry.package_id,
+      resource: UIContext.resource(entry.module),
+      timezone: socket.assigns.timezone,
+      path: href(socket.assigns.tenant_query, "/resources/#{entry.name}"),
+      key: {:resource_page, entry.name},
+      can_write?: socket.assigns.can_write,
+      licensed?: socket.assigns.licensed,
+      place: :page
+    }
+  end
+
+  defp page_ctx(socket, package, page) do
+    %UIContext{
+      tenant_id: socket.assigns.tenant_id,
+      actor: socket.assigns.current_user,
+      package_id: package,
+      resource: nil,
+      timezone: socket.assigns.timezone,
+      path: href(socket.assigns.tenant_query, page_url(package, page)),
+      key: {:package_page, package, page.id},
+      can_write?: socket.assigns.can_write,
+      licensed?: socket.assigns.licensed,
+      place: :page
+    }
+  end
+
+  @doc false
+  def page_url(package, page), do: "/resources/#{package}/pages/#{page.id}"
+
+  @doc false
+  def page_dom_id(package, page), do: "resource-page-#{package}-#{page.id}"
+
+  # A screen's params live in the URL as `ui_<name>` keys.
+  defp ui_params(params) do
+    for {"ui_" <> name, value} <- params, into: %{}, do: {name, value}
+  end
+
+  # The URL's `ui_<name>` keys for `params`; a blank value is left out.
+  defp ui_query(params) do
+    for {k, v} <- params, v not in [nil, ""], into: %{}, do: {"ui_" <> k, to_string(v)}
+  end
+
+  @impl true
+  def handle_info({:alternera_resource_ui, key, request}, socket) do
+    case {socket.assigns.ui_ctx, request} do
+      {%{key: ^key}, _request} ->
+        {:noreply, ui_request(socket, request)}
+
+      # A toast says what an action that ran for the resource before
+      # finished as: the reader sees it whatever the page shows now.
+      {_other, {:flash, kind, message}} ->
+        {:noreply, notify(socket, kind, message)}
+
+      _other ->
+        Logger.warning(
+          "Resources page: dropped #{inspect(request)} from #{inspect(key)}, which is not mounted"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # Only the components that subscribed to the topic hear it.
+  def handle_info({:alternera_resource_ui_broadcast, topic, message}, socket) do
+    for cid <- Map.get(socket.assigns.ui_subscriptions, topic, []),
+        do: send_update(cid, message: message)
+
+    {:noreply, socket}
+  end
+
+  # On the generated page the URL also holds the search, sort and page,
+  # which the new params join rather than replace.
+  defp ui_request(socket, {:put_params, params}) do
+    ui = ui_query(params)
+
+    {base, query} =
+      case socket.assigns do
+        %{package_page: {package, page}} ->
+          {page_url(package, page), ui}
+
+        %{entry: entry, grid: nil} ->
+          {"/resources/#{entry.name}", ui}
+
+        %{entry: entry, grid: grid} ->
+          {"/resources/#{entry.name}", Map.merge(Grid.to_params(entry, grid), ui)}
+      end
+
+    push_patch(socket, to: page_path(socket, base, query))
+  end
+
+  defp ui_request(socket, {:flash, kind, message}), do: notify(socket, kind, message)
+
+  # One PubSub subscription per topic, however many components (or how
+  # often) ask; each component that asked is a recipient.
+  defp ui_request(socket, {:subscribe, topic, cid}) do
+    subscriptions = socket.assigns.ui_subscriptions
+
+    result =
+      if Map.has_key?(subscriptions, topic), do: :ok, else: UIHost.subscribe(topic)
+
+    case result do
+      :ok ->
+        recipients = subscriptions |> Map.get(topic, MapSet.new()) |> MapSet.put(cid)
+        assign(socket, :ui_subscriptions, Map.put(subscriptions, topic, recipients))
+
+      {:error, error} ->
+        Logger.error("Resources page: subscribing to #{topic} failed: #{inspect(error)}")
+        NotificationHelpers.notify_error(socket, "Live updates could not start")
+    end
+  end
+
+  defp ui_request(socket, {:set_title, title}), do: assign(socket, :page_title, title)
+  defp ui_request(%{assigns: %{entry: nil}} = socket, :records_changed), do: socket
+  defp ui_request(socket, :records_changed), do: reload(socket)
+
+  defp ui_request(socket, {:open, {:page, page_id}}) do
+    package = socket.assigns.ui_ctx.package_id
+
+    case Enum.find(Map.get(socket.assigns.package_pages, package, []), &(&1.id == page_id)) do
+      nil -> NotificationHelpers.notify_error(socket, "That page does not exist")
+      page -> push_navigate(socket, to: page_path(socket, page_url(package, page)))
+    end
+  end
+
+  defp ui_request(socket, {:open, {:resource, module}}) do
+    case Enum.find(Registry.all(), &(&1.module == module)) do
+      nil -> NotificationHelpers.notify_error(socket, "That resource is not hosted here")
+      entry -> push_navigate(socket, to: page_path(socket, "/resources/#{entry.name}"))
+    end
+  end
+
+  # A Workbench item of the resource or its package, in the key's tenant.
+  defp ui_request(socket, {:open, {:workbench, item_id, arg}}) do
+    with {:ok, key} <- ResourceUiItem.key_for(socket.assigns.ui_ctx, item_id, arg),
+         :ok <- Workbench.open(socket, key, tenant: :key) do
+      socket
+    else
+      :error ->
+        Logger.warning("Resources page: no Workbench item #{inspect(item_id)} to open")
+        NotificationHelpers.notify_error(socket, "That Workbench item does not exist")
+
+      {:error, :not_running} ->
+        Logger.warning("Resources page: no Workbench on the page to open #{inspect(item_id)} in")
+        NotificationHelpers.notify_error(socket, "Turn the Workbench on to open this")
+    end
+  end
+
+  defp ui_request(socket, {:open, target}) do
+    Logger.warning("Resources page: cannot open #{inspect(target)} yet")
+    NotificationHelpers.notify_error(socket, "This page cannot open that")
+  end
+
+  defp ui_request(socket, request) do
+    Logger.warning(
+      "Resources page: unknown request from a package component: #{inspect(request)}"
+    )
+
+    socket
+  end
+
+  # The reader left the page or the resource: its components are gone.
+  defp drop_ui_subscriptions(socket) do
+    for topic <- Map.keys(socket.assigns.ui_subscriptions), do: UIHost.unsubscribe(topic)
+    assign(socket, :ui_subscriptions, %{})
+  end
+
+  # A toast, as the rest of the app shows one.
+  defp notify(socket, :success, message), do: NotificationHelpers.notify_success(socket, message)
+  defp notify(socket, :warning, message), do: NotificationHelpers.notify_warning(socket, message)
+  defp notify(socket, :error, message), do: NotificationHelpers.notify_error(socket, message)
+  defp notify(socket, _info, message), do: NotificationHelpers.notify_info(socket, message)
+
+  # Every record the search matches, for a selection action:
+  # `{:too_many, count}` past @matching_limit, rather than a part of them.
+  defp matching_records(socket) do
+    %{entry: entry, grid: grid} = socket.assigns
+
+    with {:ok, opts} <- Grid.search_opts(entry, ctx(socket), grid) do
+      Enum.reduce_while(Stream.iterate(0, &(&1 + 200)), {:ok, []}, fn offset, {:ok, acc} ->
+        case Records.list(entry, ctx(socket), opts ++ [limit: 200, offset: offset]) do
+          {:ok, %{count: count}} when count > @matching_limit ->
+            {:halt, {:too_many, count}}
+
+          {:ok, %{records: records, count: count}} ->
+            acc = acc ++ records
+            done? = records == [] or length(acc) >= count
+            {if(done?, do: :halt, else: :cont), {:ok, acc}}
+
+          {:error, _logged} = error ->
+            {:halt, error}
+        end
+      end)
+    end
   end
 
   # ---- Loading -------------------------------------------------------------
@@ -251,7 +554,8 @@ defmodule AlterneraProxyWeb.ResourcesLive do
       list_error: error,
       tree_groups: [],
       tree_records: [],
-      tree_truncated: false
+      tree_truncated: false,
+      view_truncated: false
     )
   end
 
@@ -263,6 +567,8 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
       socket =
         assign(socket, records: records, count: count, ref_labels: ref_labels, list_error: nil)
+
+      socket = assign(socket, :view_truncated, count > length(records))
 
       if grid.view == :tree do
         group_fields = Enum.map(grid.group_by, &String.to_existing_atom/1)
@@ -286,8 +592,9 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     end
   end
 
-  # A page of the table, or up to `Tree.limit/0` records for the tree, read
-  # a page of `Records.list/3`'s largest at a time.
+  # A page of the table, or up to `Tree.limit/0` records for the tree (a
+  # declared view's own `limit` for it), read a page of `Records.list/3`'s
+  # largest at a time.
   defp read_records(socket, entry, %{view: :table} = grid, opts) do
     case Records.list(entry, ctx(socket), opts ++ Grid.page_opts(grid)) do
       {:ok, %{records: records, count: count}} -> {:ok, records, count}
@@ -295,13 +602,19 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     end
   end
 
-  defp read_records(socket, entry, %{view: :tree}, opts) do
+  defp read_records(socket, entry, %{view: :tree}, opts),
+    do: read_up_to(socket, entry, opts, Tree.limit())
+
+  defp read_records(socket, entry, %{view: {:view, _id}} = grid, opts),
+    do: read_up_to(socket, entry, opts, Grid.custom_view(entry, grid).limit)
+
+  defp read_up_to(socket, entry, opts, limit) do
     Enum.reduce_while(Stream.iterate(0, &(&1 + 200)), {:ok, [], 0}, fn offset, {:ok, acc, _} ->
       case Records.list(entry, ctx(socket), opts ++ [limit: 200, offset: offset]) do
         {:ok, %{records: records, count: count}} ->
           acc = acc ++ records
-          done? = records == [] or length(acc) >= min(count, Tree.limit())
-          {if(done?, do: :halt, else: :cont), {:ok, Enum.take(acc, Tree.limit()), count}}
+          done? = records == [] or length(acc) >= min(count, limit)
+          {if(done?, do: :halt, else: :cont), {:ok, Enum.take(acc, limit), count}}
 
         {:error, _logged} = error ->
           {:halt, error}
@@ -372,9 +685,12 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     {:noreply, patch_grid(socket, Grid.parse(entry, params))}
   end
 
+  # Table, Tree or a view the package declares (`view=<id>`, which Grid
+  # reads back only for a declared view).
   defp event("set_view_mode", %{"mode" => mode}, socket) do
-    view = if mode == "tree", do: :tree, else: :table
-    {:noreply, patch_grid(socket, %{socket.assigns.grid | view: view, page: 1})}
+    %{entry: entry, grid: grid} = socket.assigns
+    view = Grid.parse(entry, %{"view" => mode}).view
+    {:noreply, patch_grid(socket, %{grid | view: view, page: 1})}
   end
 
   # The simple search
@@ -809,6 +1125,57 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
   defp event("close_import", _params, socket), do: {:noreply, assign(socket, :import, nil)}
 
+  # A resource with panels expands its rows on the server, so a panel
+  # mounts (and reads) only for the rows open.
+  defp event("toggle_expand", %{"id" => id}, socket) do
+    expanded = socket.assigns.expanded_ids
+
+    expanded =
+      if MapSet.member?(expanded, id),
+        do: MapSet.delete(expanded, id),
+        else: MapSet.put(expanded, id)
+
+    {:noreply, assign(socket, :expanded_ids, expanded)}
+  end
+
+  # The runner checks who may run the action, as it does for every button.
+  defp event("run_on_matching", %{"action" => action_id}, socket) do
+    action =
+      Enum.find(socket.assigns.entry.ui.actions, &(to_string(&1.id) == action_id))
+
+    with %{on: :selection} <- action,
+         {:ok, [_ | _] = records} <- matching_records(socket) do
+      send_update(ActionRunner,
+        id: "resource-action-runner",
+        run: {action.id, {:selection, records}}
+      )
+
+      {:noreply, socket}
+    else
+      {:ok, []} ->
+        {:noreply, NotificationHelpers.notify_error(socket, "No records match the search")}
+
+      {:too_many, count} ->
+        Logger.warning(
+          "Resources page: #{action_id} on #{count} matching records refused, past #{@matching_limit}"
+        )
+
+        {:noreply,
+         NotificationHelpers.notify_error(
+           socket,
+           "The search matches #{count} records; narrow it to at most #{@matching_limit}"
+         )}
+
+      {:error, error} ->
+        Logger.warning("Resources page: reading the matching records failed: #{inspect(error)}")
+        {:noreply, NotificationHelpers.notify_error(socket, "The search could not run")}
+
+      _not_selection ->
+        Logger.warning("Resources page: #{inspect(action_id)} is not an action on a selection")
+        {:noreply, NotificationHelpers.notify_error(socket, "No such action")}
+    end
+  end
+
   defp event(event, params, socket) do
     Logger.warning("Resources page: ignoring #{inspect(event)} (#{inspect(params)})")
     {:noreply, socket}
@@ -819,9 +1186,9 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   defp patch_grid(socket, grid) do
     entry = socket.assigns.entry
 
-    push_patch(socket,
-      to: page_path(socket, "/resources/#{entry.name}", Grid.to_params(entry, grid))
-    )
+    # A panel's own state (`ui_*`) stays through a sort, a page or a search.
+    query = entry |> Grid.to_params(grid) |> Map.merge(ui_query(socket.assigns.ui_params))
+    push_patch(socket, to: page_path(socket, "/resources/#{entry.name}", query))
   end
 
   defp page_path(socket, base, params \\ %{}), do: href(socket.assigns.tenant_query, base, params)
@@ -1027,8 +1394,12 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
   attr :groups, :list, required: true
   attr :tenant_query, :map, required: true
+  attr :package_pages, :map, required: true
+  attr :package_items, :map, required: true
+  attr :tenant_id, :string, required: true
+  attr :workbench?, :boolean, required: true
 
-  # The hosted resources, a card per package.
+  # The hosted resources, a card per package, with the package's own pages.
   defp resource_index(assigns) do
     ~H"""
     <div id="resource-index" class="space-y-6">
@@ -1041,6 +1412,40 @@ defmodule AlterneraProxyWeb.ResourcesLive do
       </p>
       <div :for={group <- @groups} id={"resource-package-#{group.package_id}"}>
         <.alternera_section title={group.package_id} padding="compact">
+          <ul
+            :if={
+              Map.get(@package_pages, group.package_id, []) != [] or
+                (@workbench? and Map.get(@package_items, group.package_id, []) != [])
+            }
+            id={"resource-package-pages-#{group.package_id}"}
+            class="flex flex-wrap gap-2 mb-3"
+          >
+            <li :for={page <- Map.get(@package_pages, group.package_id, [])}>
+              <.link
+                id={"resource-page-link-#{group.package_id}-#{page.id}"}
+                navigate={href(@tenant_query, page_url(group.package_id, page))}
+                title={page.description}
+                class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+              >
+                <.icon name="hero-squares-2x2" class="w-4 h-4 mr-1" /> {page.label}
+              </.link>
+            </li>
+            <%!-- The package's Workbench items open as tabs (the Workbench
+                  hook takes `data-workbench-open`). --%>
+            <li :for={
+              item <- if(@workbench?, do: Map.get(@package_items, group.package_id, []), else: [])
+            }>
+              <button
+                type="button"
+                id={"resource-item-link-#{group.package_id}-#{item.id}"}
+                data-workbench-open={ResourceUiItem.key(@tenant_id, group.package_id, item.id)}
+                title={item.description}
+                class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+              >
+                <.icon name="hero-rectangle-stack" class="w-4 h-4 mr-1" /> {item.label}
+              </button>
+            </li>
+          </ul>
           <table class="alternera-table text-sm">
             <thead>
               <tr>
@@ -1076,15 +1481,68 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
   attr :entry, :map, required: true
   attr :record, :any, required: true
+  attr :field, :atom, required: true
+  attr :ref_labels, :map, required: true
+  attr :ui_ctx, UIContext, required: true
+
+  # A field's value: the package's own cell component when it declares one
+  # for the field, else the generated text.
+  defp resource_cell(assigns) do
+    case Map.get(assigns.entry.ui.cells, assigns.field) do
+      nil ->
+        ~H"{Grid.cell(@record, @field, @ref_labels)}"
+
+      module ->
+        cell = %{
+          value: Map.get(assigns.record, assigns.field),
+          record: assigns.record,
+          field: assigns.field,
+          ctx: assigns.ui_ctx
+        }
+
+        case render_cell(module, cell) do
+          {:ok, html} ->
+            assigns = assign(assigns, :html, html)
+            ~H"{@html}"
+
+          :error ->
+            ~H"{Grid.cell(@record, @field, @ref_labels)}"
+        end
+    end
+  end
+
+  # A package's cell, rendered here to HTML so that one that raises (on a
+  # template expression too) shows the generated text in its place, logged,
+  # instead of taking the page down. A cell is a function component: it
+  # draws plain HTML, never a LiveComponent.
+  @doc false
+  def render_cell(module, cell) do
+    html = module.render(cell) |> Safe.to_iodata() |> IO.iodata_to_binary()
+    {:ok, Phoenix.HTML.raw(html)}
+  rescue
+    error ->
+      Logger.error(
+        "Resources page: cell #{inspect(module)} for #{inspect(cell.field)} raised: " <>
+          Exception.format(:error, error, __STACKTRACE__)
+      )
+
+      :error
+  end
+
+  attr :entry, :map, required: true
+  attr :record, :any, required: true
   attr :can_write, :boolean, required: true
 
   attr :prefix, :string,
     required: true,
     doc: "the ids' start: `record` in the table, `tree-record` in the tree"
 
-  # A record's Edit, History and Delete, in the table's row and the tree's.
+  attr :ui_ctx, UIContext, required: true
+
+  # A record's Edit, History and Delete, in the table's row and the tree's,
+  # and the actions its package declares for a record.
   defp record_actions(assigns) do
-    assigns = assign(assigns, :id, Map.get(assigns.record, Grid.primary_key(assigns.entry)))
+    assigns = with_record_actions(assigns)
 
     ~H"""
     <.actions_menu
@@ -1118,6 +1576,22 @@ defmodule AlterneraProxyWeb.ResourcesLive do
           <.icon name="hero-clock" class="w-4 h-4 mr-2" /> <span>History</span>
         </button>
       </:group>
+      <:group :if={@ui_actions != []}>
+        <button
+          :for={action <- @ui_actions}
+          type="button"
+          id={"#{@prefix}-ui-#{action.id}-#{@id}"}
+          phx-click="run"
+          phx-target={"#" <> ActionRunner.dom_id(@ui_ctx)}
+          phx-value-action={action.id}
+          phx-value-record={@id}
+          title={action.description}
+          class="alternera-menu-item"
+        >
+          <.icon name={action.icon || "hero-bolt"} class="w-4 h-4 mr-2" />
+          <span>{action.label}</span>
+        </button>
+      </:group>
       <:group :if={@can_write}>
         <button
           type="button"
@@ -1134,12 +1608,93 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     """
   end
 
+  # The record's id and the package's actions offered on it.
+  defp with_record_actions(assigns) do
+    ui_actions =
+      for action <- assigns.entry.ui.actions,
+          action.on in [:record, :selection],
+          UIActions.offered?(action, assigns.record, assigns.ui_ctx),
+          do: action
+
+    assigns
+    |> assign(:id, Map.get(assigns.record, Grid.primary_key(assigns.entry)))
+    |> assign(:ui_actions, ui_actions)
+  end
+
+  attr :entry, :map, required: true
+  attr :record, :any, required: true
+  attr :can_write, :boolean, required: true
+  attr :ui_ctx, UIContext, required: true
+
+  # The same actions as the row's menu, as buttons across the top of an
+  # expanded record, where the reader is looking: the package's actions
+  # first, then Edit and History, Delete last.
+  defp record_action_bar(assigns) do
+    assigns = with_record_actions(assigns)
+
+    ~H"""
+    <div
+      id={"record-bar-#{@id}"}
+      class="flex flex-wrap items-center gap-2 mb-3"
+      role="toolbar"
+      aria-label={"Actions for #{Grid.key_of(@entry, @record)}"}
+      data-no-expand
+    >
+      <.alternera_button
+        :for={action <- @ui_actions}
+        id={"record-bar-ui-#{action.id}-#{@id}"}
+        variant="secondary"
+        size="sm"
+        phx-click="run"
+        phx-target={"#" <> ActionRunner.dom_id(@ui_ctx)}
+        phx-value-action={action.id}
+        phx-value-record={@id}
+        title={action.description}
+      >
+        <.icon name={action.icon || "hero-bolt"} class="w-4 h-4 mr-1" /> {action.label}
+      </.alternera_button>
+      <.alternera_button
+        :if={@can_write}
+        id={"record-bar-edit-#{@id}"}
+        variant="outline"
+        size="sm"
+        phx-click="edit_record"
+        phx-value-id={@id}
+      >
+        <.icon name="hero-pencil-square" class="w-4 h-4 mr-1" /> Edit
+      </.alternera_button>
+      <.alternera_button
+        id={"record-bar-history-#{@id}"}
+        variant="outline"
+        size="sm"
+        phx-click="show_history"
+        phx-value-id={@id}
+      >
+        <.icon name="hero-clock" class="w-4 h-4 mr-1" /> History
+      </.alternera_button>
+      <.alternera_button
+        :if={@can_write}
+        id={"record-bar-delete-#{@id}"}
+        variant="danger-outline"
+        size="sm"
+        class="ml-auto"
+        phx-click="delete_record"
+        phx-value-id={@id}
+        data-confirm={"Delete #{Grid.key_of(@entry, @record)}?"}
+      >
+        <.icon name="hero-trash" class="w-4 h-4 mr-1" /> Delete
+      </.alternera_button>
+    </div>
+    """
+  end
+
   attr :entry, :map, required: true
   attr :groups, :list, required: true
   attr :records, :list, required: true
   attr :expanded, :any, required: true
   attr :ref_labels, :map, required: true
   attr :can_write, :boolean, required: true
+  attr :ui_ctx, UIContext, required: true
   attr :depth, :integer, required: true
 
   # A level of the tree: its groups, each with a count and, open, the level
@@ -1186,6 +1741,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
           expanded={@expanded}
           ref_labels={@ref_labels}
           can_write={@can_write}
+          ui_ctx={@ui_ctx}
           depth={@depth + 1}
         />
       </div>
@@ -1206,7 +1762,13 @@ defmodule AlterneraProxyWeb.ResourcesLive do
         {Grid.cell(record, field, @ref_labels)}
       </span>
       <span class="ml-auto">
-        <.record_actions entry={@entry} record={record} can_write={@can_write} prefix="tree-record" />
+        <.record_actions
+          entry={@entry}
+          record={record}
+          can_write={@can_write}
+          ui_ctx={@ui_ctx}
+          prefix="tree-record"
+        />
       </span>
     </div>
     """

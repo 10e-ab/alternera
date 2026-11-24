@@ -21,6 +21,7 @@ defmodule AlterneraPluginEditor.MixProject do
   defp deps do
     [
       {:alternera_plugin_sdk, path: "../alternera_plugin_sdk"},
+      {:alternera_ui_kit, path: "../alternera_ui_kit"},
       {:phoenix_live_view, "~> 1.2.0"}
     ]
   end

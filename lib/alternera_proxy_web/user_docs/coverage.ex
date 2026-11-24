@@ -173,7 +173,7 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     page.(
       :resources,
       AlterneraProxyWeb.ResourcesLive,
-      "/resources and /resources/:resource",
+      "/resources, /resources/:resource and /resources/:package/pages/:page",
       :resources,
       "resources_live.html.heex"
     ),

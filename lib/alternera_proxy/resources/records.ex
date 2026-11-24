@@ -42,6 +42,7 @@ defmodule AlterneraProxy.Resources.Records do
   NimbleCSV.define(__MODULE__.CSV, separator: ",", escape: "\"")
 
   @max_limit 200
+  @system %{system: true}
   @default_limit 50
   @filter_ops ~w(eq not_eq contains gt gte lt lte)
 
@@ -197,9 +198,65 @@ defmodule AlterneraProxy.Resources.Records do
     entry.version_module
     |> Ash.Query.filter(version_source_id == ^record_id)
     |> Ash.Query.sort(version_inserted_at: :desc)
-    |> Ash.read(tenant: ctx.tenant_id, authorize?: false)
+    |> Ash.read(system_opts(ctx))
     |> log_error(entry, "versions")
   end
+
+  @doc """
+  The versions of a resource's records, newest first, at most `:limit`
+  (default 50): of the records `:record_ids` names (all when nil), written
+  at or after `:since` (a `DateTime`, all when nil). `{:ok, versions,
+  count}`, `count` the versions that match before the limit.
+  """
+  @spec changes(Registry.entry(), ctx(), keyword()) ::
+          {:ok, list(), non_neg_integer()} | {:error, term()}
+  def changes(entry, ctx, opts \\ []) do
+    query =
+      entry.version_module
+      |> filter_ids(opts[:record_ids])
+      |> filter_since(opts[:since])
+
+    with {:ok, count} <- Ash.count(query, system_opts(ctx)),
+         {:ok, versions} <-
+           query
+           |> Ash.Query.sort(version_inserted_at: :desc)
+           |> Ash.Query.limit(Keyword.get(opts, :limit, 50))
+           |> Ash.read(system_opts(ctx)) do
+      {:ok, versions, count}
+    else
+      {:error, error} -> logged(entry, "changes", error)
+    end
+  end
+
+  @doc """
+  The version of `record_id` written just before `version`, or nil when
+  `version` is its first.
+  """
+  @spec version_before(Registry.entry(), ctx(), term(), struct()) ::
+          {:ok, struct() | nil} | {:error, term()}
+  def version_before(entry, ctx, record_id, version) do
+    at = version.version_inserted_at
+    id = version.id
+
+    entry.version_module
+    |> Ash.Query.filter(
+      version_source_id == ^record_id and id != ^id and version_inserted_at <= ^at
+    )
+    |> Ash.Query.sort(version_inserted_at: :desc)
+    |> Ash.Query.limit(1)
+    |> Ash.read(system_opts(ctx))
+    |> case do
+      {:ok, [before]} -> {:ok, before}
+      {:ok, []} -> {:ok, nil}
+      {:error, error} -> logged(entry, "version_before", error)
+    end
+  end
+
+  defp filter_ids(query, nil), do: query
+  defp filter_ids(query, ids), do: Ash.Query.filter(query, version_source_id in ^ids)
+
+  defp filter_since(query, nil), do: query
+  defp filter_since(query, since), do: Ash.Query.filter(query, version_inserted_at >= ^since)
 
   @doc """
   The records deleted and not restored: for each, the version its delete
@@ -212,7 +269,7 @@ defmodule AlterneraProxy.Resources.Records do
            entry.version_module
            |> Ash.Query.filter(version_action_type == :destroy)
            |> Ash.Query.sort(version_inserted_at: :desc)
-           |> Ash.read(tenant: ctx.tenant_id, authorize?: false),
+           |> Ash.read(system_opts(ctx)),
          ids = destroys |> Enum.map(& &1.version_source_id) |> Enum.uniq(),
          {:ok, live} <- existing_ids(entry, ctx, ids) do
       {:ok,
@@ -231,7 +288,7 @@ defmodule AlterneraProxy.Resources.Records do
 
     entry.module
     |> Ash.Query.filter(^ref(pk) in ^ids)
-    |> Ash.read(tenant: ctx.tenant_id, authorize?: false)
+    |> Ash.read(system_opts(ctx))
     |> case do
       {:ok, records} -> {:ok, MapSet.new(records, &Map.get(&1, pk))}
       error -> error
@@ -493,7 +550,7 @@ defmodule AlterneraProxy.Resources.Records do
     other.module
     |> Ash.Query.filter(^ref(rel.source_attribute) == ^id)
     |> Ash.Query.limit(20)
-    |> Ash.read!(tenant: ctx.tenant_id, authorize?: false)
+    |> Ash.read!(system_opts(ctx))
   end
 
   defp record_key(entry, record),
@@ -586,7 +643,7 @@ defmodule AlterneraProxy.Resources.Records do
           else:
             target.module
             |> Ash.Query.filter(^ref(rel.destination_attribute) in ^ids)
-            |> Ash.read!(tenant: ctx.tenant_id, authorize?: false)
+            |> Ash.read!(system_opts(ctx))
             |> Enum.map(&{Map.get(&1, rel.destination_attribute), Map.get(&1, target.lookup_key)})
 
       {rel.name, Map.new(pairs)}
@@ -667,7 +724,7 @@ defmodule AlterneraProxy.Resources.Records do
         into: %{} do
       pairs =
         target.module
-        |> Ash.read!(tenant: ctx.tenant_id, authorize?: false)
+        |> Ash.read!(system_opts(ctx))
         |> Map.new(
           &{to_string(Map.get(&1, target.lookup_key)), Map.get(&1, rel.destination_attribute)}
         )
@@ -747,6 +804,12 @@ defmodule AlterneraProxy.Resources.Records do
   defp primary_key(entry), do: hd(ResourceInfo.primary_key(entry.module))
 
   defp ash_opts(ctx), do: [tenant: ctx.tenant_id, actor: ctx.actor]
+
+  # What the page reads beside the records the viewer asked for (versions,
+  # deleted records, the records that refer to one, reference keys), as the
+  # system: a package domain authorises every call (`authorize: :always`),
+  # so `authorize?: false` would be refused.
+  defp system_opts(ctx), do: [tenant: ctx.tenant_id, actor: @system]
 
   # An Ash error's `message` is a template (`must match the pattern
   # %{regex}`) whose values are in `vars`.

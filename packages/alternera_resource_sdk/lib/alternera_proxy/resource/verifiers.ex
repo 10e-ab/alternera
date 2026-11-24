@@ -13,6 +13,8 @@ defmodule AlterneraProxy.Resource.Verifiers do
   7. `PaperTrail`: the paper trail is on, in snapshot mode, with versions on destroy.
   8. `Cache`: `cache` is `false`, `true` or `[ttl_ms: n]` with n > 0.
   9. `TenantReferences`: every `belongs_to` is matched on `tenant_id`.
+  10. `UI`: the `ui` section names public attributes, unique ids and Ash
+      actions that fit what each action acts on.
 
   `AlterneraProxy.Resource.Transformers.Verify` runs them at compile time;
   `problems/1` runs them on a compiled resource, for the contract test kit.
@@ -30,7 +32,8 @@ defmodule AlterneraProxy.Resource.Verifiers do
     Verifiers.ListFields,
     Verifiers.PaperTrail,
     Verifiers.Cache,
-    Verifiers.TenantReferences
+    Verifiers.TenantReferences,
+    Verifiers.UI
   ]
 
   @doc "The rule modules, in order."

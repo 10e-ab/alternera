@@ -183,12 +183,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
   attr :fields, :list, default: nil
   slot :inner_block, required: true
 
-  # The group itself is the editor package's (`Plugin.Editor.disclosure/1`),
+  # The group itself is the UI kit's (`AlterneraProxy.UIKit.disclosure/1`),
   # so a package editor draws the same one; the presence chips are the
   # proxy's and go in its heading slot.
   def disclosure(assigns) do
     ~H"""
-    <AlterneraProxy.Plugin.Editor.disclosure
+    <AlterneraProxy.UIKit.disclosure
       id={@id}
       label={@label}
       error?={@error?}
@@ -207,7 +207,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
         />
       </:heading>
       {render_slot(@inner_block)}
-    </AlterneraProxy.Plugin.Editor.disclosure>
+    </AlterneraProxy.UIKit.disclosure>
     """
   end
 

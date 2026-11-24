@@ -20,7 +20,18 @@ defmodule AlterneraProxyWeb.UserDocsResourcePagesTest do
     refute page.generated
 
     ids = Enum.map(page.toc, &elem(&1, 1))
-    assert ["currencies", "units-of-measure", "vat-codes", "in-pipelines", "reference" | _] = ids
+
+    assert [
+             "currencies",
+             "units-of-measure",
+             "vat-codes",
+             "finance-overview",
+             "unit-converter",
+             "in-pipelines",
+             "reference" | _
+           ] =
+             ids
+
     assert "currencies-1" in ids
 
     # Limits, references, the lookup key and the routes come from the definitions.

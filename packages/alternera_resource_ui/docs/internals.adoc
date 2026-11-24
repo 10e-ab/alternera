@@ -1,0 +1,213 @@
+[[resource-ui]]
+== A resource package's own UI
+
+`packages/alternera_resource_ui` is the contract between a resource package's
+components and the page that draws them. It depends on the resource SDK,
+`packages/alternera_ui_kit` and Phoenix LiveView, never on the proxy: what it
+needs at run time comes through `AlterneraProxy.Resource.UI.Host`.
+`packages/alternera_ui_kit` (`AlterneraProxy.UIKit`) holds the components
+both UI contracts share, the step editor's (`AlterneraProxy.Plugin.Editor`
+delegates to it) and this one's: `icon`, `callout`, `badge`, `copy_button`
+and `disclosure`. The proxy's `<.callout>` and `<.alternera_badge>` call
+them, so there is one copy of each look.
+
+[[resource-ui-declarations]]
+=== Declarations and the check
+
+The SDK declares the UI: a `ui` section inside `alternera_resource`
+(`screen`, `form`, `cell`, `field`, `panel`, `action` with nested
+`argument`s, `view`, `workbench_item`) and an `alternera_ui` section on the
+domain (`page`, `workbench_item`). `AlterneraProxy.Resource.Info.ui/1` and
+`package_ui/1` read them; a top-level `screen` still reads as the `ui`
+one. Rule 10 of `AlterneraProxy.Resource.Verifiers` (`Verifiers.UI`) runs at
+compile time on what the resource alone shows: cells and fields on public
+attributes, once each; unique ids; an action with exactly one of `run` and
+`handler`, no `argument`s on a `run` action, whose Ash action exists with a
+type that fits its `on` (`:create` or `:action` for `:resource`, `:update`
+or `:destroy` for a record or a selection); `screen` set once.
+
+A declared module compiles after the resource, so the resource cannot see
+it. `use AlterneraProxy.Resource.UI, kind` defines
+`__alternera_resource_ui__/0`, `%{kind, version}`, and
+`AlterneraProxy.Resource.UI.Check.problems/1` compares each declared module
+with the kind its place needs (`:surface` for a screen, page and Workbench
+item; `:slot` for a cell and a field; `:component` for a form, panel and
+view; `:handler` with `handle_action/4` for a handler), refuses a contract
+version above `UI.version/0` (1), and checks each `visible` function.
+`Resources.Registry.check_configured!/1` raises on any problem at boot; the
+contract kit's `resource_ui_contract` asserts there are none.
+
+[[resource-ui-context]]
+=== The context and the host
+
+Every component gets `ctx`, an `AlterneraProxy.Resource.UI.Context`
+(`tenant_id`, `actor`, `package_id`, `resource`, `timezone`, `path`, `key`,
+`can_write?`, `licensed?`, `place`). The host builds it from its session.
+`UI.opts/1` is `[tenant:, actor:]`; `UI.system_opts/1` puts
+`%{system: true}` in the actor's place.
+
+`AlterneraProxy.Resource.UI.Records` calls the configured host
+(`config :alternera_resource_ui, :host`): the proxy's
+`AlterneraProxy.Resources.UIHost` looks the resource up in the registry and
+calls `Resources.Records` with `%{tenant_id, actor}` taken from the context,
+the simple search through `Resources.Query.simple/4` in the resource's
+default search columns unless `:search_in` names others. The package
+default, `UI.Test.Host`, calls Ash directly and searches, sorts and pages in
+memory.
+
+A LiveComponent runs in its LiveView's process, so `put_params/2`,
+`flash/3`, `subscribe/2`, `set_title/2`, `open/2` and `records_changed/1`
+send `{:alternera_resource_ui, ctx.key, request}` to `self()`; the host
+handles it in `handle_info/2`. An action handler runs in the runner's task,
+where `self()` is not the LiveView: `UI.with_requests/1` sets a buffer in
+the task's process dictionary, the requests collect there, and the runner
+sends them to its LiveView, in order, when the task is done.
+
+`put_params/2` takes only strings, numbers, atoms and nil, and raises
+`ArgumentError` in the component on anything else, before the host sees it.
+The Resources page writes the params as `ui_<key>` query keys: on a package
+page or a screen alone, on the generated page merged into the grid's own
+(`Grid.to_params/2`), and the grid's patches (a sort, a page, a search)
+carry the `ui_*` keys on in turn.
+
+`subscribe/2` takes the component's socket and sends its `@myself` with
+the scoped topic `"resource_ui:<package>:<tenant>:<topic>"`. The host keeps
+a map of topic to the components that asked: the first ask for a topic
+subscribes the LiveView, a repeat only adds the component. `broadcast/3`
+goes through the host to every LiveView subscribed to the topic, the
+proxy's over `AlterneraProxy.PubSub`, so on every node, the test host's
+within the node through `:pg`. A LiveView gets
+`{:alternera_resource_ui_broadcast, topic, {topic, message}}` and
+`send_update`s each component that subscribed with `message:`. The
+Resources page drops every subscription when the reader opens another
+resource, another page or the index; a patch of the same page keeps them.
+
+[[resource-ui-actions]]
+=== Actions
+
+`AlterneraProxy.Resource.UI.Actions` is the one place an action runs.
+`allowed?/2` lets a `read_only` action through and any other only with
+`can_write?`; `offered?/3` adds the `visible` function, whose raise is
+logged and hides the action. `inputs/2` is a handler's `argument`s, or a
+`run` action's public arguments and accepted public attributes (defaults
+for a create only, a function default left out). `prefill/2` is what the
+dialog shows first: on `{:record, record}` the record's values for the
+inputs that are its attributes (a value without `String.Chars` left out),
+elsewhere nothing. `cast/3` casts the
+dialog's strings with `Ash.Type.cast_input/3` and
+`apply_constraints/3`: a blank is nil, an unticked boolean false, a
+required input without a default refused as "is required". A blank
+optional input is left out (unchanged), except with `clear: true`, which the
+runner passes for a `run` action on one record: there an input in the
+params that the reader emptied, with no default, goes to the action as
+nil. `run/5` checks
+`allowed?` again, then runs the Ash action with `UI.opts(ctx)` (for a
+selection once per record, the failures listed with their lookup keys) or
+calls the handler, rescuing and logging a raise. A target the Ash action's
+type does not fit (a create on a record, which only a forged event can
+send) is refused with an error, not raised. Every error is logged.
+
+`AlterneraProxy.Resource.UI.ActionRunner` is the dialog: a LiveComponent
+the host mounts once per page with the page's context. A button anywhere
+targets it by `ActionRunner.dom_id(ctx)` (from a hash of `ctx.key`) with
+`phx-click="run"`, `action` and `record` (`UI.record_id/1`, the primary
+key's value); the record is read back through `Records.get` with the
+viewer's context, so a forged id reads nothing it could not, and an action
+whose `visible` says no for that record is refused. A submit with no dialog
+open is logged and ignored. The host sends a selection with
+`send_update(ActionRunner, id:, run: {action, target})`. An action with
+input or a `confirm` opens the dialog; the run is a `start_async`, one at a
+time, and ends in a toast, `records_changed` for an action that is not
+read-only, and a `download` push event for a handler's download (the
+proxy's `Download` hook saves it). A task that exits (an `exit/1`, or a
+raise in an Ash action, which `run/5` does not rescue) ends in a "failed"
+toast and `records_changed` too, since a selection may have changed some
+records first.
+
+The Resources page keeps one runner, `id="resource-action-runner"`, while
+the reader moves between resources. `update/2` closes an open dialog when
+the context's `key` changes. A run remembers the context it started in
+(`running: %{action, ctx}`) and reports under it; the host answers a
+`{:flash, …}` from any key, so the toast shows wherever the reader is, and
+ignores the other requests of a key it no longer shows (logged).
+
+[[resource-ui-views]]
+=== Views
+
+A `view :id, "Label", M` joins Table and Tree in the Resources page's
+view control (`ListView.view_toggle/1`'s `views`, one button each, id
+`resource-view-toggle-<id>`). `ResourcesLive.Grid` reads `view=<id>` as
+`{:view, id}` only for a view the resource declares; any other value is
+the table. A view may not be called `:table` or `:tree` (rule 10 in
+`Verifiers.UI`): `view=tree` is the tree, and the button would share the
+built-in one's id. The page reads the records the search matches a page of 200 at
+a time, up to the view's `limit` (500 by default), as it reads the tree's,
+and mounts the view with `records`, `count`, `truncated?` and `ctx`; when
+there are more than `limit` it says so above the view in
+`#resource-view-truncated`. The search bar, saved searches, actions and
+**Run on matching** stay above the view; the table's columns and paging
+do not apply to it.
+
+[[resource-ui-workbench]]
+=== Workbench items
+
+`AlterneraProxyWeb.Workbench.ResourceUiItem` is one Workbench item type,
+`"resource-ui"`, for every package. A key is
+`"resource-ui:<tenant id>:<owner>:<item id>"`, the owner a package's id for
+a domain's `workbench_item` or a resource's name for a resource's, with
+`?arg=<value>` for what it was opened on. `load/2` refuses a key whose
+tenant the user has no role in (`Host.role_allows?/3` with `:read`), finds
+the declaration, builds the context (`place: :workbench`, `key:
+{:workbench, tab key}`, `can_write?` as the Resources page decides it) and
+calls the surface's `load/2`, whose result the surface gets as `state`;
+`title/1` names the tab. The tab draws the surface, its id and prefix from
+the pane (`Workbench.dom_prefix/1` and `rui-`), and an `ActionRunner` for
+a resource's item.
+
+The surface runs in the Workbench's process, so its requests reach
+`WorkbenchLive`, which offers each message to its tabs
+(`Item.handle_info/3`). The tab whose context key it names answers;
+that key is the tab's key without its `p_` params, since a tab a reload
+restored carries them in its own key: `put_params`
+becomes the state's `params` with the effect `:persist`, and
+`storage_key/1` writes them into the key a reload opens as `p_<name>`
+query keys, which `load/2` reads back; `flash` is a `{:notify, …}` effect;
+`set_title` the tab's title; `subscribe` unsubscribes and subscribes the
+Workbench's process to the topic, so a process holds one subscription
+however many tabs ask, and keeps the component in the tab's
+`subscriptions`. A broadcast is delivered by every tab to its own
+components: the item answers `:unhandled` after delivering, so the
+Workbench offers the message to the next tab. `deactivate/2` empties the
+subscriptions of a tab that is no longer drawn, since its components are
+gone, and unsubscribes the process from each of its topics that no other
+open tab's components still hear. `open_key/2` makes an open tab of the
+same tenant, owner, item and `arg` answer a request whatever `p_` params
+either key carries, so **Convert** on a unit selects the tab a reload
+restored rather than opening a second one. `open` of `{:workbench, item, arg}` sends `{:workbench_open, key,
+nil}` to the process (the resource's item by that id, else its
+package's: `ResourceUiItem.key_for/3`), and a page or resource is a
+`workbench:navigate` push event whose href carries the tab's tenant
+(`?tenant_id=`). A surface's `request_close/1` returning
+`{:ask, question}` keeps the tab open with the question and **Close
+anyway** / **Keep open**.
+
+The Resources page offers a package's items under the package on the
+index and a resource's in its toolbar, as buttons with
+`data-workbench-open`, only while the Workbench is on. `UI.open(ctx,
+{:workbench, …})` from the page calls `Workbench.open/3` with `tenant:
+:key`, and says "Turn the Workbench on to open this" when the page has
+none.
+
+[[resource-ui-kit]]
+=== The test kit
+
+`AlterneraProxy.Resource.UI.Test.start!/0` configures and starts
+`UI.Test.Endpoint`. `live_ui/3`, a macro so that `live_isolated` finds the
+test's `@endpoint`, mounts `UI.Test.Harness`, a LiveView that plays the
+host: the component as `subject`, an `ActionRunner` when the context has a
+resource, toasts in `#harness-flash`, every request forwarded to the test
+as `{:resource_ui, request}`. A surface with `load/2` is loaded first, as
+the Workbench loads it, and gets `state`; its `title/1` fills
+`#harness-title`. The package's own tests run on a sample
+package under `test/support` whose migration is written by hand: they need
+one table, not a contract-checked package.

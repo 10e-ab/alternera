@@ -85,6 +85,36 @@ Every member of the tenant can read the records. Creating, editing,
 deleting, restoring and importing need the tenant administrator role, and
 the buttons for them are shown only to administrators.
 
+## A package's own screens and actions
+
+A resource package can add to the generated page, or replace it:
+
+- **Actions**: buttons the package adds. One that acts on the resource sits
+  beside **Export CSV**; one that acts on a record is in the record's
+  **⋮** menu; one that acts on several records also sits in the toolbar as
+  its name and the number of records the search matches, and runs on all
+  of them, up to 5000: narrow a search that matches more. An action that needs input or confirmation asks in a dialog
+  first, and a message says how it went, naming any record it failed on.
+  On one record the dialog starts from the record's values; empty a field
+  to clear it.
+  Most actions change records and are offered to a tenant administrator
+  only; one that only reads is offered to everyone.
+- **Columns and panels**: a column the package draws its own way, and
+  panels about a record that show when you open its row.
+- **Views**: other ways to show the records beside **Table** and
+  **Tree**, such as cards or a chart. A view shows what the search matches,
+  and says so when there are more records than it shows.
+- **A screen of its own** in place of the table.
+- **Pages**: a package's own pages, listed as buttons under the package on
+  [**Resources**](app:/resources).
+- **Workbench tabs**: tools that stay open in the Workbench beside
+  whatever page you go to next, opened from a button under the package,
+  in a resource's toolbar, or from a view. They need the Workbench on.
+
+What each package adds is described on its own page of this guide, under
+Resource packages. Whatever a package draws, the records stay the tenant's
+own and the same rules decide who may change them.
+
 ## Creating and editing a record
 
 **New record** opens a form with a field per attribute the resource lets you
