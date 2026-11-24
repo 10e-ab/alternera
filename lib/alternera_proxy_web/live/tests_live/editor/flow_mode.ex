@@ -60,6 +60,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   alias AlterneraProxy.Testing.TestDisplayMasking
   alias AlterneraProxyWeb.Components.AssertionBuilder
   alias AlterneraProxyWeb.Components.AssertionDiff
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.DiffHelper
   alias AlterneraProxyWeb.Live.Shared.TestExecutionView
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
@@ -935,7 +936,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
     ~H"""
     <.pair_rows title="Headers" rows={pairs(@doc["request_headers"])} />
     <.pair_rows title="Query" rows={pairs(@doc["query_params"])} />
-    <.body title="Body" body={@doc["request_text_body"]} />
+    <.body id={@id <> "-request-body"} title="Body" body={@doc["request_text_body"]} />
     <p
       :if={
         pairs(@doc["request_headers"]) == [] and pairs(@doc["query_params"]) == [] and
@@ -1027,8 +1028,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
           </label>
         </div>
         <.pair_rows title="Headers" rows={headers(@doc)} />
-        <.body title="Body" body={@doc["response_text_body"]} />
-        <.body title="Script" body={@doc["response_script"]} />
+        <.body id={@id <> "-answer-body"} title="Body" body={@doc["response_text_body"]} />
+        <.body id={@id <> "-answer-script"} title="Script" body={@doc["response_script"]} />
       </div>
     </section>
     """
@@ -1170,14 +1171,33 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
     """
   end
 
+  attr :id, :string, required: true
   attr :title, :string, required: true
   attr :body, :any, required: true
 
   defp body(assigns) do
     ~H"""
     <section :if={present(@body)}>
-      <h3 class="alternera-flow-details-heading">{@title}</h3>
-      <textarea disabled rows="5" aria-label={@title} class="alternera-input-sm w-full font-mono">{shown(@body)}</textarea>
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="alternera-flow-details-heading">{@title}</h3>
+        <EditorFind.editor_find
+          id={@id <> "-find"}
+          target_id={@id}
+          mode="textarea"
+          placeholder={"Find in " <> String.downcase(@title)}
+          input_class="w-36"
+        />
+      </div>
+      <div class="relative">
+        <textarea
+          id={@id}
+          disabled
+          rows="5"
+          aria-label={@title}
+          class="alternera-input-sm w-full font-mono"
+        >{shown(@body)}</textarea>
+        <EditorFind.find_mirror for={@id} />
+      </div>
     </section>
     """
   end

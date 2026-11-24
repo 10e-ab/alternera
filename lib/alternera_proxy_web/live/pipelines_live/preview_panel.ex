@@ -86,6 +86,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias Phoenix.LiveView.JS
@@ -3070,6 +3071,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
       )
 
     ~H"""
+    <div class="flex justify-end">
+      <EditorFind.editor_find
+        id={@id <> "-find"}
+        target_id={@id}
+        mode="text"
+        placeholder="Find in body"
+        input_class="w-36"
+      />
+    </div>
     <pre
       id={@id}
       class="max-h-64 overflow-auto p-2 rounded bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all"

@@ -1017,6 +1017,14 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
                 Source (at most {@max_kib} KiB)
               </label>
               <div class="flex items-center gap-1">
+                <%!-- Marks every match in the source (the proxy's EditorFind
+                  hook); Ctrl/Cmd+F in the editor comes here. --%>
+                <.editor_find
+                  id={"#{@prefix}-source-find"}
+                  target_id={"#{@prefix}-source"}
+                  placeholder="Find in script"
+                  input_class="w-40"
+                />
                 <%!-- Formats the source with StyLua in a Web Worker
                   (`lua_format_worker.js`); a line says so when it does not
                   parse. --%>
@@ -1071,6 +1079,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               data-fields={@fields_json}
               data-error-line={@error_line}
               data-error-message={@error_message}
+              data-find="true"
               rows="12"
               spellcheck="false"
               autocomplete="off"

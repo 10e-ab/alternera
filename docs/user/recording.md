@@ -282,7 +282,10 @@ searched, and the **Size** column marks it as stored decompressed.
 
 Expanded bodies get **Prettify** and **Raw** for JSON, XML and HTML,
 **Expand nested** on a prettified JSON body that embeds JSON (**Raw**
-returns to the body as recorded), and a copy button; header and
+returns to the body as recorded), a copy button and **Find in body**,
+which marks every match of what you type in the body as shown (any
+case; **Enter** and **Shift**+**Enter** step through them, **Ctrl**+**F**
+or **⌘F** in the body goes to it); header and
 query-parameter lists have **Copy all**. An XML body with a `DOCTYPE`
 declaration is shown as recorded, not prettified. A binary body shows a
 hex preview of its first kilobyte and a download link.

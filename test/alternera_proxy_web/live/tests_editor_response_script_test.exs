@@ -85,6 +85,14 @@ defmodule AlterneraProxyWeb.TestsEditorResponseScriptTest do
     view |> element("#test-response-script-convert") |> render_click()
 
     assert has_element?(view, "textarea#test_response_script[phx-hook=LuaEditor]")
+    # A find box over the code editor, as the Script step's.
+    assert has_element?(view, "textarea#test_response_script[data-find='true']")
+
+    assert has_element?(
+             view,
+             "#test_response_script_find[phx-hook='EditorFind'][data-mode='editor'][data-target-id='test_response_script']"
+           )
+
     assert has_element?(view, "#test-response-script-remove")
     refute has_element?(view, "#test-response-script-convert")
 
@@ -206,6 +214,13 @@ defmodule AlterneraProxyWeb.TestsEditorResponseScriptTest do
       {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
 
       assert has_element?(view, "#test-response-body-block textarea#test_response_body")
+      # A find box over the plain textarea, its marks on the mirror beside it.
+      assert has_element?(
+               view,
+               "#test_response_body_find[data-mode='textarea'][data-target-id='test_response_body']"
+             )
+
+      assert has_element?(view, "#test_response_body-find-mirror[phx-update='ignore']")
 
       view |> element("#test-response-script-convert") |> render_click()
 
@@ -254,7 +269,9 @@ defmodule AlterneraProxyWeb.TestsEditorResponseScriptTest do
       {:ok, view, _html} = live(conn, "/tests/#{mock.id}/edit")
 
       refute has_element?(view, "#test-response-script-preview-form")
-      refute has_element?(view, "#test-response-script-preview input")
+      # The body's find box is the only input: it searches, it asks nothing.
+      refute has_element?(view, "#test-response-script-preview input:not([id$='-find-input'])")
+      assert has_element?(view, "#test-response-script-preview-body-find-input")
       refute has_element?(view, "#test-response-script-preview textarea")
       refute has_element?(view, "#test-response-script-preview select")
     end
@@ -265,6 +282,7 @@ defmodule AlterneraProxyWeb.TestsEditorResponseScriptTest do
 
       assert has_element?(view, "#test-response-script-preview-status", "200")
       assert has_element?(view, "#test-response-script-preview-body", "from-the-saved-script")
+      assert has_element?(view, "#test-response-script-preview-body-find[data-mode='text']")
     end
 
     test "runs after Convert", %{conn: conn, tenant: tenant} do

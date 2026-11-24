@@ -3785,8 +3785,8 @@ badge on the card and the preview row says what the preview uses:
 A row using a kept output has a blue edge in the preview (amber when
 stale). Under the badge: the call's status, **ran** or **from live
 traffic**, **View exchange**, and **The call as saved**: the request as
-the step built it and the response as it came (bodies cut at 64 KB),
-masked as the exchange is. Headers a forward-side pipeline added show
+the step built it and the response as it came (bodies cut at 64 KB,
+each with **Find in body**), masked as the exchange is. Headers a forward-side pipeline added show
 only if the service echoes them.
 
 An output belongs to the call that made it: method, URL, headers, body
@@ -4255,7 +4255,8 @@ and the **variables** it begins with. Change them as in the editor
 changes are for the preview only and go when you switch exchange
 (connecting the current one keeps them). **Inputs**, in the bar, opens
 the **Request** end anywhere in the flow, with the request itself
-editable: method, URL, headers, body. A value left as shown keeps the
+editable: method, URL, headers, body (**Find in body** on its label's
+line marks every match). A value left as shown keeps the
 recorded one. The URL and the body show what the tenant masks as the
 mask, for everyone. A header the tenant masks shows as the mask and runs as
 recorded: a member who may see it unmasked reveals it with the eye (and

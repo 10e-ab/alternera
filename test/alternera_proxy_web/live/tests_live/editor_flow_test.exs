@@ -157,6 +157,14 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     refute has_element?(view, "#test-flow-horizontal-node-upstream")
     assert has_element?(view, "#test-flow-horizontal-node-answer[data-selected]")
     assert has_element?(view, "#test-flow-horizontal-panel", ~s({"ok":true}))
+    # The answer's body can be searched.
+    assert has_element?(
+             view,
+             "#test-flow-horizontal-panel-answer-body-find[data-mode='textarea'][data-target-id='test-flow-horizontal-panel-answer-body']"
+           )
+
+    assert has_element?(view, "textarea#test-flow-horizontal-panel-answer-body")
+    assert has_element?(view, "#test-flow-horizontal-panel-answer-body-find-mirror")
     assert has_element?(view, "#test-flow-horizontal-node-request", "GET")
     assert has_element?(view, "#test-flow-horizontal-node-match", "flow.example.com")
     assert has_element?(view, "#test-flow-horizontal-last-run", "None yet")

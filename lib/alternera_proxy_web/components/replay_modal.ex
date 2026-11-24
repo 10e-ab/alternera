@@ -155,6 +155,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxy.Testing.AuthTokenCache
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.JsonFormatter
@@ -2869,14 +2870,28 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
               />
             </div>
 
-            <textarea
-              :if={@body_lock == nil}
-              name="body"
-              rows="14"
-              spellcheck="false"
-              placeholder="Request body (empty = no body)"
-              class="alternera-input w-full font-mono text-sm"
-            >{@body}</textarea>
+            <div :if={@body_lock == nil}>
+              <div class="mb-2 flex justify-end">
+                <EditorFind.editor_find
+                  id={@dom_prefix <> "replay-body-find"}
+                  target_id={@dom_prefix <> "replay-body"}
+                  mode="textarea"
+                  placeholder="Find in body"
+                  input_class="w-44"
+                />
+              </div>
+              <div class="relative">
+                <textarea
+                  id={@dom_prefix <> "replay-body"}
+                  name="body"
+                  rows="14"
+                  spellcheck="false"
+                  placeholder="Request body (empty = no body)"
+                  class="alternera-input w-full font-mono text-sm"
+                >{@body}</textarea>
+                <EditorFind.find_mirror for={@dom_prefix <> "replay-body"} />
+              </div>
+            </div>
           </div>
         </form>
 

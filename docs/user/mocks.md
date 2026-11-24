@@ -103,8 +103,13 @@ send them, their values and the headers that narrow them are on
 ### What is served
 
 The **Mock Response** section of the [editor](app:/tests/new) holds the
-status code, the response headers and the **Response Body**. More
-fields shape the answer:
+status code, the response headers and the **Response Body**. **Find in
+body** beside its label marks every match of what you type in the body
+(any case; **Enter** and **Shift**+**Enter** step through them, **Esc**
+clears it, **Ctrl**+**F** or **⌘F** in the body goes to it). The
+**Request Body**, a body stored as a file's preview, the script
+preview's body and the **Mock answer** panel of the flow have the same
+box. More fields shape the answer:
 
 - **Response Delay (ms)** — 0 to 60000; the proxy waits this long before
   answering.
@@ -158,7 +163,8 @@ While a script exists the **Response Body** field is hidden. The stored
 status, headers and body are still what it reads as `res`, and what is
 sent for any field it leaves out. **Remove script** clears it, and the
 stored response is served again. **Format** lays the script out as the
-Script step's does. The Lua and its helpers are those of a
+Script step's does, and **Find in script** searches it as the Script
+step's does. The Lua and its helpers are those of a
 pipeline's [Script step](pipelines.md).
 
 The script reads:
