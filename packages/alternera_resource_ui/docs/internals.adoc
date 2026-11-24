@@ -172,9 +172,10 @@ restored carries them in its own key: `put_params`
 becomes the state's `params` with the effect `:persist`, and
 `storage_key/1` writes them into the key a reload opens as `p_<name>`
 query keys, which `load/2` reads back; `flash` is a `{:notify, …}` effect;
-`set_title` the tab's title; `subscribe` unsubscribes and subscribes the
-Workbench's process to the topic, so a process holds one subscription
-however many tabs ask, and keeps the component in the tab's
+`set_title` the tab's title; `subscribe` subscribes the Workbench's
+process to the topic unless `UIHost.subscribed?/1` finds it already
+there, so a process holds one subscription however many tabs ask and
+never drops one it holds, and keeps the component in the tab's
 `subscriptions`. A broadcast is delivered by every tab to its own
 components: the item answers `:unhandled` after delivering, so the
 Workbench offers the message to the next tab. `deactivate/2` empties the

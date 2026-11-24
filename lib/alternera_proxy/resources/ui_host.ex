@@ -78,6 +78,10 @@ defmodule AlterneraProxy.Resources.UIHost do
   @spec subscribe(String.t()) :: :ok | {:error, term()}
   def subscribe(topic), do: Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, topic)
 
+  @doc "Whether the calling process already hears `topic` through `subscribe/1`."
+  @spec subscribed?(String.t()) :: boolean()
+  def subscribed?(topic), do: topic in Elixir.Registry.keys(AlterneraProxy.PubSub, self())
+
   @doc "Drops a subscription `subscribe/1` made, when the page that asked is gone."
   @spec unsubscribe(String.t()) :: :ok
   def unsubscribe(topic), do: Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, topic)

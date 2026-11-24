@@ -160,7 +160,7 @@ defmodule AlterneraProxyWeb.Workbench.ResourceUiItem do
 
   # The surface's optional `load/2` and `title/1` (`AlterneraProxy.Resource.UI.Surface`).
   defp surface_load(module, arg, ctx) do
-    if Code.ensure_loaded?(module) and function_exported?(module, :load, 2) do
+    if exports?(module, :load, 2) do
       case module.load(arg, ctx) do
         {:ok, state} -> {:ok, state}
         {:error, message} -> {:error, "#{inspect(module)}.load/2: #{message}"}
@@ -171,10 +171,16 @@ defmodule AlterneraProxyWeb.Workbench.ResourceUiItem do
   end
 
   defp surface_title(item, surface_state) do
-    if function_exported?(item.module, :title, 1),
+    if exports?(item.module, :title, 1),
       do: item.module.title(surface_state),
       else: item.label
   end
+
+  # An optional callback, asked whatever ran first: in development a module
+  # loads on its first call, and `function_exported?/3` alone says false for
+  # one not loaded yet.
+  defp exports?(module, fun, arity),
+    do: Code.ensure_loaded?(module) and function_exported?(module, fun, arity)
 
   defp readable?(user, tenant_id),
     do: Host.system_actor?(user) or Host.role_allows?(user, tenant_id, :read)
@@ -293,7 +299,7 @@ defmodule AlterneraProxyWeb.Workbench.ResourceUiItem do
   def request_close(%{state: state}) do
     module = state.item.module
 
-    with true <- function_exported?(module, :request_close, 1),
+    with true <- exports?(module, :request_close, 1),
          {:ask, question} <- module.request_close(state.surface_state) do
       {:ask, %{state | asking: question}}
     else
@@ -332,10 +338,9 @@ defmodule AlterneraProxyWeb.Workbench.ResourceUiItem do
   defp request(state, :records_changed), do: {:ok, state, []}
 
   defp request(state, {:subscribe, topic, cid}) do
-    # One subscription per topic in this process, however many tabs ask.
-    UIHost.unsubscribe(topic)
-
-    case UIHost.subscribe(topic) do
+    # One subscription per topic in this process, however many tabs ask; a
+    # topic it already hears is kept as it is, so no broadcast is missed.
+    case if(UIHost.subscribed?(topic), do: :ok, else: UIHost.subscribe(topic)) do
       :ok ->
         recipients = state.subscriptions |> Map.get(topic, MapSet.new()) |> MapSet.put(cid)
         {:ok, %{state | subscriptions: Map.put(state.subscriptions, topic, recipients)}, []}
