@@ -93,6 +93,21 @@ docker compose -f docker-compose.prod.yml up -d
 
 `bin/seed` is for the first install only.
 
+## The WebAssembly host program
+
+The image carries `alternera_wasm_host`, the program the JavaScript, Lua 5.4
+and WebAssembly module steps run in when `.env.prod` sets
+`ALTERNERA_WASM_RUNTIME=port`; without it they run inside the node (wasmex).
+The `Dockerfile` builds it from source in a stage of its own, which stays
+cached until its code changes. A cold build compiles Wasmtime, bounded to 4
+parallel jobs. To change that, pass the build argument:
+
+```bash
+docker compose -f docker-compose.prod.yml build --build-arg CARGO_BUILD_JOBS=2
+```
+
+`ALTERNERA_WASM_HOST_PATH` names another binary if you bring your own.
+
 ## Checking the install path
 
 `scripts/test_release_first_install.sh` walks these steps on a built image

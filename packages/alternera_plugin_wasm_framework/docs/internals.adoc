@@ -148,6 +148,35 @@ it runs with the node's privileges, so whoever can set the node's
 environment or config already decides what runs. The binary is not
 committed.
 
+The crate pins its toolchain in `native/alternera_wasm_host/rust-toolchain.toml`
+(Rust 1.100.0), which rustup reads wherever cargo runs there: `mix
+alternera.wasm_host`, CI's `wasm-host` job (which installs that channel
+by name first) and the images. The proxy's `Dockerfile` builds the
+binary in a `wasm-host` stage of its own, on
+`rust:<RUST_VERSION>-slim-trixie` (the runner's Debian, so the same
+glibc; the stage fails when `RUST_VERSION` is not the pin's channel),
+from the crate directory alone with `cargo build --release --locked
+--jobs $CARGO_BUILD_JOBS` (a build argument, default 4). The stage is
+cached until the crate changes and builds beside the Elixir builder,
+which copies the binary into `priv/native/<target>/` just before `mix
+release`, `<target>` being the stage's `rustc -vV` host triple, the
+name `Binary.target/0` gives; the release carries it with the package's
+`priv/`. Both image variants have it, so `ALTERNERA_WASM_RUNTIME=port`
+needs nothing more. The development image (`Dockerfile.dev`) builds it
+the same way, but its checkout is mounted over `/app`, so it keeps the
+binary at `/usr/local/lib/alternera/alternera_wasm_host` and sets
+`ALTERNERA_WASM_HOST_PATH` to it. Beside it is the digest of the crate
+it was built from (`scripts/wasm_host_crate_digest.sh`: the crate's
+files, `target/` left out); the container's entrypoint compares it with
+the mounted checkout's crate and, when they differ, warns and unsets
+`ALTERNERA_WASM_HOST_PATH`, so the port runtime takes the checkout's own
+build or reports none rather than running a binary of an older protocol;
+rebuilding the image brings them back in step. `.dockerignore` keeps a
+locally built binary (`priv/native/*/`) and every cargo `target/` under
+`packages/` out of the build context. Precompiled releases with checksums (`--fetch`) are for when
+the package leaves the proxy's repository; the stage then gives way to
+fetching.
+
 The engine: Cranelift at speed, epoch interruption, exceptions on (Lua
 5.4's guest needs them), `memory64` off, copy-on-write memory images and
 the pooling allocator, sized from the program's arguments (the same for

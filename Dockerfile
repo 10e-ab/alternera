@@ -30,6 +30,33 @@ ARG RUNNER_IMAGE="docker.io/debian:${DEBIAN_VERSION}"
 #   docker build --build-arg OBSERVATORY_RUNNER=0 .
 ARG OBSERVATORY_RUNNER=1
 
+# The WebAssembly port runtime's host program, alternera_wasm_host
+# (packages/alternera_plugin_wasm_framework: Runtime.Port). Built from the
+# package's crate under its own toolchain pin (rust-toolchain.toml) and lock
+# file. Only the crate is copied, so the stage stays cached until the crate
+# changes and builds alongside the builder. The binary is staged under its
+# Rust target triple, the directory Runtime.Port.Binary.target/0 names, and
+# the builder puts it in the package's priv/ before `mix release`.
+# RUST_VERSION must equal rust-toolchain.toml's channel (the build fails
+# otherwise, rather than downloading a second toolchain) and the image's
+# Debian follows DEBIAN_VERSION, for the same glibc as the runner.
+# CARGO_BUILD_JOBS bounds the compile's CPU use.
+ARG RUST_VERSION=1.100.0
+ARG CARGO_BUILD_JOBS=4
+FROM docker.io/rust:${RUST_VERSION}-slim-trixie AS wasm-host
+ARG RUST_VERSION
+ARG CARGO_BUILD_JOBS
+WORKDIR /src
+COPY packages/alternera_plugin_wasm_framework/native/alternera_wasm_host ./
+RUN pin=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml) \
+  && if [ "$pin" != "$RUST_VERSION" ]; then \
+       echo "RUST_VERSION $RUST_VERSION differs from rust-toolchain.toml's $pin" >&2; exit 1; \
+     fi \
+  && cargo build --release --locked --jobs ${CARGO_BUILD_JOBS} \
+  && target=$(rustc -vV | sed -n 's/^host: //p') \
+  && mkdir -p /out/$target \
+  && cp target/release/alternera_wasm_host /out/$target/
+
 FROM ${BUILDER_IMAGE} AS builder
 
 # install build dependencies
@@ -94,6 +121,9 @@ RUN mix assets.deploy
 COPY config/runtime.exs config/
 
 COPY rel rel
+# The port runtime's host program, into the framework's priv/native/<target>/
+# where Runtime.Port.Binary looks for it; the release copies it with priv/.
+COPY --from=wasm-host /out packages/alternera_plugin_wasm_framework/priv/native/
 RUN mix release
 
 # h2spec (HTTP/2 conformance suite) for the Observatory's conformance runs.

@@ -14,7 +14,8 @@ nothing of the proxy.
   runtime behaviour and its two implementations, a fresh instance per
   call: wasmex inside the node (the default), or pooled OS processes of
   the host program in `native/alternera_wasm_host/` (Rust, Wasmtime),
-  which `mix alternera.wasm_host` builds into `priv/native/<target>/`;
+  which `mix alternera.wasm_host` builds into `priv/native/<target>/`
+  (the proxy's images build it in a stage of their own: `docs/internals.adoc`);
 - `PluginWasmFramework.Slots`: the node's limit on guests running at once,
   started by the package's application;
 - `PluginWasmFramework.Modules`: compiled modules, once per node;

@@ -327,10 +327,21 @@ jobs:
         path: |
           ~/.cargo/registry
           ~/.cargo/git
+          ~/.rustup/toolchains
           ${{ env.HOST_DIR }}/target
-        key: wasm-host-${{ runner.os }}-${{ hashFiles('packages/alternera_plugin_wasm_framework/native/alternera_wasm_host/Cargo.lock') }}
+        key: wasm-host-${{ runner.os }}-${{ hashFiles('packages/alternera_plugin_wasm_framework/native/alternera_wasm_host/Cargo.lock', 'packages/alternera_plugin_wasm_framework/native/alternera_wasm_host/rust-toolchain.toml') }}
+    # The crate's toolchain pin (rust-toolchain.toml), installed by name
+    # rather than left to rustup's auto-install, which some rustup versions
+    # turn off. The build runs from the crate's directory, where rustup reads
+    # the pin; --manifest-path from the root would not.
+    - name: Toolchain
+      working-directory: ${{ env.HOST_DIR }}
+      run: |
+        pin=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+        rustup toolchain install "$pin" --profile minimal --no-self-update
     - name: Build
-      run: cargo build --release --locked --manifest-path "$HOST_DIR/Cargo.toml"
+      working-directory: ${{ env.HOST_DIR }}
+      run: cargo build --release --locked
     - uses: actions/upload-artifact@v7
       with:
         name: alternera-wasm-host

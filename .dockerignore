@@ -50,6 +50,13 @@
 # runner stage copies conformance/ wholesale.
 /conformance/vendor/
 
+# Cargo output anywhere under packages/ (the WebAssembly host program, the
+# test guests) and a locally built host binary (another machine's target, or
+# a stale one): the images build their own in the wasm-host stage.
+# priv/native/checksums.term stays.
+/packages/**/target/
+/packages/alternera_plugin_wasm_framework/priv/native/*/
+
 # Mix artifacts
 /_build/
 /deps/
