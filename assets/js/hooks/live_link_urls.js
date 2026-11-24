@@ -77,7 +77,8 @@ const currentLocation = () => window.location.pathname + window.location.search;
 const rewriteHref = (link, mutate) => {
   // Relative to the document so a path-only href resolves; the path, query
   // and fragment are written back, matching the server-rendered form (a
-  // fragment such as the API browser's `#/<tag>` must survive the rewrite).
+  // fragment such as the API browser's `#/<tag>` or a help link's `#section`
+  // must survive the rewrite).
   const url = new URL(link.getAttribute("href") || "", window.location.origin);
   mutate(url);
   link.setAttribute("href", url.pathname + url.search + url.hash);

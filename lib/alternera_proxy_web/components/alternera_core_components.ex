@@ -621,7 +621,8 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
         <%!-- All tabs (JS will hide overflow ones) --%>
         <%!-- While the switch round-trip is in flight (>200ms), a spinner
              fades in just left of the tab name (absolutely positioned, so
-             the name never shifts). --%>
+             the name never shifts). It is anchored to the name, not the
+             button: from the button's edge it lands on the tab before. --%>
         <button
           :for={tab <- @tab_states}
           data-tab-item
@@ -629,13 +630,15 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
           phx-value-tab={tab.id}
           phx-target={@target}
           class={[
-            "alternera-tab relative py-2 phx-click-loading:cursor-wait",
+            "alternera-tab py-2 phx-click-loading:cursor-wait",
             @tab_class,
             tab.active? && "alternera-tab-active"
           ]}
         >
-          <.icon name="hero-arrow-path" class="delayed-spinner-inline animate-spin" />
-          {tab.label}
+          <span class="relative inline-block">
+            <.icon name="hero-arrow-path" class="delayed-spinner-inline animate-spin" />
+            {tab.label}
+          </span>
         </button>
 
         <%!-- More dropdown (hidden by default, JS shows when needed) --%>

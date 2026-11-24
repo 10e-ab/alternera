@@ -330,7 +330,7 @@ function relinkReturnTo(link, url) {
   try {
     const href = new URL(link.getAttribute("href"), window.location.origin);
     href.searchParams.set("return_to", url);
-    link.setAttribute("href", href.pathname + href.search);
+    link.setAttribute("href", href.pathname + href.search + href.hash);
   } catch (_e) {
     // A malformed href goes where the server sent it.
   }
