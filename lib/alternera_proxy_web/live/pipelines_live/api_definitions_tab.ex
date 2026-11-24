@@ -664,7 +664,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
 
   # What the tab keeps of a drift report: how many operations it has, how
   # many drift, and each operation's row by its key, with only what its
-  # pills and its fact table read (a report's chains hold whole pipelines).
+  # pills, its fact table and its pipeline links read (a report's chains
+  # hold whole pipelines: of each, its id and name).
   defp drift_summary(report) do
     %{
       total: length(report.operations),
@@ -672,10 +673,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       rows:
         Map.new(report.operations, fn row ->
           {row.operation.key,
-           %{drift?: row.drift?, link: %{kind: row.link.kind}, facts: differing_facts(row)}}
+           %{
+             drift?: row.drift?,
+             link: %{kind: row.link.kind, chain: Enum.map(row.link.chain, &chain_pipeline/1)},
+             facts: differing_facts(row)
+           }}
         end)
     }
   end
+
+  defp chain_pipeline(pipeline), do: %{id: to_string(pipeline.id), name: pipeline.name}
 
   # The highest release of each definition, by its id (nil with none):
   # `%{version:, by:, at:}`. One read of the tenant's releases, of the

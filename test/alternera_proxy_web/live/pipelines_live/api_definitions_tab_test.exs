@@ -294,6 +294,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     assert has_element?(view, "#pipelines-api-drift-#{definition.id}", "Drift in 2 of 2")
   end
 
+  test "an unfolded operation links to the pipelines that answer it", ctx do
+    definition = definition!(ctx)
+    pipeline = get_orders_pipeline!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open_row(view, definition)
+
+    get = "#pipelines-api-op-#{definition.id}-0"
+    post = "#pipelines-api-op-#{definition.id}-1"
+    view |> element(get <> "-toggle") |> render_click()
+    view |> element(post <> "-toggle") |> render_click()
+
+    link = get <> "-pipeline-0"
+    assert has_element?(view, link, "List orders")
+    assert has_element?(view, ~s(#{link}[href^="/pipelines/#{pipeline.id}/flow"]))
+    assert has_element?(view, ~s(#{link}[data-workbench-open="pipeline-flow:#{pipeline.id}"]))
+    # No pipeline answers the POST: no line of pipelines.
+    refute has_element?(view, post <> "-pipelines")
+  end
+
   test "opening a row whose drift could not be read reads it again", ctx do
     definition = definition!(ctx)
     {:ok, view, _html} = live(ctx.conn, @tab_path)

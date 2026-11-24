@@ -13,7 +13,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
       summary and whether it drifts ("Not
       implemented" when no pipeline answers it, else
       `ApiDefinitionComponents.drift_pill/1`). A line unfolds in place:
-      the summary and description, the examples in the order set by hand (`ApiExample.position`; a
+      the summary and description, the pipelines its request goes
+      through (the drift row's chain, each linking to its flow), the
+      examples in the order set by hand (`ApiExample.position`; a
       lone one named in plain text, two to four as a segmented control,
       more as a select)
       with the picked one's request (`ExampleRequest.build/3`, as Try
@@ -38,6 +40,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
   alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.ExampleItem
@@ -372,6 +375,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
       >
         <p :if={@operation.summary} class="font-medium">{@operation.summary}</p>
         <p :if={@description} class="whitespace-pre-line">{@description}</p>
+      </div>
+
+      <%!-- The pipelines the operation's request goes through, the last
+           one answering (`Links`), as the Workbench's Drift tab draws
+           them. `data-workbench-open`: with the Workbench on, a tab
+           instead of the page. --%>
+      <div
+        :if={@row && @row.link.chain != []}
+        id={@id <> "-pipelines"}
+        class="flex flex-wrap items-center gap-1 text-xs"
+      >
+        <span class="text-gray-500 dark:text-gray-300">Pipelines</span>
+        <%= for {pipeline, position} <- Enum.with_index(@row.link.chain) do %>
+          <.icon :if={position > 0} name="hero-chevron-right" class="w-3 h-3 text-gray-400" />
+          <.link
+            id={@id <> "-pipeline-#{position}"}
+            navigate={FlowComponents.flow_path(pipeline.id, nil, tenant_id: @tenant_id)}
+            data-workbench-open={FlowComponents.workbench_key(pipeline.id)}
+            title={
+              if position == length(@row.link.chain) - 1,
+                do: "The endpoint: its Implementation answers",
+                else: "Continues to the next pipeline"
+            }
+            class="text-blue-700 dark:text-blue-300 hover:underline"
+          >
+            {pipeline.name}
+          </.link>
+        <% end %>
       </div>
 
       <div id={@id <> "-example-rows"} class="space-y-2">

@@ -41,7 +41,9 @@ on and who made the newest release and when, then one line for each
 operation: its method, path and summary, and whether it is **In step**,
 drifts (with how many facts differ) or is **Not implemented** by any
 pipeline. A click on an operation's line opens it: its summary and
-description, its examples, and the facts that differ between the
+description, the pipelines its request goes through (the last one
+answers it), each a link to its flow, its examples, and the facts that
+differ between the
 definition and the pipelines. An example shows the request it makes
 beside the responses it expects, and whether it is still valid against
 the document;
