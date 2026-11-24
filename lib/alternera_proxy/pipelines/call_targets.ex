@@ -18,6 +18,8 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
   `fetch/2`. Live traffic has none.
   """
 
+  require Logger
+
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
@@ -120,6 +122,7 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
       fetch(tenant_id, target)
     else
       %{} = callee -> {:ok, callee}
+      {:unprepared, _memo, _pipeline} = lazy -> {:ok, prepared(lazy)}
       {:ok, draft} -> {:ok, draft}
     end
   end
@@ -143,25 +146,91 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
 
   @doc """
   `pipelines` prepared as a run's own callees (`:pipeline_call_targets`),
-  each under its id and its name.
+  each under its id and its name: a release preview's candidates, which
+  arrive prepared.
   """
   @spec by_id_and_name([map()], String.t()) :: %{String.t() => map()}
   def by_id_and_name(pipelines, tenant_id) do
     Enum.reduce(pipelines, %{}, fn pipeline, acc ->
-      id = Map.get(pipeline, :id) || Map.get(pipeline, "id")
+      prepared = prepare(Map.put_new(pipeline, :tenant_id, tenant_id))
       name = Map.get(pipeline, :name)
 
-      prepared =
-        Runner.prepare_pipeline(Map.put_new(pipeline, :tenant_id, tenant_id), %{
-          tenant_id: tenant_id,
-          pipeline_id: id,
-          pipeline_name: name
-        })
-
       acc
-      |> Map.put(to_string(id), prepared)
+      |> Map.put(to_string(pipeline_id(pipeline)), prepared)
       |> then(&if(name, do: Map.put(&1, name, prepared), else: &1))
     end)
+  end
+
+  @doc """
+  `by_id_and_name/2` for a pipeline test run, which hands every enabled
+  pipeline of the tenant in stored form and whose request calls two or
+  three: each is prepared when a call first finds it (`find/3`), once for
+  the run. The first `find/3` keeps it in an ETS table (public, for the
+  run's step tasks) that the calling process owns, so the table goes when
+  that process does: call it from a process that lives as long as the run
+  and no longer (`Pipelines.TestRun`'s guarded task), never from one that
+  serves many requests.
+  """
+  @spec lazy_by_id_and_name([map()], String.t()) :: %{String.t() => tuple()}
+  def lazy_by_id_and_name(pipelines, tenant_id) do
+    memo = :ets.new(__MODULE__, [:set, :public, read_concurrency: true])
+
+    Enum.reduce(pipelines, %{}, fn pipeline, acc ->
+      pipeline = Map.put_new(pipeline, :tenant_id, tenant_id)
+      lazy = {:unprepared, memo, pipeline}
+      name = Map.get(pipeline, :name)
+
+      acc
+      |> Map.put(to_string(pipeline_id(pipeline)), lazy)
+      |> then(&if(name, do: Map.put(&1, name, lazy), else: &1))
+    end)
+  end
+
+  defp pipeline_id(pipeline), do: Map.get(pipeline, :id) || Map.get(pipeline, "id")
+
+  # A run's callee, prepared on its first call and kept for the run's
+  # others (`lazy_by_id_and_name/2`). Two calls at once may both prepare it,
+  # the same pipeline twice. A table gone with its owner (a call that
+  # outlived its run) prepares without keeping.
+  defp prepared({:unprepared, memo, pipeline}) do
+    key = to_string(pipeline_id(pipeline))
+
+    case lookup(memo, key) do
+      {:ok, prepared} ->
+        prepared
+
+      :none ->
+        prepared = prepare(pipeline)
+        keep(memo, key, prepared)
+        prepared
+    end
+  end
+
+  defp prepare(pipeline) do
+    Runner.prepare_pipeline(pipeline, %{
+      tenant_id: pipeline.tenant_id,
+      pipeline_id: pipeline_id(pipeline),
+      pipeline_name: Map.get(pipeline, :name)
+    })
+  end
+
+  defp lookup(memo, key) do
+    case :ets.lookup(memo, key) do
+      [{^key, prepared}] -> {:ok, prepared}
+      [] -> :none
+    end
+  rescue
+    ArgumentError ->
+      Logger.warning("CallTargets: the run's callee table is gone; preparing #{key} again")
+      :none
+  end
+
+  defp keep(memo, key, prepared) do
+    :ets.insert(memo, {key, prepared})
+  rescue
+    ArgumentError ->
+      Logger.warning("CallTargets: the run's callee table is gone; #{key} is not kept")
+      false
   end
 
   @doc """

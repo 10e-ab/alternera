@@ -11,7 +11,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
       (`PipelineTests.run_scope/3`);
     * **Save as test** from the preview's exchange
       (`PipelineTests.save_from_exchange/5`; of a called pipeline, a call
-      test with the inputs and context the preview runs it with);
+      test with the inputs and context the preview runs it with), or from
+      an execution of the Executions tab (`save_execution/3`);
     * the pipeline's **schedule** (`TestSchedule`);
     * a test's **Check staleness** (`TestStalenessChecker`, with
       `test_staleness` licensed) and the updates it found.
@@ -29,6 +30,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTests
+  alias AlterneraProxy.Testing.Review
   alias AlterneraProxy.Workers.TestStalenessChecker
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
@@ -89,6 +91,132 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
       nil -> notice(state, :error, "Run the test first: there is no result to accept.")
     end
   end
+
+  @doc """
+  **Accept** on one failed expectation of a test's run here, outside
+  the editor: that row takes what the run observed
+  (`Review.accept_pipeline_failures/4`), the test's other rows stay, and
+  the test is saved at once and run again. `failure_id` is the failed
+  row's id (a `TestRun` result's `detail.failed` entry).
+  """
+  @spec fix_accept(FlowState.t(), String.t(), String.t(), term()) :: FlowState.t()
+  def fix_accept(state, test_id, failure_id, user) do
+    with :granted <- access(state, user, "update value", "change tests"),
+         {%PipelineTest{} = test, result, _failure} <- failure(state, test_id, failure_id) do
+      case Review.accept_pipeline_failures(test, [failure_id], result,
+             actor: user,
+             tenant: state.tenant_id
+           ) do
+        {:ok, _updated} ->
+          state
+          |> FlowTests.reload(user)
+          |> FlowTests.run_again()
+          |> notice(:info, "Updated the expected value in #{test.name}.")
+
+        {:error, error} ->
+          Logger.warning(
+            "Pipeline flow: could not update #{failure_id} of test #{test.id}: #{inspect(error)}"
+          )
+
+          state
+          |> FlowTests.reload(user)
+          |> notice(:error, "The value could not be updated: #{fix_error(error)}")
+      end
+    else
+      {:refused, message} -> notice(state, :error, message)
+      nil -> notice(state, :error, "Run the test again: that failure is not in its last run.")
+    end
+  end
+
+  @doc """
+  **Ignore** a header or a JSON body path of one failed expectation, as a
+  rule of the test (`Review.ignore_pipeline_field/4`), saved at once; the
+  test runs again. `kind` is `"header"` or `"body"` and `name` the header or
+  the path: one of the options `PipelineTests.ignorable/2` gives the failure.
+  """
+  @spec fix_ignore(FlowState.t(), String.t(), String.t(), String.t(), String.t(), term()) ::
+          FlowState.t()
+  def fix_ignore(state, test_id, failure_id, kind, name, user) do
+    with :granted <- access(state, user, "ignore field", "change tests"),
+         {%PipelineTest{} = test, _result, failure} <- failure(state, test_id, failure_id),
+         {_kind, _type, _name} = field <- ignorable(test, failure, kind, name) do
+      case Review.ignore_pipeline_field(test, field, :test,
+             actor: user,
+             tenant: state.tenant_id
+           ) do
+        {:ok, _updated} ->
+          state
+          |> FlowTests.reload(user)
+          |> FlowTests.run_again()
+          |> notice(:info, "#{test.name} ignores #{ignored_text(field)} from now on.")
+
+        {:error, error} ->
+          Logger.warning(
+            "Pipeline flow: could not ignore #{inspect(field)} in test #{test.id}: " <>
+              inspect(error)
+          )
+
+          state
+          |> FlowTests.reload(user)
+          |> notice(:error, "The ignore rule could not be saved: #{fix_error(error)}")
+      end
+    else
+      {:refused, message} ->
+        notice(state, :error, message)
+
+      nil ->
+        notice(state, :error, "Run the test again: that failure is not in its last run.")
+
+      :not_offered ->
+        Logger.warning(
+          "Pipeline flow: #{kind} #{inspect(name)} is not ignorable in #{failure_id} of #{test_id}"
+        )
+
+        notice(state, :error, "That field cannot be ignored here.")
+    end
+  end
+
+  @doc """
+  The ignore options of a failure as the fix buttons offer them:
+  `[{"header" | "body", name}]` (`PipelineTests.ignorable/2`).
+  """
+  @spec ignore_options(PipelineTest.t(), map()) :: [{String.t(), String.t()}]
+  def ignore_options(%PipelineTest{} = test, failure) do
+    for {kind, _type, name} <- PipelineTests.ignorable(test, failure),
+        do: {to_string(kind), name}
+  end
+
+  def ignore_options(_test, _failure), do: []
+
+  # The test, its run here and the failed row `failure_id` of it, or nil.
+  defp failure(%{tests: %{} = tests} = state, test_id, failure_id) do
+    with %PipelineTest{} = test <- find(state, test_id),
+         %{detail: %{} = detail} = result <- tests.results[test.id],
+         %{} = failure <-
+           Enum.find(List.wrap(detail[:failed]), &(to_string(&1[:id]) == failure_id)) do
+      {test, result, failure}
+    else
+      _none -> nil
+    end
+  end
+
+  defp failure(_state, _test_id, _failure_id), do: nil
+
+  defp ignorable(test, failure, kind, name) do
+    Enum.find(PipelineTests.ignorable(test, failure), :not_offered, fn {offered, _type, value} ->
+      to_string(offered) == kind and value == name
+    end)
+  end
+
+  defp ignored_text({:header, _type, name}), do: "header #{name}"
+  defp ignored_text({:body, _type, path}), do: path
+
+  defp fix_error(stale) when is_tuple(stale) and elem(stale, 0) == :stale,
+    do: "the test changed meanwhile; it was read again"
+
+  defp fix_error(:pipeline_changed), do: "the pipeline was saved since this run; run it again"
+  defp fix_error(:nothing_observed), do: "the run observed nothing to take"
+  defp fix_error(error), do: format(error)
 
   @doc "Deletes a test."
   @spec delete(FlowState.t(), String.t(), term()) :: FlowState.t()
@@ -180,6 +308,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
     else
       {:refused, message} -> notice(state, :error, message)
       nil -> notice(state, :error, "There is no stored exchange to make a test from.")
+    end
+  end
+
+  @doc """
+  **Save as test** on an execution of the Executions tab: a test of the
+  pipeline from that execution's exchange. Saved, the flow goes to Tests
+  with the new test picked and the panel's notice saying so; refused, the
+  flow stays and the notice is the flow's (`edit_notice`). A called
+  pipeline's test takes the preview's call inputs only while the preview
+  runs on that exchange (picking an execution previews it).
+  """
+  @spec save_execution(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def save_execution(state, exchange_id, user) do
+    pipeline_id = to_string(state.pipeline.id)
+
+    with :granted <- access(state, user, "save execution", "create tests"),
+         call = if(preview_exchange(state) == exchange_id, do: call_values(state, user)),
+         {:ok, test} <-
+           PipelineTests.save_from_exchange(exchange_id, pipeline_id, user, state.tenant_id,
+             call: call
+           ) do
+      state
+      |> FlowState.show_details_tab("tests", user)
+      |> FlowTests.show_test(test.id)
+      |> FlowTests.pick(test.id)
+      |> saved_notice(test)
+    else
+      {:refused, message} ->
+        %{state | edit_notice: {:error, message}}
+
+      {:error, message} ->
+        Logger.warning(
+          "Pipeline flow: could not save a test of #{pipeline_id} from execution exchange " <>
+            "#{exchange_id}: #{message}"
+        )
+
+        %{state | edit_notice: {:error, message}}
     end
   end
 
@@ -416,6 +581,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestActions do
 
   defp notice(%{tests: %{} = tests} = state, kind, text),
     do: %{state | tests: %{tests | notice: {kind, text}}}
+
+  # Tests could not be shown (an earlier revision, a new pipeline): the
+  # flow's own notice says it.
+  defp notice(state, kind, text), do: %{state | edit_notice: {kind, text}}
 
   defp reload_open_histories(%{tests: tests} = state) do
     history =

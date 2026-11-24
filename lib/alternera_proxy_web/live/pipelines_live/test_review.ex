@@ -7,7 +7,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   `open/2` from three places: its **Review failures** button (scope
   `:all`), a tree node's **Review failures** action (`{:labels, pairs}`)
   and the editor's Tests panel (`{:pipeline, id}`, sent to the page as
-  `{:pipeline_test_review, scope}`).
+  `{:pipeline_test_review, scope}`). The Workbench (`WorkbenchLive`)
+  renders one of its own, `workbench_component_id/0`, which a flow tab's
+  Review buttons open over the frame; each function below takes the id of
+  the copy it is for.
 
   The queue is `PipelineTests.failing_now/3`: the scope's enabled tests are
   run and stored, and those whose latest stored run failed are reviewed.
@@ -22,9 +25,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   for a viewer who sees recorded values masked, as the Tests panel does) and
   the options `PipelineTests.ignorable/2` offers: a header in this test, a
   body path in this test or in every test of the tenant.
-  **Accept** on a row and **Update test headers** or **Update test body** take
+  **Accept** on a row and **Accept all headers** or **Accept body** take
   the run's value for those rows alone
-  (`Testing.Review.accept_pipeline_failures/4`); **Update test with all
+  (`Testing.Review.accept_pipeline_failures/4`); **Accept all
   changes** makes the run's result the expectations. The verdicts (`Testing.Review.accept_pipeline_result/3`,
   `ignore_pipeline_field/4`) write with the `updated_at` of the test on
   screen; a test somebody changed in between is refused (`{:stale, by}`),
@@ -89,22 +92,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
   @component_id "pipeline-test-review-component"
 
-  @doc "The id the Pipelines page renders this component under."
+  @doc """
+  The id the Pipelines page renders this component under. The Workbench
+  renders its own (`WorkbenchLive`, `workbench_component_id/0`), opened
+  from a flow tab's Review buttons, and passes that id to the calls below.
+  """
   def component_id, do: @component_id
 
-  @doc "Opens the review of `scope`'s failing tests (from the page's process)."
-  def open(scope), do: send_update(__MODULE__, id: @component_id, open: scope)
+  @doc "The id the Workbench renders this component under."
+  def workbench_component_id, do: "workbench-test-review-component"
 
-  @doc "Opens the review of `scope`'s staleness updates (from the page's process)."
-  def open_updates(scope), do: send_update(__MODULE__, id: @component_id, open_updates: scope)
+  @doc "Opens the review of `scope`'s failing tests (from the host's process)."
+  def open(scope, id \\ @component_id), do: send_update(__MODULE__, id: id, open: scope)
+
+  @doc "Opens the review of `scope`'s staleness updates (from the host's process)."
+  def open_updates(scope, id \\ @component_id),
+    do: send_update(__MODULE__, id: id, open_updates: scope)
 
   @doc "Forwards a review session message (`{:review, tenant_id, message}`)."
-  def review_message(message),
-    do: send_update(__MODULE__, id: @component_id, review_message: message)
+  def review_message(message, id \\ @component_id),
+    do: send_update(__MODULE__, id: id, review_message: message)
 
   @doc "Forwards a verdict somebody made (`{:review_decided, event}`)."
-  def review_decided(event),
-    do: send_update(__MODULE__, id: @component_id, review_decided: event)
+  def review_decided(event, id \\ @component_id),
+    do: send_update(__MODULE__, id: id, review_decided: event)
 
   # ── update ─────────────────────────────────────────────────────────────
 
@@ -139,6 +150,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
      |> assign_new(:run_generation, fn -> 0 end)
      |> assign_new(:running?, fn -> false end)
      |> assign_new(:deciding?, fn -> false end)
+     # The verdict button clicked, spinning while it is decided (`deciding?`).
+     |> assign_new(:pending, fn -> nil end)
      |> assign_new(:masked, fn -> true end)
      |> assign_new(:tenant_wide?, fn -> false end)
      |> assign_new(:subscribed?, fn -> false end)
@@ -191,6 +204,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
         end
 
       {:refused, message} ->
+        # Never opened: the host learns it as a close (the Workbench gives
+        # its frame back Escape and its close button).
+        send(self(), {:pipeline_test_review_closed})
         NotificationHelpers.notify_error(socket, message)
     end
   end
@@ -289,7 +305,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
   def handle_async(:review_verdict, {:ok, {test_id, what, outcome}}, socket) do
     handling = if match?({:ok, _test}, outcome), do: socket.assigns.handling
-    socket = assign(socket, deciding?: false, handling: handling)
+    socket = assign(socket, deciding?: false, pending: nil, handling: handling)
 
     case outcome do
       {:ok, _test} ->
@@ -346,12 +362,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
     {:noreply,
      socket
-     |> assign(:deciding?, false)
+     |> assign(deciding?: false, pending: nil)
      |> NotificationHelpers.notify_error("The test could not be changed")}
   end
 
   def handle_async(:review_update_verdict, {:ok, {candidate_id, what, outcome}}, socket) do
-    socket = assign(socket, :deciding?, false)
+    socket = assign(socket, deciding?: false, pending: nil)
 
     case outcome do
       {:ok, _settled} ->
@@ -410,7 +426,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
     {:noreply,
      socket
-     |> assign(:deciding?, false)
+     |> assign(deciding?: false, pending: nil)
      |> NotificationHelpers.notify_error("The update could not be handled")}
   end
 
@@ -639,9 +655,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
       opts = verdict_opts(socket)
 
       {:noreply,
-       decide(assign(socket, :handling, :accepted), test, "Accepted the new result", fn ->
-         Review.accept_pipeline_result(test, result, opts)
-       end)}
+       decide(
+         assign(socket, handling: :accepted, pending: nil),
+         test,
+         "Accepted the new result",
+         fn ->
+           Review.accept_pipeline_result(test, result, opts)
+         end
+       )}
     else
       {:refused, message} -> {:noreply, NotificationHelpers.notify_error(socket, message)}
     end
@@ -653,7 +674,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
     with {:ok, test, result} <- decidable(socket, "review_accept_rows"),
          true <- acceptable?(socket, ids) || {:refused, "This change cannot be accepted alone"} do
       opts = verdict_opts(socket)
-      socket = assign(socket, :handling, :accepted)
+      socket = assign(socket, handling: :accepted, pending: "accept:" <> Enum.join(ids, ","))
 
       {:noreply,
        decide(socket, test, "Accepted the change", fn ->
@@ -670,8 +691,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
          {:ok, field} <- option_field(socket, option),
          :ok <- ignorable_for(field, scope) do
       opts = verdict_opts(socket)
+      socket = assign(socket, handling: :ignored, pending: "ignore:#{option}:#{scope}")
       scope = String.to_existing_atom(scope)
-      socket = assign(socket, :handling, :ignored)
 
       {:noreply,
        decide(socket, test, ignored_text(field, scope), fn ->
@@ -892,6 +913,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
       failures: [],
       running?: false,
       deciding?: false,
+      pending: nil,
       run_generation: socket.assigns.run_generation + 1
     )
   end
@@ -1291,6 +1313,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
               masked={@masked}
               tenant_wide?={@tenant_wide?}
               disabled={@deciding? or @running?}
+              pending={@deciding? && @pending}
               target={@myself}
             />
           </div>
@@ -1324,7 +1347,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
               :if={@deciding?}
               name="hero-arrow-path"
               class="w-4 h-4 mr-1 animate-spin"
-            /> Update test with all changes
+            /> Accept all changes
           </button>
           <button
             :if={@mode == :updates && @entry && not @complete?}
@@ -1384,6 +1407,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   attr :masked, :boolean, required: true
   attr :tenant_wide?, :boolean, required: true
   attr :disabled, :boolean, required: true
+  attr :pending, :any, default: nil, doc: "the verdict button being decided (`busy/2`)"
   attr :target, :any, required: true
 
   # Laid out as the Tests page's Review Changes, a page per step: Headers
@@ -1446,7 +1470,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
                 </span>
                 <.handled_badge :if={handled?([row])} state={row.handled} />
               </span>
-              <.row_actions row={row} disabled={@disabled} target={@target} tenant_wide?={false} />
+              <.row_actions
+                row={row}
+                disabled={@disabled}
+                target={@target}
+                pending={@pending}
+                tenant_wide?={false}
+              />
             </div>
             <p :if={@masked} class="text-xs text-gray-600 dark:text-gray-300">
               The values are recorded traffic, masked for you.
@@ -1470,8 +1500,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
           ids={ids(@headers)}
           disabled={@disabled or handled?(@headers)}
           target={@target}
+          pending={@pending}
         >
-          Update test headers
+          Accept all headers
         </.update_section>
       </div>
 
@@ -1483,7 +1514,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
         tenant_wide?={@tenant_wide?}
         disabled={@disabled}
         target={@target}
-        update="Update test body"
+        pending={@pending}
+        update="Accept body"
       />
       <.failure_block
         :for={row <- @others}
@@ -1493,6 +1525,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
         tenant_wide?={@tenant_wide?}
         disabled={@disabled}
         target={@target}
+        pending={@pending}
         update="Accept"
       />
     </div>
@@ -1504,6 +1537,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   attr :masked, :boolean, required: true
   attr :tenant_wide?, :boolean, required: true
   attr :disabled, :boolean, required: true
+  attr :pending, :any, default: nil, doc: "the verdict button being decided (`busy/2`)"
   attr :target, :any, required: true
   attr :update, :string, required: true
 
@@ -1537,6 +1571,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             row={@row}
             disabled={@disabled}
             target={@target}
+            pending={@pending}
             tenant_wide?={@tenant_wide?}
             accept?={false}
           />
@@ -1548,6 +1583,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
         ids={@row.failure[:id]}
         disabled={@disabled or handled?([@row])}
         target={@target}
+        pending={@pending}
       >
         {@update}
       </.update_section>
@@ -1558,6 +1594,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   attr :id, :string, required: true
   attr :ids, :string, required: true
   attr :disabled, :boolean, required: true
+  attr :pending, :any, default: nil, doc: "the verdict button being decided (`busy/2`)"
   attr :target, :any, required: true
   slot :inner_block, required: true
 
@@ -1571,8 +1608,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
         phx-value-ids={@ids}
         phx-target={@target}
         disabled={@disabled}
-        class="alternera-btn alternera-btn-primary alternera-btn-sm"
+        class={[
+          "alternera-btn alternera-btn-primary alternera-btn-sm",
+          busy(@pending, "accept:" <> @ids)
+        ]}
       >
+        <.busy_spinner />
         {render_slot(@inner_block)}
       </button>
     </div>
@@ -1581,6 +1622,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
   attr :row, :map, required: true
   attr :disabled, :boolean, required: true
+  attr :pending, :any, default: nil, doc: "the verdict button being decided (`busy/2`)"
   attr :target, :any, required: true
   attr :tenant_wide?, :boolean, required: true
   attr :accept?, :boolean, default: true
@@ -1598,8 +1640,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
           phx-target={@target}
           disabled={@disabled}
           title={"Always ignore #{field_name(field)} for this test"}
-          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1 font-mono"
+          class={[
+            "alternera-btn alternera-btn-secondary alternera-btn-xs gap-1 font-mono",
+            busy(@pending, "ignore:#{n}:test")
+          ]}
         >
+          <.busy_spinner />
           <.icon name="hero-eye-slash" class="w-3 h-3" /> Ignore {field_name(field)}
         </button>
         <button
@@ -1612,9 +1658,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
           phx-target={@target}
           disabled={@disabled}
           title="Left out of the body comparison of every test of this tenant, mocks' too"
-          class="alternera-btn alternera-btn-outline alternera-btn-xs font-mono"
+          class={[
+            "alternera-btn alternera-btn-outline alternera-btn-xs font-mono",
+            busy(@pending, "ignore:#{n}:tenant")
+          ]}
         >
-          Ignore {field_name(field)} for all tests
+          <.busy_spinner /> Ignore {field_name(field)} for all tests
         </button>
       <% end %>
       <button
@@ -1625,11 +1674,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
         phx-value-ids={@row.failure[:id]}
         phx-target={@target}
         disabled={@disabled}
-        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        class={[
+          "alternera-btn alternera-btn-secondary alternera-btn-xs",
+          busy(@pending, "accept:#{@row.failure[:id]}")
+        ]}
       >
-        Accept
+        <.busy_spinner /> Accept
       </button>
     </div>
+    """
+  end
+
+  # The verdict button whose verdict is being decided spins
+  # (`.alternera-busy` in assets/css/app.css); the others are disabled.
+  defp busy(pending, key) when is_binary(pending) and pending == key,
+    do: "alternera-busy alternera-busy-on"
+
+  defp busy(_pending, _key), do: "alternera-busy"
+
+  defp busy_spinner(assigns) do
+    ~H"""
+    <span class="alternera-busy-spinner hero-arrow-path w-3 h-3 mr-1 animate-spin" aria-hidden="true" />
     """
   end
 

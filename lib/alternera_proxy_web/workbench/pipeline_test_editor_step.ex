@@ -516,6 +516,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
           mismatch={@mismatch}
           assertion_id={@assertion["id"]}
           read_only={@read_only}
+          fix={@result && @result[:fix]}
           target={@target}
         />
       </div>

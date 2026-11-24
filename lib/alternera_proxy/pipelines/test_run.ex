@@ -209,7 +209,8 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     with :ok <- seed(scoped, Map.get(test, :seed) || []),
          {:ok, outputs} <- call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id) do
       enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
-      targets = CallTargets.by_id_and_name(enabled, tenant_id)
+      # Prepared as a call first finds one: the run's task owns their table.
+      targets = CallTargets.lazy_by_id_and_name(enabled, tenant_id)
 
       request =
         test.input

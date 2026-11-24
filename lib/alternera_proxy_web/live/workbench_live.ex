@@ -90,6 +90,14 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   beside its key goes to the item first (`Item.reopen/2`: another preview
   exchange for an open pipeline editor).
 
+  A flow tab's Review failures and Review updates open the pipeline test
+  review (`PipelinesLive.TestReview`, rendered here under
+  `TestReview.workbench_component_id/0`) as a dialog over the frame, in the
+  tab's tenant (`open_test_review`). This view forwards the review's
+  session messages and verdicts to it. Closed, it tells the flow tabs of
+  the pipeline (`{:pipeline_test_review_closed, pipeline_id}`), which read
+  their tests again.
+
   A message this view does not know is the items' (`Item.handle_info/3`).
   Two editors can be drawn at once, so their messages say whose they are:
   an editor in the Workbench sends `{:workbench_item, tab_key, message}`
@@ -119,6 +127,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.Triggers
   alias AlterneraProxyWeb.LiveUserAuth
+  alias AlterneraProxyWeb.PipelinesLive.TestReview
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.Item
   alias AlterneraProxyWeb.Workbench.PipelineFlowItem
@@ -164,6 +173,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       |> assign(:page_tenant_id, nil)
       |> assign(:called_drafts_timer, nil)
       |> assign(:published_on_screen, nil)
+      |> assign(:test_review, nil)
       |> assign(:mounted_at, System.system_time(:millisecond))
 
     socket =
@@ -235,7 +245,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         body_class={@split? && "flex min-h-0 flex-1 overflow-hidden bg-white dark:bg-gray-800"}
         size="full"
         pin={@tabs.pinned?}
-        on_cancel="close_selected"
+        on_cancel={if(@test_review, do: nil, else: "close_selected")}
       >
         <:tab_bar>
           <nav aria-label="Workbench tabs" class="flex min-w-0 flex-wrap items-center gap-1">
@@ -346,6 +356,18 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
           </button>
         </:actions>
       </.alternera_modal>
+
+      <%!-- A flow tab's Review failures and Review updates open the review
+           here, over the Workbench (`open_test_review`), rather than on the
+           Pipelines page. After the frame, so its dialog stacks above it;
+           while it is open the frame takes no Escape or backdrop click
+           (its `on_cancel` is nil), which would close the tab under it. --%>
+      <.live_component
+        module={TestReview}
+        id={TestReview.workbench_component_id()}
+        tenant_id={(@test_review && @test_review.tenant_id) || @page_tenant_id}
+        current_user={@current_user}
+      />
     </div>
     """
   end
@@ -764,6 +786,32 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     end
   end
 
+  # A flow tab's Review failures (`mode` "failures", `tests` the ids the
+  # flow saw fail, comma-separated) or Review updates ("updates"), in the
+  # tab's tenant. `TestReview` checks the role and reads the queue.
+  def handle_event(
+        "open_test_review",
+        %{"pipeline" => pipeline_id, "tenant" => tenant_id, "mode" => mode} = params,
+        %{assigns: %{active?: true}} = socket
+      )
+      when mode in ["failures", "updates"] do
+    with {:ok, _} <- Ecto.UUID.cast(pipeline_id),
+         {:ok, _} <- Ecto.UUID.cast(tenant_id) do
+      scope = review_scope(pipeline_id, params["tests"])
+      id = TestReview.workbench_component_id()
+
+      if mode == "updates",
+        do: TestReview.open_updates(scope, id),
+        else: TestReview.open(scope, id)
+
+      {:noreply, assign(socket, :test_review, %{tenant_id: tenant_id, pipeline_id: pipeline_id})}
+    else
+      :error ->
+        Logger.warning("[Workbench] Ignoring a test review of #{inspect(params)}: not ids")
+        {:noreply, socket}
+    end
+  end
+
   def handle_event(event, params, socket) do
     Logger.warning(
       "[Workbench] Ignoring #{inspect(event)} (#{inspect(params)}) " <>
@@ -810,6 +858,37 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     {:noreply, socket |> assign(:called_drafts_timer, nil) |> assign(:tabs, tabs)}
   end
 
+  # The test review (`TestReview`) closed: the frame takes Escape again,
+  # and the flow tabs of its pipeline read their tests again and run them
+  # (`PipelineFlowItem`), as a verdict may have changed them.
+  def handle_info({:pipeline_test_review_closed}, socket) do
+    case socket.assigns.test_review do
+      %{pipeline_id: pipeline_id} ->
+        {:ok, socket} =
+          route_to_items(
+            assign(socket, :test_review, nil),
+            {:pipeline_test_review_closed, pipeline_id}
+          )
+
+        {:noreply, socket}
+
+      nil ->
+        {:noreply, socket}
+    end
+  end
+
+  # The test review's shared session (`Review.Session`, joined with this
+  # process) and the verdicts it follows (`"tenant:<id>:tests"`).
+  def handle_info({:review, tenant_id, message}, socket) when is_binary(tenant_id) do
+    TestReview.review_message(message, TestReview.workbench_component_id())
+    {:noreply, socket}
+  end
+
+  def handle_info({:review_decided, event}, socket) do
+    TestReview.review_decided(event, TestReview.workbench_component_id())
+    {:noreply, socket}
+  end
+
   # An item moved the page behind to one of its dialogs (`Workbench.navigate/3`).
   def handle_info(:workbench_minimise, socket),
     do: {:noreply, change(socket, &Tabs.minimise/1)}
@@ -843,6 +922,16 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   end
 
   # ---- Helpers ---------------------------------------------------------------
+
+  # The tests the flow saw fail, when it names them, else the pipeline's.
+  defp review_scope(pipeline_id, tests) when is_binary(tests) and tests != "" do
+    ids =
+      tests |> String.split(",", trim: true) |> Enum.filter(&match?({:ok, _}, Ecto.UUID.cast(&1)))
+
+    {:tests, pipeline_id, ids}
+  end
+
+  defp review_scope(pipeline_id, _tests), do: {:pipeline, pipeline_id}
 
   defp change(socket, fun) do
     before = socket.assigns.tabs
@@ -1000,7 +1089,8 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
               :api_definitions_changed,
               :pipeline_test_updates_changed,
               :pipeline_test_staleness_complete,
-              :pipeline_test_run
+              :pipeline_test_run,
+              :pipeline_test_review_closed
             ] do
     socket =
       Enum.reduce(socket.assigns.tabs.tabs, socket, fn %{key: key}, socket ->

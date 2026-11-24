@@ -58,6 +58,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
   alias AlterneraProxy.Testing.PipelineTestText
   alias AlterneraProxyWeb.Components.AssertionBuilder.Tree
   alias AlterneraProxyWeb.NotificationHelpers
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorForm, as: Form
@@ -98,6 +99,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
      |> assign(:flow_exchange, assigns[:flow_exchange])
      |> assign(:summary, assigns[:summary] || [])
      |> assign(:flow_target, assigns[:flow_target])
+     |> assign(:fixable?, assigns[:fixable?] == true)
      |> sync_text()}
   end
 
@@ -985,9 +987,38 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         %{passed: false} = result <- [results[row["id"]]],
         mismatch = Suggestions.mismatch(row, known),
         into: results do
-      {row["id"], Map.merge(result, %{mismatch: mismatch, read_only: assigns.read_only})}
+      {row["id"],
+       Map.merge(result, %{
+         mismatch: mismatch,
+         read_only: assigns.read_only,
+         fix: fix(assigns, row["id"])
+       })}
     end
   end
+
+  # Looked at in the flow (`view?`), and `fixable?` (the flow lets the run's
+  # failures be fixed, `FlowTestsPanel.fixable?/2`): a failed row's Update
+  # value and Ignore, saved at once by the flow (`FlowTestActions`, through
+  # `flow_target`: nil on the flow's page, its LiveView), as
+  # `AssertionDiff.assertion_mismatch/1` draws them.
+  defp fix(%{view?: true, fixable?: true, test: %PipelineTest{} = test} = assigns, id) do
+    failed = get_in(assigns, [:latest_run, :detail, :failed]) |> List.wrap()
+
+    case Enum.find(failed, &(to_string(&1[:id]) == id)) do
+      nil ->
+        nil
+
+      failure ->
+        %{
+          target: assigns.flow_target,
+          test_id: test.id,
+          failure_id: id,
+          ignore: FlowTestActions.ignore_options(test, failure)
+        }
+    end
+  end
+
+  defp fix(_assigns, _id), do: nil
 
   defp ignore_run_field(draft, id, path) do
     ignored =

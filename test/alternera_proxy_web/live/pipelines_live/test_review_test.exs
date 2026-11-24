@@ -425,6 +425,61 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
     assert_redirect(view, "/pipelines/#{pipeline.id}/flow?pipeline_tab=tests")
   end
 
+  test "in the Workbench the flow's review opens over it and closes back to the tab", ctx do
+    {pipeline, test} = pipeline_with_test(ctx, "a.example")
+    break_header(ctx, pipeline)
+    set_feature_flag(:workbench_enabled, true)
+
+    {:ok, view, _html} =
+      live_isolated(log_in_user(ctx.conn, ctx.admin), AlterneraProxyWeb.WorkbenchLive,
+        session: %{}
+      )
+
+    render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+    key = "pipeline-flow:#{pipeline.id}"
+    render_hook(view, "open", %{"item" => key})
+    render_async(view, @async_ms)
+
+    button = "#" <> AlterneraProxyWeb.Workbench.item_dom_id(key) <> "-flow-review-failures"
+    assert has_element?(view, button, "Review 1 failure")
+
+    view |> element(button) |> render_click()
+    render_async(view, @async_ms)
+
+    assert has_element?(view, "#pipeline-test-review-name", test.name)
+    # The frame takes no Escape while the review is open: it would close the tab.
+    refute has_element?(view, "#workbench-modal[phx-window-keydown]")
+
+    view |> element("#pipeline-test-review-close-x") |> render_click()
+
+    refute has_element?(view, "#pipeline-test-review")
+    assert has_element?(view, "#workbench-tab-0-select")
+    assert has_element?(view, "#workbench-modal[phx-window-keydown='close_selected']")
+  end
+
+  test "a review the Workbench may not open leaves its frame closable", ctx do
+    {pipeline, _test} = pipeline_with_test(ctx, "a.example")
+    break_header(ctx, pipeline)
+    set_feature_flag(:workbench_enabled, true)
+    viewer = MaskingFixtures.member(ctx.tenant, "log_viewer")
+
+    {:ok, view, _html} =
+      live_isolated(log_in_user(ctx.conn, viewer), AlterneraProxyWeb.WorkbenchLive, session: %{})
+
+    render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+    render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
+    render_async(view, @async_ms)
+
+    render_hook(view, "open_test_review", %{
+      "mode" => "failures",
+      "pipeline" => pipeline.id,
+      "tenant" => ctx.tenant.id
+    })
+
+    refute has_element?(view, "#pipeline-test-review")
+    assert has_element?(view, "#workbench-modal[phx-window-keydown='close_selected']")
+  end
+
   test "Previous and Next walk the queue to its end", ctx do
     {first, _} = pipeline_with_test(ctx, "a.example")
     {second, _} = pipeline_with_test(ctx, "b.example")

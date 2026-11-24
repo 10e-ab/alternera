@@ -454,6 +454,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
         mismatch={@run_result.mismatch}
         assertion_id={@assertion["id"]}
         read_only={@run_result.read_only}
+        fix={@run_result[:fix]}
         target={@target}
       />
       <%!-- First row: Enable checkbox, Type selector, Operator selector, Remove button --%>

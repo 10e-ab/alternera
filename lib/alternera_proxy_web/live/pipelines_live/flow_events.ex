@@ -118,8 +118,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              reveal_masked_value hide_masked_value override_masked_value discard_masked_override
              flow_connect_previewed
              flow_ignore_cache flow_clear_caches
-             flow_test_accept flow_test_delete flow_test_history flow_test_staleness
-             flow_tests_run_saved flow_tests_save_preview flow_tests_dismiss
+             flow_test_accept flow_test_fix_accept flow_test_fix_ignore flow_test_delete flow_test_history flow_test_staleness
+             flow_tests_run_saved flow_tests_save_preview flow_execution_save_test flow_tests_dismiss
              flow_tests_schedule flow_tests_schedule_change flow_tests_schedule_save
              flow_tests_run flow_set_host set_host_mode flow_link_exchange flow_link_last_match flow_link_opened
              flow_clear_link add_condition update_condition
@@ -448,6 +448,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_tests_save_preview", _params, state, user),
     do: FlowTestActions.save_from_preview(state, user)
+
+  # A failed expectation's Accept and Ignore, outside the editor
+  # (`FlowTestActions.fix_accept/4`, `fix_ignore/6`).
+  def handle("flow_test_fix_accept", %{"test" => test, "failure" => failure}, state, user),
+    do: FlowTestActions.fix_accept(state, test, failure, user)
+
+  def handle(
+        "flow_test_fix_ignore",
+        %{"test" => test, "failure" => failure, "kind" => kind, "name" => name},
+        state,
+        user
+      ),
+      do: FlowTestActions.fix_ignore(state, test, failure, kind, name, user)
+
+  def handle("flow_execution_save_test", %{"exchange" => id}, state, user) when is_binary(id),
+    do: FlowTestActions.save_execution(state, id, user)
 
   def handle("flow_tests_dismiss", _params, state, _user), do: FlowTestActions.dismiss(state)
 

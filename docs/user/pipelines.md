@@ -4370,6 +4370,12 @@ goes into the draft and **Save** writes it. Only members who may write
 pipelines have it. A new pipeline, or one at an earlier revision, has no
 Executions.
 
+**Save as test**, in the same panel, saves a [pipeline
+test](pipeline-tests.md#saving-a-test) of this pipeline from the
+execution's exchange and moves the flow to **Tests** with the new test
+picked. Tenant admins and test admins can save; the exchange must still
+be stored.
+
 **Replay this request…**, the send icon on the selected row, and **Send
 request** in the flow's heading while this tab is shown open the [Replay
 screen](replay.md#replaying-from-a-pipeline) on that exchange, or on a
@@ -4535,8 +4541,9 @@ test** (from the previewed exchange, not a copy) and **New test** (by
 hand, edited on the flow), **Accept new result** under a failed test,
 **Delete** in the picked test's details, **Schedule**, and **Check staleness** (where licensing
 includes it), whose **Review updates**, like **Review failures**, opens
-the review on the Pipelines page. Everything but the runs and History
-needs a member who may write tests.
+the review on the Pipelines page, or, with the flow in the Workbench,
+over the Workbench, closing back to the flow's tab. Everything but the
+runs and History needs a member who may write tests.
 
 ### Wrappers
 

@@ -3714,7 +3714,13 @@ for it: it runs the cascade, as traffic does.
 *The request side* is `Evaluator.run_cascade/3`: the pipelines' priority
 order, `Pipelines.Matcher`, the continue rules and `Runner.finish_cascade/2`,
 with On error and the response cache's lookup. It has no evaluation
-mode, timing or telemetry. The request carries:
+mode, timing or telemetry. A stored pipeline is prepared
+(`Runner.prepare_pipeline/2`) only once it matches: matching reads the
+stored host pattern and conditions alone, and preparing a tenant's every
+pipeline (scripts parsed, API definitions compiled, registry schemas
+read) for the few a request reaches was most of a run's time. The
+interpreted live path prepares a list read on a cache miss the same
+way. The request carries:
 
 * `:pipeline_dry_run`, so a step that reaches outside describes its
   effect and Authorize fetches no token;
@@ -3724,7 +3730,10 @@ mode, timing or telemetry. The request carries:
 * `:pipeline_call_targets`, the given pipelines by id and by name. A
   Call step runs those (`Runner`'s `callee/3`) before the engine's cache,
   so a run never depends on what this instance has loaded, and a draft
-  is called too.
+  is called too. They stay in stored form until a call first finds one
+  (`CallTargets.find/3`), which prepares it and keeps it for the rest of
+  the run in an ETS table the run's process owns
+  (`CallTargets.lazy_by_id_and_name/2`).
 
 *Call stubs.* Each stub is turned into the output its step takes, as
 "Use the recorded call" does (`ApiActions.output_from_call/5`,

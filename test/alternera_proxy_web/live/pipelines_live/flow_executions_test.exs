@@ -1252,6 +1252,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
     |> Ash.update!(tenant: tenant.id, authorize?: false)
   end
 
+  describe "Save as test" do
+    test "saves a test from the execution's exchange and shows it in Tests",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      recorded =
+        exchange(tenant, "/parts/7", 200, %{
+          direction: :reverse,
+          upstream: "called",
+          applied_pipeline_ids: [pipeline.id]
+        })
+
+      execution = record(tenant, pipeline, recorded)
+
+      view = conn |> executions(pipeline) |> pick(execution)
+      view |> element("#pipeline-flow-execution-save-test") |> render_click()
+
+      assert flow(view).details_tab == :tests
+      assert [test] = flow(view).tests.list
+      assert flow(view).tests.selected == test.id
+      assert has_element?(view, "#pipeline-flow-tests-notice", "Saved test")
+      assert has_element?(view, "#pipeline-flow-test-#{test.id}", "GET /parts/7")
+    end
+
+    test "a refusal stays on Executions and says why",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      execution = record(tenant, pipeline, exchange(tenant, "/parts/8"))
+      view = conn |> executions(pipeline) |> pick(execution)
+
+      # Nothing applied the pipeline to this exchange: nothing to test.
+      view |> element("#pipeline-flow-execution-save-test") |> render_click()
+
+      assert flow(view).details_tab == :executions
+      assert {:error, _message} = flow(view).edit_notice
+    end
+  end
+
   describe "Connect" do
     test "writes at once: no new revision, and the copy keeps the executions",
          %{conn: conn, tenant: tenant, pipeline: pipeline} do

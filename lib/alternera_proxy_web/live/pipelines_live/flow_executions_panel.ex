@@ -383,6 +383,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
           >
             <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Replay this request…
           </.alternera_button>
+          <%!-- A test of this pipeline from the execution's exchange
+               (`FlowTestActions.save_execution/3`); the flow then shows
+               it in Tests. `busy`: the save runs in the event. --%>
+          <.alternera_button
+            :if={@flow.can_write? and @row.exchange_id != nil and @row.status != :gone}
+            id={"#{@id}-execution-save-test"}
+            size="sm"
+            variant="secondary"
+            phx-click="flow_execution_save_test"
+            phx-value-exchange={@row.exchange_id}
+            phx-target={@target}
+            title="Make a test of this pipeline from this execution's exchange"
+            busy
+          >
+            <.icon name="hero-document-plus" class="w-4 h-4 mr-1" /> Save as test
+          </.alternera_button>
           <section :if={@connected?} id={"#{@id}-execution-connected"} class="space-y-1">
             <.alternera_badge color="sky">Connected</.alternera_badge>
             <p :if={@copy_at} class="text-xs text-gray-600 dark:text-gray-300">

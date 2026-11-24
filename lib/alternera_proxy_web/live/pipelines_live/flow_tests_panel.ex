@@ -25,6 +25,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.TestRun
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
@@ -111,6 +112,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             phx-click="flow_tests_save_preview"
             phx-target={@target}
             title="Make a test of this pipeline from the exchange the preview runs on"
+            busy
           >
             <.icon name="hero-document-plus" class="w-3.5 h-3.5 mr-1" /> Save as test
           </.alternera_button>
@@ -131,8 +133,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             flow_id={@id}
             flow={@flow}
           />
+          <%!-- As Review failures: over the Workbench there, else on the
+               Pipelines page. --%>
+          <button
+            :if={@can_write? and @updates > 0 and review_from(@id) == "workbench"}
+            type="button"
+            id={"#{@id}-tests-review-updates"}
+            phx-click="open_test_review"
+            phx-value-mode="updates"
+            phx-value-pipeline={@pipeline_id}
+            phx-value-tenant={@flow.tenant_id}
+            class="alternera-btn alternera-btn-updates alternera-btn-sm gap-1.5"
+            title="Review what newer traffic answers differently"
+          >
+            <.icon name="hero-clipboard-document-check" class="w-4 h-4" />
+            Review {@updates} {if @updates == 1, do: "update", else: "updates"}
+          </button>
           <.link
-            :if={@can_write? and @updates > 0}
+            :if={@can_write? and @updates > 0 and review_from(@id) != "workbench"}
             id={"#{@id}-tests-review-updates"}
             navigate={"/pipelines?" <> URI.encode_query(%{"test_review" => "updates", "test_review_from" => review_from(@id), "test_review_pipeline" => @pipeline_id})}
             class="alternera-btn alternera-btn-updates alternera-btn-sm gap-1.5"
@@ -289,9 +307,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
         phx-value-id={@test.id}
         phx-target={@target}
         data-confirm="Make this run's result the test's expectations?"
-        class="text-blue-600 hover:underline dark:text-blue-400"
+        class="alternera-busy text-blue-600 hover:underline dark:text-blue-400"
       >
-        Accept new result
+        <span
+          class="alternera-busy-spinner hero-arrow-path w-3 h-3 mr-0.5 animate-spin"
+          aria-hidden="true"
+        /> Accept new result
       </button>
     </div>
     """
@@ -329,6 +350,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
         rows: Map.get(history, test.id),
         saved: tests.saved[test.id],
         can_write?: Map.get(tests, :can_write?, false),
+        fixable?: fixable?(assigns.flow, tests),
         checking: Map.get(tests, :checking),
         updates: Map.get(Map.get(tests, :updates, %{}), to_string(test.id), 0),
         timezone: (assigns.current_user && Map.get(assigns.current_user, :timezone)) || "UTC"
@@ -356,7 +378,52 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           masked={@tests.masked?}
           tenant_id={@test.tenant_id}
           test={@test}
-        />
+        >
+          <%!-- Each failure fixed on its own, saved at once
+               (`FlowTestActions.fix_accept/4`, `fix_ignore/6`): not on a
+               draft's run, which the saved test must not take. --%>
+          <:failure_actions :let={failure}>
+            <div
+              :if={@fixable? and failure[:id]}
+              id={"#{@row_id}-fix-#{failure[:id]}"}
+              class="flex flex-col items-stretch gap-1"
+            >
+              <.alternera_button
+                id={"#{@row_id}-fix-#{failure[:id]}-accept"}
+                variant="outline"
+                size="xs"
+                phx-click="flow_test_fix_accept"
+                phx-value-test={@test.id}
+                phx-value-failure={failure[:id]}
+                phx-target={@target}
+                title="Make the actual value this expectation's, and save the test"
+                class="whitespace-nowrap"
+                busy
+              >
+                Accept
+              </.alternera_button>
+              <.alternera_button
+                :for={
+                  {{kind, name}, n} <- Enum.with_index(FlowTestActions.ignore_options(@test, failure))
+                }
+                id={"#{@row_id}-fix-#{failure[:id]}-ignore-#{n}"}
+                variant="outline"
+                size="xs"
+                phx-click="flow_test_fix_ignore"
+                phx-value-test={@test.id}
+                phx-value-failure={failure[:id]}
+                phx-value-kind={kind}
+                phx-value-name={name}
+                phx-target={@target}
+                title={"Add an ignore rule to this test for #{name}, and save it"}
+                class="whitespace-nowrap"
+                busy
+              >
+                {if kind == "header", do: "Ignore header", else: "Ignore #{name}"}
+              </.alternera_button>
+            </div>
+          </:failure_actions>
+        </TestsPanel.result_detail>
         <section id={"#{@id}-test-panel-actions"} class="space-y-2">
           <div class="flex flex-wrap items-center gap-1.5">
             <.alternera_button
@@ -379,6 +446,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
               phx-value-id={@test.id}
               phx-target={@target}
               disabled={not is_nil(@checking)}
+              busy
+              spinning={@checking == @test.id}
               title="Check the test's stubs against newer recorded traffic"
             >
               {if @checking == @test.id, do: "Checking…", else: "Check staleness"}
@@ -400,6 +469,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
               phx-target={@target}
               data-confirm={"Delete the test #{@test.name}?"}
               class="ml-auto"
+              busy
             >
               <.icon name="hero-trash" class="h-3.5 w-3.5" /> Delete
             </.alternera_button>
@@ -606,20 +676,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           "test_review_from" => review_from(assigns.flow_id),
           "test_review_tab" => to_string(assigns.flow.details_tab),
           "test_review_pipeline" => to_string(assigns.flow.pipeline.id)
-        }
+        },
+        class:
+          "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700 hover:bg-red-200 dark:hover:bg-red-900/60"
       )
 
     ~H"""
+    <%!-- In the Workbench the review opens over it (`WorkbenchLive`'s
+         `open_test_review`, the event going to the Workbench's own view:
+         no phx-target); on the flow's page, on the Pipelines page. --%>
+    <button
+      :if={review_from(@flow_id) == "workbench"}
+      type="button"
+      id={@id}
+      phx-click="open_test_review"
+      phx-value-mode="failures"
+      phx-value-pipeline={@query["test_review_pipeline"]}
+      phx-value-tenant={@flow.tenant_id}
+      phx-value-tests={Enum.join(@failing_ids, ",")}
+      class={@class}
+      title="Review the failing tests"
+    >
+      <.icon name="hero-x-circle" class="w-4 h-4" />
+      Review {length(@failing_ids)} failure{if length(@failing_ids) == 1, do: "", else: "s"}
+    </button>
     <.link
+      :if={review_from(@flow_id) != "workbench"}
       id={@id}
       navigate={"/pipelines?" <> URI.encode_query(Map.put(@query, "test_review_tests", Enum.join(@failing_ids, ",")))}
-      class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 border border-red-300 dark:border-red-700 hover:bg-red-200 dark:hover:bg-red-900/60"
+      class={@class}
       title="Review the failing tests, on the Pipelines page"
     >
       <.icon name="hero-x-circle" class="w-4 h-4" />
       Review {length(@failing_ids)} failure{if length(@failing_ids) == 1, do: "", else: "s"}
     </.link>
     """
+  end
+
+  @doc """
+  Whether a failed expectation of the picked test's run offers Accept
+  and Ignore, saved at once: a member who may write tests and sees the
+  values, a run of the saved pipeline (not of a draft with unsaved
+  changes) and no test being edited, whose draft would not hold the change.
+  """
+  @spec fixable?(map(), map()) :: boolean()
+  def fixable?(flow, tests) do
+    Map.get(tests, :can_write?, false) and not Map.get(tests, :masked?, true) and
+      not match?(%{dirty?: true}, flow.draft) and FlowTestEditing.editing(flow) == nil
   end
 
   defp updates_text(1), do: "1 update"

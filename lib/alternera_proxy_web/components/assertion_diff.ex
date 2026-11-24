@@ -8,6 +8,7 @@ defmodule AlterneraProxyWeb.Components.AssertionDiff do
   use Phoenix.Component
 
   import AlterneraProxyWeb.CoreComponents, only: [icon: 1]
+  import AlterneraProxyWeb.AlterneraButton, only: [alternera_button: 1]
 
   alias AlterneraProxyWeb.DiffHelper
 
@@ -36,6 +37,11 @@ defmodule AlterneraProxyWeb.Components.AssertionDiff do
   attr :assertion_id, :string, required: true
   attr :read_only, :boolean, default: false
   attr :target, :any, required: true
+
+  attr :fix, :map,
+    default: nil,
+    doc:
+      "read-only, a test looked at in the flow: `%{target, test_id, failure_id, ignore}`, whose Accept and Ignore save the test at once (`FlowTestActions`)"
 
   def assertion_mismatch(assigns) do
     ~H"""
@@ -67,6 +73,37 @@ defmodule AlterneraProxyWeb.Components.AssertionDiff do
         >
           Accept recorded value
         </button>
+      </div>
+      <div :if={@read_only and @fix} id={@id <> "-fix"} class="flex flex-wrap gap-2">
+        <.alternera_button
+          id={@id <> "-fix-accept"}
+          variant="outline"
+          size="xs"
+          phx-click="flow_test_fix_accept"
+          phx-value-test={@fix.test_id}
+          phx-value-failure={@fix.failure_id}
+          phx-target={@fix.target}
+          title="Make the actual value this expectation's, and save the test"
+          busy
+        >
+          Accept
+        </.alternera_button>
+        <.alternera_button
+          :for={{{kind, name}, n} <- Enum.with_index(@fix.ignore)}
+          id={@id <> "-fix-ignore-#{n}"}
+          variant="outline"
+          size="xs"
+          phx-click="flow_test_fix_ignore"
+          phx-value-test={@fix.test_id}
+          phx-value-failure={@fix.failure_id}
+          phx-value-kind={kind}
+          phx-value-name={name}
+          phx-target={@fix.target}
+          title={"Add an ignore rule to this test for #{name}, and save it"}
+          busy
+        >
+          Ignore <span class="ml-1 font-mono">{name}</span>
+        </.alternera_button>
       </div>
     </div>
     """

@@ -248,6 +248,74 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       assert has_element?(view, "#pipeline-flow-test-#{saved.id}-history", "Passed")
     end
 
+    test "a failure is fixed on its own: Accept in the summary, Ignore in Response",
+         %{conn: conn, pipeline: pipeline, saved: saved, tenant: tenant} do
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          after: [
+            %{
+              "id" => "tag",
+              "plugin" => "rewrite",
+              "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Part" => "2"}}]}
+            }
+          ]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
+
+      view = open_tests(conn, pipeline)
+      assert outcome(view, saved) == "failed"
+      view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
+
+      # The summary's table: Accept on the failed row.
+      accept = "pipeline-flow-test-#{saved.id}-fix-"
+      assert has_element?(view, "[id^='#{accept}'][id$='-accept']", "Accept")
+
+      # The Response section, looked at (not edited): the same, under the diff.
+      render_hook(view, "select_node", %{"path" => "response"})
+      assert has_element?(view, "[id$='-fix-accept']", "Accept")
+      assert has_element?(view, "[id*='-fix-ignore-']", "x-part")
+
+      view |> element("[id*='-fix-ignore-']", "x-part") |> render_click()
+      assert has_element?(view, "#pipeline-flow-tests-notice", "ignores header")
+      assert outcome(view, saved) == "passed"
+    end
+
+    test "Accept in the summary takes the actual value, and the test passes",
+         %{conn: conn, pipeline: pipeline, saved: saved, tenant: tenant} do
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          after: [
+            %{
+              "id" => "tag",
+              "plugin" => "rewrite",
+              "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Part" => "2"}}]}
+            }
+          ]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
+
+      view = open_tests(conn, pipeline)
+      assert outcome(view, saved) == "failed"
+      view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
+
+      view
+      |> element("[id^='pipeline-flow-test-#{saved.id}-fix-'][id$='-accept']")
+      |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-tests-notice", "Updated the expected value")
+      assert outcome(view, saved) == "passed"
+    end
+
     test "a failed run's result is accepted, and the test passes again",
          %{conn: conn, pipeline: pipeline, saved: saved, tenant: tenant} do
       pipeline
@@ -273,6 +341,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       view |> element("#pipeline-flow-test-#{saved.id}-accept") |> render_click()
       assert has_element?(view, "#pipeline-flow-tests-notice", "Accepted the new result")
       assert outcome(view, saved) == "passed"
+    end
+
+    test "Delete removes a test with stored runs", %{
+      conn: conn,
+      pipeline: pipeline,
+      saved: saved,
+      tenant: tenant
+    } do
+      {:ok, _run, _} = PipelineTests.run_scope({:pipeline, pipeline.id}, tenant.id)
+      view = open_tests(conn, pipeline)
+      view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
+
+      view |> element("#pipeline-flow-test-#{saved.id}-delete") |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-tests-notice", "Deleted test")
+      refute has_element?(view, "#pipeline-flow-test-#{saved.id}")
     end
 
     test "Delete removes a test", %{conn: conn, pipeline: pipeline, saved: saved} do

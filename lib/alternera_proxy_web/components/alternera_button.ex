@@ -61,6 +61,19 @@ defmodule AlterneraProxyWeb.AlterneraButton do
   attr :form, :string, default: nil, doc: "Form ID for submit buttons (optional)"
   attr :class, :string, default: "", doc: "Additional CSS classes"
 
+  attr :busy, :boolean,
+    default: false,
+    doc:
+      "an action that can take a while: while LiveView waits for its click's reply " <>
+        "(`phx-click-loading`) a spinner replaces the button's icon and further clicks are " <>
+        "ignored (`.alternera-busy` in assets/css/app.css)"
+
+  attr :spinning, :boolean,
+    default: false,
+    doc:
+      "the spinner shown whatever the click: for work that goes on after the reply " <>
+        "(a job the server started)"
+
   attr :rest, :global,
     include: ~w(name value),
     doc:
@@ -75,9 +88,21 @@ defmodule AlterneraProxyWeb.AlterneraButton do
       type={@type}
       form={@form}
       disabled={@disabled}
-      class={["alternera-btn", variant_class(@variant), size_class(@size), @class]}
+      class={[
+        "alternera-btn",
+        variant_class(@variant),
+        size_class(@size),
+        (@busy or @spinning) && "alternera-busy",
+        @spinning && "alternera-busy-on",
+        @class
+      ]}
       {@rest}
     >
+      <span
+        :if={@busy or @spinning}
+        class="alternera-busy-spinner hero-arrow-path w-3.5 h-3.5 mr-1 animate-spin"
+        aria-hidden="true"
+      />
       {render_slot(@inner_block)}
     </button>
     """

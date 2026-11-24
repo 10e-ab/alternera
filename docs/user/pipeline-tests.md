@@ -29,6 +29,11 @@ dialog lists them with the innermost, the one that made the response,
 preselected. A notice links to the pipeline's editor. The preview's
 **Save as pipeline test** saves it for the pipeline being edited.
 
+In the flow, **Save as test** on the **Executions** tab's **Execution**
+panel saves a test of the pipeline from the execution you picked, and
+the flow moves to **Tests** with the new test picked
+([executions in the flow](pipelines.md#executions-in-the-flow)).
+
 Saving runs the test once on the saved pipelines and takes that run,
 not the live recording, as the expectations. It is refused, with the
 reason, for an exchange that did not complete, has no final status, or
@@ -131,6 +136,16 @@ saved pipeline. A test the tab has not run has nothing to accept. Tenant admins 
 test admins can accept and delete; every member who can open the flow
 can run tests.
 
+One failure can be fixed on its own, without the review or the editor.
+In the picked test's **Last run** table and under the diff of a failed
+expectation (the **Response** end, or a step's spy), **Accept** makes
+the actual value that expectation's, and **Ignore header** or **Ignore**
+a JSON path adds an ignore rule to the test. Each saves the test at once
+and runs it again. They show to tenant admins and test admins who see
+the values, on a run of the saved pipeline, while no test is being
+edited (there, **Accept recorded value** and **Ignore** change the draft
+instead).
+
 ## Editing and writing tests
 
 A test is edited, or written by hand, on the flow's **Tests** tab:
@@ -194,8 +209,10 @@ by one, as the Tests page's failure review does. It opens from the
 flow's **Tests** tab (this pipeline's tests), beside **Run all tests** on the
 Pipelines page (every test), from a tree node's actions (the tests under
 it), and as **Review N failures** after the flow's tabs (unless the
-draft has unsaved changes; closing it returns to that tab). It is for
-tenant admins and test admins.
+draft has unsaved changes; closing it returns to that tab). From a flow
+in the Workbench it opens over the Workbench, and closing it leaves you
+on the flow's tab, whose tests then run again. It is for tenant admins
+and test admins.
 
 Opening it first runs and stores the tests in its scope on the saved
 pipelines, so it shows what fails now, if there are at most 50; above
@@ -213,9 +230,9 @@ the run did not take). What you handled stays, greyed and marked
 **Updated** or **Covered by ignore rules**. A test that passes now says
 so. For one that still fails:
 
-- **Accept** on a header, **Update test headers**, **Update test body**
+- **Accept** on a header, **Accept all headers**, **Accept body**
   and a section's **Accept** take the new value for those expectations;
-  **Update test with all changes** and **Accept new result** take the
+  **Accept all changes** and **Accept new result** take the
   whole result.
 - **Ignore this field** leaves a header or a JSON body field out from
   now on, in this test or (a body field, by a tenant admin) in every

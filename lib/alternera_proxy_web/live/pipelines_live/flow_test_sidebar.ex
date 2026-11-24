@@ -228,6 +228,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
       section={@section}
       parallel={@parallel}
       flow_target={@target}
+      fixable?={@view? and FlowTestsPanel.fixable?(@flow, @flow.tests || %{})}
       view?={@view?}
       latest_run={@latest_run}
       flow_exchange={flow_exchange(@flow)}

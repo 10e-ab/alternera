@@ -2518,3 +2518,30 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
 html:has([data-modal-panel]) {
   overflow: hidden;
 }
+
+/* A button whose action can take a while (`<.alternera_button busy>`, or
+   these classes by hand on a link-styled button): while LiveView waits for
+   its click's reply (`phx-click-loading`), or while the server says the
+   work goes on (`alternera-busy-on`), its spinner replaces its icon and
+   further clicks are ignored. Outside the layers: the
+   hero icon classes (`display` among them) are utilities, which would
+   win over a rule in the components layer. */
+.alternera-busy > .alternera-busy-spinner {
+  display: none;
+}
+
+.alternera-busy.phx-click-loading > .alternera-busy-spinner,
+.alternera-busy.alternera-busy-on > .alternera-busy-spinner {
+  display: inline-block;
+}
+
+.alternera-busy.phx-click-loading > [class*="hero-"]:not(.alternera-busy-spinner),
+.alternera-busy.alternera-busy-on > [class*="hero-"]:not(.alternera-busy-spinner) {
+  display: none;
+}
+
+.alternera-busy.phx-click-loading,
+.alternera-busy.alternera-busy-on {
+  pointer-events: none;
+  opacity: 0.75;
+}

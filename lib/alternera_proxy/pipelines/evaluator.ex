@@ -679,14 +679,18 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
     # For interpreted mode, we always record metrics (no compiled options to check)
     # Get pipelines if not provided (measure time)
     pipelines_fetch_start = System.monotonic_time(:microsecond)
-    pipelines = prepare_pipelines(pipelines || get_tenant_pipelines(tenant_id), tenant_id)
+    pipelines = stored_pipelines(pipelines || get_tenant_pipelines(tenant_id), tenant_id)
     pipelines_fetch_time = System.monotonic_time(:microsecond) - pipelines_fetch_start
 
     # Evaluate pipelines with detailed timing
     match_start = System.monotonic_time(:microsecond)
 
-    {transformed_request, applied_pipelines, match_time, transform_time} =
+    {transformed_request, applied_pipelines, match_time, transform_time, prepare_time} =
       apply_pipelines_with_cascade_timed(request, pipelines)
+
+    # The matched pipelines are prepared in the cascade (`prepare_matched/1`):
+    # that time is the fetch's, as it was when the whole list was prepared here.
+    pipelines_fetch_time = pipelines_fetch_time + prepare_time
 
     total_match_time = System.monotonic_time(:microsecond) - match_start
 
@@ -726,8 +730,8 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   """
   @spec run_cascade(map(), String.t(), [map()]) :: {map(), [map()]}
   def run_cascade(request, tenant_id, pipelines) do
-    {request, applied, _match_us, _transform_us} =
-      apply_pipelines_with_cascade_timed(request, prepare_pipelines(pipelines, tenant_id))
+    {request, applied, _match_us, _transform_us, _prepare_us} =
+      apply_pipelines_with_cascade_timed(request, stored_pipelines(pipelines, tenant_id))
 
     {request, applied}
   end
@@ -736,17 +740,21 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
     do: applied_pipelines |> Enum.map(&Map.get(&1, :directives, %{})) |> Runner.merge_directives()
 
   # Pipelines from the engine's cache arrive with prepared steps; a list
-  # read here, or handed in by a caller, holds them as stored.
-  defp prepare_pipelines(pipelines, tenant_id) do
-    Enum.map(pipelines, fn pipeline ->
-      pipeline = pipeline |> plain_map() |> Map.put_new(:tenant_id, tenant_id)
+  # read here, or handed in by a caller, holds them as stored. They are
+  # prepared only when they match (`prepare_matched/1`): matching reads the
+  # stored host pattern and conditions alone, and preparing a tenant's
+  # every pipeline (its scripts parsed, its API definitions compiled, its
+  # registry schemas read) for the two or three a request reaches is most
+  # of a pipeline test run's time.
+  defp stored_pipelines(pipelines, tenant_id),
+    do: Enum.map(pipelines, &(&1 |> plain_map() |> Map.put_new(:tenant_id, tenant_id)))
 
-      Runner.prepare_pipeline(pipeline, %{
-        tenant_id: pipeline.tenant_id,
-        pipeline_id: Map.get(pipeline, :id),
-        pipeline_name: Map.get(pipeline, :name)
-      })
-    end)
+  defp prepare_matched(pipeline) do
+    Runner.prepare_pipeline(pipeline, %{
+      tenant_id: pipeline.tenant_id,
+      pipeline_id: Map.get(pipeline, :id),
+      pipeline_name: Map.get(pipeline, :name)
+    })
   end
 
   defp plain_map(%{__struct__: _} = struct), do: Map.from_struct(struct)
@@ -762,10 +770,11 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
     # since the last match (or the start): the pipelines tried and passed
     # over on the way, which a matched pipeline records as its `match_ns`
     # with its own (the compiled cascade records the same span,
-    # `Pipelines.Compiler`).
-    {result, match_time, transform_time, _searching} =
-      Enum.reduce_while(sorted_pipelines, {{request, []}, 0, 0, 0}, fn pipeline, acc ->
-        {{acc_request, acc_pipelines}, acc_match, acc_transform, searching} = acc
+    # `Pipelines.Compiler`). `prepare` is the time spent preparing the
+    # matched pipelines, kept out of the transform time.
+    {result, match_time, transform_time, _searching, prepare_time} =
+      Enum.reduce_while(sorted_pipelines, {{request, []}, 0, 0, 0, 0}, fn pipeline, acc ->
+        {{acc_request, acc_pipelines}, acc_match, acc_transform, searching, acc_prepare} = acc
 
         match_start = System.monotonic_time()
         matches = Pipelines.Matcher.matches?(pipeline, acc_request)
@@ -773,9 +782,14 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
         searching = searching + match_duration
 
         if matches do
-          # Run the pipeline's request side (and measure it)
+          # Prepared now that it matched (`stored_pipelines/2`), then its
+          # request side run (each measured).
+          prepare_start = System.monotonic_time()
+          prepared = prepare_matched(pipeline)
           transform_start = System.monotonic_time()
-          {transformed, applied, continue?} = Runner.cascade_step(pipeline, acc_request)
+          prepare_duration = transform_start - prepare_start
+
+          {transformed, applied, continue?} = Runner.cascade_step(prepared, acc_request)
           transform_duration = System.monotonic_time() - transform_start
 
           applied =
@@ -785,7 +799,10 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
           applied_pipelines = [applied | acc_pipelines]
           new_match_time = acc_match + match_duration
           new_transform_time = acc_transform + transform_duration
-          acc = {{transformed, applied_pipelines}, new_match_time, new_transform_time, 0}
+
+          acc =
+            {{transformed, applied_pipelines}, new_match_time, new_transform_time, 0,
+             acc_prepare + prepare_duration}
 
           # A pipeline whose flow has Upstream or no pivot, or whose steps
           # answered or failed, ends the cascade; one whose flow reaches its
@@ -794,7 +811,8 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
         else
           # Pipeline doesn't match, continue to next
           {:cont,
-           {{acc_request, acc_pipelines}, acc_match + match_duration, acc_transform, searching}}
+           {{acc_request, acc_pipelines}, acc_match + match_duration, acc_transform, searching,
+            acc_prepare}}
         end
       end)
 
@@ -802,7 +820,8 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
     {transformed, applied} = Runner.finish_cascade(transformed, :lists.reverse(applied))
 
     {transformed, applied, System.convert_time_unit(match_time, :native, :microsecond),
-     System.convert_time_unit(transform_time, :native, :microsecond)}
+     System.convert_time_unit(transform_time, :native, :microsecond),
+     System.convert_time_unit(prepare_time, :native, :microsecond)}
   end
 
   # A compiled pipeline payload in the shape interpreted evaluation produces,

@@ -1212,10 +1212,28 @@ editor's `TestsPanel` calls: `PipelineTests.accept_result/3`,
 `TestStalenessChecker.check_pipeline_test/2`, each writing action after
 `TestWriteAccess.check/2`; a stored run and a staleness check are jobs
 the host starts (`FlowTestActions.take/2`, `start_async/3` under
-`:flow_tests_saved` / `:flow_tests_staleness`, `done/4`). The reviews
-stay the Pipelines page's: its `test_review` and `test_review_pipeline`
-query parameters open `TestReview` on a pipeline once the page is
-connected. In
+`:flow_tests_saved` / `:flow_tests_staleness`, `done/4`). A failed
+expectation of the picked test's run is fixed on its own, saved at once:
+`fix_accept/4` takes the run's value for that row
+(`Testing.Review.accept_pipeline_failures/4`), `fix_ignore/6` adds a
+test ignore rule for an option `PipelineTests.ignorable/2` offers the
+failure (`Review.ignore_pipeline_field/4`); both reload and run the tests
+again. Their buttons are in the summary's failure table and, with the
+test only looked at, under `AssertionDiff.assertion_mismatch/1` (the
+editor's `fixable?`, from `FlowTestsPanel.fixable?/2`: the right to
+write tests, values not masked, no unsaved draft, no test being edited). On the
+flow's page the reviews stay the Pipelines page's: its `test_review` and
+`test_review_pipeline` query parameters open `TestReview` on a pipeline
+once the page is connected. A flow in the Workbench (its DOM id starts
+`workbench-`) has buttons instead, whose `open_test_review` event, with
+no `phx-target`, reaches `WorkbenchLive`: it renders its own
+`TestReview` (`TestReview.workbench_component_id/0`) after the frame, so
+the dialog stacks above it, opens it in the tab's tenant, and forwards
+the review session's messages and verdicts to it. While it is open the
+frame's `on_cancel` is nil, so Escape and the backdrop close the review
+alone. Closed, it routes `{:pipeline_test_review_closed, pipeline_id}`
+to every tab; that pipeline's flow tabs read their tests again and run
+them (`FlowTests.reread/2`). In
 Configuration, which previews live (a separate Preview tab was folded
 into it: an older link's `view=preview` is ignored), the Match box and
 panel also show the dry

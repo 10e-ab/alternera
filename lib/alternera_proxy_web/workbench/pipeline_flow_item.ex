@@ -505,6 +505,15 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     {:ok, state, []}
   end
 
+  # The test review the Workbench showed over this pipeline's tab closed
+  # (every tab hears it, `WorkbenchLive`): a verdict may have changed the
+  # tests, so they are read again and run at the next `take_run/1`.
+  def handle_info({:pipeline_test_review_closed, pipeline_id}, %{state: state}, ctx) do
+    if to_string(Map.get(state.pipeline || %{}, :id)) == pipeline_id,
+      do: {:ok, FlowTests.reread(state, ctx.current_user), []},
+      else: {:ok, state, []}
+  end
+
   # A pipeline test's update settled, checked or run anywhere (every tab
   # hears it, `WorkbenchLive`): the Tests tab's counts are read again.
   def handle_info(message, %{state: state}, _ctx)
