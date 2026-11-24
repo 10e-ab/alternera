@@ -2869,14 +2869,29 @@ three ways. Script stops itself: its sandbox's wall clock is
 `run_in_task?` flag is true (Request, through `run_in_task: true`), a body step over the inline
 threshold and a step on a file-backed body are called in a task of their
 own (`invoke/4` → `invoke_in_task/5`: `Task.Supervisor.async_nolink/4`
-under `AlterneraProxy.TaskSupervisor`, awaited with `Task.yield/2` for
-`time_left_ms`, then `Task.shutdown(task, :brutal_kill)`): a task still
+under `AlterneraProxy.TaskSupervisor`, awaited for `time_left_ms` by
+`await_step/3`, which waits as `Task.yield/2` does and answers the step's
+relayed `pipeline.call`s meanwhile, then `Task.shutdown(task,
+:brutal_kill)`): a task still
 running then fails the step with `timeout`, one that exits with
 `crashed`, and what the task held, a Request step's socket, closes with
 it; the task's `$callers` names the process that runs the decision. In
 both of those the timeout is an ordinary step failure: the step's policy,
 a try's catch and On error apply. Call and For each stop between the
 steps they run, whose budget is capped at the step's time left.
+
+A task copies what its step is given: the message, the options and the
+context, the view and `exchange_request` in it. Two things the runner
+keeps out of that copy. The request's runner-only keys
+(`:pipeline_call_targets`, `:pipeline_recorded_outputs`,
+`:pipeline_called_drafts`, every prepared pipeline a call may reach and a
+preview's or test run's recorded outputs) are taken off the message for
+the walk in `run_request/2`, read from the exchange (`exchange/1`) as
+before, and put back on the result's message for the next pipeline of the
+cascade. And the `pipeline.call` handle, which holds the whole frame, is
+swapped for a relayed one (`relayed_calls/3`, below). Before both, each
+Request step of a pipeline test's called pipeline copied 7 to 20 MB,
+growing with every step before it.
 
 Every other plugin runs inline in the process that runs the decision,
 under `Pipelines.StepWatchdog` (`invoke_watched/4`): before the call the
@@ -3193,6 +3208,31 @@ script that stops on an uncaught call failure fails with the callee's
 error type, except that a callee that spent a budget capped at the step's
 time left reports `timeout`, the step's, not `deadline`
 (`call_failure_type/2`), whichever of the two clocks fires first.
+
+A step that runs in a task of its own (the JavaScript and Lua 5.4 steps,
+`run_in_task: true`, and a step on a file-backed body) does not get the
+frame: `relayed_calls/3` gives its context a handle that holds
+only a reference and the runner's pid. Its `call/3` sends
+`{ref, :pipeline_call, task, target, time_left_ms}` to the runner and
+waits; the runner, waiting on the task in `await_step/3`, runs the call on
+the frame it kept (`serve_call/4`, the same `lua_call/4` an inline step's
+handler runs) and replies `{ref, :pipeline_called, reply}`. A body phase's
+reply carries its body unread, and the task reads it
+(`read_call_reply/1`), so the runner's process never loads a spooled
+body. The handle the plugin hands back as `:calls_state` is swapped for
+the state the runner kept (`adopt_relayed/2`). A call that raises in the
+runner kills the task and fails the step as a raise does; a runner that
+exits before it replies fails the call `crashed`, logged. A call asked for
+after the runner stopped waiting is dropped from its mailbox
+(`flush_relayed/1`), and a relayed state the runner did not swap back is
+logged and its calls' frame left behind (`adopt_calls/2`).
+
+A relayed call's callee runs as an inline step's does, in the runner's
+process: its steps are bounded by their own time left (capped at the
+calling step's) and, inline, by `Pipelines.StepWatchdog`, not by the
+calling step's task. A step under a heap limit (a body over the inline
+threshold) is not relayed: it keeps the whole handle, and its calls run in
+its task, inside the limit, where the frame it copies is the smaller cost.
 
 `Pipelines.Changes.RefuseDeleteWhileCalled` refuses to destroy a pipeline
 a `call` step of another pipeline of the tenant names, at any depth of
@@ -7048,15 +7088,19 @@ of the active release makes every name missing rather than serve a body
 nobody released. A preview aimed at a ready release still reads the
 newest bodies.
 
-`lookup/2` reads per name, as a single step's preparation needs. A whole
+`lookup/2` reads per name, and under release control it reads the active
+release's pins on each name it is asked for, not when it is made. A whole
 list's preparation (`Engine`'s list and candidates, the compiler) reads
-ahead instead, through `SchemaRegistry.with_snapshot/3`: on the first name
+ahead instead, and so does every pipeline prepared on its own
+(`Runner.Prepare.prepare/2` and `prepare_pipeline/2` without a lookup
+given: a pipeline test's matched pipelines and callees, a preview's),
+through `SchemaRegistry.with_snapshot/3`: on the first name
 any step, parameter or definition of the list asks for, it reads every
 stored body, or every pinned revision's, in one query, and answers from
 that. A list that names no schema reads none. What it read sits in an ETS
 table the caller owns, one row per name, so a lookup copies one body and
 the read runs in the caller's process (its transaction, and in tests its
-sandbox); the table is deleted when the list is prepared, and a lookup
+sandbox); the table is deleted when the list or pipeline is prepared, and a lookup
 kept past that answers every name missing, with an error logged.
 `Runner.Prepare`
 takes the lookup as `identity.schema_lookup` in place of a lookup per

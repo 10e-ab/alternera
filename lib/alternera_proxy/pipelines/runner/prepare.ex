@@ -159,7 +159,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   def prepare(steps, identity) when is_list(steps),
     do: prepare(Sections.split_flat(steps, continue: true), identity)
 
-  def prepare(lists, identity) when is_map(lists) do
+  def prepare(lists, identity) when is_map(lists),
+    do: with_schema_lookup(identity, &prepare_lists(lists, &1))
+
+  defp prepare_lists(lists, identity) do
     on_error = Flow.get(lists, :on_error)
 
     identity =
@@ -607,12 +610,32 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     else
       stored = Map.take(pipeline, Flow.keys() ++ [:on_receive, :on_send, :continue])
 
-      pipeline
-      |> Map.drop([:on_receive, :on_send, :continue])
-      |> Map.merge(prepare(stored, identity))
-      |> with_parameter_schemas(identity)
+      with_schema_lookup(identity, fn identity ->
+        pipeline
+        |> Map.drop([:on_receive, :on_send, :continue])
+        |> Map.merge(prepare(stored, identity))
+        |> with_parameter_schemas(identity)
+      end)
     end
   end
+
+  # One read of the registry for a whole pipeline prepared on its own (a
+  # pipeline test's matched pipelines and callees, a preview's), as the
+  # engine reads one for a whole list: `SchemaRegistry.with_snapshot/3`,
+  # which reads nothing unless a step, parameter or definition names a
+  # schema, and then the stored bodies and the active release's pins once.
+  # A lookup already given (the engine's, an outer prepare's) is kept.
+  defp with_schema_lookup(%{schema_lookup: _lookup} = identity, fun), do: fun.(identity)
+
+  defp with_schema_lookup(%{tenant_id: tenant_id} = identity, fun) when is_binary(tenant_id) do
+    SchemaRegistry.with_snapshot(
+      tenant_id,
+      Map.get(identity, :schemas, :live),
+      &fun.(Map.put(identity, :schema_lookup, &1))
+    )
+  end
+
+  defp with_schema_lookup(identity, fun), do: fun.(identity)
 
   @doc """
   `pipeline` with its `parameters`' schemas resolved
