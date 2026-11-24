@@ -20,9 +20,13 @@ defmodule AlterneraProxyWeb.Components.ListView do
   The Tree/Table toggle group. `mode` is the current view; `tree_mode` is
   the atom the caller's tree view goes by (`:labels` or `:tree`), sent as
   `phx-value-mode` with `event`. `id_prefix` gives the two buttons ids
-  (`<prefix>-tree`, `<prefix>-table`).
+  (`<prefix>-tree`, `<prefix>-table`). `views` adds a button each after
+  Table (the Resources page's package views): `%{id, label, icon}`, sent
+  as `phx-value-mode={id}`, pressed while `mode` is `{:view, id}`, with
+  the id `<prefix>-<id>`.
   """
-  attr :mode, :atom, required: true
+  attr :mode, :any, required: true
+  attr :views, :list, default: []
   attr :tree_mode, :atom, default: :labels
   attr :event, :string, default: "switch_view"
   attr :target, :any, default: nil
@@ -53,6 +57,19 @@ defmodule AlterneraProxyWeb.Components.ListView do
         class="alternera-segment px-3 py-1.5"
       >
         <.icon name="hero-table-cells" class="w-3.5 h-3.5 mr-1 inline" /> Table
+      </button>
+      <button
+        :for={view <- @views}
+        type="button"
+        id={@id_prefix && "#{@id_prefix}-#{view.id}"}
+        phx-click={@event}
+        phx-target={@target}
+        phx-value-mode={view.id}
+        aria-pressed={to_string(@mode == {:view, view.id})}
+        title={Map.get(view, :description)}
+        class="alternera-segment px-3 py-1.5"
+      >
+        <.icon name={Map.get(view, :icon) || "hero-squares-2x2"} class="w-3.5 h-3.5 mr-1 inline" /> {view.label}
       </button>
     </div>
     """

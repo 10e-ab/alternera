@@ -7,13 +7,13 @@ defmodule AlterneraProxyWeb.Components.Callout do
   yellow and orange siblings) turns muddy brown on the dark theme, so the
   colour lives in the left stripe, the icon and the title only; the card and
   the body text stay neutral in both themes. Badges and pills are not blocks
-  and keep their tints. The markup is the editor package's
-  (`AlterneraProxy.Plugin.Editor.callout/1`), so a plugin's editor draws the
-  same box.
+  and keep their tints. The markup is the UI kit's
+  (`AlterneraProxy.UIKit.callout/1`), so a package's editor or screen draws
+  the same box.
   """
   use Phoenix.Component
 
-  alias AlterneraProxy.Plugin.Editor
+  alias AlterneraProxy.UIKit
 
   @doc """
   A neutral card with a coloured left stripe and icon.
@@ -40,14 +40,14 @@ defmodule AlterneraProxyWeb.Components.Callout do
   slot :title
   slot :inner_block, required: true
 
-  # The look is the editor package's (`AlterneraProxy.Plugin.Editor.callout/1`),
-  # so a plugin's editor draws the same box; the attributes above are the same.
-  def callout(assigns), do: Editor.callout(assigns)
+  # The look is the UI kit's (`AlterneraProxy.UIKit.callout/1`), so a
+  # package draws the same box; the attributes above are the same.
+  def callout(assigns), do: UIKit.callout(assigns)
 
   @doc """
   The text colour of a kind's title and icon, for a line inside the inner
   block that should read as part of the title (it carries its own id).
   """
   @spec accent(:info | :warning | :error | :success) :: String.t()
-  defdelegate accent(kind), to: Editor, as: :callout_accent
+  defdelegate accent(kind), to: UIKit, as: :callout_accent
 end

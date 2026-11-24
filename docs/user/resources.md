@@ -32,16 +32,18 @@ package offers over the API (see [The API](api.md)).
 
 ### Searching
 
-The search box above the table has two modes.
+The search panel above the table has two tabs, as the
+[**Search**](app:/search) page's has. Below either, a line says how many
+records show of how many match, with **Clear** and **Search** on the right.
 
-- **Simple** looks for the text you type in the columns **Search in**
+- **Search** looks for the text you type in the columns **Search in**
   names, and shows a record when any of them matches. A text column matches
   when it contains the text, ignoring case; a column that refers to another
   resource matches when the referred record's key contains it; a yes/no or
   choice column matches its value or its label; a number or date column
   matches when the text is that value exactly. **Search in** starts with the
   key and the text columns of the table.
-- **Advanced** builds a query from conditions, as the
+- **Advanced Search** builds a query from conditions, as the
   [**Search**](app:/search) page does: each condition picks a column, an
   operator that fits the column (contains, starts with, equals, greater
   than, is one of, …) and a value; conditions combine with AND or OR, groups
@@ -56,12 +58,13 @@ or a reload shows the same records.
 
 ### Saved searches
 
-**Saved searches** keeps what the page shows under a name: the search in
-either mode, the columns searched, the sort, the view and its grouping, and
-the table's column layout. Pick one from the menu to show it again; a dot
-beside its name says that what shows has changed since, and **Save** keeps
-the changes in it. **Save as new…** saves a copy under another name,
-**New search** starts over, and **Delete** removes your own saved search.
+Saved searches belong to **Advanced Search**, as on the Search page. **Save**
+keeps what the page shows under a name: the query, the sort, the view and
+its grouping, and the table's column layout. **Load** lists them; pick one
+to show it again. Its name shows beside the buttons, marked "(modified)"
+when what shows has changed since, and **Update** keeps the changes in it.
+**Save as new…** in **Load** saves a copy under another name, **New**
+starts over, and **Delete** in **Load** removes your own saved search.
 A saved search is yours; with sharing available you can share it with the
 tenant's members, who can use it but not change or delete it. Saved
 searches belong to their resource and are not listed on the Search page.
@@ -71,12 +74,16 @@ searches belong to their resource and are not listed on the Search page.
 - Click a column heading to sort by it, again to reverse the order.
 - **Columns** chooses which columns the table shows, in which order, and
   their widths, and can save that as a named layout, shared with the tenant
-  if you like, as the Search page's tables do. A row expands to show every
-  field of the record.
+  if you like, as the Search page's tables do. The pencil at the end of a
+  row edits the record. A row expands to show every field of the record,
+  with **Edit**, **History**, the package's record actions and **Delete**
+  at the top right, as an open test on **Tests** has them; a narrow panel
+  gathers them in an **Actions** menu.
 - The table shows a page of records at a time; move between pages below it.
 - **Tree** groups the records by a column, and within each group by the
   next: **Organize by** adds a level, drag the levels to reorder them, and
-  each group shows how many records it holds. The tree starts grouped by
+  each group shows its value and how many records it holds; records that
+  leave the column empty are under "(no *column*)". The tree starts grouped by
   the first column that refers to another resource. It reads at most 1,000
   records of the search and says so when there are more; narrow the search
   to see the rest.
@@ -84,6 +91,36 @@ searches belong to their resource and are not listed on the Search page.
 Every member of the tenant can read the records. Creating, editing,
 deleting, restoring and importing need the tenant administrator role, and
 the buttons for them are shown only to administrators.
+
+## A package's own screens and actions
+
+A resource package can add to the generated page, or replace it:
+
+- **Actions**: buttons the package adds. One that acts on the resource sits
+  beside **Export CSV**; one that acts on a record is among the
+  buttons of the record's open row; one that acts on several records also sits in the toolbar as
+  its name and the number of records the search matches, and runs on all
+  of them, up to 5000: narrow a search that matches more. An action that needs input or confirmation asks in a dialog
+  first, and a message says how it went, naming any record it failed on.
+  On one record the dialog starts from the record's values; empty a field
+  to clear it.
+  Most actions change records and are offered to a tenant administrator
+  only; one that only reads is offered to everyone.
+- **Columns and panels**: a column the package draws its own way, and
+  panels about a record that show when you open its row.
+- **Views**: other ways to show the records beside **Table** and
+  **Tree**, such as cards or a chart. A view shows what the search matches,
+  and says so when there are more records than it shows.
+- **A screen of its own** in place of the table.
+- **Pages**: a package's own pages, listed as buttons under the package on
+  [**Resources**](app:/resources).
+- **Workbench tabs**: tools that stay open in the Workbench beside
+  whatever page you go to next, opened from a button under the package,
+  in a resource's toolbar, or from a view. They need the Workbench on.
+
+What each package adds is described on its own page of this guide, under
+Resource packages. Whatever a package draws, the records stay the tenant's
+own and the same rules decide who may change them.
 
 ## Creating and editing a record
 

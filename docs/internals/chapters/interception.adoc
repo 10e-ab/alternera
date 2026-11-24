@@ -1560,10 +1560,16 @@ target's lookup key; a text a spreadsheet would run as a formula (starting
 with `=`, `+`, `-`, `@`, a tab or a carriage return, after any `'`s) is
 written with one more leading `'`, which an import takes off again. An
 import saves each valid row in its own action and reports the rest by
-line. `versions/3` and `deleted/2` read with
-`authorize?: false`: their callers check the licence first.
+line. A package domain authorises every call unless it says
+`authorize: :by_default` (xref:plugins.adoc#resource-sdk-macros[The
+domain and the resource]), so what `Records` reads beside the records the
+caller asked for (versions, deleted records, the records referring to one,
+the lookup keys of references) it reads as the system actor,
+`%{system: true}`, never with `authorize?: false`; the callers check the
+licence first.
 
-* *UI.* `ResourcesLive` at `/resources` and `/resources/:resource`, in the
+* *UI.* `ResourcesLive` at `/resources`, `/resources/:resource` and
+  `/resources/:package/pages/:page`, in the
   navigation after Pipelines when the licence includes `:resources` and a
   package is registered; `ResourceExportController` serves
   `/resources/:resource/export.csv`. A resource's list searches through
@@ -1575,18 +1581,36 @@ line. `versions/3` and `deleted/2` read with
   type `resource:<package>.<resource>`, which the Search page and the saved
   search MCP tools leave out. The tree view reads at most 1000 records, in
   pages of 200, and groups them in memory (`ResourcesLive.Tree`).
+  `ResourcesLive` is also the host of a package's own UI
+  (xref:plugins.adoc#resource-ui[A resource package's own UI]): it builds
+  the context (`ui_ctx/2`, or a page's with no resource), mounts a
+  `screen` in place of the grid, a declared cell in its column, each panel
+  in an expanded row (a resource with panels expands rows on the server,
+  `toggle_expand`, so a panel mounts only for an open row), and one
+  `ActionRunner`; the actions sit in the toolbar, each open record's buttons and
+  a **Run on matching** button that reads every record the search matches,
+  in pages of 200 up to 5000. `/resources/:package/pages/:page` (`:page`)
+  mounts a domain's page. A component's requests arrive in `handle_info/2`
+  and are dropped, logged, unless their key is the mounted one's;
+  `put_params` patches the URL with `ui_<key>` parameters, `flash` is the
+  app's toast, `subscribe` joins `AlterneraProxy.PubSub` through
+  `Resources.UIHost`.
 * *REST.* `AshJsonApiRouter` and `OpenApiPlug` mount
   `Registry.domains/0`. Routes come from each resource's `expose api:`
   (xref:plugins.adoc#resource-sdk-extension[The `alternera_resource`
   section]); without `:resources`, `FeatureFlagRoutes` answers 404 for
   `/tenants/*/resources/…` and drops those paths from the OpenAPI document.
-* *MCP.* `Mcp.ResourceTools`, six generic tools (`list_resources`,
+* *MCP.* `Mcp.ResourceTools`, seven generic tools (`list_resources`,
   `query_resource_records`, `get_resource_record`, `create_resource_record`,
-  `update_resource_record`, `delete_resource_record`), each naming a resource
+  `update_resource_record`, `delete_resource_record`,
+  `list_resource_changes`), each naming a resource
   as `<package>.<resource>` and refused `not_exposed` for an action the
   resource's `expose mcp:` lacks. `McpNormalizeInput` hides them without the
   licence or with no package registered; `Assistant.ToolScope` offers them,
-  the writes behind a card.
+  the writes behind a card. `list_resource_changes` reads the paper trail
+  (`Records.changes/3`, newest first, `since` and a record's ids as
+  filters) and sets each version against the one before it of the same
+  record, as **History** does.
 * *Pipelines.* The `resource_lookup` step and Lua's `resources.get` call
   `Plugin.Host.resource_get/3`, which `Plugins.PluginHost` answers, after a
   licence check, from `Resources.Cache.lookup/3`.

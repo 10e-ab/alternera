@@ -9,6 +9,7 @@ defmodule AlterneraProxyWeb.ResourcesLive.RecordFormTest do
 
   import Phoenix.LiveViewTest
 
+  alias AlterneraProxy.Resource.UI.Context, as: UIContext
   alias AlterneraProxy.ResourceFixtures.Gadget
   alias AlterneraProxy.ResourceFixtures.GadgetScreen
   alias AlterneraProxy.Resources.Registry
@@ -114,15 +115,24 @@ defmodule AlterneraProxyWeb.ResourcesLive.RecordFormTest do
     assert ResourcesLive.view(entry) == {:screen, GadgetScreen}
     assert ResourcesLive.view(Registry.get("finance.currency")) == :grid
 
+    ctx = %AlterneraProxy.Resource.UI.Context{
+      tenant_id: "t1",
+      actor: %{system: true},
+      package_id: entry.package_id,
+      resource: UIContext.resource(entry.module)
+    }
+
     html =
       render_component(GadgetScreen,
         id: "screen",
-        tenant_id: "t1",
-        resource: entry,
-        current_user: %{email: "a@b.c"},
-        licensed: true
+        prefix: "screen-",
+        ctx: ctx,
+        params: %{"tab" => "b"},
+        arg: nil
       )
 
-    assert html =~ "Gadgets for a@b.c"
+    assert html =~ "Gadgets"
+    assert html =~ ~s(data-tenant="t1")
+    assert html =~ ">b<"
   end
 end

@@ -11,6 +11,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Resources.Records
   alias AlterneraProxy.Resources.Registry
+  alias AlterneraProxy.Resources.UIHost
   alias AlterneraProxy.Search.QueryEncoder
   alias AlterneraProxy.Search.SavedSearch
   alias AlterneraProxyWeb.ResourcesLive
@@ -60,10 +61,10 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, view, _html} = live(conn, "/resources")
 
       assert has_element?(view, "#resource-package-finance")
-      assert has_element?(view, "#resource-finance-currency [data-count]", "2")
-      assert has_element?(view, "#resource-finance-unit_of_measure [data-count]", "0")
-      assert has_element?(view, "#resource-finance-vat_code [data-count]", "0")
-      assert has_element?(view, "#resource-link-finance-currency[href='#{@currencies}']")
+      assert has_element?(view, "[data-row-id='finance-currency'] [data-count]", "2")
+      assert has_element?(view, "[data-row-id='finance-unit_of_measure'] [data-count]", "0")
+      assert has_element?(view, "[data-row-id='finance-vat_code'] [data-count]", "0")
+      assert has_element?(view, "a[data-row-id='finance-currency'][href='#{@currencies}']")
     end
 
     test "a resource's help link opens its package's page at its section", %{conn: conn} do
@@ -75,9 +76,10 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
              )
     end
 
-    test "an unknown resource sends the user back to the list", %{conn: conn} do
-      assert {:error, {:live_redirect, %{to: "/resources", flash: %{"error" => _}}}} =
-               live(conn, "/resources/finance.nope")
+    test "an unknown resource shows the list and says so", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/resources/finance.nope")
+      assert has_element?(view, "#resources-not-found", "There is no resource finance.nope")
+      assert has_element?(view, "#resource-index")
     end
   end
 
@@ -128,7 +130,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       view |> form("#resource-simple-search", q: "qb") |> render_change()
       assert_patch(view, @currencies <> "?q=qb")
       assert length(codes(view)) == 26
-      assert has_element?(view, "#resource-search-clear")
+      assert has_element?(view, "#resource-search-clear:not([disabled])")
 
       # Name only: "Currency 1" is in the names, not in the codes.
       view |> element("#resource-search-in-button") |> render_click()
@@ -244,6 +246,21 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
                "#resource-api-link[href='/api/json/swaggerui#/finance.currency']"
              )
     end
+
+    test "a row opened and closed in the browser logs nothing", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @currencies)
+      # The test config logs nothing; this module's warnings are what is checked.
+      Logger.put_module_level(ResourcesLive, :warning)
+      on_exit(fn -> Logger.delete_module_level(ResourcesLive) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          render_hook(view, "client_expanded_row", %{"id" => Ecto.UUID.generate()})
+          render_hook(view, "client_collapsed_row", %{"id" => Ecto.UUID.generate()})
+        end)
+
+      refute log =~ "ignoring"
+    end
   end
 
   describe "a belongs_to column" do
@@ -328,10 +345,19 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
         |> render()
         |> LazyHTML.from_fragment()
         |> LazyHTML.query("#resource-tree > div[id^=resource-tree-group-] > button")
-        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.at(1)))
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.at(0)))
 
       assert values == ~w(0.5 2 1000)
     end
+  end
+
+  defp adv(field, operator, value) do
+    QueryEncoder.encode(%{
+      "combinator" => "and",
+      "not" => false,
+      "conditions" => [%{"field" => field, "operator" => operator, "value" => value}],
+      "groups" => []
+    })
   end
 
   describe "saved searches" do
@@ -339,7 +365,16 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       currency!(ctx, "SEK", "Krona")
       currency!(ctx, "EUR", "Euro")
 
-      {:ok, view, _html} = live(conn, @currencies <> "?q=sek&sort=name&dir=desc")
+      sek_only = adv("code", "eq", "SEK")
+      e_codes = adv("code", "contains", "E")
+
+      # A Simple search offers none: saved searches are an Advanced feature.
+      {:ok, view, _html} = live(conn, @currencies)
+      refute has_element?(view, "#resource-saved-searches")
+
+      {:ok, view, _html} =
+        live(conn, @currencies <> "?mode=advanced&adv=#{sek_only}&sort=name&dir=desc")
+
       view |> element("#resource-saved-save-as") |> render_click()
 
       view
@@ -351,17 +386,17 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
         |> Ash.Query.filter(search_type == "resource:finance.currency")
         |> Ash.read!(authorize?: false, tenant: ctx.tenant_id)
 
-      assert saved.simple_query == "sek"
+      assert saved.search_mode == "advanced"
       assert saved.query_structure["sort"] == ["name", "desc"]
       assert has_element?(view, "#resource-current-saved", "Krona only")
 
-      {:ok, view, _html} = live(conn, @currencies)
+      {:ok, view, _html} = live(conn, @currencies <> "?mode=advanced")
       assert codes(view) == ["EUR", "SEK"]
       view |> element("#resource-saved-#{saved.id}") |> render_click()
       assert codes(view) == ["SEK"]
       refute has_element?(view, "#resource-saved-modified")
 
-      render_patch(view, @currencies <> "?q=e&saved=#{saved.id}")
+      render_patch(view, @currencies <> "?mode=advanced&adv=#{e_codes}&saved=#{saved.id}")
       assert has_element?(view, "#resource-saved-modified")
 
       # Save keeps the change and the dialog's new name in the same search.
@@ -371,9 +406,10 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       |> form("#save-search-form", saved_search: %{name: "E codes", description: "Has an E"})
       |> render_submit()
 
-      assert [%{id: id, name: "E codes", description: "Has an E", simple_query: "e"}] =
+      assert [%{id: id, name: "E codes", description: "Has an E", query_structure: structure}] =
                Ash.read!(SavedSearch, authorize?: false, tenant: ctx.tenant_id)
 
+      assert structure["query"]["conditions"] |> hd() |> Map.get("value") == "E"
       assert id == saved.id
 
       view |> element("#resource-saved-delete") |> render_click()
@@ -481,7 +517,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       sek = currency!(ctx, "SEK", "Krona")
       {:ok, view, _html} = live(conn, @currencies)
 
-      view |> element("#record-delete-#{sek.id}") |> render_click()
+      view |> element("#record-details-delete-#{sek.id}") |> render_click()
       assert codes(view) == []
       assert {:error, :not_found} = Records.get(currency, ctx, {:id, sek.id})
     end
@@ -495,7 +531,8 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, _g} = Records.create(unit, ctx, %{code: "G", name: "Gram", base_unit_id: kg.id})
       {:ok, view, _html} = live(conn, "/resources/finance.unit_of_measure")
 
-      view |> element("#record-delete-#{kg.id}") |> render_click()
+      render_click(view, "toggle_expand", %{"id" => kg.id})
+      view |> element("#record-details-delete-#{kg.id}") |> render_click()
       assert has_element?(view, "#resource-page-error", "Units of measure: G")
       assert {:ok, _} = Records.get(unit, ctx, {:id, kg.id})
     end
@@ -511,7 +548,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, _} = Records.update(currency, ctx, sek, %{name: "Swedish krona"})
       {:ok, view, _html} = live(conn, @currencies)
 
-      view |> element("#record-history-#{sek.id}") |> render_click()
+      view |> element("#record-details-history-#{sek.id}") |> render_click()
       assert has_element?(view, "#history-modal")
 
       {:ok, [latest, first]} = Records.versions(currency, ctx, sek.id)
@@ -544,7 +581,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, [_latest, first]} = Records.versions(currency, ctx, sek.id)
 
       {:ok, view, _html} = live(conn, @currencies)
-      view |> element("#record-history-#{sek.id}") |> render_click()
+      view |> element("#record-details-history-#{sek.id}") |> render_click()
       view |> element("#version-restore-#{first.id}") |> render_click()
 
       assert has_element?(view, "#history-error", "Code")
@@ -625,6 +662,343 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
     end
   end
 
+  describe "the package's own UI" do
+    @vat_codes "/resources/finance.vat_code"
+    @units "/resources/finance.unit_of_measure"
+
+    defp vat!(ctx, code, attrs \\ %{}) do
+      {:ok, record} =
+        Records.create(
+          Registry.get("finance.vat_code"),
+          ctx,
+          Map.merge(%{code: code, rate: Decimal.new(25), country_code: "SE"}, attrs)
+        )
+
+      record
+    end
+
+    test "a record action asks, runs and reloads the table", %{conn: conn, ctx: ctx} do
+      vat = vat!(ctx, "SE25")
+      {:ok, view, _html} = live(conn, @vat_codes)
+
+      view |> element("#record-details-ui-deactivate-#{vat.id}") |> render_click()
+      assert has_element?(view, "[role=dialog]", "stops being offered")
+
+      view |> element("[role=dialog] form") |> render_submit(%{})
+      render_async(view)
+      assert_push_event(view, "notification", %{type: "success", message: "Deactivate: done"})
+
+      refute Records.get(Registry.get("finance.vat_code"), ctx, {:id, vat.id})
+             |> elem(1)
+             |> Map.get(:active)
+
+      # Inactive now: the menu offers Deactivate no more.
+      refute has_element?(view, "#record-details-ui-deactivate-#{vat.id}")
+    end
+
+    test "a selection action runs on every record the search matches", %{conn: conn, ctx: ctx} do
+      for code <- ~w(SE25 SE12), do: vat!(ctx, code, %{active: false})
+      {:ok, view, _html} = live(conn, @vat_codes)
+
+      view |> element("#resource-run-matching-activate") |> render_click()
+      render_async(view)
+
+      assert_push_event(view, "notification", %{type: "success", message: "Activate: 2 of 2 done"})
+
+      {:ok, %{records: records}} = Records.list(Registry.get("finance.vat_code"), ctx)
+      assert Enum.all?(records, & &1.active)
+    end
+
+    test "a resource action with input converts units", %{conn: conn, ctx: ctx} do
+      unit = Registry.get("finance.unit_of_measure")
+      {:ok, g} = Records.create(unit, ctx, %{code: "G", name: "Gram"})
+
+      {:ok, _} =
+        Records.create(unit, ctx, %{
+          code: "KG",
+          name: "Kilogram",
+          base_unit_id: g.id,
+          factor: 1000
+        })
+
+      {:ok, view, _html} = live(conn, @units)
+
+      view |> element("button[phx-value-action=convert]") |> render_click()
+
+      view
+      |> element("[role=dialog] form")
+      |> render_submit(%{"input" => %{"amount" => "3", "from" => "KG", "to" => "G"}})
+
+      render_async(view)
+      assert_push_event(view, "notification", %{type: "success", message: "3 KG = 3000 G"})
+    end
+
+    test "a package page is listed under its package and keeps its params in the URL", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      vat!(ctx, "SE25")
+      vat!(ctx, "NO25", %{country_code: "NO"})
+
+      {:ok, view, _html} = live(conn, "/resources")
+      page = "/resources/finance/pages/overview"
+      assert has_element?(view, "#resource-page-link-finance-overview[href='#{page}']")
+
+      {:ok, view, _html} = live(conn, page)
+      assert has_element?(view, "h1", "Finance overview")
+
+      assert has_element?(
+               view,
+               "#resource-page-finance-overview-count-vat-codes [data-count]",
+               "2"
+             )
+
+      view |> element("#resource-page-finance-overview-country-SE") |> render_click()
+      assert_patch(view, page <> "?ui_country=SE")
+      assert has_element?(view, "#resource-page-finance-overview-vat-table", "SE25")
+      refute has_element?(view, "#resource-page-finance-overview-vat-table", "NO25")
+    end
+
+    test "a broadcast reaches the component that subscribed, once per topic", %{
+      conn: conn,
+      ctx: ctx
+    } do
+      {:ok, view, _html} = live(conn, "/resources/finance/pages/overview")
+
+      assert has_element?(
+               view,
+               "#resource-page-finance-overview-count-vat-codes [data-count]",
+               "0"
+             )
+
+      # The page's component id, as a component's own @myself carries it.
+      [cid] =
+        view
+        |> element("#resource-page-finance-overview")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("data-phx-component")
+
+      myself = %Phoenix.LiveComponent.CID{cid: String.to_integer(cid)}
+      topic = "resource_ui:finance:#{ctx.tenant_id}:changed"
+      key = {:package_page, "finance", :overview}
+
+      # Asked twice: one PubSub subscription, one recipient.
+      for _ <- 1..2,
+          do: send(view.pid, {:alternera_resource_ui, key, {:subscribe, topic, myself}})
+
+      _ = render(view)
+      assert %{^topic => recipients} = :sys.get_state(view.pid).socket.assigns.ui_subscriptions
+      assert MapSet.size(recipients) == 1
+
+      # The page re-reads in update/2, so the broadcast shows the new code.
+      vat!(ctx, "SE25")
+      UIHost.broadcast(topic, {"changed", :vat})
+      # The broadcast queues a send_update behind it; a render lets it run.
+      _ = render(view)
+
+      assert has_element?(
+               view,
+               "#resource-page-finance-overview-count-vat-codes [data-count]",
+               "1"
+             )
+    end
+
+    test "Run on matching refuses an action that is not on a selection", %{conn: conn, ctx: ctx} do
+      vat!(ctx, "SE25")
+      {:ok, view, _html} = live(conn, @vat_codes)
+
+      render_hook(view, "run_on_matching", %{"action" => "deactivate"})
+      assert_push_event(view, "notification", %{type: "error", message: "No such action"})
+      refute has_element?(view, "[id^=alternera-resource-actions-][role=dialog]")
+    end
+
+    test "an unknown package page shows the list and says so", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/resources/finance/pages/nope")
+      assert has_element?(view, "#resources-not-found", "There is no page nope in finance")
+      assert has_element?(view, "#resource-index")
+    end
+
+    test "a declared cell draws its column", %{conn: conn, ctx: ctx} do
+      vat!(ctx, "SE25", %{active: false})
+      {:ok, view, _html} = live(conn, @vat_codes)
+      assert has_element?(view, "#resource-records [data-field=active]", "Inactive")
+    end
+
+    test "a component's params join the search in the URL, and stay through a sort", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, @vat_codes <> "?q=SE")
+
+      send(
+        view.pid,
+        {:alternera_resource_ui, {:resource_page, "finance.vat_code"},
+         {:put_params, %{"tab" => "b"}}}
+      )
+
+      path = assert_patch(view)
+      assert path =~ "q=SE"
+      assert path =~ "ui_tab=b"
+
+      render_click(view, "sort", %{"field" => "code"})
+      path = assert_patch(view)
+      assert path =~ "q=SE"
+      assert path =~ "ui_tab=b"
+    end
+
+    test "a toast from a run that ended after the reader moved on still shows", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @vat_codes)
+
+      send(
+        view.pid,
+        {:alternera_resource_ui, {:resource_page, "finance.currency"},
+         {:flash, :success, "Done there"}}
+      )
+
+      assert_push_event(view, "notification", %{type: "success", message: "Done there"})
+    end
+
+    test "a package's views join Table and Tree, kept in the URL", %{conn: conn, ctx: ctx} do
+      vat!(ctx, "SE25")
+      vat!(ctx, "NO15", %{rate: 15, country_code: "NO"})
+      {:ok, view, _html} = live(conn, @vat_codes <> "?q=SE")
+
+      assert has_element?(view, "#resource-view-toggle-by_country", "By country")
+      assert has_element?(view, "#resource-view-toggle-rates", "Rates")
+
+      view |> element("#resource-view-toggle-by_country") |> render_click()
+      path = assert_patch(view)
+      assert path =~ "view=by_country"
+      assert path =~ "q=SE"
+
+      # The view gets what the search matches.
+      assert has_element?(view, "#resource-view-by_country-SE [data-code=SE25]")
+      refute has_element?(view, "#resource-view-by_country-NO")
+      assert has_element?(view, "#resource-view-toggle-by_country[aria-pressed=true]")
+      refute has_element?(view, "#resource-records")
+
+      # A view the resource does not declare is the table.
+      {:ok, view, _html} = live(conn, @vat_codes <> "?view=nope")
+      assert has_element?(view, "#resource-records")
+    end
+
+    test "the index offers the package's Workbench items", %{conn: conn, tenant: tenant} do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live(conn, "/resources")
+
+      assert has_element?(
+               view,
+               "#resource-item-link-finance-converter[data-workbench-open='resource-ui:#{tenant.id}:finance:converter']",
+               "Unit converter"
+             )
+    end
+
+    test "opening a Workbench item without a Workbench says so", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @units <> "?view=bases")
+
+      send(
+        view.pid,
+        {:alternera_resource_ui, {:resource_page, "finance.unit_of_measure"},
+         {:open, {:workbench, :converter, "KG"}}}
+      )
+
+      assert_push_event(view, "notification", %{
+        type: "error",
+        message: "Turn the Workbench on to open this"
+      })
+    end
+
+    test "a cell that raises shows the generated text instead, logged" do
+      cell = %{value: nil, record: %{}, field: :rate, ctx: nil}
+      # The test config logs nothing; this module's errors are what is checked.
+      Logger.put_module_level(ResourcesLive, :error)
+      on_exit(fn -> Logger.delete_module_level(ResourcesLive) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :error = ResourcesLive.render_cell(__MODULE__.RaisingCell, cell)
+        end)
+
+      assert log =~ "RaisingCell"
+      assert {:ok, html} = ResourcesLive.render_cell(__MODULE__.PlainCell, cell)
+      assert Phoenix.HTML.safe_to_string(html) =~ "rate"
+    end
+
+    test "a panel mounts in a row only once the row is open", %{conn: conn, ctx: ctx} do
+      unit = Registry.get("finance.unit_of_measure")
+      {:ok, g} = Records.create(unit, ctx, %{code: "G", name: "Gram"})
+
+      {:ok, kg} =
+        Records.create(unit, ctx, %{
+          code: "KG",
+          name: "Kilogram",
+          base_unit_id: g.id,
+          factor: 1000
+        })
+
+      {:ok, view, _html} = live(conn, @units)
+
+      refute has_element?(view, "#resource-panel-conversions-#{kg.id}")
+      render_click(view, "toggle_expand", %{"id" => kg.id})
+      assert has_element?(view, "#resource-panel-conversions-#{kg.id}", "1 KG = 1000 G")
+    end
+
+    test "an open row shows the record's actions as buttons", %{conn: conn, ctx: ctx} do
+      unit = Registry.get("finance.unit_of_measure")
+      {:ok, g} = Records.create(unit, ctx, %{code: "G", name: "Gram"})
+      {:ok, view, _html} = live(conn, @units)
+
+      refute has_element?(view, "#record-details-actions-#{g.id}")
+      render_click(view, "toggle_expand", %{"id" => g.id})
+      assert has_element?(view, "#record-details-edit-#{g.id}", "Edit")
+      assert has_element?(view, "#record-details-history-#{g.id}", "History")
+      assert has_element?(view, "#record-details-delete-#{g.id}[data-confirm]", "Delete")
+
+      # The same event as the row's pencil.
+      view |> element("#record-details-edit-#{g.id}") |> render_click()
+      assert has_element?(view, "#record-form")
+    end
+
+    test "a viewer gets read-only actions only, and a forged run is refused", %{
+      tenant: tenant,
+      ctx: ctx
+    } do
+      vat = vat!(ctx, "SE25")
+      viewer = create_user(%{})
+      create_membership(viewer, tenant, "log_viewer")
+
+      viewer =
+        Ash.update!(viewer, %{current_tenant_id: tenant.id},
+          action: :set_current_tenant,
+          authorize?: false
+        )
+
+      conn = log_in_user(build_conn(), viewer)
+      {:ok, view, _html} = live(conn, @vat_codes)
+      refute has_element?(view, "#record-details-ui-deactivate-#{vat.id}")
+      refute has_element?(view, "#resource-run-matching-activate")
+
+      runner =
+        "#alternera-resource-actions-#{:erlang.phash2({:resource_page, "finance.vat_code"})}"
+
+      view
+      |> with_target(runner)
+      |> render_click("run", %{"action" => "deactivate", "record" => vat.id})
+
+      assert_push_event(view, "notification", %{
+        type: "error",
+        message: "Only a tenant administrator may run Deactivate"
+      })
+
+      assert Records.get(Registry.get("finance.vat_code"), ctx, {:id, vat.id})
+             |> elem(1)
+             |> Map.get(:active)
+
+      {:ok, view, _html} = live(conn, @units)
+      assert has_element?(view, "button[phx-value-action=convert]")
+    end
+  end
+
   describe "a member who is not an administrator" do
     setup %{tenant: tenant, ctx: ctx} do
       viewer = create_user(%{})
@@ -643,14 +1017,14 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       {:ok, view, _html} = live(log_in_user(build_conn(), viewer), @currencies)
 
       assert codes(view) == ["SEK"]
-      assert has_element?(view, "#record-history-#{sek.id}")
+      assert has_element?(view, "#record-details-history-#{sek.id}")
       assert has_element?(view, "#resource-export")
       refute has_element?(view, "#resource-new-record")
       refute has_element?(view, "#resource-import")
       refute has_element?(view, "#record-edit-#{sek.id}")
-      refute has_element?(view, "#record-delete-#{sek.id}")
+      refute has_element?(view, "#record-details-delete-#{sek.id}")
 
-      view |> element("#record-history-#{sek.id}") |> render_click()
+      view |> element("#record-details-history-#{sek.id}") |> render_click()
       assert has_element?(view, "#history-modal")
       refute has_element?(view, "[id^=version-restore-]")
     end
@@ -704,5 +1078,18 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
   test "the navigation shows Resources while licensed", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/resources")
     assert has_element?(view, "header a[data-shortcut='G R'][href^='/resources']")
+  end
+
+  defmodule RaisingCell do
+    @moduledoc false
+    use Phoenix.Component
+    # Raises on a template expression, the way a nil value would.
+    def render(assigns), do: ~H"<span>{Decimal.round(@value, 2)}</span>"
+  end
+
+  defmodule PlainCell do
+    @moduledoc false
+    use Phoenix.Component
+    def render(assigns), do: ~H"<span>{@field}</span>"
   end
 end

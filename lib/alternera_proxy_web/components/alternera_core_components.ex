@@ -14,7 +14,6 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
 
   require Logger
 
-  alias AlterneraProxy.Plugin.Editor
   alias Phoenix.LiveView.JS
 
   # Import icon from CoreComponents for use in these components
@@ -1335,11 +1334,11 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
 
   slot :inner_block, required: true
 
-  # The markup is the editor package's (`AlterneraProxy.Plugin.Editor.badge/1`),
-  # so a plugin's editor draws the same badge; the look is the `alternera-pill`
+  # The markup is the UI kit's (`AlterneraProxy.UIKit.badge/1`), so a
+  # package draws the same badge; the look is the `alternera-pill`
   # classes in assets/css/app.css, and every `color` value has its
   # `alternera-pill-<color>` there.
-  def alternera_badge(assigns), do: Editor.badge(assigns)
+  def alternera_badge(assigns), do: AlterneraProxy.UIKit.badge(assigns)
 
   @doc """
   Renders a form input field with label, optional error display, and consistent styling.

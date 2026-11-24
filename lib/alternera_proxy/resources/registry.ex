@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Resources.Registry do
   """
 
   alias AlterneraProxy.Resource.Info
+  alias AlterneraProxy.Resource.UI.Check
 
   @configured Application.compile_env(:alternera_proxy, :resource_domains, [])
 
@@ -29,6 +30,7 @@ defmodule AlterneraProxy.Resources.Registry do
           lookup_key: atom() | nil,
           expose: %{api: [atom()], mcp: [atom()]},
           screen: module() | nil,
+          ui: AlterneraProxy.Resource.Info.ui(),
           cache: %{ttl_ms: pos_integer()} | nil,
           version_module: module()
         }
@@ -64,8 +66,9 @@ defmodule AlterneraProxy.Resources.Registry do
   @doc """
   Checks the configured domains (by default `:resource_domains` at run
   time). Raises on a module that is not a resource package, one written
-  against another major of the resource contract, or a package id or
-  resource name used twice.
+  against another major of the resource contract, a package id or
+  resource name used twice, or a declared UI module that is not the kind
+  its declaration needs (`AlterneraProxy.Resource.UI.Check`).
   """
   @spec check_configured!([module()]) :: :ok
   def check_configured!(domains \\ configured()) do
@@ -115,6 +118,20 @@ defmodule AlterneraProxy.Resources.Registry do
   end
 
   defp check_package!(domain) do
+    check_contract!(domain)
+
+    case Check.problems(domain) do
+      [] ->
+        :ok
+
+      problems ->
+        raise ArgumentError,
+              "the UI of resource package #{inspect(domain)} does not hold together:\n  " <>
+                Enum.join(problems, "\n  ")
+    end
+  end
+
+  defp check_contract!(domain) do
     unless Code.ensure_loaded?(domain) and function_exported?(domain, :__resource_package__, 0) do
       raise ArgumentError,
             "#{inspect(domain)} under :alternera_proxy, :resource_domains is not a resource " <>
@@ -152,6 +169,7 @@ defmodule AlterneraProxy.Resources.Registry do
       lookup_key: Info.lookup_key(resource),
       expose: %{api: Info.expose_api(resource), mcp: Info.expose_mcp(resource)},
       screen: Info.screen(resource),
+      ui: Info.ui(resource),
       cache: Info.cache(resource),
       version_module: AshPaperTrail.Resource.Info.version_resource(resource)
     }

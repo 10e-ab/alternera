@@ -9,9 +9,27 @@ defmodule AlterneraProxy.Resource.DomainExtension do
   the domain. The version module's name is known without compiling the
   resource (`<resource>.Version`, AshPaperTrail's), so this extension adds it
   by name.
+
+  It also adds the `alternera_ui` section: the package's own pages and
+  Workbench items (`AlterneraProxy.Resource.UI`), which belong to the
+  package rather than to one resource.
+
+      alternera_ui do
+        page :overview, "Finance overview", MyUI.Overview, description: "…"
+        workbench_item :converter, "Unit converter", MyUI.Converter, description: "…"
+      end
   """
 
-  use Spark.Dsl.Extension, transformers: [__MODULE__.AddVersions]
+  @ui %Spark.Dsl.Section{
+    name: :alternera_ui,
+    describe: "The package's own pages and Workbench items.",
+    entities: [
+      AlterneraProxy.Resource.Extension.Entities.page(),
+      AlterneraProxy.Resource.Extension.Entities.workbench_item()
+    ]
+  }
+
+  use Spark.Dsl.Extension, sections: [@ui], transformers: [__MODULE__.AddVersions]
 
   defmodule AddVersions do
     @moduledoc false

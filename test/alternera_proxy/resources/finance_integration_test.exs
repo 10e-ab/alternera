@@ -113,7 +113,7 @@ defmodule AlterneraProxy.Resources.FinanceIntegrationTest do
       VatCode.Version
       |> Ash.Query.filter(version_source_id == ^vat.id)
       |> Ash.Query.sort(version_inserted_at: :asc)
-      |> Ash.read!(tenant: a.id, authorize?: false)
+      |> Ash.read!(tenant: a.id)
 
     assert Enum.map(versions, & &1.version_action_type) == [:create, :update, :destroy]
     assert Enum.all?(versions, &(&1.actor_id == admin_a.id))

@@ -44,9 +44,62 @@ defmodule AlterneraProxy.Resource.Info do
   @spec lookup_key(module() | map()) :: atom() | nil
   def lookup_key(resource), do: opt(resource, :lookup_key, nil)
 
-  @doc "The LiveComponent replacing the generated grid, or `nil`."
+  @doc """
+  The LiveComponent replacing the generated page, or `nil`: `ui`'s `screen`,
+  else the section's own `screen` option.
+  """
   @spec screen(module() | map()) :: module() | nil
-  def screen(resource), do: opt(resource, :screen, nil)
+  def screen(resource) do
+    Spark.Dsl.Extension.get_opt(resource, [:alternera_resource, :ui], :screen, nil) ||
+      opt(resource, :screen, nil)
+  end
+
+  @typedoc "What `ui/1` returns: the resource's own UI, by kind."
+  @type ui :: %{
+          screen: module() | nil,
+          form: module() | nil,
+          cells: %{atom() => module()},
+          fields: %{atom() => module()},
+          panels: [AlterneraProxy.Resource.Extension.Panel.t()],
+          actions: [AlterneraProxy.Resource.Extension.Action.t()],
+          views: [AlterneraProxy.Resource.Extension.View.t()],
+          workbench_items: [AlterneraProxy.Resource.Extension.Surface.t()]
+        }
+
+  @doc "The resource's own UI, from `alternera_resource`'s `ui` section."
+  @spec ui(module() | map()) :: ui()
+  def ui(resource) do
+    entities = Spark.Dsl.Extension.get_entities(resource, [:alternera_resource, :ui])
+    of = fn struct -> Enum.filter(entities, &is_struct(&1, struct)) end
+
+    %{
+      screen: screen(resource),
+      form: Spark.Dsl.Extension.get_opt(resource, [:alternera_resource, :ui], :form, nil),
+      cells: Map.new(of.(AlterneraProxy.Resource.Extension.Cell), &{&1.field, &1.module}),
+      fields: Map.new(of.(AlterneraProxy.Resource.Extension.Field), &{&1.attribute, &1.module}),
+      panels: of.(AlterneraProxy.Resource.Extension.Panel),
+      actions: of.(AlterneraProxy.Resource.Extension.Action),
+      views: of.(AlterneraProxy.Resource.Extension.View),
+      workbench_items: of.(AlterneraProxy.Resource.Extension.Surface)
+    }
+  end
+
+  @doc """
+  A package's own pages and Workbench items, from its domain's
+  `alternera_ui` section: `%{pages: [...], workbench_items: [...]}`.
+  """
+  @spec package_ui(module()) :: %{
+          pages: [AlterneraProxy.Resource.Extension.Surface.t()],
+          workbench_items: [AlterneraProxy.Resource.Extension.Surface.t()]
+        }
+  def package_ui(domain) do
+    entities = Spark.Dsl.Extension.get_entities(domain, [:alternera_ui])
+
+    %{
+      pages: Enum.filter(entities, &(&1.kind == :page)),
+      workbench_items: Enum.filter(entities, &(&1.kind == :workbench_item))
+    }
+  end
 
   @default_cache_ttl_ms 60_000
 

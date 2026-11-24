@@ -265,7 +265,7 @@ defmodule AlterneraProxy.Resource.Test.Contract do
       resource
       |> Module.concat(Version)
       |> Ash.Query.filter(version_source_id == ^Map.get(record_a, pk))
-      |> Ash.read!(tenant: a, authorize?: false)
+      |> Ash.read!(tenant: a)
 
     assert versions != [], "#{inspect(resource)}: no version rows were written"
     assert Enum.all?(versions, &(&1.actor_id == actor.id)), "a version row lacks the actor's id"

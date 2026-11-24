@@ -74,14 +74,14 @@ jobs:
           serve_api anypoint_mq sqs set rewrite transform script request
           hosts camel command wasm_framework javascript lua54 wasm_module
         # The resource packages, which test against a database of their own.
-        RESOURCE_PACKAGES: resource_sdk resources_finance
+        RESOURCE_PACKAGES: resource_sdk resource_ui resources_finance
       run: |
         build=true packages="$PACKAGES" plugins_file=true resource_packages="$RESOURCE_PACKAGES"
         case "$EVENT" in
           pull_request)
             files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')
             changed() { echo "$files" | grep -qE "$1"; }
-            if ! changed '^(packages/alternera_plugin_(sdk|editor)/|\.github/workflows/elixir\.yml$)'; then
+            if ! changed '^(packages/alternera_(plugin_(sdk|editor)|ui_kit)/|\.github/workflows/elixir\.yml$)'; then
               selected=""
               for name in $PACKAGES; do
                 case "$name" in
@@ -95,16 +95,19 @@ jobs:
               done
               packages="${selected# }"
             fi
-            # Both when the SDK or this file changes, the finance package alone
-            # when only it does.
+            # All when the SDK or this file changes; else the UI contract and
+            # the finance package (built on it) when the contract or the UI
+            # kit does, the finance package alone when only it does.
             if ! changed '^(packages/alternera_resource_sdk/|\.github/workflows/elixir\.yml$)'; then
-              if changed '^packages/alternera_resources_finance/'; then
+              if changed '^packages/alternera_(resource_ui|ui_kit)/'; then
+                resource_packages="resource_ui resources_finance"
+              elif changed '^packages/alternera_resources_finance/'; then
                 resource_packages="resources_finance"
               else
                 resource_packages=""
               fi
             fi
-            changed '^(examples/|config/|packages/alternera_plugin_(sdk|editor)/|mix\.(exs|lock)$|plugins\.lock$|\.github/workflows/elixir\.yml$)' \
+            changed '^(examples/|config/|packages/alternera_(plugin_(sdk|editor)|ui_kit)/|mix\.(exs|lock)$|plugins\.lock$|\.github/workflows/elixir\.yml$)' \
               || plugins_file=false
             ;;
           schedule)

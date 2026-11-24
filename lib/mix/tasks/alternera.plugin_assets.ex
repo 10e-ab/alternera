@@ -10,11 +10,16 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   one `phoenix-colocated/<app>` module per application it knows, and
   `assets/css/app.css` scans the paths its `@source` lines name.
 
+  A resource package brings its own UI the same way (spec 069,
+  `AlterneraProxy.Resource.UI`).
+
   This task writes the two files that name the packages, from
-  `AlterneraProxy.Pipelines.PluginRegistry.package_apps/0`, the editor
-  contract package, and any package a plugin's package depends on that is
-  built on the editor contract itself (the plugin hosts' runtime, whose step
-  editor the Camel and Command plugins render):
+  `AlterneraProxy.Pipelines.PluginRegistry.package_apps/0`, the applications
+  of the resource packages `AlterneraProxy.Resources.Registry.domains/0`
+  lists, the UI contract packages (the step editor contract, the resource UI
+  contract and the UI kit under both), and any package a plugin's package
+  depends on that is built on the editor contract itself (the plugin hosts'
+  runtime, whose step editor the Camel and Command plugins render):
 
     * `assets/js/plugin_hooks.js` imports the hooks of every package
       application whose colocated directory exists and exports them merged
@@ -44,6 +49,10 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   # every package editor, so its lib is scanned too.
   @editor_app :alternera_plugin_editor
 
+  # The UI contract packages besides it: the look both contracts draw with
+  # (and the chart's hook), and a resource package's UI contract.
+  @contract_apps [:alternera_ui_kit, :alternera_resource_ui]
+
   @impl Mix.Task
   def run(_args) do
     Mix.Task.run("compile")
@@ -57,8 +66,24 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   @spec render() :: {String.t(), String.t()}
   def render do
     plugins = PluginRegistry.package_apps()
-    apps = Enum.uniq([@editor_app | plugins] ++ Enum.flat_map(plugins, &editor_dependencies/1))
+
+    apps =
+      Enum.uniq(
+        [@editor_app | @contract_apps] ++
+          plugins ++ Enum.flat_map(plugins, &editor_dependencies/1) ++ resource_apps()
+      )
+
     {render_js(with_hooks(apps)), render_css(apps)}
+  end
+
+  # The applications of the resource packages this build hosts: a package's
+  # own UI (`AlterneraProxy.Resource.UI`) is in its lib.
+  defp resource_apps do
+    for domain <- AlterneraProxy.Resources.Registry.domains(),
+        app = Application.get_application(domain),
+        app != :alternera_proxy,
+        uniq: true,
+        do: app
   end
 
   # The packages a plugin's package is built on that are built on the editor

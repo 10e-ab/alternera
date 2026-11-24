@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Mcp.ResourceToolsTest do
   @moduledoc """
-  The six generic resource MCP tools (spec 069, T043): every row of the MCP
+  The seven generic resource MCP tools (spec 069, T043): every row of the MCP
   table in `contracts/surfaces.md`, the exposure refusal, roles, the session
   tenant and the licence gate.
   """
@@ -362,6 +362,104 @@ defmodule AlterneraProxy.Mcp.ResourceToolsTest do
     test "the tools are listed while it is on" do
       tools = [:list_tests | ResourceTools.tools()]
       assert McpNormalizeInput.available_tools(tools) == tools
+    end
+  end
+
+  describe "list_resource_changes" do
+    test "lists who changed what, newest first, for one record or all", %{
+      admin: admin,
+      viewer: viewer,
+      tenant: t
+    } do
+      sek = currency(admin, t, "SEK", "Krona")
+      _eur = currency(admin, t, "EUR", "Euro")
+
+      {:ok, _} =
+        run(
+          :update_resource_record,
+          %{resource: "finance.currency", key: "SEK", fields: %{"name" => "Swedish krona"}},
+          admin,
+          t
+        )
+
+      assert {:ok, %{changes: changes, count: 3}} =
+               run(:list_resource_changes, %{resource: "finance.currency"}, viewer, t)
+
+      assert [
+               %{
+                 action: "update",
+                 key: "SEK",
+                 changes: %{"name" => %{from: "Krona", to: "Swedish krona"}}
+               } = newest
+               | _
+             ] =
+               changes
+
+      assert newest.record_id == sek.id
+      assert {:ok, _at, _} = DateTime.from_iso8601(newest.at)
+      assert is_binary(newest.by)
+
+      assert %{action: "create", changes: %{"code" => %{from: nil, to: "SEK"}}} =
+               Enum.find(changes, &(&1.key == "SEK" and &1.action == "create"))
+
+      # One record, by its key.
+      assert {:ok, %{changes: one, count: 2}} =
+               run(:list_resource_changes, %{resource: "finance.currency", key: "SEK"}, viewer, t)
+
+      assert Enum.map(one, & &1.action) == ["update", "create"]
+
+      # Nothing since tomorrow; a limit pages but keeps the count.
+      tomorrow = Date.utc_today() |> Date.add(1) |> Date.to_iso8601()
+
+      assert {:ok, %{changes: [], count: 0}} =
+               run(
+                 :list_resource_changes,
+                 %{resource: "finance.currency", since: tomorrow},
+                 viewer,
+                 t
+               )
+
+      assert {:ok, %{changes: [_], count: 3}} =
+               run(:list_resource_changes, %{resource: "finance.currency", limit: 1}, viewer, t)
+
+      assert error_text(
+               run(
+                 :list_resource_changes,
+                 %{resource: "finance.currency", since: "soon"},
+                 viewer,
+                 t
+               )
+             ) =~
+               "invalid: since"
+
+      # A time without a zone is UTC; an id that is not one is refused in words.
+      assert {:ok, %{count: 0}} =
+               run(
+                 :list_resource_changes,
+                 %{resource: "finance.currency", since: tomorrow <> "T00:00:00"},
+                 viewer,
+                 t
+               )
+
+      assert error_text(
+               run(:list_resource_changes, %{resource: "finance.currency", id: "SEK"}, viewer, t)
+             ) =~
+               "invalid: id \"SEK\" is not a record id"
+
+      # Each change is set against the record's version before it, even when
+      # that one is not on the page.
+      {:ok, _} =
+        run(
+          :update_resource_record,
+          %{resource: "finance.currency", key: "SEK", fields: %{"name" => "Krona again"}},
+          admin,
+          t
+        )
+
+      assert {:ok, %{changes: [latest]}} =
+               run(:list_resource_changes, %{resource: "finance.currency", limit: 1}, viewer, t)
+
+      assert latest.changes == %{"name" => %{from: "Swedish krona", to: "Krona again"}}
     end
   end
 end

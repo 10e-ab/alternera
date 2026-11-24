@@ -31,6 +31,14 @@ and a CSV import may hold both, the base unit's row before the units
 built on it. A base unit that other units name cannot be deleted until
 they are changed or deleted.
 
+Open a unit's row to see **Conversions**: what one of the unit makes in
+each other unit of the same base unit. **Convert** above the table converts
+an amount between two units by their codes.
+
+**By base unit**, beside Table and Tree, shows a column per base unit with
+its multiples and what one of each makes. Its **Convert** buttons open the
+**Unit converter** in the Workbench on that unit.
+
 ## VAT codes
 
 A VAT code is your own short code, such as `SE25` or `SE12`, for one rate
@@ -39,6 +47,31 @@ in one country: the rate in percent and the country's ISO 3166-1 code
 finds a code by its code alone, so when a rate changes, either edit the
 code (its history keeps the old rate) or create a code of its own for the
 new rate, such as `SE25-2027`.
+
+A code that no longer applies can be **Deactivate**d from its row's menu
+instead of deleted: it stays, with its history, and the **Active** column
+says Inactive. **Activate** in the same menu, or above the table for every
+code the search matches, offers it again.
+
+Beside Table and Tree, **By country** shows a card per country with its
+codes, highest rate first, and **Rates** shows each code's rate as a bar
+against the highest. Both show the codes the search matches.
+
+## Finance overview
+
+**Finance overview**, under the package on
+[**Resources**](app:/resources), counts the records of each resource and
+lists the VAT codes of one country at a time.
+
+## Unit converter
+
+**Unit converter**, under the package on
+[**Resources**](app:/resources) or from a unit's **Convert** in the By
+base unit view, opens in the Workbench, where it stays open beside the
+page you are on. Type an amount and pick a unit: it shows the amount in
+every other unit of the same base unit as you type, and comes back as
+you left it after a reload. **Reload** reads the units again after you
+change them. It needs the Workbench on.
 
 ## In pipelines
 

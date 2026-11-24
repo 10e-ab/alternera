@@ -1,5 +1,6 @@
 defmodule AlterneraProxy.Resources.FinanceContractTest do
   use AlterneraProxy.Resource.Test.Contract
+  use AlterneraProxy.Resource.UI.Test
 
   resource_package_contract AlterneraProxy.Resources.Finance,
     samples: %{
@@ -10,4 +11,6 @@ defmodule AlterneraProxy.Resources.FinanceContractTest do
         rate: Decimal.new("25")
       }
     }
+
+  resource_ui_contract AlterneraProxy.Resources.Finance
 end

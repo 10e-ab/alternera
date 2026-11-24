@@ -16,7 +16,9 @@ defmodule AlterneraProxyWeb.ResourcesLive.Grid do
       writes it;
     * `view=tree` and `group` (the columns the tree groups by,
       comma-separated, `none` for no grouping; left out while they are the
-      default, `ResourcesLive.Tree.default_group_by/1`);
+      default, `ResourcesLive.Tree.default_group_by/1`), or `view=<id>`, a
+      view the resource's package declares (`view :id, "Label", M` in its
+      `ui`; `{:view, id}` here);
     * `saved`, the saved search the list came from, and `table_layout`
       (`AlterneraProxyWeb.Search.TableLayouts`).
 
@@ -42,7 +44,7 @@ defmodule AlterneraProxyWeb.ResourcesLive.Grid do
           q: String.t(),
           search_in: [String.t()],
           query: map() | nil,
-          view: :table | :tree,
+          view: :table | :tree | {:view, atom()},
           group_by: [String.t()],
           saved: String.t() | nil,
           layout: String.t() | nil
@@ -79,12 +81,28 @@ defmodule AlterneraProxyWeb.ResourcesLive.Grid do
       q: if(is_binary(params["q"]), do: params["q"], else: ""),
       search_in: columns_param(params["in"], public, Query.default_search_in(entry)),
       query: query,
-      view: if(params["view"] == "tree", do: :tree, else: :table),
+      view: view_param(params["view"], entry),
       group_by: group_param(params["group"], public, default_group_by(entry)),
       saved: blank_to_nil(params["saved"]),
       layout: blank_to_nil(params["table_layout"])
     }
   end
+
+  defp view_param("tree", _entry), do: :tree
+
+  defp view_param(id, entry) when is_binary(id) do
+    case Enum.find(entry.ui.views, &(to_string(&1.id) == id)) do
+      nil -> :table
+      view -> {:view, view.id}
+    end
+  end
+
+  defp view_param(_id, _entry), do: :table
+
+  @doc "The declared view `{:view, id}` names, or nil for the table and the tree."
+  @spec custom_view(Registry.entry(), state()) :: AlterneraProxy.Resource.Extension.View.t() | nil
+  def custom_view(entry, %{view: {:view, id}}), do: Enum.find(entry.ui.views, &(&1.id == id))
+  def custom_view(_entry, _state), do: nil
 
   defp decode(encoded) when is_binary(encoded) and encoded != "" do
     case QueryEncoder.decode(encoded) do
@@ -129,7 +147,7 @@ defmodule AlterneraProxyWeb.ResourcesLive.Grid do
       end,
       if(state.page > 1, do: [{"page", to_string(state.page)}], else: []),
       search_params(entry, state),
-      if(state.view == :tree, do: [{"view", "tree"}], else: []),
+      view_params(state.view),
       group_params(entry, state),
       if(state.saved, do: [{"saved", state.saved}], else: []),
       if(state.layout, do: [{"table_layout", state.layout}], else: [])
@@ -137,6 +155,10 @@ defmodule AlterneraProxyWeb.ResourcesLive.Grid do
     |> List.flatten()
     |> Map.new()
   end
+
+  defp view_params(:tree), do: [{"view", "tree"}]
+  defp view_params({:view, id}), do: [{"view", to_string(id)}]
+  defp view_params(:table), do: []
 
   defp search_params(_entry, %{mode: :advanced, query: query}) do
     [{"mode", "advanced"} | if(query, do: [{"adv", QueryEncoder.encode(query)}], else: [])]

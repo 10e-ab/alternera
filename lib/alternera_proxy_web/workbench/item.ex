@@ -47,6 +47,9 @@ defmodule AlterneraProxyWeb.Workbench.Item do
     * `deactivate/1`: the tab is no longer drawn (another tab was
       selected, it closed, the Workbench minimised or cleared); the item
       lets go of what its component held (an editing session).
+      `deactivate/2` is the same with the tabs open after the change, for
+      an item that shares something between its tabs (a resource UI tab's
+      PubSub topics); the Workbench takes it when an item has it.
     * `key/1` and `open_key/2` (or `open_key/3`): a tab whose key is known only once it has
       loaded (a new test, `"test:new?type=mock"`, opens as
       `"test:new:<uuid>"`), and which open tab already answers a request.
@@ -95,6 +98,7 @@ defmodule AlterneraProxyWeb.Workbench.Item do
                       request_close: 1,
                       closing?: 1,
                       deactivate: 1,
+                      deactivate: 2,
                       pins_frame?: 0,
                       own_heading?: 0,
                       heading: 1,
@@ -206,6 +210,9 @@ defmodule AlterneraProxyWeb.Workbench.Item do
 
   @doc "The tab's state once it is no longer drawn."
   @callback deactivate(tab :: map()) :: state :: term()
+
+  @doc "`deactivate/1` with the tabs open after the change (the tab's own among them while it stays open)."
+  @callback deactivate(tab :: map(), tabs :: [map()]) :: state :: term()
 
   @doc "Whether item type `module` implements the optional callback `function`/`arity`."
   @spec implements?(module(), atom(), non_neg_integer()) :: boolean()

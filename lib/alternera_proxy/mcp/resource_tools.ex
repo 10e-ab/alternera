@@ -1,8 +1,9 @@
 defmodule AlterneraProxy.Mcp.ResourceTools do
   @moduledoc """
-  Six generic MCP tools over the hosted resources (spec 069, R9): list what
+  Seven generic MCP tools over the hosted resources (spec 069, R9): list what
   exists, then query, get, create, update and delete records of any resource
-  by its name `"<package>.<resource>"`.
+  by its name `"<package>.<resource>"`, and read what changed in them
+  (`list_resource_changes`, from the resource's paper trail).
 
   The tools are generic on purpose: a tool per resource would change the tool
   list, and every assistant's prompt, with each package. Every call runs
@@ -24,6 +25,7 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
   alias AlterneraProxy.Resources.Registry
   alias Ash.Resource.Info, as: ResourceInfo
 
+  require Ash.Query
   require Logger
 
   @max_limit 200
@@ -34,10 +36,14 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
     :get_resource_record,
     :create_resource_record,
     :update_resource_record,
-    :delete_resource_record
+    :delete_resource_record,
+    :list_resource_changes
   ]
 
-  @doc "The names of the six tools."
+  # Snapshot keys that are not the record's own fields.
+  @ignored_fields ~w(id tenant_id inserted_at updated_at)
+
+  @doc "The names of the seven tools."
   @spec tools() :: [atom()]
   def tools, do: @tools
 
@@ -176,6 +182,33 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
 
       run fn input, context -> delete_record(input.arguments, context) end
     end
+
+    action :list_resource_changes, :map do
+      description """
+      What changed in a resource's records, newest first, from its history: each change has
+      `record_id`, `key` (the record's lookup key value), `action` (create, update or destroy),
+      `at` (ISO 8601), `by` (the user, or "system") and `changes` (field to `{"from", "to"}`;
+      a reference as the target's id). Give `id` or `key` for one record (a deleted record by
+      `id`), none for every record. `since` (ISO 8601) keeps changes at or after it. `limit` is
+      1 to 200 (default 50); `count` is how many match. Needs the resource to expose `read`.
+      """
+
+      argument :resource, :string do
+        allow_nil? false
+        description ~s|The resource name, "<package>.<resource>"|
+      end
+
+      argument :id, :string, description: "One record's id"
+      argument :key, :string, description: "One record's lookup key value"
+      argument :since, :string, description: ~s|Changes at or after, ISO 8601 ("2026-11-01")|
+
+      argument :limit, :integer do
+        description "Changes per call, 1 to 200 (default 50)"
+        constraints min: 1
+      end
+
+      run fn input, context -> list_changes(input.arguments, context) end
+    end
   end
 
   policies do
@@ -185,7 +218,12 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
 
     # Reads and writes need the :resources feature; a delete does not, so a
     # tenant whose licence lapsed can still remove its records.
-    policy action([:list_resources, :query_resource_records, :get_resource_record]) do
+    policy action([
+             :list_resources,
+             :query_resource_records,
+             :get_resource_record,
+             :list_resource_changes
+           ]) do
       forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :resources}
 
       authorize_if {AlterneraProxy.Checks.ApiKeyRole,
@@ -272,6 +310,154 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
       {:ok, record(entry, record)}
     else
       {:error, error} -> failure("get", args, error)
+    end
+  end
+
+  # -- history ----------------------------------------------------------------
+
+  defp list_changes(args, context) do
+    with {:ok, ctx} <- ctx(context),
+         {:ok, entry} <- exposed(args.resource, :read),
+         {:ok, ids} <- change_ids(entry, ctx, args),
+         {:ok, since} <- parse_since(args[:since]),
+         limit = min(args[:limit] || 50, @max_limit),
+         {:ok, versions, count} <-
+           Records.changes(entry, ctx, record_ids: ids, since: since, limit: limit),
+         {:ok, history} <- predecessors(entry, ctx, versions) do
+      labels = actor_labels(versions)
+      fields = entry.module |> ResourceInfo.public_attributes() |> Enum.map(&to_string(&1.name))
+
+      {:ok,
+       %{
+         changes: Enum.map(versions, &change(entry, &1, history, labels, fields)),
+         count: count
+       }}
+    else
+      {:error, error} -> failure("changes", args, error)
+    end
+  end
+
+  # One record's id (a deleted one's too, by id), or nil for all of them.
+  defp change_ids(_entry, _ctx, %{id: id}) when is_binary(id) and id != "" do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> {:ok, [uuid]}
+      :error -> {:error, {:bad_id, id}}
+    end
+  end
+
+  defp change_ids(entry, ctx, %{key: key} = args) when is_binary(key) and key != "" do
+    with {:ok, ref} <- record_ref(args),
+         {:ok, record} <- Records.get(entry, ctx, ref) do
+      {:ok, [Map.fetch!(record, hd(ResourceInfo.primary_key(entry.module)))]}
+    end
+  end
+
+  defp change_ids(_entry, _ctx, _args), do: {:ok, nil}
+
+  defp parse_since(nil), do: {:ok, nil}
+  defp parse_since(""), do: {:ok, nil}
+
+  defp parse_since(text) when is_binary(text) do
+    case DateTime.from_iso8601(text) do
+      {:ok, at, _offset} ->
+        {:ok, at}
+
+      {:error, _not_a_datetime} ->
+        # Without an offset (what a model often writes) or a date alone: UTC.
+        with {:error, _no_naive} <- naive_since(text),
+             {:error, _not_a_date} <- Date.from_iso8601(text) do
+          {:error, {:bad_since, text}}
+        else
+          {:ok, %NaiveDateTime{} = at} -> {:ok, DateTime.from_naive!(at, "Etc/UTC")}
+          {:ok, %Date{} = date} -> {:ok, DateTime.new!(date, ~T[00:00:00], "Etc/UTC")}
+        end
+    end
+  end
+
+  defp naive_since(text), do: NaiveDateTime.from_iso8601(text)
+
+  # For each record the listed versions belong to, its versions in the
+  # order to diff them: the listed ones, newest first, and the one before
+  # the oldest of them. A record's versions newer than one listed are all
+  # listed too (the page is the newest that match), so one more version
+  # per record is all a diff needs.
+  defp predecessors(entry, ctx, versions) do
+    versions
+    |> Enum.group_by(& &1.version_source_id)
+    |> Enum.reduce_while({:ok, %{}}, fn {id, listed}, {:ok, acc} ->
+      oldest = List.last(listed)
+
+      case Records.version_before(entry, ctx, id, oldest) do
+        {:ok, nil} -> {:cont, {:ok, Map.put(acc, id, listed)}}
+        {:ok, before} -> {:cont, {:ok, Map.put(acc, id, listed ++ [before])}}
+        {:error, _logged} = error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp change(entry, version, history, labels, fields) do
+    previous =
+      history
+      |> Map.get(version.version_source_id, [])
+      |> Enum.drop_while(&(&1.id != version.id))
+      |> Enum.at(1)
+
+    after_ = snapshot(version, fields)
+
+    %{
+      record_id: version.version_source_id,
+      key: entry.lookup_key && json(Map.get(after_, to_string(entry.lookup_key))),
+      action: to_string(version.version_action_type),
+      at: json(version.version_inserted_at),
+      by: Map.get(labels, version.actor_id, "system"),
+      changes:
+        if(version.version_action_type == :destroy,
+          do: %{},
+          else: diff(snapshot(previous, fields), after_)
+        )
+    }
+  end
+
+  defp snapshot(nil, _fields), do: %{}
+
+  defp snapshot(version, fields) do
+    for {key, value} <- version.changes || %{},
+        key = to_string(key),
+        key in fields,
+        key not in @ignored_fields,
+        into: %{},
+        do: {key, value}
+  end
+
+  defp diff(from, to) do
+    for key <- Enum.uniq(Map.keys(from) ++ Map.keys(to)),
+        Map.get(from, key) != Map.get(to, key),
+        into: %{},
+        do: {key, %{from: json(Map.get(from, key)), to: json(Map.get(to, key))}}
+  end
+
+  # The users who made the versions, by id: their email.
+  defp actor_labels(versions) do
+    case versions |> Enum.map(& &1.actor_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
+      [] ->
+        %{}
+
+      ids ->
+        AlterneraProxy.Accounts.User
+        |> Ash.Query.filter(id in ^ids)
+        |> Ash.Query.select([:id, :email])
+        |> Ash.read(authorize?: false)
+        |> case do
+          {:ok, users} ->
+            Map.new(users, &{&1.id, to_string(&1.email)})
+
+          {:error, error} ->
+            Logger.error(
+              "Resource tool changes: could not read the versions' users: #{inspect(error)}"
+            )
+
+            %{}
+        end
     end
   end
 
@@ -405,6 +591,14 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
 
   defp explain(:no_tenant, _args),
     do: {:warning, "no_tenant: resources belong to a tenant; this call has none"}
+
+  defp explain({:bad_id, id}, _args),
+    do:
+      {:warning,
+       "invalid: id #{inspect(id)} is not a record id; give a record's lookup value as `key`"}
+
+  defp explain({:bad_since, text}, _args),
+    do: {:warning, "invalid: since #{inspect(text)} is not an ISO 8601 date or date and time"}
 
   defp explain(:no_reference, _args),
     do: {:warning, "invalid: give the record's `id` or its lookup `key`"}

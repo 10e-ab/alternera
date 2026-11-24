@@ -25,6 +25,17 @@ Markdown file relative to the domain's source, read at compile time
 nil without one; a file that cannot be read fails the compile. The id matches `^[a-z][a-z0-9_]{0,30}$`; `sdk` defaults to
 `AlterneraProxy.Resource.sdk_version/0`, 1.
 
+`authorize:` (`:always` by default, or `:by_default`) writes the domain's
+`authorization` block and is recorded in `__resource_package__/0`. Under
+`:always` Ash refuses a call that passes `authorize?: false` with
+`Ash.Error.Forbidden.DomainRequiresAuthorization`, so every call on the
+package's resources runs the policies, a package's own UI included; work on
+the system's behalf passes the system actor, `%{system: true}`, which
+`Checks.System` lets through. AshPaperTrail authorises the version it writes
+when the domain says `:always`; a version resource has no policies, so that
+passes. `:by_default` is Ash's own default, for a package whose code skips
+the policies itself.
+
 `DomainExtension`'s transformer lists `<resource>.Version` for every resource
 the domain lists, by name. AshPaperTrail's own `include_versions? true` does
 the same but reads each resource's extensions, which makes the domain's
@@ -74,9 +85,13 @@ holds the whole record and a deleted one can be restored from its last.
 
 `AlterneraProxy.Resource.Extension` declares `label` and `list_fields`
 (required), `description`, `lookup_key`, `expose` (`api:` route kinds,
-`mcp:` action names, both default `[]`), `screen` and `cache` (`false`,
-`true` or `[ttl_ms: n]`). `AlterneraProxy.Resource.Info` reads them, the
-identity and the cache (`nil`, or `%{ttl_ms: n}` with 60 000 for `true`).
+`mcp:` action names, both default `[]`), `screen`, `cache` (`false`,
+`true` or `[ttl_ms: n]`) and a nested `ui` section, the resource's own UI
+(xref:plugins.adoc#resource-ui-declarations[Declarations and the check]);
+`DomainExtension` adds the domain's `alternera_ui` section.
+`AlterneraProxy.Resource.Info` reads them, the identity and the cache
+(`nil`, or `%{ttl_ms: n}` with 60 000 for `true`), and `ui/1` and
+`package_ui/1` the UI.
 
 Three transformers act on the resource:
 
@@ -124,7 +139,7 @@ a destroy the database refused for a foreign key, into
 [[resource-sdk-rules]]
 === The rules
 
-`AlterneraProxy.Resource.Verifiers` lists nine rules, one module each:
+`AlterneraProxy.Resource.Verifiers` lists ten rules, one module each:
 multitenancy on `tenant_id`, not global (1); AshPostgres on the resource
 repo in the package's schema (2); the policy prefix first (3); a lookup key
 with an identity on it alone (4); every exposed route kind with a primary
@@ -132,7 +147,9 @@ action of its type and every exposed MCP action existing (5); list fields
 that are public attributes (6); the paper trail in snapshot mode with a
 version on destroy and the version mixin (7); `cache` `false`, `true` or
 `[ttl_ms: n]` with n > 0 (8); every `belongs_to` matched on `tenant_id` and
-the `:alternera_tenant_key` identity kept (9). They run from a Spark persister,
+the `:alternera_tenant_key` identity kept (9); a `ui` section that names
+public attributes, unique ids and Ash actions that fit, with `read_only`
+on a handler action only (10). They run from a Spark persister,
 `Transformers.Verify`, after every other transformer of every extension,
 not as Spark verifiers: Spark reports a verifier's error as a compile
 warning, and a resource that breaks the contract must fail the build. The

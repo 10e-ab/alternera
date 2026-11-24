@@ -99,8 +99,12 @@ defmodule AlterneraProxy.Assistant.ContextBudget do
     # and edits a tenant's reference data; about 3,200 bytes with their
     # descriptions cut to the minimum, listed only where a resource package
     # is installed.
-    config_only: %{tools: 166_000, count: 219},
-    masked: %{tools: 203_500, count: 259},
+    # 166,650/220 and 204,200/260 on 2026-11-24: list_resource_changes, so
+    # the assistant answers what changed in a resource's records and who
+    # changed it, from the history the Resources page shows; about 600
+    # bytes.
+    config_only: %{tools: 166_650, count: 220},
+    masked: %{tools: 204_200, count: 260},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

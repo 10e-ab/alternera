@@ -244,6 +244,8 @@ defmodule AlterneraProxyWeb.Router do
       # Resources (spec 069): `:resource` is the full name, `finance.currency`
       live "/resources", ResourcesLive, :index
       live "/resources/:resource", ResourcesLive, :show
+      # A resource package's own page (`page` in its domain's `alternera_ui`).
+      live "/resources/:package/pages/:page", ResourcesLive, :page
 
       # Import and the Export page
       live "/import", ImportLive, :index
@@ -466,6 +468,7 @@ defmodule AlterneraProxyWeb.Router do
         :create_resource_record,
         :update_resource_record,
         :delete_resource_record,
+        :list_resource_changes,
         # Pipeline store tools (spec 062)
         :list_stores,
         :get_store_entry,

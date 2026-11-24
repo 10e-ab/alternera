@@ -19,6 +19,9 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
 
   @application "Elixir.AlterneraProxy"
   @sdk "Elixir.AlterneraProxy.Plugin"
+  # The UI kit is a contract package too: the proxy's look as components,
+  # which the editor contract delegates to.
+  @ui_kit "Elixir.AlterneraProxy.UIKit"
 
   defp modules(app) do
     {:ok, modules} = :application.get_key(app, :modules)
@@ -31,7 +34,8 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
     name = Atom.to_string(called)
 
     String.starts_with?(name, @application) and called not in own and
-      name != @sdk and not String.starts_with?(name, @sdk <> ".")
+      name != @sdk and not String.starts_with?(name, @sdk <> ".") and
+      name != @ui_kit and not String.starts_with?(name, @ui_kit <> ".")
   end
 
   defp forbidden_calls(module, own) do
@@ -90,6 +94,13 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
 
   test "no module of the editor package calls the application" do
     own = modules(:alternera_plugin_editor)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
+
+  test "no module of the UI kit calls the application" do
+    own = modules(:alternera_ui_kit)
 
     assert Map.new(own, &{&1, forbidden_calls(&1, own)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}

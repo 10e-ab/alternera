@@ -187,11 +187,15 @@ defmodule AlterneraProxy.MixProject do
       {:jose, "~> 1.11"},
       {:alternera_plugin_sdk, path: "packages/alternera_plugin_sdk", override: true},
       {:alternera_plugin_editor, path: "packages/alternera_plugin_editor", override: true},
+      # The proxy's look as components, under both UI contracts.
+      {:alternera_ui_kit, path: "packages/alternera_ui_kit", override: true},
       {:alternera_plugin_map, path: "packages/alternera_plugin_map"},
       # Resource packages (spec 069): the contract, and the first-party
       # reference package, which a build hosts only when `:resource_domains`
       # in config/plugins.exs lists it.
       {:alternera_resource_sdk, path: "packages/alternera_resource_sdk", override: true},
+      # The contract of a resource package's own UI.
+      {:alternera_resource_ui, path: "packages/alternera_resource_ui", override: true},
       {:alternera_resources_finance, path: "packages/alternera_resources_finance"},
       {:alternera_plugin_throttle, path: "packages/alternera_plugin_throttle"},
       {:alternera_plugin_circuit_breaker, path: "packages/alternera_plugin_circuit_breaker"},
