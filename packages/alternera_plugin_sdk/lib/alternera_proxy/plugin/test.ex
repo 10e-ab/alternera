@@ -83,6 +83,20 @@ defmodule AlterneraProxy.Plugin.Test do
   end
 
   @doc """
+  Sets the resource records the calling process reads through
+  `AlterneraProxy.Plugin.Host.resource_get/3`: a map of resource name
+  (`"<package>.<resource>"`) to a map of lookup key to record, e.g.
+  `%{"finance.vat_code" => %{"SE25" => %{"code" => "SE25", "rate" => "25"}}}`.
+  A key not in a resource's map is `:not_found`, a name not in the map an
+  unknown resource.
+  """
+  @spec stub_resources(%{String.t() => %{term() => map()}}) :: :ok
+  def stub_resources(resources) when is_map(resources) do
+    TestHost.put_resources(resources)
+    :ok
+  end
+
+  @doc """
   Marks store `name` of `tenant` secret in the calling process, for
   `Plugin.Provisional.Store.secret?/2`.
   """

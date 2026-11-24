@@ -19,7 +19,9 @@ defmodule AlterneraProxy.Plugin.Host do
   flow (`Plugin.Provisional.Checks`) are checked with the application's own
   conditions and cache vocabulary. A file a user uploads into a step
   (`Plugin.Provisional.Files`) is kept in the application's storage. A map is written as YAML
-  (`write_yaml/1`) by the application's writer. The SDK asks
+  (`write_yaml/1`) by the application's writer. A resource record is read by
+  its lookup key (`resource_get/3`, an optional callback) from the
+  application's resources. The SDK asks
   through this behaviour, so it names no module of the application. The
   application names the implementation under `:host`:
 
@@ -136,6 +138,10 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback plugin_files_reclaim(String.t()) ::
               {:ok, %{removed: non_neg_integer(), bytes: non_neg_integer()}}
               | {:error, String.t()}
+  @callback resource_get(String.t(), String.t(), term()) ::
+              {:ok, map()} | :not_found | {:error, term()}
+
+  @optional_callbacks resource_get: 3
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()
@@ -274,6 +280,27 @@ defmodule AlterneraProxy.Plugin.Host do
   """
   @spec write_yaml(map()) :: {:ok, String.t()} | {:error, String.t()}
   def write_yaml(map), do: impl().write_yaml(map)
+
+  @doc """
+  The record of resource `name` (`"<package>.<resource>"`, spec 069) whose
+  lookup key is `key`, in `tenant_id`: `{:ok, record}`, the record's public
+  attributes as a map with string keys and JSON-ready values; `:not_found`
+  when the tenant has no such record; or `{:error, reason}`:
+  `:unknown_resource` (no such resource in this build), `:no_lookup_key`
+  (the resource has no lookup key), `:unlicensed` (the licence does not
+  include resources) or the reason a read failed, which the application
+  logs. An optional callback: a host without it answers `{:error,
+  :unsupported}`.
+  """
+  @spec resource_get(String.t(), String.t(), term()) ::
+          {:ok, map()} | :not_found | {:error, term()}
+  def resource_get(tenant_id, name, key) do
+    host = impl()
+
+    if Code.ensure_loaded?(host) and function_exported?(host, :resource_get, 3),
+      do: host.resource_get(tenant_id, name, key),
+      else: {:error, :unsupported}
+  end
 
   @doc false
   def impl, do: Application.fetch_env!(:alternera_plugin_sdk, :host)

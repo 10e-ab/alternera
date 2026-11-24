@@ -124,6 +124,15 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
     assert {:error, _message} = Host.tenant_var_value(:secret, "KEY", nil, allow_secret?: false)
   end
 
+  test "resource records are the ones stubbed in the calling process" do
+    assert {:error, :unknown_resource} = Host.resource_get("t", "finance.vat_code", "SE25")
+
+    Plugin.Test.stub_resources(%{"finance.vat_code" => %{"SE25" => %{"code" => "SE25"}}})
+
+    assert {:ok, %{"code" => "SE25"}} = Host.resource_get("t", "finance.vat_code", "SE25")
+    assert :not_found = Host.resource_get("t", "finance.vat_code", "NOPE")
+  end
+
   test "a store lives in the calling process" do
     assert :miss = Host.store_get("t", "s", "k")
     assert :ok = Host.store_put("t", "s", "k", 1, [])

@@ -1,0 +1,177 @@
+---
+title: Resources
+section: Tenant administration
+order: 40
+summary: Reference data, such as currencies, units of measure and VAT codes, that resource packages built into the proxy define and that each tenant keeps its own records of, with history, CSV import and export.
+verified: "0.1.0"
+licensed: resources
+---
+
+Resources hold the small, curated reference data integrations keep
+needing: currency codes, units of measure, VAT codes, the codes one system
+uses for another's. A developer defines each kind of resource in a resource
+package that is built into the proxy; the package fixes its fields, what is
+required, what must be unique and what refers to what. Each tenant keeps its
+own records, and you work with them here without writing code.
+
+Which resources exist depends on the packages your installation is built
+with. The first-party finance package (Currencies, Units of measure, VAT
+codes) is one of them when the installation lists it. Each package has a
+page of its own in this guide, under Resource packages, describing its
+resources and their fields; the question mark beside a resource's name
+opens it.
+
+## The Resources page
+
+[**Resources**](app:/resources) in the top navigation lists the resources of
+the current tenant, grouped by package, each with its number of records.
+Open one to see its records in a table with the columns the resource names.
+**API** beside the record buttons opens the resource's REST operations in
+the interactive API browser at `/api/json/swaggerui`, for a resource its
+package offers over the API (see [The API](api.md)).
+
+### Searching
+
+The search box above the table has two modes.
+
+- **Simple** looks for the text you type in the columns **Search in**
+  names, and shows a record when any of them matches. A text column matches
+  when it contains the text, ignoring case; a column that refers to another
+  resource matches when the referred record's key contains it; a yes/no or
+  choice column matches its value or its label; a number or date column
+  matches when the text is that value exactly. **Search in** starts with the
+  key and the text columns of the table.
+- **Advanced** builds a query from conditions, as the
+  [**Search**](app:/search) page does: each condition picks a column, an
+  operator that fits the column (contains, starts with, equals, greater
+  than, is one of, …) and a value; conditions combine with AND or OR, groups
+  nest, NOT turns a group around, and a condition can be switched off
+  without removing it. **Search** runs the query. A condition whose value
+  does not fit its column, such as a word for a number, is named above the
+  table and nothing is searched until you correct it. "Does not equal" and
+  "does not contain" also show the records that leave the column empty.
+
+The search, the sort, the view and the page are in the address, so a link
+or a reload shows the same records.
+
+### Saved searches
+
+**Saved searches** keeps what the page shows under a name: the search in
+either mode, the columns searched, the sort, the view and its grouping, and
+the table's column layout. Pick one from the menu to show it again; a dot
+beside its name says that what shows has changed since, and **Save** keeps
+the changes in it. **Save as new…** saves a copy under another name,
+**New search** starts over, and **Delete** removes your own saved search.
+A saved search is yours; with sharing available you can share it with the
+tenant's members, who can use it but not change or delete it. Saved
+searches belong to their resource and are not listed on the Search page.
+
+### Table and tree
+
+- Click a column heading to sort by it, again to reverse the order.
+- **Columns** chooses which columns the table shows, in which order, and
+  their widths, and can save that as a named layout, shared with the tenant
+  if you like, as the Search page's tables do. A row expands to show every
+  field of the record.
+- The table shows a page of records at a time; move between pages below it.
+- **Tree** groups the records by a column, and within each group by the
+  next: **Organize by** adds a level, drag the levels to reorder them, and
+  each group shows how many records it holds. The tree starts grouped by
+  the first column that refers to another resource. It reads at most 1,000
+  records of the search and says so when there are more; narrow the search
+  to see the rest.
+
+Every member of the tenant can read the records. Creating, editing,
+deleting, restoring and importing need the tenant administrator role, and
+the buttons for them are shown only to administrators.
+
+## Creating and editing a record
+
+**New record** opens a form with a field per attribute the resource lets you
+set, and **Edit** in a record's row opens the same form filled in. A field
+that refers to another resource's record is a list of that resource's
+records, shown by their key. Saving checks the record the way the resource
+defines it: a missing required field, a value outside its range, a key
+another record already has, or a reference to a record that does not
+exist is shown on the field it concerns, and nothing is saved.
+
+A field the form cannot edit, such as a nested structure, is shown read-only
+and named under the form; the API and MCP tools still carry it.
+
+**Delete** removes a record. When other records still refer to it, the
+delete is refused and the message names them, so you can change or delete
+those first.
+
+## History
+
+**History** on a record lists every change to it: who made it, when, and
+what changed. Select two versions and **Compare** them to see the
+differences side by side.
+
+An administrator can **Restore** an earlier version. A restore is saved as a
+new change: it is checked like any edit, so one that would clash with
+another record's key or refer to a deleted record is refused with the
+field's error, and it appears in the history itself. A deleted record keeps
+its history, and restoring its last version brings it back.
+
+## Importing and exporting CSV
+
+**Export CSV** downloads the tenant's records of the resource: a header row
+with the attribute names, then a row per record. A field that refers to
+another resource's record holds that record's key, not its internal id.
+A text that starts with `=`, `+`, `-` or `@` is written with a leading `'`
+so a spreadsheet shows it as text rather than running it as a formula;
+importing the file takes the `'` off again.
+
+**Import CSV** reads a file with the same header (the `id` column is
+ignored, and a column may be left out). Before anything is saved, a preview
+shows each row with what it will do: create a record, or update the record
+that already has the row's key. Rows with errors are marked with their line
+number and the errors.
+
+Importing saves every valid row and reports the rest by line number; a
+failing row changes nothing. A row may refer to a record an earlier row of
+the same file creates, so a base unit and the units built on it can come in
+one file; a row that refers to a record whose own row failed fails too.
+Errors that only saving finds, such as two rows with the same key, show in
+the import's report rather than in the preview.
+
+## In pipelines
+
+A pipeline reads a record by its lookup key, such as a VAT code by its code,
+with a [Resource lookup](plugin-resource_lookup.md) step. A script reads one
+with `resources.get`:
+
+```lua
+local vat = resources.get("finance.vat_code", req.json.vat_code)
+if vat then
+  req.json.vat_rate = vat.rate
+end
+```
+
+`resources.get` returns the record as a table, or `nil` when no record has
+the key. Any other failure, such as an unknown resource name, a resource
+without a lookup key or a read that failed, stops the script with the error
+type `resource_error`, which a try can catch by name.
+
+Lookups read the current tenant's records. A resource that keeps a cache
+answers repeated lookups from memory; an edit reaches the cache at once.
+
+## When the licence does not include resources
+
+Resources are behind the licensing gate. Without it the page, the API and
+the MCP tools are not available, but the records stay in the database and
+come back when the licence includes the feature again.
+
+A licence that adds resources while the proxy runs takes effect at its next
+restart: until then the page says a restart is needed, and the API, the MCP
+tools and lookups act as if the licence did not include them.
+
+## Packages that left the build
+
+When an installation is rebuilt without a resource package, its records
+are not deleted: rebuilding with the package again brings them back. A super
+admin sees such packages on the **Resource packages** tab of the
+[**Admin**](app:/admin?admin_tab=resource_packages) page, with each table
+and its number of rows, and can drop one for good by typing the package's
+id to confirm.

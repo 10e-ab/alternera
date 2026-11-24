@@ -47,8 +47,9 @@ Tables and state created here, in order:
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
   connection sweeper uses.
 * The SSRF allowlist saved on Admin → Allowed addresses is not read here either:
-  `SsrfAllowlist.Loader`, the child right after `Licensing.Loader`
-  (which has already waited for the database), reads it once into a
+  `SsrfAllowlist.Loader`, the child after `Licensing.Loader` (which has
+  already waited for the database) and the resource children inserted
+  behind it, reads it once into a
   `persistent_term` snapshot before the proxy listeners start. A failed
   read is logged and the node starts with the configured list alone until
   the loader's next re-read.
@@ -65,7 +66,12 @@ Tables and state created here, in order:
   they read this snapshot instead. Every child that consults it starts
   after the loader; the reverse-proxy supervisor, appended to the list
   whenever its installation flag is on, returns `:ignore` from `init/1`
-  when the snapshot says the feature is unlicensed.
+  when the snapshot says the feature is unlicensed. The resource repo
+  (`AlterneraProxy.Resource.Repo`) and `Resources.Cache` are inserted
+  right after the loader when a resource package is registered; the repo's
+  child returns `:ignore` when the snapshot lacks `:resources`, so a
+  licence that gains the feature later takes effect at the next boot
+  (<<resource-packages>>).
 * File logging is configured (`logs/debug.log`, `logs/alternera_proxy.log`,
   `logs/error.log`).
 
@@ -562,7 +568,11 @@ neither.
 
 A release does not migrate on boot: `Application.start/2` runs no migrations,
 and the only path that does is `bin/migrate`, which calls
-`AlterneraProxy.Release.migrate/0`. Every deploy of `docker-compose.prod.yml`
+`AlterneraProxy.Release.migrate/0`. It migrates the repos in `ecto_repos`,
+then, when a resource package is registered, each package into its own
+schema on `AlterneraProxy.Resource.Repo` (<<resource-packages>>); under Mix,
+the `ecto.migrate` alias runs `mix alternera.resources.migrate` after Ecto's
+task for the same. Every deploy of `docker-compose.prod.yml`
 therefore runs `bin/migrate` before it starts the new image, and a first
 install runs `bin/seed` after it. The steps are in
 `docs/PRODUCTION_INSTALL.md`, and `scripts/test_release_first_install.sh` walks

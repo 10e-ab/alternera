@@ -188,6 +188,11 @@ defmodule AlterneraProxy.MixProject do
       {:alternera_plugin_sdk, path: "packages/alternera_plugin_sdk", override: true},
       {:alternera_plugin_editor, path: "packages/alternera_plugin_editor", override: true},
       {:alternera_plugin_map, path: "packages/alternera_plugin_map"},
+      # Resource packages (spec 069): the contract, and the first-party
+      # reference package, which a build hosts only when `:resource_domains`
+      # in config/plugins.exs lists it.
+      {:alternera_resource_sdk, path: "packages/alternera_resource_sdk", override: true},
+      {:alternera_resources_finance, path: "packages/alternera_resources_finance"},
       {:alternera_plugin_throttle, path: "packages/alternera_plugin_throttle"},
       {:alternera_plugin_circuit_breaker, path: "packages/alternera_plugin_circuit_breaker"},
       {:alternera_plugin_response_cache, path: "packages/alternera_plugin_response_cache"},
@@ -209,6 +214,8 @@ defmodule AlterneraProxy.MixProject do
       {:alternera_plugin_javascript, path: "packages/alternera_plugin_javascript"},
       {:alternera_plugin_lua54, path: "packages/alternera_plugin_lua54"},
       {:alternera_plugin_wasm_module, path: "packages/alternera_plugin_wasm_module"},
+      # CSV import and export of resource records (spec 069, FR-014).
+      {:nimble_csv, "~> 1.2"},
       {:yaml_elixir, "~> 2.9"},
       {:brotli, "~> 0.3"},
       {:ezstd, "~> 1.0"},
@@ -259,6 +266,9 @@ defmodule AlterneraProxy.MixProject do
   defp aliases do
     [
       setup: ["deps.get", "ash.setup", "assets.setup", "assets.build", "run priv/repo/seeds.exs"],
+      # The resource packages' migrations run after the proxy's (spec 069); the
+      # `ecto.setup` and `test` aliases reach them through this one.
+      "ecto.migrate": ["ecto.migrate", "alternera.resources.migrate"],
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "ash.setup --quiet", "test"],

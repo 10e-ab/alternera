@@ -1425,7 +1425,9 @@ defmodule AlterneraProxy.Plugins.Script do
       tenant_vars: Map.get(context, :tenant_vars),
       allow_secret?: true,
       # `store.*`: the tenant's stores; writes skipped in a dry run.
-      store: store_access(context)
+      store: store_access(context),
+      # `resources.get`: the exchange's own tenant (`Script.ResourcesApi`).
+      resources: resources_access(context)
     }
     |> Map.merge(exchange_tables(view))
   end
@@ -1441,6 +1443,13 @@ defmodule AlterneraProxy.Plugins.Script do
 
       _none ->
         nil
+    end
+  end
+
+  defp resources_access(context) do
+    case Map.get(context, :tenant_id) do
+      tenant when is_binary(tenant) -> %{tenant_id: tenant}
+      _none -> nil
     end
   end
 

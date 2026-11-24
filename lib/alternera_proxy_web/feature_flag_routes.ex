@@ -1,18 +1,19 @@
 defmodule AlterneraProxyWeb.FeatureFlagRoutes do
   @moduledoc """
   Keeps the unfinished Probes and Scenarios out of the JSON:API while their
-  `AlterneraProxy.Features` flags are off, checked per request.
+  `AlterneraProxy.Features` flags are off, and the resource packages' routes
+  (spec 069) while the licence lacks `:resources`, checked per request.
 
     * As a plug in front of `AlterneraProxyWeb.AshJsonApiRouter` it answers
-      `404` for the scenario and scenario-execution routes (`hidden_path?/1`),
-      before tenant lookup, so the routes read as absent rather than
-      forbidden.
+      `404` for the scenario and scenario-execution routes and the
+      `/tenants/:tenant_id/resources/…` routes (`hidden_path?/1`), before
+      tenant lookup, so the routes read as absent rather than forbidden.
     * `filter_open_api/1` — `AlterneraProxyWeb.OpenApiPlug` drops those paths
       from the served document and the `"probe"` value from every enum.
 
   The resources' own policies refuse the same requests (`Scenario`,
-  `ScenarioExecution`, `Test`); this layer only stops the API from
-  advertising them.
+  `ScenarioExecution`, `Test`, and a resource package's licence check);
+  this layer only stops the API from advertising them.
   """
 
   @behaviour Plug
@@ -20,6 +21,7 @@ defmodule AlterneraProxyWeb.FeatureFlagRoutes do
   require Logger
 
   @scenario_path ~r{/tenants/[^/]+/scenario(s|-executions)(/|$)}
+  @resource_path ~r{/tenants/[^/]+/resources(/|$)}
 
   @impl Plug
   def init(opts), do: opts
@@ -27,7 +29,7 @@ defmodule AlterneraProxyWeb.FeatureFlagRoutes do
   @impl Plug
   def call(conn, _opts) do
     if hidden_path?(conn.request_path) do
-      Logger.warning("[JSON:API] #{conn.request_path} refused: scenarios are not enabled")
+      Logger.warning("[JSON:API] #{conn.request_path} refused: its feature is not enabled")
 
       conn
       |> Plug.Conn.put_status(:not_found)
@@ -43,7 +45,9 @@ defmodule AlterneraProxyWeb.FeatureFlagRoutes do
   @doc "Whether a JSON:API request path belongs to a feature that is off."
   @spec hidden_path?(String.t()) :: boolean()
   def hidden_path?(path) when is_binary(path) do
-    not AlterneraProxy.Features.scenarios_enabled?() and Regex.match?(@scenario_path, path)
+    (not AlterneraProxy.Features.scenarios_enabled?() and Regex.match?(@scenario_path, path)) or
+      (not AlterneraProxy.Resources.available?() and
+         Regex.match?(@resource_path, path))
   end
 
   @doc "The OpenAPI document without the surfaces of the features that are off."
@@ -51,8 +55,18 @@ defmodule AlterneraProxyWeb.FeatureFlagRoutes do
   def filter_open_api(spec) when is_map(spec) do
     spec
     |> drop_scenario_paths(AlterneraProxy.Features.scenarios_enabled?())
+    |> drop_resource_paths(AlterneraProxy.Resources.available?())
     |> drop_probe_enum_values(AlterneraProxy.Features.probes_enabled?())
   end
+
+  defp drop_resource_paths(spec, true), do: spec
+
+  defp drop_resource_paths(%{"paths" => paths} = spec, false) when is_map(paths) do
+    kept = Map.reject(paths, fn {path, _} -> Regex.match?(@resource_path, path) end)
+    Map.put(spec, "paths", kept)
+  end
+
+  defp drop_resource_paths(spec, false), do: spec
 
   defp drop_scenario_paths(spec, true), do: spec
 

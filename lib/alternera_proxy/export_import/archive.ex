@@ -10,7 +10,15 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.ExportImport.ApiDefinitionImport
-  alias AlterneraProxy.ExportImport.{Exporter, Format, StepFiles, TenantResources}
+
+  alias AlterneraProxy.ExportImport.{
+    Exporter,
+    Format,
+    ResourceRecords,
+    StepFiles,
+    TenantResources
+  }
+
   alias AlterneraProxy.Pipelines.ApiExamples
   alias AlterneraProxy.Testing.TestMasking
   alias AlterneraProxy.YamlValues
@@ -69,6 +77,12 @@ defmodule AlterneraProxy.ExportImport.Archive do
   `<group>/<name>.yaml` (`TenantResources.entry_name/2`). Export All passes
   them.
 
+  `resource_records:` (default none) are the documents
+  `ResourceRecords.export/1` writes (format version 18), one per hosted
+  resource, each written as JSON to `resources/<package>.<resource>.json`.
+  Export All passes them; `meta.yaml` then counts their records as
+  `resource_records`.
+
   The files the pipelines' steps pin (a WebAssembly module step's
   module, format version 16) travel as `files/<plugin>/<digest>.<ext>`
   (`StepFiles`), whatever `scope` is.
@@ -104,6 +118,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
     schemas = opts |> Keyword.get(:schemas, []) |> Enum.map(&Exporter.export_schema/1)
     api_definitions = export_api_definitions(Keyword.get(opts, :api_definitions, []), tenant.id)
     tenant_resources = Keyword.get(opts, :tenant_resources, %{})
+    resource_records = Keyword.get(opts, :resource_records, [])
 
     # Each pipeline as its file holds it, with its triggers: the
     # manifest in `meta.yaml` reads their variables too.
@@ -131,6 +146,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
             "settings" => if(include_settings, do: 1, else: 0)
           }
           |> Map.merge(resource_counts(tenant_resources))
+          |> Map.merge(record_counts(resource_records))
       }
       |> mark_masked(scope)
       |> Exporter.with_requires(
@@ -210,6 +226,14 @@ defmodule AlterneraProxy.ExportImport.Archive do
           {[{filename, Exporter.to_yaml(doc)} | acc_files], MapSet.put(used, filename)}
       end
 
+    # The resource packages' records, a JSON file per resource.
+    {files, used} =
+      Enum.reduce(resource_records, {files, used}, fn doc, {acc_files, used} ->
+        entry = doc |> ResourceRecords.entry_name() |> sanitize_filename()
+        filename = unique_filename("#{ResourceRecords.directory()}/#{entry}.json", used)
+        {[{filename, Jason.encode!(doc, pretty: true)} | acc_files], MapSet.put(used, filename)}
+      end)
+
     # Tests (organized by type)
     {files, bodies, _used} =
       Enum.reduce(tests, {files, %{}, used}, &add_test_entry(&1, &2, scope))
@@ -245,6 +269,13 @@ defmodule AlterneraProxy.ExportImport.Archive do
       {TenantResources.directory(group), length(Map.get(resources, group, []))}
     end)
   end
+
+  # Counted only when the archive carries them (Export All with the
+  # resources licence), so other archives read as before format 18.
+  defp record_counts([]), do: %{}
+
+  defp record_counts(docs),
+    do: %{"resource_records" => docs |> Enum.map(&length(&1["records"] || [])) |> Enum.sum()}
 
   defp only_sections(settings, nil), do: settings
 
@@ -317,6 +348,8 @@ defmodule AlterneraProxy.ExportImport.Archive do
     schemas: [map],
     api_definitions: [map],
     tenant_resources: %{group => [map]},   # format 17, `TenantResources`
+    resource_records: [map | {:unreadable, filename, message}],
+                               # format 18, `ResourceRecords`, one per resource file
     routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
     bodies: %{hash => binary}
   }
@@ -513,6 +546,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
       schemas: [],
       api_definitions: [],
       tenant_resources: %{},
+      resource_records: [],
       bodies: %{},
       files: %{}
     }
@@ -538,6 +572,26 @@ defmodule AlterneraProxy.ExportImport.Archive do
   defp classify_and_parse("bodies/" <> _ = filename, content, acc) do
     hash = filename |> Path.basename() |> Path.rootname()
     %{acc | bodies: Map.put(acc.bodies, hash, content)}
+  end
+
+  # A resource package's records (`ResourceRecords`), JSON. Read whole as
+  # the other entries are; the archive's limits bound its size.
+  defp classify_and_parse("resources/" <> name = filename, content, acc) do
+    if String.ends_with?(name, ".json") do
+      case Jason.decode(content) do
+        {:ok, parsed} ->
+          %{acc | resource_records: [parsed | acc.resource_records]}
+
+        # Kept as a refusal the importer reports with the file's name, so
+        # a damaged file is not lost without a word.
+        {:error, reason} ->
+          message = Exception.message(reason)
+          Logger.warning("Failed to parse JSON entry #{filename}: #{message}")
+          %{acc | resource_records: [{:unreadable, filename, message} | acc.resource_records]}
+      end
+    else
+      acc
+    end
   end
 
   # A name that parses YAML here must also be one `yaml_entry?/1` knows, or

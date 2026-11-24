@@ -123,6 +123,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Limits
   alias AlterneraProxy.Plugins.Script.Omit
+  alias AlterneraProxy.Plugins.Script.ResourcesApi
   alias AlterneraProxy.Plugins.Script.StoreApi
   alias AlterneraProxy.Plugins.Script.Xml
   alias AlterneraProxy.Plugins.Script.XmlRecordStream
@@ -426,6 +427,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@batches, %{parents: %{}, of: %{}}, &1))
       |> then(&:luerl.put_private(@shared, new_shared(), &1))
       |> StoreApi.install()
+      |> ResourcesApi.install()
       |> Helpers.install()
       |> wrap_raw_functions()
 
@@ -600,6 +602,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     # `random.*` unseeded again (`Helpers`).
     st
     |> StoreApi.put_access(Map.get(env, :store))
+    |> ResourcesApi.put_access(Map.get(env, :resources))
     |> Helpers.put_call()
   end
 
@@ -792,6 +795,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
          {:script_fail, StoreApi.scrub_type(type, st), StoreApi.scrub(message, st), status}}
 
       {:lua_error, {:store_error, type, message}, st} ->
+        {:error, {:store_error, type, StoreApi.scrub(message, st)}}
+
+      # `resources.get` raises its type as a store failure does (`ResourcesApi`).
+      {:lua_error, {:resource_error, type, message}, st} ->
         {:error, {:store_error, type, StoreApi.scrub(message, st)}}
 
       {:lua_error, error, st} ->
@@ -1564,6 +1571,9 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp each_error({:store_error, type, message}, st),
     do: {:error, {:store_error, type, StoreApi.scrub(message, st)}}
 
+  defp each_error({:resource_error, type, message}, st),
+    do: {:error, {:store_error, type, StoreApi.scrub(message, st)}}
+
   defp each_error(error, st), do: {:error, {:lua, error_message(error, st)}}
 
   # What `each` returned as the record's output (`encode_record/6`), or the
@@ -1873,6 +1883,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
          {:script_fail, StoreApi.scrub_type(type, st), StoreApi.scrub(message, st), status}}
 
       {:lua_error, {:store_error, type, message}, st} ->
+        {:error, {:store_error, type, StoreApi.scrub(message, st)}}
+
+      # `resources.get` raises its type as a store failure does (`ResourcesApi`).
+      {:lua_error, {:resource_error, type, message}, st} ->
         {:error, {:store_error, type, StoreApi.scrub(message, st)}}
 
       {:lua_error, error, st} ->

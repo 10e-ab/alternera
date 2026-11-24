@@ -4,6 +4,10 @@ A plugin is a step in a pipeline. It is an Elixir module in a Mix project of its
 own, in any BEAM language behind a thin Elixir module, and it is built into your
 proxy. There is no loading at run time: add it to the plugins file and rebuild.
 
+Reference data (currencies, units of measure, VAT codes) that tenants keep
+records of is a resource package instead: see
+[Writing a resource package](WRITING_RESOURCE_PLUGINS.md).
+
 ## The project
 
 ```elixir

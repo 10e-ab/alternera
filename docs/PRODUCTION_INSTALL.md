@@ -28,6 +28,18 @@ the app service, so `.env.prod` does not need it. Any other way of running the
 release, such as `bin/alternera_proxy start`, does: without it the node boots
 and the web port never opens. `bin/server` sets it for you.
 
+Resource packages (reference data such as currencies, behind the `resources`
+licence feature) keep their records in the main database by default, in a
+schema per package, with a pool of their own. To put them on another
+PostgreSQL 18 database, set `RESOURCE_DATABASE_URL`; `bin/migrate` creates the
+schemas there. The other settings are `RESOURCE_REPO_POOL_SIZE` (default 5),
+`RESOURCE_REPO_SSL` (`true` for TLS) with `RESOURCE_REPO_SSL_CACERTFILE` (a CA
+bundle, which also turns on certificate and host name checks),
+`RESOURCE_REPO_QUEUE_TARGET` (ms, default 1000) and `RESOURCE_REPO_TIMEOUT`
+(ms, default 15000). The proxy deletes a tenant's resource records itself when
+the tenant is deleted, and a daily sweep removes any whose tenant is gone, so
+the two databases may also be backed up and restored apart.
+
 The app runs on the host's network, so `deploy/app.env` sets
 `WEB_BIND_ADDRESS=127.0.0.1` and the web UI is reachable only through Caddy on
 443. A value in `.env.prod` overrides it; it must be a literal IP address, and a

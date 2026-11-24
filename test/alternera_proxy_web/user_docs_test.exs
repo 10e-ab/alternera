@@ -688,8 +688,19 @@ defmodule AlterneraProxyWeb.UserDocsTest do
 
     test "every internal link points at an existing page" do
       for page <- UserDocs.all(),
-          [_, slug] <- Regex.scan(~r{href="/docs/([a-z0-9-]+)}, page.html) do
+          [_, slug] <- Regex.scan(~r{href="/docs/([a-z0-9_-]+)}, page.html) do
         assert {:ok, _} = UserDocs.fetch(slug), "#{page.slug} links to missing page #{slug}"
+      end
+    end
+
+    # A `page.md` link the builder did not rewrite reaches the browser as a
+    # relative href and opens no page (a slug with `_`, `plugin-for_each`,
+    # once slipped through).
+    test "no link is left as a raw .md href" do
+      for page <- UserDocs.all(),
+          [href] <-
+            Regex.scan(~r{href="([^"/:]+\.md(?:#[^"]*)?)"}, page.html, capture: :all_but_first) do
+        flunk("#{page.slug} links to #{href}, which the builder did not rewrite")
       end
     end
 

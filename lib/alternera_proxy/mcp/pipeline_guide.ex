@@ -273,7 +273,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     age} and whether more matched) use the
     tenant's stores, as the store step does; other failures raise and
     fail the step with the store error type. In a preview they do not
-    write.
+    write. resources.get("<package>.<resource>", key) returns the
+    tenant's record of a resource as a table, nil when no record has the
+    key; other failures raise and fail the step with resource_error.
     """,
     "configuration" => """
     settings: {"retry_policy": "disabled|safe|idempotent|all_methods",
@@ -504,6 +506,20 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     calls it only ends the steps of its side (in before the pivot still
     runs; among implementation's own steps the response is what was
     written) and the save warns.
+    """,
+    "resource_lookup" => """
+    settings: {"resource": "<package>.<resource>", "key": "<template>" or
+    <location>, "target": <location>, "default": <template or JSON>}.
+    Reads the current tenant's record of a resource (spec 069; e.g.
+    finance.vat_code) by its lookup key and writes it as a map (string
+    keys, decimals and dates as text) to the target (output value, also
+    found). A key with no record, or one resolving to nothing, writes the
+    default when "default" is set (null writes nothing), else fails with
+    resource_not_found, which a try catches by name; other failures fail
+    with resource_error. A save refuses a resource not in this build or one
+    without a lookup key. Licensing gate: resources. Example
+    {"resource": "finance.vat_code", "key": "${var.vat_code}", "target":
+    {"in": "vars", "name": "vat"}}, then ${var.vat.rate}.
     """,
     "store" => """
     settings: {"operation": "get" | "put" | "update" | "delete",

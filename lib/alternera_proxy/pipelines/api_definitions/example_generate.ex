@@ -296,12 +296,30 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
   defp walk(false, _ctx), do: :none
 
   defp walk(%{} = schema, ctx) do
+    case literal(schema) do
+      {:ok, _value} = found -> found
+      nil -> composed(schema, ctx)
+    end
+  end
+
+  defp walk(_schema, _ctx), do: :none
+
+  # A value the schema states: its `const`, first example, `example`,
+  # `default` or first `enum` member, in that order; nil when it states none.
+  defp literal(schema) do
     cond do
       Map.has_key?(schema, "const") -> {:ok, schema["const"]}
       match?([_ | _], schema["examples"]) -> {:ok, hd(schema["examples"])}
       Map.has_key?(schema, "example") -> {:ok, schema["example"]}
       Map.has_key?(schema, "default") -> {:ok, schema["default"]}
       match?([_ | _], schema["enum"]) -> {:ok, hd(schema["enum"])}
+      true -> nil
+    end
+  end
+
+  # A value built from the schema's `$ref`, `allOf`, `oneOf`, `anyOf` or type.
+  defp composed(schema, ctx) do
+    cond do
       is_binary(schema["$ref"]) -> ref(schema, ctx)
       match?([_ | _], schema["allOf"]) -> all_of(schema, ctx)
       match?([_ | _], schema["oneOf"]) -> one_of(schema, "oneOf", ctx)
@@ -309,8 +327,6 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
       true -> typed(type(schema), schema, ctx)
     end
   end
-
-  defp walk(_schema, _ctx), do: :none
 
   # What of `schema` is left without `keys` and the annotations; nil when
   # nothing is.
@@ -496,19 +512,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
   # An integer: 1, else the nearest inside the bounds (one past an
   # exclusive one), then on `multipleOf`.
   defp integer(schema) do
-    low =
-      case lower(schema) do
-        {value, true} -> floor(value) + 1
-        {value, false} -> ceil(value)
-        nil -> nil
-      end
-
-    high =
-      case upper(schema) do
-        {value, true} -> ceil(value) - 1
-        {value, false} -> floor(value)
-        nil -> nil
-      end
+    low = integer_low(lower(schema))
+    high = integer_high(upper(schema))
 
     candidate =
       cond do
@@ -518,13 +523,25 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleGenerate do
       end
 
     case multiple_of(schema) do
-      nil ->
-        candidate
-
-      step ->
-        value = on_step(candidate, step, &inside?(&1, low && {low, false}, high && {high, false}))
-        if is_float(value) and value == trunc(value), do: trunc(value), else: value
+      nil -> candidate
+      step -> integer_on_step(candidate, step, low, high)
     end
+  end
+
+  # The smallest and largest integer a bound allows: one past an exclusive one.
+  defp integer_low({value, true}), do: floor(value) + 1
+  defp integer_low({value, false}), do: ceil(value)
+  defp integer_low(nil), do: nil
+
+  defp integer_high({value, true}), do: ceil(value) - 1
+  defp integer_high({value, false}), do: floor(value)
+  defp integer_high(nil), do: nil
+
+  # The candidate moved onto `multipleOf` inside the bounds, an integer again
+  # when the step is a float that lands on a whole number.
+  defp integer_on_step(candidate, step, low, high) do
+    value = on_step(candidate, step, &inside?(&1, low && {low, false}, high && {high, false}))
+    if is_float(value) and value == trunc(value), do: trunc(value), else: value
   end
 
   # A number: 1.5, else inside the bounds: an inclusive bound itself, the

@@ -31,6 +31,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     admin_system_ssrf_allowlist: {"admin-users-and-tenants", "allowed-upstream-addresses"},
     admin_trusted_roots: {"admin-users-and-tenants", "trusted-roots"},
     pipelines: {"pipelines", nil},
+    resources: {"resources", nil},
     pipeline_editor: {"pipelines", "the-pipeline-editor"},
     pipeline_flow: {"pipelines", "the-flow-view"},
     pipeline_flow_step: {"pipelines", "configuration"},
@@ -93,6 +94,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     admin_notifications: {"system-notifications", "installation-notifications"},
     admin_license: {"admin-users-and-tenants", "the-licence-key"},
     admin_email: {"admin-users-and-tenants", "email"},
+    admin_resource_packages: {"resources", "packages-that-left-the-build"},
     # tenant tabs
     tenant_settings: {"tenant-settings", "settings-groups"},
     # The tenant page's sidebar entries that are not one settings group.

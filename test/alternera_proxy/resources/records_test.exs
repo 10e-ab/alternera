@@ -1,0 +1,380 @@
+defmodule AlterneraProxy.Resources.RecordsTest do
+  @moduledoc "`Resources.Records` on the finance package (spec 069, T029)."
+
+  use AlterneraProxy.DataCase, async: true
+
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Resources.Records
+  alias AlterneraProxy.Resources.Registry
+
+  setup do
+    tenant = create_tenant()
+    admin = create_user(%{})
+    create_membership(admin, tenant, "tenant_admin")
+
+    %{
+      ctx: %{tenant_id: tenant.id, actor: admin},
+      currency: Registry.get("finance.currency"),
+      unit: Registry.get("finance.unit_of_measure"),
+      vat: Registry.get("finance.vat_code")
+    }
+  end
+
+  describe "list/3" do
+    setup %{ctx: ctx, currency: currency} do
+      for {code, name, decimals} <- [
+            {"SEK", "Krona", 2},
+            {"EUR", "Euro", 2},
+            {"JPY", "Yen", 0},
+            {"NOK", "Krone", 2}
+          ] do
+        {:ok, _} =
+          Records.create(currency, ctx, %{"code" => code, "name" => name, "decimals" => decimals})
+      end
+
+      :ok
+    end
+
+    test "sorts by the lookup key by default and counts the whole match", %{
+      ctx: ctx,
+      currency: currency
+    } do
+      assert {:ok, %{records: records, count: 4}} = Records.list(currency, ctx)
+      assert Enum.map(records, & &1.code) == ~w(EUR JPY NOK SEK)
+    end
+
+    test "filters by equality, an operator and case-insensitive contains", %{
+      ctx: ctx,
+      currency: currency
+    } do
+      assert {:ok, %{records: [%{code: "JPY"}], count: 1}} =
+               Records.list(currency, ctx, filter: %{"decimals" => "0"})
+
+      assert {:ok, %{count: 3}} =
+               Records.list(currency, ctx, filter: %{"decimals" => %{"op" => "gt", "value" => 1}})
+
+      assert {:ok, %{records: records}} =
+               Records.list(currency, ctx,
+                 filter: %{"name" => %{"op" => "contains", "value" => "KRON"}}
+               )
+
+      assert records |> Enum.map(& &1.code) |> Enum.sort() == ~w(NOK SEK)
+    end
+
+    test "sorts and pages", %{ctx: ctx, currency: currency} do
+      assert {:ok, %{records: [%{code: "NOK"}, %{code: "JPY"}], count: 4}} =
+               Records.list(currency, ctx, sort: [{"code", :desc}], limit: 2, offset: 1)
+    end
+
+    test "sorts a reference by the key of the record it names", %{ctx: ctx, unit: unit} do
+      # Created so that the ids' order is unlikely to be the keys' order:
+      # the assertion holds either way only if the sort reads the key.
+      bases =
+        for code <- ~w(M KG L) do
+          {:ok, base} = Records.create(unit, ctx, %{code: code, name: code})
+          {code, base.id}
+        end
+        |> Map.new()
+
+      for {code, base} <- [{"CM", "M"}, {"G", "KG"}, {"ML", "L"}] do
+        {:ok, _} =
+          Records.create(unit, ctx, %{code: code, name: code, base_unit_id: bases[base]})
+      end
+
+      for {dir, expected} <- [asc: ~w(G ML CM), desc: ~w(CM ML G)] do
+        assert {:ok, %{records: records}} =
+                 Records.list(unit, ctx, sort: [{"base_unit_id", dir}, {"code", :asc}])
+
+        with_base = Enum.reject(records, &is_nil(&1.base_unit_id))
+        assert Enum.map(with_base, & &1.code) == expected
+      end
+    end
+
+    test "refuses a field that is not a public attribute", %{ctx: ctx, currency: currency} do
+      assert {:error, {:unknown_field, "tenant_id"}} =
+               Records.list(currency, ctx, filter: %{"tenant_id" => ctx.tenant_id})
+    end
+
+    test "sees only the tenant's records", %{currency: currency} do
+      other = create_tenant()
+      admin = create_user(%{})
+      create_membership(admin, other, "tenant_admin")
+
+      assert {:ok, %{records: [], count: 0}} =
+               Records.list(currency, %{tenant_id: other.id, actor: admin})
+    end
+  end
+
+  describe "get/3, create/3, update/4, delete/3" do
+    test "gets by id or lookup key", %{ctx: ctx, currency: currency} do
+      {:ok, sek} = Records.create(currency, ctx, %{code: "SEK", name: "Krona"})
+
+      assert {:ok, %{code: "SEK"}} = Records.get(currency, ctx, {:id, sek.id})
+      assert {:ok, %{id: id}} = Records.get(currency, ctx, {:key, "SEK"})
+      assert id == sek.id
+      assert {:error, :not_found} = Records.get(currency, ctx, {:key, "XXX"})
+      # A malformed id names no record; it is not an error.
+      assert {:error, :not_found} = Records.get(currency, ctx, {:id, "not-a-uuid"})
+
+      assert {:ok, %{} = keys} = Records.keys(currency, ctx, [sek.id, Ecto.UUID.generate()])
+      assert keys == %{sek.id => "SEK"}
+      assert {:ok, %{}} = Records.keys(currency, ctx, [])
+    end
+
+    test "a refused create or update returns field errors and changes nothing", %{
+      ctx: ctx,
+      currency: currency
+    } do
+      {:ok, sek} = Records.create(currency, ctx, %{code: "SEK", name: "Krona"})
+
+      assert {:error, error} = Records.create(currency, ctx, %{code: "sek", name: "Lower"})
+      assert [%{field: "code"} | _] = Records.field_errors(error)
+
+      # Uniqueness: the identity on the lookup key, per tenant.
+      assert {:error, error} = Records.create(currency, ctx, %{code: "SEK", name: "Again"})
+      assert Enum.any?(Records.field_errors(error), &(&1.field == "code"))
+
+      assert {:error, _} = Records.update(currency, ctx, sek, %{decimals: 9})
+      assert {:ok, %{decimals: 2, name: "Krona"}} = Records.get(currency, ctx, {:id, sek.id})
+      assert {:ok, %{count: 1}} = Records.list(currency, ctx)
+    end
+
+    test "a delete of a referenced record is refused, naming the references", %{
+      ctx: ctx,
+      unit: unit
+    } do
+      {:ok, kg} = Records.create(unit, ctx, %{code: "KG", name: "Kilogram"})
+
+      {:ok, g} =
+        Records.create(unit, ctx, %{code: "G", name: "Gram", base_unit_id: kg.id, factor: "0.001"})
+
+      assert {:error, {:referenced, [%{name: "finance.unit_of_measure", keys: ["G"]}]} = reason} =
+               Records.delete(unit, ctx, kg)
+
+      assert [%{field: nil, message: "still referenced by Units of measure: G"}] =
+               Records.field_errors(reason)
+
+      assert :ok = Records.delete(unit, ctx, g)
+      assert :ok = Records.delete(unit, ctx, kg)
+    end
+
+    test "a member below tenant_admin is refused writes", %{ctx: ctx, currency: currency} do
+      viewer = create_user(%{})
+      tenant = AlterneraProxy.Accounts.Tenant |> Ash.get!(ctx.tenant_id, authorize?: false)
+      create_membership(viewer, tenant, "log_viewer")
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               Records.create(currency, %{ctx | actor: viewer}, %{code: "SEK", name: "Krona"})
+    end
+  end
+
+  describe "a reference to another tenant" do
+    setup %{unit: unit} do
+      other = create_tenant()
+
+      {:ok, theirs} =
+        Records.create(unit, %{tenant_id: other.id, actor: %{system: true}}, %{
+          code: "KGB",
+          name: "Theirs"
+        })
+
+      %{theirs: theirs}
+    end
+
+    test "a create or an update naming it is refused on the field", %{
+      ctx: ctx,
+      unit: unit,
+      theirs: theirs
+    } do
+      assert {:error, error} =
+               Records.create(unit, ctx, %{code: "G", name: "Gram", base_unit_id: theirs.id})
+
+      assert Enum.any?(Records.field_errors(error), &(&1.field == "base_unit_id"))
+
+      {:ok, g} = Records.create(unit, ctx, %{code: "G", name: "Gram"})
+      assert {:error, error} = Records.update(unit, ctx, g, %{base_unit_id: theirs.id})
+      assert Enum.any?(Records.field_errors(error), &(&1.field == "base_unit_id"))
+      assert {:ok, %{base_unit_id: nil}} = Records.get(unit, ctx, {:id, g.id})
+    end
+
+    test "a CSV row naming another tenant's key fails on the field", %{ctx: ctx, unit: unit} do
+      csv = "code,name,factor,base_unit_id\nG,Gram,0.001,KGB\n"
+
+      {:ok, report} = Records.import_csv(unit, ctx, csv)
+      assert report.created == 0
+      assert [%{line: 2, errors: [%{field: "base_unit_id"}]}] = report.failed
+    end
+  end
+
+  describe "versions/3 and restore/3" do
+    test "restores an earlier version as a new change", %{ctx: ctx, vat: vat} do
+      {:ok, se} = Records.create(vat, ctx, %{code: "SE25", rate: "25", country_code: "SE"})
+      {:ok, _} = Records.update(vat, ctx, se, %{rate: "12"})
+
+      {:ok, [latest, first]} = Records.versions(vat, ctx, se.id)
+      assert latest.version_action_type == :update
+
+      assert {:ok, restored} = Records.restore(vat, ctx, first)
+      assert Decimal.equal?(restored.rate, Decimal.new("25"))
+
+      assert {:ok, [%{version_action_type: :update} | _] = versions} =
+               Records.versions(vat, ctx, se.id)
+
+      assert length(versions) == 3
+    end
+
+    test "restores a deleted record with its id", %{ctx: ctx, currency: currency} do
+      {:ok, sek} = Records.create(currency, ctx, %{code: "SEK", name: "Krona"})
+      :ok = Records.delete(currency, ctx, sek)
+
+      {:ok, [deleted | _]} = Records.versions(currency, ctx, sek.id)
+      assert deleted.version_action_type == :destroy
+      assert {:ok, [%{version_source_id: id}]} = Records.deleted(currency, ctx)
+      assert id == sek.id
+
+      assert {:ok, %{id: id, code: "SEK"}} = Records.restore(currency, ctx, deleted)
+      assert id == sek.id
+      assert {:ok, []} = Records.deleted(currency, ctx)
+    end
+
+    test "a restore that would break uniqueness is refused with the field error", %{
+      ctx: ctx,
+      currency: currency
+    } do
+      {:ok, sek} = Records.create(currency, ctx, %{code: "SEK", name: "Krona"})
+      :ok = Records.delete(currency, ctx, sek)
+      {:ok, _} = Records.create(currency, ctx, %{code: "SEK", name: "New krona"})
+
+      {:ok, [deleted | _]} = Records.versions(currency, ctx, sek.id)
+      assert {:error, error} = Records.restore(currency, ctx, deleted)
+      assert Enum.any?(Records.field_errors(error), &(&1.field == "code"))
+    end
+  end
+
+  describe "CSV" do
+    test "exports a header of the public attributes and references as lookup keys", %{
+      ctx: ctx,
+      unit: unit
+    } do
+      {:ok, kg} = Records.create(unit, ctx, %{code: "KG", name: "Kilogram"})
+
+      {:ok, _} =
+        Records.create(unit, ctx, %{code: "G", name: "Gram", base_unit_id: kg.id, factor: "0.001"})
+
+      {:ok, csv} = Records.export_csv(unit, ctx)
+      [header | rows] = csv |> IO.iodata_to_binary() |> String.split("\n", trim: true)
+
+      assert header == "id,code,name,factor,base_unit_id"
+      assert Enum.any?(rows, &String.ends_with?(&1, ",G,Gram,0.001,KG"))
+    end
+
+    test "writes a formula-like text as text, and an import gives back the same value", %{
+      ctx: ctx,
+      unit: unit
+    } do
+      names = ["=HYPERLINK(\"x\")", "+1", "@SUM(A1)", "'=already", "Plain", "it's"]
+
+      for {name, n} <- Enum.with_index(names) do
+        {:ok, _} = Records.create(unit, ctx, %{code: "U#{n}", name: name})
+      end
+
+      {:ok, csv} = Records.export_csv(unit, ctx)
+      csv = IO.iodata_to_binary(csv)
+
+      assert csv =~ ~s|U0,"'=HYPERLINK(""x"")",|
+      assert csv =~ "U1,'+1,"
+      assert csv =~ "U2,'@SUM(A1),"
+      assert csv =~ "U3,''=already,"
+      assert csv =~ "U4,Plain,"
+      assert csv =~ "U5,it's,"
+
+      # Import the file back over the same records: every name stays as it was.
+      {:ok, report} = Records.import_csv(unit, ctx, csv)
+      assert report.failed == []
+
+      {:ok, %{records: records}} = Records.list(unit, ctx, sort: [{"code", :asc}])
+      assert Enum.map(records, & &1.name) == names
+    end
+
+    test "imports 200 rows with 3 bad ones: saves 197, reports the 3 by line", %{
+      ctx: ctx,
+      currency: currency
+    } do
+      bad = %{50 => "s1x", 120 => "TOOLONG", 180 => ""}
+
+      lines =
+        for n <- 1..200 do
+          code = Map.get(bad, n, three_letters(n))
+          "#{code},Currency #{n},2"
+        end
+
+      csv = Enum.join(["code,name,decimals" | lines], "\n")
+
+      {:ok, preview} = Records.preview_csv(currency, ctx, csv)
+      assert length(preview.rows) == 200
+
+      assert preview.rows |> Enum.filter(&(&1.errors != [])) |> Enum.map(& &1.line) == [
+               51,
+               121,
+               181
+             ]
+
+      # A constraint's message carries its values, not Ash's placeholders.
+      messages = for row <- preview.rows, error <- row.errors, do: error.message
+      assert "must match the pattern ~r/^[A-Z]{3}$/" in messages
+      refute Enum.any?(messages, &(&1 =~ "%{"))
+
+      assert {:ok, %{count: 0}} = Records.list(currency, ctx)
+
+      {:ok, report} = Records.import_csv(currency, ctx, csv)
+      assert report.created == 197
+      assert report.updated == 0
+      assert Enum.map(report.failed, & &1.line) == [51, 121, 181]
+      assert Enum.all?(report.failed, &(&1.errors != []))
+
+      saved = for row <- report.failed, error <- row.errors, do: error.message
+      assert "attribute code is required" in saved
+      refute Enum.any?(saved, &(&1 =~ "%{" or &1 =~ "Bread Crumbs"))
+
+      assert {:ok, %{count: 197}} = Records.list(currency, ctx)
+
+      # The same file again updates the rows that exist.
+      {:ok, again} = Records.import_csv(currency, ctx, csv)
+      assert again.created == 0
+      assert again.updated == 197
+    end
+
+    test "a row may reference a record an earlier row creates; one that failed fails too", %{
+      ctx: ctx,
+      unit: unit
+    } do
+      csv = """
+      code,name,factor,base_unit_id
+      KG,Kilogram,,
+      G,Gram,0.001,KG
+      ,Broken,,
+      X,Child of broken,1,Y
+      """
+
+      {:ok, preview} = Records.preview_csv(unit, ctx, csv)
+      assert preview.rows |> Enum.filter(&(&1.errors != [])) |> Enum.map(& &1.line) == [4, 5]
+
+      {:ok, report} = Records.import_csv(unit, ctx, csv)
+      assert report.created == 2
+      assert [%{line: 4}, %{line: 5, errors: [%{field: "base_unit_id"}]}] = report.failed
+    end
+
+    test "a file with an unknown column is refused", %{ctx: ctx, currency: currency} do
+      assert {:error, {:unknown_columns, ["colour"]}} =
+               Records.preview_csv(currency, ctx, "code,colour\nSEK,blue\n")
+    end
+  end
+
+  # AAA, AAB, …: distinct three-letter codes.
+  defp three_letters(n) do
+    [div(n, 676), rem(div(n, 26), 26), rem(n, 26)]
+    |> Enum.map(&(?A + &1))
+    |> to_string()
+  end
+end

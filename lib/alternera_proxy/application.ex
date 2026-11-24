@@ -91,6 +91,12 @@ defmodule AlterneraProxy.Application do
     PluginRegistry.check_configured!()
     PluginRegistry.check_build!()
 
+    # The same for resource packages (spec 069): a domain that is not a
+    # package, a package id or resource name taken twice, a contract major
+    # this proxy does not implement, or a list that differs from the build's.
+    AlterneraProxy.Resources.Registry.check_configured!()
+    AlterneraProxy.Resources.Registry.check_build!()
+
     # The node's total of step work outside the BEAM, which the runner adds
     # to from the first step on (`Pipelines.OutsideWork`).
     OutsideWork.init()
@@ -337,6 +343,15 @@ defmodule AlterneraProxy.Application do
     # check, which the Loader above has taken by then, and returns :ignore
     # when unlicensed. Isolated from Proxy.Supervisor's :rest_for_one chain
     # on purpose.
+    # The resource packages' repo, once the licence is read (spec 069).
+    # and the pipeline lookups' cache, which listens for drops on PubSub.
+    children =
+      insert_after(
+        children,
+        AlterneraProxy.Licensing.Loader,
+        resource_repo_children() ++ [AlterneraProxy.Resources.Cache]
+      )
+
     children = children ++ AlterneraProxy.ReverseProxy.Supervisor.child_spec_if_enabled()
 
     # See https://hexdocs.pm/elixir/Supervisor.html
@@ -373,6 +388,9 @@ defmodule AlterneraProxy.Application do
         Task.start(fn ->
           ObservatoryTestRun.fail_own_orphaned_runs(boot_time)
         end)
+
+        # Resource-package records whose tenant is gone (spec 069).
+        queue_resource_sweep()
 
         # Copies of connected exchanges taken before copies held all a
         # preview reads, taken again while the exchanges are stored
@@ -631,6 +649,66 @@ defmodule AlterneraProxy.Application do
   end
 
   # SSL debugging can be enabled via environment variable if needed.
+  # The resource packages' repo (spec 069, research R3) runs only when there is
+  # something to serve: a configured package and a licence that includes
+  # resources. The licence is known once `Licensing.Loader` has read it from
+  # the database, so the child sits after the loader and decides when it
+  # starts, answering `:ignore` without the licence; a licence that gains
+  # resources later starts the repo at the next boot. Where its default
+  # dynamic repo is another repo (the main Repo, in the tests), its queries
+  # run there and it has no pool to start.
+  defp resource_repo_children do
+    alias AlterneraProxy.Resource.Repo, as: ResourceRepo
+
+    if AlterneraProxy.Resources.Registry.all() != [] and
+         ResourceRepo.get_dynamic_repo() == ResourceRepo do
+      [
+        %{
+          id: ResourceRepo,
+          start: {__MODULE__, :start_resource_repo, []},
+          type: :supervisor
+        }
+      ]
+    else
+      []
+    end
+  end
+
+  @doc false
+  def start_resource_repo do
+    if AlterneraProxy.Licensing.feature_enabled_at_boot?(:resources),
+      do: AlterneraProxy.Resource.Repo.start_link(),
+      else: :ignore
+  end
+
+  # The cron runs the sweep daily; once at boot catches a cleanup that failed
+  # while this node was down. Only with a running resource repo, which the
+  # licence decides at boot. Off in test.exs: it would write outside the
+  # sandbox.
+  defp queue_resource_sweep do
+    alias AlterneraProxy.Resources.TenantCleanup
+    alias AlterneraProxy.Resources.TenantSweeper
+
+    if Application.get_env(:alternera_proxy, :sweep_resource_tenants_on_boot, true) and
+         AlterneraProxy.Resources.Registry.all() != [] and
+         TenantCleanup.repo_running?() do
+      Task.start(fn ->
+        case Oban.insert(TenantSweeper.new(%{})) do
+          {:ok, _job} ->
+            :ok
+
+          {:error, reason} ->
+            Logger.error("Could not queue the boot-time resource sweep: #{inspect(reason)}")
+        end
+      end)
+    end
+  end
+
+  defp insert_after(children, anchor, extra) do
+    {before, rest} = Enum.split(children, Enum.find_index(children, &(&1 == anchor)) + 1)
+    before ++ extra ++ rest
+  end
+
   defp maybe_enable_ssl_debug do
     if System.get_env("ENABLE_SSL_DEBUG") == "true" do
       :application.set_env(:ssl, :debug, true)

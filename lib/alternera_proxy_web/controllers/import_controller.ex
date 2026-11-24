@@ -88,7 +88,8 @@ defmodule AlterneraProxyWeb.ImportController do
   out then needs the tenant to have it.
 
   `include_environments`, `include_variables`, `include_reverse_sites` and
-  `include_proxy_users` (format 17) do the same for those groups.
+  `include_proxy_users` (format 17) do the same for those groups, and
+  `include_resources` (format 18) for the resource packages' records.
 
   `secrets` holds the values of the file's secret variables, which an
   export never carries: `{"KEY": "value", "staging/KEY": "value"}` (a
@@ -197,7 +198,8 @@ defmodule AlterneraProxyWeb.ImportController do
     {"include_environments", :include_environments},
     {"include_variables", :include_variables},
     {"include_reverse_sites", :include_reverse_sites},
-    {"include_proxy_users", :include_proxy_users}
+    {"include_proxy_users", :include_proxy_users},
+    {"include_resources", :include_resources}
   ]
 
   # Absent means yes: the endpoint applies what the file contains, which is

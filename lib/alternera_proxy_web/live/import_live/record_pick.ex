@@ -34,9 +34,12 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
   """
   @spec dom_id(String.t()) :: String.t()
   def dom_id(key) do
-    case Ecto.UUID.cast(key) do
+    # Only the 36-character text form: `Ecto.UUID.cast/1` also takes any
+    # 16-byte binary as a raw UUID, so a 16-character name such as
+    # `finance.currency` would pass through unchanged, dot and all.
+    case byte_size(key) == 36 and Ecto.UUID.cast(key) do
       {:ok, _uuid} -> key
-      :error -> "#{ReleaseCompareView.dom_safe(key)}-#{:erlang.phash2(key)}"
+      _name -> "#{ReleaseCompareView.dom_safe(key)}-#{:erlang.phash2(key)}"
     end
   end
 

@@ -355,6 +355,14 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # Variables, auth profiles and proxy users (secrets masked in reads)
     :list_variables,
     :get_variable,
+    # Resource packages' reference data (spec 069): configuration, not
+    # traffic; the writes ask first (`@card_groups`).
+    :list_resources,
+    :query_resource_records,
+    :get_resource_record,
+    :create_resource_record,
+    :update_resource_record,
+    :delete_resource_record,
     :create_variable,
     :update_variable,
     :delete_variable,
@@ -479,6 +487,9 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       :restore_dismissed_change,
       :create_variable,
       :update_variable,
+      # A resource record: pipelines and API clients read it at once.
+      :create_resource_record,
+      :update_resource_record,
       # A schema or an API definition: live pipelines' Validate JSON and
       # Validate API definition steps read the saved one at once.
       :save_schema,
@@ -513,6 +524,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
       :delete_test,
       :delete_scenario,
       :delete_variable,
+      :delete_resource_record,
       :delete_auth_profile,
       :delete_proxy_user,
       :delete_proxy_user_api_key,

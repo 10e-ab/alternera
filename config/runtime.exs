@@ -468,7 +468,10 @@ if config_env() != :test do
          {"*/5 * * * *", AlterneraProxy.Observatory.StuckRunCleanupWorker},
          # Run the node's own health check and raise operator notifications for
          # whatever is down or degraded — /health only reports when asked.
-         {"*/5 * * * *", AlterneraProxy.Workers.HealthCheckWorker}
+         {"*/5 * * * *", AlterneraProxy.Workers.HealthCheckWorker},
+         # Remove resource-package records whose tenant is gone (spec 069): the
+         # resource repo may be another database, so no FK cascades them.
+         {"41 2 * * *", AlterneraProxy.Resources.TenantSweeper}
        ]}
     ]
 end
@@ -921,6 +924,12 @@ if config_env() in [:dev, :test] do
       existing = Application.get_env(:alternera_proxy, repo, [])
       config :alternera_proxy, repo, Keyword.merge(existing, db_overrides)
     end
+
+    resource_repo = Application.get_env(:alternera_resource_sdk, AlterneraProxy.Resource.Repo, [])
+
+    config :alternera_resource_sdk,
+           AlterneraProxy.Resource.Repo,
+           Keyword.merge(resource_repo, db_overrides)
   end
 
   if val = env_int.("PORT") do
@@ -1043,6 +1052,18 @@ if config_env() == :prod do
     pool_size: env_int_or.("SEARCH_POOL_SIZE", 3),
     queue_target: 10_000,
     queue_interval: 30_000,
+    socket_options: maybe_ipv6
+
+  # The resource packages' repo (spec 069, FR-008): the main database with a
+  # small pool of its own unless RESOURCE_DATABASE_URL names another; the
+  # RESOURCE_* block at the end of this file applies the rest. Started only
+  # when the licence includes resources and a package is configured
+  # (`AlterneraProxy.Application`).
+  config :alternera_resource_sdk, AlterneraProxy.Resource.Repo,
+    url: database_url,
+    pool_size: 5,
+    queue_target: 1_000,
+    queue_interval: 5_000,
     socket_options: maybe_ipv6
 
   # ObanRepo for background jobs (keeps Oban queries out of app metrics).
@@ -1183,4 +1204,56 @@ if config_env() == :prod do
   #     config :swoosh, :api_client, Swoosh.ApiClient.Req
   #
   # See https://hexdocs.pm/swoosh/Swoosh.html#module-installation for details.
+end
+
+# The resource packages' repo (spec 069, FR-008), in every environment but
+# the tests, which route it to the main repo (config/test.exs). Without
+# RESOURCE_DATABASE_URL it keeps the main database's connection settings,
+# set above and in dev.exs, with a pool of its own:
+#
+#   RESOURCE_DATABASE_URL          another database for the resource data
+#   RESOURCE_REPO_POOL_SIZE        connections, default 5
+#   RESOURCE_REPO_SSL              "true" or "1": TLS to the database
+#   RESOURCE_REPO_SSL_CACERTFILE   CA bundle; with it the server's certificate
+#                                  and host name are verified
+#   RESOURCE_REPO_QUEUE_TARGET     ms a checkout may wait, default 1000
+#   RESOURCE_REPO_TIMEOUT          ms a query may run, Ecto's default 15000
+if config_env() != :test do
+  resource_ssl =
+    cond do
+      System.get_env("RESOURCE_REPO_SSL") not in ~w(true 1) ->
+        nil
+
+      cacertfile = System.get_env("RESOURCE_REPO_SSL_CACERTFILE") ->
+        host =
+          case System.get_env("RESOURCE_DATABASE_URL") do
+            nil -> nil
+            url -> URI.parse(url).host
+          end
+
+        {:ssl,
+         [verify: :verify_peer, cacertfile: cacertfile] ++
+           if(host, do: [server_name_indication: String.to_charlist(host)], else: [])}
+
+      true ->
+        {:ssl, true}
+    end
+
+  resource_overrides =
+    [
+      if(url = System.get_env("RESOURCE_DATABASE_URL"), do: {:url, url}),
+      if(val = env_int.("RESOURCE_REPO_POOL_SIZE"), do: {:pool_size, val}),
+      if(val = env_int.("RESOURCE_REPO_QUEUE_TARGET"), do: {:queue_target, val}),
+      if(val = env_int.("RESOURCE_REPO_TIMEOUT"), do: {:timeout, val}),
+      resource_ssl
+    ]
+    |> Enum.reject(&is_nil/1)
+
+  if resource_overrides != [] do
+    resource_repo = Application.get_env(:alternera_resource_sdk, AlterneraProxy.Resource.Repo, [])
+
+    config :alternera_resource_sdk,
+           AlterneraProxy.Resource.Repo,
+           Keyword.merge(resource_repo, resource_overrides)
+  end
 end

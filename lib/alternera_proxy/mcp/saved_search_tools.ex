@@ -275,6 +275,9 @@ defmodule AlterneraProxy.Mcp.SavedSearchTools do
         SavedSearch
         |> Ash.Query.for_read(:read, %{}, actor: actor, tenant: tenant_id)
         |> Ash.Query.filter(tenant_id == ^tenant_id and (user_id == ^user_id or shared == true))
+        # The Resources page's saved searches (`resource:<name>`) search
+        # resource records, not traffic: these tools leave them out.
+        |> Ash.Query.filter(not string_starts_with(search_type, "resource:"))
         |> Ash.Query.sort(updated_at: :desc)
         |> then(fn query ->
           if search_type,
@@ -612,6 +615,10 @@ defmodule AlterneraProxy.Mcp.SavedSearchTools do
           {:ok, nil} ->
             Logger.warning("Saved search #{uuid} not found for #{actor.id}")
             {:error, "Saved search not found"}
+
+          {:ok, %SavedSearch{search_type: "resource:" <> _}} ->
+            Logger.warning("Saved search #{uuid} is a Resources page search, not a traffic one")
+            {:error, "Saved search not found: it searches resource records, not traffic"}
 
           {:ok, saved} ->
             {:ok, saved}

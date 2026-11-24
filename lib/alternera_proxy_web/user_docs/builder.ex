@@ -35,6 +35,7 @@ defmodule AlterneraProxyWeb.UserDocs.Builder do
     "Pipeline plugins",
     "Testing",
     "Tenant administration",
+    "Resource packages",
     "Installation administration",
     "Observatory",
     "Programmatic access",
@@ -210,7 +211,7 @@ defmodule AlterneraProxyWeb.UserDocs.Builder do
   # reference-style definition, a link title or an angle-bracketed target
   # would carry a link the pattern cannot see. Links elsewhere (app:, other
   # sites) are never unlinked and may use any form.
-  @guide_target ~S"(?:[a-z0-9-]+\.md(?:#[^)\s>]*)?|#[^)\s>]+)"
+  @guide_target ~S"(?:[a-z0-9_-]+\.md(?:#[^)\s>]*)?|#[^)\s>]+)"
 
   defp check_link_forms!(source, body) do
     forms = [
@@ -595,7 +596,7 @@ defmodule AlterneraProxyWeb.UserDocs.Builder do
             "#{ctx.source}: #{@tenant_placeholder} is only resolved in app: links, got #{inspect(href)}"
     end
 
-    case Regex.run(~r/\A([a-z0-9-]+)\.md(#.*)?\z/, href) do
+    case Regex.run(~r/\A([a-z0-9_-]+)\.md(#.*)?\z/, href) do
       [_, slug] -> {:page, "/docs/#{slug}"}
       [_, slug, anchor] -> {:page, "/docs/#{slug}#{anchor}"}
       nil -> nil

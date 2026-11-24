@@ -105,11 +105,17 @@ defmodule AlterneraProxy.ExportImport.Format do
       secret variable without its value (`ExportImport.TenantResources`).
       A version 16 document has none: the importer's document gets an
       empty list of each (`no_tenant_resources/1`).
+    * 18 — an archive carries the records of the resource packages the
+      build hosts, one file per resource,
+      `resources/<package_id>.<resource_id>.json` with
+      `"resource_type": "resource_records"`, each record's public
+      attributes and primary key (`ExportImport.ResourceRecords`). A
+      version 17 document has none: nothing to convert.
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 17
+  @current_version 18
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -176,6 +182,10 @@ defmodule AlterneraProxy.ExportImport.Format do
   def migrate(data, 15), do: migrate(data, 16)
 
   def migrate(data, 16), do: data |> no_tenant_resources() |> migrate(17)
+
+  # A version 17 document has no resource records: nothing to convert (see
+  # version 18 above).
+  def migrate(data, 17), do: migrate(data, 18)
 
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}

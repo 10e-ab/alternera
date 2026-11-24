@@ -398,6 +398,33 @@ defmodule AlterneraProxy.Mcp.SavedSearchToolsTest do
       assert message(error) =~ "not a valid id"
     end
 
+    test "leave out the Resources page's searches", %{owner: owner, tenant: tenant} do
+      mine = create!(owner, tenant, %{name: "traffic"})
+
+      {:ok, resource_search} =
+        SavedSearch.create(
+          %{
+            name: "currencies",
+            search_type: "resource:finance.currency",
+            search_mode: "simple",
+            simple_query: "sek",
+            query_structure: %{"search_in" => ["code"]},
+            tenant_id: tenant.id,
+            user_id: owner.id
+          },
+          actor: owner,
+          tenant: tenant.id
+        )
+
+      assert {:ok, %{saved_searches: [%{id: id}], count: 1}} =
+               run(:list_saved_searches, %{}, owner, tenant)
+
+      assert id == mine.id
+
+      assert {:error, error} = run(:get_saved_search, %{id: resource_search.id}, owner, tenant)
+      assert message(error) =~ "resource records"
+    end
+
     test "another tenant's search is not found", %{owner: owner, tenant: tenant} do
       mine = create!(owner, tenant)
       other_tenant = create_tenant()

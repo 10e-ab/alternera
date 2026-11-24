@@ -18,7 +18,10 @@ defmodule AlterneraProxyWeb.AdminLive do
     * **Installation:** Notifications (`NotificationsTab`: `Notification`
       rows with a `nil` tenant_id, which belong to no tenant and so never
       appear on a tenant's own Notifications page; the side navigation counts
-      the pending ones) and License
+      the pending ones), Resource packages
+      (`ResourcePackagesTab`: resource packages that left the build with
+      their data still in the database, `AlterneraProxy.Resources.Orphans`)
+      and License
       (`AlterneraProxyWeb.Components.LicenseCard`, the standing of the
       licence key, `AlterneraProxy.Licensing.status/0`, recomputed on every
       `handle_params/3` so a mid-run expiry shows on the next navigation; its
@@ -105,6 +108,7 @@ defmodule AlterneraProxyWeb.AdminLive do
     {"email", "Email", "Services"},
     {"assistant", "Assistant", "Services"},
     {"notifications", "Notifications", "Installation"},
+    {"resource_packages", "Resource packages", "Installation"},
     {"license", "License", "Installation"}
   ]
 

@@ -59,7 +59,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
   def events, do: @events
 
   @doc "Whether the type offers layouts at all."
-  def available?(target), do: target.table_columns() != []
+  def available?(target), do: table_columns(target) != []
 
   @doc """
   The page's starting state, then the layouts of the current type
@@ -167,7 +167,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
   def layout_json(_target, nil, _fit, _fill), do: nil
 
   def layout_json(target, columns, fit, fill) do
-    registry = target.table_columns()
+    registry = table_columns(target)
     by_key = Map.new(registry, &{&1.key, &1})
     shown = Enum.filter(columns, &Map.has_key?(by_key, &1["key"]))
     shown_keys = MapSet.new(shown, & &1["key"])
@@ -191,7 +191,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
   """
   def fill_key(target, columns, fill, builtin_shown \\ nil) do
     shown = MapSet.new(on_screen(target, columns, builtin_shown), & &1["key"])
-    default = Enum.find_value(target.table_columns(), &(Map.get(&1, :fill) && &1.key))
+    default = Enum.find_value(table_columns(target), &(Map.get(&1, :fill) && &1.key))
 
     cond do
       fill == @no_fill -> nil
@@ -208,7 +208,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
   where the eye looks for it.
   """
   def dialog_columns(target, table_columns, builtin_shown \\ nil) do
-    registry = target.table_columns()
+    registry = table_columns(target)
     labels = Map.new(registry, &{&1.key, &1.label})
 
     shown =
@@ -412,7 +412,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
 
     attrs = %{
       name: String.trim(name),
-      search_type: target.id(),
+      search_type: target_id(target),
       columns: columns_on_screen(socket),
       fit: socket.assigns.table_fit,
       fill_column: socket.assigns.table_fill,
@@ -459,7 +459,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
 
     case socket.assigns.table_layout do
       %TableLayout{id: id, name: name} ->
-        case TableLayoutDefault.set(target.id(), id, actor: user, tenant: tenant_id) do
+        case TableLayoutDefault.set(target_id(target), id, actor: user, tenant: tenant_id) do
           {:ok, _default} ->
             socket
             |> assign(:table_layout_default_id, id)
@@ -484,7 +484,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
 
     result =
       TableLayoutDefault
-      |> Ash.Query.filter(search_type == ^target.id() and user_id == ^user.id)
+      |> Ash.Query.filter(search_type == ^target_id(target) and user_id == ^user.id)
       |> Ash.bulk_destroy(:destroy, %{},
         actor: user,
         tenant: tenant_id,
@@ -515,7 +515,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
   # below a breakpoint), or all of them before it has.
   defp on_screen(target, nil, shown) do
     builtin =
-      for %{key: key} = column <- target.table_columns(),
+      for %{key: key} = column <- table_columns(target),
           not Map.get(column, :extra, false),
           do: key
 
@@ -650,7 +650,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
   end
 
   defp known_key?(socket, key) do
-    Enum.any?(socket.assigns.target.table_columns(), &(&1.key == key))
+    Enum.any?(table_columns(socket.assigns.target), &(&1.key == key))
   end
 
   defp reload_list(socket) do
@@ -677,7 +677,9 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
       # The policy would also let a super admin read everyone's personal
       # layouts; the page offers the viewer's own and the shared ones.
       TableLayout
-      |> Ash.Query.filter(search_type == ^target.id() and (user_id == ^user.id or shared == true))
+      |> Ash.Query.filter(
+        search_type == ^target_id(target) and (user_id == ^user.id or shared == true)
+      )
       |> Ash.Query.sort(name: :asc)
       |> Ash.read(actor: user, tenant: tenant_id)
       |> case do
@@ -697,7 +699,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
 
   defp default_layout_id(target, user, tenant_id, layouts) do
     TableLayoutDefault
-    |> Ash.Query.filter(search_type == ^target.id() and user_id == ^user.id)
+    |> Ash.Query.filter(search_type == ^target_id(target) and user_id == ^user.id)
     |> Ash.read(actor: user, tenant: tenant_id)
     |> case do
       {:ok, [%{table_layout_id: id} | _]} ->
@@ -713,6 +715,12 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
         nil
     end
   end
+
+  defp target_id(%{id: id}), do: id
+  defp target_id(target) when is_atom(target), do: target.id()
+
+  defp table_columns(%{table_columns: columns}), do: columns
+  defp table_columns(target) when is_atom(target), do: target.table_columns()
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(value), do: value

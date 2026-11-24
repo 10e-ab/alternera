@@ -173,6 +173,30 @@ cleanup cadence, the staleness knobs, `allow_filter_on_masked_data`) and
 apply the rest, as described under
 [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 
+### Reading and editing resources [pro]
+
+Six tools work with the records of [resources](resources.md), each
+resource named `<package>.<resource>` (`finance.currency`):
+
+- `list_resources` lists the resources this installation has, with their
+  fields and the actions their definition opens to MCP.
+- `query_resource_records` lists records: `filter` maps a field to a value,
+  or to `{"op": …, "value": …}` with `eq`, `not_eq`, `contains` (text,
+  ignoring case), `gt`, `gte`, `lt` or `lte`; `sort` is a list such as
+  `["-code"]`; `limit` is at most 200 and `offset` pages.
+- `get_resource_record`, `update_resource_record` and
+  `delete_resource_record` take a record's `id` or its `key`, the value of
+  the resource's lookup key; `create_resource_record` and
+  `update_resource_record` take the `fields` to set.
+
+A resource's definition says which of these actions MCP may run; any other
+is refused with `not_exposed`, which names what the resource does allow.
+A refused write names each field and its error, and a delete while other
+records refer to the record is refused with `restricted`, naming them. The
+tools work in the session's tenant: any role reads, writing needs
+`tenant_admin`. Without the `resources` gate, or with no resource package
+in the build, the six tools are not listed.
+
 ### Changing tenant settings
 
 An `update_tenant_<group>` tool changes only the fields the call names.

@@ -469,7 +469,13 @@ the texts it read, a set of at most 1,000, are one
 (<<plugin-sdk-secret-reads>>), and a failure after such a read has its
 Lua error text withheld by `error_message/2` (`SecretReads.withhold/2`) and any other message
 scrubbed of those texts by `StoreApi.scrub/2`; a `pipeline.call` hands the
-texts to the step's process, which scrubs the call's failure with them); `now`, `time.add`, `uuid` and `random.*`
+texts to the step's process, which scrubs the call's failure with them);
+the `resources` table (`Script.ResourcesApi.install/1`: `resources.get`
+reads a resource record through `Plugin.Host.resource_get/3` in the
+context's `tenant_id`, never a test run's `store_tenant`, a miss or a nil
+key `nil`, any other answer logged and raised as `{:resource_error,
+"resource_error", message}`, which `call/5` returns as a `{:store_error,
+...}` so the step fails with that type); `now`, `time.add`, `uuid` and `random.*`
 (`Script.Helpers.install/1`: the clock and IDs `os` would have given,
 drawing from the call process's `:rand` generator, or from the
 `:exsss` state `random.seed/1` keeps under a private key, reset per call

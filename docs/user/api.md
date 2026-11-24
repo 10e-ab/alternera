@@ -366,6 +366,32 @@ Each exchange carries `trace_id`, the trace it stores (`null` when the
 trace is its own id), and `effective_trace_id`, its trace as 32 digits
 either way.
 
+### Resources [pro]
+
+The records of [resources](resources.md) are served under
+`/tenants/:tenant_id/resources/<package>/<resource>`, for example
+`GET /api/json/tenants/$TENANT_ID/resources/finance/currency`, for the
+resources whose definition exposes them; the
+[JSON:API reference](reference-json-api.md) lists the routes this
+installation has. A record's type is `<package>.<resource>`
+(`finance.currency`), and its attributes are the resource's own, without
+the tenant.
+
+- `GET` on the collection lists the records: `filter[code]=SEK`,
+  `sort=-code`, and `page[limit]` (default 50, at most 200) with
+  `page[offset]`.
+- `GET …/:id` reads one record, or answers `404`.
+- `POST` creates and `PATCH …/:id` updates a record; an invalid value
+  answers `400` with the attribute in `source.pointer`, and a key another
+  record of the tenant already has is one of those errors.
+- `DELETE …/:id` deletes a record and answers it; while other records
+  still refer to it the answer is `409` with the code `referenced`.
+
+Any role in the tenant reads; writing needs `tenant_admin`, for a key its
+effective role. Without the `resources` gate these routes answer `404` and
+leave the OpenAPI document, unlike the gated resources above, which answer
+`403`; the records stay.
+
 ### Export and import
 
 A few controllers sit beside the JSON:API and take the same key:

@@ -42,6 +42,8 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
                     {:get, "/users/:id"},
                     {:get, "/pipelines"},
                     {:get, "/pipelines/:id/flow"},
+                    {:get, "/resources"},
+                    {:get, "/resources/:resource"},
                     {:get, "/import"},
                     {:get, "/export"},
                     {:get, "/tests"},
@@ -67,6 +69,8 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
                     {:get, "/api/certificates/tenant/:tenant_id/domain/:domain"},
                     {:get, "/api/certificates/tenant/:tenant_id/cert/:cert_id/bundle"},
                     {:get, "/tests/:id/response-body"},
+                    # A resource's records as CSV (spec 069)
+                    {:get, "/resources/:resource/export.csv"},
                     {:get, "/assistant/attachments/:id"},
                     {:post, "/switch-tenant/:tenant_id"},
                     # Moved page: redirects to its new address (MovedPageController)

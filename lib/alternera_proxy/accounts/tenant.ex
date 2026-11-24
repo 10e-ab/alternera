@@ -371,6 +371,8 @@ defmodule AlterneraProxy.Accounts.Tenant do
       # halts the chain before anything is purged.
       validate AlterneraProxy.Accounts.Validations.TenantDeletable, before_action?: true
       change AlterneraProxy.Accounts.Changes.CascadeTenantDeletion
+      # After the commit: resource tables have no FK and may be on another database.
+      change AlterneraProxy.Accounts.Changes.DeleteTenantResources
     end
 
     read :api_read do

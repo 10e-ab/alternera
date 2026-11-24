@@ -278,6 +278,7 @@ Press **G**, then within one second a second key:
 | `G S`       | [Search](app:/search)                            |
 | `G T`       | [Tests](app:/tests)                              |
 | `G P`       | [Pipelines](app:/pipelines)                      |
+| `G R`       | Resources, when the navigation shows it          |
 | `G A`       | Admin (the same target as the link)              |
 | `G ,`       | [Settings](app:/settings)                        |
 | `G D`       | Docs (this guide)                                |

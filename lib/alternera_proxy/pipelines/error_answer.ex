@@ -135,7 +135,8 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
                      missing_value unreadable_value depth_exceeded not_found
                      invalid_request blocked failed store_key_not_found
                      store_key_exists store_value_too_large store_full
-                     store_invalid_value store_type_mismatch)
+                     store_invalid_value store_type_mismatch resource_not_found
+                     resource_error)
   @unavailable_types ~w(unavailable store_unavailable)
   @timeout_types ~w(timeout deadline)
 
@@ -221,6 +222,8 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   def sentence("store_invalid_value", _status), do: "A value could not be stored."
   def sentence("store_type_mismatch", _status), do: "A stored value has the wrong type."
   def sentence("store_unavailable", _status), do: "The store did not answer in time."
+  def sentence("resource_not_found", _status), do: "A resource record was not found."
+  def sentence("resource_error", _status), do: "A resource record could not be read."
   # Validate JSON and Validate API: 404 and 405 are Validate API's path and
   # method refusals, 400 any other request check, 502 the response's (or a
   # part of the message the step could not read).

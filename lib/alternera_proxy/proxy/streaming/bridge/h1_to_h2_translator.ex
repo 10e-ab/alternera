@@ -185,11 +185,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # it rather than sending an H2 request with neither :authority nor host.
     # Scheme's own default port elided, matching `H2ToH1Translator`'s
     # `authority_fallback/1`.
-    default_port = if scheme == :https, do: 443, else: 80
-    authority_fallback = if port == default_port, do: host, else: "#{host}:#{port}"
-
     decoded_h2_headers =
-      HeaderTranslator.h1_to_h2(request_line, h1_request_headers, scheme, authority_fallback)
+      HeaderTranslator.h1_to_h2(
+        request_line,
+        h1_request_headers,
+        scheme,
+        authority_fallback(host, port, scheme)
+      )
 
     end_stream_on_headers? = request_end_stream? and byte_size(request_body) == 0
 
@@ -224,7 +226,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         # socket and a StreamBudget slot. `run/3` has its own try/rescue
         # once the handshake has succeeded.
         init =
-          try do
+          guarded_init(fn ->
             acquire_and_open_stream(
               tenant_id,
               host,
@@ -236,22 +238,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               holder_trust,
               deadline
             )
-          rescue
-            e ->
-              # Log with the stacktrace while it's still in scope — by the time
-              # this surfaces in H2HolderCodec only Exception.message survives,
-              # making init crashes hard to diagnose (mirrors run/3's rescue).
-              Logger.error(
-                "[H1ToH2Translator] init crash: " <>
-                  Exception.format(:error, e, __STACKTRACE__)
-              )
-
-              {:error, {:translator_init_crash, Exception.message(e)}}
-          catch
-            kind, reason ->
-              Logger.error("[H1ToH2Translator] init crash: #{inspect({kind, reason})}")
-              {:error, {:translator_init_crash, {kind, reason}}}
-          end
+          end)
 
         case init do
           {:error, _} = err ->
@@ -453,6 +440,41 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
         deadline
       )
 
+    await_start(pid, init_ref, start_wait_ms, deadline_cut?)
+  end
+
+  # The `:authority` a request with no usable Host header gets: the resolved
+  # upstream, its scheme's default port elided.
+  defp authority_fallback(host, port, scheme) do
+    default_port = if scheme == :https, do: 443, else: 80
+    if port == default_port, do: host, else: "#{host}:#{port}"
+  end
+
+  # Runs the init phase so that it ALWAYS answers: an exception raised inside
+  # acquire/open_stream (as opposed to a returned `{:error, _}`) becomes an
+  # `{:error, {:translator_init_crash, _}}`.
+  defp guarded_init(init) do
+    init.()
+  rescue
+    e ->
+      # Log with the stacktrace while it's still in scope — by the time
+      # this surfaces in H2HolderCodec only Exception.message survives,
+      # making init crashes hard to diagnose (mirrors run/3's rescue).
+      Logger.error(
+        "[H1ToH2Translator] init crash: " <> Exception.format(:error, e, __STACKTRACE__)
+      )
+
+      {:error, {:translator_init_crash, Exception.message(e)}}
+  catch
+    kind, reason ->
+      Logger.error("[H1ToH2Translator] init crash: #{inspect({kind, reason})}")
+      {:error, {:translator_init_crash, {kind, reason}}}
+  end
+
+  # The parent's side of the init handshake: the translator's answer, or past
+  # `start_wait_ms` a kill and `:call_deadline` (when the call's deadline cut
+  # the wait) or `:translator_start_timeout`.
+  defp await_start(pid, init_ref, start_wait_ms, deadline_cut?) do
     receive do
       {^init_ref, {:ok, handle}} -> {:ok, handle}
       {^init_ref, {:error, _} = err} -> err

@@ -90,6 +90,7 @@ defmodule AlterneraProxy.Licensing do
     synchronized_store
     persistent_store
     scheduled_trust_updates
+    resources
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —
@@ -207,6 +208,8 @@ defmodule AlterneraProxy.Licensing do
       "Persistent pipeline stores: entries kept in the database, shared by every proxy instance and kept through restarts.",
     scheduled_trust_updates:
       "Checks Mozilla's list of removed roots on a schedule, and flags or turns off a root it removed that the proxy still trusts.",
+    resources:
+      "Reference data that resource packages built into the proxy define, such as currencies, units of measure and VAT codes, with its records kept per tenant and read in the UI, over the API and MCP, and from pipelines.",
     assistant:
       "The assistant sidebar: a super admin chats with an AI agent, on the coding agent installed on the proxy's machine or on a model API, which works through the proxy's own tools."
   }

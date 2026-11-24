@@ -16,6 +16,17 @@ those below, with `section: Pipeline plugins`, served as `plugin-<id>`. A plugin
 a `feature:` gates its page with that feature, so the page does not name
 `licensed` itself.
 
+## A resource package's page
+
+A resource package brings its page the same way, declared on its domain
+with `use AlterneraProxy.Resource.Domain, id: "finance", docs: "…/user.md"`
+(relative to the domain's file), with `section: Resource packages`, served
+as `resource-<package id>` and gated by the resources licence, so it does
+not name `licensed` either. The guide appends a reference generated from
+the package's resources (fields, limits, keys, references, routes, MCP
+actions), so the written page explains what the data means and leaves the
+fields to it. A package without a page gets the reference alone.
+
 ## A page
 
 ```markdown
@@ -135,7 +146,10 @@ Proxy users are managed on the tenant's
   the `app:` scheme is unknown and the link renders as text.
 - `{tenant}` stands for the reader's current tenant: `DocsLive` fills it
   in when it shows the page, or renders the link as plain text for a
-  reader with no tenant. A tenant chosen for the browser tab
+  reader with no tenant. It fills `/tenants/{tenant}` in code too, so an
+  API path written `/api/json/tenants/{tenant}/…` reads with the reader's
+  tenant id (a resource package's generated reference does this); with
+  no tenant the placeholder stays. A tenant chosen for the browser tab
   (`?tenant_id=`) is added to every app link, as the navbar does.
 - Link where it helps the reader get there: the first mention of a screen
   in a section, and every "open the X tab". Not every noun.

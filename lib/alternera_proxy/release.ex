@@ -27,6 +27,16 @@ defmodule AlterneraProxy.Release do
     for repo <- repos() do
       {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :up, all: true))
     end
+
+    # The resource packages' migrations, after the core's, each into its own
+    # schema (spec 069). Never a drop: a package that left the build keeps
+    # its tables.
+    unless Enum.empty?(AlterneraProxy.Resources.Registry.domains()) do
+      {:ok, _, _} =
+        Ecto.Migrator.with_repo(AlterneraProxy.Resource.Repo, fn _ ->
+          AlterneraProxy.Resources.Migrator.migrate_all()
+        end)
+    end
   end
 
   def rollback(repo, version) do

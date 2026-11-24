@@ -18,7 +18,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.ExportImport.ApiDefinitionImport
   alias AlterneraProxy.ExportImport.{Archive, Exporter, Format, Hooks, Refusals, StepFiles}
-  alias AlterneraProxy.ExportImport.TenantResources
+  alias AlterneraProxy.ExportImport.{ResourceRecords, TenantResources}
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinitions
@@ -1342,6 +1342,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
   `"<environment>/KEY"`): one the tenant has keeps its stored value when
   none is given, and a new one without a value is refused. A proxy user
   created here is then found by the name the file's pipelines give it.
+
+  The resource packages' records (format version 18) are written after
+  those, each resource's under `results.resources[name]`
+  (`ResourceRecords.apply/5`); `:include_resources` (default `true`)
+  leaves them out. A file of a resource this build does not host is
+  skipped with its refusal.
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
@@ -1383,7 +1389,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         },
         schemas: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []},
         api_definitions: ApiDefinitionImport.empty_results(),
-        files: StepFiles.empty_results()
+        files: StepFiles.empty_results(),
+        resources: %{}
       }
 
       results = Map.merge(TenantResources.empty_results(), results)
@@ -1417,6 +1424,19 @@ defmodule AlterneraProxy.ExportImport.Importer do
         )
 
       parsed = remap_new_proxy_users(parsed, results, tenant_id)
+
+      # The resource packages' records: nothing else refers to them yet.
+      results =
+        if Keyword.get(opts, :include_resources, true),
+          do:
+            ResourceRecords.apply(
+              results,
+              Map.get(parsed, :resource_records, []),
+              tenant_id,
+              mode,
+              actor
+            ),
+          else: results
 
       # Then: a pipeline's save refuses a reference to a schema the tenant
       # does not have, and a test's schema assertion reads them too.
@@ -1984,6 +2004,19 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     {tenant_resources, resource_errors} = tenant_resource_documents(archive)
 
+    {unreadable, resource_records} =
+      archive
+      |> Map.get(:resource_records, [])
+      |> Enum.reverse()
+      |> Enum.split_with(&match?({:unreadable, _, _}, &1))
+
+    {resource_records, record_errors} = documents(resource_records, "resource records")
+
+    record_errors =
+      Enum.map(unreadable, fn {:unreadable, file, message} ->
+        "#{file} is not valid JSON (#{message}); its records were not imported"
+      end) ++ record_errors
+
     old_rule_errors =
       if Map.get(archive, :routing_rules?, false), do: [@routing_rules_refusal], else: []
 
@@ -2002,13 +2035,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
       schemas: schemas,
       api_definitions: api_definitions,
       tenant_resources: tenant_resources,
+      resource_records: resource_records,
       requires: if(is_map(meta), do: meta["requires"]),
       errors:
         old_rule_errors ++
           test_errors ++
           pipeline_errors ++
           recipe_errors ++
-          schema_errors ++ definition_errors ++ resource_errors ++ settings_errors
+          schema_errors ++
+          definition_errors ++ resource_errors ++ record_errors ++ settings_errors
     }
     |> carry_files(StepFiles.from_entries(Map.get(archive, :files, %{})))
   end
@@ -2254,6 +2289,20 @@ defmodule AlterneraProxy.ExportImport.Importer do
     }
   end
 
+  # One resource's records (`ResourceRecords`), as a file of its own.
+  defp normalize_single(%{"resource_type" => "resource_records"} = data) do
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      pipelines: [],
+      tests: [],
+      recipes: [],
+      schemas: [],
+      resource_records: [data],
+      errors: []
+    }
+  end
+
   defp normalize_single(%{"resource_type" => "tenant_settings"} = data) do
     %{
       format_version: data["format_version"] || 1,
@@ -2370,6 +2419,13 @@ defmodule AlterneraProxy.ExportImport.Importer do
       |> included_resources(opts)
       |> TenantResources.preview(tenant_id, mode, secrets: Keyword.get(opts, :secrets) || %{})
 
+    # The resource packages' records (format 18): a count per resource, and
+    # a refused entry for each file this build cannot take.
+    {record_summary, record_changes, record_warnings} =
+      if Keyword.get(opts, :include_resources, true),
+        do: ResourceRecords.preview(Map.get(parsed, :resource_records, []), tenant_id, mode),
+        else: {%{}, [], []}
+
     # What the page left out is still listed, marked `left_out: true`, so
     # that it can be ticked back in; it is not counted and none of its
     # errors stand in the way.
@@ -2396,6 +2452,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     changes =
       resource_changes ++
+        record_changes ++
         schema_changes ++ definition_changes ++ test_changes ++ pipeline_changes ++ recipe_changes
 
     warnings =
@@ -2411,6 +2468,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
         landing_warnings(pipeline_changes) ++
         recipe_warnings ++
         resource_warnings ++
+        record_warnings ++
         schema_warnings ++
         definition_warnings ++
         switch_warnings(parsed.settings)
@@ -2428,7 +2486,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
           recipes: recipe_summary,
           schemas: schema_summary,
           api_definitions: definition_summary,
-          settings: settings_summary
+          settings: settings_summary,
+          resources: record_summary
         }),
       changes: changes,
       # The secret variables the file names (`TenantResources.preview/4`):
