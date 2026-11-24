@@ -146,7 +146,8 @@ that release. A
 definition that a [**Validate API definition**](plugin-validate_api.md)
 step names cannot be deleted or renamed: the refusal names the pipelines
 and steps, so change or remove those first. The same goes for a
-[**Serve API definition**](plugin-serve_api.md) step. Everyone
+[**Serve API definition**](plugin-serve_api.md) step, and for one a
+[**Serve API docs**](plugin-api_docs.md) step lists by name. Everyone
 else sees the list without the buttons that write.
 
 ## Schemas
@@ -614,6 +615,19 @@ was when you opened it. With
 [release control](pipelines.md#releases) on, **Candidates** compares the
 saved definition with the saved pipelines, and **Live** the definition and
 the pipelines of the active release.
+
+## Docs
+
+The **Docs** tab shows the definition as browsable API docs: every
+operation with its parameters, request body and responses, the schemas
+they use, and the definition's [examples](#examples), each picked from
+a list where it belongs. It shows what a
+[**Serve API definition**](plugin-serve_api.md) step serves: the saved
+definition, or a release picked under **Version**; text typed in the
+**Document** tab and not saved yet is not in it. Requests cannot be sent
+from the tab; try an example from its own tab instead. To publish the
+same docs to the API's readers, put a
+[**Serve API docs**](plugin-api_docs.md) step in a pipeline.
 
 ## The document
 

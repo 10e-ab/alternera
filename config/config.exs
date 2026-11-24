@@ -860,6 +860,14 @@ config :esbuild,
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ],
+  # The API definition's Docs tab: Swagger UI (swagger-ui-dist, ~1.7 MB)
+  # as its own script and style sheet (api_docs.js, api_docs.css), which
+  # the ApiDocs hook injects the first time a Docs tab opens.
+  api_docs: [
+    args: ~w(js/api_docs.js --bundle --target=es2022 --outdir=../priv/static/assets/js),
+    cd: Path.expand("../assets", __DIR__),
+    env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
+  ],
   # The Lua editor's Format button: StyLua (WebAssembly, ~870 KB gzipped)
   # in a Web Worker, fetched only when Format is first pressed. The .wasm is
   # emitted beside the bundle under a content-hashed name. A worker so the

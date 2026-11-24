@@ -178,6 +178,7 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       "validate" => %{},
       "validate_api" => %{"api_definition" => "Shop"},
       "serve_api" => %{"api_definition" => "Shop"},
+      "api_docs" => %{},
       "request" => %{
         "url" => "http://svc/{{secret.TOKEN}}",
         "headers" => [%{"name" => "X", "value" => "{{secret.TOKEN}}"}]

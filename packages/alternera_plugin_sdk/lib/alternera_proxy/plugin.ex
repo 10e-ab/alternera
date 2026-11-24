@@ -815,6 +815,16 @@ defmodule AlterneraProxy.Plugin do
       does not keep, comes as a `Jason.OrderedObject` in that order, and
       `Jason` and `Plugin.Host.write_yaml/1` both write it so. Where no tenant is at
       hand (a save's checks, the editor) `init/1` sees the name as stored.
+      `:documents`: the field holds a list of names, or none (or `[]`)
+      for every definition of the tenant, and the host replaces it with
+      `%{"definitions" => [document]}`, each as `:document` gives it with
+      the definition's `"hosts"` beside it, in the listed order (by name
+      for all). Its version setting differs from the others': none reads
+      each definition's newest release (`*`), a range the release it
+      picks, and only `draft` the drafts. With all of them, a definition
+      no release matches is left out, as is one that cannot be read
+      (logged); a named one fails the step's preparation. Where no tenant
+      is at hand `init/1` sees the list as stored.
   """
   @type schema_field :: %{
           required(:key) => String.t(),
@@ -835,7 +845,7 @@ defmodule AlterneraProxy.Plugin do
           optional(:reveal) => boolean(),
           optional(:feature) => atom(),
           optional(:json_schema) => :one | :by_key,
-          optional(:api_definition) => true | :document
+          optional(:api_definition) => true | :document | :documents
         }
 
   @typedoc """

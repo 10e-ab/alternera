@@ -1,0 +1,88 @@
+[[api-docs-plugin]]
+== Serve API docs
+
+`packages/alternera_plugin_api_docs` holds the Serve API docs step
+(`Plugins.ApiDocs`), the page it answers with (`Plugins.ApiDocs.Page`)
+and its editor (`Plugins.ApiDocs.Editor`). It depends on the SDK and the
+editor contract alone; the definitions reach it through its settings,
+read by the proxy when the pipeline is prepared.
+
+[[api-docs-plugin-definitions]]
+=== The documents in the settings
+
+`api_definitions` is marked `api_definition: :documents` in
+`settings_schema/0`. `ApiDefinitions.StepSettings.resolve_settings/4`
+reads the field apart from the one-definition modes: none or `[]` is
+every definition of the tenant, by name, a list those names in its
+order. `api_definitions_version` reads differently from a
+`:document` field's version: none or blank is the range `*` (the newest
+release, `StepSettings.documents_range/1`), only `draft` reads the
+drafts (`documents_draft?/1`). For a range the releases are indexed once
+(`Versions.index/1`, `Versions.cutoff/2` for the traffic's source) and
+picked per definition (`Versions.pick/4`), each read whole
+(`Versions.fetch/2`) with its examples and that release's schema lookup;
+for `draft`, each revision as a Serve API step's draft (the stored one,
+or the active release's pin on live traffic under release control) with
+`ApiExamples.for_traffic/3`. Each goes through `StepSettings.document/3`
+and gets the definition's hosts as they are now (`"hosts"`,
+`ApiDefinitions.hosts/2`: its own list, or its reverse site's hostnames;
+a release keeps no hosts, and a failed read gives none).
+
+With every definition, one no release matches is left out quietly, as
+is a draft the active pipeline release did not pin (live traffic under
+release control), and one that fails to read is left out with a
+warning; a listed one that
+fails fails the field, and so the step's preparation. The settings then
+hold `%{"definitions" => [document]}`. Where no tenant is at hand the
+plugin's `init/1` sees the list as stored, keeps the names
+(`{:names, names}`) and answers `api_definitions_unread` (502) if such
+a step ever runs.
+
+The save check (`StepSettings.step_errors/3`) takes each listed name as
+it takes a `:document` field's: the name must exist, and a range must
+match one of its releases (`*` included, so a listed definition with no
+release is refused). With none listed only the version's form is
+checked. `draft_links/1` names a `draft` step, with every definition or
+per listed name, `used_by/2` the steps that list a definition, and
+`named_definitions/1` the listed names alone: a release file of a
+pipeline whose step shows every definition carries none of them.
+
+[[api-docs-plugin-page]]
+=== The page
+
+`init/1` writes each document as JSON once. `call/3` reads the request's
+path and host (`%{in: :url}`) and two query parameters, which
+`signature/2` declares. With `alternera-api-docs` set to a file the page
+loads (`Page.asset/1`: `swagger-ui-bundle.js`, `swagger-ui.css`,
+`init.js`) it answers with that file, a year's `cache-control` and `nosniff`; the
+page names them with `&v=<library version>`, so a new version is a new
+URL. Any other request gets the page.
+
+Which definitions it shows (`ApiDocs.by_path/3`): those whose hosts
+cover the request's host (port dropped, lower case, an IPv6 literal
+without its brackets; `*.example.com`
+covers a host under example.com, not example.com itself) and whose base
+path the path is under, the longest base path when several are; a definition
+without a base path, or with `/`, never matches. None matching shows
+them all, with a picker. `?api=<name>` picks the one shown first.
+
+`Page.render/1` writes no inline script: the documents, the first index
+and `try_it_out` go into a `<script type="application/json">` element,
+each document as the JSON `init/1` wrote with `<`, `>`, `&`, U+2028 and
+U+2029 as `\u` escapes (`Page.safe/1`), and `priv/swagger-ui/init.js`
+starts Swagger UI from it, `supportedSubmitMethods` empty when Try it
+out is off. The answer carries a Content-Security-Policy of
+`script-src 'self'` with `object-src`, `base-uri`, `frame-ancestors`
+and `form-action` narrowed; `connect-src` stays open, as a definition's
+servers may name another host.
+
+The editor keeps the last ticked definition under Some: an empty list
+would read as every definition.
+
+The library is the package's own copy under `priv/swagger-ui/`, read
+into the module when the package compiles (`@external_resource`), so a
+release needs no file beside the code. The proxy's API definition Docs
+tab (`Workbench.ApiDefinitionItem`) uses the same version from npm
+(`assets/js/api_docs.js`, the `api_docs` esbuild profile, the `ApiDocs`
+hook), with the document from `StepSettings.served/3`; the two copies
+move together.

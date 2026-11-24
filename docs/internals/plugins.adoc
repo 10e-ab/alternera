@@ -45,6 +45,8 @@ include::../../packages/alternera_plugin_validate_api/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_serve_api/docs/internals.adoc[]
 
+include::../../packages/alternera_plugin_api_docs/docs/internals.adoc[]
+
 include::../../packages/alternera_plugin_set/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_rewrite/docs/internals.adoc[]

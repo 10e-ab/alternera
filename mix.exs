@@ -194,6 +194,7 @@ defmodule AlterneraProxy.MixProject do
       {:alternera_plugin_validate, path: "packages/alternera_plugin_validate"},
       {:alternera_plugin_validate_api, path: "packages/alternera_plugin_validate_api"},
       {:alternera_plugin_serve_api, path: "packages/alternera_plugin_serve_api"},
+      {:alternera_plugin_api_docs, path: "packages/alternera_plugin_api_docs"},
       {:alternera_plugin_set, path: "packages/alternera_plugin_set"},
       {:alternera_plugin_rewrite, path: "packages/alternera_plugin_rewrite"},
       {:alternera_plugin_transform, path: "packages/alternera_plugin_transform"},
@@ -274,6 +275,7 @@ defmodule AlterneraProxy.MixProject do
         "esbuild alternera_proxy",
         "esbuild docs",
         "esbuild lua_editor",
+        "esbuild api_docs",
         "esbuild lua_format_worker",
         "esbuild js_format_worker"
       ],
@@ -283,6 +285,7 @@ defmodule AlterneraProxy.MixProject do
         "esbuild alternera_proxy --minify",
         "esbuild docs --minify",
         "esbuild lua_editor --minify",
+        "esbuild api_docs --minify",
         "esbuild lua_format_worker --minify",
         "esbuild js_format_worker --minify",
         "cmd scripts/check_docs_bundle_size.sh",
