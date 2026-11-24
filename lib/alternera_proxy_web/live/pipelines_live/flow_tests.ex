@@ -386,6 +386,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
   def run_again(%{tests: %{} = tests} = state), do: %{state | tests: %{tests | ran_for: nil}}
   def run_again(state), do: state
 
+  @doc """
+  Tests, shown with test `id` picked on its page: a link to one test
+  (`FlowComponents.flow_path/3`'s `test:`, `?pipeline_test=` on the flow
+  page: a test just saved from an execution elsewhere).
+  An id that is not one of the pipeline's tests leaves the first picked.
+  A flow that has no Tests (a new pipeline, an earlier revision:
+  `FlowState.show_details_tab/3` stays where it is) is left as it was.
+  """
+  @spec open_test(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def open_test(state, id, user) do
+    state =
+      if state.details_tab == :tests,
+        do: reload(state, user),
+        else: FlowState.show_details_tab(state, "tests", user)
+
+    if state.details_tab == :tests,
+      do: state |> show_test(id) |> pick(id),
+      else: state
+  end
+
   @doc "Picks the test whose run the canvas draws (nil: none); a step's details close."
   @spec pick(FlowState.t(), String.t() | nil) :: FlowState.t()
   def pick(%{tests: %{} = tests} = state, id) do

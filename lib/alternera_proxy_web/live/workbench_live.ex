@@ -126,6 +126,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.Triggers
+  alias AlterneraProxyWeb.Live.Hooks.SaveExecutionTestHook
   alias AlterneraProxyWeb.LiveUserAuth
   alias AlterneraProxyWeb.PipelinesLive.TestReview
   alias AlterneraProxyWeb.Workbench
@@ -189,6 +190,9 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         socket
         |> assign(:page_tenant_id, user.current_tenant_id)
         |> assign(:timezone, Map.get(user, :timezone) || "UTC")
+        # Save as test on an execution a Workbench tab draws: the Workbench
+        # is a LiveView of its own, which the live_session's hooks skip.
+        |> SaveExecutionTestHook.attach()
       else
         socket
       end

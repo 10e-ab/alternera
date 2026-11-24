@@ -241,7 +241,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       render_async(view, 10_000)
 
       assert has_element?(view, "#pipeline-flow-tests-notice", "Ran and stored the tests")
-      assert [_stored] = PipelineTests.history(saved, tenant.id)
+      assert [%{duration_us: duration}] = PipelineTests.history(saved, tenant.id)
+      assert is_integer(duration)
+
+      assert %{"setup_us" => _, "assert_us" => _} =
+               PipelineTests.latest_results([to_string(pipeline.id)], tenant.id)[saved.id].timings
 
       view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
       view |> element("#pipeline-flow-test-#{saved.id}-history-toggle") |> render_click()
@@ -463,6 +467,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
              )
 
       refute has_element?(view, "#pipeline-flow-test-panel-close")
+
+      # The run's total on its row, where the time went in the sidebar.
+      assert has_element?(view, "#pipeline-flow-test-#{saved.id}-duration")
+      assert has_element?(view, "#pipeline-flow-test-panel-timings", "Total")
+
+      for phase <-
+            ~w(setup_us match_us prepare_us request_us request_body_us response_us collect_us assert_us other_us) do
+        assert has_element?(view, "#pipeline-flow-test-panel-timings-#{phase}")
+      end
     end
 
     test "a reload restores Tests with a test picked", %{
@@ -473,6 +486,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=tests")
       render_async(view, 10_000)
       assert has_element?(view, "#pipeline-flow-test-#{saved.id}-pick[aria-pressed='true']")
+    end
+
+    test "?pipeline_test= opens Tests with that test picked, and leaves the address",
+         %{
+           conn: conn,
+           pipeline: pipeline,
+           saved: saved,
+           admin: admin,
+           tenant: tenant,
+           exchange: ex
+         } do
+      {:ok, second} = PipelineTests.save_from_exchange(ex.id, pipeline.id, admin, tenant.id)
+      refute second.id == saved.id
+
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=tests&pipeline_test=#{second.id}")
+
+      render_async(view, 10_000)
+      assert has_element?(view, "#pipeline-flow-test-#{second.id}-pick[aria-pressed='true']")
+      refute has_element?(view, "#pipeline-flow-test-#{saved.id}-pick[aria-pressed='true']")
+
+      # On an open flow, a patch to it picks the test and the parameter goes.
+      view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
+
+      render_patch(
+        view,
+        ~p"/pipelines/#{pipeline}/flow?pipeline_tab=tests&pipeline_test=#{second.id}"
+      )
+
+      assert has_element?(view, "#pipeline-flow-test-#{second.id}-pick[aria-pressed='true']")
+      assert_patch(view, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=tests")
     end
 
     test "History and Delete are in the sidebar, not on the row",

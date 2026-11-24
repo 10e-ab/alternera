@@ -104,6 +104,49 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
       assert %{outcome: :passed} = PipelineTests.run(test, tenant.id)
     end
 
+    test "a header the pipeline makes anew on every run is ignored, and the test passes",
+         %{tenant: tenant, admin: admin} do
+      # The exchange's request id, as a correlation header: new on every run.
+      pipeline =
+        add_pipeline(tenant, %{after: [set_header("tag", "X-Request-Id", "${request_id}")]})
+
+      assert {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+      assert %{"headers" => %{"ignored" => [rule]}} = test.ignored_diff_patterns
+      assert String.downcase(rule["name"]) == "x-request-id"
+      assert rule["reason"] =~ "every run"
+      assert rule["type"] == "response_header"
+      assert %{outcome: :passed} = PipelineTests.run(test, tenant.id)
+    end
+
+    test "an every-run response header leaves the request header of that name checked",
+         %{tenant: tenant, admin: admin} do
+      pipeline =
+        add_pipeline(tenant, %{
+          before: [set_header("out", "X-Request-Id", "fixed")],
+          after: [set_header("tag", "X-Request-Id", "${request_id}")]
+        })
+
+      assert {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+      assert %{"headers" => %{"ignored" => [%{"type" => "response_header"}]}} =
+               test.ignored_diff_patterns
+
+      assert %{outcome: :passed} = PipelineTests.run(test, tenant.id)
+
+      changed =
+        PipelineTests.tenant_pipelines(tenant.id)
+        |> Enum.map(&Map.put(&1, :before, [set_header("out", "X-Request-Id", "changed")]))
+
+      assert %{outcome: :failed} = PipelineTests.run(test, tenant.id, pipelines: changed)
+    end
+
+    test "a test whose runs agree gets no ignore rules", %{tenant: tenant, admin: admin} do
+      pipeline = add_pipeline(tenant, %{after: [set_header("tag", "X-Part", "1")]})
+      assert {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+      assert test.ignored_diff_patterns in [nil, %{}]
+    end
+
     test "a later change to the pipeline fails the saved test", %{tenant: tenant, admin: admin} do
       pipeline = add_pipeline(tenant, %{after: [set_header("tag", "X-Part", "1")]})
       {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)

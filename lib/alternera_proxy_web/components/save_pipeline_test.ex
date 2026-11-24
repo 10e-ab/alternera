@@ -16,12 +16,15 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
 
   `save/6` calls `PipelineTests.save_from_exchange/4`. A saved test is
   announced with a flash naming the pipeline and, unless `link: false`
-  (the editor, which is already on it), a link to its editor; a refusal
+  (the editor, which is already on it), a link to the test in its flow
+  (`?pipeline_test=`); a refusal
   with an error flash carrying the backend's message. Every refusal is
   logged.
 
   The caller passes the user and the tenant id: the monitor keeps the
-  tenant in `tenant_id`, Search in `current_tenant_id`.
+  tenant in `tenant_id`, Search in `current_tenant_id`. A pipeline
+  execution's **Save as test** saves through `save/6` too
+  (`Live.Hooks.SaveExecutionTestHook`), its owner the execution's pipeline.
   """
 
   use Phoenix.Component
@@ -160,8 +163,13 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
         do: %{
           type: type,
           message: message,
-          link: FlowComponents.flow_path(to_string(owner_id), nil, tab: :tests),
-          link_text: "Open its tests",
+          link:
+            FlowComponents.flow_path(to_string(owner_id), nil,
+              tab: :tests,
+              test: to_string(test.id),
+              tenant_id: tenant_id
+            ),
+          link_text: "Open the test",
           duration: if(note, do: 30_000, else: 10_000)
         },
         else: %{type: type, message: message}

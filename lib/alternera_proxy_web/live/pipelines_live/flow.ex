@@ -246,8 +246,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
      |> follow_tab_param(params)
      |> follow_mode_param(params)
      |> patch_followed(params)
-     |> follow_step_param(params)}
+     |> follow_step_param(params)
+     |> follow_test_param(params)}
   end
+
+  # `?pipeline_test=<test id>` (a link to one test, such as Save as test
+  # from an execution elsewhere): Tests opens with that test picked
+  # (`FlowTests.open_test/3`), and the parameter leaves the address, as
+  # `?step=` does. The address names Tests only when it opened: a new
+  # pipeline or an earlier revision has none, and stays on its tab.
+  # `?step=`'s own patch, earlier in `handle_params/3`, is replaced by this
+  # one, which drops `step` too.
+  defp follow_test_param(%{assigns: %{flow: %{}}} = socket, %{"pipeline_test" => id} = params)
+       when is_binary(id) do
+    if connected?(socket) do
+      %URI{path: path} = URI.parse(socket.assigns.current_uri)
+      socket = update(socket, :flow, &FlowTests.open_test(&1, id, socket.assigns.current_user))
+      rest = Map.drop(params, ["pipeline_test", "id", "step"])
+
+      rest =
+        if socket.assigns.flow.details_tab == :tests,
+          do: Map.put(rest, "pipeline_tab", "tests"),
+          else: Map.delete(rest, "pipeline_tab")
+
+      socket
+      |> run_background()
+      |> push_patch(
+        to: if(rest == %{}, do: path, else: path <> "?" <> URI.encode_query(rest)),
+        replace: true
+      )
+    else
+      socket
+    end
+  end
+
+  defp follow_test_param(socket, _params), do: socket
 
   # `?step=<step id>` (a link the assistant writes): the step comes into
   # view (`FlowParallel.show_step/3`), on opening or on a patch, and the

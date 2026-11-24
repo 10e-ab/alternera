@@ -966,10 +966,33 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       again = run(test_case(), pipelines, t)
 
       # The steps' outcomes, flat and by pipeline, carry their timings.
-      assert Map.drop(again, [:duration_us])
+      assert Map.drop(again, [:duration_us, :timings])
              |> Map.update!(:observed, &Map.drop(&1, [:steps, :pipeline_steps])) ==
-               Map.drop(first, [:duration_us])
+               Map.drop(first, [:duration_us, :timings])
                |> Map.update!(:observed, &Map.drop(&1, [:steps, :pipeline_steps]))
     end
+  end
+
+  test "a run says where its time went", %{tenant: t} do
+    pipelines = [pipeline("endpoint", %{after: [set_header("tag", "X-Part", "1")]})]
+
+    result = run(test_case(), pipelines, t)
+
+    assert result.outcome == :passed
+
+    assert %{
+             setup_us: setup,
+             match_us: match,
+             prepare_us: prepare,
+             request_us: request,
+             request_body_us: request_body,
+             response_us: response,
+             collect_us: collect,
+             assert_us: compare
+           } = result.timings
+
+    phases = [setup, match, prepare, request, request_body, response, collect, compare]
+    assert Enum.all?(phases, &(is_integer(&1) and &1 >= 0))
+    assert Enum.sum(phases) <= result.duration_us
   end
 end

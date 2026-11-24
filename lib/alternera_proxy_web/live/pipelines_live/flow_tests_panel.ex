@@ -253,6 +253,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
               <span class="mt-0.5 flex items-center gap-2 text-[11px] text-gray-600 dark:text-gray-300">
                 <span class="min-w-0 flex-1 truncate font-mono">{request_line(test)}</span>
                 <span
+                  :if={
+                    total =
+                      run_duration(@tests.results[test.id] || @tests.saved[test.id])
+                  }
+                  id={"#{@id}-test-#{test.id}-duration"}
+                  title="How long the test's last run took"
+                  class="shrink-0 tabular-nums"
+                >
+                  {total}
+                </span>
+                <span
                   :if={(saved = @tests.saved[test.id]) && is_nil(@tests.results[test.id])}
                   class="shrink-0"
                 >
@@ -370,6 +381,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           <p :if={@saved && is_nil(@result)} class="text-xs text-gray-600 dark:text-gray-300">
             Last stored run: {TestsPanel.outcome_label(@saved.outcome)}
           </p>
+          <.timings id={"#{@id}-test-panel-timings"} run={@result || @saved} />
         </section>
         <TestsPanel.result_detail
           :if={@result}
@@ -506,6 +518,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             {TestsPanel.outcome_label(row.outcome)}
           </span>
           <span :if={row.version}>version {row.version}</span>
+          <span :if={row[:duration_us]} class="tabular-nums">{format_us(row.duration_us)}</span>
         </li>
       </ol>
     </div>
@@ -577,6 +590,64 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
     </div>
     """
   end
+
+  # Where a run's time went (`TestRun.timings/0`): a run here or a stored
+  # one, whose timings came back from the database under string keys.
+  attr :id, :string, required: true
+  attr :run, :map, default: nil
+
+  defp timings(assigns) do
+    assigns = assign(assigns, total: run_duration(assigns.run), rows: timing_rows(assigns.run))
+
+    ~H"""
+    <div :if={@total} id={@id} class="mt-2">
+      <.alternera_detail_list layout="rows" size="xs">
+        <:item label="Total"><span class="tabular-nums font-semibold">{@total}</span></:item>
+        <:item :for={{key, label, us, title} <- @rows} label={label} title={title}>
+          <span id={"#{@id}-#{key}"} class="tabular-nums">{format_us(us)}</span>
+        </:item>
+      </.alternera_detail_list>
+    </div>
+    """
+  end
+
+  @timing_phases [
+    {"setup_us", "Setup", "Seeding the stores, reading the call stubs, building the request"},
+    {"match_us", "Matching", "Matching the pipelines the cascade tried"},
+    {"prepare_us", "Preparing", "Preparing the pipelines that matched"},
+    {"request_us", "Request head", "The matched pipelines' request head steps"},
+    {"request_body_us", "Request body",
+     "The request body phase: a flow whose steps read the body runs them here"},
+    {"response_us", "Response", "The upstream stub and the response side, head and body"},
+    {"collect_us", "Collecting", "Reading back the run's call answer and its store writes"},
+    {"assert_us", "Assertions", "Comparing the run with the test's expectations"}
+  ]
+
+  defp timing_rows(%{} = run) do
+    timings = Map.get(run, :timings) || %{}
+    by_name = Map.new(timings, fn {key, value} -> {to_string(key), value} end)
+
+    measured =
+      for {key, label, title} <- @timing_phases,
+          is_integer(us = by_name[key]),
+          do: {key, label, us, title}
+
+    case Map.get(run, :duration_us) do
+      total when is_integer(total) and measured != [] ->
+        rest = total - Enum.sum(Enum.map(measured, &elem(&1, 2)))
+
+        measured ++
+          [{"other_us", "Other", max(rest, 0), "The run's own cost: its task, its private store"}]
+
+      _none ->
+        measured
+    end
+  end
+
+  defp timing_rows(_none), do: []
+
+  defp run_duration(%{duration_us: us}) when is_integer(us), do: format_us(us)
+  defp run_duration(_none), do: nil
 
   attr :id, :string, required: true
   attr :test, :map, required: true

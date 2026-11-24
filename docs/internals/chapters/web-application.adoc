@@ -1218,7 +1218,17 @@ expectation of the picked test's run is fixed on its own, saved at once:
 (`Testing.Review.accept_pipeline_failures/4`), `fix_ignore/6` adds a
 test ignore rule for an option `PipelineTests.ignorable/2` offers the
 failure (`Review.ignore_pipeline_field/4`); both reload and run the tests
-again. Their buttons are in the summary's failure table and, with the
+again. A link to one test, `?pipeline_test=<id>` (`flow_path/3`'s
+`test:`), opens Tests with it picked (`FlowTests.open_test/3`) and leaves
+the address as `?step=` does. Save as test on an execution outside the
+flow (the Executions tab's and Search's expanded rows, each card of the
+Pipeline Executions modal: `PipelineExecutionComponents.save_test_button/1`)
+sends an untargeted `save_execution_test` that
+`Live.Hooks.SaveExecutionTestHook` answers in whichever LiveView draws it
+(`LiveUserAuth` attaches it on every signed-in mount, `WorkbenchLive` on
+itself), through `SavePipelineTest.save/6` for the tenant the execution
+names, its role read for that tenant; the notice links to the test with
+`test:`. The fix buttons are in the summary's failure table and, with the
 test only looked at, under `AssertionDiff.assertion_mismatch/1` (the
 editor's `fixable?`, from `FlowTestsPanel.fixable?/2`: the right to
 write tests, values not masked, no unsaved draft, no test being edited). On the

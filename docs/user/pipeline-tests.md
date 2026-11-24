@@ -34,10 +34,30 @@ panel saves a test of the pipeline from the execution you picked, and
 the flow moves to **Tests** with the new test picked
 ([executions in the flow](pipelines.md#executions-in-the-flow)).
 
+A pipeline execution shown anywhere else has **Save as test** too: an
+expanded row of the Pipelines page's
+[**Executions**](app:/pipelines?pipelines_tab=executions) tab and of
+[**Search**](app:/search?search_type=pipeline_executions)'s, and each
+pipeline's card in the **Pipeline Executions** dialog an exchange opens
+(from the monitor, Search or the Workbench).
+The test belongs to that execution's pipeline (for a pipeline a step
+called, it is a call test), and a notice links to it in the flow's
+**Tests**. Members who may not write tests are told so and nothing is
+saved.
+
 Saving runs the test once on the saved pipelines and takes that run,
 not the live recording, as the expectations. It is refused, with the
 reason, for an exchange that did not complete, has no final status, or
 that the saved pipelines no longer apply to.
+
+Saving then runs the test a second time. A header or a JSON body field
+that came out different (a generated request id, a timestamp) is a
+value the pipeline makes anew on every run, so the test ignores it: the
+rule is on the test's **Ignore** tab, with the reason **Changes on every
+run**, and can be removed there. A header rule covers only the side
+that changed: a request id made anew on the response leaves a request
+header of the same name checked. A test saved by capture skips this
+second run.
 
 A body over 64 KB is recorded whole only for a host on the **Large
 payload file storage** card of the tenant's
@@ -116,6 +136,19 @@ blue, a failure orange):
 - **Pipeline disabled**: not run; neither a pass nor a failure.
 - **Error**: the run could not complete, for instance because a step
   made a call the test has no recorded answer for.
+
+Each test's row also says how long its last run took. Under **Last
+run**, the picked test's sidebar breaks that time down: **Setup**
+(seeding the stores, reading the recorded calls, building the request),
+**Matching** (trying the tenant's pipelines against the request),
+**Preparing** (getting the pipelines that matched ready to run),
+**Request head** and **Request body** (running their request steps; a
+flow whose steps read the request body runs them with the body),
+**Response** (the recorded upstream answering, then the response
+steps), **Collecting** (reading back the run's call answer and the
+store writes it made), **Assertions** (comparing the
+run with the test's expectations) and **Other**, the rest of the run's
+own cost. A run that stopped at its time limit has only the total.
 
 ### Masked values in a run
 
@@ -350,7 +383,8 @@ there, and **Review failures** turns red with a count while tests fail.
 ## A test's history
 
 A test's **History** lists its last 20 stored results, newest first:
-when, the outcome, and the pipeline version it ran against (**version
+when, the outcome, the pipeline version it ran against and how long
+the run took (**version
 13, saved** with that version's time), so you can see which saved
 change broke it. A run of a pipeline with no saved version reads
 **unsaved version**; draft runs are not listed. Where version history is

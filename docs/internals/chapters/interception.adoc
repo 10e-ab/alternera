@@ -3972,6 +3972,22 @@ re-frame it (`reframed/2`).
   is logged;
 * the calls the Request steps' dry runs describe.
 
+The result also says where the run's time went (`timings`, the
+`TestRun.timings/0` type, stored in `pipeline_test_results.timings` beside
+`duration_us`), in microseconds measured in the run's task: `setup_us`
+(the seed, the call stubs, the request), then the cascade's own split from
+`Evaluator.run_cascade_timed/3` (`match_us` matching every pipeline tried,
+`prepare_us` preparing the ones that matched, `request_us` their request
+head phase), `request_body_us` (the request body phase, where a flow whose
+steps read the body runs them), `response_us` (the upstream stub and the
+response head and body phases; callees prepared lazily count in the phase
+that first calls them), `collect_us` (`with_call/3` and
+`with_store_writes/3`, reading back the call's answer and the private
+store) and `assert_us`
+(`TestRun.Compare`). A run that failed while setting up has `setup_us`
+alone; one killed at its cap or crashed has none. `duration_us` exceeds the
+sum by the run's own cost: the task, the private store dropped.
+
 The outcome is one of these:
 
 * `:disabled` for a disabled owner, which does not run;
@@ -4114,6 +4130,19 @@ body that no longer hashes to it clears the mark. The staleness check
 skips a cut answer (`StubView.checkable?/1`). `Testing.PipelineTests.save/5` runs the test once
 on the saved pipelines and stores `Compare.snapshot/1` of that run as the
 expectations; a run that does not pass refuses the save, saying why.
+It then runs the test a second time against those expectations
+(`unstable_rules/5`): each failure there is a value the pipelines make
+anew on every run (a `${request_id}` header, a timestamp), and what
+`ignorable/2` offers for it (the header's name, the JSON body paths that
+differ) goes into the test's `ignored_diff_patterns` with the reason
+"Changes on every run". A header rule carries the side that differed
+(`"type"`, `request_header` or `response_header`), which
+`ignored_header?/2` honours, so a stable header of the same name on the
+other side stays checked; a header that differed on both sides gets one
+rule without a type, as a rule from the review's Ignore has. Any other
+difference (a status, the URL) is left in the expectations. A save
+therefore costs two runs; a capture save (`:capture_test_id`) skips the
+second, since capture saves from live traffic.
 Each request header recorded as `[REDACTED]` is run once more with
 another value in its place. When anything but that header itself
 changes, the header goes in `redaction_flags`, for the author to replace

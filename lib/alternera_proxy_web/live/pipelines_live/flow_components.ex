@@ -118,8 +118,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   tab's tenant, where a deleted pipeline's versions are read, and `edit: true`
   opens it in edit mode (`FlowEditing.open_to_edit/2`), for the list's pen, and
   `tab: :executions` on that tab, read-only, for a link from an exchange or
-  from another flow's Executions, and `step:` brings that step into view
-  (`FlowParallel.show_step/3`). The third argument may be the linking
+  from another flow's Executions, `step:` brings that step into view
+  (`FlowParallel.show_step/3`), and `test:` opens Tests with that test
+  picked (`FlowTests.open_test/3`, a test just saved from an execution
+  elsewhere). The third argument may be the linking
   flow's tab, as `workbench_key/3` takes it.
   """
   @spec flow_path(String.t(), String.t() | nil, keyword() | atom()) :: String.t()
@@ -144,7 +146,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           {"tenant_id", Keyword.get(opts, :tenant_id)},
           {"edit", if(Keyword.get(opts, :edit), do: "true")},
           {"pipeline_tab", if(Keyword.get(opts, :tab), do: to_string(Keyword.get(opts, :tab)))},
-          {"step", Keyword.get(opts, :step)}
+          {"step", Keyword.get(opts, :step)},
+          {"pipeline_test", Keyword.get(opts, :test)}
         ],
         fn {_key, value} -> is_binary(value) and value != "" end
       )

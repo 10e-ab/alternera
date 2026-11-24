@@ -8,7 +8,9 @@ defmodule AlterneraProxyWeb.LiveUserAuth do
 
   Also loads persistent notifications for the current tenant and attaches hooks
   for acknowledging and refreshing notifications in real-time, and the
-  assistant sidebar's hooks (`AlterneraProxyWeb.Live.Hooks.AssistantHook`).
+  assistant sidebar's hooks (`AlterneraProxyWeb.Live.Hooks.AssistantHook`)
+  and Save as test on a pipeline execution
+  (`AlterneraProxyWeb.Live.Hooks.SaveExecutionTestHook`).
   """
 
   import Phoenix.Component
@@ -21,6 +23,7 @@ defmodule AlterneraProxyWeb.LiveUserAuth do
   alias AlterneraProxy.Accounts.TenantCache
   alias AlterneraProxy.Monitoring.SystemNotifications
   alias AlterneraProxyWeb.Live.Hooks.AssistantHook
+  alias AlterneraProxyWeb.Live.Hooks.SaveExecutionTestHook
   alias AshAuthentication.Phoenix.LiveSession
 
   # This is used for nested liveviews to fetch the current user.
@@ -205,6 +208,9 @@ defmodule AlterneraProxyWeb.LiveUserAuth do
     # The assistant sidebar's page context and event hooks: a super admin
     # while the assistant is available, nothing for anyone else (spec 057).
     socket = AssistantHook.attach(socket)
+
+    # Save as test on a pipeline execution, wherever one is drawn.
+    socket = SaveExecutionTestHook.attach(socket)
 
     {:cont, socket}
   end
