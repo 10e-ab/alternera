@@ -3363,8 +3363,19 @@ changes `data-version` (the Version picker, `docs_version`) or
 `data-revision` (a save, here or elsewhere, reloads the tab) reads it
 again; `docs_version` and `docs_versions` are kept across that reload.
 Try it out is off (`supportedSubmitMethods: []`): the browser would
-call the API's hosts itself. The docs keep a white ground in the dark
-theme, as the library has none of its own. The Serve API docs step
+call the API's hosts itself. The docs follow the app's theme: the
+bundle keeps Swagger UI's own `dark-mode` class on `<html>` in step
+with `data-theme`, through a `MutationObserver`, while a Docs tab is
+open (the hook's `attach` and `detach`), and takes it off when the last
+one closes, as Swagger UI's style sheet paints the whole page under it.
+The Servers list names the definition's hosts: the `api_docs_document`
+reply passes the document through `OpenApi.with_hosts/2`, which turns a
+server written as a path (`/v1`) into one `https://<host>/v1` per host,
+a wildcard host left out. The app cannot know the scheme or port callers
+use, so it takes https on its default port; the served page instead
+names the host the reader opened it on. `assets/js/api_docs.css` centres the version badges
+on the title, which Swagger UI's style sheet raises; the Serve API docs
+page carries the same rules. The Serve API docs step
 carries its own copy of the same version
 (xref:plugins.adoc#api-docs-plugin-page[its chapter]).
 

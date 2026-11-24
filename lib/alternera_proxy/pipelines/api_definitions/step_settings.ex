@@ -268,7 +268,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       # as an unreleased one is, without a warning on every preparation.
       with {:ok, revision} <- draft_revision(definition, source, names),
            {:ok, revision} <- with_examples(:document, revision, tenant_id, definition, source) do
-        read(:document, Map.put(revision, :name, definition.name), definition, lookup)
+        own = fn -> ApiDefinitions.schema_names(tenant_id, definition.namespace) end
+
+        revision
+        |> Map.put(:name, definition.name)
+        |> with_own_schemas(definition.namespace, own)
+        |> then(&read(:document, &1, definition, lookup))
       end
     end)
   end
@@ -281,19 +286,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
         case Versions.pick(entries, {:definition, definition.id}, range, cutoff) do
           {:ok, entry} ->
             with {:ok, release} <- Versions.fetch(tenant_id, entry.id) do
-              read(
-                :document,
-                %{
-                  name: definition.name,
-                  revision: release.revision,
-                  version: release.version,
-                  base_path: release.base_path,
-                  document: release.document,
-                  examples: ApiExamples.from_release(release.examples)
-                },
-                definition,
-                Versions.lookup(release)
-              )
+              own = fn -> owned(Map.keys(release.schemas || %{}), definition.namespace) end
+
+              %{
+                name: definition.name,
+                revision: release.revision,
+                version: release.version,
+                base_path: release.base_path,
+                document: release.document,
+                examples: ApiExamples.from_release(release.examples)
+              }
+              |> with_own_schemas(definition.namespace, own)
+              |> then(&read(:document, &1, definition, Versions.lookup(release)))
             end
 
           {:error, message} ->
@@ -302,6 +306,38 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       end)
     end
   end
+
+  # A schema library (a document with no operations) has nothing to show
+  # but the schemas under its namespace, which it does not refer to: each
+  # goes in under `components.schemas` as a registry reference, by the
+  # short name `OpenApi.merge/3` gives it, and the merge writes the schema
+  # there. `own` gives the names: the release's pinned schemas for a
+  # release, the registry's for a draft. A component the document already
+  # names stays as it is. A definition with operations is left alone: it
+  # shows the schemas it refers to.
+  defp with_own_schemas(%{document: document} = read, namespace, own)
+       when is_map(document) and is_binary(namespace) do
+    with false <- ApiDefinitions.operations?(document),
+         [_ | _] = names <- own.() do
+      references =
+        Map.new(names, &{OpenApi.component_key(&1, namespace), %{"$ref" => "registry:" <> &1}})
+
+      components = Map.get(document, "components") || %{}
+      schemas = Map.merge(references, Map.get(components, "schemas") || %{})
+
+      %{read | document: Map.put(document, "components", Map.put(components, "schemas", schemas))}
+    else
+      _nothing -> read
+    end
+  end
+
+  defp with_own_schemas(read, _namespace, _own), do: read
+
+  # The names directly under `namespace` (`ApiDefinitions.namespace_of/1`).
+  defp owned(names, namespace) when is_binary(namespace),
+    do: names |> Enum.filter(&(ApiDefinitions.namespace_of(&1) == namespace)) |> Enum.sort()
+
+  defp owned(_names, _namespace), do: []
 
   # The hosts a definition covers now: its own, or its reverse site's
   # (`ApiDefinitions.hosts/2`). A failed read (logged there) gives none, so

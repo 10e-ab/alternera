@@ -23,8 +23,16 @@ picked per definition (`Versions.pick/4`), each read whole
 (`Versions.fetch/2`) with its examples and that release's schema lookup;
 for `draft`, each revision as a Serve API step's draft (the stored one,
 or the active release's pin on live traffic under release control) with
-`ApiExamples.for_traffic/3`. Each goes through `StepSettings.document/3`
-and gets the definition's hosts as they are now (`"hosts"`,
+`ApiExamples.for_traffic/3`. A schema library (a document with no
+operations, `ApiDefinitions.operations?/1`) refers to none of its
+schemas, so it would show nothing: before the read, the schemas
+directly under its namespace go into `components.schemas` as registry
+references by their short names (`with_own_schemas/3`), the release's
+pinned ones (the keys of its `schemas`) for a release and the registry's
+(`ApiDefinitions.schema_names/2`) for a draft, and the merge writes each
+schema there. A component the document names already is kept; a
+definition with operations shows only the schemas it refers to. Each
+goes through `StepSettings.document/3` and gets the definition's hosts as they are now (`"hosts"`,
 `ApiDefinitions.hosts/2`: its own list, or its reverse site's hostnames;
 a release keeps no hosts, and a failed read gives none).
 
@@ -57,8 +65,9 @@ path and host (`%{in: :url}`) and two query parameters, which
 `signature/2` declares. With `alternera-api-docs` set to a file the page
 loads (`Page.asset/1`: `swagger-ui-bundle.js`, `swagger-ui.css`,
 `init.js`) it answers with that file, a year's `cache-control` and `nosniff`; the
-page names them with `&v=<library version>`, so a new version is a new
-URL. Any other request gets the page.
+page names each with `&v=` and the first 12 characters of a hash of its
+content (`Page.asset_version/1`), so a changed file, `init.js` included,
+is a new URL. Any other request gets the page.
 
 Which definitions it shows (`ApiDocs.by_path/3`): those whose hosts
 cover the request's host (port dropped, lower case, an IPv6 literal
@@ -73,7 +82,17 @@ and `try_it_out` go into a `<script type="application/json">` element,
 each document as the JSON `init/1` wrote with `<`, `>`, `&`, U+2028 and
 U+2029 as `\u` escapes (`Page.safe/1`), and `priv/swagger-ui/init.js`
 starts Swagger UI from it, `supportedSubmitMethods` empty when Try it
-out is off. The answer carries a Content-Security-Policy of
+out is off. `init.js` writes a server whose URL is a path (`/v1`, as a
+base path is written) with `window.location.origin` in front, in the
+document's `servers` and in each path's and operation's, so the Servers
+list names the host that served the page; a server with a host of its
+own is left as it is. It also sets Swagger UI's own `dark-mode`
+class on `<html>`: from the theme button's pick, kept in `localStorage`
+under `alternera-api-docs-theme`, or else from `prefers-color-scheme`,
+following its changes. The page's own CSS (`dark_css/1`) gives the bar
+its dark look under `html.dark-mode`, and under the dark media query
+until the script has run (`alternera-api-docs-light` marks a light pick),
+so a dark page does not flash white first. The answer carries a Content-Security-Policy of
 `script-src 'self'` with `object-src`, `base-uri`, `frame-ancestors`
 and `form-action` narrowed; `connect-src` stays open, as a definition's
 servers may name another host.

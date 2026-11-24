@@ -7020,12 +7020,19 @@ refer to each other save in any order, then creates the definition or
 replaces its source. A re-import never deletes: a schema under the
 namespace that the file no longer has is kept and returned as `dropped`.
 `OpenApi.merge/3` writes the stored document out whole again, the
-referenced schemas back under `components.schemas`;
+referenced schemas back under `components.schemas`. A schema's own
+pointers (`#`, `#/$defs/Tag`) take its component's path in front
+(`#/components/schemas/Pet/$defs/Tag`, `OpenApi.own_ref_prefix/2`), as
+read from the document's root they would find no `$defs`; a schema with
+an `$id` below its root keeps them as written, since they may be relative
+to that resource. `split/2` turns a schema's pointers into itself back
+into its own;
 `ApiDefinitions.whole_source/1` does it on the text
 (`SourceText.merge/4`, every schema's `source` from
 `SchemaRegistry.newest_sources/1`): the texts go under the document's
 `components:` (or a new one at its end), indented by the document's own
-step, their `registry:` references rewritten to components, and a result
+step, their `registry:` references rewritten to components and their own
+quoted pointers given the same prefix, and a result
 that does not read back as `merge/3`'s map is written from that map.
 Its servers then say the base path (`SourceText.put_servers/3`): a
 document whose `servers` give the same one (`from_servers/1`, nil for

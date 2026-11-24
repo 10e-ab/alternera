@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ApiDocsStepTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Plugins.ApiDocs
   alias AlterneraProxy.SettingsCache
@@ -139,6 +140,49 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ApiDocsStepTest do
     assert orders["hosts"] == [@host]
     assert orders["document"]["servers"] == [%{"url" => "/v1"}]
     assert payments["base_path"] == "/v2"
+  end
+
+  test "a schema library shows the schemas under its namespace, released and draft", ctx do
+    address = %{"type" => "object", "required" => ["city"]}
+
+    error = %{
+      "type" => "object",
+      "properties" => %{"line" => %{"$ref" => "registry:common/Address"}}
+    }
+
+    opts = [actor: ctx.user, tenant: ctx.tenant.id]
+
+    {:ok, _} =
+      Schema.create(%{tenant_id: ctx.tenant.id, name: "common/Address", body: address}, opts)
+
+    {:ok, definitions} = ApiDefinition.list_for_tenant(ctx.tenant.id, opts)
+    common = Enum.find(definitions, &(&1.namespace == "common"))
+    {:ok, _} = Versions.release(ctx.tenant.id, common.id, "1.0.0")
+    # Saved after the release: the draft has it, 1.0.0 does not.
+    {:ok, _} = Schema.create(%{tenant_id: ctx.tenant.id, name: "common/Error", body: error}, opts)
+
+    shown = fn %{"api_definitions" => [name]} = settings ->
+      {:ok, %{"api_definitions" => %{"definitions" => documents}}} = resolve(ctx, settings)
+      Enum.find(documents, &(&1["name"] == name))["document"]
+    end
+
+    released = shown.(%{"api_definitions" => [common.name]})
+    assert released["paths"] == %{}
+    assert released["components"]["schemas"] == %{"Address" => address}
+
+    draft = shown.(%{"api_definitions" => [common.name], "api_definitions_version" => "draft"})
+
+    assert draft["components"]["schemas"] == %{
+             "Address" => address,
+             "Error" => %{
+               "type" => "object",
+               "properties" => %{"line" => %{"$ref" => "#/components/schemas/Address"}}
+             }
+           }
+
+    # A definition with operations shows only what it refers to.
+    {:ok, _} = Versions.release(ctx.tenant.id, ctx.orders.id, "1.0.0")
+    refute Map.has_key?(shown.(%{"api_definitions" => ["Orders"]}), "components")
   end
 
   test "under release control, all drafts leave out one the active release did not pin", ctx do

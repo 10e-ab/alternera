@@ -52,8 +52,10 @@ when the active pipeline release went live.
 **Try it out** (`try_it_out`, on by default) lets a reader fill in a
 request on the page and send it. It goes to the definition's servers, or
 its base path on the same host when it names none, and through the
-proxy like any other request. Turn it off for docs that should only be
-read.
+proxy like any other request. A server given as a path is shown with the
+page's own host: on `http://api.example.com/docs`, a base path of `/v1`
+reads `http://api.example.com/v1`. Turn it off for docs that should only
+be read.
 
 **Title** (`title`) is the page's title, **API docs** when empty.
 
@@ -76,15 +78,20 @@ Each definition is shown as **Serve API definition** serves it: its
 whole OpenAPI document with the registry schemas it refers to, and its
 [examples](api-definitions.md#examples) on the parameters, request
 bodies and responses they belong to, where the reader picks them from a
-list. The step reads the definitions when its pipeline is prepared, not
+list. A [schema library](api-definitions.md), which has no operations,
+shows the schemas under its namespace: those its release holds, or the
+registry's for a draft. The page is light or dark as the reader's
+system is set, until they pick one with the button at the top right,
+which the browser remembers. The step reads the definitions when its pipeline is prepared, not
 on every request; saving or releasing a definition makes the next
 request read them again.
 
 ## Recording
 
 The page and its files are recorded like any other answer. The script
-the page loads is about 1.7 MB, asked for once per browser: its link
-carries the library's version, so a browser keeps it for a year. To
+the page loads is about 1.7 MB, asked for once per browser: each file's
+link carries a hash of its content, so a browser keeps it for a year and
+asks again only when the file changes. To
 record only the start of such large answers, set **Large bodies** (under licensing) to
 `truncate` in a [Configuration](pipelines.md#the-configuration-plugin)
 step before it.

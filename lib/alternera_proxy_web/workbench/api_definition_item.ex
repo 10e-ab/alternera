@@ -176,6 +176,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
+  alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineSeed
   alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
@@ -1001,8 +1002,9 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
     reply =
       with {:ok, definition} <- docs_definition(state, socket.assigns.current_user),
            {:ok, %{"document" => document}} <-
-             StepSettings.served(state.tenant_id, definition.name, version) do
-        %{document: document}
+             StepSettings.served(state.tenant_id, definition.name, version),
+           {:ok, hosts} <- docs_hosts(definition) do
+        %{document: OpenApi.with_hosts(document, hosts)}
       else
         {:error, reason} ->
           Logger.warning(
@@ -3158,13 +3160,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         {@state.error}
       </.callout>
 
+      <%!-- Sticky: a long tab (Docs, Document) scrolls under the bar, not
+           the bar under the window's title. --%>
       <.alternera_tabs
         id={@dom_prefix <> "api-definition-tabs"}
         active={@state.view}
         on_change="select_view"
         target={@myself}
         size="sm"
-        class="shrink-0"
+        class="shrink-0 sticky -top-4 z-10 bg-white dark:bg-gray-800"
       >
         <:tab id="drift" label="Drift" />
         <:tab id="document" label="Document" />
@@ -3438,8 +3442,10 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
   # ---- Examples ----
 
   # The Docs sub-tab: a version picker and the ApiDocs hook's panel. The
-  # docs keep a white ground in both themes, as the library draws them
-  # for a light page only.
+  # docs follow the app's theme: the bundle sets Swagger UI's own
+  # html.dark-mode class from data-theme. The Servers list names the
+  # definition's hosts (`OpenApi.with_hosts/2`, https on its default
+  # port); Try it out is off, so nothing here sends to them.
   attr :state, :map, required: true
   attr :dom_prefix, :string, required: true
   attr :myself, :any, required: true
@@ -3505,7 +3511,7 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
           <div
             id={@dom_prefix <> "api-definition-docs-target"}
             data-api-docs-target
-            class="bg-white text-gray-900"
+            class="bg-white text-gray-900 dark:bg-[#1c2022] dark:text-gray-100"
           >
           </div>
         </div>
@@ -3526,6 +3532,15 @@ defmodule AlterneraProxyWeb.Workbench.ApiDefinitionItem do
         )
 
         {:error, "the definition could not be read"}
+    end
+  end
+
+  # The hosts the Docs tab names its servers on. The served page names
+  # the host the reader opened it on; here that would be the app's.
+  defp docs_hosts(definition) do
+    case ApiDefinitions.hosts(definition) do
+      {:ok, hosts} -> {:ok, hosts}
+      :error -> {:error, "the definition's hosts could not be read"}
     end
   end
 

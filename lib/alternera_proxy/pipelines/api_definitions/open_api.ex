@@ -12,12 +12,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
     * `split/2` takes `components.schemas` out into registry schemas under
       a namespace (`orders/Order` for `Order` under `orders`) and rewrites
       every `#/components/schemas/X` reference, in the document and in the
-      schemas, to `registry:<namespace>/X`.
+      schemas, to `registry:<namespace>/X`; a schema's pointers into
+      itself (`#/components/schemas/X/$defs/Y`) become its own again
+      (`#/$defs/Y`).
     * `merge/3` is the way back: the stored document with every registry
       schema it reaches put under `components.schemas` and its references
       rewritten to them, so the result stands on its own. A schema under
       the definition's namespace keeps its short name; one from elsewhere
-      in the registry takes its whole name with `/` as `.`.
+      in the registry takes its whole name with `/` as `.`. A schema's
+      own pointers (`#/$defs/Y`) take its component's path in front
+      (`own_ref_prefix/2`), so they do not depend on how a reader
+      resolves a pointer inside a component.
 
   Schema objects are found where OpenAPI puts them: `components.schemas`,
   every `schema` key (parameters, media types, headers) and, inside a
@@ -230,8 +235,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
   without an emptied `components`), every `#/components/schemas/X`
   reference in it and in the schemas rewritten to
   `registry:<namespace>/X`, and `schemas` as `%{"<namespace>/X" => body}`.
-  A reference into a schema (`#/components/schemas/X/properties/y`) is
-  left as it is.
+  A reference into another schema (`#/components/schemas/X/properties/y`)
+  is left as it is; one from X into itself becomes X's own (`#/…`).
   """
   @spec split(map(), String.t()) :: {map(), %{String.t() => map()}}
   def split(document, namespace) do
@@ -245,7 +250,14 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
 
     stored =
       Map.new(schemas, fn {name, body} ->
-        {rename.(name), rewrite_schema(body, &to_registry/1, rename)}
+        own = @components_prefix <> pointer_token(name)
+
+        body =
+          body
+          |> rewrite_schema(&component_to_own(&1, own), & &1)
+          |> rewrite_schema(&to_registry/1, rename)
+
+        {rename.(name), body}
       end)
 
     rest =
@@ -349,9 +361,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
         :keep
     end
 
+    # Own pointers first: the registry references rewritten after them
+    # start with `#/` too.
     components =
       Map.new(bodies, fn {name, body} ->
-        {key.(name), rewrite_schema(body, to_component, & &1)}
+        component = key.(name)
+
+        body =
+          case own_ref_prefix(body, component) do
+            nil -> body
+            prefix -> rewrite_schema(body, &own_to_component(&1, prefix), & &1)
+          end
+
+        {component, rewrite_schema(body, to_component, & &1)}
       end)
 
     document = rewrite_document(document, to_component, & &1)
@@ -372,6 +394,124 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.OpenApi do
 
     {document, Enum.sort(missing), Map.keys(bodies)}
   end
+
+  @doc """
+  The pointer a registry schema's own references (`#`, `#/$defs/X`) take
+  in front once the schema sits under `components.schemas` as
+  `component`: `#/components/schemas/<component>`. Written as they are,
+  they would be read from the document's root, where there is no
+  `$defs`. nil for a schema with an `$id` below its root: a pointer
+  there may be relative to that embedded resource instead, so its
+  references are left as written.
+  """
+  @spec own_ref_prefix(map(), String.t()) :: String.t() | nil
+  def own_ref_prefix(body, component) do
+    if embedded_id?(body, true),
+      do: nil,
+      else: @components_prefix <> pointer_token(component)
+  end
+
+  # A pointer already into `#/components/` names another component (one
+  # `split/2` left as written, as it has no registry name): it is read
+  # from the document's root as it is.
+  defp own_to_component("#/components/" <> _rest, _prefix), do: :keep
+  defp own_to_component("#", prefix), do: {:ref, prefix}
+  defp own_to_component("#/" <> rest, prefix), do: {:ref, prefix <> "/" <> rest}
+  defp own_to_component(_ref, _prefix), do: :keep
+
+  # `split/2`'s way back: a component's pointers into itself become its
+  # own again.
+  defp component_to_own(ref, prefix) do
+    cond do
+      ref == prefix ->
+        {:ref, "#"}
+
+      String.starts_with?(ref, prefix <> "/") ->
+        {:ref, "#" <> String.replace_prefix(ref, prefix, "")}
+
+      true ->
+        :keep
+    end
+  end
+
+  # JSON Pointer (RFC 6901): `~` and `/` in a name are escaped.
+  defp pointer_token(name), do: name |> String.replace("~", "~0") |> String.replace("/", "~1")
+
+  defp embedded_id?(%{} = schema, root?) do
+    (not root? and Map.has_key?(schema, "$id")) or
+      Enum.any?(schema, fn
+        {key, _value} when key in @data_keywords ->
+          false
+
+        {key, named} when key in @named_keywords and is_map(named) ->
+          Enum.any?(named, fn {_name, value} -> embedded_id?(value, false) end)
+
+        {_key, value} ->
+          embedded_id?(value, false)
+      end)
+  end
+
+  defp embedded_id?(list, _root?) when is_list(list),
+    do: Enum.any?(list, &embedded_id?(&1, false))
+
+  defp embedded_id?(_other, _root?), do: false
+
+  @doc """
+  `document` with each server given as a path (`/v1`, as a base path is
+  written) named on `hosts` instead: one `https://<host>/v1` per host, in
+  the document's `servers` and in each path's and operation's. A wildcard
+  host (`*.example.com`) names no host and is left out; with none left,
+  or a server that names its own host, the server stays as written.
+  """
+  @spec with_hosts(map(), [String.t()]) :: map()
+  def with_hosts(document, hosts) when is_map(document) do
+    case Enum.reject(hosts, &String.contains?(&1, "*")) do
+      [] ->
+        document
+
+      hosts ->
+        document = hosted_servers(document, hosts)
+
+        case document["paths"] do
+          %{} = paths ->
+            paths = Map.new(paths, fn {path, item} -> {path, hosted_path_item(item, hosts)} end)
+            Map.put(document, "paths", paths)
+
+          _none ->
+            document
+        end
+    end
+  end
+
+  @http_methods ~w(get put post delete options head patch trace)
+
+  defp hosted_path_item(%{} = item, hosts) do
+    item
+    |> hosted_servers(hosts)
+    |> Map.new(fn
+      {method, %{} = operation} when method in @http_methods ->
+        {method, hosted_servers(operation, hosts)}
+
+      entry ->
+        entry
+    end)
+  end
+
+  defp hosted_path_item(other, _hosts), do: other
+
+  defp hosted_servers(%{"servers" => servers} = object, hosts) when is_list(servers) do
+    Map.put(object, "servers", Enum.flat_map(servers, &hosted_server(&1, hosts)))
+  end
+
+  defp hosted_servers(object, _hosts), do: object
+
+  defp hosted_server(%{"url" => "/" <> rest} = server, hosts) do
+    if String.starts_with?(rest, "/"),
+      do: [server],
+      else: Enum.map(hosts, &Map.put(server, "url", "https://" <> &1 <> "/" <> rest))
+  end
+
+  defp hosted_server(server, _hosts), do: [server]
 
   @doc "The component name `name` takes in a document of `namespace`."
   @spec component_key(String.t(), String.t()) :: String.t()

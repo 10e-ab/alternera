@@ -89,6 +89,94 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceTextTest do
     assert YamlElixir.read_from_string!(text) == expected
   end
 
+  test "a schema's own pointers take its component's path in the merge, and lose it in the split" do
+    text = """
+    openapi: 3.1.0
+    info:
+      title: Pets
+      version: "1"
+    paths:
+      /pets:
+        get:
+          responses:
+            "200":
+              description: ok
+              content:
+                application/json:
+                  schema:
+                    $ref: "#/components/schemas/Pet"
+    components:
+      schemas:
+        Owner:
+          type: object
+          properties:
+            id:
+              type: integer
+        Pet:
+          type: object
+          $defs:
+            Tag:
+              type: string
+          properties:
+            tag:
+              $ref: '#/$defs/Tag'
+            parent:
+              $ref: "#"
+            owner:
+              $ref: '#/components/schemas/Owner'
+            owner_id:
+              $ref: '#/components/schemas/Owner/properties/id'
+    """
+
+    {{document, schemas}, result} = split(text)
+
+    assert schemas["pets/Pet"]["properties"]["tag"]["$ref"] == "#/$defs/Tag"
+
+    sources =
+      Map.new(result.schemas, fn {name, source} ->
+        {name, %{source: source, body: schemas[name]}}
+      end)
+
+    {merged_text, []} = SourceText.merge(result.document, document, "pets", sources)
+
+    assert merged_text =~ "$ref: '#/components/schemas/Pet/$defs/Tag'"
+    assert merged_text =~ ~s($ref: "#/components/schemas/Pet")
+    # A pointer into another component is read from the root as written.
+    assert merged_text =~ "$ref: '#/components/schemas/Owner/properties/id'"
+
+    {expected, []} = OpenApi.merge(document, "pets", &Map.fetch(schemas, &1))
+    assert YamlElixir.read_from_string!(merged_text) == expected
+
+    # Downloaded and imported again: the schema's own pointers come back.
+    {_document, again} = OpenApi.split(expected, "pets")
+    assert again["pets/Pet"] == schemas["pets/Pet"]
+  end
+
+  test "a schema with an embedded $id keeps its pointers as written" do
+    body = %{
+      "$defs" => %{"Tag" => %{"$id" => "https://example.test/tag", "type" => "string"}},
+      "properties" => %{"tag" => %{"$ref" => "#/$defs/Tag"}}
+    }
+
+    assert OpenApi.own_ref_prefix(body, "Pet") == nil
+    assert OpenApi.own_ref_prefix(Map.put(body, "$id", "x"), "Pet") == nil
+
+    assert OpenApi.own_ref_prefix(%{"type" => "object"}, "a/b~c") ==
+             "#/components/schemas/a~1b~0c"
+
+    # A property named `$id` is a name, not an embedded resource.
+    named = %{"properties" => %{"$id" => %{"type" => "string"}}}
+    assert OpenApi.own_ref_prefix(named, "Pet") == "#/components/schemas/Pet"
+
+    document = %{
+      "openapi" => "3.1.0",
+      "components" => %{"schemas" => %{"Pet" => %{"$ref" => "registry:pets/Pet"}}}
+    }
+
+    {merged, []} = OpenApi.merge(document, "pets", &Map.fetch(%{"pets/Pet" => body}, &1))
+    assert merged["components"]["schemas"]["Pet"]["properties"]["tag"]["$ref"] == "#/$defs/Tag"
+  end
+
   test "a schema in flow style or a shared anchor is written from its map" do
     text = """
     openapi: 3.1.0

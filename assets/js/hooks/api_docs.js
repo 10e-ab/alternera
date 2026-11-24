@@ -42,7 +42,12 @@ function load(src, css) {
 const ApiDocs = {
   mounted() {
     this.shown = null;
+    this.attached = false;
     this.show();
+  },
+
+  destroyed() {
+    if (this.attached && window.AlterneraProxyApiDocs) window.AlterneraProxyApiDocs.detach();
   },
 
   updated() {
@@ -72,6 +77,10 @@ const ApiDocs = {
 
     load(this.el.dataset.src, this.el.dataset.css)
       .then((docs) => {
+        if (!this.attached) {
+          docs.attach();
+          this.attached = true;
+        }
         this.pushEventTo(this.el, "api_docs_document", { version }, (reply) => {
           // A newer pick or save replaced this one while it was read.
           if (this.shown !== key) return;

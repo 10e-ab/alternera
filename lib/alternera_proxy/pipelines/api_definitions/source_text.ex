@@ -948,6 +948,22 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
     end)
   end
 
+  # A schema's own pointers (`'#/$defs/X'`) with its component's path in
+  # front, as `OpenApi.merge_reached/3` writes them. Only a quoted `#`
+  # can be one: unquoted, YAML reads it as a comment. A pointer already
+  # into `#/components/` names another component and stays as it is.
+  @own_ref ~r/(\$ref["']?\s*:\s*)(["'])#(?!\/components\/)(\/[^"'\s]*)?\2/
+
+  defp own_to_component(text, nil), do: text
+
+  defp own_to_component(text, prefix) do
+    map_yaml_lines(text, fn line ->
+      Regex.replace(@own_ref, line, fn _all, pre, quote, rest ->
+        pre <> quote <> prefix <> rest <> quote
+      end)
+    end)
+  end
+
   defp stitch(source, reached, schemas, key) do
     lines = source |> String.trim_trailing() |> String.split("\n")
     unit = unit(lines)
@@ -956,10 +972,11 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.SourceText do
       reached
       |> Enum.sort_by(key)
       |> Enum.flat_map(fn name ->
+        schema = Map.fetch!(schemas, name)
+
         body =
-          schemas
-          |> Map.fetch!(name)
-          |> Map.fetch!(:source)
+          schema.source
+          |> own_to_component(OpenApi.own_ref_prefix(schema.body, key.(name)))
           |> to_components(reached, key)
           |> String.trim_trailing()
           |> String.split("\n")

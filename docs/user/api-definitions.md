@@ -625,7 +625,10 @@ a list where it belongs. It shows what a
 [**Serve API definition**](plugin-serve_api.md) step serves: the saved
 definition, or a release picked under **Version**; text typed in the
 **Document** tab and not saved yet is not in it. Requests cannot be sent
-from the tab; try an example from its own tab instead. To publish the
+from the tab; try an example from its own tab instead. Its **Servers**
+list names the definition's hosts with its base path, as
+`https://api.example.com/v1`; a wildcard host is left out. The docs follow
+the app's light or dark theme. To publish the
 same docs to the API's readers, put a
 [**Serve API docs**](plugin-api_docs.md) step in a pipeline.
 

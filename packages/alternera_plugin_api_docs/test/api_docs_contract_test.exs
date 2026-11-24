@@ -101,6 +101,7 @@ defmodule AlterneraProxy.Plugins.ApiDocsContractTest do
     assert answer.body =~ ~s(<select id="alternera-api-docs-picker">)
     assert answer.body =~ "Payments (draft)"
     assert answer.body =~ "Orders 1.2.0"
+    assert answer.body =~ ~s(<button type="button" id="alternera-api-docs-theme")
 
     config = config(answer.body)
     assert Enum.map(config["definitions"], & &1["name"]) == ["Orders", "Payments"]
@@ -157,14 +158,15 @@ defmodule AlterneraProxy.Plugins.ApiDocsContractTest do
 
   test "the page's files come from its own path" do
     assert {:respond, answer, _result} = run(%{"api_definitions" => @read}, "a.test", "/docs")
-    version = Page.library_version()
-    assert answer.body =~ ~s(src="?alternera-api-docs=swagger-ui-bundle.js&amp;v=#{version}")
-
     for {name, type} <- [
           {"swagger-ui-bundle.js", "text/javascript"},
           {"swagger-ui.css", "text/css"},
           {"init.js", "text/javascript"}
         ] do
+      version = Page.asset_version(name)
+      assert version =~ ~r/\A[A-Za-z0-9_-]{12}\z/
+      assert answer.body =~ ~s(="?alternera-api-docs=#{name}&amp;v=#{version}")
+
       assert {:respond, asset, %{summary: %{asset: ^name}}} =
                run(%{"api_definitions" => @read}, "a.test", "/docs", %{
                  "alternera-api-docs" => name,
