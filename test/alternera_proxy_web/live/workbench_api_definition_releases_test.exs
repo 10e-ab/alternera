@@ -240,7 +240,33 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionReleasesTest do
     assert has_element?(
              view,
              "#p0-api-definition-release-status",
-             "has changes since 1.0.0, made from revision 1"
+             "has changes since 1.0.0, made from revision 1: document changed (revision 1 → 2)."
+           )
+  end
+
+  test "a change saved back as it was is no change, though the revision moved", ctx do
+    {:ok, _release} =
+      Versions.release(ctx.tenant.id, ctx.definition.id, "1.0.0", actor: ctx.user)
+
+    changed = put_in(ctx.definition.document, ["info", "version"], "2")
+
+    changed =
+      ApiDefinition.update!(ctx.definition, %{document: changed},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    assert ApiDefinition.update!(changed, %{document: ctx.definition.document},
+             actor: ctx.user,
+             tenant: ctx.tenant.id
+           ).revision == 3
+
+    view = open_releases(ctx)
+
+    assert has_element?(
+             view,
+             "#p0-api-definition-release-status",
+             "Revision 3 holds what 1.0.0 holds, made from revision 1."
            )
   end
 

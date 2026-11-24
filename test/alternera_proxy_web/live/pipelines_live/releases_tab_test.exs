@@ -75,6 +75,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     assert {:ok, []} = Releases.unreleased(ctx.tenant.id, ctx.user)
   end
 
+  test "switches turned elsewhere show at once, and a stale click makes no second release",
+       ctx do
+    view = open(ctx.conn)
+    assert has_element?(view, "#pipelines-releases-control[aria-checked=false]")
+
+    # The API and the MCP tools switch it this way (`ReleaseApi.set_control`).
+    tenant = Ash.get!(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
+    {:ok, tenant} = Releases.turn_on(tenant, ctx.user)
+    {:ok, _tenant} = Releases.require_released_apis(tenant, true, ctx.user)
+
+    assert has_element?(view, "#pipelines-releases-control[aria-checked=true]")
+    assert has_element?(view, "#pipelines-releases-require-apis[aria-checked=true]")
+    assert {:ok, [_turned_on]} = Releases.list(ctx.tenant.id, ctx.user)
+
+    # A click drawn before the change asks for what is already so.
+    view |> element("#pipelines-releases-control") |> render_click(%{"on" => "true"})
+    assert {:ok, [_turned_on]} = Releases.list(ctx.tenant.id, ctx.user)
+    assert has_element?(view, "#pipelines-releases-control[aria-checked=true]")
+
+    view |> element("#pipelines-releases-require-apis") |> render_click()
+    assert has_element?(view, "#pipelines-releases-require-apis[aria-checked=false]")
+  end
+
+  test "a release activated elsewhere shows as live in an open tab", ctx do
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+    view = open(ctx.conn)
+    assert has_element?(view, "#release-status-#{ready.id}", "Ready")
+
+    {:ok, _active} = Releases.activate(tenant, ready.id, ctx.user)
+
+    assert has_element?(view, "#release-status-#{ready.id}", "Active")
+    refute has_element?(view, "#release-activate-#{ready.id}")
+  end
+
   test "a ready release is previewed, exported and deleted", ctx do
     {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
     {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
@@ -437,5 +472,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     |> render_change(%{"_target" => ["pipeline_ids"], "pipeline_ids" => []})
 
     refute has_element?(view, "#pipelines-releases-draft-links")
+  end
+
+  test "an outcome shows as a toast, and a refused activation says why", ctx do
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    draft = draft_linked_pipeline!(ctx)
+    {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [draft.id])
+    {:ok, _tenant} = Releases.require_released_apis(tenant, true, ctx.user)
+    view = open(ctx.conn)
+
+    view |> element("#release-activate-#{ready.id}") |> render_click()
+
+    # The component's own flash never reaches the page; the toast does.
+    assert_push_event(view, "notification", %{type: "error", message: message})
+    assert message =~ "The release could not be activated: A release reads released API"
+    assert message =~ "Draft linked: step check: api_definition Shop has no version"
+    assert has_element?(view, "#release-status-#{ready.id}", "Ready")
+
+    view |> element("#release-delete-#{ready.id}") |> render_click()
+    assert_push_event(view, "notification", %{type: "success", message: "Release deleted"})
   end
 end

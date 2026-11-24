@@ -12,6 +12,7 @@ defmodule AlterneraProxyWeb.ImportSchemasTest do
 
   alias AlterneraProxy.ExportImport.Archive
   alias AlterneraProxy.MaskingFixtures
+  alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.Schema
 
   setup do
@@ -95,5 +96,68 @@ defmodule AlterneraProxyWeb.ImportSchemasTest do
     view |> element("button[phx-click='apply_import']") |> render_click()
 
     assert names(tenant) == []
+  end
+
+  test "unticking Schemas previews again: what refers to them is refused before Apply",
+       %{conn: conn, tenant: tenant} do
+    source = create_tenant()
+
+    {:ok, schema} =
+      Schema.create(%{tenant_id: source.id, name: "shop/Order", body: %{"type" => "object"}},
+        tenant: source.id,
+        authorize?: false
+      )
+
+    {:ok, definition} =
+      ApiDefinition.create(
+        %{
+          tenant_id: source.id,
+          name: "Shop",
+          namespace: "shop",
+          hosts: ["shop.example.com"],
+          document: %{
+            "openapi" => "3.1.0",
+            "info" => %{"title" => "Shop", "version" => "1"},
+            "paths" => %{
+              "/orders" => %{
+                "get" => %{
+                  "responses" => %{
+                    "200" => %{
+                      "description" => "ok",
+                      "content" => %{
+                        "application/json" => %{"schema" => %{"$ref" => "registry:shop/Order"}}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        tenant: source.id,
+        authorize?: false
+      )
+
+    {:ok, zip} =
+      Archive.create_archive([], [], source, schemas: [schema], api_definitions: [definition])
+
+    view = preview(conn, tenant, "tenant_admin", zip)
+    refute has_element?(view, "#import-preview-errors")
+
+    view |> element("#import-include-schemas") |> render_click()
+
+    assert has_element?(
+             view,
+             "#import-preview-errors",
+             "it refers to the schema shop/Order, which neither this tenant nor the file has"
+           )
+
+    assert has_element?(view, "button[phx-click='apply_import'][disabled]")
+    # The group keeps its box while it is left out.
+    assert has_element?(view, "#import-include-schemas")
+    refute has_element?(view, "#import-include-schemas[checked]")
+
+    view |> element("#import-include-schemas") |> render_click()
+    refute has_element?(view, "#import-preview-errors")
   end
 end

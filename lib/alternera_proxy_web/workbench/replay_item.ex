@@ -18,7 +18,9 @@ defmodule AlterneraProxyWeb.Workbench.ReplayItem do
   A key says all a reload needs, and nothing the browser could lie about: the
   pipeline's name and revision, whether a draft of it is open, a copy's
   direction and a new request's method and URL are read again in `load/2`
-  (`ReplayRequest`), as the role that may replay is (`TestWriteAccess`). A
+  (`ReplayRequest`), as the role that may replay is (`TestWriteAccess`). The
+  pipeline's name and revision are read again too when it is saved anywhere
+  (`{:pipeline_changed, …}`, which the Workbench gives every tab). A
   refused role, an exchange that cannot be read or replayed, a pipeline that
   cannot be read or that no request reaches, and a copy no longer kept open
   nothing; the Workbench logs the reason.
@@ -50,6 +52,8 @@ defmodule AlterneraProxyWeb.Workbench.ReplayItem do
 
   import AlterneraProxyWeb.Components.HttpExchangeComponents,
     only: [display_url: 1, replayable_exchange?: 1]
+
+  require Logger
 
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Pipelines.Pipeline
@@ -255,6 +259,28 @@ defmodule AlterneraProxyWeb.Workbench.ReplayItem do
 
   def handle_info({ReplayModal, :finished, name, ref, result}, %{state: state}, _ctx),
     do: {:ok, %{state | inbox: state.inbox ++ [{name, ref, result}]}, []}
+
+  # The pipeline saved, by anyone: the name and revision the request column
+  # names ("Runs saved revision 3.") are read again. A pipeline that can no
+  # longer be read keeps what the tab last showed; a send says the rest.
+  def handle_info(
+        {:pipeline_changed, tenant_id, id, _meta},
+        %{state: %{pipeline: %{id: pipeline_id}} = state},
+        ctx
+      ) do
+    if to_string(id) == pipeline_id do
+      case read_pipeline(pipeline_id, ctx.current_user, tenant_id) do
+        {:ok, pipeline} ->
+          {:ok, %{state | pipeline: summary(pipeline), draft?: draft?(pipeline, tenant_id)}, []}
+
+        {:error, reason} ->
+          Logger.warning("Workbench.ReplayItem kept pipeline #{pipeline_id} as shown: #{reason}")
+          :unhandled
+      end
+    else
+      :unhandled
+    end
+  end
 
   def handle_info(_message, _tab, _ctx), do: :unhandled
 

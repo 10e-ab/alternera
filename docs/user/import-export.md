@@ -93,8 +93,10 @@ this": untick what you want to leave out or keep as it is.
   out and import the rest. An unticked one stays listed, marked **left
   out**. A pipeline, API definition or test that
   refers to a schema you left out then needs the target to have it, or
-  the preview refuses it. Untick **Schemas** or **API definitions** under
-  **Include:** to leave them all out.
+  the preview refuses it; so does a pipeline whose Validate API step
+  names a definition you left out. Untick **Schemas** or **API
+  definitions** under **Include:** to leave them all out; the preview is
+  read again and says what that refuses, as for one left out.
   A definition brings its releases: one whose version the target's
   definition has not got is added, marked imported; one it has is kept,
   and a warning says when the file's differs from it (a release never

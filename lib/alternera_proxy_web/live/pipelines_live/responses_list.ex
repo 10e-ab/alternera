@@ -285,9 +285,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesList do
         list -> "#{length(list)} statuses"
       end
 
-    if summary.own.pivot, do: count <> " and the #{pivot_word(summary.own.pivot)}'s", else: count
+    if summary.own.pivot, do: count <> " and the #{pivot_word(summary.own.pivot)}", else: count
   end
 
-  defp pivot_word(:upstream), do: "upstream"
-  defp pivot_word(:continue), do: "inner pipelines"
+  defp pivot_word(:upstream), do: "upstream's"
+  defp pivot_word(:continue), do: "inner pipelines'"
 end

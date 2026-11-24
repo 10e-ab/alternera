@@ -1025,7 +1025,8 @@ session must stick to one node.
   taken off before Apply writes anything, so a schema that fails to
   import fails the pipelines that refer to it. `include_schemas` (API,
   MCP `import_apply`, the page's Schemas tick, which follows the
-  pipelines' tenant admin role) leaves them out. A release export
+  pipelines' tenant admin role) leaves them out, each counted as left
+  out by name, so the preview checks what refers to them. A release export
   (`Exporter.export_release/2`) carries the schemas and API definitions
   its pipelines refer to (`ExportImport.ReleaseClosure`, in the
   interception chapter's release section). Version 14 adds the
@@ -1058,7 +1059,10 @@ session must stick to one node.
   lists, the API's validate and apply as a list of names, that list as
   JSON text or one name as text, MCP `import_validate` and
   `import_apply`) leave single ones out by name
-  (`Importer.leave_out_named/2`); `nil` leaves nothing out.
+  (`Importer.leave_out_named/2`); `nil` leaves nothing out. A pipeline
+  the import writes that names a definition left out, by name or with the
+  group, needs one of that name in the target, else the import is refused
+  (`Importer.refuse_missing_definitions/4`).
   A `routing_rule`
   document or a `rules/` archive entry, written before pipelines, is
   refused rather than migrated. Format version 16 carries the files a

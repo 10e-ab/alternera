@@ -472,8 +472,14 @@ defmodule AlterneraProxyWeb.ImportLive do
               Map.get(@preview.summary[:settings] || %{}, :update, 0) > 0 or
                 (@preview[:settings_changes] || []) != [] %>
             <% has_recipes = recipe_summary |> Map.values() |> Enum.sum() > 0 %>
-            <% has_schemas = schema_summary |> Map.values() |> Enum.sum() > 0 %>
-            <% has_definitions = definition_summary |> Map.values() |> Enum.sum() > 0 %>
+            <%!-- By the file's entries, left out ones included: a group left
+                 out whole, or its only entry unticked, keeps its box. --%>
+            <% has_schemas =
+              Enum.any?(@preview.changes, &(&1.resource_type == "schema")) or
+                schema_summary |> Map.values() |> Enum.sum() > 0 %>
+            <% has_definitions =
+              Enum.any?(@preview.changes, &(&1.resource_type == "api_definition")) or
+                definition_summary |> Map.values() |> Enum.sum() > 0 %>
             <%= if Enum.any?([
                      has_tests,
                      has_pipelines,
@@ -1277,7 +1283,7 @@ defmodule AlterneraProxyWeb.ImportLive do
 
     case PipelineWriteAccess.check(user, tenant_id) do
       :granted ->
-        {:noreply, assign(socket, :include_pipelines, !socket.assigns.include_pipelines)}
+        {:noreply, flip_include(socket, :include_pipelines)}
 
       access ->
         {:noreply, refuse_pipeline_import(socket, "toggle_include", access)}
@@ -1313,8 +1319,7 @@ defmodule AlterneraProxyWeb.ImportLive do
 
     case PipelineWriteAccess.check(user, tenant_id) do
       :granted ->
-        {:noreply,
-         assign(socket, :include_api_definitions, !socket.assigns.include_api_definitions)}
+        {:noreply, flip_include(socket, :include_api_definitions)}
 
       access ->
         {:noreply, refuse_pipeline_import(socket, "toggle_include", access)}
@@ -1326,7 +1331,7 @@ defmodule AlterneraProxyWeb.ImportLive do
 
     case PipelineWriteAccess.check(user, tenant_id) do
       :granted ->
-        {:noreply, assign(socket, :include_schemas, !socket.assigns.include_schemas)}
+        {:noreply, flip_include(socket, :include_schemas)}
 
       access ->
         {:noreply, refuse_pipeline_import(socket, "toggle_include", access)}
@@ -1489,16 +1494,12 @@ defmodule AlterneraProxyWeb.ImportLive do
     data = socket.assigns[:import_data]
     {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
 
-    opts = [
-      include_tests: socket.assigns.include_tests,
-      include_pipelines: socket.assigns.include_pipelines,
-      include_settings: socket.assigns.include_settings,
-      include_recipes: socket.assigns.include_recipes,
-      include_schemas: socket.assigns.include_schemas,
-      include_api_definitions: socket.assigns.include_api_definitions
-    ]
-
-    opts = opts ++ pick_opts(socket.assigns)
+    opts =
+      [
+        include_tests: socket.assigns.include_tests,
+        include_settings: socket.assigns.include_settings,
+        include_recipes: socket.assigns.include_recipes
+      ] ++ include_opts(socket.assigns) ++ pick_opts(socket.assigns)
 
     opts =
       opts
@@ -1523,11 +1524,20 @@ defmodule AlterneraProxyWeb.ImportLive do
     (client_name |> Path.extname() |> String.downcase()) in @accepted_extensions
   end
 
+  # An Include box of a group whose entries others refer to (the pipelines
+  # name definitions and schemas, definitions refer to schemas): the
+  # preview again, so that what leaving the group out refuses shows before
+  # Apply rather than on it.
+  defp flip_include(socket, key) do
+    socket = assign(socket, key, !socket.assigns[key])
+    if socket.assigns[:import_data], do: revalidate(socket), else: socket
+  end
+
   # The preview again for what is ticked, the comparison left as it is.
   defp revalidate(socket) do
     %{import_data: data, import_tenant_id: tenant_id, current_user: actor} = socket.assigns
     {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
-    opts = [actor: actor, mode: mode] ++ pick_opts(socket.assigns)
+    opts = [actor: actor, mode: mode] ++ include_opts(socket.assigns) ++ pick_opts(socket.assigns)
 
     case Importer.validate(data, tenant_id, opts) do
       {:ok, preview} ->
@@ -1541,7 +1551,7 @@ defmodule AlterneraProxyWeb.ImportLive do
 
   defp validate_data(socket, data, tenant_id, actor) do
     {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
-    opts = [actor: actor, mode: mode] ++ pick_opts(socket.assigns)
+    opts = [actor: actor, mode: mode] ++ include_opts(socket.assigns) ++ pick_opts(socket.assigns)
 
     case Importer.validate(data, tenant_id, opts) do
       {:ok, preview} ->
@@ -1582,6 +1592,16 @@ defmodule AlterneraProxyWeb.ImportLive do
       MapSet.size(assigns.schemas_left_out) > 0 or
       MapSet.size(assigns.api_definitions_left_out) > 0 or
       (assigns.pipeline_pick != nil and MapSet.size(assigns.pipeline_pick.left_out) > 0)
+  end
+
+  # The groups the preview checks references across, for
+  # `Importer.validate/3` and `Importer.apply_import/4` alike.
+  defp include_opts(assigns) do
+    [
+      include_pipelines: assigns[:include_pipelines] != false,
+      include_schemas: assigns[:include_schemas] != false,
+      include_api_definitions: assigns[:include_api_definitions] != false
+    ]
   end
 
   # What is ticked, for `Importer.validate/3` and `Importer.apply_import/4`.

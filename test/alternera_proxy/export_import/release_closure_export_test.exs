@@ -190,6 +190,79 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosureExportTest do
     assert Map.has_key?(stored(Schema, ctx.prod), "shop/Order")
   end
 
+  test "a definition left out that a pipeline names needs the tenant to have one of that name",
+       ctx do
+    schema!(ctx.dev, "shop/Order", %{"type" => "object"})
+    definition!(ctx)
+
+    naming =
+      pipeline!(ctx.dev, ctx.dev_user, %{
+        "plugin" => "validate_api",
+        "settings" => %{"api_definition" => "Shop", "api_definition_version" => "^1.0"}
+      })
+
+    {_release, yaml} = export!(ctx)
+    missing = "API definition Shop: left out, but this tenant has none of that name"
+
+    for opts <- [[leave_out_api_definitions: ["Shop"]], [include_api_definitions: false]] do
+      {:ok, preview} = Importer.validate(yaml, ctx.prod.id, opts)
+      refute preview.valid
+
+      assert Enum.any?(
+               preview.errors,
+               &(&1 =~ missing and &1 =~ "the pipeline Checks orders names it")
+             )
+
+      assert {:error, [error]} = Importer.apply_import(yaml, ctx.prod.id, :create_only, opts)
+      assert error =~ missing
+      assert Ash.read!(Pipeline, tenant: ctx.prod.id, authorize?: false) == []
+    end
+
+    # Without its pipelines, or the one that names it unticked, nothing
+    # names it; with one here it is not missing.
+    for opts <- [[include_pipelines: false], [leave_out: [to_string(naming.id)]]] do
+      {:ok, preview} =
+        Importer.validate(yaml, ctx.prod.id, [leave_out_api_definitions: ["Shop"]] ++ opts)
+
+      refute Enum.any?(preview.errors, &(&1 =~ missing)), inspect(preview.errors)
+    end
+
+    {:ok, _here} =
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.prod.id,
+          name: "Shop",
+          namespace: "shop",
+          document: %{"openapi" => "3.1.0", "info" => %{"title" => "Shop", "version" => "1"}}
+        },
+        authorize?: false,
+        tenant: ctx.prod.id
+      )
+
+    {:ok, preview} = Importer.validate(yaml, ctx.prod.id, leave_out_api_definitions: ["Shop"])
+    refute Enum.any?(preview.errors, &(&1 =~ missing))
+  end
+
+  test "schemas left out whole fail the pipelines that are written, not ones left out too",
+       ctx do
+    schema!(ctx.dev, "orders/Order", %{"type" => "object"})
+    validating_pipeline!(ctx.dev, ctx.dev_user, "orders/Order")
+    {_release, yaml} = export!(ctx)
+
+    {:ok, preview} = Importer.validate(yaml, ctx.prod.id, include_schemas: false)
+    refute preview.valid
+
+    # A test admin's import: nothing but the tests is written.
+    {:ok, preview} =
+      Importer.validate(yaml, ctx.prod.id,
+        include_pipelines: false,
+        include_schemas: false,
+        include_api_definitions: false
+      )
+
+    assert preview.valid, inspect(preview.errors)
+  end
+
   test "a reference with a version brings the definition that holds its namespace", ctx do
     schema!(ctx.dev, "shop/Order", %{"type" => "object"})
     definition!(ctx)

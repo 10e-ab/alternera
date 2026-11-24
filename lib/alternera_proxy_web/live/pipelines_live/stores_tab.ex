@@ -58,6 +58,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   """
   use AlterneraProxyWeb, :live_component
 
+  # A component's own flash reaches the page only with a redirect, so its
+  # outcomes are toasts (which also set the flash).
+  import AlterneraProxyWeb.NotificationHelpers, only: [notify_success: 2, notify_error: 2]
+
   require Logger
 
   require Ash.Query
@@ -237,7 +241,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
           message = if deleted?, do: "Deleted #{key}", else: "#{key} was already gone"
 
           socket
-          |> put_flash(:info, message)
+          |> notify_success(message)
           |> drop_lookup_of(key)
           |> load()
           |> load_keys()
@@ -248,7 +252,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
               "#{tenant_id}: #{inspect(reason)}"
           )
 
-          put_flash(socket, :error, "Could not delete the key: #{reason}")
+          notify_error(socket, "Could not delete the key: #{reason}")
       end
     end)
   end
@@ -261,8 +265,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
         case Store.clear(tenant_id, {:named, name}) do
           {:ok, count} ->
             socket
-            |> put_flash(
-              :info,
+            |> notify_success(
               "Cleared #{name}: #{count} entries removed#{on_instance(store_config(socket, name))}"
             )
             |> assign(:lookup, nil)
@@ -275,7 +278,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
               "StoresTab could not clear store #{name} in tenant #{tenant_id}: #{inspect(reason)}"
             )
 
-            put_flash(socket, :error, "Could not clear #{name}: #{reason}")
+            notify_error(socket, "Could not clear #{name}: #{reason}")
         end
       else
         Logger.warning("StoresTab clear_store ignored an invalid name #{inspect(name)}")
@@ -362,7 +365,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
       {:noreply, fun.(socket)}
     else
       PipelineWriteAccess.log_refusal("StoresTab #{action}", user, tenant_id, access)
-      {:noreply, put_flash(socket, :error, PipelineWriteAccess.refusal_message(access, action))}
+      {:noreply, notify_error(socket, PipelineWriteAccess.refusal_message(access, action))}
     end
   end
 
@@ -383,7 +386,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
         case result do
           {:ok, _config} ->
             socket
-            |> put_flash(:info, "Settings of #{name} saved")
+            |> notify_success("Settings of #{name} saved")
             |> assign(:config_error, nil)
             |> load()
             |> reload_selected()
@@ -428,7 +431,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
     case result do
       {:ok, _config} ->
         socket
-        |> put_flash(:info, "Created store #{name}")
+        |> notify_success("Created store #{name}")
         |> close_new_store()
         |> load()
         |> assign(:selected, name)

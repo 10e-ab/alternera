@@ -259,6 +259,25 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       assert tab(view, replay_key).state.pipeline.revision == pipeline.revision
     end
 
+    test "a save elsewhere moves the revision it names", %{conn: conn} = ctx do
+      pipeline = pipeline(ctx.tenant, %{name: "Saved elsewhere"})
+      view = mount_workbench(conn)
+      replay_key = "replay:#{ctx.exchange.id}?pipeline=#{pipeline.id}"
+      open(view, replay_key)
+
+      callout = "#p0-replay-pipeline-callout"
+      assert has_element?(view, callout, "Runs saved revision #{pipeline.revision}.")
+
+      saved =
+        pipeline
+        |> Ash.Changeset.for_update(:update, %{priority: 7}, authorize?: false)
+        |> Ash.update!(tenant: ctx.tenant.id)
+
+      assert saved.revision > pipeline.revision
+      await(fn -> has_element?(view, callout, "Runs saved revision #{saved.revision}.") end)
+      assert tab(view, replay_key).state.pipeline.revision == saved.revision
+    end
+
     test "a stored copy of a gone exchange says so", %{conn: conn} = ctx do
       pipeline = pipeline(ctx.tenant)
       gone = keep_copy(pipeline)
