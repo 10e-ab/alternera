@@ -8,7 +8,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
   requests and expectations and its drift), for a reader too; New, Import
   (an uploaded OpenAPI file) and Generate (from the pipelines) in the
   dialog; a refused save shown under its field; Delete; a reader's list
-  without the writing buttons; and a write elsewhere reaching the list.
+  without the writing buttons; a write elsewhere reaching the list; and
+  each definition's Draft, Active and Live versions, arriving after the
+  list too.
   """
   use AlterneraProxyWeb.ConnCase, async: true
 
@@ -733,6 +735,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
       )
 
     schema
+  end
+
+  test "a definition not released has no Active or Live version", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    render_async(view)
+
+    line = "#pipelines-api-versions-#{definition.id}"
+    assert has_element?(view, "#{line}-draft", "—")
+    assert has_element?(view, "#{line}-active", "none")
+    assert has_element?(view, "#{line}-live", "—")
+    refute has_element?(view, "#{line}-pending")
+  end
+
+  test "shows Draft, Active and Live; without release control Active is live at once", ctx do
+    definition = definition!(ctx)
+
+    {:ok, _release} =
+      Versions.release(ctx.tenant.id, definition.id, "1.0.0", actor: ctx.user)
+
+    {:ok, definition} =
+      ApiDefinition.make_active(definition, "1.0.0", actor: ctx.user, tenant: ctx.tenant.id)
+
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    render_async(view)
+
+    line = "#pipelines-api-versions-#{definition.id}"
+    assert has_element?(view, "#{line}-draft", "same as 1.0.0")
+    assert has_element?(view, "#{line}-active", "1.0.0")
+    assert has_element?(view, "#{line}-live", "1.0.0")
+    refute has_element?(view, "#{line}-pending")
+
+    document =
+      put_in(definition.document, ["paths", "/stock"], %{"get" => %{"responses" => %{}}})
+
+    {:ok, _saved} =
+      ApiDefinition.update(definition, %{document: document},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    # The save's broadcast reaches the page, which sends the reload on to
+    # the tab as a message of its own, which starts the read.
+    _state = :sys.get_state(view.pid)
+    _ = render(view)
+    render_async(view)
+    assert has_element?(view, "#{line}-draft", "changed since 1.0.0")
   end
 
   test "counts each definition's examples; one added elsewhere reaches the count", ctx do

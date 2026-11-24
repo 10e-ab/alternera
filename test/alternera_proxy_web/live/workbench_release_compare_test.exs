@@ -15,6 +15,8 @@ defmodule AlterneraProxyWeb.WorkbenchReleaseCompareTest do
   import AlterneraProxy.TestHelpers
   import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
+  alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Schema
@@ -354,5 +356,97 @@ defmodule AlterneraProxyWeb.WorkbenchReleaseCompareTest do
     ExUnit.CaptureLog.capture_log(fn ->
       assert ReleaseContracts.text(ctx.tenant.id, entry) == :error
     end)
+  end
+
+  defp api!(ctx, name, version) do
+    {:ok, definition} =
+      ApiDefinition.create(
+        %{
+          tenant_id: ctx.tenant.id,
+          name: name,
+          namespace: String.downcase(name),
+          hosts: [@host],
+          base_path: "/" <> String.downcase(name),
+          document: %{
+            "openapi" => "3.1.0",
+            "info" => %{"title" => name, "version" => "1"},
+            "paths" => %{}
+          }
+        },
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    make_active!(ctx, definition, version)
+  end
+
+  defp make_active!(ctx, definition, version) do
+    opts = [actor: ctx.user, tenant: ctx.tenant.id]
+    {:ok, _release} = Versions.release(ctx.tenant.id, definition.id, version, actor: ctx.user)
+    {:ok, definition} = Ash.get(ApiDefinition, definition.id, opts)
+    {:ok, definition} = ApiDefinition.make_active(definition, version, opts)
+    definition
+  end
+
+  test "API versions that differ between two sides are listed", ctx do
+    orders = api!(ctx, "Orders", "3.0.0")
+    billing = api!(ctx, "Billing", "1.2.0")
+    {:ok, with_apis} = Releases.create(ctx.tenant.id, ctx.user, name: "With APIs")
+    assert with_apis.api_versions == %{orders.id => "3.0.0", billing.id => "1.2.0"}
+
+    view = mount_workbench(ctx.conn)
+    p = "#p0-release-compare"
+
+    # From a release that used none: both added.
+    render_hook(view, "open", %{"item" => "release-compare:#{ctx.ready.id}..#{with_apis.id}"})
+    assert has_element?(view, "#{p}-api-version-#{orders.id}[data-status='added']", "3.0.0")
+    assert has_element?(view, "#{p}-api-version-#{billing.id}[data-status='added']", "1.2.0")
+
+    # Saved takes the Active versions: Orders moved on, Billing did not.
+    {:ok, orders} =
+      ApiDefinition.update(orders, %{base_path: "/orders2"},
+        actor: ctx.user,
+        tenant: ctx.tenant.id
+      )
+
+    make_active!(ctx, orders, "3.1.0")
+    view = mount_workbench(ctx.conn)
+    render_hook(view, "open", %{"item" => "release-compare:#{with_apis.id}..saved"})
+
+    assert has_element?(
+             view,
+             "#{p}-api-version-#{orders.id}[data-status='changed']",
+             "3.0.0 → 3.1.0"
+           )
+
+    refute has_element?(view, "#{p}-api-version-#{billing.id}")
+    refute has_element?(view, "#{p}-api-versions-none")
+
+    # Back to a release that used none: both removed.
+    view = mount_workbench(ctx.conn)
+    render_hook(view, "open", %{"item" => "release-compare:#{with_apis.id}..#{ctx.ready.id}"})
+    assert has_element?(view, "#{p}-api-version-#{billing.id}[data-status='removed']", "1.2.0")
+  end
+
+  test "the same API versions on both sides say so", ctx do
+    view = mount_workbench(ctx.conn)
+    render_hook(view, "open", %{"item" => "release-compare:live..#{ctx.ready.id}"})
+    assert has_element?(view, "#p0-release-compare-api-versions-none")
+  end
+
+  test "a release that recorded no API versions has nothing to compare by", ctx do
+    api!(ctx, "Orders", "3.0.0")
+
+    AlterneraProxy.Repo.query!(
+      "UPDATE pipeline_releases SET api_versions = NULL WHERE id = $1",
+      [Ecto.UUID.dump!(ctx.ready.id)]
+    )
+
+    view = mount_workbench(ctx.conn)
+    render_hook(view, "open", %{"item" => "release-compare:#{ctx.ready.id}..saved"})
+
+    assert has_element?(view, "#p0-release-compare-api-versions-unrecorded-from")
+    refute has_element?(view, "#p0-release-compare-api-versions-none")
+    refute has_element?(view, "[id^='p0-release-compare-api-version-']")
   end
 end

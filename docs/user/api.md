@@ -293,9 +293,9 @@ JSON: `GET` the list, `POST` a ready release (`pipeline_ids`, `name`,
 the caller) and `DELETE …/:id` for a ready release.
 `POST …/preview-token` (`hours`, at most 720) answers the token, once,
 and `DELETE …/preview-token` revokes it. `POST …/control` takes
-`release_control` and `require_released_apis` (either may be left out) and
-switches them as the tab's two switches do, release control first; it
-answers both and the active release. Members read and tenant admins
+`release_control` and switches it as the tab's switch does; it answers
+it and the active release. Each release answers `api_versions`, the
+version of each API definition it recorded (`api_definition`, `version`). Members read and tenant admins
 write. Activating and a new token answer an error while the tenant's
 release control is off. `GET …/:id` also answers `variables`, each tenant
 variable the release's pipelines reference with its `status` (`present`,

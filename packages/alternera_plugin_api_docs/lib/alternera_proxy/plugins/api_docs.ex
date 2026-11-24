@@ -304,7 +304,7 @@ defmodule AlterneraProxy.Plugins.ApiDocs do
         required: false,
         configurable: false,
         description:
-          "Which version of each definition the docs show: none shows each one's newest release (a definition with no release is left out), a version range (^1.4, 1.x) the highest release it matches, and draft the definitions as they are stored, which a pipeline release refuses while the tenant requires released API definitions. Under release control, live traffic picks among the releases made before the active pipeline release went live."
+          "Which version of each definition the docs show: none shows each one's newest release (a definition with no release is left out), a version range (^1.4, 1.x) the highest release it matches, and draft the definitions as they are stored, which a pipeline release refuses: it uses released API versions only. Under release control, live traffic picks among the releases made before the active pipeline release went live."
       },
       %{
         key: "try_it_out",

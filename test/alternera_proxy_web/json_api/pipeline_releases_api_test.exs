@@ -60,9 +60,8 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
     |> put_req_header("content-type", "application/vnd.api+json")
   end
 
-  # A step naming an API definition without a version reads its draft,
-  # which a release refuses while released definitions are required
-  # (`ApiDefinitions.DraftLinks`).
+  # A step naming an API definition that has no Active version, which a
+  # release refuses (`ApiDefinitions.DraftLinks`).
   defp draft_linked_pipeline!(ctx) do
     {:ok, _definition} =
       ApiDefinition.create(
@@ -200,7 +199,7 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
       assert conn.status == 403
     end
 
-    test "release control and the released-definitions rule are switched", ctx do
+    test "release control is switched", ctx do
       admin = fn -> key_conn(build_conn(), ctx.tenant, :tenant_admin) end
       control = fn args -> admin.() |> post("#{base(ctx)}/control", body(args)) end
 
@@ -210,20 +209,17 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
       # Turned on again, it releases what is served: the release is active.
       assert %{
                "release_control" => true,
-               "require_released_apis" => true,
                "release" => %{"state" => "active", "name" => "Release control turned on"}
              } =
-               control.(%{release_control: true, require_released_apis: true})
-               |> json_response(201)
-
-      # Leaving one out keeps it; what is already so changes nothing.
-      assert %{"release_control" => true, "require_released_apis" => false} =
-               control.(%{require_released_apis: false}) |> json_response(201)
-
-      assert %{"release_control" => true, "require_released_apis" => false} =
                control.(%{release_control: true}) |> json_response(201)
 
-      assert {:ok, %{release_control: true, release_requires_released_apis: false}} =
+      # What is already so changes nothing; leaving it out keeps it.
+      assert %{"release_control" => true} =
+               control.(%{release_control: true}) |> json_response(201)
+
+      assert %{"release_control" => true} = control.(%{}) |> json_response(201)
+
+      assert {:ok, %{release_control: true}} =
                Ash.get(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
 
       conn =
@@ -234,7 +230,7 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
       assert conn.status == 403
     end
 
-    test "a requirement turned off goes before release control is turned on", ctx do
+    test "turning release control on takes a step whose API has no Active version", ctx do
       control = fn args ->
         build_conn()
         |> key_conn(ctx.tenant, :tenant_admin)
@@ -244,25 +240,14 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
       assert %{"release_control" => false} =
                control.(%{release_control: false}) |> json_response(201)
 
-      {:ok, tenant} = Releases.require_released_apis(ctx.tenant, true, ctx.admin)
-      draft_linked_pipeline!(%{ctx | tenant: tenant})
+      draft_linked_pipeline!(ctx)
 
-      # Still required, the release that turning it on makes is refused.
-      conn = control.(%{release_control: true})
-      assert %{"errors" => [error]} = json_response(conn, 400)
-      assert error["detail"] =~ "api_definition Shop has no version"
+      # It releases what is served; a ready release of it is refused.
+      assert %{"release_control" => true, "release" => %{"state" => "active"}} =
+               control.(%{release_control: true}) |> json_response(201)
 
-      assert {:ok, %{release_control: false}} =
-               Ash.get(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
-
-      # Asked for in one call, the requirement goes first and it is let in.
-      assert %{
-               "release_control" => true,
-               "require_released_apis" => false,
-               "release" => %{"state" => "active"}
-             } =
-               control.(%{release_control: true, require_released_apis: false})
-               |> json_response(201)
+      assert {:error, error} = Releases.create(ctx.tenant.id, ctx.admin)
+      assert Exception.message(error) =~ "Shop has no Active version"
     end
 
     test "a member of another tenant sees nothing", ctx do
@@ -329,8 +314,8 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineReleasesApiTest do
       assert {:ok, %{token: _shown}} = run(:new_release_preview_token, %{}, ctx)
       assert {:ok, %{revoked: true}} = run(:revoke_release_preview_token, %{}, ctx)
 
-      assert {:ok, %{release_control: true, require_released_apis: true}} =
-               run(:set_pipeline_release_control, %{require_released_apis: true}, ctx)
+      assert {:ok, %{release_control: true}} =
+               run(:set_pipeline_release_control, %{release_control: true}, ctx)
     end
 
     test "a write needs a tenant admin", ctx do

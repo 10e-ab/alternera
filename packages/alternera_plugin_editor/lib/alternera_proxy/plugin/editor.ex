@@ -122,10 +122,10 @@ defmodule AlterneraProxy.Plugin.Editor do
       who uploaded a file into a step (`Plugin.Provisional.Files`). Never a
       permission: the application checks that itself.
     * `api_definitions`: the tenant's API definitions, `%{id, name,
-      namespace, base_path, operations, versions, href, open_key}`
-      (`operations` as `"GET /orders/{id}"`, `namespace` the one its
-      schemas are referred to under, `versions` its releases highest
-      first, `href` the page that lists it and `open_key` its Workbench
+      namespace, base_path, operations, versions, active_version, href,
+      open_key}` (`operations` as `"GET /orders/{id}"`, `namespace` the one
+      its schemas are referred to under, `versions` its releases highest
+      first, `active_version` its Active version or nil, `href` the page that lists it and `open_key` its Workbench
       tab, nil without the Workbench), sorted by name, `[]` until they are
       read; only for a plugin that names a definition or has a JSON
       Schema setting. The Validate API and Serve API editors' picker and

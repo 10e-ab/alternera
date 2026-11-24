@@ -101,7 +101,12 @@ this": untick what you want to leave out or keep as it is.
   definition has not got is added, marked imported; one it has is kept,
   and a warning says when the file's differs from it (a release never
   changes). The preview says how many releases are new for each
-  definition. A [release file](#moving-a-release-to-another-environment)
+  definition. In an archive, its Active version comes along too, and is
+  made active on the target once its release is there; if the target has
+  no such release, its Active version stays as it is and the preview
+  says so. A release file leaves the target's Active versions alone: the
+  imported release records the API versions it uses itself.
+  A [release file](#moving-a-release-to-another-environment)
   brings the definitions and schemas its pipelines refer to.
 - **Settings** are listed by group, with each setting whose value
   differs from the target's, old and new. Untick a group to leave it out
@@ -138,7 +143,11 @@ in one environment is what goes live in the next.
    pipeline the target has by id or name is updated, and a new one is
    created, and so are the schemas and API definitions, by name. Live
    traffic on the target keeps reading the ones its active release
-   pinned until this release is activated. The preview warns about a Call whose pipeline is neither in
+   pinned until this release is activated. The release uses the API
+   versions it used on the source: the preview lists them and marks one
+   the target has no release of, which is left out (a pipeline whose
+   step names that API then stops the release from being created).
+   The preview warns about a Call whose pipeline is neither in
    the file nor on the target, a Request, Anypoint MQ or Amazon SQS step
    whose proxy user the target does not have, and an access block that names a proxy user the
    target does not have. Those steps fail when they run, and the block

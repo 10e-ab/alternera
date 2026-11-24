@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
   alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.Cache
   alias AlterneraProxy.Pipelines.CalledExecutions
   alias AlterneraProxy.Pipelines.Flow
@@ -157,9 +158,9 @@ defmodule AlterneraProxy.Pipelines.Engine do
   defp apply_candidates(request, tenant_id, opts) do
     start_time = System.monotonic_time(:microsecond)
 
-    case Pipelines.Releases.preview_pipelines(tenant_id) do
-      {:ok, pipelines} ->
-        prepared = prepared_candidates(pipelines, tenant_id)
+    case Pipelines.Releases.preview_set(tenant_id) do
+      {:ok, pipelines, api_versions} ->
+        prepared = prepared_candidates(pipelines, tenant_id, api_versions)
         targets = Pipelines.Releases.call_targets(prepared, tenant_id)
         request = Map.put(request, :pipeline_call_targets, targets)
 
@@ -197,13 +198,16 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # prepared again here too.
   @row_hash_range 4_294_967_296
 
-  defp prepared_candidates(pipelines, tenant_id) do
+  # `api_versions`: those a preview aimed at a ready release reads, nil
+  # for the Draft (`Releases.preview_set/1`); the rows prepared for other
+  # versions are prepared again.
+  defp prepared_candidates(pipelines, tenant_id, api_versions) do
     key = {tenant_id, :candidates_prepared}
 
     known =
       case :ets.lookup(:pipelines_cache, key) do
-        [{^key, map}] -> map
-        [] -> %{}
+        [{^key, {^api_versions, map}}] -> map
+        _other -> %{}
       end
 
     rows = Enum.map(pipelines, &{&1, candidate_row(&1)})
@@ -212,7 +216,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
       Enum.map(rows, fn {pipeline, row} ->
         case Map.fetch(known, row) do
           {:ok, prepared} -> {row, prepared, :known}
-          :error -> {row, compile_pipeline(pipeline, :newest, lookup), :new}
+          :error -> {row, compile_pipeline(pipeline, :newest, lookup, api_versions), :new}
         end
       end)
     end
@@ -228,7 +232,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
     if Enum.any?(entries, &(elem(&1, 2) == :new)) or length(entries) != map_size(known) do
       :ets.insert(
         :pipelines_cache,
-        {key, Map.new(entries, fn {row, prepared, _} -> {row, prepared} end)}
+        {key, {api_versions, Map.new(entries, fn {row, prepared, _} -> {row, prepared} end)}}
       )
     end
 
@@ -749,8 +753,17 @@ defmodule AlterneraProxy.Pipelines.Engine do
     with {:ok, pipelines} <- fetch_pipelines_inline(tenant_id) do
       # The registry's bodies read once for the whole list, and only when a
       # step names one (`SchemaRegistry.with_snapshot/3`).
+      # The API versions live traffic reads, read once for the whole list
+      # (`ApiDefinitions.ApiVersions.live/1`); a failed read (logged) leaves
+      # each step to read them itself.
+      api_versions =
+        case ApiVersions.live(tenant_id) do
+          {:ok, versions} -> versions
+          :error -> :unset
+        end
+
       SchemaRegistry.with_snapshot(tenant_id, :live, fn lookup ->
-        {:ok, Enum.map(pipelines, &compile_pipeline(&1, :live, lookup))}
+        {:ok, Enum.map(pipelines, &compile_pipeline(&1, :live, lookup, api_versions))}
       end)
     end
   end
@@ -1128,7 +1141,12 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # `:live` for the list everyone gets, `:newest` for preview traffic.
   # `lookup`, when given, is those bodies read ahead for a whole list
   # (`SchemaRegistry.with_snapshot/3`).
-  defp compile_pipeline(pipeline, schemas, lookup) do
+  # `api_versions`: the API versions a step with no version of its own
+  # reads (`ApiDefinitions.ApiVersions`), read once for the list: for
+  # `:live` what live traffic reads, for `:newest` those a ready release
+  # aimed at by the preview recorded; nil for none. `:unset` leaves each
+  # step to read them.
+  defp compile_pipeline(pipeline, schemas, lookup, api_versions) do
     identity =
       %{
         tenant_id: pipeline.tenant_id,
@@ -1137,6 +1155,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
         schemas: schemas
       }
       |> then(&if(lookup, do: Map.put(&1, :schema_lookup, lookup), else: &1))
+      |> then(&if(api_versions == :unset, do: &1, else: Map.put(&1, :api_versions, api_versions)))
 
     pipeline
     |> Map.from_struct()

@@ -268,7 +268,10 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ValidateApiStepTest do
       settings = %{"api_definition" => "Shop"}
 
       fits = run(ctx, settings, "https://#{@host}/v1/orders?dry=true", ~s({"sku":"a"}))
-      assert fits =~ ~s(summary: %{operation: "POST /orders", validated: true})
+
+      assert fits =~
+               ~s(summary: %{operation: "POST /orders", validated: true, api_version: "draft"})
+
       refute fits =~ ~s(type: "validation")
 
       body = run(ctx, settings, "https://#{@host}/v1/orders", "{}")
@@ -309,7 +312,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ValidateApiStepTest do
       settings = %{"api_definition" => "Pets"}
 
       fits = run(ctx, settings, "https://#{@host}/v1/pets", ~s({"name":"Rex"}))
-      assert fits =~ ~s(summary: %{operation: "POST /pets", validated: true})
+
+      assert fits =~
+               ~s(summary: %{operation: "POST /pets", validated: true, api_version: "draft"})
 
       missing = run(ctx, settings, "https://#{@host}/v1/pets", ~s({"id":"p1"}))
       assert missing =~ ~s(type: "validation")

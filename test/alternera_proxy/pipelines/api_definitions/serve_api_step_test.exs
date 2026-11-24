@@ -152,6 +152,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ServeApiStepTest do
 
     assert ServeApi.describe(%{"api_definition" => "Shop", "api_definition_version" => "^1.0"}) ==
              "Answers with API definition Shop ^1.0 as JSON"
+
+    assert ServeApi.describe(%{"api_definition" => "Shop"}) ==
+             "Answers with API definition Shop (Active version) as JSON"
   end
 
   test "a yaml step answers with the proxy's YAML", ctx do

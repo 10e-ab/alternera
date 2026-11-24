@@ -45,9 +45,9 @@ leaves out a definition that has none yet; a version range such as `^1`
 shows the highest release that matches (see
 [Version ranges](api-definitions.md#version-ranges)); `draft` shows the
 definitions as they are stored, which suits a test site. A pipeline
-release refuses `draft` while the tenant requires released API
-definitions. With release control on, live traffic picks among the
-releases that existed when the active pipeline release went live.
+release refuses `draft`: it uses released API versions only. With
+release control on, live traffic picks among the releases that existed
+when the active pipeline release went live.
 
 **Try it out** (`try_it_out`, on by default) lets a reader fill in a
 request on the page and send it. It goes to the definition's servers, or

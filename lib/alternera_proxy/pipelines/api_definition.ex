@@ -18,6 +18,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
   `*.suffix`, as a pipeline's host pattern takes); one of the two, not
   both. A site deleted since leaves the definition with no hosts.
 
+  `active_version` is one of its releases (`ApiDefinitionRelease`), set
+  with `make_active` (`ApiDefinitions.ActiveVersion` checks it exists): the
+  version a pipeline release takes and records (`api_versions`), and what
+  live traffic reads without release control. A step that names the
+  definition with no version follows it; preview traffic and pipeline tests
+  read the definition as stored, the Draft (`ApiDefinitions.StepSettings`).
+
   A Validate API definition step names a definition by `name`; a delete
   or a rename is refused while a stored pipeline's step names it
   (`ApiDefinitions.NotInUse`).
@@ -153,6 +160,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
     # inserts with this or turns a schema library into the new API.
     define :insert, action: :create
     define :update
+    define :make_active, args: [:active_version]
     define :destroy
   end
 
@@ -232,6 +240,24 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
       validate {ApiDefinitions.NotInUse, []}, before_action?: true
       change {LockedSave, versioned: @versioned_attributes, noun: "API definition"}
       change before_action(&ApiDefinitions.record_schema_revisions/2)
+      change after_transaction(&__MODULE__.saved/3)
+    end
+
+    update :make_active do
+      description "Makes one of the definition's releases its Active version: what the next " <>
+                    "pipeline release takes, and without release control what live traffic " <>
+                    "checks against."
+
+      accept [:active_version]
+      require_atomic? false
+      change &ApiDefinitions.ActiveVersion.trim/2
+      # Not a save of the definition: `updated_at` stays, so an editor open
+      # on it elsewhere keeps its Save (`expected_updated_at`).
+      change fn changeset, _context ->
+        Ash.Changeset.force_change_attribute(changeset, :updated_at, changeset.data.updated_at)
+      end
+
+      validate {ApiDefinitions.ActiveVersion, []}, before_action?: true
       change after_transaction(&__MODULE__.saved/3)
     end
 
@@ -349,6 +375,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinition do
 
       description "The OpenAPI 3.1 document, its schemas referred to as registry:<name>; at " <>
                     "most #{@max_document_bytes} bytes as JSON."
+    end
+
+    attribute :active_version, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 40
+
+      description "The Active version: one of the definition's releases, exactly (3.0.1). " <>
+                    "A step that names the definition and no version reads it on live " <>
+                    "traffic: through the active pipeline release, which recorded it, under " <>
+                    "release control; at once without. Nil until a release is made active."
     end
 
     attribute :schema_revisions, :map do

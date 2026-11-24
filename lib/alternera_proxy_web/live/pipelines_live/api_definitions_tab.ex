@@ -25,11 +25,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       (`PipelinesLive.ApiDefinitionComponents`); "-" for a library, "…"
       until it is read and "?" when it could not be;
     * **Version**, from the `md` width up: the highest released version
-      and the revision, or the revision alone before a release;
+      and the revision, or the revision alone before a release, and under
+      them its Draft, Active and Live versions, one per line
+      (`ApiVersions.overview/1`): Draft changed since the Active version,
+      the same as it, or `—` without one; Active (`none` without one);
+      Live (`—` when live traffic reads no release); and under release
+      control, while the Active version is not the Live one, that it goes
+      live with the next pipeline release;
     * **Updated**, on a wide window only.
 
   The list never waits for the last two: once it is read, one task
-  (`:releases`) reads the tenant's releases in one query
+  (`:api_versions`) reads the versions, another (`:releases`) the
+  tenant's releases in one query
   (`newest_releases/3`: the fields the list shows, not the pinned
   documents) and another (`:drifts`) makes the drift report
   (`ApiDefinitions.Drift.report/2`, the saved side, kept as
@@ -145,6 +152,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Pipelines.ApiDefinitionRelease
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
@@ -200,6 +208,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
      # (`{definition id, operation key}` => example id).
      |> assign(:open_operations, %{})
      |> assign(:selected_examples, %{})
+     # Each definition's Draft, Active and Live (`ApiVersions.overview/1`)
+     # by its id: `:pending` until the `:api_versions` task brings them,
+     # `:unknown` when they could not be read.
+     |> assign(:api_versions, :pending)
+     |> assign(:release_control?, false)
      |> assign(:loose_schemas, [])
      |> assign(:sites, [])
      |> assign(:error, nil)
@@ -526,6 +539,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       |> assign(:definitions, [])
       |> assign(:schemas_by_namespace, %{})
       |> assign(:example_counts, %{})
+      |> assign(:api_versions, %{})
+      |> assign(:release_control?, false)
       |> assign(:loose_schemas, [])
       |> assign(:sites, [])
       |> forget_gone()
@@ -554,6 +569,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     |> assign_example_counts()
     |> assign(:sites, ApiDefinitionForm.sites(tenant_id, user))
     |> forget_gone()
+    |> load_api_versions()
     |> load_releases()
     |> load_drifts()
     |> reload_details()
@@ -780,6 +796,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       {:ok, rows} -> rows
       :error -> :error
     end
+  end
+
+  # Every definition's Draft, Active and Live, read once per load in a
+  # task (`:api_versions`); a second read drops the first one's result.
+  # What was shown stays until the new ones arrive.
+  defp load_api_versions(%{assigns: %{definitions: []}} = socket),
+    do: assign(socket, :release_control?, Releases.control?(socket.assigns.tenant_id))
+
+  defp load_api_versions(socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    socket
+    |> assign(:release_control?, Releases.control?(tenant_id))
+    |> start_async(:api_versions, fn -> ApiVersions.overview(tenant_id) end)
   end
 
   # How many examples each definition has, by its id, counted in the
@@ -1011,6 +1041,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
         Logger.info("#{@log} From traffic finished after its dialog closed; nothing created")
         {:noreply, socket}
     end
+  end
+
+  # The list's Draft, Active and Live versions.
+  def handle_async(:api_versions, {:ok, {:ok, rows}}, socket),
+    do: {:noreply, assign(socket, :api_versions, Map.new(rows, &{&1.id, &1}))}
+
+  # Logged by `overview/1`.
+  def handle_async(:api_versions, {:ok, :error}, socket) do
+    Logger.warning("#{@log} API versions of tenant #{socket.assigns.tenant_id} not shown")
+    {:noreply, assign(socket, :api_versions, :unknown)}
+  end
+
+  def handle_async(:api_versions, {:exit, reason}, socket) do
+    Logger.error(
+      "#{@log} API versions of tenant #{socket.assigns.tenant_id} stopped: #{inspect(reason)}"
+    )
+
+    {:noreply, assign(socket, :api_versions, :unknown)}
   end
 
   # The list's releases.
@@ -1473,6 +1521,75 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
 
   ## Render
 
+  # A definition's versions, one per line: Active, Live and Draft (whether
+  # it changed since the Active version), and under release control a note
+  # while Active has not gone live yet.
+  attr :id, :string, required: true
+  attr :versions, :any, required: true, doc: "an `ApiVersions.row()`, nil, :pending or :unknown"
+  attr :release_control?, :boolean, required: true
+
+  defp definition_versions(%{versions: :unknown} = assigns) do
+    ~H"""
+    <span id={@id} class="text-xs text-gray-500 dark:text-gray-300">Could not be read</span>
+    """
+  end
+
+  defp definition_versions(%{versions: :pending} = assigns) do
+    ~H"""
+    <span id={@id} class="text-xs text-gray-500 dark:text-gray-300" title="Being read">…</span>
+    """
+  end
+
+  defp definition_versions(%{versions: nil} = assigns) do
+    ~H"""
+    <span id={@id} class="text-xs text-gray-500 dark:text-gray-300">—</span>
+    """
+  end
+
+  defp definition_versions(assigns) do
+    %{active: active, live: live} = assigns.versions
+
+    assigns =
+      assign(assigns,
+        active: active,
+        live: live,
+        draft: draft_text(assigns.versions),
+        pending?: assigns.release_control? and not is_nil(active) and active != live
+      )
+
+    ~H"""
+    <div id={@id} class="text-xs text-gray-700 dark:text-gray-200 space-y-0.5">
+      <div id={"#{@id}-active"}>
+        <span class="text-gray-500 dark:text-gray-300">Active</span>
+        <span class="font-mono">{@active || "none"}</span>
+      </div>
+      <div id={"#{@id}-live"}>
+        <span class="text-gray-500 dark:text-gray-300">Live</span>
+        <span class="font-mono">{@live || "—"}</span>
+      </div>
+      <div id={"#{@id}-draft"}>
+        <span class="text-gray-500 dark:text-gray-300">Draft</span> {@draft}
+      </div>
+      <div
+        :if={@pending?}
+        id={"#{@id}-pending"}
+        class="text-amber-700 dark:text-amber-400"
+      >
+        {@active} goes live with the next pipeline release
+      </div>
+    </div>
+    """
+  end
+
+  defp api_versions(:unknown, _id), do: :unknown
+  defp api_versions(:pending, _id), do: :pending
+  defp api_versions(versions, id), do: Map.get(versions, id)
+
+  defp draft_text(%{active: nil}), do: "—"
+  defp draft_text(%{draft_changed: true, active: active}), do: "changed since #{active}"
+  defp draft_text(%{draft_changed: false, active: active}), do: "same as #{active}"
+  defp draft_text(%{draft_changed: nil}), do: "unknown"
+
   @impl true
   def render(assigns) do
     ~H"""
@@ -1743,11 +1860,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
                 drift={ApiDefinitionDrifts.get(@drifts, definition.id)}
               />
             </:col>
-            <:col :let={definition} label="Version" class="hidden md:block w-28">
+            <:col :let={definition} label="Version" class="hidden md:block w-40">
               <.version_cell
                 id={"pipelines-api-revision-#{definition.id}"}
                 definition={definition}
                 release={Map.get(@releases, definition.id, :pending)}
+              />
+              <.definition_versions
+                id={"pipelines-api-versions-#{definition.id}"}
+                versions={api_versions(@api_versions, definition.id)}
+                release_control?={@release_control?}
               />
             </:col>
             <:col

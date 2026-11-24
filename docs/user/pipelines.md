@@ -4831,14 +4831,15 @@ version, three numbers such as `1.4.0` (major, minor, patch): the next
 minor version is filled in, **Patch**, **Minor** and **Major** fill in the
 others, and a version is used once. The release made when release
 control is turned on, and a rollback, have none.
-A pipeline that uses an
-[API definition](api-definitions.md#releases-and-pipeline-releases) or a
-stored schema without a version range reads it as stored when the release
-is made; a box above the button lists those steps among the ticked
-pipelines. With **Require released API definitions** on (the switch under
-**Release control**) such a release is refused instead, and so are
-turning release control on and activating a ready release that holds
-one; the refusal lists them. When a chosen
+A release takes the Active version of every
+[API definition](api-definitions.md#draft-active-and-live) and keeps it;
+the form lists those versions beside the ones live now, and warns when a
+definition's draft has changes its Active version does not. A release is
+refused while a ticked pipeline names a definition with no Active
+version, or has a step that reads a definition's `draft`; a box above the
+button lists those steps, and activating a ready release that holds one
+is refused too. A stored schema without a version range is read as
+stored when the release is made. When a chosen
 pipeline calls one you did not choose, **Calls outside this release**
 names it and **Add to this release** takes it in at its saved revision;
 left out, the call runs whatever is live when the release is activated.
@@ -4978,8 +4979,8 @@ was released.
 A program does the same through the [API](api.md)
 (`/tenants/:tenant_id/pipeline-releases`) or the [MCP
 tools](mcp.md#tools), with this tab's roles: list, create, activate,
-export, delete, the preview token and the two switches, **Release
-control** and **Require released API definitions**, so a tenant built by a
+export, delete, the preview token and the **Release control** switch,
+so a tenant built by a
 script can end with a release live. Turning release control on that way
 releases what is served, as the switch here does.
 

@@ -42,8 +42,10 @@ The save check (`StepSettings.step_errors/3`) takes each listed name as
 it takes a `:document` field's: the name must exist, and a range must
 match one of its releases (`*` included, so a listed definition with no
 release is refused). With none listed only the version's form is
-checked. `draft_links/1` names a `draft` step, with every definition or
-per listed name, `used_by/2` the steps that list a definition, and
+checked. `links/1` gives one link per listed name, or `:all` when none
+is listed, its version `*` when the step gives none: a pipeline release
+(`DraftLinks.of/3`) then refuses only `draft`, not a missing Active
+version, since the step reads the newest release. `used_by/2` the steps that list a definition, and
 `named_definitions/1` the listed names alone: a release file of a
 pipeline whose step shows every definition carries none of them.
 

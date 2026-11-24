@@ -554,12 +554,16 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       key = {ctx.tenant.id, :candidates_prepared}
 
       assert {:ok, _seen, [_]} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
-      assert [{^key, prepared}] = :ets.lookup(:pipelines_cache, key)
+      assert [{^key, {nil, prepared}}] = :ets.lookup(:pipelines_cache, key)
       assert [{{id, _stamp, _hash} = row, _pipeline}] = Map.to_list(prepared)
       assert id == ctx.pipeline.id
 
       # The next request takes the prepared form as it is kept.
-      :ets.insert(:pipelines_cache, {key, Map.update!(prepared, row, &Map.put(&1, :probe, true))})
+      :ets.insert(
+        :pipelines_cache,
+        {key, {nil, Map.update!(prepared, row, &Map.put(&1, :probe, true))}}
+      )
+
       assert {:ok, _seen, [again]} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
       assert Map.get(again, :probe) == true
 
@@ -568,7 +572,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       assert {:ok, _seen, [fresh]} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
       assert fresh.revision == saved.revision
       refute Map.has_key?(fresh, :probe)
-      assert [{^key, after_save}] = :ets.lookup(:pipelines_cache, key)
+      assert [{^key, {nil, after_save}}] = :ets.lookup(:pipelines_cache, key)
       assert map_size(after_save) == 1
       refute Map.has_key?(after_save, row)
 

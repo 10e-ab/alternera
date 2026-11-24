@@ -132,12 +132,10 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
     end
 
     action :api_set_control, :map do
-      description "Switch release control and whether a release needs released API " <>
-                    "definitions; either may be left out. Turning release control on " <>
-                    "releases what is served, so traffic does not change."
+      description "Switch release control. Turning it on releases what is served, so " <>
+                    "traffic does not change."
 
       argument :release_control, :boolean
-      argument :require_released_apis, :boolean
       run fn input, context -> ReleaseApi.set_control(input.arguments, context) end
     end
 
@@ -164,6 +162,12 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
       argument :triggers, :map do
         description "The triggers it holds, pipeline id => documents, in place of the ones " <>
                       "saved (an imported release's)."
+      end
+
+      argument :api_versions, :map do
+        description "The API versions it records, API definition id => an exact release " <>
+                      "version, in place of each definition's Active version (an imported " <>
+                      "release's, as its file recorded them)."
       end
 
       change {AlterneraProxy.Pipelines.Changes.ApplyRelease, activate?: false}
@@ -342,6 +346,15 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
       description "Every API definition of the tenant when it was made: definition id => " <>
                     "revision (`ApiDefinitions`), what release control serves while it is " <>
                     "active. Nil for a release made before definitions were pinned."
+    end
+
+    attribute :api_versions, :map do
+      public? true
+
+      description "The API versions it uses: API definition id => the exact release version " <>
+                    "(3.0.1), each definition's Active version when the release was made " <>
+                    "(a rollback's those of the release it goes back to). Live traffic reads " <>
+                    "them while it is active (`ApiDefinitions.StepSettings`)."
     end
 
     attribute :api_releases_as_of, :utc_datetime_usec do

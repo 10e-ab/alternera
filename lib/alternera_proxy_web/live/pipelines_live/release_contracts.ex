@@ -15,9 +15,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseContracts do
   Each schema or definition whose revision differs between the sides is
   one entry: added, changed or leaving, with both revisions. Its text diff
   is read on demand from the kept versions (`text/2`).
+
+  The API versions the sides use, which a step with no version of its own
+  reads, are compared apart (`api_versions/3`).
   """
 
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxyWeb.DiffHelper
@@ -82,6 +86,68 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseContracts do
          {:ok, new} <- source(tenant_id, entry, entry.to_revision) do
       {:ok, DiffHelper.numbered_diff(old, new)}
     end
+  end
+
+  @type api_version_entry :: %{
+          id: String.t(),
+          name: String.t(),
+          status: :added | :changed | :removed,
+          from: String.t() | nil,
+          to: String.t() | nil
+        }
+
+  @doc """
+  The API versions the sides use (`ApiDefinitions.ApiVersions`), compared:
+  `%{entries: [api_version_entry], unrecorded: %{from: boolean, to:
+  boolean}}`, or nil when either side's cannot be read (logged). Live uses
+  what live traffic reads (`ApiVersions.live/1`); Saved and a selection of
+  pipelines the Active versions, which releasing them would record; a
+  release what it recorded. A side that recorded none (a release made
+  before versions were recorded, or live traffic under such a release) is
+  `unrecorded`, and then there are no entries.
+  """
+  @spec api_versions(String.t(), term(), term()) ::
+          %{entries: [api_version_entry()], unrecorded: %{from: boolean(), to: boolean()}}
+          | nil
+  def api_versions(tenant_id, from, to) do
+    with {:ok, old} <- versions(tenant_id, from),
+         {:ok, new} <- versions(tenant_id, to),
+         {:ok, names} <- ApiVersions.names(tenant_id) do
+      unrecorded = %{from: is_nil(old), to: is_nil(new)}
+
+      entries =
+        if unrecorded.from or unrecorded.to,
+          do: [],
+          else: version_entries(old, new, names)
+
+      %{entries: entries, unrecorded: unrecorded}
+    else
+      # Logged by `ApiVersions`.
+      :error -> nil
+    end
+  end
+
+  defp versions(tenant_id, :live), do: ApiVersions.live(tenant_id)
+  defp versions(_tenant_id, %PipelineRelease{api_versions: versions}), do: {:ok, versions}
+  defp versions(tenant_id, _saved_or_selected), do: ApiVersions.active(tenant_id)
+
+  defp version_entries(old, new, names) do
+    old
+    |> Map.keys()
+    |> Enum.concat(Map.keys(new))
+    |> Enum.uniq()
+    |> Enum.flat_map(fn id ->
+      case {old[id], new[id]} do
+        {same, same} -> []
+        {nil, to} -> [{id, :added, nil, to}]
+        {from, nil} -> [{id, :removed, from, nil}]
+        {from, to} -> [{id, :changed, from, to}]
+      end
+    end)
+    |> Enum.map(fn {id, status, from, to} ->
+      %{id: id, name: Map.get(names, id, id), status: status, from: from, to: to}
+    end)
+    |> Enum.sort_by(& &1.name)
   end
 
   # ---- Pins -----------------------------------------------------------------

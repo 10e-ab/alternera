@@ -34,6 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Semver
@@ -66,7 +67,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
      |> assign(:refusal, nil)
      |> assign(:control_refusal, nil)
      |> assign(:draft_links, %{})
-     |> assign(:draft_links_of, nil)}
+     |> assign(:draft_links_of, nil)
+     |> assign(:api_overview, [])
+     |> assign(:api_names, %{})}
   end
 
   @impl true
@@ -149,32 +152,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
               if @tenant.release_control and @unreleased != [],
                 do: "Everything saved goes live now, unreleased changes included. Turn it off?"
             }
-          />
-        </div>
-        <div class="p-4 flex items-center justify-between gap-4">
-          <div>
-            <div
-              id="pipelines-releases-require-apis-label"
-              class="text-sm font-medium text-gray-900 dark:text-gray-100"
-            >
-              Require released API definitions
-            </div>
-            <p class="text-xs text-gray-500 dark:text-gray-300">
-              {if @tenant.release_requires_released_apis,
-                do:
-                  "A release refuses a step that reads an API definition or schema with no version.",
-                else:
-                  "A step with no version reads the API definition or schema as stored when the release is made."}
-            </p>
-          </div>
-          <.switch_button
-            id="pipelines-releases-require-apis"
-            aria-labelledby="pipelines-releases-require-apis-label"
-            checked={@tenant.release_requires_released_apis}
-            disabled={!@can_write}
-            phx-click="toggle_requires_released_apis"
-            phx-value-on={to_string(!@tenant.release_requires_released_apis)}
-            phx-target={@myself}
           />
         </div>
       </div>
@@ -277,21 +254,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             <.callout
               :if={draft_links != []}
               id="pipelines-releases-draft-links"
-              kind={if(@tenant.release_requires_released_apis, do: :warning, else: :info)}
+              kind={:warning}
             >
-              <:title>
-                {if @tenant.release_requires_released_apis,
-                  do: "A release of these is refused: steps read an unreleased API definition",
-                  else: "Steps that read a stored API definition"}
-              </:title>
+              <:title>A release of these is refused: steps read no released API version</:title>
               <ul class="list-disc pl-5">
                 <li :for={link <- draft_links}>{link}</li>
               </ul>
               <p class="mt-1">
-                {if @tenant.release_requires_released_apis,
-                  do: "Give each a version range, or turn off Require released API definitions.",
-                  else:
-                    "A release pins the definition as stored when it is made; one added to a ready release reads what that release pinned. Give them a version range to read a release instead."}
+                A release uses released API versions only. Release the API and make a version active, or leave the step's version empty to follow the Active version.
+              </p>
+            </.callout>
+            <div
+              :if={api_rows(@api_overview) != []}
+              id="pipelines-releases-api-versions"
+              class="text-sm"
+            >
+              <div class="font-medium text-gray-900 dark:text-gray-100">
+                API versions this release uses
+              </div>
+              <ul class="mt-1 space-y-0.5 text-gray-700 dark:text-gray-200">
+                <li
+                  :for={row <- api_rows(@api_overview)}
+                  id={"pipelines-releases-api-version-#{row.id}"}
+                >
+                  {api_row_text(row)}
+                </li>
+              </ul>
+            </div>
+            <% drafts = Enum.filter(api_rows(@api_overview), &(&1.active && &1.draft_changed)) %>
+            <.callout :if={drafts != []} id="pipelines-releases-api-drafts" kind={:warning}>
+              <:title>Draft changes this release leaves out</:title>
+              <p :for={row <- drafts} id={"pipelines-releases-api-draft-#{row.id}"}>
+                {row.name}: the draft has changes that are not in {row.active}. This release will not include them.
               </p>
             </.callout>
             <.callout :if={@refusal} id="pipelines-releases-refusal" kind={:error}>
@@ -561,6 +555,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                 >
                   imported
                 </span>
+                <div
+                  :if={release.api_versions not in [nil, %{}]}
+                  id={"release-apis-#{release.id}"}
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  APIs: {api_versions_text(release, @api_names)}
+                </div>
               </td>
               <td id={"release-status-#{release.id}"}>
                 <.alternera_badge :if={status(release, @current_id) == :ready} color="blue">
@@ -662,7 +663,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                   phx-click="roll_back"
                   phx-value-id={release.id}
                   phx-target={@myself}
-                  data-confirm={"Everyone goes back to #{ref(release)}. Roll back?"}
+                  data-confirm={roll_back_confirm(release, @api_names)}
                   class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
                 >
                   Roll back
@@ -763,34 +764,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             socket,
             :control_refusal,
             refusal("Release control could not be changed", message)
-          )
-      end
-    end)
-  end
-
-  def handle_event("toggle_requires_released_apis", params, socket) do
-    with_write(socket, "change whether releases require released API definitions", fn socket ->
-      %{tenant_id: tenant_id, current_user: user} = socket.assigns
-      on = wanted(params, !socket.assigns.tenant.release_requires_released_apis)
-
-      result =
-        case read_tenant(tenant_id, user) do
-          nil -> {:error, "the tenant could not be read"}
-          %{release_requires_released_apis: ^on} = tenant -> {:ok, tenant}
-          tenant -> Releases.require_released_apis(tenant, on, user)
-        end
-
-      case result do
-        {:ok, _tenant} ->
-          socket |> assign(:control_refusal, nil) |> load()
-
-        {:error, error} ->
-          {_version, message} = refusal_messages(error)
-
-          assign(
-            socket,
-            :control_refusal,
-            refusal("Could not change whether releases require released API definitions", message)
           )
       end
     end)
@@ -931,7 +904,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             "The release could not be activated: " <> Transfer.clash_text(clashes)
           )
 
-        # A draft link refused under Require released API definitions, or
+        # A draft link refused (a release uses released API versions), or
         # another check of the release: its reason, as Create release says.
         {:error, %Ash.Error.Invalid{} = error} ->
           {_version, message} = refusal_messages(error)
@@ -1103,8 +1076,57 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     |> assign(:proxy_users_licensed, Licensing.feature_enabled?(:compiled_proxy_users))
     |> assign(:proxy_users, proxy_users(tenant_id, user))
     |> assign(:workbench?, Workbench.enabled?())
+    |> assign_api_overview(tenant_id)
     |> assign_draft_links(tenant, unreleased)
   end
+
+  # Every API's Active and Live version, and whether its draft holds
+  # changes the Active one does not (`ApiVersions.overview/1`): the versions
+  # a new release takes, and the names the releases' recorded versions are
+  # shown by. Read when the tab loads, and again after each change it makes.
+  defp assign_api_overview(socket, tenant_id) do
+    case ApiVersions.overview(tenant_id) do
+      {:ok, rows} ->
+        socket
+        |> assign(:api_overview, rows)
+        |> assign(:api_names, Map.new(rows, &{&1.id, &1.name}))
+
+      # Logged by `overview/1`.
+      :error ->
+        socket |> assign(:api_overview, []) |> assign(:api_names, %{})
+    end
+  end
+
+  # The APIs a new release would record or that live traffic reads.
+  defp api_rows(overview), do: Enum.filter(overview, &(&1.active || &1.live))
+
+  defp api_row_text(%{name: name, active: nil, live: live}),
+    do: "#{name}: no Active version (live now: #{live})"
+
+  defp api_row_text(%{name: name, active: active, live: active}),
+    do: "#{name} #{active} (live now)"
+
+  defp api_row_text(%{name: name, active: active, live: nil}),
+    do: "#{name} #{active} (none live now)"
+
+  defp api_row_text(%{name: name, active: active, live: live}),
+    do: "#{name} #{active} (live now: #{live})"
+
+  # A release's recorded API versions in a line, by name.
+  defp api_versions_text(release, names) do
+    release.api_versions
+    |> ApiVersions.named(names)
+    |> Enum.map_join(", ", &"#{&1.api_definition} #{&1.version}")
+  end
+
+  defp roll_back_confirm(%{api_versions: versions} = release, _names)
+       when versions in [nil, %{}],
+       do: "Everyone goes back to #{ref(release)}. Roll back?"
+
+  defp roll_back_confirm(release, names),
+    do:
+      "Everyone goes back to #{ref(release)} and its API versions: " <>
+        "#{api_versions_text(release, names)}. Roll back?"
 
   # What the unreleased pipelines read from a draft API definition or
   # schema (`DraftLinks.by_pipeline/2`), told before a release is made. Read
@@ -1113,17 +1135,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   defp assign_draft_links(socket, %Tenant{release_control: true, id: tenant_id}, unreleased) do
     set = Map.new(unreleased, &{&1.id, &1.revision})
 
-    if socket.assigns.draft_links_of == set do
+    # The Active versions decide what is refused too: one made active
+    # since lifts a refusal.
+    key = {set, Map.new(socket.assigns.api_overview, &{&1.id, &1.active})}
+
+    if socket.assigns.draft_links_of == key do
       socket
     else
       socket
-      |> assign(:draft_links, DraftLinks.by_pipeline(tenant_id, set))
-      |> assign(:draft_links_of, set)
+      |> assign(:draft_links, draft_links(tenant_id, set))
+      |> assign(:draft_links_of, key)
     end
   end
 
   defp assign_draft_links(socket, _tenant, _unreleased),
     do: socket |> assign(:draft_links, %{}) |> assign(:draft_links_of, nil)
+
+  defp draft_links(tenant_id, set) do
+    case DraftLinks.by_pipeline(tenant_id, set) do
+      {:ok, by_pipeline} ->
+        by_pipeline
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ReleasesTab] the API links of tenant #{tenant_id}'s unreleased pipelines " <>
+            "could not be checked: #{inspect(reason)}"
+        )
+
+        %{}
+    end
+  end
 
   # The ticked pipelines' draft links, in the order of the list.
   defp chosen_draft_links(by_pipeline, unreleased, chosen) do

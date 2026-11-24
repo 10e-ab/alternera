@@ -573,18 +573,15 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     "status", "headers", "body" on a response. It fails with type
     validation (error.status 400 on a request, 404/405 as above, 502 on a
     response). A definition a step names cannot be deleted or renamed.
-    Live traffic under release control reads the definition's
-    released revision. Optional: "on_invalid": "fail" (default) |
+    Which version it checks against: see serve_api. Optional: "on_invalid": "fail" (default) |
     "continue" and a To list, "targets": [{"output": "valid" | "errors",
     "to": <location>}...], as for validate. Drift counts the body and
     responses the step checks as agreeing with that definition.
     """,
     "serve_api" => """
-    settings: {"api_definition": "<name>", "api_definition_version": "^1.4",
-               "format": "json" | "yaml"}. Answers the request with one of
-    the tenant's API definitions (list_api_definitions) at the release the
-    version range picks ("draft", or none, the stored definition, which a
-    pipeline release refuses): its whole OpenAPI document with every registry
+    settings: {"api_definition": "<name>", "format": "json" | "yaml"}.
+    Answers the request with one of the tenant's API definitions
+    (list_api_definitions): its whole OpenAPI document with every registry
     schema it refers to under components.schemas and its base path as
     servers, status 200, Content-Type application/json (default) or
     application/yaml. Before only: it answers instead of the upstream. Put
@@ -592,6 +589,13 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     document should have. A save refuses a name the tenant has none of; a
     definition a step names cannot be deleted or renamed. Drift does not
     list the pipeline as undocumented.
+    Version (here and in validate_api): name the API and give no version.
+    Live traffic reads its Active version (make_api_definition_version_active;
+    under release control the one the active pipeline release recorded),
+    preview traffic and pipeline tests the stored draft. A pipeline release
+    is refused while a step names an API with no Active version.
+    "api_definition_version" is a rare override pinning one step: an exact
+    release or a range ("^1.4"); "draft" is refused by a release.
     """,
     "api_docs" => """
     settings: {"api_definitions": ["<name>"...] (none for every one),

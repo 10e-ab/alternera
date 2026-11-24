@@ -386,4 +386,92 @@ defmodule AlterneraProxy.ExportImport.ReleaseClosureExportTest do
     assert {:error, {:schemas_unreadable, ["orders/Order"]}} =
              Exporter.export_release(release, :unmasked)
   end
+
+  describe "API versions" do
+    setup ctx do
+      schema!(ctx.dev, "shop/Order", %{"type" => "object"})
+      definition = definition!(ctx)
+      {:ok, _two} = Versions.release(ctx.dev.id, definition.id, "2.0.0", actor: ctx.dev_user)
+
+      {:ok, definition} =
+        ApiDefinition.make_active(definition, "1.0.0", authorize?: false, tenant: ctx.dev.id)
+
+      # The step names the API and no version: it follows the recorded one.
+      pipeline!(ctx.dev, ctx.dev_user, %{
+        "plugin" => "validate_api",
+        "settings" => %{"api_definition" => "Shop"}
+      })
+
+      %{definition: definition}
+    end
+
+    defp prod_release(ctx, number) do
+      {:ok, releases} = Releases.list(ctx.prod.id, ctx.prod_user)
+      Enum.find(releases, &(&1.number == number))
+    end
+
+    defp with_api_versions(yaml, fun),
+      do: yaml |> file() |> fun.() |> Exporter.to_yaml()
+
+    test "the file carries them by name and the imported release records them", ctx do
+      {release, yaml} = export!(ctx)
+      assert release.api_versions == %{ctx.definition.id => "1.0.0"}
+
+      assert file(yaml)["api_versions"] == [%{"api_definition" => "Shop", "version" => "1.0.0"}]
+      # The definitions carry no Active version: the import must not move
+      # the target's.
+      assert [%{"name" => "Shop"} = shop_doc] = file(yaml)["api_definitions"]
+      refute Map.has_key?(shop_doc, "active_version")
+
+      {:ok, preview} = Importer.validate(yaml, ctx.prod.id, actor: ctx.prod_user)
+
+      assert preview.release_api_versions == [
+               %{api_definition: "Shop", version: "1.0.0", available: true}
+             ]
+
+      assert {:ok, results} = import!(yaml, ctx)
+      assert is_integer(results.release), inspect(results[:release_error])
+
+      shop = stored(ApiDefinition, ctx.prod)["Shop"]
+      assert shop.active_version == nil
+      assert prod_release(ctx, results.release).api_versions == %{shop.id => "1.0.0"}
+    end
+
+    test "the imported release records the file's versions, not the Active ones here", ctx do
+      {_release, yaml} = export!(ctx)
+      assert {:ok, %{release: first}} = import!(yaml, ctx)
+      assert is_integer(first)
+
+      shop = stored(ApiDefinition, ctx.prod)["Shop"]
+
+      {:ok, shop} =
+        ApiDefinition.make_active(shop, "2.0.0", authorize?: false, tenant: ctx.prod.id)
+
+      assert {:ok, results} = import!(yaml, ctx)
+      assert is_integer(results.release), inspect(results[:release_error])
+      assert prod_release(ctx, results.release).api_versions == %{shop.id => "1.0.0"}
+      assert stored(ApiDefinition, ctx.prod)["Shop"].active_version == "2.0.0"
+    end
+
+    test "a version the target has no release of is left out, and the release refused", ctx do
+      {_release, yaml} = export!(ctx)
+
+      yaml =
+        with_api_versions(yaml, fn doc ->
+          Map.put(doc, "api_versions", [%{"api_definition" => "Shop", "version" => "9.9.9"}])
+        end)
+
+      {:ok, preview} = Importer.validate(yaml, ctx.prod.id, actor: ctx.prod_user)
+
+      assert preview.release_api_versions == [
+               %{api_definition: "Shop", version: "9.9.9", available: false}
+             ]
+
+      assert Enum.any?(preview.warnings, &(&1 =~ "Shop at 9.9.9"))
+
+      assert {:ok, results} = import!(yaml, ctx)
+      refute results[:release]
+      assert results.release_error =~ "Shop"
+    end
+  end
 end

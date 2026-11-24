@@ -2562,6 +2562,13 @@ name is the one at the revision a side holds
 differs); a text diff reads both revisions' source from the kept versions
 only when asked for, and says so instead of diffing against an empty text
 when one cannot be read.
+`ReleaseContracts.api_versions/3` compares the API versions each side
+uses (`ApiDefinitions.ApiVersions`): a release its `api_versions`, live
+`ApiVersions.live/1`, and saved or a selection `ApiVersions.active/1`,
+what a release made now would record. Each definition whose version
+differs is `:added`, `:changed` or `:removed`, drawn above the schemas as
+"3.0.0 → 3.1.0"; a release with nil `api_versions` is flagged
+`unrecorded` and lists none.
 
 A proxy user's editor is a tab (`Workbench.ProxyUserItem`), keyed
 `proxy-user:<tenant id>:<user id>`, or `proxy-user:<tenant id>:new` for a

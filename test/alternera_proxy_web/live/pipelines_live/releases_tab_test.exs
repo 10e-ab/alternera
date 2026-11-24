@@ -7,8 +7,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
   import Phoenix.LiveViewTest
 
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Repo
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -75,27 +77,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     assert {:ok, []} = Releases.unreleased(ctx.tenant.id, ctx.user)
   end
 
-  test "switches turned elsewhere show at once, and a stale click makes no second release",
+  test "a switch turned elsewhere shows at once, and a stale click makes no second release",
        ctx do
     view = open(ctx.conn)
     assert has_element?(view, "#pipelines-releases-control[aria-checked=false]")
 
     # The API and the MCP tools switch it this way (`ReleaseApi.set_control`).
     tenant = Ash.get!(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
-    {:ok, tenant} = Releases.turn_on(tenant, ctx.user)
-    {:ok, _tenant} = Releases.require_released_apis(tenant, true, ctx.user)
+    {:ok, _tenant} = Releases.turn_on(tenant, ctx.user)
 
+    # The page passes the broadcast on to the tab with `send_update`, which
+    # queues behind a call made at once: one render lets it through.
+    render(view)
     assert has_element?(view, "#pipelines-releases-control[aria-checked=true]")
-    assert has_element?(view, "#pipelines-releases-require-apis[aria-checked=true]")
     assert {:ok, [_turned_on]} = Releases.list(ctx.tenant.id, ctx.user)
 
     # A click drawn before the change asks for what is already so.
     view |> element("#pipelines-releases-control") |> render_click(%{"on" => "true"})
     assert {:ok, [_turned_on]} = Releases.list(ctx.tenant.id, ctx.user)
     assert has_element?(view, "#pipelines-releases-control[aria-checked=true]")
-
-    view |> element("#pipelines-releases-require-apis") |> render_click()
-    assert has_element?(view, "#pipelines-releases-require-apis[aria-checked=false]")
   end
 
   test "a release activated elsewhere shows as live in an open tab", ctx do
@@ -331,10 +331,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     assert has_element?(view, "#pipelines-releases-version[value='2']")
   end
 
-  # A step naming an API definition without a version reads its draft,
-  # which a release refuses (`ApiDefinitions.DraftLinks`).
-  defp draft_linked_pipeline!(ctx) do
-    {:ok, _definition} =
+  defp shop!(ctx) do
+    {:ok, definition} =
       ApiDefinition.create(
         %{
           tenant_id: ctx.tenant.id,
@@ -352,6 +350,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
         tenant: ctx.tenant.id
       )
 
+    definition
+  end
+
+  # Releases the definition as stored under `version` and makes it Active.
+  defp activate_version!(ctx, definition, version) do
+    {:ok, _release} = Versions.release(ctx.tenant.id, definition.id, version, actor: ctx.user)
+
+    {:ok, definition} =
+      Ash.get(ApiDefinition, definition.id, actor: ctx.user, tenant: ctx.tenant.id)
+
+    {:ok, definition} =
+      ApiDefinition.make_active(definition, version, actor: ctx.user, tenant: ctx.tenant.id)
+
+    definition
+  end
+
+  # A step naming an API definition without a version of its own reads the
+  # Active version, which a release refuses while there is none
+  # (`ApiDefinitions.DraftLinks`).
+  defp draft_linked_pipeline!(ctx, settings \\ %{"api_definition" => "Shop"}) do
+    shop!(ctx)
+
     Pipeline
     |> Ash.Changeset.for_create(
       :create,
@@ -360,13 +380,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
         name: "Draft linked",
         host_pattern: "releases-tab.example.com",
         priority: 50,
-        before: [
-          %{
-            "id" => "check",
-            "plugin" => "validate_api",
-            "settings" => %{"api_definition" => "Shop"}
-          }
-        ],
+        before: [%{"id" => "check", "plugin" => "validate_api", "settings" => settings}],
         implementation: [%{"id" => "upstream", "type" => "upstream"}]
       },
       tenant: ctx.tenant.id,
@@ -375,9 +389,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     |> Ash.create!(tenant: ctx.tenant.id)
   end
 
+  defp touch!(ctx, pipeline, priority) do
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{priority: priority},
+      tenant: ctx.tenant.id,
+      actor: ctx.user
+    )
+    |> Ash.update!()
+  end
+
+  test "the switch for requiring released API definitions is gone", ctx do
+    view = open(ctx.conn)
+    refute has_element?(view, "#pipelines-releases-require-apis")
+  end
+
   test "a draft link refusal is shown in full on create and on add", ctx do
-    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-    {:ok, _tenant} = Releases.require_released_apis(tenant, true, ctx.user)
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
     {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [ctx.pipeline.id])
     draft = draft_linked_pipeline!(ctx)
     view = open(ctx.conn)
@@ -391,7 +418,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     assert has_element?(
              view,
              "#pipelines-releases-refusal",
-             "give these a version range: Draft linked: step check: api_definition Shop has no version"
+             "Draft linked: step check: Shop has no Active version"
            )
 
     refute has_element?(view, "#pipelines-releases-version-errors")
@@ -405,67 +432,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
              "The pipelines could not be added to the release"
            )
 
-    assert has_element?(view, "#pipelines-releases-refusal", "api_definition Shop has no version")
+    assert has_element?(view, "#pipelines-releases-refusal", "Shop has no Active version")
     assert map_size(newest(ctx).selection) == 1
   end
 
-  test "turning control on with a draft link says which link refused it", ctx do
-    {:ok, _tenant} = Releases.require_released_apis(ctx.tenant, true, ctx.user)
+  test "turning control on is not refused by a draft link", ctx do
     draft_linked_pipeline!(ctx)
     view = open(ctx.conn)
 
     view |> element("#pipelines-releases-control") |> render_click()
 
-    assert has_element?(
-             view,
-             "#pipelines-releases-control-refusal",
-             "Release control could not be changed"
-           )
-
-    assert has_element?(
-             view,
-             "#pipelines-releases-control-refusal",
-             "Draft linked: step check: api_definition Shop has no version"
-           )
-
-    refute has_element?(view, "#pipelines-releases-new-token")
+    refute has_element?(view, "#pipelines-releases-control-refusal")
+    assert has_element?(view, "#pipelines-releases-new-token")
   end
 
-  test "draft links are listed before a release, and refused only when required", ctx do
-    draft = draft_linked_pipeline!(ctx)
+  test "draft links are listed before a release as a refusal", ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    draft_linked_pipeline!(ctx)
     view = open(ctx.conn)
 
-    view |> element("#pipelines-releases-control") |> render_click()
-    refute has_element?(view, "#pipelines-releases-control-refusal")
-
-    {:ok, _draft} =
-      draft
-      |> Ash.Changeset.for_update(:update, %{priority: 51},
-        tenant: ctx.tenant.id,
-        actor: ctx.user
-      )
-      |> Ash.update()
-
-    view = open(ctx.conn)
-
-    assert has_element?(
-             view,
-             "#pipelines-releases-draft-links",
-             "Draft linked: step check: api_definition Shop has no version"
-           )
-
-    assert has_element?(
-             view,
-             "#pipelines-releases-draft-links",
-             "pins the definition as stored when it is made"
-           )
-
-    assert has_element?(view, "#pipelines-releases-require-apis[aria-checked='false']")
-
-    view |> element("#pipelines-releases-require-apis") |> render_click()
-
-    assert has_element?(view, "#pipelines-releases-require-apis[aria-checked='true']")
     assert has_element?(view, "#pipelines-releases-draft-links", "A release of these is refused")
+
+    assert has_element?(
+             view,
+             "#pipelines-releases-draft-links",
+             "Draft linked: step check: Shop has no Active version"
+           )
+
+    assert has_element?(
+             view,
+             "#pipelines-releases-draft-links",
+             "Release the API and make a version active, or leave the step's version empty"
+           )
 
     view
     |> element("#pipelines-releases-form")
@@ -475,21 +473,135 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
   end
 
   test "an outcome shows as a toast, and a refused activation says why", ctx do
-    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
-    draft = draft_linked_pipeline!(ctx)
-    {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [draft.id])
-    {:ok, _tenant} = Releases.require_released_apis(tenant, true, ctx.user)
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    draft_linked_pipeline!(ctx)
+    shop = activate_version!(ctx, Enum.at(definitions(ctx), 0), "1.0.0")
+    {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, [])
+
+    # A ready release that recorded no version for Shop (as a release file
+    # from elsewhere may): its activation is refused.
+    Repo.query!("UPDATE pipeline_releases SET api_versions = '{}' WHERE id = $1", [
+      Ecto.UUID.dump!(ready.id)
+    ])
+
     view = open(ctx.conn)
 
     view |> element("#release-activate-#{ready.id}") |> render_click()
 
     # The component's own flash never reaches the page; the toast does.
     assert_push_event(view, "notification", %{type: "error", message: message})
-    assert message =~ "The release could not be activated: A release reads released API"
-    assert message =~ "Draft linked: step check: api_definition Shop has no version"
+    assert message =~ "The release could not be activated: A release uses released API versions"
+    assert message =~ "Shop has no Active version"
     assert has_element?(view, "#release-status-#{ready.id}", "Ready")
+    assert shop.active_version == "1.0.0"
 
     view |> element("#release-delete-#{ready.id}") |> render_click()
     assert_push_event(view, "notification", %{type: "success", message: "Release deleted"})
+  end
+
+  test "a step that says draft is listed; an Active version lifts the other refusal", ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+    draft =
+      draft_linked_pipeline!(ctx, %{
+        "api_definition" => "Shop",
+        "api_definition_version" => "draft"
+      })
+
+    activate_version!(ctx, Enum.at(definitions(ctx), 0), "1.0.0")
+    view = open(ctx.conn)
+
+    assert has_element?(
+             view,
+             "#pipelines-releases-draft-links",
+             "Draft linked: step check: api_definition Shop reads the draft"
+           )
+
+    touch!(ctx, draft, 51)
+    view = open(ctx.conn)
+    assert has_element?(view, "#pipelines-releases-draft-links", "reads the draft")
+  end
+
+  test "the form lists the API versions a release would use beside what is live", ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    draft = draft_linked_pipeline!(ctx)
+    shop = activate_version!(ctx, Enum.at(definitions(ctx), 0), "1.0.0")
+    view = open(ctx.conn)
+
+    refute has_element?(view, "#pipelines-releases-draft-links")
+
+    assert has_element?(
+             view,
+             "#pipelines-releases-api-version-#{shop.id}",
+             "Shop 1.0.0 (none live now)"
+           )
+
+    refute has_element?(view, "#pipelines-releases-api-drafts")
+
+    view
+    |> form("#pipelines-releases-form", %{version: "1.0.0"})
+    |> render_submit(%{"pipeline_ids" => [to_string(draft.id), ctx.pipeline.id]})
+
+    release = newest(ctx)
+    assert release.api_versions == %{shop.id => "1.0.0"}
+    view |> element("#release-activate-#{release.id}") |> render_click()
+
+    # A draft change and a new Active version: the next release takes 1.1.0.
+    {:ok, shop} =
+      ApiDefinition.update(shop, %{base_path: "/v2"}, actor: ctx.user, tenant: ctx.tenant.id)
+
+    shop = activate_version!(ctx, shop, "1.1.0")
+
+    {:ok, _shop} =
+      ApiDefinition.update(shop, %{base_path: "/v3"}, actor: ctx.user, tenant: ctx.tenant.id)
+
+    touch!(ctx, draft, 51)
+    view = open(ctx.conn)
+
+    assert has_element?(
+             view,
+             "#pipelines-releases-api-version-#{shop.id}",
+             "Shop 1.1.0 (live now: 1.0.0)"
+           )
+
+    assert has_element?(
+             view,
+             "#pipelines-releases-api-draft-#{shop.id}",
+             "Shop: the draft has changes that are not in 1.1.0. This release will not include them."
+           )
+
+    assert has_element?(view, "#release-apis-#{release.id}", "APIs: Shop 1.0.0")
+  end
+
+  test "Roll back names the API versions it goes back to", ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    draft_linked_pipeline!(ctx)
+    shop = activate_version!(ctx, Enum.at(definitions(ctx), 0), "1.0.0")
+    {:ok, tenant} = Ash.get(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, actor: ctx.user)
+    {:ok, first} = Releases.create(ctx.tenant.id, ctx.user, [])
+    {:ok, _first} = Releases.activate(tenant, first.id, ctx.user)
+
+    {:ok, shop} =
+      ApiDefinition.update(shop, %{base_path: "/v2"}, actor: ctx.user, tenant: ctx.tenant.id)
+
+    activate_version!(ctx, shop, "1.1.0")
+    touch!(ctx, ctx.pipeline, 7)
+    {:ok, second} = Releases.create(ctx.tenant.id, ctx.user, [])
+    {:ok, _second} = Releases.activate(tenant, second.id, ctx.user)
+
+    view = open(ctx.conn)
+    assert has_element?(view, "#release-apis-#{second.id}", "APIs: Shop 1.1.0")
+
+    assert has_element?(
+             view,
+             "#release-roll-back-#{first.id}[data-confirm='Everyone goes back to release #{first.version} and its API versions: Shop 1.0.0. Roll back?']"
+           )
+  end
+
+  defp definitions(ctx) do
+    {:ok, definitions} =
+      ApiDefinition.list_for_tenant(ctx.tenant.id, actor: ctx.user, tenant: ctx.tenant.id)
+
+    definitions
   end
 end

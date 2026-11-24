@@ -4,7 +4,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   A `pipeline_release` file (`Exporter.export_release/2`) writes its pipelines
   and lands them as one ready release (`Pipelines.Releases`): nothing goes
-  live until someone activates it.
+  live until someone activates it. The release records the API versions
+  the file recorded (`api_versions`, by definition name), each one this
+  tenant has a release of once the file's definitions are written; a file
+  without them records the Active versions here.
   """
 
   require Ash.Query
@@ -19,7 +22,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.ChangeRevert
   alias AlterneraProxy.Pipelines.Changes.ValidateSections
@@ -150,7 +155,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
         |> drop_settings(opts)
 
       with {:ok, preview} <- build_preview(parsed, tenant_id, opts) do
-        {:ok, Map.put(preview, :release, Map.get(parsed, :release))}
+        {:ok,
+         preview
+         |> Map.put(:release, Map.get(parsed, :release))
+         |> put_release_api_versions(parsed, tenant_id)}
       end
     end
   end
@@ -195,10 +203,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   defp land_release(%{release: %{} = release} = parsed, tenant_id, actor, results) do
     with {:ok, revisions, triggers} <- landed_revisions(parsed.pipelines, tenant_id),
+         {:ok, api_versions} <- landed_api_versions(release, tenant_id),
          {:ok, created} <-
            Releases.create(tenant_id, actor,
              revisions: revisions,
              triggers: triggers,
+             api_versions: api_versions,
              version: release_version(release),
              name: release["name"],
              note: release["note"],
@@ -227,6 +237,126 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp land_release(_parsed, _tenant_id, _actor, results), do: results
+
+  # ---- A release file's API versions -------------------------------------------
+
+  # The API versions a release file recorded (`Exporter.export_release/2`),
+  # as `[{definition name, version}]`: a list of `api_definition` and
+  # `version`, or a map of name => version; nil for a file without them
+  # (written before releases recorded them). An entry that does not read
+  # is left out.
+  defp file_api_versions(%{"api_versions" => entries}) when is_list(entries) do
+    for %{"api_definition" => name, "version" => version} <- entries,
+        is_binary(name) and is_binary(version),
+        do: {name, String.trim(version)}
+  end
+
+  defp file_api_versions(%{"api_versions" => %{} = entries}) do
+    for {name, version} <- entries,
+        is_binary(name) and is_binary(version),
+        do: {name, String.trim(version)}
+  end
+
+  defp file_api_versions(_release), do: nil
+
+  # The file's API versions by this tenant's definition ids, each kept only
+  # when the definition here has that release (written by then: the
+  # file's definitions and their releases land first): `{:ok, versions}`,
+  # `{:ok, nil}` for a file without them (the release then records the
+  # Active versions here, as one made here does), or `{:error, reason}`
+  # (logged). One left out is logged; a pipeline whose step names that
+  # definition then refuses the release (`ApiDefinitions.DraftLinks`).
+  defp landed_api_versions(release, tenant_id) do
+    case file_api_versions(release) do
+      nil ->
+        {:ok, nil}
+
+      entries ->
+        with {:ok, by_name, released} <- api_versions_here(tenant_id) do
+          {kept, dropped} =
+            Enum.split_with(entries, fn {name, version} ->
+              case Map.get(by_name, name) do
+                nil -> false
+                id -> MapSet.member?(released, {id, version})
+              end
+            end)
+
+          if dropped != [],
+            do:
+              Logger.warning(
+                "Import: the release file's API versions #{inspect(dropped)} are not " <>
+                  "releases here; left out of the release"
+              )
+
+          {:ok, Map.new(kept, fn {name, version} -> {Map.fetch!(by_name, name), version} end)}
+        end
+    end
+  end
+
+  # This tenant's definitions' ids by name and its releases as `{id,
+  # version}`.
+  defp api_versions_here(tenant_id) do
+    with {:ok, names} <- ApiVersions.names(tenant_id),
+         {:ok, entries} <- Versions.index(tenant_id) do
+      {:ok, Map.new(names, fn {id, name} -> {name, id} end),
+       MapSet.new(entries, &{&1.api_definition_id, &1.version})}
+    else
+      # Logged by the reads.
+      :error -> {:error, :api_versions_unread}
+    end
+  end
+
+  # A release file's preview lists the API versions the release would use
+  # (`:release_api_versions`, `%{api_definition:, version:, available:}`):
+  # `available` when the definition here or the file's has that release.
+  # One that is not is left out of the release, which a warning says.
+  defp put_release_api_versions(preview, %{release: %{} = release} = parsed, tenant_id) do
+    case file_api_versions(release) do
+      nil ->
+        preview
+
+      entries ->
+        in_file =
+          for %{} = data <- Map.get(parsed, :api_definitions, []),
+              %{"version" => version} <- List.wrap(data["releases"]),
+              into: MapSet.new(),
+              do: {data["name"], version}
+
+        {here_by_name, here} =
+          case api_versions_here(tenant_id) do
+            {:ok, by_name, released} -> {by_name, released}
+            {:error, _logged} -> {%{}, MapSet.new()}
+          end
+
+        rows =
+          entries
+          |> Enum.sort()
+          |> Enum.map(fn {name, version} ->
+            id = Map.get(here_by_name, name)
+
+            %{
+              api_definition: name,
+              version: version,
+              available:
+                MapSet.member?(in_file, {name, version}) or
+                  (id != nil and MapSet.member?(here, {id, version}))
+            }
+          end)
+
+        missing =
+          for %{available: false} = row <- rows,
+              do:
+                "The release uses API definition #{row.api_definition} at #{row.version}, " <>
+                  "which neither this tenant nor the file has: it is left out, and a " <>
+                  "pipeline that names #{row.api_definition} refuses the release"
+
+        preview
+        |> Map.put(:release_api_versions, rows)
+        |> Map.update!(:warnings, &(&1 ++ missing))
+    end
+  end
+
+  defp put_release_api_versions(preview, _parsed, _tenant_id), do: preview
 
   # The file's version, when it is one: one taken here gives way to the next
   # minor (`Changes.ApplyRelease`), and one that does not read is left out
@@ -2099,7 +2229,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
       recipes: [],
       schemas: Enum.map(schemas, &read_source(&1, "body")),
       api_definitions: Enum.map(definitions, &read_source(&1, "document")),
-      release: Map.take(data, ["name", "note", "number", "version", "exported_at"]),
+      release:
+        Map.take(data, ["name", "note", "number", "version", "exported_at", "api_versions"]),
       requires: data["requires"],
       errors: schema_errors ++ definition_errors
     }

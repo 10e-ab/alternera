@@ -9,17 +9,18 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
       (`Runner.Prepare`): the name is replaced with the definition, for
       `true` as the step checks against it (`ApiDefinitions.Compile`), for
       `:document` as a document that stands on its own (`document/3`). The
-      setting
-      beside it, `<key>_version` (`version_key/1`), says which: a version
-      range reads the release it picks (`ApiDefinitions.Versions`, with
-      release control on, for live traffic, among the releases the active
-      pipeline release saw); `draft`, or none, the revision the traffic
-      reads: the stored one for preview traffic, pipeline tests and live
-      traffic without release control, the active release's pin
-      (`ApiDefinitions.pinned/1`) for live traffic under release control.
-      A pipeline release refuses a draft link (`draft_links/1`) only
-      when the tenant requires released API definitions; otherwise that
-      pin is what a draft link reads under release control.
+      setting beside it, `<key>_version` (`version_key/1`), is the step's
+      own version, rarely given: a range reads the release it picks
+      (`ApiDefinitions.Versions`, with release control on, for live
+      traffic, among the releases the active pipeline release saw);
+      `draft` the revision the traffic reads (the stored one, or the
+      active release's pin, `ApiDefinitions.pinned/1`). With none, the
+      step follows the definition's versions (`ApiDefinitions.ApiVersions`):
+      the Draft for preview traffic and pipeline tests (or the versions a
+      ready release aimed at by the preview recorded, `:api_versions` in
+      the identity), the Live version for live traffic. A pipeline release
+      refuses `draft`, and no version where the definition has no Active
+      version (`ApiDefinitions.DraftLinks`).
       Its registry schemas come from the same lookup the step's own schema
       fields use (`SchemaRegistry`). A definition saved drops the tenant's
       prepared pipelines (`ApiDefinitions.saved/1`), so the next request
@@ -47,6 +48,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
 
   alias AlterneraProxy.Pipelines.ApiDefinition
   alias AlterneraProxy.Pipelines.ApiDefinitions
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.Compile
   alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
@@ -374,30 +376,89 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
     source = Map.get(identity, :schemas, :live)
 
     with {:ok, definition} <- by_name(tenant_id, name) do
-      if Semver.draft?(version) do
-        with {:ok, revision} <- pinned_revision(definition, source),
-             {:ok, revision} <- with_examples(mode, revision, tenant_id, definition, source) do
-          read(mode, Map.put(revision, :name, name), definition, lookup)
-        end
-      else
-        with {:ok, release} <- Versions.resolve(tenant_id, definition.id, version, source) do
-          read(
-            mode,
-            %{
-              name: name,
-              revision: release.revision,
-              version: release.version,
-              base_path: release.base_path,
-              document: release.document,
-              examples:
-                if(mode == :document, do: ApiExamples.from_release(release.examples), else: [])
-            },
-            definition,
-            Versions.lookup(release)
-          )
-        end
+      case read_what(definition, version, identity, source) do
+        :draft ->
+          with {:ok, revision} <- pinned_revision(definition, source),
+               {:ok, revision} <- with_examples(mode, revision, tenant_id, definition, source) do
+            read(mode, Map.put(revision, :name, name), definition, lookup)
+          end
+
+        :stored ->
+          with {:ok, revision} <-
+                 with_examples(mode, stored(definition), tenant_id, definition, :newest) do
+            read(mode, Map.put(revision, :name, name), definition, lookup)
+          end
+
+        {:release, range, release_source} ->
+          with {:ok, release} <- Versions.resolve(tenant_id, definition.id, range, release_source) do
+            read_release(mode, name, release, definition)
+          end
       end
     end
+  end
+
+  # What a step reads (see `ApiDefinitions.ApiVersions`): its own version
+  # when it gives one (a range, or `draft`); else the version a preview
+  # aimed at a ready release recorded, the Draft for other preview traffic
+  # and pipeline tests, and the Live version for live traffic. A definition
+  # with no such version reads what it read before versions were recorded
+  # (`:draft`: the stored row, or the active release's pin).
+  defp read_what(definition, version, identity, source) do
+    cond do
+      Semver.draft?(version) and given?(version) -> :draft
+      not Semver.draft?(version) -> {:release, version, source}
+      true -> followed(definition, identity, source)
+    end
+  end
+
+  defp given?(version), do: is_binary(version) and String.trim(version) != ""
+
+  defp followed(definition, identity, :newest) do
+    case Map.get(identity, :api_versions) do
+      %{} = versions -> exact(versions, definition, :stored)
+      nil -> :stored
+    end
+  end
+
+  # The list's versions when its builder read them once for it
+  # (`:api_versions` in the identity, `Engine`), else read here.
+  defp followed(definition, identity, :live) do
+    versions =
+      case Map.fetch(identity, :api_versions) do
+        {:ok, versions} -> {:ok, versions}
+        :error -> ApiVersions.live(definition.tenant_id)
+      end
+
+    case versions do
+      {:ok, %{} = versions} -> exact(versions, definition, :draft)
+      {:ok, nil} -> :draft
+      # Logged by `live/1`; the pin (or the stored row) stands in.
+      :error -> :draft
+    end
+  end
+
+  # An exact version: the release of that version whatever the cutoff.
+  defp exact(versions, definition, otherwise) do
+    case Map.fetch(versions, definition.id) do
+      {:ok, version} when is_binary(version) -> {:release, version, :newest}
+      _none -> otherwise
+    end
+  end
+
+  defp read_release(mode, name, release, definition) do
+    read(
+      mode,
+      %{
+        name: name,
+        revision: release.revision,
+        version: release.version,
+        base_path: release.base_path,
+        document: release.document,
+        examples: if(mode == :document, do: ApiExamples.from_release(release.examples), else: [])
+      },
+      definition,
+      Versions.lookup(release)
+    )
   end
 
   # A served document carries the definition's examples as the traffic
@@ -575,32 +636,45 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   end
 
   @doc """
-  The links of `lists`' steps to a definition's draft (no version, or
-  `draft`): `[{section, message}]`. A pipeline release refuses them when
-  the tenant requires released API definitions (`DraftLinks.enforce/2`).
+  Each link of `lists`' steps to a definition: `{step label, key, name,
+  version}`, `version` the step's own (`version_key/1`), nil when it gives
+  none. A `:documents` field gives one per name it lists, or `:all` when it
+  lists none, its version `*` when it gives none. A pipeline release reads
+  them (`DraftLinks`).
   """
-  @spec draft_links(map()) :: [{atom(), String.t()}]
-  def draft_links(lists) do
+  @spec links(map()) :: [{String.t(), String.t(), String.t() | :all, term()}]
+  def links(lists) do
     for {entry, key, name, version, mode} <- named(lists),
-        message <- [draft_link(mode, key, name, version)],
-        message != nil,
+        (is_binary(name) and name != "") or name == :all,
         uniq: true,
-        do: {entry.section, "step #{entry.label}: #{message}"}
+        do: {entry.label, key, name, link_version(mode, version)}
   end
 
-  defp draft_link(:documents, key, name, version) do
-    cond do
-      not documents_draft?(version) -> nil
-      name == :all -> "#{key} reads the drafts of every API definition"
-      is_binary(name) -> "#{key} #{name} reads the draft (#{version_key(key)} is draft)"
-      true -> nil
+  # A `:documents` field reads the newest release (`*`) without a version
+  # of its own, not the definitions' Active versions: as a link it gives
+  # that range, or `draft` as it says.
+  defp link_version(:documents, version),
+    do: if(documents_draft?(version), do: "draft", else: documents_range(version))
+
+  defp link_version(_mode, version), do: version
+
+  @doc """
+  A step's own version setting as read: nil for none (the step follows
+  the Draft, Active and Live versions, `ApiDefinitions.ApiVersions`),
+  `:draft`, or the range it gives.
+  """
+  @spec own_version(term()) :: nil | :draft | String.t()
+  def own_version(nil), do: nil
+
+  def own_version(version) when is_binary(version) do
+    case String.trim(version) do
+      "" -> nil
+      "draft" -> :draft
+      range -> range
     end
   end
 
-  defp draft_link(_mode, key, name, version) do
-    if is_binary(name) and Semver.draft?(version),
-      do: "#{key} #{name} has no version (it reads the draft)"
-  end
+  def own_version(_other), do: nil
 
   @doc """
   The definition names `lists`' steps (a pipeline's sections) name, each
@@ -768,29 +842,39 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
   # A failed read is logged and checks nothing: the preparation still
   # refuses a name that is not there.
   defp names(tenant_id) do
+    case ids_by_name(tenant_id) do
+      {:ok, ids} -> ids
+      {:error, _logged} -> :any
+    end
+  end
+
+  @doc "The tenant's definitions' ids by name: `{:ok, map}` or `{:error, error}` (logged)."
+  @spec ids_by_name(String.t()) :: {:ok, %{String.t() => String.t()}} | {:error, term()}
+  def ids_by_name(tenant_id) do
     ApiDefinition
     |> Ash.Query.filter(tenant_id == ^tenant_id)
     |> Ash.Query.select([:id, :name])
     |> Ash.read(actor: SystemActor.new(), tenant: tenant_id, authorize?: false)
     |> case do
       {:ok, definitions} ->
-        Map.new(definitions, &{&1.name, &1.id})
+        {:ok, Map.new(definitions, &{&1.name, &1.id})}
 
       {:error, error} ->
         Logger.error(
           "Failed to read the API definition names of tenant #{tenant_id}: #{inspect(error)}"
         )
 
-        :any
+        {:error, error}
     end
   end
 
   @doc """
   The tenant's definitions as the step editors list them: `%{id, name,
-  namespace, base_path, operations, versions}`, `operations` as
-  `"GET /orders/{id}"`, `namespace` the one its schemas are referred to
-  under (`registry:<namespace>/<schema>`), `versions` its releases
-  highest first, sorted by name. `[]` when they cannot be read (logged).
+  namespace, base_path, operations, versions, active_version}`,
+  `operations` as `"GET /orders/{id}"`, `namespace` the one its schemas
+  are referred to under (`registry:<namespace>/<schema>`), `versions` its
+  releases highest first, `active_version` its Active version (nil when it
+  has none), sorted by name. `[]` when they cannot be read (logged).
   """
   @spec editor_list(String.t() | nil) :: [map()]
   def editor_list(nil), do: []
@@ -813,7 +897,8 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.StepSettings do
             namespace: definition.namespace,
             base_path: definition.base_path,
             operations: Enum.map(Operations.list(definition.document), & &1.key),
-            versions: Semver.sort_desc(Map.get(versions, definition.id, []))
+            versions: Semver.sort_desc(Map.get(versions, definition.id, [])),
+            active_version: definition.active_version
           }
         end)
 

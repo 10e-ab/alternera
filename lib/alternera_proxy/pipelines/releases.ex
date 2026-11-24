@@ -362,16 +362,35 @@ defmodule AlterneraProxy.Pipelines.Releases do
   """
   @spec preview_pipelines(String.t()) :: {:ok, [Pipeline.t()]} | :error
   def preview_pipelines(tenant_id) do
+    with {:ok, pipelines, _api_versions} <- preview_set(tenant_id), do: {:ok, pipelines}
+  end
+
+  @doc """
+  `preview_pipelines/1` with the API versions that preview traffic reads
+  for a step with no version of its own (`ApiDefinitions.ApiVersions`):
+  those the aimed-at release recorded, from the same read of it, or nil
+  for the Draft of every definition (no release aimed at, or one that
+  recorded none). `{:ok, pipelines, api_versions}` or `:error` (logged).
+  """
+  @spec preview_set(String.t()) :: {:ok, [Pipeline.t()], map() | nil} | :error
+  def preview_set(tenant_id) do
     case SettingsCache.get_setting(tenant_id, :release_preview_release_id, nil) do
-      nil -> candidate_pipelines(tenant_id)
-      release_id -> release_pipelines(tenant_id, release_id)
+      nil ->
+        with {:ok, pipelines} <- candidate_pipelines(tenant_id), do: {:ok, pipelines, nil}
+
+      release_id ->
+        release_pipelines(tenant_id, release_id)
     end
   end
 
   defp release_pipelines(tenant_id, release_id) do
     case get(tenant_id, release_id, SystemActor.new()) do
-      {:ok, release} -> released_pipelines(tenant_id, release.selection)
-      {:error, _logged} -> :error
+      {:ok, release} ->
+        with {:ok, pipelines} <- released_pipelines(tenant_id, release.selection),
+             do: {:ok, pipelines, release.api_versions}
+
+      {:error, _logged} ->
+        :error
     end
   end
 
@@ -513,7 +532,8 @@ defmodule AlterneraProxy.Pipelines.Releases do
   `:pipeline_ids` (pinned at their current revision), or `:revisions`
   (pipeline id => revision), and `:name`, `:note`, `:imported_from`, and
   `:triggers` (pipeline id => trigger documents) in place of the saved
-  ones.
+  ones, and `:api_versions` (API definition id => version) in place of
+  the Active ones.
   """
   @spec create(String.t(), term(), keyword()) :: {:ok, PipelineRelease.t()} | {:error, term()}
   def create(tenant_id, actor, opts \\ []) do
@@ -524,7 +544,8 @@ defmodule AlterneraProxy.Pipelines.Releases do
       imported_from: opts[:imported_from],
       pipeline_ids: opts[:pipeline_ids],
       revisions: opts[:revisions],
-      triggers: opts[:triggers]
+      triggers: opts[:triggers],
+      api_versions: opts[:api_versions]
     })
   end
 
@@ -1063,20 +1084,6 @@ defmodule AlterneraProxy.Pipelines.Releases do
 
   defp set_control(tenant, control, actor) do
     update_tenant(tenant, :set_release_control, %{release_control: control}, actor)
-  end
-
-  @doc """
-  Sets whether a pipeline release refuses a step that reads an unreleased
-  API definition or registry schema (`ApiDefinitions.DraftLinks`). Off, a
-  release pins every definition and schema at its stored revision
-  (`Changes.ApplyRelease`), so live traffic still changes only with a
-  release. It takes effect from the next release.
-  """
-  @spec require_released_apis(Tenant.t(), boolean(), term()) ::
-          {:ok, Tenant.t()} | {:error, term()}
-  def require_released_apis(%Tenant{} = tenant, required, actor) when is_boolean(required) do
-    params = %{release_requires_released_apis: required}
-    update_tenant(tenant, :set_release_requires_released_apis, params, actor)
   end
 
   @doc """

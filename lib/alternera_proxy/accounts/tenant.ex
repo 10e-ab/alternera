@@ -556,14 +556,6 @@ defmodule AlterneraProxy.Accounts.Tenant do
       description "Switch whether a saved pipeline waits for a release"
     end
 
-    # Through `Pipelines.Releases.require_released_apis/3`; like release
-    # control, an import or an API patch of settings cannot switch it.
-    update :set_release_requires_released_apis do
-      accept [:release_requires_released_apis]
-      require_atomic? false
-      description "Switch whether a pipeline release refuses links to unreleased API definitions"
-    end
-
     update :set_release_preview do
       accept [
         :release_preview_token_hash,
@@ -1276,13 +1268,6 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
     attribute :release_control, :boolean do
       description "When true, a saved or imported pipeline is a candidate that only preview traffic sees until it is released; when false, a save goes live at once."
-      allow_nil? false
-      default false
-      public? true
-    end
-
-    attribute :release_requires_released_apis, :boolean do
-      description "When true, a pipeline release refuses a step that reads an unreleased API definition or registry schema (one with no version, or draft); when false, it pins what is stored when it is made."
       allow_nil? false
       default false
       public? true

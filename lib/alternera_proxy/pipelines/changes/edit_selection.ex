@@ -10,15 +10,20 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
   is added is pinned (`Revisions.pin/2`) as `ApplyRelease` pins a new
   release, and its tests frozen into `pinned_tests` beside the others; a
   release made before tests were frozen keeps nil, frozen on activation.
-  Its triggers go into `pinned_triggers` the same way. A pipeline added
-  that links to a draft is refused when the tenant requires released API
-  definitions, as a new release refuses it (`ApiDefinitions.DraftLinks.enforce/2`).
+  Its triggers go into `pinned_triggers` the same way.
+
+  The API versions the release recorded (`api_versions`) stay as they
+  are; a definition it recorded none of takes its Active version now, so
+  a pipeline added that names an API made active since can join. A
+  pipeline added that names an API with no version among them is refused,
+  as a new release refuses it (`ApiDefinitions.DraftLinks`).
   """
 
   use Ash.Resource.Change
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks
   alias AlterneraProxy.Pipelines.Changes.ApplyRelease
   alias AlterneraProxy.Pipelines.Hooks
@@ -39,17 +44,19 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
     exact = exact(Ash.Changeset.get_argument(changeset, :revisions) || %{})
 
     with :ok <- ApplyRelease.lock(tenant_id),
-         {:ok, selection, tests} <- read_ready(id),
+         {:ok, selection, tests, recorded} <- read_ready(id),
+         {:ok, versions} <- with_active(recorded, tenant_id),
          {:ok, current} <- current_revisions(tenant_id, add ++ Map.keys(exact)),
          added = Map.merge(Map.take(current, add), exact),
          selection = selection |> Map.drop(remove) |> Map.merge(added),
          :ok <- not_empty(selection),
          :ok <- Revisions.pin(tenant_id, added),
-         :ok <- DraftLinks.enforce(tenant_id, added),
+         :ok <- DraftLinks.check(tenant_id, added, versions),
          {:ok, tests} <- tests(tests, Map.keys(added), remove, tenant_id) do
       changeset
       |> Ash.Changeset.force_change_attribute(:selection, selection)
       |> Ash.Changeset.force_change_attribute(:pinned_tests, tests)
+      |> Ash.Changeset.force_change_attribute(:api_versions, versions)
       |> Ash.Changeset.force_change_attribute(
         :pinned_triggers,
         triggers(changeset.data.pinned_triggers, Map.keys(added), remove, tenant_id)
@@ -64,13 +71,30 @@ defmodule AlterneraProxy.Pipelines.Changes.EditSelection do
   defp read_ready(id) do
     case SQL.query(
            Repo,
-           "SELECT selection, pinned_tests, activated_at FROM pipeline_releases WHERE id = $1",
+           "SELECT selection, pinned_tests, api_versions, activated_at FROM pipeline_releases " <>
+             "WHERE id = $1",
            [Ecto.UUID.dump!(id)]
          ) do
-      {:ok, %{rows: [[selection, tests, nil]]}} -> {:ok, selection || %{}, tests}
-      {:ok, %{rows: [_activated]}} -> {:error, :release_not_ready}
-      {:ok, %{rows: []}} -> {:error, :release_not_found}
-      {:error, error} -> {:error, error}
+      {:ok, %{rows: [[selection, tests, versions, nil]]}} ->
+        {:ok, selection || %{}, tests, versions || %{}}
+
+      {:ok, %{rows: [_activated]}} ->
+        {:error, :release_not_ready}
+
+      {:ok, %{rows: []}} ->
+        {:error, :release_not_found}
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  # The recorded versions, with the Active version of each definition they
+  # hold none of.
+  defp with_active(recorded, tenant_id) do
+    case ApiVersions.active(tenant_id) do
+      {:ok, active} -> {:ok, Map.merge(active, recorded)}
+      :error -> {:error, :api_versions_unread}
     end
   end
 

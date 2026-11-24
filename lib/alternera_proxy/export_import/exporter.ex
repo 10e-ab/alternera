@@ -229,8 +229,9 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   revision the release pinned with the tests it froze, not as they are saved
   now (a release made before it froze tests has the ones saved), and the
   registry schemas and API definitions they refer to as the release pinned
-  them (`ReleaseClosure`). The importer lands it as a ready release
-  (`Pipelines.Releases`). `{:ok, map}`, or `{:error, reason}` (logged) when
+  them (`ReleaseClosure`), and the API versions it recorded by definition
+  name (`api_versions`). The importer lands it as a ready release
+  (`Pipelines.Releases`) that records those versions. `{:ok, map}`, or `{:error, reason}` (logged) when
   a pinned revision cannot be read: a file short of a pipeline or of what
   it refers to would release something else than was tested.
   """
@@ -265,6 +266,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
          "pipelines" => exported
        }
        |> put_contracts(contracts)
+       |> put_api_versions(release, contracts)
        |> with_requires(with_triggers(pipelines, exported), tenant_id)
        |> StepFiles.put_files(pipelines, tenant_id)}
     end
@@ -276,6 +278,41 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     for {key, [_ | _] = list} <- [{"schemas", schemas}, {"api_definitions", definitions}],
         into: doc,
         do: {key, list}
+  end
+
+  # The API versions the release recorded (`PipelineRelease.api_versions`)
+  # by definition name, as the release pinned it: an id means nothing in
+  # another tenant. A definition the release did not pin (deleted before
+  # it) has no name to go by and is left out, logged. Left out when none.
+  defp put_api_versions(doc, release, contracts) do
+    names = Map.get(contracts, :definition_names, %{})
+
+    {named, unnamed} =
+      (Map.get(release, :api_versions) || %{})
+      |> Enum.split_with(fn {id, _version} -> Map.has_key?(names, id) end)
+
+    if unnamed != [],
+      do:
+        Logger.warning(
+          "A release file of tenant #{release.tenant_id} leaves out the API versions of " <>
+            "definitions the release did not pin: #{inspect(unnamed)}"
+        )
+
+    case named do
+      [] ->
+        doc
+
+      named ->
+        Map.put(
+          doc,
+          "api_versions",
+          named
+          |> Enum.map(fn {id, version} ->
+            %{"api_definition" => Map.fetch!(names, id), "version" => version}
+          end)
+          |> Enum.sort_by(& &1["api_definition"])
+        )
+    end
   end
 
   @doc """
@@ -751,7 +788,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     @pipeline_key_rank
     | head:
         Enum.uniq(
-          ~w(format_version resource_type name note number version exported_at requires) ++
+          ~w(format_version resource_type name note number version exported_at requires
+             api_versions) ++
             @pipeline_key_rank.head
         ),
       tail: (@pipeline_key_rank.tail -- ~w(requires)) ++ ~w(pipelines schemas api_definitions)

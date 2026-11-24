@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ApiDocsStepTest do
   use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.Pipelines.ApiDefinition
+  alias AlterneraProxy.Pipelines.ApiDefinitions.DraftLinks
   alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
   alias AlterneraProxy.Pipelines.ApiExample
@@ -245,23 +246,28 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ApiDocsStepTest do
     assert Exception.message(error) =~ "api_definitions_version"
   end
 
-  test "draft links name a draft step; a listed definition is in use", ctx do
+  test "links give the newest release without a version, draft only as said", ctx do
     lists = fn settings -> %{before: [step(settings)]} end
 
-    assert StepSettings.draft_links(lists.(%{})) == []
-    assert StepSettings.draft_links(lists.(%{"api_definitions_version" => "^1"})) == []
+    assert [{_label, "api_definitions", :all, "*"}] = StepSettings.links(lists.(%{}))
 
-    assert [{_section, message}] =
-             StepSettings.draft_links(lists.(%{"api_definitions_version" => "draft"}))
+    assert [{_label, "api_definitions", :all, "^1"}] =
+             StepSettings.links(lists.(%{"api_definitions_version" => "^1"}))
 
-    assert message =~ "api_definitions reads the drafts of every API definition"
+    assert [{_label, "api_definitions", :all, "draft"}] =
+             StepSettings.links(lists.(%{"api_definitions_version" => "draft"}))
 
-    assert [{_section, message}] =
-             StepSettings.draft_links(
+    assert [{_label, "api_definitions", "Orders", "draft"}] =
+             StepSettings.links(
                lists.(%{"api_definitions" => ["Orders"], "api_definitions_version" => "draft"})
              )
 
-    assert message =~ "api_definitions Orders reads the draft"
+    # A release refuses the drafts and takes the newest release without
+    # asking for Active versions.
+    assert DraftLinks.of(lists.(%{}), %{}, %{}) == []
+
+    assert [message] = DraftLinks.of(lists.(%{"api_definitions_version" => "draft"}), %{}, %{})
+    assert message =~ "api_definitions reads the drafts of every API definition"
 
     {:ok, _} =
       create_pipeline(ctx, %{

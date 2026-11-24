@@ -97,16 +97,16 @@ defmodule AlterneraProxy.Plugin.Editor.DefinitionVersion do
       <% else %>
         Its Releases tab makes one.
       <% end %>
-      A pipeline release refuses a draft link only while the tenant requires released API definitions.
+      A pipeline release takes the stored version as it is when the release is made.
     </p>
     <p
       :if={@versions != [] && @draft}
       id={"#{@id}-version-draft"}
       class="mt-1 text-xs text-amber-700 dark:text-amber-400"
     >
-      The step {@reads} the draft, which a pipeline release refuses while the tenant requires released API definitions. Pick a release, such as ^{hd(
+      The step {@reads} the draft: a pipeline release takes it as stored when the release is made, so later edits reach live traffic with the next release. Pick a release, such as ^{hd(
         @versions
-      )}.
+      )}, to read that one.
     </p>
     """
   end

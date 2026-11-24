@@ -104,6 +104,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
          control?: Releases.control?(tenant_id),
          result: ReleaseCompare.compare(old, new),
          contracts: ReleaseContracts.compare(tenant_id, from_side, to_side),
+         api_versions: ReleaseContracts.api_versions(tenant_id, from_side, to_side),
          contract_texts: %{},
          unreadable: Enum.uniq(old_unreadable ++ new_unreadable),
          open: MapSet.new(),
@@ -441,6 +442,61 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
       </.alternera_section>
 
       <.alternera_section
+        title="API versions"
+        description="The released version of each API that a step with no version of its own reads."
+        padding="compact"
+      >
+        <p
+          :if={is_nil(@state.api_versions)}
+          id={"#{@p}-api-versions-unreadable"}
+          class="text-sm text-gray-500 dark:text-gray-300"
+        >
+          The API versions of the two sides could not be read.
+        </p>
+        <%= if @state.api_versions do %>
+          <p
+            :for={{side, label} <- [from: @state.from_label, to: @state.to_label]}
+            :if={@state.api_versions.unrecorded[side]}
+            id={"#{@p}-api-versions-unrecorded-#{side}"}
+            class="mb-2 text-xs text-gray-500 dark:text-gray-400"
+          >
+            {label} recorded no API versions: it was made before releases recorded them, so there is nothing to compare.
+          </p>
+          <p
+            :if={
+              @state.api_versions.entries == [] and
+                not (@state.api_versions.unrecorded.from or @state.api_versions.unrecorded.to)
+            }
+            id={"#{@p}-api-versions-none"}
+            class="text-sm text-gray-500 dark:text-gray-300"
+          >
+            Both use the same API versions.
+          </p>
+          <ul
+            :if={@state.api_versions.entries != []}
+            id={"#{@p}-api-versions"}
+            class="space-y-1 text-sm"
+          >
+            <li
+              :for={entry <- @state.api_versions.entries}
+              id={"#{@p}-api-version-#{entry.id}"}
+              data-status={entry.status}
+              class="flex flex-wrap items-center gap-2"
+            >
+              <span class="font-medium text-gray-900 dark:text-gray-100">{entry.name}</span>
+              <span class="font-mono text-gray-700 dark:text-gray-200">
+                {api_version_change(entry)}
+              </span>
+              <.alternera_badge :if={entry.status == :added} color="sky">added</.alternera_badge>
+              <.alternera_badge :if={entry.status == :removed} color="orange">
+                removed
+              </.alternera_badge>
+            </li>
+          </ul>
+        <% end %>
+      </.alternera_section>
+
+      <.alternera_section
         title="Schemas and API definitions"
         description="A release pins every schema and API definition at the revision it was made with; these differ between the two sides."
         padding="compact"
@@ -551,6 +607,10 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
   defp variables_description(_variables),
     do:
       "The variables its pipelines reference, against this tenant's. Information only; Activate needs every one defined here."
+
+  defp api_version_change(%{status: :added, to: to}), do: to
+  defp api_version_change(%{status: :removed, from: from}), do: from
+  defp api_version_change(%{from: from, to: to}), do: "#{from} → #{to}"
 
   defp shown_value(%{kind: :secret}, _side), do: "(secret)"
   defp shown_value(item, side), do: Map.get(item, side) || "—"
