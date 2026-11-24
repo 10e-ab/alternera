@@ -612,7 +612,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
   end
 
   @timing_phases [
-    {"setup_us", "Setup", "Seeding the stores, reading the call stubs, building the request"},
+    {"setup_us", "Setup",
+     "Seeding the stores, reading the call stubs and preparing their pipelines, building the request"},
     {"match_us", "Matching", "Matching the pipelines the cascade tried"},
     {"prepare_us", "Preparing", "Preparing the pipelines that matched"},
     {"request_us", "Request head", "The matched pipelines' request head steps"},

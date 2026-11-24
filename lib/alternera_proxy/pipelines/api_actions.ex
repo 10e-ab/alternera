@@ -481,7 +481,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
          {:ok, exchange_id} <- recorded_exchange_id(arguments, stored),
          {:ok, call_id} <- recorded_call_id(stored.id, exchange_id, step_id, actor, tenant_id),
          {:ok, call} <- read_call(call_id, actor, tenant_id),
-         {:ok, opts} <- step_opts(module, pipeline, step_id),
+         {:ok, opts} <- step_opts(module, prepared_steps(pipeline), step_id),
          {:ok, writes, summary, record} <- replay(module, opts, call, step_id),
          {:ok, exchange, source} <-
            preview_exchange(Map.get(arguments, :exchange_id), stored, actor, tenant_id) do
@@ -748,13 +748,16 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   (stored form). `call` holds a recorded exchange's fields (`status_code`,
   `response_headers`, the response body columns, `method`, `url`,
   `request_headers`): a recorded exchange, or a pipeline test's call stub
-  (spec 067). `meta` is `SavedStepOutputs.entry/2`'s.
+  (spec 067). `meta` is `SavedStepOutputs.entry/2`'s. `steps` is
+  `prepared_steps/1` of `pipeline`, for a caller that replays several calls
+  of one pipeline (a test's call stubs): preparing it is most of the cost,
+  and nil prepares it here.
   """
-  @spec output_from_call(map(), String.t(), map(), String.t() | nil, map()) ::
+  @spec output_from_call(map(), String.t(), map(), String.t() | nil, map(), [map()] | nil) ::
           {:ok, map()} | {:error, term()}
-  def output_from_call(pipeline, step_id, call, fingerprint, meta) do
+  def output_from_call(pipeline, step_id, call, fingerprint, meta, steps \\ nil) do
     with {:ok, module} <- outside_step(pipeline, step_id),
-         {:ok, opts} <- step_opts(module, pipeline, step_id),
+         {:ok, opts} <- step_opts(module, steps || prepared_steps(pipeline), step_id),
          {:ok, writes, summary, record} <- replay(module, opts, call, step_id) do
       {:ok,
        SavedStepOutputs.entry(
@@ -1018,8 +1021,17 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
     end)
   end
 
-  defp step_opts(module, pipeline, step_id) do
-    prepared =
+  @doc """
+  The prepared steps of `pipeline`, those of the pipelines it inlines
+  included, as `output_from_call/6` reads a step's settings from them: a
+  pipeline in stored form is prepared here, one already prepared
+  (`Runner.prepare_pipeline/2`, a test run's callee) is read as it is.
+  """
+  @spec prepared_steps(map()) :: [map()]
+  def prepared_steps(pipeline) do
+    if Runner.prepared?(pipeline) do
+      with_inline_steps(pipeline)
+    else
       pipeline
       |> Map.take(Flow.keys())
       |> Runner.prepare(%{
@@ -1027,7 +1039,11 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
         tenant_id: Map.get(pipeline, :tenant_id)
       })
       |> with_inline_steps()
-      |> Enum.filter(&(&1.id == step_id and &1.module == module))
+    end
+  end
+
+  defp step_opts(module, steps, step_id) do
+    prepared = Enum.filter(steps, &(&1.id == step_id and &1.module == module))
 
     case Enum.find(prepared, &is_nil(&1.error)) || List.first(prepared) do
       %{error: nil, opts: opts} ->

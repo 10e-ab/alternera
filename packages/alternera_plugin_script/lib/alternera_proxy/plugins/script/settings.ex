@@ -66,6 +66,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   alias AlterneraProxy.Plugins.Script.AutoStream
   alias AlterneraProxy.Plugins.Script.DeclaredOutputs
   alias AlterneraProxy.Plugins.Script.Lua
+  alias AlterneraProxy.Plugins.Script.Memo
   alias AlterneraProxy.Plugins.Script.Omit
   alias AlterneraProxy.Plugins.Script.Reads
 
@@ -146,7 +147,8 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
          {:ok, hooks} <- hooks(parsed, records, records_at, records_as),
          {:ok, target, output_rows} <- targets(settings, direction, access),
          :ok <- record_outputs(records, output_rows),
-         reads = if(parsed, do: Reads.analyse(parsed), else: %{fields: [], unknown: false}),
+         # By the source, so it is kept (`Script.Memo`).
+         reads = if(parsed, do: Reads.analyse(source), else: %{fields: [], unknown: false}),
          :ok <- streamable(mode, source, reads, target, direction) do
       {:ok,
        %{
@@ -396,7 +398,9 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
         {:error, "Script source is not valid UTF-8"}
 
       true ->
-        case Lua.check(source) do
+        # A compile that passed is kept by the source (`Script.Memo`); a
+        # refusal is compiled, and its crash logged, every time.
+        case Memo.fetch(:check, source, fn -> Lua.check(source) end, &(&1 == :ok)) do
           :ok -> {:ok, source}
           {:error, message} -> {:error, "Script does not compile: #{message}"}
         end

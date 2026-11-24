@@ -728,6 +728,16 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
      end)}
   end
 
+  # A one-sided header rule (an every-run rule a save added) made to
+  # cover both sides: the draft stops naming its side
+  # (`PipelineTestDraft`'s `ignored(draft, stored)`).
+  def handle_event("ignore_both_sides", %{"name" => name}, socket) when is_binary(name) do
+    {:noreply,
+     edit(socket, fn draft ->
+       Map.update(draft, "ignored_header_sides", %{}, &Map.delete(&1 || %{}, name))
+     end)}
+  end
+
   def handle_event("add_row", %{"list" => list} = params, socket) do
     case Form.row_list(list, params) do
       {path, row} -> {:noreply, edit_list(socket, path, &(&1 ++ [row]))}

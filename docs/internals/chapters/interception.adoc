@@ -3324,7 +3324,7 @@ callee did to the message is dropped. The step is `:started` with
 a minted `exchange_id`; a failure inside goes into the summary as
 `run_error` and does not fail the step. Neither a proxy user nor a slot
 is needed. A test's call stub reaches a Request step inside an inline
-scope because `ApiActions.output_from_call/5` looks for the step's
+scope because `ApiActions.output_from_call/6` looks for the step's
 prepared settings among the inline callees' steps too
 (`with_inline_steps/1`).
 
@@ -3932,12 +3932,17 @@ way. The request carries:
   (`CallTargets.lazy_by_id_and_name/2`).
 
 *Call stubs.* Each stub is turned into the output its step takes, as
-"Use the recorded call" does (`ApiActions.output_from_call/5`,
+"Use the recorded call" does (`ApiActions.output_from_call/6`,
 `replay_recorded/2`). The replay takes the step's opts from the pipeline
 as `Runner.prepare/2` prepares it, so the step has the direction its
 place gives it: a Request step that is an Implementation's own writes the
 response through its To rows, which its settings prepared with no place
-are refused for. A stub the replay cannot use fails the run before it
+are refused for. A stub's pipeline is prepared once for all its stubs
+(`ApiActions.prepared_steps/1`), and an enabled one is taken from the
+run's callees (`CallTargets.find/3`), so the call that later reaches it
+finds it already prepared: preparing it per stub and again for the call
+was most of a run's time for a pipeline whose steps make several calls.
+A stub the replay cannot use fails the run before it
 starts, as `no_stub_for_call` naming the step. A test run holds them
 as a list per step, one per call in order. Each run of the step takes the next (`call_ordinals`,
 which ride the runner's state across phases). A step with none left
@@ -3975,13 +3980,14 @@ re-frame it (`reframed/2`).
 The result also says where the run's time went (`timings`, the
 `TestRun.timings/0` type, stored in `pipeline_test_results.timings` beside
 `duration_us`), in microseconds measured in the run's task: `setup_us`
-(the seed, the call stubs, the request), then the cascade's own split from
+(the seed, the call stubs and the pipelines they belong to, prepared
+there for the whole run, the request), then the cascade's own split from
 `Evaluator.run_cascade_timed/3` (`match_us` matching every pipeline tried,
 `prepare_us` preparing the ones that matched, `request_us` their request
 head phase), `request_body_us` (the request body phase, where a flow whose
 steps read the body runs them), `response_us` (the upstream stub and the
-response head and body phases; callees prepared lazily count in the phase
-that first calls them), `collect_us` (`with_call/3` and
+response head and body phases; a callee no stub names is prepared
+lazily and counts in the phase that first calls it), `collect_us` (`with_call/3` and
 `with_store_writes/3`, reading back the call's answer and the private
 store) and `assert_us`
 (`TestRun.Compare`). A run that failed while setting up has `setup_us`
@@ -4087,7 +4093,7 @@ step and `ordinal`). They are kept out of `Testing.Test` on purpose:
 `TestMatcher` reads every Test type except probes into live matching,
 and no live read path touches the stubs' table. A stub keeps a recorded
 exchange's request and response column names, so
-`ApiActions.output_from_call/5` replays it, and the staleness code can
+`ApiActions.output_from_call/6` replays it, and the staleness code can
 diff it as it diffs a mock. Bodies are copied into the stub, never
 referenced, since an exchange's body file follows the exchange's
 retention. Foreign keys delete a pipeline's tests, and a test's stubs,

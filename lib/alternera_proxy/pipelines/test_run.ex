@@ -90,7 +90,8 @@ defmodule AlterneraProxy.Pipelines.TestRun do
 
   @typedoc """
   Where a run's time went, in microseconds, measured in the run's task:
-  `setup_us` seeding the private store, reading the call stubs and
+  `setup_us` seeding the private store, reading the call stubs (and
+  preparing the pipelines they belong to, for the whole run) and
   building the request; `match_us` matching the pipelines the cascade
   tried (`Pipelines.Matcher`); `prepare_us` preparing the ones that
   matched; `request_us` their request head phase; `request_body_us` the
@@ -227,12 +228,13 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
     setup_started = now_us()
 
-    with :ok <- seed(scoped, Map.get(test, :seed) || []),
-         {:ok, outputs} <- call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id) do
-      enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
-      # Prepared as a call first finds one: the run's task owns their table.
-      targets = CallTargets.lazy_by_id_and_name(enabled, tenant_id)
+    enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
+    # Prepared as a call first finds one: the run's task owns their table.
+    targets = CallTargets.lazy_by_id_and_name(enabled, tenant_id)
 
+    with :ok <- seed(scoped, Map.get(test, :seed) || []),
+         {:ok, outputs} <-
+           call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id, targets) do
       request =
         test.input
         |> request(tenant_id, scoped, outputs, targets)
@@ -437,11 +439,11 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # pipeline id => step id => outputs in call order.
   # A step's stubs are served by position, so their ordinals must be 0, 1,
   # 2, …: a gap or a duplicate is the first call left without its own stub.
-  defp call_outputs(calls, pipelines, tenant_id) do
+  defp call_outputs(calls, pipelines, tenant_id, targets) do
     sorted = Enum.sort_by(calls, &{&1.pipeline_id, &1.step_id, &1.ordinal})
 
     case ordinal_gap(sorted) do
-      nil -> outputs_of(sorted, pipelines, tenant_id)
+      nil -> outputs_of(sorted, pipelines, tenant_id, targets)
       gap -> {:error, Map.put(gap, :reason, :no_stub_for_call)}
     end
   end
@@ -460,13 +462,33 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     end)
   end
 
-  defp outputs_of(sorted, pipelines, tenant_id) do
+  # Each stub's pipeline is prepared once for all its stubs, and once for
+  # the run: an enabled one is the run's callee (`targets`,
+  # `CallTargets.find/3`), so the call that reaches it later finds it
+  # prepared (`ApiActions.prepared_steps/1` reads it as it is). Preparing
+  # it per stub, and again for the call, was most of a run's time for a
+  # test of a pipeline whose steps make several calls.
+  defp outputs_of(sorted, pipelines, tenant_id, targets) do
+    steps =
+      sorted
+      |> Enum.map(& &1.pipeline_id)
+      |> Enum.uniq()
+      |> Map.new(&{&1, stub_steps(&1, pipelines, tenant_id, targets)})
+
     sorted
     |> Enum.reduce_while({:ok, %{}}, fn call, {:ok, acc} ->
       meta = %{tenant_id: tenant_id, source: "pipeline_test"}
 
       with %{} = pipeline <- owner(pipelines, call.pipeline_id),
-           {:ok, output} <- ApiActions.output_from_call(pipeline, call.step_id, call, nil, meta) do
+           {:ok, output} <-
+             ApiActions.output_from_call(
+               pipeline,
+               call.step_id,
+               call,
+               nil,
+               meta,
+               steps[call.pipeline_id]
+             ) do
         by_step = Map.get(acc, call.pipeline_id, %{})
         outputs = Map.get(by_step, call.step_id, []) ++ [output]
         {:cont, {:ok, Map.put(acc, call.pipeline_id, Map.put(by_step, call.step_id, outputs))}}
@@ -482,6 +504,18 @@ defmodule AlterneraProxy.Pipelines.TestRun do
             }}}
       end
     end)
+  end
+
+  defp stub_steps(id, pipelines, tenant_id, targets) do
+    key = to_string(id)
+
+    with true <- Map.has_key?(targets, key),
+         {:ok, prepared} <- CallTargets.find(%{targets: targets}, tenant_id, key) do
+      ApiActions.prepared_steps(prepared)
+    else
+      _not_a_target ->
+        if pipeline = owner(pipelines, id), do: ApiActions.prepared_steps(pipeline)
+    end
   end
 
   # The request as a door hands it to the cascade, with the run's own

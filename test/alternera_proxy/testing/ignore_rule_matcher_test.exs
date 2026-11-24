@@ -3,6 +3,41 @@ defmodule AlterneraProxy.Testing.IgnoreRuleMatcherTest do
 
   alias AlterneraProxy.Testing.IgnoreRuleMatcher
 
+  describe "add_ignore_rule/3 beside a one-sided header rule" do
+    defp one_sided(type) do
+      %{
+        ignored_diff_patterns: %{
+          "headers" => %{
+            "ignored" => [%{"name" => "X-Request-Id", "type" => type, "reason" => "every run"}]
+          }
+        }
+      }
+    end
+
+    test "Ignore with no side widens it to both sides" do
+      rules =
+        IgnoreRuleMatcher.add_ignore_rule(one_sided("response_header"), "headers", %{
+          "name" => "X-Request-Id"
+        })
+
+      assert [rule] = rules["headers"]["ignored"]
+      refute Map.has_key?(rule, "type")
+      assert rule["reason"] == "every run"
+    end
+
+    test "Ignore for the side it already covers changes nothing" do
+      test = one_sided("response_header")
+
+      rules =
+        IgnoreRuleMatcher.add_ignore_rule(test, "headers", %{
+          "name" => "X-Request-Id",
+          "type" => "response_header"
+        })
+
+      assert rules == test.ignored_diff_patterns
+    end
+  end
+
   describe "should_ignore_candidate?/2" do
     test "returns false when no ignore rules are configured" do
       test = %{ignored_diff_patterns: %{}}

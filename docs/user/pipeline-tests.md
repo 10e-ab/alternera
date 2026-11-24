@@ -56,7 +56,9 @@ value the pipeline makes anew on every run, so the test ignores it: the
 rule is on the test's **Ignore** tab, with the reason **Changes on every
 run**, and can be removed there. A header rule covers only the side
 that changed: a request id made anew on the response leaves a request
-header of the same name checked. A test saved by capture skips this
+header of the same name checked. The **Ignore** tab marks such a rule
+**response only** (or **request only**); **Both sides** widens it, and
+so does pressing Ignore in a review on that header's other side. A test saved by capture skips this
 second run.
 
 A body over 64 KB is recorded whole only for a host on the **Large
@@ -139,7 +141,8 @@ blue, a failure orange):
 
 Each test's row also says how long its last run took. Under **Last
 run**, the picked test's sidebar breaks that time down: **Setup**
-(seeding the stores, reading the recorded calls, building the request),
+(seeding the stores, reading the recorded calls and getting the
+pipelines that made them ready, building the request),
 **Matching** (trying the tenant's pipelines against the request),
 **Preparing** (getting the pipelines that matched ready to run),
 **Request head** and **Request body** (running their request steps; a
