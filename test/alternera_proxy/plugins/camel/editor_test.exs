@@ -858,6 +858,7 @@ defmodule AlterneraProxy.Plugins.Camel.EditorTest do
 
       assert has_element?(view, "##{@card}-try-result[data-outcome='ok']")
       assert has_element?(view, "##{@card}-try-result-body", "Ada")
+      assert has_element?(view, "##{@card}-try-result-body-find[data-mode='text']")
       assert has_element?(view, "##{@card}-try-result-headers", "Tagged-By")
       assert has_element?(view, "##{@card}-try-result-trace li")
 

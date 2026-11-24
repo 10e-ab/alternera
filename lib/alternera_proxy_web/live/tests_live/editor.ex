@@ -98,6 +98,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxy.Testing.VariableSubstitutor
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.DivergenceChoice
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.Components.EnabledSwitch
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.MaskedValue
@@ -6908,9 +6909,19 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           class="right-[5.5rem] top-0.5"
         />
         <div class="flex items-center justify-between mb-1">
-          <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-            Response Body
-          </label>
+          <div class="flex items-center gap-3">
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+              Response Body
+            </label>
+            <EditorFind.editor_find
+              :if={is_nil(@body_file.error) and @body_file.preview}
+              id={@dom_prefix <> "test_response_body_preview_find"}
+              target_id={@dom_prefix <> "test_response_body_preview"}
+              mode="text"
+              placeholder="Find in preview"
+              input_class="w-40"
+            />
+          </div>
           <div class="flex items-center gap-2">
             <a
               :if={Map.get(@test, :id) && is_nil(@body_file.error)}
@@ -7017,12 +7028,21 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           class="right-[5.5rem] top-0.5"
         />
         <div class="flex items-center justify-between mb-1">
-          <label
-            for={@dom_prefix <> "test_response_body"}
-            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
-          >
-            Response Body
-          </label>
+          <div class="flex items-center gap-3">
+            <label
+              for={@dom_prefix <> "test_response_body"}
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+            >
+              Response Body
+            </label>
+            <EditorFind.editor_find
+              id={@dom_prefix <> "test_response_body_find"}
+              target_id={@dom_prefix <> "test_response_body"}
+              mode="textarea"
+              placeholder="Find in body"
+              input_class="w-40"
+            />
+          </div>
           <%!-- Reformatting rewrites the text around a masked part, which a
                viewer who is shown the body masked cannot save. --%>
           <button
@@ -7035,17 +7055,20 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             <.icon name="hero-sparkles" class="w-3 h-3 inline mr-1" /> Format
           </button>
         </div>
-        <textarea
-          id={@dom_prefix <> "test_response_body"}
-          name="test[response_text_body]"
-          readonly={@body_state == :locked}
-          class={[
-            "alternera-input w-full font-mono h-96 overflow-y-auto resize-y text-xs",
-            @body_state == :locked && "bg-gray-50 dark:bg-gray-800 cursor-not-allowed"
-          ]}
-          placeholder="Response body content, served exactly as stored."
-          phx-hook="PrettifyJson"
-        ><%= @body_text %></textarea>
+        <div class="relative">
+          <textarea
+            id={@dom_prefix <> "test_response_body"}
+            name="test[response_text_body]"
+            readonly={@body_state == :locked}
+            class={[
+              "alternera-input w-full font-mono h-96 overflow-y-auto resize-y text-xs",
+              @body_state == :locked && "bg-gray-50 dark:bg-gray-800 cursor-not-allowed"
+            ]}
+            placeholder="Response body content, served exactly as stored."
+            phx-hook="PrettifyJson"
+          ><%= @body_text %></textarea>
+          <EditorFind.find_mirror for={@dom_prefix <> "test_response_body"} />
+        </div>
         <.masked_body_note
           id={@dom_prefix <> "test_response_body_masking"}
           ref="body:response_text_body"
@@ -7116,6 +7139,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         >
           Response script
         </label>
+        <EditorFind.editor_find
+          :if={is_binary(@script)}
+          id={@dom_prefix <> "test_response_script_find"}
+          target_id={@dom_prefix <> "test_response_script"}
+          placeholder="Find in script"
+          input_class="w-40"
+          class="ml-3"
+        />
         <%!-- Formats the script with StyLua in a Web Worker
           (`lua_format_worker.js`); a line says so when it does not parse. --%>
         <button
@@ -7166,6 +7197,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           name="test[response_script]"
           phx-hook="LuaEditor"
           data-language="lua_mock"
+          data-find="true"
           phx-debounce="500"
           data-editor-parent={@dom_prefix <> "test_response_script_cm"}
           data-editor-src={~p"/assets/js/lua_editor.js"}
@@ -7331,6 +7363,15 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         <span class="text-gray-500 dark:text-gray-400">{name}:</span> {value}
       </li>
     </ul>
+    <div class="flex justify-end">
+      <EditorFind.editor_find
+        id={@dom_prefix <> "test-response-script-preview-body-find"}
+        target_id={@dom_prefix <> "test-response-script-preview-body"}
+        mode="text"
+        placeholder="Find in body"
+        input_class="w-40"
+      />
+    </div>
     <.scroll_pre
       id={@dom_prefix <> "test-response-script-preview-body"}
       label="Response body preview"
@@ -8538,25 +8579,37 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           <%!-- Request Body --%>
           <div class="relative" data-editing-node="meta" data-editing-field="request_text_body">
             <EditingPresence.in_field collab={@collab} node="meta" field="request_text_body" />
-            <label
-              for={@dom_prefix <> "test_request_body"}
-              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
-            >
-              Request Body
-            </label>
-            <textarea
-              id={@dom_prefix <> "test_request_body"}
-              name="test[request_text_body]"
-              rows="4"
-              readonly={@body_state == :locked}
-              class={[
-                "alternera-input w-full font-mono text-sm",
-                has_variable?(@body_text) &&
-                  "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20",
-                @body_state == :locked && "cursor-not-allowed"
-              ]}
-              placeholder="Request body content (optional). Use {{VARIABLE}} for substitution."
-            ><%= @body_text %></textarea>
+            <div class="flex items-center gap-3 mb-1">
+              <label
+                for={@dom_prefix <> "test_request_body"}
+                class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Request Body
+              </label>
+              <EditorFind.editor_find
+                id={@dom_prefix <> "test_request_body_find"}
+                target_id={@dom_prefix <> "test_request_body"}
+                mode="textarea"
+                placeholder="Find in body"
+                input_class="w-40"
+              />
+            </div>
+            <div class="relative">
+              <textarea
+                id={@dom_prefix <> "test_request_body"}
+                name="test[request_text_body]"
+                rows="4"
+                readonly={@body_state == :locked}
+                class={[
+                  "alternera-input w-full font-mono text-sm",
+                  has_variable?(@body_text) &&
+                    "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20",
+                  @body_state == :locked && "cursor-not-allowed"
+                ]}
+                placeholder="Request body content (optional). Use {{VARIABLE}} for substitution."
+              ><%= @body_text %></textarea>
+              <EditorFind.find_mirror for={@dom_prefix <> "test_request_body"} />
+            </div>
             <.masked_body_note
               id={@dom_prefix <> "test_request_body_masking"}
               ref="body:request_text_body"

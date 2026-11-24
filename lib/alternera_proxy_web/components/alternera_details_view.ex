@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   import AlterneraProxyWeb.Components.Disclosure, only: [section_toggle: 1]
 
   alias AlterneraProxy.DataMasker
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.HtmlFormatter
   alias AlterneraProxyWeb.JsonFormatter
@@ -1453,6 +1454,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         peek_state={@peek_state}
         peek_ref={@peek_ref}
         peek_target={@peek && @peek.target}
+        find_target={@body_id}
       />
 
       <div
@@ -1634,6 +1636,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   attr :collapsible, :boolean, default: false
   attr :fold, :atom, default: nil
   attr :fold_class, :any, default: nil
+  attr :find_target, :string, default: nil, doc: "A text body's pane, for the find box"
 
   defp body_header(assigns) do
     ~H"""
@@ -1658,6 +1661,16 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         </span>
       </span>
       <div class="flex items-center gap-1">
+        <%!-- Marks every match in the body as shown (the EditorFind hook
+          in its text mode); nothing goes to the server. --%>
+        <EditorFind.editor_find
+          :if={@find_target}
+          id={"#{@find_target}-find"}
+          target_id={@find_target}
+          mode="text"
+          placeholder="Find in body"
+          input_class="w-44"
+        />
         <MaskedValue.peek_button
           :if={@peek_state != :none}
           id={"peek-#{@container_id}"}

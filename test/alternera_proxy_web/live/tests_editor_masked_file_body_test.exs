@@ -66,6 +66,12 @@ defmodule AlterneraProxyWeb.TestsEditorMaskedFileBodyTest do
     refute html =~ @card
     assert view |> element("#test_response_body_preview") |> render() =~ @mask
     assert has_element?(view, "#test_response_body_preview_masking")
+
+    assert has_element?(
+             view,
+             "#test_response_body_preview_find[data-mode='text'][data-target-id='test_response_body_preview']"
+           )
+
     refute has_element?(view, "#test_response_body_preview_masking-reveal")
 
     html =

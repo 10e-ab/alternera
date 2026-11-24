@@ -138,7 +138,7 @@ timestamp, sequence, direction, **Message Type**, **Opcode**, **Flags** —
 **Masked**, **Compressed**, **Fragmented** or **None** — and the
 session's URL, query parameters, headers and metadata) and the
 **Payload** with its size and the same **Prettify**, **Raw**, **Expand
-nested** and copy controls as an HTTP body. Payloads are stored the way
+nested**, copy and find (**Find in payload**) controls as an HTTP body. Payloads are stored the way
 HTTP bodies are ([bodies](recording.md#bodies)): inline up to the
 installation's inline threshold (64 KiB unless
 `ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise); beyond it

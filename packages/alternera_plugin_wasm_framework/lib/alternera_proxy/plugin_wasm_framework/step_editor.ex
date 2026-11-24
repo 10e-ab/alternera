@@ -1414,6 +1414,16 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
                 {if @lang.step_module?, do: "Configuration text", else: "Source"} (at most {@max_kib} KiB)
               </label>
               <div class="flex items-center gap-1">
+                <%!-- Marks every match in the source (the proxy's EditorFind
+                  hook); Ctrl/Cmd+F in the editor comes here. --%>
+                <.editor_find
+                  id={"#{@prefix}-source-find"}
+                  target_id={"#{@prefix}-source"}
+                  placeholder={
+                    if @lang.step_module?, do: "Find in configuration", else: "Find in script"
+                  }
+                  input_class="w-40"
+                />
                 <%!-- Formats the source in a Web Worker (the language's
                   `format_worker`); a line says so when it does not parse. --%>
                 <button
@@ -1463,6 +1473,7 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditor do
               data-labelled-by={"#{@prefix}-source-label"}
               data-read-only={to_string(@read_only)}
               data-diagnostics={@diagnostics}
+              data-find="true"
               rows="12"
               spellcheck="false"
               autocomplete="off"

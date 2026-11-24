@@ -57,7 +57,8 @@ It is compiled when you save, and a syntax error refuses the step with
 its line (`Lua 5.4 does not compile: line 3: <name> expected near
 '='`). The editor checks the source as you type and marks the line
 under the source and in its margin. **Format** lays the source out in
-the usual Lua style. A new step starts with a script that returns its
+the usual Lua style. **Find in script** marks every match of what you
+type, as in the [Script](plugin-script.md) editor. A new step starts with a script that returns its
 body as it is.
 
 Each run starts from a fresh Lua state in a sandbox of its own: no

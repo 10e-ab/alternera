@@ -108,6 +108,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
       end
 
       assert has_element?(view, "##{card}-headers", "Headers")
+      # The body's code editor has a find box.
+      assert has_element?(view, "textarea##{card}-body[data-find='true']")
+
+      assert has_element?(
+               view,
+               "##{card}-body-find[phx-hook='EditorFind'][data-target-id='#{card}-body']"
+             )
 
       type_into(view, "#{card}-status", "${error.status}")
       type_into(view, "#{card}-content-type", "application/json")

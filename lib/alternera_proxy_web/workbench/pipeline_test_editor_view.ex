@@ -22,6 +22,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   alias AlterneraProxy.Testing.PipelineTestDraft
   alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.AssertionBuilder
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.JsonFormatter
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -1065,7 +1066,17 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           data-outcome={@call.outcome}
           class="text-xs text-gray-700 dark:text-gray-200"
         >
-          <p>{call_text(@call)}</p>
+          <div class="flex items-center justify-between gap-2">
+            <p>{call_text(@call)}</p>
+            <EditorFind.editor_find
+              :if={@call.outcome == :returned and not @masked and @call.result not in [nil, ""]}
+              id={@dom_prefix <> "pte-call-result-find"}
+              target_id={@dom_prefix <> "pte-call-result"}
+              mode="text"
+              placeholder="Find in result"
+              input_class="w-36"
+            />
+          </div>
           <pre
             :if={@call.outcome == :returned and not @masked and @call.result not in [nil, ""]}
             id={@dom_prefix <> "pte-call-result"}
@@ -1230,28 +1241,41 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         >
           Body
         </label>
-        <.alternera_button
-          :if={not @read_only}
-          id={@id <> "-format"}
-          variant="secondary"
-          size="xs"
-          phx-click={JS.dispatch("prettify-json", to: "#" <> @id)}
-          title="Format JSON, XML, or HTML"
-        >
-          <.icon name="hero-sparkles" class="w-3 h-3 mr-1" /> Format
-        </.alternera_button>
+        <div class="flex items-center gap-2">
+          <EditorFind.editor_find
+            :if={not @read_only or @content != ""}
+            id={@id <> "-find"}
+            target_id={@id}
+            mode={if(@read_only, do: "text", else: "textarea")}
+            placeholder="Find in body"
+            input_class="w-36"
+          />
+          <.alternera_button
+            :if={not @read_only}
+            id={@id <> "-format"}
+            variant="secondary"
+            size="xs"
+            phx-click={JS.dispatch("prettify-json", to: "#" <> @id)}
+            title="Format JSON, XML, or HTML"
+          >
+            <.icon name="hero-sparkles" class="w-3 h-3 mr-1" /> Format
+          </.alternera_button>
+        </div>
       </div>
       <%= cond do %>
         <% not @read_only -> %>
-          <textarea
-            name={@name}
-            id={@id}
-            rows={@rows}
-            spellcheck="false"
-            phx-debounce="300"
-            phx-hook="PrettifyJson"
-            class="alternera-input-sm w-full font-mono text-xs"
-          >{@content}</textarea>
+          <div class="relative">
+            <textarea
+              name={@name}
+              id={@id}
+              rows={@rows}
+              spellcheck="false"
+              phx-debounce="300"
+              phx-hook="PrettifyJson"
+              class="alternera-input-sm w-full font-mono text-xs"
+            >{@content}</textarea>
+            <EditorFind.find_mirror for={@id} />
+          </div>
         <% @content == "" -> %>
           <p id={@id} class="text-xs italic text-gray-600 dark:text-gray-300">Empty.</p>
         <% true -> %>

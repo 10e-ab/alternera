@@ -88,6 +88,11 @@ as it is, and a line under it says so; another says when the formatter
 itself could not run. The formatter is loaded the first time you press
 it.
 
+**Find in script**, above the source, marks every match of what you type
+(any case): **Enter** and **Shift**+**Enter** step through them, **Esc**
+clears it, and **Ctrl**+**F** (**⌘F** on a Mac) in the editor goes to it
+with the selected text.
+
 ## What a script reads
 
 A step runs on the side of its section, as a Transform step does: on

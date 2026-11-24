@@ -73,6 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   alias AlterneraProxy.Pipelines.Store.Limits
   alias AlterneraProxy.Pipelines.Store.Readable
   alias AlterneraProxy.Pipelines.StoreConfig
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers

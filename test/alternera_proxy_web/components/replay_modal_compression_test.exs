@@ -188,6 +188,13 @@ defmodule AlterneraProxyWeb.Components.ReplayModalCompressionTest do
 
       assert view |> element("textarea[name=body]") |> render() =~ "widget"
       assert has_element?(view, "#replay-body-decompressed-note")
+      # The body can be searched: a find box over the textarea.
+      assert has_element?(
+               view,
+               "#replay-body-find[data-mode='textarea'][data-target-id='replay-body']"
+             )
+
+      assert has_element?(view, "textarea#replay-body[name=body]")
     end
 
     test "recorder-inflated body keeps the recompress note", %{tenant: tenant, user: user} do

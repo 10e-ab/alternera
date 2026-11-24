@@ -144,6 +144,13 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     assert [new_key] = tab_keys(view)
     assert "pipeline-test:new:" <> _uuid = new_key
     assert has_element?(view, "#p0-pte-owner", ctx.pipeline.name)
+    # The request body is a textarea with a find box over it.
+    assert has_element?(
+             view,
+             "#p0-pte-input-body-find[data-mode='textarea'][data-target-id='p0-pte-input-body']"
+           )
+
+    assert has_element?(view, "#p0-pte-input-body-find-mirror")
     assert has_element?(view, "#p0-pte-save-note")
 
     # Asked again for the same pipeline: the tab already open.

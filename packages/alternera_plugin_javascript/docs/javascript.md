@@ -37,7 +37,8 @@ when you save, and a syntax error refuses the step with its line
 (`JavaScript does not compile: line 3: SyntaxError: …`). The editor
 checks the source as you type and marks the line under the source and
 in its margin. **Format** lays the source out in the usual JavaScript
-style. A new step starts with a script that returns its body as it is.
+style. **Find in script** marks every match of what you type, as in the
+[Script](plugin-script.md) editor. A new step starts with a script that returns its body as it is.
 
 Everything runs synchronously, start to end, in a sandbox of its own:
 no `import`, no `await` or promises that settle, no timers, no network,

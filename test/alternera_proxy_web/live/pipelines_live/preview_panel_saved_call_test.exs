@@ -30,6 +30,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanelSavedCallTest do
     assert text(html, "#call-request-body") =~ ~s("id": "C-1")
     assert text(html, "#call-response") =~ "Response 200"
     assert text(html, "#call-response-body") =~ ~s("name": "Ada Lovelace")
+
+    assert html
+           |> LazyHTML.query(
+             "#call-response-body-find[data-mode='text'][data-target-id='call-response-body']"
+           )
+           |> Enum.count() == 1
   end
 
   test "a text answer is shown as it is" do

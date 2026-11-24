@@ -13,6 +13,7 @@ defmodule AlterneraProxyWeb.Components.WebSocketMessageComponents do
 
   import AlterneraProxyWeb.Components.AlterneraExpandableTable
   import AlterneraProxyWeb.Components.AlterneraDetailsView
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.JsonFormatter
@@ -315,6 +316,16 @@ defmodule AlterneraProxyWeb.Components.WebSocketMessageComponents do
                   is_prettified={get_payload_info(@shown, :is_prettified)}
                   has_nested={get_payload_info(@shown, :has_nested)}
                   target={@target}
+                />
+                <%!-- Marks every match in the payload as shown (the
+                  EditorFind hook in its text mode). --%>
+                <EditorFind.editor_find
+                  id={"ws-payload-#{@message.id}-find"}
+                  target_id={"ws-payload-#{@message.id}"}
+                  mode="text"
+                  placeholder="Find in payload"
+                  input_class="w-44"
+                  class="ml-auto mb-2"
                 />
               </div>
             </:controls>

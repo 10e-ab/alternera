@@ -2511,6 +2511,42 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
   max-height: none !important;
 }
 
+/* The find box's matches in a rendered text, a body's <pre>
+ * (`text_find.js`, the CSS Custom Highlight API): the colours of the code
+ * editor's own find marks (`.cm-find-match`, `.cm-find-current`). */
+::highlight(alternera-find-match) {
+  background-color: #fde68a;
+  color: #1f2328;
+}
+::highlight(alternera-find-current) {
+  background-color: #f59e0b;
+  color: #1f2328;
+}
+/* The marks layer laid over a textarea (`find_mirror/1`, TextareaFinder in
+ * text_find.js): its text lines up with the textarea's and stays
+ * transparent, so only the marks show, translucent over the textarea's own
+ * text. */
+.alternera-find-mirror {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  border-style: solid;
+  border-color: transparent;
+  background: transparent;
+  color: transparent;
+}
+.alternera-find-mirror::highlight(alternera-find-match) {
+  background-color: rgb(250 204 21 / 0.4);
+  color: transparent;
+}
+.alternera-find-mirror::highlight(alternera-find-current) {
+  background-color: rgb(245 158 11 / 0.6);
+  color: transparent;
+}
+
 /* While a modal is shown (`alternera_modal`, the Workbench among them: it
  * is in the page only while shown), the page behind it does not scroll: a
  * scroll inside the modal that reaches the end of its pane, or a wheel over

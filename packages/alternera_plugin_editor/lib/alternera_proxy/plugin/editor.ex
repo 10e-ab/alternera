@@ -481,6 +481,113 @@ defmodule AlterneraProxy.Plugin.Editor do
   end
 
   @doc """
+  A find box: every case-insensitive match is marked, Enter and Shift+Enter
+  step through them, Escape or the × clears the box. It runs on the proxy's
+  `EditorFind` hook, client-side only; nothing is sent to the server.
+
+  `mode` is what `target_id` names:
+
+    * `"editor"` - the textarea of a code editor (the `LuaEditor` hook with
+      `data-find="true"`); Ctrl/Cmd+F in the editor comes to the box with
+      the selected text
+    * `"text"` - an element whose rendered text is searched, such as a body's
+      `<pre>`; matches are painted with the CSS Custom Highlight API, so the
+      element's markup is never touched and found again when it changes
+    * `"textarea"` - a plain textarea (a body field, editable or not), which
+      the page's highlights cannot reach inside: they are painted on a
+      `find_mirror/1` laid over it, which the template puts beside the
+      textarea in a `relative` wrapper
+
+  Ignored by patches, so a re-render cannot clear what is being typed; it
+  may stand inside a form, since its typing is kept from the form's change
+  event.
+
+      <.editor_find id={@prefix <> "-source-find"} target_id={@prefix <> "-source"} />
+  """
+  @doc type: :component
+  attr :id, :string, required: true
+  attr :target_id, :string, required: true, doc: "The editor's textarea, or the text's element"
+  attr :mode, :string, default: "editor", values: ["editor", "text", "textarea"]
+  attr :placeholder, :string, default: "Find in text"
+  attr :class, :string, default: nil
+  attr :input_class, :string, default: "w-52", doc: "The input's width"
+
+  def editor_find(assigns) do
+    ~H"""
+    <span
+      id={@id}
+      phx-hook="EditorFind"
+      phx-update="ignore"
+      data-target-id={@target_id}
+      data-mode={@mode}
+      data-no-expand="true"
+      class={["inline-flex items-center gap-1.5 font-normal", @class]}
+    >
+      <span data-find-count class="text-xs tabular-nums text-gray-500 dark:text-gray-400"></span>
+      <span class="relative inline-flex items-center">
+        <.icon
+          name="hero-magnifying-glass"
+          class="pointer-events-none absolute left-2 h-3.5 w-3.5 text-gray-400"
+        />
+        <input
+          id={@id <> "-input"}
+          type="text"
+          placeholder={@placeholder}
+          aria-label={@placeholder}
+          autocomplete="off"
+          spellcheck="false"
+          title={
+            if @mode == "editor",
+              do:
+                "Enter for the next match, Shift+Enter for the previous, Esc to clear; Ctrl/Cmd+F in the editor comes here",
+              else:
+                "Enter for the next match, Shift+Enter for the previous, Esc to clear; Ctrl/Cmd+F in the text comes here"
+          }
+          class={["alternera-input-xs pl-7 pr-6", @input_class]}
+        />
+        <button
+          type="button"
+          data-find-clear
+          hidden
+          class="absolute right-1.5 inline-flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+          title="Clear"
+          aria-label="Clear the find box"
+        >
+          <.icon name="hero-x-mark" class="h-3.5 w-3.5" />
+        </button>
+      </span>
+    </span>
+    """
+  end
+
+  @doc """
+  The layer a find box in `mode="textarea"` paints its matches on: laid
+  over the textarea `for` names, its text kept in step with the textarea's
+  (`text_find.js`), transparent but for the marks, and blind to the pointer.
+  It goes beside the textarea, inside a wrapper with `relative`:
+
+      <div class="relative">
+        <textarea id="body" ...></textarea>
+        <.find_mirror for="body" />
+      </div>
+  """
+  @doc type: :component
+  attr :for, :string, required: true, doc: "The textarea's id"
+
+  def find_mirror(assigns) do
+    ~H"""
+    <div
+      id={@for <> "-find-mirror"}
+      phx-update="ignore"
+      aria-hidden="true"
+      hidden
+      class="alternera-find-mirror"
+    >
+    </div>
+    """
+  end
+
+  @doc """
   A collapsible group of fields under a small heading, closed until the
   heading is clicked: the proxy's step editors draw their Advanced and
   Id & description groups with it. The toggle flips `data-open` on the

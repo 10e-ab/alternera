@@ -9,6 +9,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestForm do
 
   use AlterneraProxyWeb, :html
 
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.Components.InputField
   alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
@@ -179,18 +180,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestForm do
             </div>
           </div>
         </div>
-        <.input
-          :if={is_nil(@body_note)}
-          field={@form[:body]}
-          id={"#{@id}-request-body"}
-          type="textarea"
-          label="Body"
-          rows="6"
-          control_size="xs"
-          class="w-full font-mono"
-          spellcheck="false"
-          phx-debounce="300"
-        />
+        <%!-- The find box sits on the label's line; its marks go on the
+          mirror, which lines itself up with the textarea in this wrapper. --%>
+        <div :if={is_nil(@body_note)} class="relative">
+          <EditorFind.editor_find
+            id={"#{@id}-request-body-find"}
+            target_id={"#{@id}-request-body"}
+            mode="textarea"
+            placeholder="Find in body"
+            input_class="w-36"
+            class="absolute right-0 top-0"
+          />
+          <.input
+            field={@form[:body]}
+            id={"#{@id}-request-body"}
+            type="textarea"
+            label="Body"
+            rows="6"
+            control_size="xs"
+            class="w-full font-mono"
+            spellcheck="false"
+            phx-debounce="300"
+          />
+          <EditorFind.find_mirror for={"#{@id}-request-body"} />
+        </div>
         <div :if={@body_note} id={"#{@id}-request-body-note"}>
           <InputField.label>Body</InputField.label>
           <p class="text-xs text-gray-500 dark:text-gray-400">

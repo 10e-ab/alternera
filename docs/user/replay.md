@@ -161,7 +161,9 @@ against them, each check in words:
   tenant's recording decides.
 - Query parameters, headers and the body, on three tabs. Each parameter
   and header row can be disabled or removed; **Add query param** and
-  **Add header** append a row. A header's name field suggests the
+  **Add header** append a row. **Find in body** over the body marks
+  every match of what you type (any case; **Enter** and
+  **Shift**+**Enter** step through them). A header's name field suggests the
   proxy's own `alternera-proxy-test-*` headers, such as
   `alternera-proxy-test-id` to address a mock or spy, then the common
   request headers, each with a line saying what it is.

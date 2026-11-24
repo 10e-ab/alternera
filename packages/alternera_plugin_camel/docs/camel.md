@@ -251,7 +251,8 @@ proxy user, so they do not count towards its usage plan.
 
 **Try** calls the route once with a sample for each input row, and a
 sample body when the step sends one, and shows the answer, its headers and
-the trace of the steps the route ran, or the error and where it happened.
+the trace of the steps the route ran, or the error and where it happened;
+**Find in body** marks every match in the answer's body.
 For a document written here it calls the entry route, and an error the
 host places in the document shows its line and column.
 

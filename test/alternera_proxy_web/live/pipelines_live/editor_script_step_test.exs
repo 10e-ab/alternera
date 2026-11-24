@@ -176,6 +176,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
     assert has_element?(view, "#pipeline-step-before-0-source-format-error[hidden]")
     assert attr(node, "data-format-failed") == "pipeline-step-before-0-source-format-failed"
     assert has_element?(view, "#pipeline-step-before-0-source-format-failed[hidden]")
+
+    # Find: the box over the editor (EditorFind), which the editor answers
+    # only with data-find set.
+    assert attr(node, "data-find") == "true"
+
+    assert has_element?(
+             view,
+             "#pipeline-step-before-0-source-find[phx-hook='EditorFind'][data-mode='editor'][data-target-id='pipeline-step-before-0-source']"
+           )
   end
 
   test "the help is closed under a Help toggle, remembered per browser", %{

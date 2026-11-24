@@ -136,7 +136,8 @@ page: entries, memory, evictions, hits and misses per store, and the
 tenant's totals.
 
 Opening a named store lists its keys and looks a key up (a secret
-store's value is never shown). A tenant admin can also delete a key,
+store's value is never shown); **Find in value** marks every match in
+the value looked up. A tenant admin can also delete a key,
 clear the store, and set its lifetime, limits, description,
 **Secret** flag and **Kind** ([synchronized](#synchronized-stores) or
 [persistent](#persistent-stores) stores). **New store** creates a store by name with any of those

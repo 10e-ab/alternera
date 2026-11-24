@@ -53,7 +53,9 @@ replace it with the whole one. To get the whole body from traffic
 instead, list the host, send the request again and save the test from
 the new exchange.
 
-A test's request body is text. An exchange whose request body is binary
+A test's request body is text. Its request and answer bodies have
+**Find in body**, which marks every match of what you type, and so does
+the result a step's call returned on a run. An exchange whose request body is binary
 (an image, a file upload, any bytes that are not UTF-8 text) cannot be
 saved as a test, and the save says so. The answers have no such limit:
 a binary answer is kept as recorded.

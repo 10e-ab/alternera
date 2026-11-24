@@ -2321,10 +2321,20 @@ defmodule AlterneraProxy.PluginHosts.StepEditor do
 
     ~H"""
     <div id={"#{@prefix}-try-result"} data-outcome="ok" class="space-y-1 text-xs">
-      <p class="text-gray-600 dark:text-gray-300">
-        <.badge color="sky">Answered</.badge>
-        in {@answer.ms} ms
-      </p>
+      <div class="flex items-center justify-between gap-2">
+        <p class="text-gray-600 dark:text-gray-300">
+          <.badge color="sky">Answered</.badge>
+          in {@answer.ms} ms
+        </p>
+        <.editor_find
+          :if={@body not in [nil, ""]}
+          id={"#{@prefix}-try-result-body-find"}
+          target_id={"#{@prefix}-try-result-body"}
+          mode="text"
+          placeholder="Find in body"
+          input_class="w-36"
+        />
+      </div>
       <pre
         id={"#{@prefix}-try-result-body"}
         class="max-h-64 overflow-auto rounded bg-gray-50 p-2 font-mono text-gray-800 dark:bg-gray-900/60 dark:text-gray-100"

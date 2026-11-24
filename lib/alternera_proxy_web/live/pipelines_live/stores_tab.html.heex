@@ -407,9 +407,18 @@
                   )} s ago
                 </p>
               <% true -> %>
-                <p class="text-xs text-gray-500 dark:text-gray-300 mb-1">
-                  {@lookup.kind}, {bytes(@lookup.bytes)}, written {format_integer(@lookup.age_s)} s ago
-                </p>
+                <div class="flex items-center justify-between gap-2 mb-1">
+                  <p class="text-xs text-gray-500 dark:text-gray-300">
+                    {@lookup.kind}, {bytes(@lookup.bytes)}, written {format_integer(@lookup.age_s)} s ago
+                  </p>
+                  <EditorFind.editor_find
+                    id="pipelines-store-lookup-value-find"
+                    target_id="pipelines-store-lookup-value"
+                    mode="text"
+                    placeholder="Find in value"
+                    input_class="w-40"
+                  />
+                </div>
                 <p
                   :if={@lookup.json_bytes}
                   id="pipelines-store-lookup-truncated"

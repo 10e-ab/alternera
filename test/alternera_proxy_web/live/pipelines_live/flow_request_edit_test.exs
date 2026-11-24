@@ -303,6 +303,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRequestEditTest do
       assert has_element?(view, "#pipeline-flow-request-url[value*='page=2']")
       assert has_element?(view, "#pipeline-flow-request-url[value*='token=']")
       assert has_element?(view, "#pipeline-flow-request-body", "qty")
+      assert has_element?(view, "#pipeline-flow-request-body-find[data-mode='textarea']")
+      assert has_element?(view, "#pipeline-flow-request-body-find-mirror")
       assert has_element?(view, "#pipeline-flow-request-body", "password")
 
       render_hook(view, "select_node", %{"path" => "response"})

@@ -177,6 +177,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
     look_up(view, "u1")
     assert has_element?(view, "#pipelines-store-lookup-value", ~s("name": "Ada"))
 
+    assert has_element?(
+             view,
+             "#pipelines-store-lookup-value-find[data-target-id='pipelines-store-lookup-value']"
+           )
+
     look_up(view, "nope")
     assert has_element?(view, "#pipelines-store-lookup-miss")
   end

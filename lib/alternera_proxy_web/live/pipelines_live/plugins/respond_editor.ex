@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TemplateSuggestions
   alias AlterneraProxy.Plugins.Respond
+  alias AlterneraProxyWeb.Components.EditorFind
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -453,6 +454,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
             <label id={"#{@prefix}-body-label"} for={"#{@prefix}-body"} class={label_class()}>
               Body
             </label>
+            <EditorFind.editor_find
+              id={"#{@prefix}-body-find"}
+              target_id={"#{@prefix}-body"}
+              placeholder="Find in body"
+              input_class="w-40"
+              class="ml-auto mr-2"
+            />
             <%!-- Pretty-prints the body in the editor; the placeholders
               (`${…}`, `{{…}}`) are set aside while the JSON is parsed. --%>
             <button
@@ -480,6 +488,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
             phx-target={@myself}
             phx-hook="LuaEditor"
             data-language="json_template"
+            data-find="true"
             data-fields={@template_suggestions}
             data-editor-parent={"#{@prefix}-body-cm"}
             data-editor-src={~p"/assets/js/lua_editor.js"}

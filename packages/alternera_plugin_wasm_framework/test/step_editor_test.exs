@@ -107,6 +107,11 @@ defmodule AlterneraProxy.PluginWasmFramework.StepEditorTest do
       assert html =~ ~s(data-diagnostics="[]")
       refute html =~ "data-error-line"
       refute html =~ "data-fields"
+      # The find box over the source (the proxy's EditorFind hook).
+      assert html =~ ~s(data-find="true")
+      assert html =~ ~s(id="p-source-find")
+      assert html =~ ~s(data-target-id="p-source")
+      assert html =~ ~s(placeholder="Find in script")
     end
 
     test "Head only disables Body × and says why" do

@@ -90,3 +90,5 @@ Only the spaces and line breaks change: keys keep their order and
 numbers stay as typed. A body that is not JSON is left alone, and a line
 under it says so. Typing `${` lists the references the body can read,
 as the Status and header fields do; in On error, the error's fields too.
+**Find in body** above it marks every match, as in a Script's source
+([Find in script](plugin-script.md)).
