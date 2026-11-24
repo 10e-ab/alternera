@@ -205,6 +205,13 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "pipelines_live/editor/heading.ex"
     ),
     page.(
+      :api_docs_page,
+      AlterneraProxyWeb.PipelinesLive.ApiDocsLive,
+      "/pipelines/apis/:id/docs",
+      :api_docs_page,
+      "pipelines_live/api_docs_live.ex"
+    ),
+    page.(
       :pipeline_flow,
       AlterneraProxyWeb.PipelinesLive.Flow,
       "/pipelines/:id/flow",
@@ -880,12 +887,15 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :api_definition_examples,
       "api_definition_item.ex"
     ),
-    workbench_section.(
-      :section_api_definition_docs,
-      "Workbench API definition tab (Docs)",
-      :api_definition_docs,
-      "api_definition_item.ex"
-    ),
+    # The docs panel the editor's Docs sub-tab, the Docs tab and the Docs
+    # page share: its heading carries the link.
+    %{
+      id: :section_api_definition_docs,
+      kind: :section,
+      where: "Workbench API definition tab (Docs)",
+      topic: :api_definition_docs,
+      template: "lib/alternera_proxy_web/components/api_docs_panel.ex"
+    },
     workbench_section.(
       :section_api_definition_releases,
       "Workbench API definition tab (Releases)",

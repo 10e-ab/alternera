@@ -240,6 +240,7 @@ defmodule AlterneraProxyWeb.Router do
       # Pipelines
       live "/pipelines", PipelinesLive.Index, :index
       live "/pipelines/:id/flow", PipelinesLive.Flow, :show
+      live "/pipelines/apis/:id/docs", PipelinesLive.ApiDocsLive, :show
 
       # Resources (spec 069): `:resource` is the full name, `finance.currency`
       live "/resources", ResourcesLive, :index

@@ -3372,9 +3372,21 @@ field's server-side validation only sees values the browser already
 accepted.
 
 [[web-api-docs-tab]]
-==== The API definition's Docs tab
+==== An API definition's docs
 
-The Docs sub-tab of `Workbench.ApiDefinitionItem` draws the definition
+An API definition's docs are one LiveComponent,
+`Components.ApiDocsPanel`, drawn in three places: the Docs sub-tab of
+`Workbench.ApiDefinitionItem` (with an Open as page link), the Workbench
+item `Workbench.ApiDocsItem` (`"api-docs:<tenant id>:<definition id>"`,
+with Edit in its footer for `PipelineWriteAccess`) and the page
+`PipelinesLive.ApiDocsLive` at `/pipelines/apis/:id/docs` (`?tenant_id=`,
+else the user's current tenant), which reads the definition again on
+every `{:api_definitions_changed, tenant_id}` of `ApiDefinitions.topic/1`.
+The APIs tab's opened row links to the last two with both `navigate` and
+`data-workbench-open`: Docs beside Edit, and Open in the docs on each
+operation, whose key and page carry `operation=<METHOD /path>`. The panel
+keeps its own Version pick and reads the releases (`Versions.index/1`) and
+the Try role once per definition revision. It draws the definition
 with Swagger UI (npm `swagger-ui-dist`, pinned in `assets/package.json`),
 which lives in an esbuild entry of its own, `assets/js/api_docs.js` (the
 `:api_docs` profile, `priv/static/assets/js/api_docs.js` and the
@@ -3382,17 +3394,35 @@ which lives in an esbuild entry of its own, `assets/js/api_docs.js` (the
 `ApiDocs` hook (`assets/js/hooks/api_docs.js`) sits on the tab's panel,
 appends the style sheet and the script from `data-css` and `data-src` on
 its first mount in a page, then pushes `api_docs_document` `{version}`
-to the component and draws the reply's document
+to the panel and draws the reply's document
 (`StepSettings.served/3`: the saved definition for `""`, else the
 release of that version, as a Serve API step serves it) into a
-`phx-update="ignore"` child, or shows its `error`. The component reads
+`phx-update="ignore"` child, or shows its `error`. The panel reads
 the definition again by id first (`ApiDefinitionForm.get/3`), so a
 rename made elsewhere does not send it to an old name. A patch that
 changes `data-version` (the Version picker, `docs_version`) or
 `data-revision` (a save, here or elsewhere, reloads the tab) reads it
-again; `docs_version` and `docs_versions` are kept across that reload.
-Try it out is off (`supportedSubmitMethods: []`): the browser would
-call the API's hosts itself. The docs follow the app's theme: the
+again; one that changes only `data-operation` opens that operation
+(`focus` in the bundle: the opblock of that method whose path is that
+one, clicked open and scrolled to), as Swagger UI's `onComplete` does
+after a draw; Swagger UI draws the operations after `onComplete`, so
+`focus` looks again every 100 ms for up to 3 s.
+Try it out does not use the browser's network, which would call the
+API's hosts from the app's origin: with `data-try="true"` (a role
+`TestWriteAccess` grants, read by the panel) the bundle sets a
+`requestInterceptor` that gives each request a `userFetch`, which
+swagger-client calls in place of `fetch`. It pushes `api_docs_try`
+`{ref, method, url, headers, body}` to the panel, which checks the
+role again and `Components.ApiDocsTry.request/3` (a known method, an http
+or https URL whose host one of the definition's hosts matches by
+`Matcher.host_pattern_matches?/2`, text headers and body), then sends it
+in a task with `ReplayExecutor.replay/1` in `:proxy` mode, recorded, by
+the door `ReplayRequest.direction/2` names for the host. The answer is
+an `api_docs_try_result` push event, matched by `ref`, with the status,
+the headers and the body (base64 when not UTF-8), or the reason for a
+refusal or a failed send; the bundle builds a `Response` of it. The hook
+gives up on a ref after 130 s. Without the role,
+`supportedSubmitMethods` is empty. The docs follow the app's theme: the
 bundle keeps Swagger UI's own `dark-mode` class on `<html>` in step
 with `data-theme`, through a `MutationObserver`, while a Docs tab is
 open (the hook's `attach` and `detach`), and takes it off when the last

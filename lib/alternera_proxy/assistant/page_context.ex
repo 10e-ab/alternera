@@ -596,7 +596,8 @@ defmodule AlterneraProxy.Assistant.PageContext do
     "test-execution" => {"test execution ~s", nil},
     "release-compare" => {"a comparison of pipeline sets (~s)", nil},
     "proxy-user" => {"a proxy user's editor (~s)", nil},
-    "api-definition" => {"the editor of API definition ~s", :api_definition}
+    "api-definition" => {"the editor of API definition ~s", :api_definition},
+    "api-docs" => {"the docs of API definition ~s", :api_definition}
   }
 
   # A Workbench key read once: `{type, line, what the id names}`, the line
@@ -605,9 +606,10 @@ defmodule AlterneraProxy.Assistant.PageContext do
     [type, id] = String.split(key, ":", parts: 2)
 
     case {type, Map.get(@workbench_tabs, type)} do
-      # `api-definition:<tenant id>:<definition id>`.
-      {"api-definition", {line, kind}} ->
-        id = id |> String.split(":") |> List.last()
+      # `api-definition:<tenant id>:<definition id>`, and
+      # `api-docs:<tenant id>:<definition id>?operation=…`.
+      {type, {line, kind}} when type in ["api-definition", "api-docs"] ->
+        id = id |> String.split("?") |> hd() |> String.split(":") |> List.last()
         {type, String.replace(line, "~s", id), {kind, id}}
 
       {"replay", nil} ->

@@ -43,9 +43,10 @@ defmodule AlterneraProxyWeb.Workbench do
   an API definition, `"api-definition:<tenant id>:<definition id>"`
   (`Workbench.ApiDefinitionItem`), and its history,
   `"api-definition-history:<tenant id>:<definition id>"`
-  (`Workbench.ApiDefinitionHistoryItem`), and a resource package's own
-  item, `"resource-ui:<tenant id>:<owner>:<item id>"` with `?arg=<value>`
-  (`Workbench.ResourceUiItem`).
+  (`Workbench.ApiDefinitionHistoryItem`), and its docs,
+  `"api-docs:<tenant id>:<definition id>"` (`Workbench.ApiDocsItem`), and a
+  resource package's own item, `"resource-ui:<tenant id>:<owner>:<item id>"`
+  with `?arg=<value>` (`Workbench.ResourceUiItem`).
   Two ways in:
 
     * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
@@ -68,6 +69,7 @@ defmodule AlterneraProxyWeb.Workbench do
 
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
+  alias AlterneraProxyWeb.Workbench.ApiDocsItem
   alias AlterneraProxyWeb.Workbench.ExampleItem
   alias AlterneraProxyWeb.Workbench.ExchangeItem
   alias AlterneraProxyWeb.Workbench.PipelineExecutionsItem
@@ -179,7 +181,8 @@ defmodule AlterneraProxyWeb.Workbench do
   names its own tenant (`Workbench.ProxyUserItem`,
   `Workbench.ReverseSiteItem`, `Workbench.TriggerItem`,
   `Workbench.SchemaItem`, `Workbench.SchemaHistoryItem`,
-  `Workbench.ApiDefinitionItem`, `Workbench.ApiDefinitionHistoryItem`), opened from a page that
+  `Workbench.ApiDefinitionItem`, `Workbench.ApiDefinitionHistoryItem`,
+  `Workbench.ApiDocsItem`), opened from a page that
   shows a tenant other than the Workbench's (the tenant admin pages).
   """
   @spec open(Phoenix.LiveView.Socket.t(), String.t(), keyword()) :: :ok | {:error, :not_running}
@@ -320,6 +323,7 @@ defmodule AlterneraProxyWeb.Workbench do
           ExampleItem,
           ApiDefinitionItem,
           ApiDefinitionHistoryItem,
+          ApiDocsItem,
           ResourceUiItem
         ],
         &{&1.type(), &1}

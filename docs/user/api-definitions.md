@@ -40,9 +40,11 @@ definition. It shows the namespace, the libraries the document depends
 on and who made the newest release and when, then one line for each
 operation: its method, path and summary, and whether it is **In step**,
 drifts (with how many facts differ) or is **Not implemented** by any
-pipeline. A click on an operation's line opens it: its summary and
-description, the pipelines its request goes through (the last one
-answers it), each a link to its flow, its examples, and the facts that
+pipeline. **Docs** beside them opens the definition's
+[docs](#the-docs-page). A click on an operation's line opens it: its
+summary and description, **Open in the docs** at that operation, the
+pipelines its request goes through (the last one answers it), each a
+link to its flow, its examples, and the facts that
 differ between the
 definition and the pipelines. An example shows the request it makes
 beside the responses it expects, and whether it is still valid against
@@ -626,13 +628,31 @@ they use, and the definition's [examples](#examples), each picked from
 a list where it belongs. It shows what a
 [**Serve API definition**](plugin-serve_api.md) step serves: the saved
 definition, or a release picked under **Version**; text typed in the
-**Document** tab and not saved yet is not in it. Requests cannot be sent
-from the tab; try an example from its own tab instead. Its **Servers**
+**Document** tab and not saved yet is not in it. Its **Servers**
 list names the definition's hosts with its base path, as
-`https://api.example.com/v1`; a wildcard host is left out. The docs follow
+`https://api.example.com/v1`; a wildcard host is left out.
+
+**Try it out** sends an operation's request as
+[Replay](replay.md) does: through the proxy, so the tenant's pipelines
+answer it, and recorded in the monitor. It goes only to the
+definition's hosts, takes a text body (no file uploads), and is there for
+the roles that may replay requests. The docs follow
 the app's light or dark theme. To publish the
 same docs to the API's readers, put a
 [**Serve API docs**](plugin-api_docs.md) step in a pipeline.
+
+### The docs page
+
+The docs can be read without opening the editor, by everyone who may
+read the definition: **Docs** in the definition's opened row on the
+[**APIs**](app:/pipelines?pipelines_tab=apis) tab opens them, and
+**Open in the docs** on an operation opens them at that operation. With
+the Workbench on they open as a tab of their own, with **Edit** in its
+footer for whoever may change the definition; with it off, as a page
+whose address you can share inside the app. **Open as page** in the
+editor's **Docs** tab opens that page in a new browser tab. They are the
+same docs, with the same **Version** picker and **Try it out**, and the
+page follows a save made elsewhere.
 
 ## The document
 

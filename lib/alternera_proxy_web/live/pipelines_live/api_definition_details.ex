@@ -7,13 +7,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
   `delete`, `toggle_api_operation`, `select_example`, sent to `myself`).
 
     * A line of facts: the namespace, what the document depends on
-      (`Versions.dependencies/1`) and the newest release, with Edit,
-      History and Delete beside it.
+      (`Versions.dependencies/1`) and the newest release, with Edit, Docs
+      (`Workbench.ApiDocsItem`, or `PipelinesLive.ApiDocsLive` with the
+      Workbench off), History and Delete beside it.
     * The operations (`Operations.list/1`), one line each: method, path,
       summary and whether it drifts ("Not
       implemented" when no pipeline answers it, else
       `ApiDefinitionComponents.drift_pill/1`). A line unfolds in place:
-      the summary and description, the pipelines its request goes
+      the summary and description, Open in the docs (at that operation),
+      the pipelines its request goes
       through (the drift row's chain, each linking to its flow), the
       examples in the order set by hand (`ApiExample.position`; a
       lone one named in plain text, two to four as a segmented control,
@@ -40,9 +42,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
   alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest
   alias AlterneraProxy.Pipelines.ApiDefinitions.Operations
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
+  alias AlterneraProxyWeb.PipelinesLive.ApiDocsLive
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench.ApiDefinitionHistoryItem
+  alias AlterneraProxyWeb.Workbench.ApiDocsItem
   alias AlterneraProxyWeb.Workbench.ExampleItem
   alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.SchemaItem
@@ -138,6 +142,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
           >
             <.icon name="hero-pencil-square" class="mr-1 h-4 w-4" /> Edit
           </.alternera_button>
+          <%!-- The docs (`Workbench.ApiDocsItem`, the Docs page with the
+               Workbench off), for everyone who may read the definition. A
+               link styled as a button: it navigates without the Workbench. --%>
+          <.link
+            id={"pipelines-api-docs-#{@definition.id}"}
+            navigate={ApiDocsLive.path(@definition.id, @tenant_id)}
+            data-workbench-open={ApiDocsItem.key(@tenant_id, @definition.id)}
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+          >
+            <.icon name="hero-book-open" class="mr-1 h-4 w-4" /> Docs
+          </.link>
           <%!-- The definition's versions (`Workbench.ApiDefinitionHistoryItem`),
                for everyone who may read it; restoring asks for write access
                there. --%>
@@ -376,6 +391,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionDetails do
         <p :if={@operation.summary} class="font-medium">{@operation.summary}</p>
         <p :if={@description} class="whitespace-pre-line">{@description}</p>
       </div>
+
+      <.link
+        id={@id <> "-docs"}
+        navigate={ApiDocsLive.path(@definition.id, @tenant_id, @operation.key)}
+        data-workbench-open={ApiDocsItem.key(@tenant_id, @definition.id, @operation.key)}
+        class="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline dark:text-blue-300"
+      >
+        <.icon name="hero-book-open" class="h-3.5 w-3.5" /> Open in the docs
+      </.link>
 
       <%!-- The pipelines the operation's request goes through, the last
            one answering (`Links`), as the Workbench's Drift tab draws

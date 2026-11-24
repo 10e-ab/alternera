@@ -313,6 +313,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTabTest do
     refute has_element?(view, post <> "-pipelines")
   end
 
+  test "an opened row links to its docs, and an operation to its place in them", ctx do
+    definition = definition!(ctx)
+    {:ok, view, _html} = live(ctx.conn, @tab_path)
+    open_row(view, definition)
+
+    docs = "#pipelines-api-docs-#{definition.id}"
+    assert has_element?(view, ~s(#{docs}[href^="/pipelines/apis/#{definition.id}/docs"]))
+
+    assert has_element?(
+             view,
+             ~s(#{docs}[data-workbench-open="api-docs:#{ctx.tenant.id}:#{definition.id}"])
+           )
+
+    get = "#pipelines-api-op-#{definition.id}-0"
+    view |> element(get <> "-toggle") |> render_click()
+
+    assert has_element?(
+             view,
+             ~s(#{get}-docs[data-workbench-open="api-docs:#{ctx.tenant.id}:#{definition.id}?operation=GET+%2Forders"])
+           )
+
+    assert has_element?(view, ~s(#{get}-docs[href*="operation=GET+%2Forders"]))
+  end
+
   test "opening a row whose drift could not be read reads it again", ctx do
     definition = definition!(ctx)
     {:ok, view, _html} = live(ctx.conn, @tab_path)

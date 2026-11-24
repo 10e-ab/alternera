@@ -49,6 +49,8 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     api_definition_schemas: {"api-definitions", "schemas"},
     api_definition_examples: {"api-definitions", "examples"},
     api_definition_docs: {"api-definitions", "docs"},
+    # The Docs page (`PipelinesLive.ApiDocsLive`) and the Docs tab.
+    api_docs_page: {"api-definitions", "the-docs-page"},
     # Its Releases sub-tab.
     api_definition_releases: {"api-definitions", "releases"},
     import_export: {"import-export", nil},
