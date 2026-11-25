@@ -31,5 +31,6 @@ defmodule AlterneraProxy.Accounts do
     resource AlterneraProxy.Accounts.CallerSigningKey
     resource AlterneraProxy.Accounts.Notification
     resource AlterneraProxy.Accounts.InstallationSettings
+    resource AlterneraProxy.Accounts.SavedWorkbench
   end
 end

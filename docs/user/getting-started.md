@@ -244,13 +244,50 @@ is open already); the page behind stays as it was.
   minimises the Workbench.
 - The tabs belong to the browser tab. A reload brings them back in their
   panes; following a link or typing an address shows that page with the
-  tabs minimised; switching tenant or signing out closes them. **Back**
+  tabs minimised; signing out closes them, and so does switching tenant,
+  unless the Workbench has a name (below). **Back**
   goes to what you were looking at before you switched or opened a tab:
   the previous tab, or the page with the Workbench minimised. Back to a
   page shows it as you left it: minimised there, the Workbench stays
   minimised. **Forward** returns. Neither opens or closes a tab, and a tab closed since is
   skipped. A link such as `/monitor?trace=<id>` or `/tests/<id>/edit`
   opens its tab and leaves the page at its list.
+
+### Named Workbenches
+
+Give the Workbench a name, such as `erp` or `google`, to keep its tabs
+and come back to them later, much as you keep a terminal session for each
+thing you work on. The **Workbench** button in the header, and the name
+button at the left of the Workbench's own tab row, open the list of your
+Workbenches in the tenant you are in.
+
+- Unnamed, the Workbench is **Scratch**: as described above, its tabs
+  last as long as the browser tab. **Save these tabs as…** names it (or
+  **New Workbench…**, with no tab open), and from then on every change
+  is kept: the tabs, the panes and how they are split. Nothing in a tab
+  is kept with it but what it shows: a tab opens again from the
+  pipeline, test or exchange it shows, and an editor's unsaved changes
+  stay its draft.
+- Click a Workbench in the list to switch to it. Its tabs replace the
+  ones on screen, without asking: an editor with unsaved changes keeps
+  them as its draft. Scratch's tabs are kept aside while a named
+  Workbench shows, so switching back to **Scratch** brings them back.
+  A tab that no longer opens (its pipeline deleted, its exchange past
+  the retention) is left out, and you are told how many were.
+- With a named Workbench on screen, the list also offers **Rename**,
+  **New Workbench…**, which starts another with no tab, and **Delete**,
+  which deletes the name but leaves its tabs open, in Scratch.
+- A named Workbench is on screen in one browser tab at a time. Choosing
+  in a second browser tab one that the list marks **other tab** moves it
+  there, with every change made in the first: the first keeps its tabs,
+  in Scratch, and says so. Reloading a browser tab, or duplicating one,
+  never takes a Workbench from another tab; the copy keeps its tabs in
+  Scratch.
+- A new browser tab, or a new sign-in, shows your latest named Workbench
+  that no other browser tab shows, minimised. Switching tenant keeps the
+  named Workbench on screen and does the same in the other tenant;
+  switching back brings the first one back.
+- Your named Workbenches are your own: no other member sees them.
 
 ### Dialogs opened from dialogs
 

@@ -115,6 +115,23 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   (`?tenant_id=`, else the user's own), which this view never sees: the
   hook sends the URL after every navigation. A tab carries the tenant it
   opened in; a page that switches tenant clears the Workbench.
+
+  ## Named Workbenches
+
+  The Workbench shown is Scratch (`current` nil), whose tabs last as long
+  as the browser tab, or a named one (`AlterneraProxy.Accounts.SavedWorkbench`
+  through `Workbench.Saved`), whose tabs are saved after each change
+  (`schedule_save/1`, `save_now/1`). The switcher (`Workbench.Switcher`)
+  names, switches, renames and deletes; Scratch's tabs are kept aside
+  (`scratch`) while a named one shows. A named Workbench is shown in one
+  browser tab at a time (`Saved.hold/1`): choosing one another browser tab
+  shows asks that tab to save and let go first (`Saved.take_over/1`,
+  `handle_call({:workbench_release, id}, …)`), and it keeps its tabs as
+  Scratch, Scratch's own kept tabs folded back in (`to_scratch/1`). A reload
+  shows the named Workbench again only when no other browser tab shows it.
+  With nothing stored, `init` shows the tenant's latest named Workbench no
+  other browser tab shows, minimised, and so does a tenant switch after
+  saving and letting go of the one shown.
   """
 
   use AlterneraProxyWeb, :live_view
@@ -133,7 +150,16 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   alias AlterneraProxyWeb.Workbench.Item
   alias AlterneraProxyWeb.Workbench.PipelineFlowItem
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorItem
+  alias AlterneraProxyWeb.Workbench.Saved
+  alias AlterneraProxyWeb.Workbench.Switcher
   alias AlterneraProxyWeb.Workbench.Tabs
+
+  # The pause after the last change of a named Workbench's tabs before they
+  # are saved (`schedule_save/1`): a drag, a resize or a run of opens is
+  # one write. A save that failed (and may pass) is tried again after
+  # `@save_retry_ms`.
+  @save_ms 500
+  @save_retry_ms 5_000
 
   # The pause after a draft or tab change before the callers' previews
   # follow (`schedule_called_drafts/1`). The field typed in has its own
@@ -176,6 +202,19 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       |> assign(:published_on_screen, nil)
       |> assign(:test_review, nil)
       |> assign(:mounted_at, System.system_time(:millisecond))
+      # Named Workbenches (`Workbench.Saved`): the one shown (nil for
+      # Scratch), Scratch's tabs kept while a named one shows, the switcher.
+      |> assign(:current, nil)
+      |> assign(:scratch, nil)
+      |> assign(:saved_snapshot, nil)
+      |> assign(:save_timer, nil)
+      |> assign(:save_failed?, false)
+      |> assign(:initialised?, false)
+      |> assign(:switcher, nil)
+      |> assign(:switcher_anchor, nil)
+      |> assign(:saved_list, [])
+      |> assign(:held, [])
+      |> assign(:name_form, nil)
 
     socket =
       if socket.assigns.active? do
@@ -231,11 +270,26 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         type="button"
         id="workbench-pill"
         phx-click="restore"
-        aria-label={"Restore the Workbench (#{length(@tabs.tabs)} open)"}
-        class="alternera-btn alternera-btn-secondary alternera-btn-sm fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] shadow-lg"
+        aria-label={"Restore the Workbench #{Switcher.name(@current)} (#{length(@tabs.tabs)} open)"}
+        class="alternera-btn alternera-btn-secondary alternera-btn-sm fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] max-w-[80vw] shadow-lg"
       >
-        <.icon name="hero-briefcase" class="w-4 h-4 mr-1.5" /> Workbench · {length(@tabs.tabs)}
+        <.icon name="hero-briefcase" class="w-4 h-4 mr-1.5 shrink-0" />
+        <span class="truncate">
+          {if(@current, do: @current.name, else: "Workbench")} · {length(@tabs.tabs)}
+        </span>
       </button>
+
+      <Switcher.panel
+        :if={@switcher}
+        mode={@switcher}
+        anchor={@switcher_anchor}
+        current={@current}
+        saved={@saved_list}
+        held={@held}
+        tab_count={length(@tabs.tabs)}
+        scratch_count={if(@scratch, do: Saved.tab_count(@scratch), else: 0)}
+        form={@name_form}
+      />
 
       <%!-- Split in panes, the frame has no title and no close button of
            its own: each pane has its tab strip and its footer. --%>
@@ -249,18 +303,18 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         body_class={@split? && "flex min-h-0 flex-1 overflow-hidden bg-white dark:bg-gray-800"}
         size="full"
         pin={@tabs.pinned?}
-        on_cancel={if(@test_review, do: nil, else: "close_selected")}
+        on_cancel={if(@test_review || @switcher, do: nil, else: "close_selected")}
       >
         <:tab_bar>
           <nav aria-label="Workbench tabs" class="flex min-w-0 flex-wrap items-center gap-1">
+            <Switcher.name_button current={@current} open?={@switcher != nil} />
             <.tab_strip :if={not @split?} tabs={@tabs} pane={0} />
             <p
               :if={@split?}
               class="flex min-w-0 flex-1 items-center gap-1.5 text-xs font-medium text-gray-600 dark:text-gray-300"
             >
-              <.icon name="hero-briefcase" class="size-4 shrink-0" />
               <span class="truncate">
-                Workbench · {length(@tabs.tabs)} tabs in {length(@tabs.panes)} panes
+                {length(@tabs.tabs)} tabs in {length(@tabs.panes)} panes
               </span>
             </p>
             <%= if @can_split? do %>
@@ -631,6 +685,12 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   # A tab opened before this word (a deep link the page sent through the
   # registry) is kept after them and stays selected, rather than replacing
   # what was stored.
+  #
+  # The copy names the Workbench it was of (`workbench`, nil for Scratch)
+  # and keeps Scratch's tabs while a named one showed (`scratch`): this
+  # browser tab shows that named Workbench again, unless it was deleted.
+  # With no copy (a new browser tab, a new sign-in), the tenant's latest
+  # named Workbench no other browser tab shows comes back minimised.
   @impl true
   def handle_event("init", params, %{assigns: %{active?: true}} = socket) do
     socket = put_page(socket, params["url"])
@@ -638,10 +698,125 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
     socket =
       if is_map(stored),
-        do: restore(socket, stored),
+        do: socket |> put_stored_scratch(stored["scratch"]) |> restore(stored),
         else: socket
 
-    {:noreply, persist(socket)}
+    socket =
+      case stored do
+        %{"workbench" => %{"id" => id}} when is_binary(id) -> show_stored(socket, id)
+        nil -> if Tabs.empty?(socket.assigns.tabs), do: attach_latest(socket), else: socket
+        _scratch -> socket
+      end
+
+    {:noreply, socket |> assign(:initialised?, true) |> persist()}
+  end
+
+  # ---- Named Workbenches -----------------------------------------------------
+
+  # The header's Workbench button or the frame's name button (the hook).
+  # `left` and `top` place the panel under the button pressed (pixels from
+  # the window's corner); without them it opens under the header's right.
+  def handle_event("toggle_switcher", params, %{assigns: %{active?: true}} = socket) do
+    if socket.assigns.switcher,
+      do: {:noreply, close_switcher(socket)},
+      else: {:noreply, open_switcher(socket, switcher_anchor(params))}
+  end
+
+  def handle_event("close_switcher", _params, socket),
+    do: {:noreply, close_switcher(socket)}
+
+  # The name form's Cancel: back to the list.
+  def handle_event("switcher_menu", _params, socket),
+    do: {:noreply, socket |> assign(:switcher, :menu) |> assign(:name_form, nil)}
+
+  def handle_event("name_form", %{"kind" => kind}, socket)
+      when kind in ["name", "new", "rename"] do
+    name =
+      if kind == "rename" and socket.assigns.current, do: socket.assigns.current.name, else: ""
+
+    {:noreply,
+     socket
+     |> assign(:switcher, {:form, String.to_existing_atom(kind)})
+     |> assign(:name_form, to_form(%{"name" => name}, as: :workbench))}
+  end
+
+  def handle_event("validate_name", %{"workbench" => params}, socket),
+    do: {:noreply, assign(socket, :name_form, to_form(params, as: :workbench))}
+
+  def handle_event(
+        "save_name",
+        %{"kind" => kind, "workbench" => %{"name" => name} = params},
+        %{assigns: %{active?: true}} = socket
+      )
+      when kind in ["name", "new", "rename"] do
+    case save_name(socket, String.to_existing_atom(kind), name) do
+      {:ok, socket} ->
+        {:noreply, close_switcher(socket)}
+
+      {:error, message} ->
+        form = to_form(params, as: :workbench, errors: [name: {message, []}])
+        {:noreply, assign(socket, :name_form, form)}
+    end
+  end
+
+  # A row of the switcher: Scratch (`"scratch"`) or a named Workbench. The
+  # one shown leaves first: a named one is saved and let go, Scratch's tabs
+  # are kept here. Its tabs close without asking (an editor keeps its
+  # draft), and the other's open in their place.
+  def handle_event("switch", %{"id" => target}, %{assigns: %{active?: true}} = socket) do
+    socket = close_switcher(socket)
+    current_id = socket.assigns.current && socket.assigns.current.id
+
+    cond do
+      target == "scratch" and is_nil(current_id) ->
+        {:noreply, change(socket, &Tabs.restore/1)}
+
+      target == current_id ->
+        {:noreply, change(socket, &Tabs.restore/1)}
+
+      target == "scratch" ->
+        scratch = socket.assigns.scratch
+
+        socket =
+          socket
+          |> leave_current()
+          |> assign(:scratch, nil)
+          |> restore_snapshot(scratch, false)
+
+        {:noreply, persist(socket)}
+
+      true ->
+        # Shown in another browser tab: it saves and lets go first, so the
+        # row read here has its last change.
+        if is_binary(target), do: Saved.take_over(target)
+
+        case Saved.get(socket.assigns.current_user, socket.assigns.page_tenant_id, target) do
+          {:ok, record} ->
+            {:noreply, socket |> leave_current() |> show_saved(record, false) |> persist()}
+
+          {:error, reason} ->
+            Logger.warning(
+              "[Workbench] Could not switch to saved Workbench #{target}: #{inspect(reason)}"
+            )
+
+            {:noreply, notify_error(socket, "That Workbench is gone")}
+        end
+    end
+  end
+
+  # Deletes the named Workbench shown; its tabs stay open, in Scratch.
+  def handle_event("delete_workbench", _params, %{assigns: %{current: %{} = current}} = socket) do
+    case Saved.delete(socket.assigns.current_user, current.record) do
+      :ok ->
+        {:noreply,
+         socket
+         |> close_switcher()
+         |> to_scratch()
+         |> notify_info("Deleted the Workbench #{current.name}. Its tabs stay open, in Scratch.")}
+
+      {:error, _error} ->
+        {:noreply, notify_error(socket, "Could not delete the Workbench #{current.name}")}
+    end
   end
 
   # The page moved (a live navigation or patch). A switch of tenant clears
@@ -832,7 +1007,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   def handle_info({:workbench_open, key, tenant_id}, %{assigns: %{active?: true}} = socket) do
     socket =
       if tenant_id && tenant_id != socket.assigns.page_tenant_id,
-        do: switch_tenant(socket, tenant_id),
+        do: switch_tenant(socket, tenant_id, attach: false),
         else: socket
 
     {:noreply, with_history(socket, &open_item(&1, key, socket.assigns.page_tenant_id))}
@@ -897,6 +1072,10 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   def handle_info(:workbench_minimise, socket),
     do: {:noreply, change(socket, &Tabs.minimise/1)}
 
+  # The pause after the last change of a named Workbench's tabs is over.
+  def handle_info(:workbench_save, socket),
+    do: {:noreply, socket |> assign(:save_timer, nil) |> save_now()}
+
   # The account was disabled or its sessions revoked: the page goes to
   # sign-in (LiveUserAuth) and nothing of the Workbench may survive it.
   def handle_info(message, socket) when message in [:user_disabled, :sessions_revoked] do
@@ -904,6 +1083,8 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
     {:noreply,
      socket
+     |> detach_current()
+     |> assign(:scratch, nil)
      |> change(&Tabs.close_all/1)
      |> push_event("workbench:clear", %{})}
   end
@@ -922,6 +1103,33 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       :unhandled ->
         Logger.debug("[Workbench] No tab takes #{inspect(message, limit: 20)}")
         {:noreply, socket}
+    end
+  end
+
+  # Another browser tab chose the named Workbench this one shows
+  # (`Saved.take_over/1`, which waits for the reply): its last change is
+  # saved first, then the other tab saves it from now on, and the tabs here
+  # stay open, in Scratch.
+  @impl true
+  def handle_call({:workbench_release, id}, _from, socket) do
+    case socket.assigns.current do
+      %{id: ^id, name: name} ->
+        Logger.info("[Workbench] Saved Workbench #{id} was chosen in another browser tab")
+
+        socket =
+          socket
+          |> save_now()
+          |> close_switcher()
+          |> then(&if(&1.assigns.current, do: to_scratch(&1), else: &1))
+          |> notify_info(
+            "The Workbench #{name} is open in another browser tab now. " <>
+              "These tabs stay here, in Scratch."
+          )
+
+        {:reply, :ok, socket}
+
+      _other ->
+        {:reply, :ok, socket}
     end
   end
 
@@ -1216,12 +1424,285 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   end
 
   # Every change of the tabs comes through here, so it also tells the page's
-  # assistant what is on screen (`Workbench.publish_on_screen/2`).
+  # assistant what is on screen (`Workbench.publish_on_screen/2`), and saves
+  # a named Workbench after a pause (`schedule_save/1`). The browser's copy
+  # names the Workbench shown and keeps Scratch's tabs while it is not.
   defp persist(socket) do
+    %{tabs: tabs, current: current, scratch: scratch} = socket.assigns
+
+    payload =
+      tabs
+      |> Tabs.to_storage()
+      |> Map.put(:workbench, current && %{id: current.id, name: current.name})
+      |> Map.put(:scratch, scratch)
+
     socket
     |> publish_on_screen()
-    |> push_event("workbench:persist", Tabs.to_storage(socket.assigns.tabs))
+    |> push_event("workbench:persist", payload)
+    |> schedule_save()
   end
+
+  # ---- Named Workbenches -----------------------------------------------------
+
+  defp open_switcher(socket, anchor) do
+    %{current_user: user, page_tenant_id: tenant_id} = socket.assigns
+    saved = Saved.list(user, tenant_id)
+
+    socket
+    |> assign(:switcher, :menu)
+    |> assign(:switcher_anchor, anchor)
+    |> assign(:name_form, nil)
+    |> assign(:saved_list, saved)
+    |> assign(:held, for(%{id: id} <- saved, Saved.held_elsewhere?(id), do: id))
+  end
+
+  defp close_switcher(socket), do: socket |> assign(:switcher, nil) |> assign(:name_form, nil)
+
+  defp switcher_anchor(%{"left" => left, "top" => top})
+       when is_number(left) and is_number(top) and left >= 0 and top >= 0,
+       do: %{left: round(left), top: round(top)}
+
+  defp switcher_anchor(_params), do: nil
+
+  # The name form's Save: names the Workbench shown (Scratch), starts a new
+  # one with no tab, or renames the one shown.
+  defp save_name(socket, :name, name) do
+    %{current_user: user, page_tenant_id: tenant_id, tabs: tabs} = socket.assigns
+
+    with {:ok, record} <- Saved.create(user, tenant_id, name, saved_snapshot_of(tabs)) do
+      # A named one shown (not offered, but the event can say so) is saved
+      # and let go: the tabs are the new one's from now on.
+      {:ok, socket |> save_now() |> detach_current() |> hold_current(record) |> persist()}
+    end
+  end
+
+  defp save_name(socket, :new, name) do
+    %{current_user: user, page_tenant_id: tenant_id} = socket.assigns
+
+    with {:ok, record} <- Saved.create(user, tenant_id, name, %{}) do
+      {:ok, socket |> leave_current() |> hold_current(record) |> persist()}
+    end
+  end
+
+  defp save_name(%{assigns: %{current: %{} = current}} = socket, :rename, name) do
+    with {:ok, record} <- Saved.rename(socket.assigns.current_user, current.record, name) do
+      current = %{current | name: record.name, record: record}
+      {:ok, socket |> assign(:current, current) |> persist()}
+    end
+  end
+
+  defp save_name(_socket, :rename, _name), do: {:error, "Scratch has no name to change"}
+
+  # The browser's copy named a Workbench: this browser tab shows it again,
+  # with the tabs the copy restored (newer than the saved ones), unless
+  # another browser tab shows it now. A copy can be another tab's (a
+  # duplicated browser tab copies sessionStorage), and only the user's own
+  # choice moves a Workbench between tabs: here the tabs stay, in Scratch.
+  # A Workbench gone, or of another tenant than the page's (whose tabs the
+  # restore left out), leaves none: the tenant's latest free one is shown,
+  # as on a new browser tab.
+  defp show_stored(socket, id) do
+    case Saved.get(socket.assigns.current_user, socket.assigns.page_tenant_id, id) do
+      {:ok, record} ->
+        if Saved.held_elsewhere?(record.id) do
+          Logger.info(
+            "[Workbench] Not showing saved Workbench #{id} again: another browser tab " <>
+              "shows it; its tabs stay here, in Scratch"
+          )
+
+          socket
+        else
+          hold_current(socket, record)
+        end
+
+      {:error, reason} ->
+        Logger.info(
+          "[Workbench] Not showing saved Workbench #{id} again (#{inspect(reason)}); " <>
+            "the tabs of the page's tenant stay, in Scratch"
+        )
+
+        if Tabs.empty?(socket.assigns.tabs), do: attach_latest(socket), else: socket
+    end
+  end
+
+  # The tenant's latest named Workbench no other browser tab shows,
+  # minimised, when this one shows nothing.
+  defp attach_latest(socket) do
+    %{current_user: user, page_tenant_id: tenant_id} = socket.assigns
+
+    with %{id: id} <- Saved.latest_free(user, tenant_id),
+         {:ok, record} <- Saved.get(user, tenant_id, id) do
+      show_saved(socket, record, true)
+    else
+      nil ->
+        socket
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Workbench] Could not show the latest saved Workbench: #{inspect(reason)}"
+        )
+
+        socket
+    end
+  end
+
+  defp show_saved(socket, record, minimised?) do
+    socket |> hold_current(record) |> restore_snapshot(record.snapshot, minimised?)
+  end
+
+  defp hold_current(socket, record) do
+    :ok = Saved.hold(record.id)
+    _ = Saved.touch(socket.assigns.current_user, record)
+
+    socket
+    |> assign(:current, %{id: record.id, name: record.name, record: record})
+    |> assign(:saved_snapshot, record.snapshot)
+  end
+
+  # The tabs a snapshot keeps, read again into an empty Workbench; those
+  # that no longer open (a pipeline deleted, an exchange gone with its
+  # retention) are dropped and counted.
+  defp restore_snapshot(socket, nil, _minimised?), do: socket
+
+  defp restore_snapshot(socket, snapshot, minimised?) do
+    socket = restore(socket, Map.put(snapshot, "minimised", minimised?))
+
+    case Saved.tab_count(snapshot) - length(socket.assigns.tabs.tabs) do
+      dropped when dropped > 0 ->
+        notify_info(
+          socket,
+          "#{dropped} #{if(dropped == 1, do: "tab", else: "tabs")} no longer open " <>
+            "and #{if(dropped == 1, do: "was", else: "were")} left out"
+        )
+
+      _none ->
+        socket
+    end
+  end
+
+  # The Workbench shown makes way for another: a named one is saved and let
+  # go, Scratch's tabs are kept (`scratch`). Its tabs close without asking;
+  # an editor keeps its draft (`Item.deactivate/1`).
+  defp leave_current(socket) do
+    socket =
+      case socket.assigns.current do
+        nil ->
+          tabs = socket.assigns.tabs
+          scratch = if Tabs.empty?(tabs), do: nil, else: Saved.snapshot(Tabs.to_storage(tabs))
+          assign(socket, :scratch, scratch)
+
+        %{} ->
+          socket |> save_now() |> detach_current()
+      end
+
+    change(socket, &Tabs.close_all/1)
+  end
+
+  # This browser tab stops showing its named Workbench; the tabs stay.
+  defp detach_current(socket) do
+    socket = socket |> cancel_save() |> assign(:save_failed?, false)
+
+    case socket.assigns.current do
+      %{id: id} ->
+        :ok = Saved.release(id)
+        socket |> assign(:current, nil) |> assign(:saved_snapshot, nil)
+
+      nil ->
+        socket
+    end
+  end
+
+  # The named Workbench shown is gone from this browser tab (deleted, chosen
+  # in another, a save that found no row): its tabs stay, as Scratch, and
+  # Scratch's own tabs, kept aside while it showed, come back beside them.
+  defp to_scratch(socket) do
+    socket = detach_current(socket)
+
+    case socket.assigns.scratch do
+      nil ->
+        persist(socket)
+
+      scratch ->
+        before = socket.assigns.tabs
+
+        socket =
+          socket
+          |> assign(:scratch, nil)
+          |> restore(Map.put(scratch, "minimised", before.minimised?))
+
+        socket
+        |> assign(:tabs, deactivate_left(socket.assigns.tabs, before))
+        |> persist()
+        |> schedule_called_drafts()
+    end
+  end
+
+  defp put_stored_scratch(socket, %{"items" => [_ | _]} = scratch),
+    do: assign(socket, :scratch, scratch)
+
+  defp put_stored_scratch(socket, _scratch), do: socket
+
+  # What a named Workbench keeps: what the browser keeps, but whether it was
+  # minimised, which is this browser tab's.
+  defp saved_snapshot_of(tabs),
+    do: tabs |> Tabs.to_storage() |> Map.delete(:minimised) |> Saved.snapshot()
+
+  defp schedule_save(%{assigns: %{current: %{}}} = socket) do
+    socket = cancel_save(socket)
+    assign(socket, :save_timer, Process.send_after(self(), :workbench_save, @save_ms))
+  end
+
+  defp schedule_save(socket), do: socket
+
+  defp cancel_save(%{assigns: %{save_timer: nil}} = socket), do: socket
+
+  defp cancel_save(socket) do
+    Process.cancel_timer(socket.assigns.save_timer)
+    assign(socket, :save_timer, nil)
+  end
+
+  # Saves the named Workbench's tabs, when they changed since the last save.
+  # A save that fails (the Workbench deleted elsewhere) leaves the tabs open,
+  # in Scratch.
+  defp save_now(%{assigns: %{current: %{} = current}} = socket) do
+    socket = cancel_save(socket)
+    snapshot = saved_snapshot_of(socket.assigns.tabs)
+
+    if snapshot == socket.assigns.saved_snapshot do
+      socket
+    else
+      case Saved.save(socket.assigns.current_user, current.record, snapshot) do
+        {:ok, record} ->
+          socket
+          |> assign(:saved_snapshot, snapshot)
+          |> assign(:save_failed?, false)
+          |> assign(:current, %{current | record: record})
+
+        {:error, :gone} ->
+          socket
+          |> to_scratch()
+          |> notify_error(
+            "The Workbench #{current.name} is gone (deleted elsewhere). " <>
+              "Its tabs stay open, in Scratch."
+          )
+
+        # It may pass: tried again later, said once (Saved logs each).
+        {:error, _error} ->
+          timer = Process.send_after(self(), :workbench_save, @save_retry_ms)
+
+          socket
+          |> assign(:save_timer, timer)
+          |> then(fn socket ->
+            if socket.assigns.save_failed?,
+              do: socket,
+              else: notify_error(socket, "Could not save the Workbench #{current.name}; retrying")
+          end)
+          |> assign(:save_failed?, true)
+      end
+    end
+  end
+
+  defp save_now(socket), do: socket
 
   # Only when what is on screen changed: a resize or an item's own
   # `:persist` keeps the same tabs drawn.
@@ -1418,10 +1899,17 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     socket
   end
 
-  defp switch_tenant(socket, tenant_id) do
+  # A named Workbench shown is saved and let go first, and Scratch's tabs
+  # kept beside it are dropped: both are of the tenant left. Then the new
+  # tenant's latest named Workbench no other browser tab shows comes back,
+  # minimised (`attach_latest/1`), unless `attach: false` (a tab about to
+  # open in it) or the hook has not said what it kept yet (`init`).
+  defp switch_tenant(socket, tenant_id, opts \\ []) do
     if tenant_id == socket.assigns.page_tenant_id do
       socket
     else
+      socket = socket |> save_now() |> detach_current() |> assign(:scratch, nil)
+
       socket =
         if Tabs.empty?(socket.assigns.tabs) do
           socket
@@ -1437,7 +1925,12 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       if connected?(socket) and socket.assigns.active?,
         do: follow_pipelines(socket.assigns.page_tenant_id, tenant_id)
 
-      assign(socket, :page_tenant_id, tenant_id)
+      socket = assign(socket, :page_tenant_id, tenant_id)
+
+      if Keyword.get(opts, :attach, true) and socket.assigns.initialised? and
+           socket.assigns.active?,
+         do: socket |> attach_latest() |> persist(),
+         else: socket
     end
   end
 

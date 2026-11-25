@@ -3110,7 +3110,8 @@ falls back to the older two-pane copy's `split` and `ratio`, else one
 pane; a tab whose pane is not in the layout goes to the first pane, and
 a pane whose tabs no longer open goes with its split. It also reports
 the page's URL after every navigation, which is how the Workbench learns
-the page's tenant (`?tenant_id=`) and clears itself on a change. The
+the page's tenant (`?tenant_id=`) and clears itself on a change (unless
+a named Workbench follows, <<workbench-named>>). The
 sign-in page drops the stored copy. A lone viewer's frame is centred; from
 the second tab the frame is pinned at the top it had then
 (`alternera_modal`'s `pin`). While a tab that pins the frame
@@ -3138,6 +3139,71 @@ holding it not the last render's (another tab selected, a move to
 another pane, a merge, the panel back after a minimise), it scrolls that
 tab's areas back, once the patch has landed and again a moment later for
 content that grows after it.
+
+[[workbench-named]]
+==== Named Workbenches
+
+A user can name the Workbench and keep its tabs
+(`AlterneraProxy.Accounts.SavedWorkbench`, table `saved_workbenches`, one
+row per user, tenant and name, unique on the three). A row keeps the name,
+`last_opened_at` and `snapshot`: `Tabs.to_storage/1` without `minimised`,
+encoded to JSON and back (`Workbench.Saved.snapshot/1`) so that it compares
+equal to the stored one. No content: a tab is loaded again from its key,
+as on a reload, and an editor's unsaved work is its draft row. The
+policies let only the owner read or change a row; `Workbench.Saved` reads
+and writes them as the signed-in user in the page's tenant.
+
+`WorkbenchLive` keeps the one shown in `current` (nil is Scratch, the
+unnamed Workbench). Every `persist/1` restarts a 500 ms timer
+(`@save_ms`); when it fires, `save_now/1` writes the snapshot if it
+differs from the last one written (`saved_snapshot`), so a drag, a resize
+or a run of opens is one write. A write that finds no row (deleted from
+another browser tab: `Saved.save/3` returns `{:error, :gone}` on a stale
+record or not found) detaches the Workbench (`to_scratch/1`); any other
+failure is tried again after 5 s (`@save_retry_ms`) and said once. The
+`workbench:persist` payload carries `workbench` (`{id, name}` or nil) and
+`scratch`, Scratch's snapshot while a named one shows, which the hook keeps
+in the same sessionStorage copy (`toStored` in `workbench_state.js`).
+
+The switcher (`Workbench.Switcher`) is a panel the Workbench draws under
+the header. The header's Workbench button (`Layouts.app`, hidden by
+`app.css` until the hook sets `data-workbench-ready` on `<html>`, so a page
+of another live_session, which has no Workbench, shows none) and the name
+button in the frame's tab row are marked `data-workbench-switcher`. A
+capture-phase listener in the hook turns their click into
+`toggle_switcher` and stops it, so the click never reaches the panel's
+`phx-click-away`. While the panel is open the frame takes no Escape.
+Switching (`switch`) leaves the Workbench shown (`leave_current/1`: a
+named one is saved and let go, Scratch's tabs are kept in `scratch`),
+closes its tabs through `change/2`, so drawn editors are deactivated and
+keep their drafts, and restores the other's snapshot with `restore/2`;
+the tabs that did not load again are counted in a notification.
+
+A named Workbench is shown in one browser tab at a time. The process that
+shows it registers under its id in `AlterneraProxyWeb.SavedWorkbenchHolders`,
+a duplicate-key `Registry` (`Saved.hold/1`); a process that exits leaves
+it. Only a choice in the switcher moves one from another browser tab:
+`Saved.take_over/1` calls each other holder (`{:workbench_release, id}`,
+`handle_call/3`, 2 s timeout, logged and passed over when it runs out),
+which saves its last change and detaches before it replies, and only then
+is the row read. Detaching to Scratch (`to_scratch/1`: a release, Delete,
+a save that found no row) restores the Scratch tabs kept aside in
+`scratch` beside the tabs that stay, so neither set is lost. The registry
+is per node, so on a cluster two nodes can each show the same one, the
+later save winning.
+
+`init` shows the named Workbench the stored copy names again (its tabs
+come from the copy, which is newer than the row), unless another process
+holds it: a duplicated browser tab copies sessionStorage, and a copy must
+not take a Workbench away from the tab it was copied from, so its tabs
+stay in Scratch. When the row is gone or of another tenant than the
+page's, and so no tab came back, it shows the page tenant's latest free
+one instead. With no stored copy and no tab yet, it shows
+the tenant's latest named Workbench no other process holds
+(`Saved.latest_free/2`), minimised. A tenant switch (`switch_tenant/3`)
+saves and lets go of the one shown, drops `scratch`, clears the tabs as
+before and then does the same for the new tenant; `{:workbench_open, key,
+tenant_id}` switches with `attach: false`, since a tab is about to open.
 
 === The Search page's per-type cache
 

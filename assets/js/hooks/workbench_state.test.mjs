@@ -20,7 +20,12 @@ const payload = {
 
 test("a stored copy comes back for the same user", () => {
   const raw = JSON.stringify(S.toStored("u1", payload));
-  assert.deepEqual(S.fromStored(raw, "u1"), { ...payload, ratio: null });
+  assert.deepEqual(S.fromStored(raw, "u1"), {
+    ...payload,
+    workbench: null,
+    scratch: null,
+    ratio: null,
+  });
 });
 
 test("another user's copy is ignored", () => {
@@ -32,6 +37,39 @@ test("nothing, junk and an empty list read as none", () => {
   assert.equal(S.fromStored(null, "u1"), null);
   assert.equal(S.fromStored("{not json", "u1"), null);
   assert.equal(S.fromStored(JSON.stringify(S.toStored("u1", { items: [] })), "u1"), null);
+});
+
+test("the named Workbench and Scratch's tabs come back with the copy", () => {
+  const raw = JSON.stringify(
+    S.toStored("u1", {
+      ...payload,
+      workbench: { id: "w1", name: "erp" },
+      scratch: { ...payload, items: [{ key: "trace:s", tenant_id: "t1", pane: 0 }] },
+    }),
+  );
+  const read = S.fromStored(raw, "u1");
+  assert.deepEqual(read.workbench, { id: "w1", name: "erp" });
+  assert.deepEqual(read.scratch.items, [{ key: "trace:s", tenant_id: "t1", pane: 0 }]);
+  assert.equal(read.scratch.user, undefined);
+});
+
+test("a named Workbench with no tab, or Scratch kept beside it, still reads", () => {
+  const named = S.toStored("u1", { items: [], workbench: { id: "w1", name: "erp" } });
+  assert.deepEqual(S.fromStored(JSON.stringify(named), "u1").workbench, { id: "w1", name: "erp" });
+
+  const scratch = S.toStored("u1", { items: [], scratch: payload });
+  assert.equal(S.fromStored(JSON.stringify(scratch), "u1").scratch.items.length, 2);
+});
+
+test("a malformed Workbench or an empty Scratch reads as none", () => {
+  const stored = S.toStored("u1", {
+    ...payload,
+    workbench: { id: "", name: "x" },
+    scratch: { items: [] },
+  });
+  assert.equal(stored.workbench, null);
+  assert.equal(stored.scratch, null);
+  assert.equal(S.toStored("u1", { ...payload, workbench: { id: 3 } }).workbench, null);
 });
 
 test("malformed items are dropped", () => {
@@ -127,7 +165,12 @@ test("nested panes come back: each tab's pane, the layout, the focus and the sel
     pane_selected: ["test:a", "pipeline:b", "trace:c"],
   };
   const raw = JSON.stringify(S.toStored("u1", split));
-  assert.deepEqual(S.fromStored(raw, "u1"), { ...split, ratio: null });
+  assert.deepEqual(S.fromStored(raw, "u1"), {
+    ...split,
+    workbench: null,
+    scratch: null,
+    ratio: null,
+  });
 });
 
 test("a copy of the two-pane days keeps its split and its ratio for the server", () => {
