@@ -6200,7 +6200,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     lines
     |> reverse_set_xff(client_ip)
     |> reverse_replace_or_append("x-forwarded-proto", "X-Forwarded-Proto", proto)
-    |> reverse_replace_or_append("x-forwarded-host", "X-Forwarded-Host", original_host)
+    |> reverse_set_forwarded_host(original_host)
     |> drop_header_lines("forwarded")
     |> drop_header_lines("x-real-ip")
   end
@@ -6241,6 +6241,31 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp reverse_put_request_start(lines, _parsed, _reverse), do: lines
 
+  # The X-Forwarded-* trio of `reverse_apply_forwarded_headers/4` on the
+  # H1→H2 bridge's header list, for a reverse site whose upstream speaks
+  # HTTP/2: every client copy of the three, `Forwarded` and `X-Real-IP` is
+  # dropped (names matched case-insensitively), and the proxy's own values
+  # are added. HTTP/2 names are lowercase, so are these.
+  defp reverse_forwarded_header_list(headers, state, parsed, %{forward_headers: true} = reverse) do
+    client_ip = Map.get(reverse, :client_ip) || state.client_ip
+    proto = if state.inbound_transport == :tls, do: "https", else: "http"
+    original_host = Map.get(parsed, :original_host_header)
+    dropped = ~w(x-forwarded-for x-forwarded-proto x-forwarded-host forwarded x-real-ip)
+
+    stated =
+      for {name, value} <- [
+            {"x-forwarded-for", client_ip},
+            {"x-forwarded-proto", proto},
+            {"x-forwarded-host", original_host}
+          ],
+          is_binary(value) and value != "",
+          do: {name, value}
+
+    Enum.reject(headers, fn {name, _value} -> String.downcase(name) in dropped end) ++ stated
+  end
+
+  defp reverse_forwarded_header_list(headers, _state, _parsed, _reverse), do: headers
+
   # The same two on the H1→H2 bridge's header list (lowercased names), for
   # a reverse site whose upstream speaks HTTP/2.
   defp reverse_trace_header_list(headers, parsed, %{} = reverse) do
@@ -6271,6 +6296,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   # No address to state: the client's chain is dropped all the same.
   defp reverse_set_xff(lines, _client_ip), do: drop_header_lines(lines, "x-forwarded-for")
+
+  # No Host to state (an HTTP/1.0 request routed without one): the client's
+  # X-Forwarded-Host is dropped all the same.
+  defp reverse_set_forwarded_host(lines, host) when is_binary(host) and host != "",
+    do: reverse_replace_or_append(lines, "x-forwarded-host", "X-Forwarded-Host", host)
+
+  defp reverse_set_forwarded_host(lines, _host), do: drop_header_lines(lines, "x-forwarded-host")
 
   defp drop_header_lines(lines, lname),
     do: Enum.reject(lines, &reverse_header_line_parts(&1, lname))
@@ -7163,8 +7195,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # all read it from `state.upstream_scheme` from here on.
     state = %{state | upstream_scheme: upstream_scheme_for(state, parsed)}
 
-    # The bridge sends `parsed.headers` as they are: the reverse Host
-    # policy is not applied on this leg.
+    # The bridge sends `parsed.headers`, with the reverse site's forwarded
+    # and trace headers put in below; the reverse Host policy is not
+    # applied on this leg.
     parsed = put_forwarded_target(state, parsed, :bridge)
 
     # H2's `:path` pseudo-header MUST be the origin-form path-and-query
@@ -7206,7 +7239,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         {parsed.method, h2_path, "HTTP/1.1"},
         with_reserved_headers(
           reserved_headers(state, parsed),
-          reverse_trace_header_list(headers, parsed, Map.get(state, :reverse))
+          headers
+          |> reverse_forwarded_header_list(state, parsed, Map.get(state, :reverse))
+          |> reverse_trace_header_list(parsed, Map.get(state, :reverse))
         ),
         owner,
         has_body?,

@@ -343,6 +343,11 @@ transport and not the upstream scheme, and `X-Forwarded-Host` is the
 client's original `Host` captured before any rewrite. The upstream gets
 exactly one of each, on every protocol: the first line a client sent under
 one of the names takes the proxy's value and every later one is dropped.
+On the H1→H2 bridge, where an HTTP/1.1 client's request goes to an HTTP/2
+upstream as a header list, `reverse_forwarded_header_list/4` drops every
+client copy of the five names and adds the proxy's three, lowercased. The
+`Host` policy is not applied on that leg: the bridge sends the `Host` the
+pipelines left as `:authority`.
 A client's `X-Forwarded-For` chain is therefore not kept. Appended to, its
 leftmost entries, the ones an origin reads as the client, were whatever the
 client wrote. `Forwarded` and `X-Real-IP` are dropped for the same reason:
