@@ -1283,6 +1283,36 @@
   .alternera-flow-called-by {
     @apply w-80 space-y-0.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800;
   }
+  /* A box's rows held at a height (`ClampBox`), with Show more when they
+   * overflow it (the `FlowBoxClamp` hook sets `data-overflows`) and a fade
+   * at the cut. The canvas's wheel pans and zooms, so no inner scroll. */
+  .alternera-flow-clamp {
+    --alternera-clamp-max: 6rem;
+  }
+  .alternera-flow-clamp-content {
+    @apply space-y-0.5;
+  }
+  .alternera-flow-clamp[data-overflows]:not([data-expanded]) .alternera-flow-clamp-content {
+    max-height: var(--alternera-clamp-max);
+    overflow: hidden;
+    mask-image: linear-gradient(to bottom, black calc(100% - 2rem), transparent);
+  }
+  .alternera-flow-clamp-toggle {
+    @apply mt-1 hidden text-blue-600 hover:underline dark:text-blue-400;
+  }
+  /* On a step, the size of the callees it folds (`.alternera-flow-node-callees`);
+   * the boxes' text is already text-xs. */
+  .alternera-flow-node .alternera-flow-clamp-toggle,
+  .alternera-flow-container-head .alternera-flow-clamp-toggle {
+    @apply text-[11px] leading-snug;
+  }
+  .alternera-flow-clamp[data-overflows] .alternera-flow-clamp-toggle {
+    @apply inline-block;
+  }
+  .alternera-flow-clamp[data-expanded] .alternera-flow-clamp-more,
+  .alternera-flow-clamp:not([data-expanded]) .alternera-flow-clamp-less {
+    @apply hidden;
+  }
   /* Triggers and API in a column right of the pipeline's card column. */
   .alternera-flow-sheets-row {
     @apply flex flex-row items-start gap-2;

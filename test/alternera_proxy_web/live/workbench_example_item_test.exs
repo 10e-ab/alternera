@@ -693,6 +693,9 @@ defmodule AlterneraProxyWeb.WorkbenchExampleItemTest do
       view = mount_workbench(ctx.conn, flow_key)
 
       assert has_element?(view, "##{flow}-api-examples-#{line}", "1 example")
+      # Opening the examples also opens the box's rows (`ClampBox.expand/1`),
+      # or they could open below its cut.
+      assert view |> element("##{flow}-api-examples-#{line}") |> render() =~ "data-expanded"
       view |> element("##{flow}-api-examples-#{line}") |> render_click()
 
       assert has_element?(

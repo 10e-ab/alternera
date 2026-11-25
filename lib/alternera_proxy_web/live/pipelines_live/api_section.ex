@@ -48,6 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
   alias AlterneraProxy.Pipelines.ApiDefinitions.PipelineStatus
   alias AlterneraProxy.Pipelines.ApiExamples.Listing
   alias AlterneraProxyWeb.NotificationHelpers
+  alias AlterneraProxyWeb.PipelinesLive.ClampBox
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ApiDefinitionItem
   alias AlterneraProxyWeb.Workbench.ExampleItem
@@ -182,67 +183,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
           <.icon name="hero-arrow-path" class="h-3 w-3" />
         </button>
       </div>
-      <div
-        :if={@entries == []}
-        id={@prefix <> "-api-none"}
-        class="flex items-center justify-between gap-2 text-gray-500 dark:text-gray-400"
-      >
-        <span>No API definition covers this host and path</span>
-        <.link
-          :if={@can_write}
-          id={@prefix <> "-api-new-definition"}
-          navigate={~p"/pipelines?#{[pipelines_tab: "apis", generate_host: @pipeline.host_pattern]}"}
-          class="shrink-0 text-blue-600 hover:underline dark:text-blue-400"
+      <ClampBox.clamp_box id={@prefix <> "-api-rows"}>
+        <div
+          :if={@entries == []}
+          id={@prefix <> "-api-none"}
+          class="flex items-center justify-between gap-2 text-gray-500 dark:text-gray-400"
         >
-          Generate one…
-        </.link>
-      </div>
-      <div :for={entry <- @entries} id={@prefix <> "-api-entry-#{entry.id}"}>
-        <%= case entry.state do %>
-          <% :implements -> %>
-            <.definition_name
-              prefix={@prefix}
-              entry={entry}
-              tenant_id={@tenant_id}
-              workbench?={@workbench?}
-            />
-            <div
-              :for={operation <- entry.operations}
-              id={@prefix <> "-api-op-#{entry.id}-#{operation_slug(operation.key)}"}
-              class="flex items-center gap-2 pl-2"
-            >
-              <span class="min-w-0 flex-1 truncate font-mono text-gray-700 dark:text-gray-200">
-                {operation.key}
-              </span>
-              <.examples_pill
-                prefix={@prefix}
-                entry={entry}
-                operation={operation}
-                examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
-                open={MapSet.member?(@examples_open, {to_string(entry.id), operation.key})}
-                myself={@myself}
-              />
-              <.alternera_badge
-                id={@prefix <> "-api-drift-#{entry.id}-#{operation_slug(operation.key)}"}
-                color={if(operation.drift?, do: "orange", else: "sky")}
-                class="shrink-0"
-              >
-                {drift_label(operation)}
-              </.alternera_badge>
-            </div>
-            <.example_list
-              :for={operation <- entry.operations}
-              :if={MapSet.member?(@examples_open, {to_string(entry.id), operation.key})}
-              prefix={@prefix}
-              entry={entry}
-              operation={operation}
-              examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
-              pipeline_id={@pipeline.id}
-              tenant_id={@tenant_id}
-              workbench?={@workbench?}
-            />
-          <% :wraps -> %>
-            <div id={@prefix <> "-api-wraps-#{entry.id}"}>
+          <span>No API definition covers this host and path</span>
+          <.link
+            :if={@can_write}
+            id={@prefix <> "-api-new-definition"}
+            navigate={
+              ~p"/pipelines?#{[pipelines_tab: "apis", generate_host: @pipeline.host_pattern]}"
+            }
+            class="shrink-0 text-blue-600 hover:underline dark:text-blue-400"
+          >
+            Generate one…
+          </.link>
+        </div>
+        <div :for={entry <- @entries} id={@prefix <> "-api-entry-#{entry.id}"}>
+          <%= case entry.state do %>
+            <% :implements -> %>
               <.definition_name
                 prefix={@prefix}
                 entry={entry}
@@ -266,11 +227,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
                   myself={@myself}
                 />
                 <.alternera_badge
-                  color="gray"
+                  id={@prefix <> "-api-drift-#{entry.id}-#{operation_slug(operation.key)}"}
+                  color={if(operation.drift?, do: "orange", else: "sky")}
                   class="shrink-0"
-                  title="Another pipeline answers it; this one runs around it"
                 >
-                  Wraps
+                  {drift_label(operation)}
                 </.alternera_badge>
               </div>
               <.example_list
@@ -284,39 +245,83 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
                 tenant_id={@tenant_id}
                 workbench?={@workbench?}
               />
-            </div>
-          <% :addable -> %>
-            <div
-              id={@prefix <> "-api-addable-#{entry.id}"}
-              class="flex items-center justify-between gap-2"
-            >
-              <span class="min-w-0 truncate text-gray-700 dark:text-gray-200">
-                Not in
+            <% :wraps -> %>
+              <div id={@prefix <> "-api-wraps-#{entry.id}"}>
                 <.definition_name
                   prefix={@prefix}
                   entry={entry}
                   tenant_id={@tenant_id}
                   workbench?={@workbench?}
                 />
-              </span>
-              <button
-                :if={@can_write and @workbench?}
-                type="button"
-                id={@prefix <> "-api-add-#{entry.id}"}
-                phx-click="add"
-                phx-value-id={entry.id}
-                phx-target={@myself}
-                class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+                <div
+                  :for={operation <- entry.operations}
+                  id={@prefix <> "-api-op-#{entry.id}-#{operation_slug(operation.key)}"}
+                  class="flex items-center gap-2 pl-2"
+                >
+                  <span class="min-w-0 flex-1 truncate font-mono text-gray-700 dark:text-gray-200">
+                    {operation.key}
+                  </span>
+                  <.examples_pill
+                    prefix={@prefix}
+                    entry={entry}
+                    operation={operation}
+                    examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
+                    open={MapSet.member?(@examples_open, {to_string(entry.id), operation.key})}
+                    myself={@myself}
+                  />
+                  <.alternera_badge
+                    color="gray"
+                    class="shrink-0"
+                    title="Another pipeline answers it; this one runs around it"
+                  >
+                    Wraps
+                  </.alternera_badge>
+                </div>
+                <.example_list
+                  :for={operation <- entry.operations}
+                  :if={MapSet.member?(@examples_open, {to_string(entry.id), operation.key})}
+                  prefix={@prefix}
+                  entry={entry}
+                  operation={operation}
+                  examples={Map.get(@examples, {to_string(entry.id), operation.key}, [])}
+                  pipeline_id={@pipeline.id}
+                  tenant_id={@tenant_id}
+                  workbench?={@workbench?}
+                />
+              </div>
+            <% :addable -> %>
+              <div
+                id={@prefix <> "-api-addable-#{entry.id}"}
+                class="flex items-center justify-between gap-2"
               >
-                <.icon name="hero-plus" class="h-3 w-3 mr-1" /> Add to {entry.name}
-              </button>
-            </div>
-          <% {:skip, reason} -> %>
-            <div id={@prefix <> "-api-skip-#{entry.id}"} class="text-gray-500 dark:text-gray-400">
-              <span class="font-medium text-gray-700 dark:text-gray-200">{entry.name}</span>: {reason}
-            </div>
-        <% end %>
-      </div>
+                <span class="min-w-0 truncate text-gray-700 dark:text-gray-200">
+                  Not in
+                  <.definition_name
+                    prefix={@prefix}
+                    entry={entry}
+                    tenant_id={@tenant_id}
+                    workbench?={@workbench?}
+                  />
+                </span>
+                <button
+                  :if={@can_write and @workbench?}
+                  type="button"
+                  id={@prefix <> "-api-add-#{entry.id}"}
+                  phx-click="add"
+                  phx-value-id={entry.id}
+                  phx-target={@myself}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+                >
+                  <.icon name="hero-plus" class="h-3 w-3 mr-1" /> Add to {entry.name}
+                </button>
+              </div>
+            <% {:skip, reason} -> %>
+              <div id={@prefix <> "-api-skip-#{entry.id}"} class="text-gray-500 dark:text-gray-400">
+                <span class="font-medium text-gray-700 dark:text-gray-200">{entry.name}</span>: {reason}
+              </div>
+          <% end %>
+        </div>
+      </ClampBox.clamp_box>
     </div>
     """
   end
@@ -354,17 +359,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
   attr :open, :boolean, required: true
   attr :myself, :any, required: true
 
-  # "N examples" on an operation's line, opening its examples under it.
+  # "N examples" on an operation's line, opening its examples under it. The
+  # list is drawn after the entry's operations, so opening it also opens the
+  # box's rows (`ClampBox`): otherwise it could open below the cut, unseen.
   defp examples_pill(assigns) do
     ~H"""
     <button
       :if={@examples != []}
       type="button"
       id={@prefix <> "-api-examples-#{@entry.id}-#{operation_slug(@operation.key)}"}
-      phx-click="toggle_examples"
-      phx-value-id={@entry.id}
-      phx-value-operation={@operation.key}
-      phx-target={@myself}
+      phx-click={
+        JS.push("toggle_examples",
+          value: %{id: @entry.id, operation: @operation.key},
+          target: @myself
+        )
+        |> then(&if(@open, do: &1, else: ClampBox.expand(&1)))
+      }
       aria-expanded={to_string(@open)}
       title="Its examples, to Try through this pipeline"
       class="shrink-0"

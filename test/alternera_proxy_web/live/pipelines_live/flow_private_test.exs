@@ -177,6 +177,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
     assert has_element?(view, "#{callees} a#pipeline-flow-script-callee-implementation\\/0-0")
     assert has_element?(view, "#{callees} .font-mono", "nobody")
 
+    # A long list is held at a height with Show more (`ClampBox`).
+    assert has_element?(
+             view,
+             "#pipeline-flow-script-callees-implementation\\/0-clamp[phx-hook='FlowBoxClamp'] #{callees}"
+           )
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-script-callees-implementation\\/0-clamp [data-flow-clamp-toggle]",
+             "Show more"
+           )
+
     refute has_element?(
              view,
              "#pipeline-flow-node-implementation\\/0 .alternera-flow-node-summary",

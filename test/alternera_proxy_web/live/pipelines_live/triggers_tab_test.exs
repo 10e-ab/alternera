@@ -1046,6 +1046,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
       assert has_element?(view, "#pipeline-flow-trigger-next-#{trigger.id}", "15:00:00")
     end
 
+    test "its rows are held at a height, with Show more", ctx do
+      put_features(pipeline_triggers: true)
+      trigger = trigger!(ctx, %{name: "nightly"})
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")
+
+      rows = "#pipeline-flow-triggers-rows[phx-hook='FlowBoxClamp']"
+      assert has_element?(view, "#{rows} #pipeline-flow-trigger-#{trigger.id}")
+      assert has_element?(view, "#{rows} #pipeline-flow-triggers-rows-toggle", "Show more")
+    end
+
     test "is not drawn where triggers are unlicensed and the pipeline has none", ctx do
       put_features(pipeline_triggers: false)
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline.id}/flow")

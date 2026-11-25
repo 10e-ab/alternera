@@ -2857,7 +2857,20 @@ pipeline's API section (`PipelinesLive.ApiSection`, a LiveComponent) is
 drawn under its card on the flow canvas, after the Schedules sheet (not
 while Parallel or Text hide the canvas, nor at an earlier revision), and
 in the editor's Details column after the Connected Exchange box, so every
-layout shows one. It reads `ApiDefinitions.PipelineStatus.of/3` when it
+layout shows one. Its rows, like those of Triggers, Called by, Wrapped
+by and Calls and a Script step's callees, sit in
+`PipelinesLive.ClampBox.clamp_box/1`: held at `--alternera-clamp-max`
+(6rem, about five rows) with a fade, and a Show more that the
+`FlowBoxClamp` hook shows only when they pass it by more than `SLACK_PX`
+(24 px, about a row; a `ResizeObserver` on the rows). The toggle is
+`JS.toggle_attribute` on `data-expanded`, which survives patches; the hook
+mirrors it to the button's `aria-expanded`, and opens the box itself when
+focus moves into a row below the cut. An operation's examples pill opens
+the box too (`ClampBox.expand/1`), since the examples are drawn after the
+entry's operations and would otherwise open out of sight. `FlowCanvas`
+lets a click on the toggle (`data-flow-clamp-toggle`) through without
+picking the step. The canvas's wheel pans and zooms, so the box does not
+scroll. It reads `ApiDefinitions.PipelineStatus.of/3` when it
 first gets the pipeline, again when the saved pipeline's id or
 `updated_at` changes, on its refresh button, and on
 `ApiSection.refresh/1`, which the flow page (subscribed to

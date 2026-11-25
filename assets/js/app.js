@@ -53,6 +53,7 @@ import EditingFocus from "./hooks/editing_focus";
 import RememberCollapse from "./hooks/remember_collapse";
 import PipelineFolds from "./hooks/pipeline_folds";
 import FlowCanvas from "./hooks/flow_canvas";
+import FlowBoxClamp from "./hooks/flow_box_clamp";
 import TemplateValues from "./hooks/template_values";
 import ListChangeMarks from "./hooks/list_change_marks";
 import DocsHash from "./hooks/docs_hash";
@@ -2241,6 +2242,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
     RememberCollapse: RememberCollapse,
     PipelineFolds: PipelineFolds,
     FlowCanvas: FlowCanvas,
+    FlowBoxClamp: FlowBoxClamp,
     TemplateValues: TemplateValues,
     ListChangeMarks: ListChangeMarks,
     DocsHash: DocsHash,

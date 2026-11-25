@@ -815,11 +815,12 @@ export default {
     }
 
     // A link in a node (a Call step's callee) opens what it names, and
-    // does not pick the node, nor does a Call step's open/close toggle or
-    // a step's Play button; a click in a step's live result is its own.
+    // does not pick the node, nor does a Call step's open/close toggle, a
+    // long list's Show more (`ClampBox`) or a step's Play button; a click in a step's live result is its own.
     if (
       e.target.closest("a[href]") ||
       e.target.closest("[data-flow-call-toggle]") ||
+      e.target.closest("[data-flow-clamp-toggle]") ||
       e.target.closest("[data-flow-play]") ||
       e.target.closest("[data-flow-result]")
     )

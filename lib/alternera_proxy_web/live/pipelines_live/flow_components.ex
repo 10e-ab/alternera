@@ -36,6 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.ApiSection
+  alias AlterneraProxyWeb.PipelinesLive.ClampBox
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
@@ -1430,20 +1431,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <div id={"#{@id}-called-by"} class="alternera-flow-called-by">
       <span class="alternera-flow-sheet-label">Called by</span>
-      <span :if={@callers == []} class="text-gray-500 dark:text-gray-400">
-        no pipeline: a Call step or a Script's pipeline.call names it by id or name
-      </span>
-      <.link
-        :for={caller <- @callers}
-        id={"#{@id}-called-by-#{caller.id}"}
-        navigate={flow_path(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)}
-        data-workbench-open={
-          workbench_key(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)
-        }
-        class="block truncate text-blue-600 hover:underline dark:text-blue-400"
-      >
-        ↳ {caller.name}
-      </.link>
+      <ClampBox.clamp_box id={"#{@id}-called-by-rows"}>
+        <span :if={@callers == []} class="text-gray-500 dark:text-gray-400">
+          no pipeline: a Call step or a Script's pipeline.call names it by id or name
+        </span>
+        <.link
+          :for={caller <- @callers}
+          id={"#{@id}-called-by-#{caller.id}"}
+          navigate={flow_path(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)}
+          data-workbench-open={
+            workbench_key(caller.id, FlowState.link_exchange(@flow), @flow.details_tab)
+          }
+          class="block truncate text-blue-600 hover:underline dark:text-blue-400"
+        >
+          ↳ {caller.name}
+        </.link>
+      </ClampBox.clamp_box>
     </div>
     """
   end
@@ -1485,44 +1488,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </button>
         </span>
       </div>
-      <span :if={@triggers == []} class="text-gray-500 dark:text-gray-400">
-        none: runs come only from traffic and calls
-      </span>
-      <button
-        :for={trigger <- @triggers}
-        type="button"
-        id={"#{@id}-trigger-#{trigger.id}"}
-        data-workbench-open={TriggerItem.key(@tenant_id, trigger.id)}
-        title={"Open the trigger #{trigger.name}"}
-        class="block w-full text-left"
-      >
-        <span class="flex items-center gap-2">
-          <span class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400">
-            {trigger.name}
-          </span>
-          <.alternera_badge color={if(trigger.enabled, do: "sky", else: "gray")} class="shrink-0">
-            {if trigger.enabled, do: "On", else: "Off"}
-          </.alternera_badge>
-          <.alternera_badge
-            :if={trigger.last_outcome}
-            color={TriggersTab.outcome_colour(trigger.last_outcome)}
-            class="shrink-0"
-            data-outcome={trigger.last_outcome}
-          >
-            Last: {String.capitalize(trigger.last_outcome)}
-          </.alternera_badge>
+      <ClampBox.clamp_box id={"#{@id}-triggers-rows"}>
+        <span :if={@triggers == []} class="text-gray-500 dark:text-gray-400">
+          none: runs come only from traffic and calls
         </span>
-        <span class="block truncate text-gray-500 dark:text-gray-400">
-          {TriggersTab.mode_label(trigger.mode)} · {trigger.timing}
-        </span>
-        <span
-          :if={next = FlowTriggers.next_run(trigger)}
-          id={"#{@id}-trigger-next-#{trigger.id}"}
-          class="block truncate text-gray-500 dark:text-gray-400"
+        <button
+          :for={trigger <- @triggers}
+          type="button"
+          id={"#{@id}-trigger-#{trigger.id}"}
+          data-workbench-open={TriggerItem.key(@tenant_id, trigger.id)}
+          title={"Open the trigger #{trigger.name}"}
+          class="block w-full text-left"
         >
-          next {next}
-        </span>
-      </button>
+          <span class="flex items-center gap-2">
+            <span class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400">
+              {trigger.name}
+            </span>
+            <.alternera_badge color={if(trigger.enabled, do: "sky", else: "gray")} class="shrink-0">
+              {if trigger.enabled, do: "On", else: "Off"}
+            </.alternera_badge>
+            <.alternera_badge
+              :if={trigger.last_outcome}
+              color={TriggersTab.outcome_colour(trigger.last_outcome)}
+              class="shrink-0"
+              data-outcome={trigger.last_outcome}
+            >
+              Last: {String.capitalize(trigger.last_outcome)}
+            </.alternera_badge>
+          </span>
+          <span class="block truncate text-gray-500 dark:text-gray-400">
+            {TriggersTab.mode_label(trigger.mode)} · {trigger.timing}
+          </span>
+          <span
+            :if={next = FlowTriggers.next_run(trigger)}
+            id={"#{@id}-trigger-next-#{trigger.id}"}
+            class="block truncate text-gray-500 dark:text-gray-400"
+          >
+            next {next}
+          </span>
+        </button>
+      </ClampBox.clamp_box>
     </div>
     """
   end
@@ -1541,45 +1546,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <div id={"#{@id}-wrapped-by"} class="alternera-flow-called-by">
       <span class="alternera-flow-sheet-label">Wrapped by</span>
-      <div :for={wrapper <- @wrappers} id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}"}>
-        <div class="flex items-center gap-2">
-          <.link
-            navigate={
-              flow_path(wrapper.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
-            }
-            data-workbench-open={
-              workbench_key(wrapper.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
-            }
-            class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
-          >
-            ↰ {wrapper.pipeline.name}
-          </.link>
+      <ClampBox.clamp_box id={"#{@id}-wrapped-by-rows"}>
+        <div :for={wrapper <- @wrappers} id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}"}>
+          <div class="flex items-center gap-2">
+            <.link
+              navigate={
+                flow_path(wrapper.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
+              }
+              data-workbench-open={
+                workbench_key(wrapper.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
+              }
+              class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
+            >
+              ↰ {wrapper.pipeline.name}
+            </.link>
+            <span
+              :if={FlowState.wrapper_shown?(@flow, to_string(wrapper.pipeline.id))}
+              class="shrink-0 text-gray-500 dark:text-gray-400"
+            >
+              on the canvas
+            </span>
+            <button
+              :if={not FlowState.wrapper_shown?(@flow, to_string(wrapper.pipeline.id))}
+              type="button"
+              id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}-show"}
+              phx-click="show_wrapper"
+              phx-value-id={wrapper.pipeline.id}
+              phx-target={@target}
+              title="Draw this pipeline around the flow (its name opens its own flow)"
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+            >
+              Show around
+            </button>
+          </div>
           <span
-            :if={FlowState.wrapper_shown?(@flow, to_string(wrapper.pipeline.id))}
-            class="shrink-0 text-gray-500 dark:text-gray-400"
+            :if={inner_names(wrapper) != []}
+            class="block truncate pl-4 text-gray-500 dark:text-gray-400"
           >
-            on the canvas
+            takes <span class="font-mono">{Enum.join(inner_names(wrapper), ", ")}</span>
           </span>
-          <button
-            :if={not FlowState.wrapper_shown?(@flow, to_string(wrapper.pipeline.id))}
-            type="button"
-            id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}-show"}
-            phx-click="show_wrapper"
-            phx-value-id={wrapper.pipeline.id}
-            phx-target={@target}
-            title="Draw this pipeline around the flow (its name opens its own flow)"
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-          >
-            Show around
-          </button>
         </div>
-        <span
-          :if={inner_names(wrapper) != []}
-          class="block truncate pl-4 text-gray-500 dark:text-gray-400"
-        >
-          takes <span class="font-mono">{Enum.join(inner_names(wrapper), ", ")}</span>
-        </span>
-      </div>
+      </ClampBox.clamp_box>
     </div>
     """
   end
@@ -1598,33 +1605,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <div id={"#{@id}-calls-box"} class="alternera-flow-called-by">
       <span class="alternera-flow-sheet-label">Calls</span>
-      <div :for={call <- @calls} id={"#{@id}-calls-box-#{call.dom}"} class="flex items-center gap-2">
-        <.link
-          navigate={flow_path(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)}
-          data-workbench-open={
-            workbench_key(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
-          }
-          class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
-          title={"Called from step #{call.step}"}
-        >
-          ↳ {call.pipeline.name}
-        </.link>
-        <span :if={call.open?} class="shrink-0 text-gray-500 dark:text-gray-400">
-          on the canvas
-        </span>
-        <button
-          :if={not call.open?}
-          type="button"
-          id={"#{@id}-calls-box-#{call.dom}-show"}
-          phx-click="toggle_call"
-          phx-value-path={call.owner}
-          phx-target={@target}
-          title="Draw this pipeline inline, inside the step that calls it"
-          class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
-        >
-          Show inline
-        </button>
-      </div>
+      <ClampBox.clamp_box id={"#{@id}-calls-box-rows"}>
+        <div :for={call <- @calls} id={"#{@id}-calls-box-#{call.dom}"} class="flex items-center gap-2">
+          <.link
+            navigate={flow_path(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)}
+            data-workbench-open={
+              workbench_key(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)
+            }
+            class="min-w-0 flex-1 truncate text-blue-600 hover:underline dark:text-blue-400"
+            title={"Called from step #{call.step}"}
+          >
+            ↳ {call.pipeline.name}
+          </.link>
+          <span :if={call.open?} class="shrink-0 text-gray-500 dark:text-gray-400">
+            on the canvas
+          </span>
+          <button
+            :if={not call.open?}
+            type="button"
+            id={"#{@id}-calls-box-#{call.dom}-show"}
+            phx-click="toggle_call"
+            phx-value-path={call.owner}
+            phx-target={@target}
+            title="Draw this pipeline inline, inside the step that calls it"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+          >
+            Show inline
+          </button>
+        </div>
+      </ClampBox.clamp_box>
     </div>
     """
   end
@@ -3264,31 +3273,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # A Script's summary and the pipelines it calls, each a link to its flow
   # while it exists. Each callee has a line of its own, and wraps rather
   # than being cut: in the two-line summary every callee after the first was
-  # cut off, and callees often differ only at the end of their names.
+  # cut off, and callees often differ only at the end of their names. A
+  # long list is held at a height with Show more (`ClampBox`).
   defp script_callees(assigns) do
     ~H"""
     <span :if={@node.summary} class="alternera-flow-node-summary">{@node.summary}</span>
-    <span
-      id={"#{@ctx.id}-script-callees-#{@node.path}"}
-      class="alternera-flow-node-callees"
-      title={"Calls " <> Enum.map_join(@node.script_calls, ", ", &script_callee_name(@ctx.script_called, &1))}
-    >
-      <%= for {target, index} <- Enum.with_index(@node.script_calls) do %>
-        <%= if callee = @ctx.script_called[target] do %>
-          <.link
-            id={"#{@ctx.id}-script-callee-#{@node.path}-#{index}"}
-            navigate={flow_path(callee.id, @ctx.link_exchange, @ctx.view)}
-            data-workbench-open={workbench_key(callee.id, @ctx.link_exchange, @ctx.view)}
-            class="font-medium text-blue-600 hover:underline dark:text-blue-400"
-            title={"Open the flow of " <> callee.name}
-          >
-            ↳ {callee.name}
-          </.link>
-        <% else %>
-          <span class="font-mono">↳ {target}</span>
+    <ClampBox.clamp_box id={"#{@ctx.id}-script-callees-#{@node.path}-clamp"}>
+      <span
+        id={"#{@ctx.id}-script-callees-#{@node.path}"}
+        class="alternera-flow-node-callees"
+        title={"Calls " <> Enum.map_join(@node.script_calls, ", ", &script_callee_name(@ctx.script_called, &1))}
+      >
+        <%= for {target, index} <- Enum.with_index(@node.script_calls) do %>
+          <%= if callee = @ctx.script_called[target] do %>
+            <.link
+              id={"#{@ctx.id}-script-callee-#{@node.path}-#{index}"}
+              navigate={flow_path(callee.id, @ctx.link_exchange, @ctx.view)}
+              data-workbench-open={workbench_key(callee.id, @ctx.link_exchange, @ctx.view)}
+              class="font-medium text-blue-600 hover:underline dark:text-blue-400"
+              title={"Open the flow of " <> callee.name}
+            >
+              ↳ {callee.name}
+            </.link>
+          <% else %>
+            <span class="font-mono">↳ {target}</span>
+          <% end %>
         <% end %>
-      <% end %>
-    </span>
+      </span>
+    </ClampBox.clamp_box>
     """
   end
 
