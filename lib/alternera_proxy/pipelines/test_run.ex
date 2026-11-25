@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.CallHarness
   alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.Constructs.Async
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepWatchdog
@@ -933,8 +934,8 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   defp with_called(outcomes),
     do: Enum.flat_map(outcomes, &[&1 | with_called(called(&1))])
 
-  defp called(%{plugin: "async"}), do: []
-  defp called(outcome), do: List.wrap(Map.get(outcome, :calls))
+  defp called(outcome),
+    do: if(Async.outcome?(outcome), do: [], else: List.wrap(Map.get(outcome, :calls)))
 
   # The owner's first condition that does not hold for the request as the
   # client sent it; the host pattern when that is what fails.
