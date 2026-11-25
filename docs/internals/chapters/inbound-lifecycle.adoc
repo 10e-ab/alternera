@@ -774,15 +774,21 @@ advertised when inbound allows `:h2`, and `http/1.1` when inbound allows
 The asymmetry with an h1-only or h2-only outbound is left to the holder
 bridges, which serve across protocols in both directions. The bridge
 settings decide only the order, which is the server's preference: `h2`
-leads unless an HTTP/2 request would be refused (no `h2` outbound, and the
-H2-to-H1 bridge disabled or forbidden by `protocol_bridging`, asked
-through `BridgePolicy.bridge_permitted?/4`) while an HTTP/1.1 one would be
-served, and then `http/1.1` leads, so a client offering both negotiates the
-version that works. Nothing is dropped from the offer: a client that
-offers only the refused version still negotiates it, and the refusal
-surfaces per request from the codec as the 502 naming it, not as a
-handshake that fails with `no_application_protocol`. When neither
-protocol qualifies no ALPN is advertised at all. After the handshake, an `h2` negotiation dispatches to
+leads unless `H2HolderCodec` would refuse an HTTP/2 request while an
+HTTP/1.1 one would be served, and then `http/1.1` leads, so a client
+offering both negotiates the version that works. The check follows the
+codec's `resolve_h2_policy_atom/2`: the policy is asked about `:https1`
+(through `BridgePolicy.bridge_permitted?/4`) whenever `:https1` is
+allowed or the H2-to-H1 bridge engages, even with `:h2` allowed too, so
+`:same_only`, `:upgrade_only` and an `:explicit` list without `h2_https1`
+put `http/1.1` first; `:h2` alone is asked otherwise; and a disabled
+bridge refuses wherever it would engage (no H2 outbound, or `:explicit`
+naming `h2_https1`). Nothing is dropped from the offer: a client that
+offers only the refused version still negotiates it, mocks and rules
+still answer it, and the refusal surfaces per request from the codec as
+the 502 naming it, not as a handshake that fails with
+`no_application_protocol`. When neither protocol qualifies no ALPN is
+advertised at all. After the handshake, an `h2` negotiation dispatches to
 `Http2Handler`, and `http/1.1` to `Forwarder`, exactly as on the front door.
 
 The codec that served the decrypted stream is also the one writer of the

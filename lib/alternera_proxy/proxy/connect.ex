@@ -1404,14 +1404,16 @@ defmodule AlterneraProxy.Proxy.Connect do
   The server picks the first protocol of this list that the client offers
   too, so the order is a preference. `h2` comes first, unless `bridging`
   (the tenant's bridge settings: `h2_to_h1`, `h1_to_h2`,
-  `protocol_bridging`, `allowed_protocol_bridges`) says an HTTP/2 request
-  would be refused (no `h2` outbound, and the H2→H1 bridge disabled or
-  forbidden by the policy) while an HTTP/1.1 one would be served. Then
-  `http/1.1` comes first, so a client offering both reaches the version that
-  works. Nothing is dropped from the list: a client that offers only the
-  refused version still gets the refusal's 502 naming it, rather than a TLS
-  handshake that fails with `no_application_protocol`. A `bridging` key left
-  out is the permissive default (`:auto`, `:any`).
+  `protocol_bridging`, `allowed_protocol_bridges`) says the H2 codec would
+  refuse an HTTP/2 request (its policy is checked against `https1` whenever
+  `https1` is allowed or the H2→H1 bridge engages, and a disabled bridge
+  refuses where it would engage) while an HTTP/1.1 one would be served.
+  Then `http/1.1` comes first, so a client offering both reaches the
+  version that works. Nothing is dropped from the list: a client that
+  offers only `h2` still connects, a mock or rule still answers it, and a
+  request that needs the upstream gets the refusal's 502 naming it, rather
+  than a TLS handshake that fails with `no_application_protocol`. A
+  `bridging` key left out is the permissive default (`:auto`, `:any`).
   """
 
   @spec compute_alpn_protocols(MapSet.t(), MapSet.t(), map()) :: [String.t()] | nil
@@ -1438,15 +1440,44 @@ defmodule AlterneraProxy.Proxy.Connect do
   defp order_alpn(offered, _outbound_set, _bridging), do: offered
 
   # Inside an intercepted tunnel the upstream is TLS: HTTP/2 there is `:h2`,
-  # HTTP/1.1 is `:https1`. Each is served directly when allowed outbound, or
-  # through the bridge to the other when that bridge is not disabled and the
-  # bridging policy permits it (`BridgePolicy.bridge_permitted?/4`).
+  # HTTP/1.1 is `:https1`.
+  #
+  # An HTTP/2 request is served when the H2 codec would not refuse it, so
+  # this follows the codec's checks for a TLS stream with no rule override
+  # (`H2HolderCodec.resolve_h2_policy_atom/2` and the dispatch after it):
+  #
+  #   * The H2→H1 bridge auto-engages under `:explicit` naming `h2_https1`,
+  #     or when no H2 outbound (`:h2`, `:h2c`) is allowed; a `:disabled`
+  #     bridge then refuses every stream, whatever else is allowed.
+  #   * The policy is checked against `:https1` whenever the bridge fires or
+  #     `:https1` is allowed, even when `:h2` could serve directly: that is
+  #     where `:same_only`, `:upgrade_only` and `:explicit` refuse an
+  #     HTTP/2 request. Otherwise it is checked against `:h2`.
+  #
+  # Whether the host's upstream speaks HTTP/2 is not known here; an upstream
+  # that answers HTTP/1.1 goes through the same `:https1` gate, or is
+  # refused by a `:disabled` bridge, per request.
   defp h2_served?(outbound_set, bridging) do
-    MapSet.member?(outbound_set, :h2) or
-      (MapSet.member?(outbound_set, :https1) and
-         Map.get(bridging, :h2_to_h1, :auto) != :disabled and
-         bridge_permitted?(bridging, "HTTP/2", :https1))
+    h2_to_h1 = Map.get(bridging, :h2_to_h1, :auto)
+
+    auto_engages? =
+      explicit_h2_https1?(bridging) or
+        not (MapSet.member?(outbound_set, :h2) or MapSet.member?(outbound_set, :h2c))
+
+    bridge_fires? = h2_to_h1 == :force_on or (h2_to_h1 != :disabled and auto_engages?)
+
+    policy_atom =
+      if bridge_fires? or MapSet.member?(outbound_set, :https1), do: :https1, else: :h2
+
+    not (h2_to_h1 == :disabled and auto_engages?) and
+      MapSet.member?(outbound_set, policy_atom) and
+      bridge_permitted?(bridging, "HTTP/2", policy_atom)
   end
+
+  defp explicit_h2_https1?(bridging),
+    do:
+      Map.get(bridging, :protocol_bridging, :any) == :explicit and
+        :h2_https1 in Map.get(bridging, :allowed_protocol_bridges, [])
 
   defp h1_served?(outbound_set, bridging) do
     MapSet.member?(outbound_set, :https1) or
