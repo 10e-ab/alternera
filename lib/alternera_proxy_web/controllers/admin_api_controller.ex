@@ -7,6 +7,14 @@ defmodule AlterneraProxyWeb.AdminApiController do
     * `POST /api/admin/users` — `email`, `password`, optionally `name`.
     * `GET /api/admin/users` — every account the super admin may read: id,
       email, name, whether it is a super admin and whether it is disabled.
+    * `POST /api/admin/api-keys` — `tenant` (id, slug or name), optionally
+      `name` and `expires_in_days`: a key of the caller's own for a tenant
+      they are a member of, with their role there (a super admin's, their
+      membership's), answered once as `POST /api/auth/api-keys` answers it. How a script
+      that holds the console's super admin key gets a key for a tenant
+      without a password.
+    * `GET /api/admin/api-keys` — the caller's own keys, without their
+      secrets: id, name, role, tenant, expiry and whether each is disabled.
     * `GET /api/tenants/:tenant_id/members` — each member's email, role and
       whether the membership is disabled.
     * `PUT /api/tenants/:tenant_id/members/:email` — `role`: adds the user
@@ -17,8 +25,8 @@ defmodule AlterneraProxyWeb.AdminApiController do
   policies decide as they do for the admin pages: a tenant or user needs a
   super admin, a member a tenant admin of that tenant. Two checks come
   first, because the actor is the key's user and not the key: a tenant or
-  user needs a key with no tenant (a super admin's key for one tenant acts
-  there as its admin, nothing more), and a member's email is looked up only
+  user needs a key with no tenant (a super admin's key for one tenant has
+  their role there, nothing more), and a member's email is looked up only
   for a caller who may manage that tenant's members, so that nobody else
   learns whether an account exists. A user is named by
   email because a CLI script knows emails, not ids; the user must exist
@@ -29,16 +37,20 @@ defmodule AlterneraProxyWeb.AdminApiController do
   require Ash.Query
   require Logger
 
+  alias AlterneraProxy.Accounts.ApiKey
   alias AlterneraProxy.Accounts.EffectiveRole
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Accounts.UserTenantMembership
   alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxyWeb.ApiKeyMint
 
   plug AlterneraProxyWeb.Plugs.AuthorizeTenant
        when action in [:list_members, :put_member, :delete_member]
 
-  plug :require_installation_key when action in [:create_tenant, :create_user, :list_users]
+  plug :require_installation_key
+       when action in [:create_tenant, :create_user, :list_users, :create_api_key, :list_api_keys]
+
   plug :require_super_admin when action in [:list_users]
   plug :require_member_manager when action in [:put_member, :delete_member]
 
@@ -68,6 +80,63 @@ defmodule AlterneraProxyWeb.AdminApiController do
   end
 
   def create_tenant(conn, _params), do: bad_request(conn, "name is required")
+
+  # This route always names a tenant, so one installation key never makes
+  # another; a key without a tenant comes from the console or a super
+  # admin's password (`POST /api/auth/api-keys`). The new key's expiry is
+  # its own: nothing bounds it by the caller's (see the API guide).
+  def create_api_key(conn, params) do
+    user = actor(conn)
+
+    with {:ok, ref} <- named_tenant(params),
+         {:ok, days} <- ApiKeyMint.expiry_days(params),
+         {:ok, tenant_id} <- ApiKeyMint.resolve_tenant(user, ref),
+         {:ok, role, tenant_id} <- ApiKeyMint.key_role(user, tenant_id),
+         {:ok, key} <- ApiKeyMint.mint(user, role, tenant_id, days, params["name"]) do
+      Logger.info("[AdminApi] minted a #{role} key in #{tenant_id} for user #{user.id}")
+      conn |> put_status(201) |> json(ApiKeyMint.answer(user, key, role, tenant_id))
+    else
+      {:error, status, message} -> answer_error(conn, status, message, "mint a key")
+    end
+  end
+
+  # The caller's own: a super admin reads every key, so the filter is here,
+  # not left to the policies. The assistant's conversation keys are the
+  # policies' to hide.
+  def list_api_keys(conn, _params) do
+    user = actor(conn)
+
+    ApiKey
+    |> Ash.Query.filter(user_id == ^user.id)
+    |> Ash.Query.sort(:inserted_at)
+    |> Ash.read(actor: user)
+    |> case do
+      {:ok, keys} ->
+        json(conn, %{
+          data:
+            Enum.map(keys, fn k ->
+              %{
+                id: k.id,
+                name: k.name,
+                role: k.role,
+                tenant_id: k.tenant_id,
+                expires_at: k.expires_at,
+                disabled: k.disabled
+              }
+            end)
+        })
+
+      {:error, error} ->
+        refuse(conn, "list API keys", error)
+    end
+  end
+
+  defp named_tenant(params) do
+    case ApiKeyMint.tenant_param(params) do
+      ref when is_binary(ref) and ref != "" -> {:ok, ref}
+      _none -> {:error, 400, "name the tenant the key is for (tenant)"}
+    end
+  end
 
   def create_user(conn, %{"email" => email, "password" => password} = params)
       when is_binary(email) and is_binary(password) do

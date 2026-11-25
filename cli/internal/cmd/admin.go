@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/10e-ab/alternera_proxy/cli/internal/config"
 )
 
 func (a *app) tenantsCommand() *cobra.Command {
@@ -72,6 +74,55 @@ func (a *app) tenantsCommand() *cobra.Command {
 	}
 	create.Flags().StringVar(&slug, "slug", "", "the tenant's slug (default: made from the name)")
 	c.AddCommand(create)
+
+	var newName, newSlug string
+	update := &cobra.Command{
+		Use: "update NAME", Short: "Rename a tenant or change its slug (the slug needs a super admin key)",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			attrs := map[string]any{}
+			if cmd.Flags().Changed("name") {
+				attrs["name"] = newName
+			}
+			if cmd.Flags().Changed("slug") {
+				attrs["slug"] = newSlug
+			}
+			if len(attrs) == 0 {
+				return usagef("give --name or --slug")
+			}
+			cl, err := a.client()
+			if err != nil {
+				return err
+			}
+			id, err := findTenant(cl, args[0])
+			if err != nil {
+				return err
+			}
+			rec, err := cl.Get("/tenants/" + id)
+			if err != nil {
+				return err
+			}
+			// Nothing to change is nothing sent, so a setup script may run it
+			// again under a key that could not make the change.
+			for k, v := range attrs {
+				if rec.Attributes[k] == v {
+					delete(attrs, k)
+				}
+			}
+			if len(attrs) == 0 {
+				fmt.Fprintf(a.stderr, "tenant %s: nothing to change\n", args[0])
+				return nil
+			}
+			if _, _, err := cl.Update("/tenants/"+id+"/basic", "tenant", id, attrs); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.stderr, "updated tenant %s\n", args[0])
+			return nil
+		},
+	}
+	update.Flags().StringVar(&newName, "name", "", "the tenant's new name")
+	update.Flags().StringVar(&newSlug, "slug", "", "the tenant's new slug")
+	c.AddCommand(update)
 
 	for _, verb := range []string{"disable", "enable"} {
 		verb := verb
@@ -305,4 +356,120 @@ func (a *app) members() ([]map[string]any, error) {
 		return nil, err
 	}
 	return out.Data, nil
+}
+
+func (a *app) apiKeysCommand() *cobra.Command {
+	c := &cobra.Command{Use: "api-keys", Aliases: []string{"api-key"}, Short: "Your own API keys (with a key that has no tenant)"}
+	keys := func() ([]map[string]any, error) {
+		cl, err := a.client()
+		if err != nil {
+			return nil, err
+		}
+		var out struct {
+			Data []map[string]any `json:"data"`
+		}
+		if err := cl.JSON("GET", "/api/admin/api-keys", nil, &out); err != nil {
+			return nil, err
+		}
+		return out.Data, nil
+	}
+	c.AddCommand(&cobra.Command{
+		Use: "list", Aliases: []string{"ls"}, Short: "List your keys, without their secrets",
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			rows, err := keys()
+			if err != nil {
+				return err
+			}
+			return a.print(rows, []string{"id", "name", "role", "tenant_id", "expires_at", "disabled"})
+		},
+	})
+	c.AddCommand(&cobra.Command{
+		Use: "get NAME", Short: "Show one of your keys, by name or id",
+		Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			rows, err := keys()
+			if err != nil {
+				return err
+			}
+			var found []map[string]any
+			for _, r := range rows {
+				if r["id"] == args[0] {
+					return a.printOne(r)
+				}
+				if r["name"] == args[0] {
+					found = append(found, r)
+				}
+			}
+			switch len(found) {
+			case 0:
+				return fmt.Errorf("you have no API key named %s", args[0])
+			case 1:
+				return a.printOne(found[0])
+			default:
+				return fmt.Errorf("%d of your keys are named %s; give its id", len(found), args[0])
+			}
+		},
+	})
+	var tenant, name string
+	var days int
+	var use bool
+	create := &cobra.Command{
+		Use:   "create",
+		Short: "Make a key of your own for a tenant (POST /api/admin/api-keys)",
+		Long: `create makes an API key for a tenant you are a member of, with your role
+there, from a key with no tenant: the super admin key the server's console
+mints, say. It is how a setup script gets a key for a tenant without a
+password. The key is shown once; --use stores it in the context instead.`,
+		Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			cl, err := a.client()
+			if err != nil {
+				return err
+			}
+			if tenant == "" {
+				tenant = a.tenantFlag
+			}
+			if tenant == "" {
+				tenant = a.ctx.Tenant
+			}
+			if tenant == "" {
+				return usagef("name the tenant the key is for with --for-tenant")
+			}
+			var ctxName string
+			var ctx *config.Context
+			if use {
+				if ctxName, ctx, err = a.contextToStoreIn("--use"); err != nil {
+					return err
+				}
+			}
+			if name == "" {
+				name = "alternera cli (" + hostname() + ")"
+			}
+			body := map[string]any{"tenant": tenant, "name": name, "expires_in_days": days}
+			var out struct {
+				Data map[string]any `json:"data"`
+			}
+			if err := cl.JSON("POST", "/api/admin/api-keys", body, &out); err != nil {
+				return err
+			}
+			if !use {
+				return a.printOne(out.Data)
+			}
+			ctx.Token, _ = out.Data["api_key"].(string)
+			ctx.Tenant, _ = out.Data["tenant_id"].(string)
+			if err := a.cfg.Save(); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.stderr, "context %s now uses a %v key for tenant %v (expires %v)\n",
+				ctxName, out.Data["role"], out.Data["tenant_id"], out.Data["expires_at"])
+			return nil
+		},
+	}
+	create.Flags().StringVar(&tenant, "for-tenant", "", "the tenant the key is for, by name, slug or id (default: --tenant, else the context's)")
+	create.Flags().StringVar(&name, "name", "", "the key's name (default: alternera cli and this host's name)")
+	create.Flags().IntVar(&days, "expires-in-days", 90, "how long the key lives, 1 to 365 days")
+	create.Flags().BoolVar(&use, "use", false, "store the key in the context rather than show it")
+	c.AddCommand(create)
+	return c
 }

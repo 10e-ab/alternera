@@ -24,7 +24,9 @@ defmodule AlterneraProxyWeb.CliApiTest do
     |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
   end
 
-  defp super_admin_conn(conn) do
+  defp super_admin_conn(conn), do: conn |> super_admin_and_conn() |> elem(0)
+
+  defp super_admin_and_conn(conn) do
     Licensing.put_test_override(:pro, true)
     Licensing.put_test_override(:features, %{super_admin_bypass: true})
     user = create_user(%{is_super_admin: true})
@@ -39,7 +41,7 @@ defmodule AlterneraProxyWeb.CliApiTest do
       })
       |> Ash.create!(authorize?: false)
 
-    authenticated(conn, key)
+    {authenticated(conn, key), user}
   end
 
   describe "POST /api/auth/api-keys" do
@@ -217,6 +219,83 @@ defmodule AlterneraProxyWeb.CliApiTest do
       pinned = create_api_key(super_admin, tenant, %{role: :tenant_admin})
 
       conn |> authenticated(pinned) |> get("/api/admin/users") |> json_response(403)
+    end
+
+    test "a super admin's installation key makes a key for a tenant, by its slug", %{conn: conn} do
+      {conn, super_admin} = super_admin_and_conn(conn)
+      tenant = create_tenant()
+
+      # A key is only made in a tenant its user is in, a super admin's too.
+      assert %{"error" => "no tenant of yours has that name, slug or id"} =
+               conn |> post("/api/admin/api-keys", %{tenant: tenant.id}) |> json_response(403)
+
+      create_membership(super_admin, tenant, "tenant_admin")
+
+      body =
+        conn
+        |> post("/api/admin/api-keys", %{tenant: tenant.slug, name: "setup", expires_in_days: 7})
+        |> json_response(201)
+        |> Map.fetch!("data")
+
+      assert %{"role" => "tenant_admin", "tenant_id" => tenant_id, "api_key" => plaintext} = body
+      assert tenant_id == tenant.id
+
+      # The new key works in its tenant.
+      build_conn()
+      |> json_conn()
+      |> put_req_header("authorization", "Bearer #{plaintext}")
+      |> get("/api/tenants/#{tenant.id}/members")
+      |> json_response(200)
+
+      # Listed among the caller's keys, without its secret, and nobody else's.
+      other = create_user()
+      create_membership(other, tenant, "tenant_admin")
+      create_api_key(other, tenant, %{role: :tenant_admin, name: "not mine"})
+
+      rows = conn |> get("/api/admin/api-keys") |> json_response(200) |> Map.fetch!("data")
+      assert Enum.map(rows, & &1["name"]) == ["Installation key", "setup"]
+
+      assert Enum.all?(
+               rows,
+               &(Map.keys(&1) |> Enum.sort() == ~w(disabled expires_at id name role tenant_id))
+             )
+    end
+
+    test "a super admin's key has their membership's role, and names count their tenants only",
+         %{conn: conn} do
+      {conn, super_admin} = super_admin_and_conn(conn)
+      # One tenant's name is another's slug: both match the reference.
+      n = System.unique_integer([:positive])
+      name = "shared-#{n}"
+      mine = create_tenant(%{name: name, slug: "mine-#{n}"})
+      _theirs = create_tenant(%{name: "Other #{n}", slug: name})
+      create_membership(super_admin, mine, "test_admin")
+
+      assert %{"role" => "test_admin", "tenant_id" => tenant_id} =
+               conn
+               |> post("/api/admin/api-keys", %{tenant: name})
+               |> json_response(201)
+               |> Map.fetch!("data")
+
+      assert tenant_id == mine.id
+    end
+
+    test "a key for a tenant names one, and a tenant's key may not make another",
+         %{conn: conn} do
+      super_admin = super_admin_conn(conn)
+
+      assert %{"error" => "name the tenant the key is for (tenant)"} =
+               super_admin |> post("/api/admin/api-keys", %{}) |> json_response(400)
+
+      tenant = create_tenant()
+      admin = create_user()
+      create_membership(admin, tenant, "tenant_admin")
+      tenant_key = create_api_key(admin, tenant, %{role: :tenant_admin})
+
+      conn
+      |> authenticated(tenant_key)
+      |> post("/api/admin/api-keys", %{tenant: tenant.id})
+      |> json_response(403)
     end
 
     test "a super admin's key for one tenant may not create tenants or users", %{conn: conn} do

@@ -132,6 +132,8 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
     {:post, "/api/admin/tenants"},
     {:post, "/api/admin/users"},
     {:get, "/api/admin/users"},
+    {:post, "/api/admin/api-keys"},
+    {:get, "/api/admin/api-keys"},
     {:get, "/api/tenants/:tenant_id/members"},
     {:put, "/api/tenants/:tenant_id/members/:email"},
     {:delete, "/api/tenants/:tenant_id/members/:email"},
