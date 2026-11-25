@@ -983,7 +983,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     # plugin's settings, which a step's editor lists (`ConfiguredBy`).
     |> assign(:configured_by, ConfiguredBy.by_plugin(pipelines))
     # What the outer pipelines and the proxy may answer, for the
-    # Implementation's list of responses (`ResponsesList`): from the
+    # pipeline's list of possible responses (`ResponsesList`): from the
     # stored match, worked out once here.
     |> assign_responses(pipelines)
   end

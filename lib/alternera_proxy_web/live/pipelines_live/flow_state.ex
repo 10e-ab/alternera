@@ -547,7 +547,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       flow: flow,
       wrappers: wrappers,
       # What the wrappers and the proxy may answer, for the
-      # Implementation's list of responses (`ResponsesList`).
+      # pipeline's list of possible responses (`ResponsesList`).
       responses_around: Responses.wrapped(wrappers),
       responses_proxy: Responses.proxy(pipeline, tenant_id),
       callers: callers,

@@ -522,6 +522,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
         </span>
       </p>
 
+      <%!-- What the client may get back for a request this pipeline
+           takes (`ResponsesList`), its wrappers and the proxy included:
+           the pipeline's, so above the sections, not in one of them. --%>
+      <div
+        id={@dom_prefix <> "pipeline-responses-wrap"}
+        class="alternera-card -mt-2 mb-4 px-3 py-1"
+      >
+        <ResponsesList.responses_list
+          id={@dom_prefix <> "pipeline-responses"}
+          summary={@ctx.responses}
+          source_attrs={@ctx.raises_source_attrs}
+        />
+      </div>
+
       <%!-- Each section: a coloured rail down its left edge and a header
            that sticks under the Steps header while its steps scroll by
            (5.25rem = the editor heading's 2.5rem + the column header's
@@ -601,20 +615,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
                   />
                 </h3>
                 <p class="text-xs text-gray-600 dark:text-gray-300">{section_note(name)}</p>
-                <%!-- What the pipeline may answer (`ResponsesList`), out of
-                     the header's fold as the picker is. --%>
-                <div
-                  :if={name == "implementation"}
-                  id={"#{@dom_prefix}pipeline-section-implementation-responses-wrap"}
-                  phx-click={%JS{}}
-                  class="mt-1 cursor-default"
-                >
-                  <ResponsesList.responses_list
-                    id={"#{@dom_prefix}pipeline-implementation-responses"}
-                    summary={@ctx.responses}
-                    source_attrs={@ctx.raises_source_attrs}
-                  />
-                </div>
                 <%!-- The errors that can arrive here (`OnErrorRaises`), out of
                      the header's fold as the picker is. --%>
                 <div
@@ -887,7 +887,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   end
 
   # The draft as On error's errors list (`OnErrorRaises.summary/2`) and
-  # the Implementation's list of answers (`ResponsesList.summary/5`) read
+  # the pipeline's list of answers (`ResponsesList.summary/5`) read
   # it, worked out once for both: the ids save gives, so every step is
   # named; the deadline the form's, else the one save gives
   # (`Editor.Save`: a pipeline always has one); the over-limit the form's.

@@ -248,7 +248,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
   attr :single_line, :boolean,
     default: false,
     doc:
-      "type, status and badge kept on one line; its steps follow and wrap whole onto the next lines"
+      "the canvas's grid: a column each for the type, its status, the steps that raise it and the + branch button"
 
   attr :class, :any, default: nil
 
@@ -277,7 +277,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
             {switch_label(@summary)}
           </.alternera_button>
         </:trailing>
-        <ul class="space-y-1 text-xs text-gray-700 dark:text-gray-200">
+        <%!-- On the canvas a grid: a column each for the type, its
+           status, the steps that raise it and the row's action, so the
+           rows line up and the + branch buttons stand in one column
+           instead of breaking the lines they sit on. --%>
+        <.raises_grid
+          :if={@single_line}
+          id={@id}
+          summary={@summary}
+          source_attrs={@source_attrs}
+          switch_attrs={@switch_attrs}
+        />
+        <ul :if={not @single_line} class="space-y-1 text-xs text-gray-700 dark:text-gray-200">
           <li
             :if={@summary.types == []}
             id={@id <> "-none"}
@@ -289,17 +300,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
             :for={entry <- @summary.types}
             id={"#{@id}-type-#{EditorTree.dom(entry.type)}"}
             data-handled={to_string(entry.handled?)}
-            class={
-              if(@single_line,
-                do: "flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5",
-                else: "flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
-              )
-            }
+            class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
           >
-            <span class={[
-              "inline-flex items-center gap-x-1.5",
-              @single_line && "shrink-0 whitespace-nowrap"
-            ]}>
+            <span class="inline-flex items-center gap-x-1.5">
               <code class="font-mono font-medium">{entry.type}</code>
               <span
                 class="text-gray-500 dark:text-gray-400"
@@ -328,12 +331,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
                 handled
               </.alternera_badge>
             </span>
-            <span class={
-              if(@single_line,
-                do: "contents",
-                else: "inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
-              )
-            }>
+            <span class="inline-flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
               <%!-- "from" stays on the line of the first step it names --%>
               <span class="inline-flex items-center gap-x-1.5 whitespace-nowrap">
                 <span class="text-gray-500 dark:text-gray-400">from</span>
@@ -370,6 +368,90 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
           </li>
         </ul>
       </.fold_row>
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :summary, :map, required: true
+  attr :source_attrs, :any, default: nil
+  attr :switch_attrs, :list, default: nil
+
+  defp raises_grid(assigns) do
+    ~H"""
+    <div class="space-y-1.5 text-xs text-gray-700 dark:text-gray-200">
+      <p :if={@summary.types == []} id={@id <> "-none"} class="text-gray-500 dark:text-gray-400">
+        No step names an error that reaches here.
+      </p>
+      <div
+        :if={@summary.types != []}
+        class="grid grid-cols-[max-content_minmax(3rem,8rem)_minmax(0,1fr)_max-content] items-baseline gap-x-3 gap-y-1"
+      >
+        <span class="text-[11px] font-medium text-gray-500 dark:text-gray-400">Error</span>
+        <span class="text-[11px] font-medium text-gray-500 dark:text-gray-400">Status</span>
+        <span class="text-[11px] font-medium text-gray-500 dark:text-gray-400">Raised by</span>
+        <span></span>
+        <div
+          :for={entry <- @summary.types}
+          id={"#{@id}-type-#{EditorTree.dom(entry.type)}"}
+          data-handled={to_string(entry.handled?)}
+          class="contents"
+        >
+          <code class="font-mono font-medium whitespace-nowrap">{entry.type}</code>
+          <span
+            class="text-gray-500 dark:text-gray-400"
+            title="What the client gets when nothing here answers it"
+          >
+            {entry.status}
+          </span>
+          <span class="flex flex-wrap gap-x-1.5">
+            <.source
+              :for={source <- entry.from}
+              id={"#{@id}-type-#{EditorTree.dom(entry.type)}-from-#{EditorTree.dom(source.path)}"}
+              source={source}
+              attrs={@source_attrs && @source_attrs.(source)}
+            />
+          </span>
+          <span class="justify-self-end">
+            <button
+              :if={@switch_attrs && not entry.handled?}
+              type="button"
+              id={"#{@id}-type-#{EditorTree.dom(entry.type)}-add"}
+              class="alternera-btn alternera-btn-outline alternera-btn-xs whitespace-nowrap"
+              phx-value-type={entry.type}
+              title={row_add_title(@summary, entry.type)}
+              {@switch_attrs}
+            >
+              + branch
+            </button>
+            <.alternera_badge
+              :if={entry.handled?}
+              id={"#{@id}-type-#{EditorTree.dom(entry.type)}-handled"}
+              color="sky"
+              variant="small"
+              title="A choice in On error has a branch for it"
+            >
+              handled
+            </.alternera_badge>
+          </span>
+        </div>
+      </div>
+      <p
+        :if={@summary.others != []}
+        id={@id <> "-others"}
+        class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5"
+      >
+        <span>May also raise types of their own:</span>
+        <.source
+          :for={source <- @summary.others}
+          id={"#{@id}-others-#{EditorTree.dom(source.path)}"}
+          source={source}
+          attrs={@source_attrs && @source_attrs.(source)}
+        />
+      </p>
+      <p id={@id <> "-any"} class="text-gray-500 dark:text-gray-400">
+        Any step: <span class="font-mono">{Enum.join(@summary.any_step, ", ")}</span>
+      </p>
     </div>
     """
   end

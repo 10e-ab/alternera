@@ -79,26 +79,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesListTest do
     # No reverse site matches: the forward proxy's sign-in.
     assert has_element?(view, "#{list}-proxy-0", "407")
     assert has_element?(view, "#{list}[data-statuses~='410'][data-statuses~='401']")
+
+    # This pipeline first, then the outer pipelines, then the proxy.
+    ids =
+      view
+      |> element(list)
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("[id$='-own'], [id$='-outer-0'], [id$='-proxy']")
+      |> Enum.map(&(&1 |> LazyHTML.attribute("id") |> hd()))
+      |> Enum.map(&String.replace_prefix(&1, String.trim_leading(list, "#"), ""))
+
+    assert Enum.uniq(ids) == ["-own", "-outer-0", "-proxy"]
   end
 
-  test "Parallel: in the Implementation's header", %{conn: conn, pipeline: pipeline} do
+  test "Parallel: above the sections, the pipeline's", %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
-    list = "#pipeline-implementation-responses"
+    list = "#pipeline-responses"
 
     assert_list(view, list)
-
-    assert has_element?(
-             view,
-             "#pipeline-section-implementation-responses-wrap #{list}"
-           )
+    assert has_element?(view, "#pipeline-responses-wrap #{list}")
+    refute has_element?(view, "#pipeline-section-implementation #{list}")
   end
 
-  test "canvas: in the Implementation section", %{conn: conn, pipeline: pipeline} do
+  test "canvas: a box beside the Pipeline card", %{conn: conn, pipeline: pipeline} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
-    list = "#pipeline-flow-implementation-responses"
+    list = "#pipeline-flow-responses"
 
     assert_list(view, list)
-    assert has_element?(view, "#pipeline-flow-section-implementation #{list}")
+    assert has_element?(view, "#pipeline-flow-responses-box #{list}")
+    refute has_element?(view, "#pipeline-flow-section-implementation #{list}")
   end
 
   test "the heading names what the pivot adds, as a possessive", %{
@@ -106,7 +116,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesListTest do
     pipeline: pipeline,
     gate: gate
   } do
-    fold = "#pipeline-flow-implementation-responses-fold"
+    fold = "#pipeline-flow-responses-box"
 
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
     assert has_element?(view, fold, "and the upstream's")

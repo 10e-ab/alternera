@@ -828,29 +828,12 @@ button on its own row, which adds the branch for that type alone: to
 that Choice, or, before there is one, as a new Choice holding just that
 branch.
 
-**Possible responses.** The editor lists in Implementation the statuses
-the client may get for a request this pipeline takes, worked out from
-the settings, nothing run, in three groups in the order the request
-meets them:
+**Possible responses.** The editor lists, for the pipeline as a whole,
+the statuses the client may get for a request this pipeline takes: in
+a column of its own on the canvas, right of Triggers and API, and above
+the sections in the Parallel layout. They are worked out from the
+settings, nothing run, in three groups, this pipeline's first:
 
-- **The proxy, before any step**: what the proxy answers itself. On a
-  [reverse site](reverse-proxy.md) that signs callers in, 401 when the
-  sign-in fails or is missing, 403 for a signed-in user outside its
-  allowed networks and 429 for too many failed sign-ins; 429 for a
-  caller's [usage plan](usage-plans.md) over its rate or quota; 403
-  when the pipeline's access block refuses the caller; 404 on a site
-  with no upstream when no pipeline answers; 503 while the database is
-  down when the tenant refuses then. A pipeline also takes the forward
-  proxy's requests for its host, so 407 when the proxy sign-in fails and
-  429 for the proxy user's usage plan are always listed. A disabled site
-  answers every request with 421 and adds nothing. The limits every request meets (a malformed
-  request, one too large or too slow) are left out.
-- **Outer pipeline** *name*, one group for each pipeline with a Continue
-  that can wrap this one, outermost first: the statuses its own steps
-  answer with (a Respond in its Before answers before this pipeline runs,
-  one in its After replaces this pipeline's answer) and its errors'
-  statuses. **may wrap** marks one that takes only some of this
-  pipeline's requests (a header, query or pattern condition decides).
 - **This pipeline**: each status its steps answer with and which steps
   do, in any section (a [Respond](plugin-respond.md)'s status, 200 when
   it sets none; a Rate limit, Throttle or Circuit breaker that skips to
@@ -863,6 +846,24 @@ meets them:
   error nothing answers gets, with its types, as the On error list
   shows them. When On error holds a step that answers, those statuses
   apply only when it does not.
+- **Outer pipeline** *name*, one group for each pipeline with a Continue
+  that can wrap this one, outermost first: the statuses its own steps
+  answer with (a Respond in its Before answers before this pipeline runs,
+  one in its After replaces this pipeline's answer) and its errors'
+  statuses. **may wrap** marks one that takes only some of this
+  pipeline's requests (a header, query or pattern condition decides).
+- **The proxy, before any step**: what the proxy answers itself. On a
+  [reverse site](reverse-proxy.md) that signs callers in, 401 when the
+  sign-in fails or is missing, 403 for a signed-in user outside its
+  allowed networks and 429 for too many failed sign-ins; 429 for a
+  caller's [usage plan](usage-plans.md) over its rate or quota; 403
+  when the pipeline's access block refuses the caller; 404 on a site
+  with no upstream when no pipeline answers; 503 while the database is
+  down when the tenant refuses then. A pipeline also takes the forward
+  proxy's requests for its host, so 407 when the proxy sign-in fails and
+  429 for the proxy user's usage plan are always listed. A disabled site
+  answers every request with 421 and adds nothing. The limits every request meets (a malformed
+  request, one too large or too slow) are left out.
 
 Click a step of this pipeline to bring it into view. The outer
 pipelines' and the proxy's groups follow the saved pipelines and

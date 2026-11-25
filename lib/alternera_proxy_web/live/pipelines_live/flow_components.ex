@@ -860,7 +860,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               <%!-- The pipeline's card, and under it what is around it:
                    Called by (a private pipeline) or Wrapped by, then Calls.
                    Triggers and the API definitions stand in a column to
-                   its right. --%>
+                   its right, its possible responses in a third. --%>
               <div class="alternera-flow-sheets-row">
                 <div class="alternera-flow-sheets">
                   <.pipeline_box
@@ -911,6 +911,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                     can_write={@state.can_write?}
                   />
                 </div>
+                <%!-- What the client may get back, this pipeline's
+                   wrappers and the proxy included: the pipeline's, not one
+                   section's, in a column of its own. --%>
+                <div class="alternera-flow-sheets">
+                  <.responses_box id={@id} summary={@ctx.responses} ctx={@ctx} />
+                </div>
               </div>
               <%= if @frames == [] do %>
                 <div class="alternera-flow-seq alternera-flow-main" style={pair_room(@pair_lines)}>
@@ -925,7 +931,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                     <div class="alternera-flow-arrow" aria-hidden="true"></div>
                     <.flow_section
                       section={section}
-                      responses={section.key == :implementation && @ctx.responses}
                       inner={[]}
                       ctx={@ctx}
                     />
@@ -1527,6 +1532,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             next {next}
           </span>
         </button>
+      </ClampBox.clamp_box>
+    </div>
+    """
+  end
+
+  # What the client may get back for a request this pipeline takes
+  # (`ResponsesList`), in a column of its own right of Triggers and API:
+  # this pipeline's answers first, then each outer pipeline's, then the
+  # proxy's. A step of
+  # this pipeline it names is picked on the canvas on a click.
+  attr :id, :string, required: true
+  attr :summary, :map, required: true
+  attr :ctx, :map, required: true
+
+  defp responses_box(assigns) do
+    ~H"""
+    <div id={"#{@id}-responses-box"} class="alternera-flow-called-by">
+      <span class="alternera-flow-sheet-label">
+        <.icon name="hero-arrow-uturn-left" class="h-3 w-3" /> Possible responses
+        <span class="font-mono font-normal normal-case">{ResponsesList.detail(@summary)}</span>
+      </span>
+      <ClampBox.clamp_box id={"#{@id}-responses-rows"}>
+        <ResponsesList.responses_groups
+          id={"#{@ctx.id}-responses"}
+          summary={@summary}
+          source_attrs={@ctx.raises_source_attrs}
+        />
       </ClampBox.clamp_box>
     </div>
     """
@@ -2296,7 +2328,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <div :if={index > 0} class="alternera-flow-arrow" aria-hidden="true"></div>
           <.flow_section
             section={section}
-            responses={@frame.target? and section.key == :implementation and @ctx.responses}
             scope={@frame.scope}
             owner={owner(@frame)}
             inner={@inner}
@@ -2370,9 +2401,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # in edit mode, else the pipeline or the revision shown.
   defp raises_summary(state), do: OnErrorRaises.summary(state.drawn_from)
 
-  # The Implementation's list of what the pipeline may answer
-  # (`ResponsesList`): the pipeline drawn, and what its wrappers and the
-  # proxy answer as `FlowState` read them.
+  # What the pipeline may answer (`ResponsesList`): the pipeline drawn,
+  # and what its wrappers and the proxy answer as `FlowState` read them.
   defp responses_summary(state) do
     ResponsesList.summary(
       state.drawn_from,
@@ -2402,11 +2432,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :inner, :list, required: true
   attr :ctx, :map, required: true
 
-  attr :responses, :any,
-    default: nil,
-    doc:
-      "Implementation's: what the pipeline may answer (`ResponsesList.summary/5`), nil or false for none drawn"
-
   attr :raises, :map,
     default: nil,
     doc:
@@ -2422,13 +2447,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <header class="alternera-flow-section-label">
         {@section.label}
       </header>
-      <ResponsesList.responses_list
-        :if={@responses}
-        id={"#{@ctx.id}-implementation-responses"}
-        summary={@responses}
-        source_attrs={@ctx.raises_source_attrs}
-        class="mb-2 w-[26rem] max-w-full"
-      />
       <OnErrorRaises.raises_list
         :if={@raises}
         id={"#{@ctx.id}-on_error-raises"}
@@ -2438,7 +2456,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           if(@ctx.edit?, do: ["phx-click": "flow_add_error_switch", "phx-target": @ctx.target])
         }
         single_line
-        class="mb-2 w-[26rem] max-w-full"
+        class="mb-2 w-[34rem] max-w-full"
       />
       <.flow_seq
         nodes={@section.nodes}

@@ -1,23 +1,24 @@
 defmodule AlterneraProxyWeb.PipelinesLive.ResponsesList do
   @moduledoc """
-  The Implementation's list of what the pipeline may answer the client
-  with, in both layouts that draw the steps: the Parallel cards
-  (`Editor.Sections`, in Implementation's header) and the canvas
-  (`FlowComponents`, in its Implementation section). It is On error's
-  errors list's sibling (`OnErrorRaises`) and reads like it, without
-  buttons: nothing is added from it.
+  The list of what the pipeline may answer the client with, its outer
+  pipelines' and the proxy's answers included, at the pipeline's level in
+  both layouts that draw the steps: the Parallel cards (`Editor.Sections`,
+  above the sections) and the canvas (`FlowComponents`, a box in a column
+  of its own right of Triggers and API). It is On error's errors list's
+  sibling (`OnErrorRaises`) and reads like it, without buttons: nothing is
+  added from it.
 
-  Three groups, as the request meets them (`Pipelines.Responses`):
+  Three groups (`Pipelines.Responses`), the pipeline's own first:
 
-    * **The proxy**: what the proxy answers itself before the pipeline's
-      steps run, from the settings that turn each answer on (`proxy/2`);
-    * **Outer pipelines**: each pipeline that can wrap this one, outermost
-      first, with what its own steps answer and its errors' statuses;
-      "may wrap" marks one that takes only some of this one's requests;
     * **This pipeline**: the statuses its steps answer with, the pivot's
       (the upstream's, or the pipelines' inside a Continue), the steps
       whose status is set when they run, and the statuses of the errors
-      nothing answers.
+      nothing answers;
+    * **Outer pipelines**: each pipeline that can wrap this one, outermost
+      first, with what its own steps answer and its errors' statuses;
+      "may wrap" marks one that takes only some of this one's requests;
+    * **The proxy**: what the proxy answers itself before the pipeline's
+      steps run, from the settings that turn each answer on (`proxy/2`).
 
   The own group comes from the draft as it stands; the other two from
   the stored pipelines and settings, read when the editor reads the
@@ -87,64 +88,95 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesList do
         label="Possible responses"
         detail={detail(@summary)}
       >
-        <div class="space-y-2 text-xs text-gray-700 dark:text-gray-200">
-          <div :if={@summary.proxy != []} id={@id <> "-proxy"}>
-            <p class="font-medium text-gray-500 dark:text-gray-400">
-              The proxy, before any step
-            </p>
-            <ul class="space-y-0.5">
-              <li
-                :for={{answer, index} <- Enum.with_index(@summary.proxy)}
-                id={"#{@id}-proxy-#{index}"}
-                class="flex items-baseline gap-x-1.5"
-              >
-                <code class="font-mono font-medium shrink-0">{answer.status}</code>
-                <span>when {answer.reason}</span>
-              </li>
-            </ul>
-          </div>
-
-          <div
-            :for={{wrapper, index} <- Enum.with_index(@summary.around)}
-            id={"#{@id}-outer-#{index}"}
-            data-pipeline-id={wrapper.id}
-          >
-            <p class="flex items-center gap-x-1.5 font-medium text-gray-500 dark:text-gray-400">
-              <span>Outer pipeline {wrapper.name}</span>
-              <.alternera_badge
-                :if={wrapper.class == :may_match}
-                id={"#{@id}-outer-#{index}-may"}
-                color="gray"
-                variant="small"
-                title="It takes only some of this pipeline's requests: a header, query or pattern condition decides"
-              >
-                may wrap
-              </.alternera_badge>
-            </p>
-            <.rows
-              id={"#{@id}-outer-#{index}"}
-              responses={wrapper.responses}
-              source_attrs={nil}
-              pivot?={false}
-            />
-          </div>
-
-          <div id={@id <> "-own"}>
-            <p
-              :if={@summary.proxy != [] or @summary.around != []}
-              class="font-medium text-gray-500 dark:text-gray-400"
-            >
-              This pipeline
-            </p>
-            <.rows
-              id={@id <> "-own"}
-              responses={@summary.own}
-              source_attrs={@source_attrs}
-              pivot?={true}
-            />
-          </div>
-        </div>
+        <.groups id={@id} summary={@summary} source_attrs={@source_attrs} />
       </.fold_row>
+    </div>
+    """
+  end
+
+  @doc """
+  The list's groups without the fold, for a box that carries its own
+  heading (the canvas's Possible responses box beside the Pipeline card).
+  The element with `id` holds `data-statuses`, as `responses_list/1`'s does.
+  """
+  attr :id, :string, required: true
+  attr :summary, :map, required: true
+  attr :source_attrs, :any, default: nil, doc: "fn source -> attribute list | nil"
+  attr :class, :any, default: nil
+
+  def responses_groups(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      class={["text-left", @class]}
+      data-statuses={Enum.join(statuses(@summary), " ")}
+    >
+      <.groups id={@id} summary={@summary} source_attrs={@source_attrs} />
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :summary, :map, required: true
+  attr :source_attrs, :any, default: nil
+
+  defp groups(assigns) do
+    ~H"""
+    <div class="space-y-2 text-xs text-gray-700 dark:text-gray-200">
+      <div id={@id <> "-own"}>
+        <p
+          :if={@summary.proxy != [] or @summary.around != []}
+          class="font-medium text-gray-500 dark:text-gray-400"
+        >
+          This pipeline
+        </p>
+        <.rows
+          id={@id <> "-own"}
+          responses={@summary.own}
+          source_attrs={@source_attrs}
+          pivot?={true}
+        />
+      </div>
+      <div
+        :for={{wrapper, index} <- Enum.with_index(@summary.around)}
+        id={"#{@id}-outer-#{index}"}
+        data-pipeline-id={wrapper.id}
+      >
+        <p class="flex items-center gap-x-1.5 font-medium text-gray-500 dark:text-gray-400">
+          <span>Outer pipeline {wrapper.name}</span>
+          <.alternera_badge
+            :if={wrapper.class == :may_match}
+            id={"#{@id}-outer-#{index}-may"}
+            color="gray"
+            variant="small"
+            title="It takes only some of this pipeline's requests: a header, query or pattern condition decides"
+          >
+            may wrap
+          </.alternera_badge>
+        </p>
+        <.rows
+          id={"#{@id}-outer-#{index}"}
+          responses={wrapper.responses}
+          source_attrs={nil}
+          pivot?={false}
+        />
+      </div>
+
+      <div :if={@summary.proxy != []} id={@id <> "-proxy"}>
+        <p class="font-medium text-gray-500 dark:text-gray-400">
+          The proxy, before any step
+        </p>
+        <ul class="space-y-0.5">
+          <li
+            :for={{answer, index} <- Enum.with_index(@summary.proxy)}
+            id={"#{@id}-proxy-#{index}"}
+            class="flex items-baseline gap-x-1.5"
+          >
+            <code class="font-mono font-medium shrink-0">{answer.status}</code>
+            <span>when {answer.reason}</span>
+          </li>
+        </ul>
+      </div>
     </div>
     """
   end
@@ -278,7 +310,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesList do
     |> Enum.sort()
   end
 
-  defp detail(summary) do
+  @doc "The count line beside the list's name: \"7 statuses and the upstream's\"."
+  @spec detail(summary()) :: String.t()
+  def detail(summary) do
     count =
       case statuses(summary) do
         [_one] -> "1 status"
