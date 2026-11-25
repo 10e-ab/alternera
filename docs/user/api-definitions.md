@@ -607,7 +607,14 @@ base path the pipeline answers:
 When no definition covers the pipeline's host and path, the section says
 so and offers **Generate one…**, which opens the
 [**APIs**](app:/pipelines?pipelines_tab=apis) tab's **Generate** with the
-pipeline's host filled in. The section reads the pipeline as saved, not a
+pipeline's host filled in, set to write only that pipeline, from its own
+conditions and steps (switch to **Every pipeline under the hosts** for
+the whole API). If the pipeline gives no operation, because it is private,
+has no method or path template, or is not under the hosts or base path you
+chose, the result says why. Its base path is a
+guess from the pipeline's path: the segments up to the last `api`, `rest`
+or version segment (`/shop/api/v1/orders` gives `/shop/api/v1`), or none;
+change it before generating if the API starts elsewhere. The section reads the pipeline as saved, not a
 draft's unsaved changes, when the pipeline opens and after each save; its
 refresh button reads it again after a definition changes.
 

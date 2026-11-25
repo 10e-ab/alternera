@@ -19,9 +19,12 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.BasePath do
       base path is under (`/`, `/erp-sapi`) or one under the base path, an
       exact path under it.
     * `from_servers/1` reads one from an imported document's `servers`.
+    * `suggest/1` guesses one from a pipeline's path template, for a
+      definition generated from that pipeline.
   """
 
   alias AlterneraProxy.Matching.Heads
+  alias AlterneraProxy.Pipelines.ApiDefinitions.PathInference
 
   @segment ~r/\A[A-Za-z0-9._~!$&'()*+,;=:@%-]+\z/
 
@@ -47,6 +50,36 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.BasePath do
   end
 
   def valid?(_path), do: false
+
+  @doc """
+  A base path guessed from a path `template` (nil for none): its literal
+  segments up to and including the last namespace segment
+  (`PathInference.namespace?/1`) before the first parameter, when at
+  least one segment follows it. `/erp-sapi/v1/items/{id}` gives
+  `/erp-sapi/v1`, `/api/orders` gives `/api`, `/orders/{orderId}` and
+  `/api/v1` give nil.
+  """
+  @spec suggest(String.t() | nil) :: String.t() | nil
+  def suggest(template) when is_binary(template) do
+    segments = template |> String.split("/", trim: true)
+    literals = Enum.take_while(segments, &(not String.contains?(&1, ["{", "}"])))
+
+    case literals
+         |> Enum.with_index()
+         |> Enum.filter(fn {s, _} -> PathInference.namespace?(s) end) do
+      [] ->
+        nil
+
+      namespaces ->
+        {_segment, last} = List.last(namespaces)
+
+        if last + 1 < length(segments),
+          do: "/" <> Enum.join(Enum.take(literals, last + 1), "/"),
+          else: nil
+    end
+  end
+
+  def suggest(_template), do: nil
 
   @doc "The request path of document path `path` under `base`."
   @spec join(String.t() | nil, String.t()) :: String.t()

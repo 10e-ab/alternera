@@ -205,6 +205,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       # `PipelineExecutionsModal` as it is; only an :index URL carries it.
       |> assign(:pipeline_executions_param, nil)
       |> assign(:apis_generate_host, nil)
+      |> assign(:apis_generate_pipeline, nil)
       |> assign(:apis_open_definition, nil)
       |> assign(:show_test, false)
       |> assign(:compilation_status, nil)
@@ -325,6 +326,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       # The APIs tab's Generate, opened for a host (a pipeline's API
       # section, `PipelinesLive.ApiSection`).
       |> assign(:apis_generate_host, params["generate_host"])
+      # ... scoped to that pipeline.
+      |> assign(:apis_generate_pipeline, params["generate_pipeline"])
       # The APIs tab's row to open (the send chooser's "more in the API
       # view", `PipelinesLive.ReplayPicker`).
       |> assign(:apis_open_definition, params["api_definition"])
@@ -5114,13 +5117,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp build_pipelines_uri(params) do
     # Filter out params that are used for routing (like "id") and keep other
     # params like filters from other pages; `preview`, `step` and `exchange`
-    # belong to a pipeline's flow, not to the list, and `generate_host` and
-    # `api_definition` are asked once (`:generate_host_used`,
+    # belong to a pipeline's flow, not to the list, and `generate_host`,
+    # `generate_pipeline` and `api_definition` are asked once (`:generate_host_used`,
     # `:api_definition_opened`).
     # Note: Exclude lists and maps as URI.encode_query doesn't support them
     query_params =
       params
-      |> Map.drop(["id", "preview", "step", "exchange", "generate_host", "api_definition"])
+      |> Map.drop([
+        "id",
+        "preview",
+        "step",
+        "exchange",
+        "generate_host",
+        "generate_pipeline",
+        "api_definition"
+      ])
       |> Enum.filter(fn
         {_key, value} when is_map(value) -> false
         {_key, list} when is_list(list) -> false

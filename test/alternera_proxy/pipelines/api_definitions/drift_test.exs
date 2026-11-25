@@ -544,6 +544,62 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.DriftTest do
                skipped
     end
 
+    test "generate with only: writes those pipelines alone", ctx do
+      order = pipeline!(ctx, "Get order", [method("GET"), template("/v1/orders/{id}")])
+      pipeline!(ctx, "List orders", [method("GET"), template("/v1/orders")])
+      pipeline!(ctx, "Wide", [method("GET"), template("/{api}/status")])
+
+      {:ok, pipelines, []} = Releases.served(ctx.tenant.id, :saved)
+
+      {document, []} =
+        Generate.document("Shop", [@host], pipelines, ctx.tenant.id, "/v1", only: [order.id])
+
+      assert Map.keys(document["paths"]) == ["/orders/{id}"]
+    end
+
+    test "generate with only: writes a picked pipeline from its own facts", ctx do
+      # A header condition keeps the made-up request out of its chain:
+      # every pipeline's Generate finds no endpoint and writes nothing.
+      header = %{"type" => "header", "name" => "X-Tenant", "operator" => "exists"}
+      picked = pipeline!(ctx, "Tenant orders", [method("GET"), template("/v1/orders"), header])
+
+      {:ok, pipelines, []} = Releases.served(ctx.tenant.id, :saved)
+      {all, []} = Generate.document("Shop", [@host], pipelines, ctx.tenant.id, "/v1")
+      assert all["paths"] == %{}
+
+      {document, []} =
+        Generate.document("Shop", [@host], pipelines, ctx.tenant.id, "/v1", only: [picked.id])
+
+      assert %{"operationId" => "Tenant orders"} = document["paths"]["/orders"]["get"]
+    end
+
+    test "generate with only: says why a picked pipeline gives nothing", ctx do
+      private = pipeline!(ctx, "Hidden", [method("GET"), template("/v1/a")], %{private: true})
+
+      elsewhere =
+        pipeline!(ctx, "Elsewhere", [method("GET"), template("/v1/b")], %{
+          host_pattern: "other.test"
+        })
+
+      outside = pipeline!(ctx, "Outside", [method("GET"), template("/v2/c")])
+
+      {:ok, pipelines, []} = Releases.served(ctx.tenant.id, :saved)
+
+      {document, skipped} =
+        Generate.document("Shop", [@host], pipelines, ctx.tenant.id, "/v1",
+          only: [private.id, elsewhere.id, outside.id, Ecto.UUID.generate()]
+        )
+
+      assert document["paths"] == %{}
+
+      assert [
+               %{name: "Hidden", reason: "it is private"},
+               %{name: "Elsewhere", reason: "it does not answer the definition's hosts"},
+               %{name: "Outside", reason: "its path is not under /v1"},
+               %{reason: "it is not a saved pipeline"}
+             ] = skipped
+    end
+
     test "generate takes an exact path as a path without parameters", ctx do
       exact = %{"type" => "path", "operator" => "equals", "pattern" => "/v1/translate"}
       pipeline!(ctx, "Translate", [method("POST"), exact])

@@ -2752,7 +2752,7 @@ An API definition (`Workbench.ApiDefinitionItem`) is edited under
 `api-definition:<tenant id>:<definition id>`, opened with `tenant: :key`
 by the Pipelines page's APIs tab (`PipelinesLive.ApiDefinitionsTab`):
 by Edit, and after New, Import (`ApiDefinitions.Import.run/4` on an
-uploaded file), Generate (`ApiDefinitions.Generate.document/4` over
+uploaded file), Generate (`ApiDefinitions.Generate.document/6` over
 `Releases.served(tenant_id, :saved)`) or From traffic creates one. From
 traffic, offered only with the Workbench on, reads
 `ApiDefinitions.Traffic.samples/4` for the dialog's hosts as the user and
@@ -2889,11 +2889,21 @@ then `Workbench.send_item/3` with `{:add_pipeline, pipeline_id}`, which
 the item's `handle_info/3` takes, reading the pipeline as the user; both
 go to the page's Workbench through the registry, so it works from a
 Workbench tab and from the flow page alike. With no definition at all
-the section offers Generate; its **Generate one…** navigates to the APIs tab with `generate_host`, which
+the section offers Generate; its **Generate one…** navigates to the APIs
+tab with `generate_host` and `generate_pipeline`, which
 `PipelinesLive.Index` hands the tab and the tab turns into its Generate
-dialog with that host; it then sends the page `:generate_host_used`, and
-the page patches its address without it (`build_pipelines_uri/1` drops
-it too), so a reload or a return to the tab does not open it again. Re-import and the
+dialog with that host. The pipeline, read by id as the user, scopes the
+dialog (`generate_from`, an Only _name_ | Every pipeline under the hosts
+control; the first passes `only: [id]` to `Generate.document/6`, cleared
+on Cancel and after a create) and fills the base path with
+`BasePath.suggest/1` of its template: the literal segments through the
+last namespace segment (`PathInference.namespace?/1`: `api`, `rest`, a
+version) before the first parameter, when a segment follows it. The tab
+remembers the `{host, pipeline}` it opened for and sends the page
+`:generate_host_used`; the page patches its address without both
+(`build_pipelines_uri/1` drops them too), and the tab, given no host,
+forgets it, so the next Generate one… opens the dialog again, while a
+reload or a return to the tab does not. Re-import and the
 tab's Import take the file through a LiveView upload (`accept: :any`:
 `.yaml` has no MIME type the accept filter knows, and the import says
 when a file is neither JSON nor YAML). Download pushes `"download"` with

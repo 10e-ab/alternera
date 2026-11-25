@@ -65,6 +65,19 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.BasePathTest do
     refute BasePath.under?(path("template", "/translate-sapi/v1/{id}"), base)
   end
 
+  test "suggest/1 guesses through the last namespace segment before a parameter" do
+    assert BasePath.suggest("/erp-sapi/v1/items/{id}") == "/erp-sapi/v1"
+    assert BasePath.suggest("/api/orders") == "/api"
+    assert BasePath.suggest("/api/v2.1/orders") == "/api/v2.1"
+    assert BasePath.suggest("/rest/{tenant}/v1/orders") == "/rest"
+
+    # Nothing follows the namespace, or there is none.
+    assert BasePath.suggest("/api/v1") == nil
+    assert BasePath.suggest("/orders/{orderId}") == nil
+    assert BasePath.suggest("/{api}/v1/orders") == nil
+    assert BasePath.suggest(nil) == nil
+  end
+
   test "from_servers/1 takes the path every server agrees on" do
     servers = &%{"servers" => Enum.map(&1, fn url -> %{"url" => url} end)}
 
