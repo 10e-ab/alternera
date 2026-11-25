@@ -158,8 +158,9 @@ The password is read from the terminal, or from ALTERNERA_PASSWORD.`,
 			if err != nil {
 				return err
 			}
-			if a.cfg.Current == "" && a.contextName == "" {
-				return usagef("login stores the key in a context: add one first with `alternera context add`")
+			_, ctx, err := a.contextToStoreIn("login")
+			if err != nil {
+				return err
 			}
 			if email == "" {
 				if email, err = a.prompt("Email"); err != nil {
@@ -201,11 +202,6 @@ The password is read from the terminal, or from ALTERNERA_PASSWORD.`,
 				return err
 			}
 
-			name := a.contextName
-			if name == "" {
-				name = a.cfg.Current
-			}
-			ctx := a.cfg.Contexts[name]
 			ctx.Token = out.Data.APIKey
 			if out.Data.TenantID != "" {
 				ctx.Tenant = out.Data.TenantID
@@ -222,6 +218,29 @@ The password is read from the terminal, or from ALTERNERA_PASSWORD.`,
 	c.Flags().StringVar(&tenant, "for-tenant", "", "the tenant the key is for, by name, slug or id (default: --tenant, else the context's)")
 	c.Flags().IntVar(&days, "expires-in-days", 90, "how long the key lives, 1 to 365 days")
 	return c
+}
+
+// contextToStoreIn is the stored context a command that keeps a new key
+// writes it to: --context, else the current one. Called after a.client().
+// ALTERNERA_URL pointing elsewhere is refused, since the key is for the
+// install the request went to and would be kept beside another's URL.
+func (a *app) contextToStoreIn(what string) (string, *config.Context, error) {
+	name := a.contextName
+	if name == "" {
+		name = a.cfg.Current
+	}
+	if name == "" {
+		return "", nil, usagef("%s stores the key in a context: add one first with `alternera context add`", what)
+	}
+	ctx, ok := a.cfg.Contexts[name]
+	if !ok {
+		return "", nil, usagef("no context named %q (see: alternera context list)", name)
+	}
+	if ctx.URL != a.ctx.URL {
+		return "", nil, usagef("ALTERNERA_URL is %s but context %s is for %s: %s would keep the key beside the wrong install's URL",
+			a.ctx.URL, name, ctx.URL, what)
+	}
+	return name, ctx, nil
 }
 
 func (a *app) versionCommand() *cobra.Command {

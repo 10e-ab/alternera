@@ -122,9 +122,10 @@ an id), `name` (default *alternera cli*) and `expires_in_days` (default
           "tenant_id": "…", "email": "ops@example.com"}}
 ```
 
-The key gets your role in the tenant; a super admin's key for a tenant
-acts there as its **Administrator**, and a super admin who names no
-tenant gets a **Super Admin** key. Anyone else must name a tenant. The
+The key gets your role in the tenant, a super admin's too: their
+membership's role there, and a tenant they are not a member of answers
+`403` as anyone's does. A super admin who names no tenant gets a
+**Super Admin** key. Anyone else must name a tenant. The
 sign-in is the sign-in page's own, with its limit on failed attempts: a
 wrong email or password answers `401` without saying which, too many
 failures `429`, a tenant you are not a member of `403`, and an account
@@ -143,6 +144,19 @@ from a script:
   refused here.
 - `GET /api/admin/users` lists the accounts as `id`, `email`, `name`,
   `super_admin` and `disabled` (a **Super Admin** key with no tenant).
+- `POST /api/admin/api-keys` with `tenant` (id, slug or name) and
+  optionally `name` and `expires_in_days` makes a key of your own for a
+  tenant you are a member of, with your role there, and answers it once
+  as [a key from a password](#a-key-from-a-password) does (`201`). It
+  takes a key with no tenant, the one the
+  [server's console](#creating-an-api-key) prints, say, so a setup script
+  needs no password. The new key lives as long as `expires_in_days` says,
+  whatever is left of the key that asked for it, and disabling that key
+  leaves the new one working: disable each on its own. `GET /api/admin/api-keys` lists your own keys as
+  `id`, `name`, `role`, `tenant_id`, `expires_at` and `disabled`, without
+  their secrets.
+- A tenant's slug changes with a `PATCH` of `/api/json/tenants/:id/basic`,
+  a **Super Admin** key's alone.
 - `GET /api/tenants/:tenant_id/members` lists the members by email and
   role, `PUT /api/tenants/:tenant_id/members/:email` with `role`
   (`tenant_admin`, `test_admin` or `log_viewer`) adds one (`201`) or

@@ -142,6 +142,7 @@ Start with:
 		a.loginCommand(),
 		a.tenantsCommand(),
 		a.usersCommand(),
+		a.apiKeysCommand(),
 		a.membersCommand(),
 		a.varsCommand(),
 		a.releasesCommand(),

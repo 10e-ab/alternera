@@ -42,7 +42,11 @@ For a CI job, skip the file: `ALTERNERA_URL`, `ALTERNERA_TOKEN` and
 `ALTERNERA_TENANT` override the context, and `ALTERNERA_URL` alone is
 enough to start. A first installation has no key and no user to sign in
 with but its super admin; mint one at the
-[server's console](api.md#creating-an-api-key).
+[server's console](api.md#creating-an-api-key). With that key,
+`api-keys create --for-tenant acme` makes a key for a tenant the super
+admin is a member of, without a password: it shows the key once
+(`-o json` for a script), or stores it in the context with `--use`.
+`api-keys list` and `get` show your keys without their secrets.
 
 Every command takes `--context`, `--tenant` (a name, slug or id; a
 value shaped like an id is read as one),
@@ -76,7 +80,8 @@ new username and password there.
 
 | Command | What it works on |
 |---|---|
-| `tenants` | list, get, create, disable, enable, delete (a super admin key) |
+| `tenants` | list, get, create, update (`--name`, `--slug`), disable, enable, delete (a super admin key) |
+| `api-keys` | your own keys: list, get, create (a key with no tenant) |
 | `users` | accounts: list, get, create (a super admin key with no tenant) |
 | `members` | list, get, add, set-role, remove, by email |
 | `sites` | reverse sites: list, get, create, update, save, enable, disable, delete |

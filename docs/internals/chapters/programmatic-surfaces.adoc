@@ -1244,8 +1244,11 @@ session must stick to one node.
   on the sign-in form, and refuses an account whose password must be
   changed. The `tenant` is read only after the password, so a tenant's
   name is confirmed to no one who has not signed in. The key's role is
-  the user's `EffectiveRole` there; a super admin's key for a tenant is a
-  `tenant_admin` key, and without a tenant only a super admin gets a key
+  the user's `EffectiveRole` there, and for a super admin (whom the bypass
+  gives `:super_admin` everywhere) their enabled membership's role, the
+  most `ApiKey`'s role cap lets a key have; a tenant they are not a member
+  of is refused with 403, and a name or slug counts only the tenants they
+  are a member of. Without a tenant only a super admin gets a key
   (`super_admin`). The key is minted with `ApiKey.create/2` as the user,
   so the key's own caps apply, and expires after 90 days unless
   `expires_in_days` (1 to 365) says otherwise.
@@ -1261,14 +1264,29 @@ session must stick to one node.
   matched by `User`'s `ci_string` column; a `DELETE` of the caller's own
   membership is refused with 403, as the Members tab refuses it. Two
   function plugs run first, because the actor is the key's user and not
-  the key: `require_installation_key` refuses the two creates and the
-  user list for a key with a tenant (a super admin's tenant key would otherwise pass the
+  the key: `require_installation_key` refuses the tenant and user creates,
+  the user list and the two `api-keys` routes for a key with a tenant (a super admin's tenant key would otherwise pass the
   user's super admin policy), and `require_member_manager` refuses a
   `PUT` or `DELETE` unless `EffectiveRole.one_of?/3` gives tenant admin,
   before the email is looked up, so a lower key cannot learn which
   accounts exist. A third, `require_super_admin`, refuses the user list
   to anyone but a super admin, since `User`'s read policy would let an
   ordinary user's key read itself and the users it shares a tenant with. Forbidden answers 403 and an invalid input 422.
+  `POST /api/admin/api-keys`, behind `require_installation_key`, makes
+  a key for the caller's own user in the tenant the request names, with
+  the steps the password route uses after its sign-in, shared in
+  `AlterneraProxyWeb.ApiKeyMint` (`resolve_tenant/2`, `key_role/2`,
+  `mint/5`): a script that holds the console's super admin key gets a
+  tenant's key without a password. A tenant is required there, so one
+  super admin key never makes another. The new key's expiry is its own
+  `expires_in_days`, not bounded by the calling key's, and nothing ties
+  the two afterwards: disabling the caller leaves the new key working.
+  `GET /api/admin/api-keys` answers the caller's own keys, filtered by
+  `user_id` in the controller because the super admin bypass would read
+  everyone's; the assistant's conversation keys stay hidden by the key's
+  policies. The client's `tenants update --slug` is a `PATCH` of the
+  JSON:API's `update_basic`, whose slug policy leaves it to the super
+  admin bypass.
 * `CertificateController` downloads the tenant CA, per-domain bundles and
   the public endpoint certificate. Every action but
   `download_endpoint_cert`, which is installation-wide, mounts the same

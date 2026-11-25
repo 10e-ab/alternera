@@ -721,13 +721,16 @@ defmodule AlterneraProxyWeb.Router do
   end
 
   # What the JSON:API cannot do for the command-line client: tenants and
-  # users (super admin), members by email (AdminApiController).
+  # users (super admin), a tenant key from an installation key, members by
+  # email (AdminApiController).
   scope "/api/admin", AlterneraProxyWeb do
     pipe_through [:tenant_api]
 
     post "/tenants", AdminApiController, :create_tenant
     post "/users", AdminApiController, :create_user
     get "/users", AdminApiController, :list_users
+    post "/api-keys", AdminApiController, :create_api_key
+    get "/api-keys", AdminApiController, :list_api_keys
   end
 
   # Export/Import API routes (tenant API key authentication)

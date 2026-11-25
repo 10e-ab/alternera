@@ -59,6 +59,27 @@ func (f *fakeInstall) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/json/tenants":
 		data([]map[string]any{{"id": tenantID, "type": "tenant", "attributes": map[string]any{"name": "Acme", "slug": "acme"}}})
+	case r.URL.Path == "/api/json/tenants/"+tenantID:
+		data(map[string]any{"id": tenantID, "type": "tenant", "attributes": map[string]any{"name": "Acme", "slug": "acme"}})
+	case r.URL.Path == "/api/json/tenants/"+tenantID+"/basic" && r.Method == http.MethodPatch:
+		var doc struct {
+			Data map[string]any `json:"data"`
+		}
+		json.NewDecoder(r.Body).Decode(&doc)
+		f.writes = append(f.writes, doc.Data)
+		json.NewEncoder(w).Encode(doc)
+	case r.URL.Path == "/api/admin/api-keys" && r.Method == http.MethodGet:
+		data([]map[string]any{
+			{"id": "k1", "name": "console", "role": "super_admin", "tenant_id": nil},
+			{"id": "k2", "name": "cli", "role": "tenant_admin", "tenant_id": tenantID},
+			{"id": "k3", "name": "cli", "role": "tenant_admin", "tenant_id": tenantID}})
+	case r.URL.Path == "/api/admin/api-keys" && r.Method == http.MethodPost:
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		f.writes = append(f.writes, body)
+		w.WriteHeader(201)
+		data(map[string]any{"api_key": "new-key", "role": "tenant_admin", "tenant_id": tenantID,
+			"expires_at": "2027-01-01T00:00:00Z", "email": "admin@example.com"})
 	case r.URL.Path == "/api/json/tenants/"+tenantID+"/reverse-sites":
 		data([]map[string]any{{"id": "s1", "type": "reverse_site", "attributes": map[string]any{"name": "api", "hostnames": []string{"api.example.com"}, "enabled": true}}})
 	case r.URL.Path == "/api/json/tenants/"+tenantID+"/environments":
@@ -420,5 +441,78 @@ func TestExportWritesTheArchive(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(out); string(data) != "PK-zip" {
 		t.Fatalf("wrote %q", data)
+	}
+}
+
+func TestApiKeysCreateMakesAKeyForTheTenantAndCanUseIt(t *testing.T) {
+	f, run := setup(t)
+	code, out, errOut := run("api-keys", "create", "--for-tenant", "Acme", "--name", "setup", "-o", "json")
+	if code != 0 || !strings.Contains(out, `"api_key": "new-key"`) {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	if got := f.writes[0]; got["tenant"] != "Acme" || got["name"] != "setup" || got["expires_in_days"] != float64(90) {
+		t.Fatalf("body: %v", got)
+	}
+
+	// --use refuses to keep the key in a context for another install than
+	// the one ALTERNERA_URL sent the request to.
+	if code, _, errOut := run("context", "add", "other", "--url", "http://x"); code != 0 {
+		t.Fatalf("context add: %s", errOut)
+	}
+	writes := len(f.writes)
+	if code, _, errOut := run("api-keys", "create", "--use"); code != exitUsage ||
+		!strings.Contains(errOut, "wrong install") || len(f.writes) != writes {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+
+	// --use stores it in the context, as login does.
+	if code, _, errOut := run("context", "add", "test", "--url", os.Getenv("ALTERNERA_URL")); code != 0 {
+		t.Fatalf("context add: %s", errOut)
+	}
+	code, out, errOut = run("api-keys", "create", "--use")
+	if code != 0 || strings.Contains(out, "new-key") {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	cfg, _ := os.ReadFile(os.Getenv("ALTERNERA_CONFIG"))
+	if !strings.Contains(string(cfg), "new-key") || !strings.Contains(string(cfg), tenantID) {
+		t.Fatalf("config:\n%s", cfg)
+	}
+}
+
+func TestTenantsUpdateSendsOnlyWhatChanges(t *testing.T) {
+	f, run := setup(t)
+	code, _, errOut := run("tenants", "update", "Acme", "--slug", "acme", "--name", "Acme Inc", "--yes")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if got := f.writes[0]["attributes"].(map[string]any); got["name"] != "Acme Inc" || got["slug"] != nil {
+		t.Fatalf("attributes: %v", got)
+	}
+
+	f.writes = nil
+	code, _, errOut = run("tenants", "update", "acme", "--slug", "acme")
+	if code != 0 || !strings.Contains(errOut, "nothing to change") || f.writes != nil {
+		t.Fatalf("exit %d: %s %v", code, errOut, f.writes)
+	}
+
+	if code, _, _ := run("tenants", "update", "acme"); code == 0 {
+		t.Fatal("an update with nothing to set is a usage error")
+	}
+}
+
+func TestApiKeysListAndGetByNameOrId(t *testing.T) {
+	_, run := setup(t)
+	code, out, errOut := run("api-keys", "list")
+	if code != 0 || !strings.Contains(out, "console") || !strings.Contains(out, "EXPIRES_AT") {
+		t.Fatalf("exit %d: %s%s", code, out, errOut)
+	}
+	if code, out, _ := run("api-keys", "get", "console"); code != 0 || !strings.Contains(out, "k1") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if code, _, errOut := run("api-keys", "get", "cli"); code == 0 || !strings.Contains(errOut, "give its id") {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if code, out, _ := run("api-keys", "get", "k3"); code != 0 || !strings.Contains(out, "k3") {
+		t.Fatalf("exit %d: %s", code, out)
 	}
 }
