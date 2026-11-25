@@ -1272,7 +1272,13 @@ so the run, `failing/1` and the summary count every test; one saved from
 the preview shows its page. The test picked has a panel in the details
 column on any page (`FlowTestsPanel.details/1`), and with a step picked too
 the two share the column, a tab each (`tests.panel`, `FlowTests.show_panel/2`),
-as History and Executions do. It runs the
+as History and Executions do: **Test**, the test's own part with its last
+run and its timings, and the part of the test the pick holds; picking the
+pipeline shows the test's part already, so it has no tabs
+(`FlowTests.tabs?/1`). Configuration does the same with **Pipeline**
+(`FlowPipelinePanel`) beside any pick but the pipeline's
+(`FlowState`'s `pipeline_panel`, `show_pipeline_panel/3`). A new pick
+shows its own tab again. It runs the
 pipeline's enabled tests off the host's process (`start_async(:flow_tests,
 …)` on the page or the Workbench tab's component, `FlowTests.take_run/1`
 and `ran/2`), against the drawn draft merged into the tenant's pipelines

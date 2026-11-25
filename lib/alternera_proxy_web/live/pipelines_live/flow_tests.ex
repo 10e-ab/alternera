@@ -66,6 +66,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
           ran_for: term(),
           masked?: boolean(),
           layout: :canvas | :text | :parallel,
+          panel: :selection | :test,
           error: String.t() | nil,
           editing: map() | nil
         }
@@ -196,6 +197,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
             ran_for: Map.get(before, :ran_for),
             masked?: scope != :unmasked,
             layout: Map.get(before, :layout, :canvas),
+            panel: Map.get(before, :panel, :selection),
             error: error,
             editing: still_editing(before[:editing], list, error)
           }
@@ -425,6 +427,39 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTests do
     do: %{state | tests: %{tests | layout: layout}}
 
   def show_layout(state, _layout), do: state
+
+  @doc """
+  Whether the details column has two tabs: something picked on the canvas
+  that is a part of the test (a step, Match, an end), and **Test**, the
+  test's own part with its last run and its timings, a click away from
+  anything picked. Picking the pipeline shows the test's part already, so
+  it has none.
+  """
+  @spec tabs?(FlowState.t()) :: boolean()
+  def tabs?(%{details_tab: :tests, tests: %{}} = state),
+    do:
+      FlowTestEditing.shown(state) != nil and FlowTestEditing.layout(state) == :canvas and
+        FlowTestEditing.section(state).kind != :test
+
+  def tabs?(_state), do: false
+
+  @doc "Whether the Test tab is the one shown (`tabs?/1`)."
+  @spec test_tab?(FlowState.t()) :: boolean()
+  def test_tab?(state), do: tabs?(state) and Map.get(state.tests, :panel) == :test
+
+  @doc ~s{Shows the details column's `"test"` or `"selection"` tab (`tabs?/1`).}
+  @spec show_panel(FlowState.t(), String.t()) :: FlowState.t()
+  def show_panel(%{tests: %{} = tests} = state, panel) when panel in ["selection", "test"],
+    do: %{state | tests: Map.put(tests, :panel, String.to_existing_atom(panel))}
+
+  def show_panel(state, _panel), do: state
+
+  @doc "A pick on the diagram in Tests shows its part's tab."
+  @spec show_selection(FlowState.t()) :: FlowState.t()
+  def show_selection(%{tests: %{} = tests} = state),
+    do: %{state | tests: Map.put(tests, :panel, :selection)}
+
+  def show_selection(state), do: state
 
   @doc "The picked test and its result here (nil until it ran), or nil."
   @spec picked(FlowState.t()) :: {PipelineTest.t(), map() | nil} | nil

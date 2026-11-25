@@ -534,18 +534,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       assert has_element?(view, "#pipeline-flow-test-panel #{row}-history")
     end
 
-    test "a step shows the test's part of it, no tabs, and its close the summary",
+    test "a step shows the test's part of it, its close the summary",
          %{conn: conn, pipeline: pipeline} do
       view = open_tests(conn, pipeline)
       click_step(view)
 
-      refute has_element?(view, "#pipeline-flow-test-tabs")
       refute has_element?(view, "#pipeline-flow-details")
       refute has_element?(view, "#pipeline-flow-test-panel")
       assert has_element?(view, "#pipeline-flow-pte-section-close")
 
       render_hook(view, "close_node", %{})
       assert has_element?(view, "#pipeline-flow-test-panel")
+      refute has_element?(view, "#pipeline-flow-test-tabs")
+    end
+
+    test "a step has a Test tab beside it, with the run's timings",
+         %{conn: conn, pipeline: pipeline} do
+      view = open_tests(conn, pipeline)
+      click_step(view)
+
+      assert has_element?(view, "#pipeline-flow-test-tabs", "Test")
+      refute has_element?(view, "#pipeline-flow-test-panel-timings")
+
+      render_click(view, "flow_test_panel", %{"tab" => "test"})
+      assert has_element?(view, "#pipeline-flow-test-panel-timings", "Total")
+      refute has_element?(view, "#pipeline-flow-pte-section-close")
+
+      # Picking a step again shows its part.
+      click_step(view)
+      refute has_element?(view, "#pipeline-flow-test-panel-timings")
+      assert has_element?(view, "#pipeline-flow-pte-section-close")
     end
 
     test "Tests has no pipeline Edit, and entering it stops the pipeline's editing",

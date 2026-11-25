@@ -152,6 +152,9 @@ steps), **Collecting** (reading back the run's call answer and the
 store writes it made), **Assertions** (comparing the
 run with the test's expectations) and **Other**, the rest of the run's
 own cost. A run that stopped at its time limit has only the total.
+With a step picked on the diagram, the sidebar has two tabs: **Test**,
+which shows this breakdown and the rest of the test's own part, and the
+step's part of the test.
 
 ### Masked values in a run
 

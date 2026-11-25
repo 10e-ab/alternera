@@ -208,10 +208,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
         latest_run: FlowTests.shown_run(assigns.flow),
         notify: notify(assigns.host_tag, shown.session),
         section:
-          if(FlowTestEditing.layout(assigns.flow) == :text,
-            do: %{kind: :text},
-            else: FlowTestEditing.section(assigns.flow)
-          ),
+          cond do
+            FlowTestEditing.layout(assigns.flow) == :text -> %{kind: :text}
+            # The Test tab beside a pick (`FlowTests.tabs?/1`).
+            FlowTests.test_tab?(assigns.flow) -> %{kind: :test}
+            true -> FlowTestEditing.section(assigns.flow)
+          end,
         parallel:
           if(FlowTestEditing.layout(assigns.flow) == :parallel,
             do: FlowTestEditing.step_rows(assigns.flow)
