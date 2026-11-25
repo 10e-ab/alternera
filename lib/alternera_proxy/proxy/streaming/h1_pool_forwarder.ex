@@ -74,6 +74,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRateFloor
   alias AlterneraProxy.Proxy.Streaming.HeaderFold
+  alias AlterneraProxy.Proxy.Streaming.PeerClosed
   alias AlterneraProxy.Proxy.Streaming.PhaseTask
   alias AlterneraProxy.Proxy.Streaming.RetryPolicy
   alias AlterneraProxy.Proxy.Streaming.Termination
@@ -2022,6 +2023,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     |> Map.put(:streamed_request, plan)
   end
 
+  # A hold waits in the held-bytes budget's line (this process carries one
+  # exchange), and leaves it when the client hangs up meanwhile
+  # (`Streaming.PeerClosed`).
+  defp claim_wait(state),
+    do: [wait: true, gone?: PeerClosed.check(state.inbound_transport, state.inbound_socket)]
+
   defp rewrite_request_body(state, parsed, pipelines) do
     # The tenant's cap, or the largest body limit of the pipelines that
     # take the body (`BodyRewrite.hold_cap/3`).
@@ -2034,7 +2041,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # claim, waiting in its line for room (this process carries this one
     # exchange); it is released once the steps ran (the rewritten body is
     # then the one forwarded, and goes with the request).
-    case BodyRewrite.claim_hold(hold, Map.get(parsed, :content_length), wait: true) do
+    case BodyRewrite.claim_hold(hold, Map.get(parsed, :content_length), claim_wait(state)) do
       {:ok, claim, hold} ->
         try do
           rewrite_held_request_body(state, parsed, pipelines, hold)
@@ -11090,7 +11097,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     declared = BodyRewrite.declared_length(resp_headers)
 
-    case BodyRewrite.claim_hold(hold, declared, wait: true) do
+    case BodyRewrite.claim_hold(hold, declared, claim_wait(state)) do
       # A declared length over a refusing hold: refused before a byte of
       # the body is read (the connection is not reused).
       {:ok, claim, hold}

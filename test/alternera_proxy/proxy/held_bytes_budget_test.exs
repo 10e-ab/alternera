@@ -265,6 +265,50 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudgetTest do
       refute_received {:claimed, ^big, _, _}
     end
 
+    test "a claimant whose gone? turns true leaves the line well before its deadline" do
+      budget = start_budget(100)
+      holder = claimant(budget, 100, 0)
+      assert_receive {:claimed, ^holder, 100, {:ok, _}}
+
+      gone = :atomics.new(1, [])
+      waiter = claimant(budget, 50, 10_000, gone?: fn -> :atomics.get(gone, 1) == 1 end)
+      assert waiting(budget, 1)
+      refute_received {:claimed, ^waiter, _, _}
+
+      :atomics.put(gone, 1, 1)
+      assert_receive {:claimed, ^waiter, 50, {:error, :claimant_gone}}, 1_000
+      assert waiting(budget, 0)
+
+      # The holder's bytes stay its own, and the next claim is served.
+      assert %{held_bytes: 100, claims: 1, waiting: 0} = HeldBytesBudget.stats(budget)
+      next = claimant(budget, 30, 2_000)
+      send(holder, :release)
+      assert_receive {:claimed, ^next, 30, {:ok, _}}, 1_000
+    end
+
+    test "a claimant gone just as it is granted gives the bytes back" do
+      budget = start_budget(100)
+      holder = claimant(budget, 100, 0)
+      assert_receive {:claimed, ^holder, 100, {:ok, _}}
+
+      # The check releases the holder and waits past the line's next try
+      # (every 25 ms), so the grant is in the waiter's mailbox when the check
+      # answers that the client is gone.
+      waiter =
+        claimant(budget, 50, 10_000,
+          gone?: fn ->
+            send(holder, :release)
+            Process.sleep(150)
+            true
+          end
+        )
+
+      assert_receive {:released, ^holder}, 1_000
+      assert_receive {:claimed, ^waiter, 50, {:error, :claimant_gone}}, 1_000
+      _ = :sys.get_state(budget)
+      assert %{held_bytes: 0, claims: 0, waiting: 0} = HeldBytesBudget.stats(budget)
+    end
+
     test "a claimant that dies while waiting leaves the line" do
       budget = start_budget(100)
       holder = claimant(budget, 100, 0)

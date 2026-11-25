@@ -630,6 +630,60 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
              await_body_outcome(tenant.id, :response)
   end
 
+  # The response waits in the held-bytes budget's line (the test holds the
+  # whole budget); the client hangs up meanwhile and the wait ends at its
+  # next check, well before the 10 s it would otherwise last.
+  @tag skip:
+         if(match?({:unix, os} when os in [:linux, :darwin], :os.type()),
+           do: false,
+           else: "no TCP state on this system (Streaming.PeerClosed)"
+         )
+  test "a response waiting for memory leaves the line when the client hangs up", %{
+    tenant: tenant
+  } do
+    create_pipeline(tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"}),
+      @holds
+    ])
+
+    tenant = allow_transformations(tenant)
+    with_held_bytes_limit(1_000)
+    {:ok, whole} = HeldBytesBudget.claim(1_000)
+    on_exit(fn -> HeldBytesBudget.release(whole) end)
+
+    upstream_port = start_upstream(upstream_response("hello world"))
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(listener)
+    {:ok, client} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+    {:ok, inbound} = :gen_tcp.accept(listener, 2_000)
+    :gen_tcp.close(listener)
+
+    task =
+      Task.async(fn ->
+        H1PoolForwarder.handle_connection(inbound, tenant_id: tenant.id, upstream_scheme: :http)
+      end)
+
+    :ok =
+      :gen_tcp.send(
+        client,
+        "GET /orders HTTP/1.1\r\nHost: 127.0.0.1:#{upstream_port}\r\nConnection: close\r\n\r\n"
+      )
+
+    assert Enum.any?(1..200, fn _ ->
+             HeldBytesBudget.stats().waiting == 1 or (Process.sleep(10) && false)
+           end)
+
+    started = System.monotonic_time(:millisecond)
+    :ok = :gen_tcp.close(client)
+
+    assert Enum.any?(1..200, fn _ ->
+             HeldBytesBudget.stats().waiting == 0 or (Process.sleep(10) && false)
+           end)
+
+    assert System.monotonic_time(:millisecond) - started < 2_000
+    Task.await(task, 5_000)
+  end
+
   test "with Bypass, an event stream is not held", %{tenant: tenant} do
     create_pipeline(
       tenant,

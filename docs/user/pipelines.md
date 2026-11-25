@@ -2227,7 +2227,8 @@ so it does not hold up the connection's other requests), and then fails with
 `memory_limit`: 503 with a `Retry-After` of 2 seconds for a request,
 502 for a response. A step that finds 100 others waiting already fails
 the same way at once. A body on an HTTP/1.1 connection waits in the same
-line before it is held; one on HTTP/2 is not held when there is no room.
+line before it is held, and leaves it when the client hangs up meanwhile;
+one on HTTP/2 is not held when there is no room.
 Steps get their memory in the order they asked, except that a small one
 may go ahead of a large one during that one's first second of waiting,
 so one large body does not hold up all the small ones behind it.

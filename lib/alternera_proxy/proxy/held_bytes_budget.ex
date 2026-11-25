@@ -86,6 +86,9 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   # How long the head of the line may be passed by claims behind it that
   # fit (`grant/2`).
   @pass_ms 1_000
+  # How often a waiting claim with a `gone?` check runs it
+  # (`claim_waiting/3`).
+  @gone_check_ms 250
   @default_claim_wait_ms 10_000
   @default_claim_queue_max 100
   @fallback_limit_bytes 1_073_741_824
@@ -125,10 +128,15 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   (`set_limit/2`, before memory pressure scales it) and could never fit,
   `:queue_full` when `:max_waiting` claims (default `claim_queue_max/0`)
   wait already,
-  `:budget_exhausted` when the wait ran out.
+  `:budget_exhausted` when the wait ran out, and `:claimant_gone` when
+  `:gone?`, a function of no arguments run every `@gone_check_ms` while
+  the claim waits, returned `true`: the claimant has nothing left to hold
+  a body for (an HTTP/1.1 client that hung up), and its claim leaves the
+  line.
   """
   @spec claim_waiting(non_neg_integer(), non_neg_integer(), keyword()) ::
-          {:ok, claim()} | {:error, :budget_exhausted | :queue_full | :too_large}
+          {:ok, claim()}
+          | {:error, :budget_exhausted | :queue_full | :too_large | :claimant_gone}
   def claim_waiting(bytes, wait_ms, opts \\ []) when is_integer(bytes) and bytes >= 0 do
     budget = Keyword.get(opts, :budget, __MODULE__)
 
@@ -187,19 +195,66 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
     max = Keyword.get_lazy(opts, :max_waiting, &claim_queue_max/0)
     ref = make_ref()
     :atomics.add(tables.waiters, 1, 1)
+    request = :gen_server.send_request(budget, {:wait, self(), ref, bytes, deadline, max})
 
-    try do
-      GenServer.call(budget, {:wait, self(), ref, bytes, deadline, max}, wait_ms + 5_000)
-    catch
-      :exit, reason ->
-        Logger.warning(
-          "[HeldBytesBudget] a waiting claim of #{bytes} bytes got no answer, cancelled: " <>
-            inspect(reason)
-        )
+    await_turn(request, budget, ref, bytes, deadline + 5_000, Keyword.get(opts, :gone?))
+  end
 
-        GenServer.cast(budget, {:cancel, ref})
-        {:error, :budget_exhausted}
+  # The reply, checking the claimant's `gone?` every `@gone_check_ms`
+  # while it waits: a claimant gone (an HTTP/1.1 client that hung up)
+  # stops waiting and cancels its claim, as a call that gave up does. The
+  # request is dropped first (its alias goes with `demonitor/2`), so a
+  # grant sent after that never arrives; one that came before is flushed,
+  # and the cancel gives its bytes back.
+  defp await_turn(request, budget, ref, bytes, give_up_at, gone?) do
+    left = max(give_up_at - System.monotonic_time(:millisecond), 0)
+    step = if gone?, do: min(@gone_check_ms, left), else: left
+
+    case :gen_server.wait_response(request, step) do
+      {:reply, reply} ->
+        reply
+
+      {:error, {reason, _server}} ->
+        cancelled(budget, ref, bytes, reason)
+
+      :timeout when step >= left ->
+        drop_request(request)
+        cancelled(budget, ref, bytes, :timeout)
+
+      :timeout ->
+        if gone?.() do
+          drop_request(request)
+
+          Logger.info(
+            "[HeldBytesBudget] a waiting claim of #{bytes} bytes left the line: its client hung up"
+          )
+
+          GenServer.cast(budget, {:cancel, ref})
+          {:error, :claimant_gone}
+        else
+          await_turn(request, budget, ref, bytes, give_up_at, gone?)
+        end
     end
+  end
+
+  defp drop_request(request) do
+    :erlang.demonitor(request, [:flush])
+
+    receive do
+      {[:alias | ^request], _reply} -> :ok
+    after
+      0 -> :ok
+    end
+  end
+
+  defp cancelled(budget, ref, bytes, reason) do
+    Logger.warning(
+      "[HeldBytesBudget] a waiting claim of #{bytes} bytes got no answer, cancelled: " <>
+        inspect(reason)
+    )
+
+    GenServer.cast(budget, {:cancel, ref})
+    {:error, :budget_exhausted}
   end
 
   @doc """
@@ -649,7 +704,9 @@ defmodule AlterneraProxy.Proxy.HeldBytesBudget do
   # A claimant stopped waiting (its call exited): out of the line, or, if
   # it was granted after all, its bytes given back.
   def handle_cast({:cancel, ref}, state) do
-    line = :queue.filter(&(&1.ref != ref), state.line)
+    {gone, line} = Enum.split_with(:queue.to_list(state.line), &(&1.ref == ref))
+    Enum.each(gone, &Process.demonitor(&1.mref, [:flush]))
+    line = :queue.from_list(line)
 
     with %{} = tables <- tables(state.name),
          [{^ref, _pid, bytes}] <- :ets.take(tables.ledger, ref) do

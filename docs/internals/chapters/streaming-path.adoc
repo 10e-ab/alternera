@@ -1446,7 +1446,12 @@ its deadline is refused, one past the line's `:max_waiting` is refused
 at once, and a claimant that dies while waiting leaves the line. A
 claimant whose call gives up first (5 s past its wait) casts `{:cancel,
 ref}`: the line drops it, or, granted meanwhile, its row is taken and
-its bytes given back. Only those final refusals emit the exhausted
+its bytes given back. The claimant waits with `:gen_server.send_request/2`
+and `wait_response/2`, so a claim given `gone?:` (a function of no
+arguments) runs it every `@gone_check_ms` (250 ms) while it waits; on
+`true` it drops the request (`demonitor/2` with its alias, then flushes a
+reply already in), casts the same cancel and returns `{:error,
+:claimant_gone}`. Only those final refusals emit the exhausted
 event and the warning, not each try. A claim over the limit as set is
 refused at once as `:too_large`, reported as such (`reason:
 :too_large`), and one that asks no wait while others wait is refused
@@ -1454,7 +1459,18 @@ at once and reported as `claim/2` reports. A codec's claim to hold a body
 (`BodyRewrite.claim_hold/3`) waits in the same line only on HTTP/1.1
 (`H1PoolForwarder`'s request and response holds, `wait: true`), whose
 connection process carries one exchange at a time, so the wait stalls
-nothing else; the origin's response waits in its socket meanwhile. An
+nothing else; the origin's response waits in its socket meanwhile. Both
+pass `gone?:` from `Streaming.PeerClosed.check/2`, which reads the
+client's TCP state from the kernel (`TCP_INFO` on Linux,
+`TCP_CONNECTION_INFO` on macOS, the state's first byte) without reading
+the socket: anything but ESTABLISHED, or a state that can no longer be
+read, is a client gone, and its hold leaves the line and is not held, as
+when the wait runs out. Where the state cannot be read at all (another
+system, a transport that refuses the option) there is no check. A FIN
+arrives behind the bytes sent before it, so it is seen while those fit
+the receive window: always for a response's wait, for a request's only
+while the body still on the wire is small (about 120 KB on Linux with
+default buffers); a larger upload's hold waits out the line. An
 HTTP/2 codec, and the H1-to-H2 bridge, carry other streams and never
 wait: refused, the body goes through untouched. The wait and the line's
 size are `claim_wait_ms/0` and `claim_queue_max/0`
