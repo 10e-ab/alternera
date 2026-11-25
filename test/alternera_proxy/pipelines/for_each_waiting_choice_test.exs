@@ -137,6 +137,9 @@ defmodule AlterneraProxy.Pipelines.ForEachWaitingChoiceTest do
       assert out =~ "done a"
       assert out =~ "done b"
       assert out =~ "done c"
+
+      # Its steps are this pipeline's, no call of it (`CalledExecutions`).
+      assert %{summary: %{inline: true}} = entry(result, "loop")
     end
 
     test "a loop over a called pipeline does the same", %{tenant: t} do

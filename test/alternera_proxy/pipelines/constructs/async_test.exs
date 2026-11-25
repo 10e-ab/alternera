@@ -430,13 +430,22 @@ defmodule AlterneraProxy.Pipelines.Constructs.AsyncTest do
       {result, _log} = with_log(fn -> run(t, [async()]) end)
       assert result.status == :error
       assert result.error.type == "async_full"
-      assert result.error.message =~ "1 async runs in flight"
+      assert result.error.message =~ "already has its 1 run in flight on this node"
 
       send(task, :release)
       eventually(fn -> AsyncRuns.in_flight(t) == 0 end)
       assert entry(run(t, [async()]), "audit-step").outcome == :started
       assert_receive {:async_call, _, _, task}
       send(task, :release)
+    end
+
+    test "a tenant whose Async runs is 0 says so rather than full", %{tenant: t} do
+      Application.put_env(:alternera_proxy, :max_async_runs, 0)
+
+      {result, _log} = with_log(fn -> run(t, [async()]) end)
+      assert result.error.type == "async_full"
+      assert result.error.message =~ "Async runs setting is 0, so no run starts"
+      refute_receive {:async_call, _, _, _}
     end
 
     test "with when_full skip the step is skipped and the exchange goes on", %{tenant: t} do

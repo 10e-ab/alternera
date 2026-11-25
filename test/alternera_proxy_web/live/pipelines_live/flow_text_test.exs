@@ -207,6 +207,65 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
       refute has_element?(view, banner())
     end
 
+    # A keyed element that comes or goes ahead of the editor makes LiveView's
+    # patch move the editor's element, and a moved element loses the focus
+    # in the middle of typing: what is ahead of it never changes.
+    test "comes and goes without moving the editor", %{conn: conn, pipeline: pipeline} do
+      view = text_layout(conn, pipeline)
+      text = current_text(view)
+
+      ahead = fn ->
+        ids =
+          view
+          |> element("[id$='pipeline-editor-column-text']")
+          |> render()
+          |> LazyHTML.from_fragment()
+          |> LazyHTML.query("[id$='pipeline-editor-column-text'] > [id]")
+          |> Enum.map(&(&1 |> LazyHTML.attribute("id") |> hd()))
+
+        Enum.take_while(ids, &(&1 != "pipeline-text"))
+      end
+
+      clean = ahead.()
+      change(view, text <> "deadline_ms: [oops\n")
+      assert has_element?(view, banner())
+      assert has_element?(view, "#pipeline-text-unreadable")
+      assert ahead.() == clean
+
+      change(view, text)
+      refute has_element?(view, banner())
+      assert ahead.() == clean
+    end
+
+    # The Parallel layout's steps column holds the same banner ahead of
+    # the steps, on the same terms.
+    test "in the Parallel layout comes and goes without moving the steps",
+         %{conn: conn, pipeline: pipeline} do
+      view = text_layout(conn, pipeline)
+      text = current_text(view)
+      column = "[id$='pipeline-editor-pipeline-content']"
+
+      ahead = fn ->
+        view
+        |> element(column)
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(column <> " > [id]")
+        |> Enum.map(&(&1 |> LazyHTML.attribute("id") |> hd()))
+        |> Enum.take(1)
+      end
+
+      view |> element("#pipeline-flow-layout-parallel") |> render_click()
+      clean = ahead.()
+      refute has_element?(view, banner())
+
+      view |> element("#pipeline-flow-layout-text") |> render_click()
+      change(view, String.replace(text, "deadline_ms: 10000", ~s(deadline_ms: "soon")))
+      view |> element("#pipeline-flow-layout-parallel") |> render_click()
+      assert has_element?(view, banner(), "deadline_ms")
+      assert ahead.() == clean
+    end
+
     test "counts the lines when there are several", %{conn: conn, pipeline: pipeline} do
       view = text_layout(conn, pipeline)
 

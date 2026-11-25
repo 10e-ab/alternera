@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.Storage
@@ -510,6 +511,78 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       turn_on!(ctx)
       assert Releases.save_note(ctx.tenant.id) =~ "not live"
       assert PipelineEditorHost.saved_message(:updated, ctx.tenant.id) =~ "not live"
+    end
+  end
+
+  # "Pipeline tests and the editor's preview run what is saved" (the user
+  # guide): a call in the preview finds the saved callee, though the
+  # engine's list, which a call otherwise reads, holds only what is
+  # released.
+  describe "the editor's preview" do
+    defp header_step(value),
+      do: %{
+        "id" => "mark",
+        "plugin" => "rewrite",
+        "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-Callee" => value}}]}
+      }
+
+    defp preview(caller, tenant_id) do
+      exchange = %{
+        id: "019a0000-0000-7000-8000-000000000002",
+        tenant_id: tenant_id,
+        method: "GET",
+        url: "https://#{@host}/orders",
+        request_headers: %{},
+        request_text_body: nil,
+        request_body_size: 0,
+        status_code: 200,
+        response_headers: %{"content-type" => "text/plain"},
+        response_text_body: "ok"
+      }
+
+      Preview.run(caller, exchange, body_cap: 1_000)
+    end
+
+    test "calls the saved callee, never released or changed since", ctx do
+      callee =
+        create!(ctx.tenant, ctx.user, "Callee", %{
+          private: true,
+          before: [header_step("released")],
+          implementation: []
+        })
+
+      call = %{"id" => "call", "plugin" => "call", "settings" => %{"pipeline_id" => callee.id}}
+
+      caller =
+        create!(ctx.tenant, ctx.user, "Caller", %{
+          before: [call],
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
+        })
+
+      turn_on!(ctx)
+      update!(callee, %{before: [header_step("saved")]}, ctx)
+      Cache.clear(ctx.tenant.id)
+
+      # Live, a call finds the released revision.
+      {:ok, live} = Releases.live_pipelines(ctx.tenant.id)
+      assert [%{"settings" => released}] = Enum.find(live, &(&1.id == callee.id)).before
+      assert get_in(released, ["rewrites", Access.at(0), "set", "X-Callee"]) == "released"
+
+      assert preview(caller, ctx.tenant.id).request.after.headers["X-Callee"] == "saved"
+
+      # A pipeline never released is called too.
+      new =
+        create!(ctx.tenant, ctx.user, "New callee", %{
+          private: true,
+          before: [header_step("new")],
+          implementation: []
+        })
+
+      call_new = %{call | "settings" => %{"pipeline_id" => new.id}}
+      caller = update!(caller, %{before: [call_new]}, ctx)
+
+      assert CallTargets.fetch(ctx.tenant.id, new.id) == :error
+      assert preview(caller, ctx.tenant.id).request.after.headers["X-Callee"] == "new"
     end
   end
 

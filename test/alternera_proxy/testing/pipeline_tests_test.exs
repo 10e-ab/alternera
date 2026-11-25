@@ -182,6 +182,115 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
     end
   end
 
+  describe "an Async step's run" do
+    setup %{tenant: tenant} do
+      proxy_user =
+        TestHelpers.create_proxy_user(tenant, %{
+          auth_methods: [:password],
+          auth_match: :any,
+          pipelines_may_act_as: true
+        })
+
+      notify = %{
+        "id" => "notify",
+        "plugin" => "request",
+        "settings" => %{
+          "url" => "https://audit.example/notify",
+          "method" => "GET",
+          "proxy_user_id" => proxy_user.id
+        }
+      }
+
+      %{notify: notify}
+    end
+
+    # The run is an exchange of its own, a child of the starting one, and
+    # its steps are recorded as an execution on it: of `run_pipeline`.
+    defp record_async_run(tenant, pipeline, run_pipeline, async_summary) do
+      ex = exchange(tenant, pipeline)
+
+      run =
+        create_http_exchange(tenant, %{
+          url: "http://async.alternera/p/audit",
+          parent_exchange_id: ex.id
+        })
+
+      call =
+        create_http_exchange(tenant, %{
+          url: "https://audit.example/notify",
+          parent_exchange_id: run.id,
+          status_code: 204
+        })
+
+      execution(tenant, pipeline, ex, [
+        %{
+          "id" => "audit",
+          "plugin" => "async",
+          "outcome" => "started",
+          "summary" => Map.put(async_summary, "exchange_id", run.id)
+        }
+      ])
+
+      execution(tenant, run_pipeline, run, [
+        %{
+          "id" => "notify",
+          "plugin" => "request",
+          "summary" => %{"calls" => [%{"exchange_id" => call.id, "attempt" => 1}]}
+        }
+      ])
+
+      ex
+    end
+
+    defp execution(tenant, pipeline, exchange, steps) do
+      PipelineExecution
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: tenant.id,
+        pipeline_id: pipeline.id,
+        exchange_id: exchange.id,
+        summary: %{"steps" => steps}
+      })
+      |> Ash.create!(authorize?: false, tenant: tenant.id)
+    end
+
+    test "takes the calls an inline Async's run made, under the holding pipeline",
+         %{tenant: tenant, admin: admin, notify: notify} do
+      async = %{"id" => "audit", "type" => "async", "settings" => %{}, "steps" => [notify]}
+      pipeline = add_pipeline(tenant, %{before: [async]})
+      ex = record_async_run(tenant, pipeline, pipeline, %{"inline" => true})
+
+      assert {:ok, test} = save(ex, pipeline, admin, tenant)
+
+      assert [%{kind: :call, step_id: "notify", ordinal: 0} = stub] =
+               Enum.filter(test.stubs, &(&1.kind == :call))
+
+      assert stub.pipeline_id == pipeline.id
+      assert %{outcome: :passed} = PipelineTests.run(test, tenant.id)
+    end
+
+    test "takes the calls an Async's called pipeline made, under that pipeline",
+         %{tenant: tenant, admin: admin, notify: notify} do
+      callee = add_pipeline(tenant, %{private: true, implementation: [notify]})
+
+      async = %{
+        "id" => "audit",
+        "type" => "async",
+        "settings" => %{"pipeline_id" => callee.id}
+      }
+
+      pipeline = add_pipeline(tenant, %{before: [async]})
+      ex = record_async_run(tenant, pipeline, callee, %{"pipeline_id" => callee.id})
+
+      assert {:ok, test} = save(ex, pipeline, admin, tenant)
+
+      assert [%{kind: :call, step_id: "notify", ordinal: 0} = stub] =
+               Enum.filter(test.stubs, &(&1.kind == :call))
+
+      assert stub.pipeline_id == callee.id
+      assert %{outcome: :passed} = PipelineTests.run(test, tenant.id)
+    end
+  end
+
   describe "a body the recording kept only in part" do
     test "an answer is saved as the part kept, marked, with a note saying so",
          %{tenant: tenant, admin: admin} do

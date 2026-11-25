@@ -10,7 +10,9 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeDetails do
   `detail_attrs/1` to the details and hands the events the details send to
   `handle_event/4`: peeking at a masked value (`MaskingReveal`), a body's
   Download, Raw, Prettify and nested JSON, and the row menu's Create test
-  and Create pipeline, which open the editor as a tab after the item's.
+  and Create pipeline, which open the editor as a tab after the item's,
+  and Save as pipeline test (`SavePipelineTest`), whose owner dialog the
+  item draws with `owner_choice/1`.
   What acts on a monitor tab that may not be there (ignore a host, file
   storage, extract a certificate) is not offered by the details here and
   not handled.
@@ -26,6 +28,7 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeDetails do
   alias AlterneraProxy.Settings
   alias AlterneraProxyWeb.Components.BlockedAddressNote
   alias AlterneraProxyWeb.Components.SaveAsExample
+  alias AlterneraProxyWeb.Components.SavePipelineTest
   alias AlterneraProxyWeb.JsonFormatter
   alias AlterneraProxyWeb.Live.Shared.BodyDownload
   alias AlterneraProxyWeb.Live.Shared.MaskingReveal
@@ -64,6 +67,20 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeDetails do
     )
     |> assign(:probes_enabled, AlterneraProxy.Features.probes_enabled?())
     |> assign(:operator, BlockedAddressNote.operator?(user))
+    |> assign(SavePipelineTest.assign_name(), nil)
+  end
+
+  @doc """
+  Save as pipeline test's owner dialog, for the item's render (`assigns`
+  with `myself`): open while the exchange ran several pipelines and none
+  is picked yet.
+  """
+  @spec owner_choice(map()) :: Phoenix.LiveView.Rendered.t()
+  def owner_choice(assigns) do
+    SavePipelineTest.owner_choice_modal(%{
+      choice: Map.get(assigns, SavePipelineTest.assign_name()),
+      target: assigns.myself
+    })
   end
 
   @doc """
@@ -141,6 +158,22 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeDetails do
     %{current_user: user, tenant_id: tenant_id} = socket.assigns
     {:noreply, SaveAsExample.start(socket, id, user, tenant_id, log)}
   end
+
+  # Save as pipeline test: saved at once when one pipeline ran on the
+  # exchange, else the owner dialog opens (`owner_choice/1`), as on the
+  # monitor's HTTP tab.
+  def handle_event("create_pipeline_test", %{"request_id" => id}, socket, %{log: log}) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    {:noreply, SavePipelineTest.start(socket, id, user, tenant_id, log)}
+  end
+
+  def handle_event("save_pipeline_test_owner", params, socket, %{log: log}) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+    {:noreply, SavePipelineTest.choose(socket, params, user, tenant_id, log)}
+  end
+
+  def handle_event("cancel_pipeline_test_owner", _params, socket, _opts),
+    do: {:noreply, SavePipelineTest.cancel(socket)}
 
   # The peek button beside a masked value (`MaskingReveal.peek/3` reads the
   # permission again), and hiding the value again. Both change the value in

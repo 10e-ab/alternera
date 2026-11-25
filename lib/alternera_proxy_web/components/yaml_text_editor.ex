@@ -93,14 +93,18 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
           class="hidden h-3.5 w-3.5 animate-spin group-data-[busy=true]:inline-block"
         /> Suggest
       </label>
-    </div>
-    <div
-      :if={@unreadable}
-      id={@id <> "-unreadable"}
-      phx-hook="UnsavedGuard"
-      data-message="The text has errors, so your latest changes are not in the draft. Leave and lose them?"
-      class="hidden"
-    >
+      <%!-- Inside this row, never a sibling of the editor: a keyed sibling
+           that goes away ahead of it makes LiveView's patch move the
+           editor's element, and a moved element loses the focus mid-typing;
+           one after it would change the spacing under it. --%>
+      <div
+        :if={@unreadable}
+        id={@id <> "-unreadable"}
+        phx-hook="UnsavedGuard"
+        data-message="The text has errors, so your latest changes are not in the draft. Leave and lose them?"
+        class="hidden"
+      >
+      </div>
     </div>
     <div
       id={@id}

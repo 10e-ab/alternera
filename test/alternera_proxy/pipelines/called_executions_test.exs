@@ -274,6 +274,50 @@ defmodule AlterneraProxy.Pipelines.CalledExecutionsTest do
     refute data.success
   end
 
+  # An inline For each's iterations name the holding pipeline (its steps
+  # are that pipeline's, prepared as a callee: `Runner.Prepare`), marked
+  # `inline`: no call of it, so no second row of the caller; a Call in the
+  # steps is a call like any, under its own step.
+  test "an inline For each gives no row of its own pipeline, its steps' calls do" do
+    inline = %{pipeline_id: @caller, pipeline_revision: nil, inline: true}
+
+    iteration = fn index ->
+      %{
+        id: "loop",
+        path: "implementation/0",
+        plugin: "for_each",
+        outcome: "called",
+        summary: Map.put(inline, :item, index),
+        inputs: %{"item" => index},
+        calls: [
+          call("implementation/0/each/0", @callee, [step("answer")]),
+          step("note")
+        ]
+      }
+    end
+
+    loop = %{
+      id: "loop",
+      path: "implementation/0",
+      plugin: "for_each",
+      outcome: "called",
+      summary: Map.merge(inline, %{items: 2, failed: 0}),
+      calls: [iteration.(0), iteration.(1)]
+    }
+
+    assert [%{id: @callee, execution_data: data}] = CalledExecutions.rows([row([loop])])
+    assert data.summary.called_by.pipeline_id == @caller
+    assert data.summary.called_by.path == "implementation/0/each/0"
+    assert data.summary.called_by.calls == 2
+  end
+
+  test "a pipeline calling itself still gets a row of the call" do
+    entry = call("implementation/0", @caller, [step("answer")])
+
+    assert [%{id: @caller, execution_data: data}] = CalledExecutions.rows([row([entry])])
+    assert data.summary.called_by.pipeline_id == @caller
+  end
+
   test "two Call steps of the same pipeline give a row each" do
     steps = [call("before/0", @callee, [step("a")]), call("after/0", @callee, [step("b")])]
 

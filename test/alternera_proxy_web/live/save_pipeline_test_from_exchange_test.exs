@@ -1,7 +1,8 @@
 defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
   @moduledoc """
   Spec 067 S3 (T032, T035): **Save as pipeline test** in the row menu of
-  an exchange a pipeline ran on, in the monitor's HTTP tab and on Search.
+  an exchange a pipeline ran on, in the monitor's HTTP tab, on Search and
+  in a Workbench exchange tab.
   One pipeline: saved at once, with a notice linking to its flow's Tests. Two (a
   wrapper and the endpoint inside it): a dialog lists them, the endpoint
   preselected. A log viewer gets no such item; an exchange no pipeline
@@ -101,6 +102,26 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
     view
   end
 
+  # The exchange as a Workbench tab (`Workbench.ExchangeItem`), whose
+  # details send the menu's events to the tab, not to a page.
+  defp open_workbench_exchange(conn, exchange) do
+    set_feature_flag(:workbench_enabled, true)
+    {:ok, view, _html} = live_isolated(conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+
+    render_hook(view, "init", %{
+      "url" => "http://localhost/monitor?monitor_tab=http",
+      "stored" => nil
+    })
+
+    render_hook(view, "open", %{"item" => "exchange:#{exchange.id}"})
+    view
+  end
+
+  defp workbench_item(exchange),
+    do:
+      "[data-workbench-item='exchange:#{exchange.id}'] " <>
+        "button[phx-click='create_pipeline_test']"
+
   defp wait_until(fun, tries \\ 200) do
     cond do
       fun.() -> :ok
@@ -172,6 +193,17 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       assert [_test] = tests_of(ctx.tenant)
     end
 
+    test "a Workbench exchange tab saves it at once", ctx do
+      view = open_workbench_exchange(ctx.conn, ctx.exchange)
+
+      view |> element(workbench_item(ctx.exchange)) |> render_click()
+
+      assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
+      assert link == "/pipelines/#{ctx.pipeline.id}/flow?pipeline_tab=tests"
+      assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
+      assert owner == ctx.pipeline.id
+    end
+
     test "a refusal is shown as an error", ctx do
       Ash.destroy!(ctx.pipeline, authorize?: false, tenant: ctx.tenant.id)
       view = open_monitor_row(ctx.conn, ctx.exchange)
@@ -220,6 +252,28 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
       assert link == "/pipelines/#{ctx.endpoint.id}/flow?pipeline_tab=tests"
       refute has_element?(view, "#pipeline-test-owner-modal")
+      assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
+      assert owner == ctx.endpoint.id
+    end
+
+    test "a Workbench exchange tab asks for the owner too", ctx do
+      view = open_workbench_exchange(ctx.conn, ctx.exchange)
+
+      view |> element(workbench_item(ctx.exchange)) |> render_click()
+      assert has_element?(view, "#pipeline-test-owner-#{ctx.endpoint.id}[checked]")
+
+      view |> element("#pipeline-test-owner-cancel") |> render_click()
+      refute has_element?(view, "#pipeline-test-owner-modal")
+      assert tests_of(ctx.tenant) == []
+
+      view |> element(workbench_item(ctx.exchange)) |> render_click()
+
+      view
+      |> form("#pipeline-test-owner-form", %{"owner_id" => ctx.endpoint.id})
+      |> render_submit()
+
+      assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
+      assert link == "/pipelines/#{ctx.endpoint.id}/flow?pipeline_tab=tests"
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.endpoint.id
     end

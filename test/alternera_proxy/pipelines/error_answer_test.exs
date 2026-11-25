@@ -235,6 +235,23 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
       assert ErrorAnswer.status(Error.new("timeout", "x", status: 400)) == 504
     end
 
+    # The For each's and Async step's own failures are the pipeline's, and
+    # a full Async slot is the proxy busy: none of them the upstream's.
+    test "a For each's and an Async step's types are the pipeline's, a full slot 503" do
+      for {type, status} <- [
+            {"invalid_items", 500},
+            {"no_items", 500},
+            {"too_many_items", 500},
+            {"no_response", 500},
+            {"no_proxy_user", 500},
+            {"async_full", 503},
+            {"no_upstream", 502}
+          ] do
+        assert {type, ErrorAnswer.status(Error.new(type, "x"))} == {type, status}
+        assert type in Enum.map(Error.types(), & &1.type)
+      end
+    end
+
     test "body_unavailable keeps 503, the answer to a full budget, and carries Retry-After" do
       error = Error.new("body_unavailable", "x", status: 503, retry_after_ms: 2_000)
       assert ErrorAnswer.status(error) == 503

@@ -146,7 +146,13 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
     end
   end
 
-  defp sets(node) do
+  @doc """
+  What `node` sets when it is a Configuration step: `{plugin_id, key,
+  value}` for each non-empty value of its `plugins`; none for any other
+  node.
+  """
+  @spec sets(map()) :: [{String.t(), String.t(), term()}]
+  def sets(node) do
     with "configuration" <- Node.step_kind(node),
          %{} = plugins <- Map.get(Node.settings(node), "plugins") do
       for {plugin, %{} = values} <- plugins,

@@ -150,10 +150,16 @@ site, needs `proxy_user_id`: without it the step fails with
   inputs, and a request of their own. What they do to the message is
   dropped, their steps are shown under the step, and a failure is shown
   there without failing the step. A Request step inside is answered
-  from the test's stub. Of a started pipeline only the steps that run on
+  from the test's stub; a test saved from traffic takes those answers
+  from what the run recorded. A call with no answer is shown under the
+  step and does not fail the test. Of a started pipeline only the steps that run on
   the request head run: its After and its body steps do not. In a test
   the run has always finished before the next step; live it usually has
   not, so a test should not count on that order.
 
 With `record_runs: false` neither the run nor the calls its steps make
-are recorded.
+are recorded, and a run that fails is not counted on the
+[**Metrics**](app:/monitor?monitor_tab=metrics) tab either (not as
+**Async failed**, nor as a failure of the pipeline it ran): it shows only
+as a warning in the proxy's log. The step's **Async runs** and **Async
+full** counts still include it.

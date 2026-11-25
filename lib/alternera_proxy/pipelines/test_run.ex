@@ -909,7 +909,11 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     end
   end
 
-  # Any step's, a called pipeline's at any depth included.
+  # Any step's, a called pipeline's at any depth included, but not an
+  # Async's: its run is in place here (`Runner`'s `async_in_place`) and
+  # its failure, a missing answer too, stays under the step
+  # (`summary.run_error`) without failing the test, as it never reaches
+  # the answer.
   defp no_stub(applied) do
     applied
     |> Enum.flat_map(&(Map.get(&1, :step_outcomes) || []))
@@ -927,7 +931,10 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   end
 
   defp with_called(outcomes),
-    do: Enum.flat_map(outcomes, &[&1 | with_called(List.wrap(Map.get(&1, :calls)))])
+    do: Enum.flat_map(outcomes, &[&1 | with_called(called(&1))])
+
+  defp called(%{plugin: "async"}), do: []
+  defp called(outcome), do: List.wrap(Map.get(outcome, :calls))
 
   # The owner's first condition that does not hold for the request as the
   # client sent it; the host pattern when that is what fails.

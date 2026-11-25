@@ -219,6 +219,47 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
     },
     %{type: "failed", source: "step", description: "A Fail step's default type."},
     %{
+      type: "no_response",
+      source: "step",
+      description:
+        "A pipeline's Implementation has no Continue or Upstream step, and none of its steps made a response."
+    },
+    %{
+      type: "no_upstream",
+      source: "upstream",
+      description:
+        "An Upstream step on a reverse site that has no upstream any more; nothing was sent."
+    },
+    %{
+      type: "invalid_items",
+      source: "step",
+      description:
+        "A For each step's each read something that is not an array, or text that is not a JSON array."
+    },
+    %{
+      type: "no_items",
+      source: "step",
+      description:
+        "A For each step whose on_empty is fail read nothing, or an array with no elements."
+    },
+    %{
+      type: "too_many_items",
+      source: "step",
+      description: "A For each step's each holds more elements than its max_items."
+    },
+    %{
+      type: "async_full",
+      source: "step",
+      description:
+        "An Async step found no free run slot (the tenant's Async runs per node, or the step's max_parallel) and its when_full is fail; no run started."
+    },
+    %{
+      type: "no_proxy_user",
+      source: "step",
+      description:
+        "An Async step names no proxy_user_id and the request signed in as no proxy user (a reverse site's request), so there is no one to make the run as; no run started."
+    },
+    %{
       type: "store_key_not_found",
       source: "step",
       description:

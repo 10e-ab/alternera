@@ -116,7 +116,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   `Pipelines.Access`). Otherwise the type's own (`default_status/1`): 500
   when the pipeline failed itself (a script, a step's settings or result,
   a store, an error raised on purpose without a status that can carry the
-  body), 503 when no connection or store was available, 504 when the
+  body), 503 when no connection, store or Async run slot was available, 504 when the
   upstream or the pipeline ran out of time, and 502, the upstream's
   fault, for the rest.
   """
@@ -136,16 +136,17 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
                      invalid_request blocked failed store_key_not_found
                      store_key_exists store_value_too_large store_full
                      store_invalid_value store_type_mismatch resource_not_found
-                     resource_error)
-  @unavailable_types ~w(unavailable store_unavailable)
+                     resource_error no_response invalid_items no_items too_many_items
+                     no_proxy_user)
+  @unavailable_types ~w(unavailable store_unavailable async_full)
   @timeout_types ~w(timeout deadline)
 
   @doc """
   The status of an error whose own status is not the answer's
   (`status/1`): 500 for the pipeline's own failures, and for an error
   raised on purpose (a Fail step, `fail(...)`) whose status cannot carry
-  the body or that has none; 503 for `unavailable` and
-  `store_unavailable`; 504 for `timeout` and `deadline`; 502 otherwise:
+  the body or that has none; 503 for `unavailable`, `store_unavailable`
+  and `async_full`; 504 for `timeout` and `deadline`; 502 otherwise:
   the upstream's answer (`http_status` 5xx and 3xx, `connection`, `tls`,
   `response_too_large`), a response refused (`validation`) or a type a
   plugin raises of its own, such as a plugin host's `operation_failed`.
@@ -215,6 +216,13 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   def sentence("not_configured", _status), do: "A pipeline step is missing a setting."
   def sentence("invalid_config", _status), do: "A pipeline step's settings are not valid."
   def sentence("failed", _status), do: "The pipeline failed."
+  def sentence("no_response", _status), do: "The pipeline made no response."
+  def sentence("no_upstream", _status), do: "The site has no upstream to call."
+  def sentence("invalid_items", _status), do: "A pipeline loop's list could not be read."
+  def sentence("no_items", _status), do: "A pipeline loop's list is empty."
+  def sentence("too_many_items", _status), do: "A pipeline loop's list is too long."
+  def sentence("async_full", _status), do: "The proxy is busy; try again later."
+  def sentence("no_proxy_user", _status), do: "The pipeline has no user to run its work as."
   def sentence("store_key_not_found", _status), do: "A stored value was not found."
   def sentence("store_key_exists", _status), do: "A stored value already exists."
   def sentence("store_value_too_large", _status), do: "A stored value is too large."

@@ -378,18 +378,28 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   # `{pipeline_id, step_id, call_id}` for every run of a step that made a
   # call, in recorded order, a Call step's callee under its own id.
   defp recorded_calls(pipeline_id, exchange, actor, tenant_id) do
-    case ApiActions.execution(pipeline_id, to_string(exchange.id), actor, tenant_id) do
-      {:ok, %{summary: summary}} -> summary |> get(:steps) |> List.wrap() |> calls_in(pipeline_id)
+    read = &recorded_steps(&1, &2, actor, tenant_id)
+    pipeline_id |> read.(to_string(exchange.id)) |> calls_in(pipeline_id, read)
+  end
+
+  # The steps the execution of `pipeline_id` on exchange `exchange_id`
+  # recorded; none when there is no such execution.
+  defp recorded_steps(pipeline_id, exchange_id, actor, tenant_id) do
+    case ApiActions.execution(pipeline_id, exchange_id, actor, tenant_id) do
+      {:ok, %{summary: summary}} -> summary |> get(:steps) |> List.wrap()
       _none -> []
     end
   end
 
-  defp calls_in(entries, pipeline_id) do
+  defp calls_in(entries, pipeline_id, read) do
     Enum.flat_map(entries, fn entry ->
       cond do
         get(entry, :plugin) in ["call", "for_each"] ->
           callee = entry |> get(:summary) |> get(:pipeline_id)
-          entry |> get(:calls) |> List.wrap() |> calls_in(to_string(callee || pipeline_id))
+          entry |> get(:calls) |> List.wrap() |> calls_in(to_string(callee || pipeline_id), read)
+
+        get(entry, :plugin) == "async" ->
+          async_calls(get(entry, :summary), pipeline_id, read)
 
         is_binary(call_id = ApiActions.last_call_id(entry)) ->
           [{pipeline_id, get(entry, :id), call_id}]
@@ -398,6 +408,24 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
           []
       end
     end)
+  end
+
+  # An Async step's run: an exchange of its own, recorded as an execution
+  # of the called pipeline, or of the holding one for inline steps (whose
+  # in-place run in a test reads its answers under the holding pipeline's
+  # id, `Runner.Prepare`'s inline callee). A run not recorded, or not
+  # finished when the test is saved, has no calls to keep; the test runs
+  # it in place without them, and the gap stays under the step.
+  defp async_calls(summary, pipeline_id, read) do
+    run_exchange = get(summary, :exchange_id)
+    callee = if get(summary, :inline), do: pipeline_id, else: get(summary, :pipeline_id)
+
+    if is_binary(run_exchange) and callee != nil and get(summary, :recorded) != false do
+      callee = to_string(callee)
+      callee |> read.(run_exchange) |> calls_in(callee, read)
+    else
+      []
+    end
   end
 
   defp number_calls(calls) do
