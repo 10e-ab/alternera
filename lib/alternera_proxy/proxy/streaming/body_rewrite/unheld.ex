@@ -17,13 +17,16 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
   A refusal asks for 413 for a request body over a size and 502
   otherwise (`status/2`), except that a request refused because a budget
   is full (`:budget`, `:disk_budget`) asks for 503 with a `Retry-After`
-  of a few seconds (`retry_after_ms/1`): it is the instance's load, not
-  the request, and the same request may pass a moment later.
+  (`retry_after_ms/2`: the held-bytes budget's wait, 10 seconds by default,
+  or 2 seconds for the disk budget): it is the instance's load, not the
+  request, and the same request may pass a moment later.
 
   `reason` is what an execution records for a skipped step or body, the
   wording the proxy has always recorded; `message` is the error's, naming
   the specifics (the cap, the coding, the content type).
   """
+
+  alias AlterneraProxy.Proxy.HeldBytesBudget
 
   @enforce_keys [:kind, :cause, :reason]
   defstruct [:kind, :cause, :reason, :message]
@@ -234,10 +237,18 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld do
   def status(%__MODULE__{}, _side), do: 502
 
   @doc """
-  The `Retry-After` a refusal asks for, in milliseconds: a few seconds for
-  a request refused because a budget is full, else nil.
+  The `Retry-After` a refusal asks for, in milliseconds, for a request
+  refused because a budget is full, else nil. The held-bytes budget's is
+  the most a claim waits in its line (`HeldBytesBudget.claim_wait_ms/0`,
+  10 seconds by default), at least `@busy_retry_after_ms`: a refusal from
+  the line came after that wait, and a client told to come back sooner
+  queues again behind the same load, sending its body again. The disk
+  budget's is `@busy_retry_after_ms`, 2 seconds.
   """
   @spec retry_after_ms(t(), :request | :response) :: pos_integer() | nil
+  def retry_after_ms(%__MODULE__{cause: :budget}, :request),
+    do: max(HeldBytesBudget.claim_wait_ms(), @busy_retry_after_ms)
+
   def retry_after_ms(%__MODULE__{cause: cause}, :request) when cause in @busy,
     do: @busy_retry_after_ms
 

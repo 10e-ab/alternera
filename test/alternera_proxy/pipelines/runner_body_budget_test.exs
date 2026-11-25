@@ -291,7 +291,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyBudgetTest do
     assert result.status == :error
     assert result.error.type == "memory_limit"
     assert result.error.status == 503
-    assert result.error.retry_after_ms == 2_000
+    assert result.error.retry_after_ms == max(HeldBytesBudget.claim_wait_ms(), 2_000)
     assert result.error.message =~ "held-bytes budget could not take"
     assert result.body == body
     assert waited >= 900
