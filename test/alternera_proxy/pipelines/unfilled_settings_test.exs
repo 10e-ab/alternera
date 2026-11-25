@@ -85,6 +85,135 @@ defmodule AlterneraProxy.Pipelines.UnfilledSettingsTest do
     assert per_seconds =~ "plugins.rate_limit.per_seconds"
   end
 
+  # A callee runs where the calling step is: a Configuration step of the
+  # caller after it has not run yet, and an Async run passes nothing on.
+  test "a calling pipeline counts only what it sets before the call", %{tenant_id: t} do
+    both = config(%{"requests" => 10, "per_seconds" => 60})
+
+    # The pipeline being checked, stored so that callers can name it.
+    orders =
+      insert_pipeline(%{
+        tenant_id: t,
+        name: "orders",
+        host_pattern: "orders.stored.example",
+        implementation: [@upstream],
+        before: [],
+        after: []
+      })
+
+    ref = %{"pipeline_id" => to_string(orders.id)}
+    call = %{"id" => "call", "plugin" => "call", "settings" => ref}
+    async = %{"id" => "bg", "type" => "async", "settings" => ref}
+    answer = %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 204}}
+
+    caller = fn name, steps ->
+      insert_pipeline(%{
+        tenant_id: t,
+        name: name,
+        host_pattern: "#{name}.example",
+        implementation: steps,
+        before: [],
+        after: []
+      })
+    end
+
+    check = fn ->
+      %{before: [limit()]}
+      |> Validation.validate(tenant_id: t, pipeline: orders)
+      |> unfilled()
+    end
+
+    caller.("after-call", [call, both, answer])
+    assert [_requests, _per_seconds] = check.()
+
+    caller.("before-async", [both, async, answer])
+    assert [_requests, _per_seconds] = check.()
+
+    caller.("before-call", [both, call, answer])
+    assert [] = check.()
+  end
+
+  defp branch_on(header, steps),
+    do: %{
+      "when" => [%{"type" => "header", "name" => header, "operator" => "equals", "value" => "1"}],
+      "steps" => steps
+    }
+
+  defp choice(id, branches, otherwise),
+    do: %{"id" => id, "type" => "choice", "branches" => branches, "otherwise" => otherwise}
+
+  # One branch of a Choice never runs before another.
+  test "a Configuration step in another branch does not count", %{tenant_id: t} do
+    both = config(%{"requests" => 10, "per_seconds" => 60})
+
+    assert [_requests, _per_seconds] =
+             t
+             |> validate([choice("pick", [branch_on("x-a", [both])], [limit()])])
+             |> unfilled()
+
+    # After the Choice, either branch may have run.
+    assert [] =
+             t
+             |> validate([choice("pick", [branch_on("x-a", [both])], []), limit()])
+             |> unfilled()
+  end
+
+  # A pipeline that calls it from inside an inline Async, or from one
+  # branch of a Choice, counts only what can run before that call.
+  test "a calling pipeline's Async and branches are scopes of their own", %{tenant_id: t} do
+    both = config(%{"requests" => 10, "per_seconds" => 60})
+
+    orders =
+      insert_pipeline(%{
+        tenant_id: t,
+        name: "orders",
+        host_pattern: "orders.stored.example",
+        implementation: [@upstream],
+        before: [],
+        after: []
+      })
+
+    call = %{
+      "id" => "call",
+      "plugin" => "call",
+      "settings" => %{"pipeline_id" => to_string(orders.id)}
+    }
+
+    answer = %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 204}}
+
+    caller = fn name, steps ->
+      insert_pipeline(%{
+        tenant_id: t,
+        name: name,
+        host_pattern: "#{name}.example",
+        implementation: steps,
+        before: [],
+        after: []
+      })
+    end
+
+    check = fn ->
+      %{before: [limit()]}
+      |> Validation.validate(tenant_id: t, pipeline: orders)
+      |> unfilled()
+    end
+
+    inline_async = fn steps ->
+      %{"id" => "bg", "type" => "async", "settings" => %{}, "steps" => steps}
+    end
+
+    first = caller.("outside-async", [both, inline_async.([call]), answer])
+    assert [_requests, _per_seconds] = check.()
+
+    Ash.destroy!(first, authorize?: false, tenant: t)
+    second = caller.("other-branch", [choice("pick", [branch_on("x-a", [both])], [call]), answer])
+    assert [_requests, _per_seconds] = check.()
+
+    Ash.destroy!(second, authorize?: false, tenant: t)
+    caller.("inside-async", [inline_async.([both, call]), answer])
+    assert [] = check.()
+  end
+
   test "a disabled step, and a step that sets its own, are not warned about", %{tenant_id: t} do
     assert [] = t |> validate([limit(%{"enabled" => false})]) |> unfilled()
 

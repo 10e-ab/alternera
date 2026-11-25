@@ -693,10 +693,10 @@ by who failed:
 
 | Status | When | Types |
 |---|---|---|
-| 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit`, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed` and the store errors |
-| 503 | nothing was available to serve it | `unavailable`, `store_unavailable`, and `memory_limit` when the proxy had no memory to spare for a request's step (with a `Retry-After`) |
+| 500 | the pipeline failed itself | `script_error`, `crashed`, `invalid_result`, `write_refused`, `memory_limit`, `not_configured`, `invalid_config`, `unresolved_variable`, `input_error`, `missing_value`, `unreadable_value`, `depth_exceeded`, `not_found`, `invalid_request`, `blocked`, `failed`, `no_response`, `invalid_items`, `no_items`, `too_many_items`, `no_proxy_user` and the store errors |
+| 503 | nothing was available to serve it | `unavailable`, `store_unavailable`, `async_full`, and `memory_limit` when the proxy had no memory to spare for a request's step (with a `Retry-After`) |
 | 504 | the upstream or the pipeline ran out of time | `timeout`, `deadline` |
-| 502 | the upstream failed or answered badly | `connection`, `tls`, `response_too_large`, `auth_failed`, a response body the proxy could not read, and a type a plugin raises of its own (a Camel step's `operation_failed`) |
+| 502 | the upstream failed or answered badly | `connection`, `tls`, `response_too_large`, `auth_failed`, `no_upstream`, a response body the proxy could not read, and a type a plugin raises of its own (a Camel step's `operation_failed`) |
 
 The tenant's **Pipeline error detail**, on the **Resilience** card of the
 [**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page,
@@ -2467,8 +2467,13 @@ host, conditions and step it comes from. A
 required setting left empty, such as a Request's URL, says that a
 Configuration step must set it: without one the step fails with
 `not_configured`. Saving the pipeline warns about such a step when no
-Configuration step before it in the pipeline, in a pipeline around it or
-in one that calls it sets that setting.
+Configuration step before it in the pipeline, in a pipeline around it, or
+in a pipeline that calls it before the Call or For each step that calls
+it, sets that setting. A Configuration step in one branch of a Choice
+does not count for a step in another branch, which never runs after it.
+An Async step's run passes no settings on: a Configuration step outside
+an Async step does not count for its inline steps, and a pipeline that
+only starts this one from an Async step does not count.
 
 Under its own editor a step lists, under **Set by Configuration steps**,
 every Configuration step of the tenant that sets one of its plugin's
@@ -4950,7 +4955,8 @@ delete the release instead. An activated release cannot be changed.
 
 Disabling or deleting a pipeline takes effect at once, without a
 release. Mocks and spies are not part of releases: they go live when
-saved. Pipeline tests and the editor's preview run what is saved; a
+saved. Pipeline tests and the editor's preview run what is saved, and
+so do the pipelines they call, released or not; a
 [compile](#compiling-a-version) takes what is released.
 
 **Preview.** To try a release on real traffic, press **New token**

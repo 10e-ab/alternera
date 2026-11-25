@@ -493,14 +493,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
           value={hidden_value(@form[field].value)}
         />
       </form>
-      <.callout
-        :if={@banner != []}
-        id={@dom_prefix <> "editing-session-errors"}
-        kind={:error}
-        size={:sm}
-      >
-        <p :for={message <- @banner}>{message}</p>
-      </.callout>
+      <%!-- Always rendered: a keyed callout that came and went ahead of the
+           editor would make LiveView's patch move the editor's element, and
+           a moved element loses the focus mid-typing. --%>
+      <div id={@dom_prefix <> "editing-session-errors-slot"} class={@banner == [] && "hidden"}>
+        <.callout
+          :if={@banner != []}
+          id={@dom_prefix <> "editing-session-errors"}
+          kind={:error}
+          size={:sm}
+        >
+          <p :for={message <- @banner}>{message}</p>
+        </.callout>
+      </div>
       <.yaml_text_editor
         id={@dom_prefix <> "pipeline-text"}
         events="pipeline_text"

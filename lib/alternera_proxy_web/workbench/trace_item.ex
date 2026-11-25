@@ -140,6 +140,7 @@ defmodule AlterneraProxyWeb.Workbench.TraceItem do
         detail_attrs={ExchangeDetails.detail_attrs(assigns)}
         dom_prefix={@dom_prefix}
       />
+      {ExchangeDetails.owner_choice(assigns)}
     </div>
     """
   end

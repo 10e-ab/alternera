@@ -199,7 +199,12 @@ the execution is marked `async_by`, and `PerformanceMetrics` counts such
 a cost only as `async_failed` when it failed, leaving it out of
 `matched`, `failed` and the time histograms, so a failing background
 run never reads as a failing request. A run of another pipeline is that
-pipeline's matched request, as before.
+pipeline's matched request, as before. Both come from the
+`[:alternera_proxy, :pipelines, :exchange]` event that
+`Streaming.Recording` emits with the exchange's costs, so a run of a
+step with `record_runs: false` (`AsyncRun` passes `record_exchange:
+false`) is in neither: its failure is only `AsyncRun`'s logged warning,
+while the step's `async_started` still counts it.
 
 A pipeline's expanded row on /pipelines (`PipelinesLive.PipelineHealth`)
 reads one pipeline's day through

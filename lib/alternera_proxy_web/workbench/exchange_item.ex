@@ -185,6 +185,7 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeItem do
         page_actions={false}
         {ExchangeDetails.detail_attrs(assigns)}
       />
+      {ExchangeDetails.owner_choice(assigns)}
     </div>
     """
   end

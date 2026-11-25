@@ -1963,11 +1963,21 @@ step per request.
    `init/1`. The save check warns about such a step ahead of time
    (`Pipelines.UnfilledSettings`, from `Changes.ValidateSections`, not on
    an import): an enabled step leaving a required configurable key empty,
-   when no enabled Configuration step sets `plugins.<id>.<key>` in the
-   pipeline before the step (`ConfiguredBy.before/2`: `Runner.Fill`
-   never fills a step from a later one), or in a pipeline that can wrap
-   it (`Nesting.wrappers/2`) or one that calls it
-   (`Callers.callers_in/2`), anywhere in it and under any conditions.
+   when no enabled Configuration step sets `plugins.<id>.<key>` where
+   it can run before the step in the pipeline (`Runner.Fill` never fills
+   a step from a later one), or in a pipeline that can wrap it
+   (`Nesting.wrappers/2`), anywhere in it and under any conditions, or
+   in one that calls it (`Callers.callers_in/2`) where it can run before
+   a step of it that calls this pipeline in place
+   (`Callers.calls_step?/2`, since the callee runs where the calling step
+   is). "Can run before" follows the shape (`reached/1`, walking with
+   `ConfiguredBy.sets/1`), not the page order: after a container any of
+   its lists may have run, a Choice's branches never run before one
+   another, a Try's catch may follow part of its body, On error may
+   follow anything in the flow. An Async step's run is an exchange of its
+   own with no `plugin_settings`: its inline steps start with nothing
+   set, what they set does not come back, and an Async step is no
+   calling step.
    Only when nothing could fill the key does it warn.
    Beside it, `Pipelines.PluginSaveWarnings` asks each enabled step's
    plugin for warnings of its own (`Plugin.save_warnings/3`,
@@ -3009,6 +3019,17 @@ and the request side's On error run the drafts; which pipelines are
 outer stays what `PreviewInputs` read off the recording. The Workbench
 is the only caller (<<workbench-called-drafts>>).
 
+Under release control the engine's list, which `fetch/2` reads, is the
+released one: a callee never released is missing from it and a changed
+one is at its released revision. The preview runs what is saved, so
+there (`Releases.control?/1`) it reads the saved pipelines
+(`Releases.candidate_pipelines/1`, one read per preview) and adds those
+its calls reach, at any depth (`CalledDrafts.reachable/3` over the saved
+set with the given drafts over it), to the drafts, behind any the caller
+gave (`with_saved_callees/3`); preview traffic's calls find the saved set
+the same way, through `:pipeline_call_targets`. A failed read (logged)
+leaves the calls to the released list.
+
 A Call step's `inputs` (`Pipelines.CallInputs`, parsed by `Call.init/1`,
 each a `value` template or a `from` location the caller's side may read;
 a JSON boolean or number `value` is taken as its text, `value_text/1`,
@@ -3921,7 +3942,10 @@ starts, as `no_stub_for_call` naming the step. A test run holds them
 as a list per step, one per call in order. Each run of the step takes the next (`call_ordinals`,
 which ride the runner's state across phases). A step with none left
 fails with the type `no_stub`, and the run reports it as an error rather
-than calling.
+than calling (`TestRun.no_stub/1`, which reads called pipelines' outcomes
+at any depth). An Async step's `calls` are not read for it: the run in
+place never reaches the answer, so a missing answer there stays under the
+step as its `run_error` and the test goes on.
 
 *After the cascade*, the run goes as the codecs go:
 
@@ -4064,7 +4088,12 @@ reads three things:
   included, and the response body columns);
 * the call stubs, from each applied pipeline's execution
   (`summary.steps`, each run's last call, a Call step's callee under its
-  own id) and the child exchanges.
+  own id) and the child exchanges. An Async step's run is read from the
+  execution recorded on the run's own exchange (`summary.exchange_id`):
+  of the called pipeline, under its id, or for inline steps of the
+  holding pipeline, under that one's, as the run in place reads them
+  (`PipelineTestFromExchange.async_calls/3`). A run not recorded
+  (`recorded: false`) or not yet finished gives none.
 
 It refuses an exchange that did not complete, a status that is not
 final, and an owner that is not among `applied_pipeline_ids`. A body
@@ -6074,7 +6103,14 @@ recorded" view read the folded entries, so such a step is not shown
 skipped. `build_execution_records/4` gives it a row
 anyway, after the matched ones (`Pipelines.CalledExecutions.rows/1`),
 so that a private pipeline has executions, health and figures of its
-own. The row is one per calling step, not per call: a For each records
+own. An inline scope's steps (a For each's or an Async step's in place,
+`Runner.Prepare`'s inline callee) are the holding pipeline's, though
+their entries name it as a callee: the Call step's and the For each's
+summaries carry `inline: true` for them (`Runner`'s `inline_mark/2`;
+an Async step's summary always did), and `CalledExecutions` walks through such an entry as through the
+pipeline's own list, giving it no row and each call in it a row under
+the step that made it; a pipeline that calls itself is a call like any.
+The row is one per calling step, not per call: a For each records
 up to 20 iterations, each a whole call, and a Script may call one
 pipeline many times, so a row per call would multiply one step's record.
 It holds the first call that failed, else the first: its steps as the
@@ -6302,7 +6338,16 @@ upstream's body, and no header, reaches the answer.
 of one whose status is declared for its type (unless it is 1xx, 204, 205
 or 304, which cannot carry the answer's body), an `http_status` error's
 when it is 400..499, a `body_too_large` error's 413 or 502, 503 for
-`pipelines_unavailable`, 403 for `forbidden`, and 502 otherwise; another
+`pipelines_unavailable`, 403 for `forbidden`, and otherwise the type's
+own (`ErrorAnswer.default_status/1`): 500 for the pipeline's own failures
+(its `@internal_types`, among them the For each's `invalid_items`,
+`no_items` and `too_many_items`, the Async step's `no_proxy_user` and
+`no_response`) and for an error raised on purpose, 503 for
+`unavailable`, `store_unavailable` and `async_full` (no run slot), 504
+for `timeout` and `deadline`, and 502 for the rest (the upstream's
+failures, `no_upstream`, and a type a plugin raises of its own). Each
+type the runner raises is in `Runner.Error.types/0` with a sentence for
+the answer's `none` level (`ErrorAnswer.sentence/2`). Another
 step's status (a Request step's 504 on its own timeout) stays in the
 execution record.
 

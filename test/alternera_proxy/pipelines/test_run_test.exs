@@ -340,6 +340,27 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       refute_received {:called, _}
     end
 
+    test "a call inside an Async with no answer stays under the step; the test passes",
+         %{tenant: t, proxy_user: user} do
+      async = %{
+        "id" => "audit",
+        "type" => "async",
+        "settings" => %{"inputs" => []},
+        "steps" => [token_step(user)]
+      }
+
+      endpoint = pipeline("endpoint", %{before: [async, set_header("after", "X-After", "yes")]})
+      result = run(test_case(%{calls: []}), [endpoint], t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert result.observed.upstream_request.headers["X-After"] == "yes"
+
+      assert %{summary: %{run_error: %{type: "no_stub"}}} =
+               Enum.find(result.observed.pipeline_steps["endpoint"], &(&1.id == "audit"))
+
+      refute_received {:called, _}
+    end
+
     # A Request step that is the whole Implementation writes the response
     # through its To rows: its settings are prepared with the place's
     # `answer` direction, so the stub replays against the step as it runs,

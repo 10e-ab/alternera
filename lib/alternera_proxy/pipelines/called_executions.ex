@@ -18,6 +18,12 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
   otherwise write hundreds of rows for one step, each the same pipeline
   on the same exchange.
 
+  An inline scope's steps (a For each's, an Async step's run in place)
+  are the holding pipeline's, though their entries name it as a callee:
+  marked `summary.inline`, they give no row; the walk goes through them
+  as through the pipeline's own list, and a call in them gets a row under
+  the step that made it. A pipeline calling itself is a call like any.
+
   A called pipeline's own calls give rows too, at any depth, each under
   the calling step of the pipeline that made it. A row is failed when its
   call's entry carries an error or a step of the call failed: a failure
@@ -241,17 +247,28 @@ defmodule AlterneraProxy.Pipelines.CalledExecutions do
       calling_step = calling || entry
       callee = if RecordedCalls.call?(entry), do: RecordedCalls.callee_id(entry)
 
-      if callee != nil and not loop?(entry) do
-        step_id = field(calling_step, :id)
-        harness? = outer? and step_id == CallHarness.step_id()
-        key = {caller_id, field(calling_step, :path), step_id, callee, harness?}
-        acc = {[{key, %{entry: entry, calling: calling_step, order: count}} | found], count + 1}
-        entry |> RecordedCalls.nested() |> collect(callee, nil, false, acc)
-      else
-        entry |> RecordedCalls.nested() |> collect(caller_id, calling_step, outer?, acc)
+      cond do
+        inline?(entry) ->
+          entry |> RecordedCalls.nested() |> collect(caller_id, calling, outer?, acc)
+
+        callee != nil and not loop?(entry) ->
+          step_id = field(calling_step, :id)
+          harness? = outer? and step_id == CallHarness.step_id()
+          key = {caller_id, field(calling_step, :path), step_id, callee, harness?}
+          acc = {[{key, %{entry: entry, calling: calling_step, order: count}} | found], count + 1}
+          entry |> RecordedCalls.nested() |> collect(callee, nil, false, acc)
+
+        true ->
+          entry |> RecordedCalls.nested() |> collect(caller_id, calling_step, outer?, acc)
       end
     end)
   end
+
+  # An inline scope's entry (a For each's or an Async step's own steps, in
+  # place: `summary.inline`) and its iterations: the steps under it are the
+  # pipeline's own, walked as if they stood in its list, each call in them
+  # under the step that made it.
+  defp inline?(entry), do: entry |> field(:summary) |> field(:inline) == true
 
   # A For each's own entry: its `calls` are its iterations, each a call
   # entry of its own (`summary.item`), not the called pipeline's steps.

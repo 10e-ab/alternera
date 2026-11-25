@@ -103,6 +103,8 @@ defmodule AlterneraProxy.Pipelines.Preview do
   alias AlterneraProxy.Pipelines.{
     BodySample,
     CallAnswers,
+    CalledDrafts,
+    Callers,
     CallHarness,
     CallTargets,
     Flow,
@@ -110,6 +112,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
     Nesting,
     PreviewUpstream,
     Private,
+    Releases,
     Runner
   }
 
@@ -300,7 +303,12 @@ defmodule AlterneraProxy.Pipelines.Preview do
     inputs = Keyword.get(opts, :inputs) || %{}
     call = Map.get(inputs, :call)
     exchange = with_given_request(exchange, Map.get(inputs, :request))
-    drafts = prepared_drafts(Keyword.get(opts, :called_drafts), tenant_id)
+
+    drafts =
+      opts
+      |> Keyword.get(:called_drafts)
+      |> with_saved_callees(pipeline, tenant_id)
+      |> prepared_drafts(tenant_id)
 
     # The phase checks get no request: the pipeline carries the drafts its
     # Call steps run (`CallTargets.with_callees/2`), as the request does.
@@ -993,6 +1001,29 @@ defmodule AlterneraProxy.Pipelines.Preview do
     do: Map.put(request, :pipeline_called_drafts, drafts)
 
   defp with_called_drafts(request, _none), do: request
+
+  # The preview runs what is saved, its callees too. Under release control
+  # a call would otherwise find the released list (`CallTargets.fetch/2`,
+  # the engine's), where a pipeline never released is missing and a changed
+  # one is at its released revision: the saved pipelines its calls reach
+  # (`CalledDrafts.reachable/3`) stand in as drafts, behind any draft an
+  # editor holds, as preview traffic's calls find the saved set
+  # (`Releases`). A failed read (logged) leaves the calls to the released
+  # list. A pipeline that calls nothing reads nothing: the preview runs
+  # after every edit.
+  defp with_saved_callees(drafts, pipeline, tenant_id) do
+    drafts = drafts || %{}
+
+    with true <- Releases.control?(tenant_id),
+         [_ | _] <- Callers.call_targets(pipeline),
+         {:ok, saved} <- Releases.candidate_pipelines(tenant_id) do
+      all = Map.merge(Map.new(saved, &{to_string(&1.id), &1}), drafts)
+      ids = CalledDrafts.reachable(pipeline, all, [])
+      Map.merge(Map.take(all, ids), drafts)
+    else
+      _released -> drafts
+    end
+  end
 
   defp prepared_drafts(drafts, tenant_id) when is_map(drafts),
     do: Map.new(drafts, fn {id, draft} -> {id, prepare(draft, tenant_id)} end)

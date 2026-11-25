@@ -8709,11 +8709,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     # With the saved state it ran at (`Pipeline.revision`; nil for a draft
     # a preview ran), so the exchange records it with its own pipelines'.
-    summary = %{
-      pipeline_id: pipeline_id(callee),
-      pipeline_name: Map.get(callee, :name),
-      pipeline_revision: Map.get(callee, :revision)
-    }
+    # An inline scope's steps are the holding pipeline's, no call of it:
+    # `inline` says so (`CalledExecutions` gives them no row of their own).
+    summary =
+      inline_mark(
+        %{
+          pipeline_id: pipeline_id(callee),
+          pipeline_name: Map.get(callee, :name),
+          pipeline_revision: Map.get(callee, :revision)
+        },
+        callee
+      )
 
     case status do
       :cont ->
@@ -9031,14 +9037,23 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp unrecorded(summary, %{record?: false}), do: Map.put(summary, :recorded, false)
   defp unrecorded(summary, _spec), do: summary
 
+  # A cap of 0 starts nothing: nothing is in flight, so "full" would mislead.
+  defp tenant_full_text(0), do: "the tenant's Async runs setting is 0, so no run starts"
+
+  defp tenant_full_text(cap),
+    do: "the tenant already has its #{runs_text(cap)} in flight on this node (Async runs)"
+
   defp runs_text(1), do: "1 run"
   defp runs_text(count), do: "#{count} runs"
 
   defp async_full(step, frame, which) do
     message =
       case which do
-        :tenant -> "the tenant has #{AsyncRuns.tenant_cap(tenant_of(frame))} async runs in flight"
-        :step -> "the step has #{runs_text(step.opts.max_parallel)} in flight (max_parallel)"
+        :tenant ->
+          tenant_full_text(AsyncRuns.tenant_cap(tenant_of(frame)))
+
+        :step ->
+          "the step already has its #{runs_text(step.opts.max_parallel)} in flight (max_parallel)"
       end
 
     case step.opts.when_full do
@@ -9312,14 +9327,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp for_each_summary(run, failed) do
-    %{
-      pipeline_id: pipeline_id(run.callee),
-      pipeline_name: Map.get(run.callee, :name),
-      pipeline_revision: Map.get(run.callee, :revision),
-      items: run.count,
-      failed: failed
-    }
+    inline_mark(
+      %{
+        pipeline_id: pipeline_id(run.callee),
+        pipeline_name: Map.get(run.callee, :name),
+        pipeline_revision: Map.get(run.callee, :revision),
+        items: run.count,
+        failed: failed
+      },
+      run.callee
+    )
   end
+
+  defp inline_mark(summary, %{inline?: true}), do: Map.put(summary, :inline, true)
+  defp inline_mark(summary, _callee), do: summary
 
   # A Call step's outcome holds the called pipeline's outcomes (`calls`)
   # and the inputs it gave it after binding (`inputs`, none when it gave

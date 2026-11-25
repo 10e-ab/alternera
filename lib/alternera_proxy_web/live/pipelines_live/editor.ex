@@ -1559,14 +1559,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                     data-editor-content="pipeline"
                     class="min-w-0 space-y-4"
                   >
-                    <.callout
-                      :if={@session_form_errors != []}
-                      id={@dom_prefix <> "editing-session-errors"}
-                      kind={:error}
-                      size={:sm}
+                    <%!-- Always rendered, as in the Text layout (TextMode.text_column):
+                         a callout coming and going ahead of the sections would move
+                         them, and the field being typed in would lose the focus. --%>
+                    <div
+                      id={@dom_prefix <> "editing-session-errors-slot"}
+                      class={@session_form_errors == [] && "hidden"}
                     >
-                      <p :for={message <- @session_form_errors}>{message}</p>
-                    </.callout>
+                      <.callout
+                        :if={@session_form_errors != []}
+                        id={@dom_prefix <> "editing-session-errors"}
+                        kind={:error}
+                        size={:sm}
+                      >
+                        <p :for={message <- @session_form_errors}>{message}</p>
+                      </.callout>
+                    </div>
                     <Sections.pipeline_sections
                       sections={@sections}
                       private?={@form[:private].value in [true, "true"]}

@@ -77,6 +77,14 @@ defmodule AlterneraProxy.Pipelines.Constructs.Async do
   @max_parallel 1000
   @when_full ~w(fail skip)
 
+  @doc """
+  Whether a step outcome is an Async step's: its `calls` are its run's,
+  in place in a test or preview, not calls the exchange's answer waits on.
+  """
+  @spec outcome?(map()) :: boolean()
+  def outcome?(%{plugin: "async"}), do: true
+  def outcome?(_outcome), do: false
+
   @doc "A run's limit when the step does not set one."
   @spec default_run_timeout_ms() :: pos_integer()
   def default_run_timeout_ms, do: @default_run_timeout_ms
