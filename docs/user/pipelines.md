@@ -2224,10 +2224,11 @@ it had to wait for that memory. When the proxy has no room for it, the step wait
 time (the operator can change the 10 seconds; a light step that runs on
 the connection itself, rather than on its own, waits a second at most,
 so it does not hold up the connection's other requests), and then fails with
-`memory_limit`: 503 with a `Retry-After` of 2 seconds for a request,
-502 for a response. A step that finds 100 others waiting already fails
+`memory_limit`: 503 with a `Retry-After` as long as that wait (10 seconds
+unless the operator changed it) for a request, 502 for a response. A step that finds 100 others waiting already fails
 the same way at once. A body on an HTTP/1.1 connection waits in the same
-line before it is held; one on HTTP/2 is not held when there is no room.
+line before it is held, and leaves it when the client hangs up meanwhile;
+one on HTTP/2 is not held when there is no room.
 Steps get their memory in the order they asked, except that a small one
 may go ahead of a large one during that one's first second of waiting,
 so one large body does not hold up all the small ones behind it.
@@ -2242,7 +2243,8 @@ held: a pipeline set to Refuse fails its body step with
 `body_unavailable`, one set to Bypass lets the body through untouched,
 and the execution records `held-bytes budget`. The proxy is busy rather
 than the request wrong, so a request refused this way gets 503 with a
-`Retry-After` of 2 seconds (a response, 502). A body that would pass the
+`Retry-After` as long as the wait for memory, 10 seconds unless the
+operator changed it (a response, 502). A body that would pass the
 bound on disk is not held the same way, recorded as `held-disk budget`.
 If the body cannot be written to disk (a full disk, a folder the proxy
 may not write), it is not held either, recorded as `spool failed`. When

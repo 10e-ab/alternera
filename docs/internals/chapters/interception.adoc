@@ -8173,7 +8173,10 @@ wrote. The kinds:
   named in `run_body/6`'s `refused:`, and the first such step the walk
   reaches fails: `body_too_large` (413 for a request body, 502 for a
   response body) for a size, `body_unavailable` (502) otherwise, or 503
-  with `Retry-After: 2` for a request body a full budget left unheld, the
+  with a `Retry-After` for a request body a full budget left unheld
+  (`Unheld.retry_after_ms/2`: the held-bytes budget's
+  `claim_wait_ms/0`, 10 s by default and at least 2 s, the disk
+  budget's 2 s), the
   message naming the reason (`Unheld`'s `message`: the cap or limit in
   bytes where the codec passes the hold, the coding, the content type).
   Its policy, a try or On error decides what the client gets, as for any
@@ -8965,7 +8968,8 @@ fixed working set rather than a factor of the body
 `largest_record_bytes`, the longest record text it met, is moved onto
 the outcome beside them (`put_largest_record/1`); the step's line then
 shows the claim as an amount and the largest record after it. Refused, it is answered 503
-with the budget's `Retry-After` (`Unheld.retry_after_ms/2`, 2 s) in a
+with the budget's `Retry-After` (`Unheld.retry_after_ms/2`: its
+`claim_wait_ms/0`, 10 s by default, at least 2 s) in a
 request phase, 502 in a response phase, since it is the instance's load.
 A claim larger than the budget's whole limit never fits and fails at
 once as `body_too_large` (413 or 502). Nothing is read either way (the

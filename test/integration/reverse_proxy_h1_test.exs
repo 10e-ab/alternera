@@ -452,6 +452,87 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
     end
   end
 
+  # REV-6 on the leg where an HTTP/1.1 client's request goes to an HTTP/2
+  # upstream through the H1→H2 bridge: the same three headers, stated by
+  # the proxy, and none of the client's Forwarded or X-Real-IP.
+  describe "forwarded headers on the H1-to-H2 bridge" do
+    defmodule H2HeaderEcho do
+      @behaviour Plug
+
+      @impl Plug
+      def init(opts), do: opts
+
+      @impl Plug
+      def call(conn, _opts) do
+        protocol = conn |> Plug.Conn.get_http_protocol() |> to_string()
+        lines = for {k, v} <- conn.req_headers, do: k <> ": " <> v <> "\n"
+        Plug.Conn.send_resp(conn, 200, [protocol, "\n" | lines])
+      end
+    end
+
+    setup ctx do
+      {:ok, bandit} =
+        Bandit.start_link(
+          plug: H2HeaderEcho,
+          scheme: :http,
+          port: 0,
+          ip: {127, 0, 0, 1},
+          thousand_island_options: [num_acceptors: 1]
+        )
+
+      on_exit(fn ->
+        try do
+          Supervisor.stop(bandit, :normal, 1_000)
+        catch
+          :exit, _ -> :ok
+        end
+      end)
+
+      {:ok, {_ip, h2c_port}} = ThousandIsland.listener_info(bandit)
+      update_reverse_site!(ctx.site, %{upstream_port: h2c_port})
+      refresh_site_cache()
+      set_tenant!(ctx.tenant, %{streaming_bridge_h1_to_h2: :force_on})
+      :ok
+    end
+
+    defp echoed(body) do
+      [protocol | lines] = String.split(body, "\n", trim: true)
+
+      headers =
+        for line <- lines do
+          [k, v] = String.split(line, ": ", parts: 2)
+          {k, v}
+        end
+
+      {protocol, headers}
+    end
+
+    test "the proxy states X-Forwarded-*, and the client's own never reach the upstream", ctx do
+      assert_eventually(fn ->
+        assert {:ok, %{status: 200, body: body}} =
+                 h1_request(ctx.http_port, "GET", "/bridged-fwd", [
+                   {"Host", ctx.host},
+                   {"X-Forwarded-For", "203.0.113.7"},
+                   {"X-Forwarded-Proto", "https"},
+                   {"X-Forwarded-Host", "spoofed.example"},
+                   {"Forwarded", "for=203.0.113.7;proto=https"},
+                   {"X-Real-IP", "203.0.113.7"},
+                   {"X-Kept", "1"}
+                 ])
+
+        assert {"HTTP/2", headers} = echoed(body)
+        values = fn name -> for {k, v} <- headers, k == name, do: v end
+
+        assert values.("x-forwarded-for") == ["127.0.0.1"]
+        assert values.("x-forwarded-proto") == ["http"]
+        assert values.("x-forwarded-host") == [ctx.host]
+        assert values.("forwarded") == []
+        assert values.("x-real-ip") == []
+        assert values.("x-kept") == ["1"]
+      end)
+    end
+  end
+
   describe "not an open proxy" do
     test "CONNECT is refused with 405 and never tunneled", ctx do
       request =

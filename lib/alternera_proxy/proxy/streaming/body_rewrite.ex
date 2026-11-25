@@ -314,7 +314,9 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   (`HeldBytesBudget.claim_waiting/3`): an HTTP/1.1 connection's codec,
   whose process carries one exchange at a time, so waiting stalls no
   other. Without it, a codec that carries other streams (HTTP/2) is
-  refused at once.
+  refused at once. `gone?:` (`Streaming.PeerClosed.check/2`) ends the wait
+  early when the client hangs up; the body is then not held, as when the
+  wait runs out.
   """
   @spec claim_hold(hold(), non_neg_integer() | nil, keyword()) ::
           {:ok, HeldBytesBudget.claim(), hold()} | {:error, :budget_exhausted}
@@ -326,13 +328,16 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
 
     claimed =
       if Keyword.get(opts, :wait, false),
-        do: HeldBytesBudget.claim_waiting(bytes, HeldBytesBudget.claim_wait_ms()),
+        do:
+          HeldBytesBudget.claim_waiting(bytes, HeldBytesBudget.claim_wait_ms(),
+            gone?: Keyword.get(opts, :gone?)
+          ),
         else: HeldBytesBudget.claim(bytes)
 
     case claimed do
       {:ok, claim} -> {:ok, claim, with_memory_claim(hold, claim, bytes)}
-      # Larger than the whole budget or a full line: not held, as a claim
-      # the budget had no room for.
+      # Larger than the whole budget, a full line or a client that hung up
+      # while it waited: not held, as a claim the budget had no room for.
       {:error, _not_taken} -> {:error, :budget_exhausted}
     end
   end

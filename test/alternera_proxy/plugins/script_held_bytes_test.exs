@@ -78,7 +78,9 @@ defmodule AlterneraProxy.Plugins.ScriptHeldBytesTest do
     on_exit(fn -> HeldBytesBudget.release(taken) end)
 
     capture_log(fn ->
-      assert {:error, "memory_limit", message, %{status: 503, retry_after_ms: 2_000}} =
+      wait_ms = max(HeldBytesBudget.claim_wait_ms(), 2_000)
+
+      assert {:error, "memory_limit", message, %{status: 503, retry_after_ms: ^wait_ms}} =
                run("request", large(), :request_body)
 
       assert message =~ "held-bytes budget could not take"

@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.UnheldTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
 
@@ -59,10 +60,16 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite.UnheldTest do
   test "a request refused because a budget is full asks for 503 with Retry-After" do
     for unheld <- [Unheld.budget(), Unheld.disk_budget()] do
       assert Unheld.status(unheld, :request) == 503
-      assert Unheld.retry_after_ms(unheld, :request) == 2_000
       assert Unheld.status(unheld, :response) == 502
       assert Unheld.retry_after_ms(unheld, :response) == nil
     end
+
+    # The held-bytes budget's line waits 10 seconds by default: a client
+    # told to come back sooner queues again behind the same load.
+    assert Unheld.retry_after_ms(Unheld.budget(), :request) ==
+             max(HeldBytesBudget.claim_wait_ms(), 2_000)
+
+    assert Unheld.retry_after_ms(Unheld.disk_budget(), :request) == 2_000
 
     assert Unheld.retry_after_ms(Unheld.spool_failed(), :request) == nil
     assert Unheld.spool(:disk_budget) == Unheld.disk_budget()
