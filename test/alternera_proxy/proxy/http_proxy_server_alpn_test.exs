@@ -62,8 +62,9 @@ defmodule AlterneraProxy.Proxy.HttpProxyServerAlpnTest do
 
   # The server picks its first listed protocol the client also offers: when
   # an HTTP/2 request would be refused and an HTTP/1.1 one served, http/1.1
-  # leads. Nothing is dropped, so an h2-only client still gets the 502 that
-  # names the refusal instead of a failed handshake.
+  # leads. Nothing is dropped, so an h2-only client still connects, reaches
+  # mocks and rules, and gets the 502 that names the refusal instead of a
+  # failed handshake.
   describe "compute_alpn_protocols/3 — the served version leads" do
     defp alpn(inbound, outbound, bridging),
       do: Connect.compute_alpn_protocols(MapSet.new(inbound), MapSet.new(outbound), bridging)
@@ -97,6 +98,40 @@ defmodule AlterneraProxy.Proxy.HttpProxyServerAlpnTest do
       # so the order is left as it was.
       assert alpn([:https1, :h2], [:h2c], %{h2_to_h1: :disabled, h1_to_h2: :disabled}) ==
                ["h2", "http/1.1"]
+    end
+
+    # With :https1 allowed the codec checks an HTTP/2 request's policy
+    # against :https1 even though :h2 could serve it directly
+    # (`H2HolderCodec.resolve_h2_policy_atom/2`), so a policy that forbids
+    # the downgrade refuses every HTTP/2 request here too.
+    test "h2 and https1 outbound with a policy that forbids the downgrade puts http/1.1 first" do
+      for policy <- [:same_only, :upgrade_only, :explicit] do
+        assert alpn([:https1, :h2], [:h2, :https1], %{protocol_bridging: policy}) ==
+                 ["http/1.1", "h2"]
+      end
+
+      assert alpn([:https1, :h2], [:h2, :https1], %{
+               protocol_bridging: :explicit,
+               allowed_protocol_bridges: [:h2_https1, :https1_https1]
+             }) == ["h2", "http/1.1"]
+    end
+
+    # `:explicit` naming h2_https1 auto-engages the H2→H1 bridge, and a
+    # `:disabled` bridge then refuses every HTTP/2 stream, :h2 or not.
+    test "a disabled H2→H1 bridge the explicit list engages puts http/1.1 first" do
+      assert alpn([:https1, :h2], [:h2, :https1], %{
+               h2_to_h1: :disabled,
+               protocol_bridging: :explicit,
+               allowed_protocol_bridges: [:h2_https1, :https1_https1]
+             }) == ["http/1.1", "h2"]
+    end
+
+    test "a forced H2→H1 bridge serves HTTP/2 only where https1 is allowed" do
+      assert alpn([:https1, :h2], [:h2, :https1], %{h2_to_h1: :force_on}) == ["h2", "http/1.1"]
+
+      # Forced onto :https1, which the tenant does not allow; the H1→H2
+      # bridge still serves HTTP/1.1.
+      assert alpn([:https1, :h2], [:h2], %{h2_to_h1: :force_on}) == ["http/1.1", "h2"]
     end
 
     test "only the offered version is listed, whatever is refused" do
