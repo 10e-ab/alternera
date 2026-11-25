@@ -118,8 +118,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   tab's tenant, where a deleted pipeline's versions are read, and `edit: true`
   opens it in edit mode (`FlowEditing.open_to_edit/2`), for the list's pen, and
   `tab: :executions` on that tab, read-only, for a link from an exchange or
-  from another flow's Executions, and `step:` brings that step into view
-  (`FlowParallel.show_step/3`). The third argument may be the linking
+  from another flow's Executions, `step:` brings that step into view
+  (`FlowParallel.show_step/3`), and `test:` opens Tests with that test
+  picked (`FlowTests.open_test/3`, a test just saved from an execution
+  elsewhere). The third argument may be the linking
   flow's tab, as `workbench_key/3` takes it.
   """
   @spec flow_path(String.t(), String.t() | nil, keyword() | atom()) :: String.t()
@@ -144,7 +146,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           {"tenant_id", Keyword.get(opts, :tenant_id)},
           {"edit", if(Keyword.get(opts, :edit), do: "true")},
           {"pipeline_tab", if(Keyword.get(opts, :tab), do: to_string(Keyword.get(opts, :tab)))},
-          {"step", Keyword.get(opts, :step)}
+          {"step", Keyword.get(opts, :step)},
+          {"pipeline_test", Keyword.get(opts, :test)}
         ],
         fn {_key, value} -> is_binary(value) and value != "" end
       )
@@ -241,7 +244,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       assign(assigns,
         frames: wrapper_frames(assigns.state),
         pair_lines: canvas_pair_lines(assigns.state),
-        tabbed?: history_tabs?(assigns.state) or execution_tabs?(assigns.state),
+        tabbed?: tabbed?(assigns.state),
         test_editing?: FlowTestEditing.open?(assigns.state),
         test_layout: FlowTestEditing.layout(assigns.state),
         test_sidebar?:
@@ -979,6 +982,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               <:tab id="revision" label={FlowHistoryPanel.revision_label(@state)} />
               <:tab id="selection" label={selection_label(@state.selected)} />
             </.alternera_tabs>
+            <%!-- Configuration with a step picked: its details and the
+               pipeline's, a tab each. --%>
+            <.alternera_tabs
+              :if={FlowState.pipeline_tabs?(@state)}
+              id={"#{@id}-pipeline-tabs"}
+              active={if(FlowState.pipeline_tab?(@state), do: "pipeline", else: "selection")}
+              on_change="flow_pipeline_panel"
+              target={@target}
+              size="sm"
+              nav_label="Pipeline or selection"
+              class="px-3"
+            >
+              <:tab id="pipeline" label="Pipeline" />
+              <:tab id="selection" label={selection_label(@state.selected)} />
+            </.alternera_tabs>
+            <%!-- Tests with a part of the test picked: that part and the
+               test's own (its last run and timings), a tab each. --%>
+            <.alternera_tabs
+              :if={FlowTests.tabs?(@state)}
+              id={"#{@id}-test-tabs"}
+              active={if(FlowTests.test_tab?(@state), do: "test", else: "selection")}
+              on_change="flow_test_panel"
+              target={@target}
+              size="sm"
+              nav_label="Test or selection"
+              class="px-3"
+            >
+              <:tab id="test" label="Test" />
+              <:tab id="selection" label={test_selection_label(@state)} />
+            </.alternera_tabs>
             <.terminal_details
               :if={@selection? && @state.selected.kind == :terminal}
               id={@id}
@@ -995,7 +1028,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               current_user={@current_user}
             />
             <FlowPipelinePanel.panel
-              :if={@selection? && @state.selected.kind == :pipeline}
+              :if={
+                (@selection? && @state.selected.kind == :pipeline) or
+                  FlowState.pipeline_tab?(@state)
+              }
               collab={@ctx.collab}
               id={@id}
               flow={@state}
@@ -4299,7 +4335,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp selection_shown?(state),
     do:
       state.selected != nil and state.selected.kind != :test_end and
-        not revision_tab?(state) and not execution_tab?(state)
+        not revision_tab?(state) and not execution_tab?(state) and
+        not FlowState.pipeline_tab?(state)
 
   defp revision_panel?(%{details_tab: :history, history: %{}, selected: nil}), do: true
   defp revision_panel?(state), do: revision_tab?(state)
@@ -4321,6 +4358,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     do: not FlowParallel.parallel?(state)
 
   defp execution_tabs?(_state), do: false
+
+  # Whether the details column holds two tabs: History's, Executions',
+  # Tests' or Configuration's.
+  defp tabbed?(state),
+    do:
+      history_tabs?(state) or execution_tabs?(state) or FlowTests.tabs?(state) or
+        FlowState.pipeline_tabs?(state)
 
   # The records the flow shows, as the assistant's place names them
   # (`data-place`, assets/js/assistant_place.js): the exchange it previews,
@@ -4364,6 +4408,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   end
 
   defp execution_tab?(state), do: execution_tabs?(state) and state.executions.panel == :execution
+
+  # The test's part picked in Tests, as its tab names it.
+  defp test_selection_label(state) do
+    case FlowTestEditing.section(state) do
+      %{title: title} when is_binary(title) -> title
+      %{kind: :request} -> "Request"
+      %{kind: :response} -> "Response"
+      _other -> selection_label(state.selected)
+    end
+  end
 
   # What is picked, as its tab names it.
   defp selection_label(%{kind: :terminal, side: :request}), do: "Request"

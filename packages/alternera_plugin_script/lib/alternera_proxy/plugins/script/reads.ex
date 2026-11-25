@@ -70,6 +70,8 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
   A script as the readers here take it: its text, or `parsed/1` of it, so
   a caller that asks several questions parses it once.
   """
+  alias AlterneraProxy.Plugins.Script.Memo
+
   @type source :: String.t() | {:parsed, {:ok, term()} | :error}
 
   @tenant_call ~r/tenant\s*\.\s*(var|secret)\s*\(?\s*(?:"([A-Z0-9_]+)"|'([A-Z0-9_]+)')?/
@@ -153,7 +155,12 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
 
   @doc "Analyses a script's text; see the module doc."
   @spec analyse(source()) :: t()
-  def analyse(source) do
+  def analyse({:parsed, _parsed} = parsed), do: analysed(parsed)
+
+  def analyse(source) when is_binary(source),
+    do: Memo.fetch(:analyse, source, fn -> analysed(source) end)
+
+  defp analysed(source) do
     case parse(source) do
       {:ok, chunk} ->
         {fields, unknown, steps_unknown} =
@@ -347,7 +354,12 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
 
   defp parse({:parsed, parsed}), do: parsed
 
-  defp parse(source) when is_binary(source) do
+  # Kept by the source (`Script.Memo`): every hook that reads the source
+  # parses it.
+  defp parse(source) when is_binary(source),
+    do: Memo.fetch(:parse, source, fn -> scan_and_parse(source) end)
+
+  defp scan_and_parse(source) do
     with {:ok, tokens, _end} <- :luerl_scan.string(String.to_charlist(source)),
          {:ok, chunk} <- :luerl_parse.chunk(tokens) do
       {:ok, chunk}

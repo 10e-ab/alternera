@@ -276,6 +276,31 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     assert tab_keys(view) == []
   end
 
+  test "a one-sided header rule says its side, and Both sides widens it", ctx do
+    test =
+      ctx
+      |> saved_test()
+      |> Ash.Changeset.for_update(:update, %{
+        ignored_diff_patterns: %{
+          "headers" => %{
+            "ignored" => [
+              %{"name" => "x-request-id", "type" => "response_header", "reason" => "every run"}
+            ]
+          }
+        }
+      })
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+    view = ctx.conn |> log_in_user(ctx.admin) |> mount_workbench()
+    open(view, "pipeline-test:#{test.id}")
+    select_tab(view, "ignore")
+
+    assert view |> element("#p0-pte-ignored-headers-0-side") |> render() =~ "response only"
+    click(view, "#p0-pte-ignored-headers-0-both-sides")
+    refute has_element?(view, "#p0-pte-ignored-headers-0-side")
+    assert has_element?(view, "#p0-pte-ignored-headers input[value='x-request-id']")
+  end
+
   test "a failing header offers Ignore this header", ctx do
     test = saved_test(ctx)
     view = ctx.conn |> log_in_user(ctx.admin) |> mount_workbench()

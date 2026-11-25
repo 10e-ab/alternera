@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
         "store_seed" => [%{"store" => "…", "key" => "…", "value" => "<JSON>", "age_ms" => 0, "ttl_ms" => nil}],
         "expectations" => %{"combinator" => "and", "assertions" => […], "groups" => []},
         "ignored_headers" => ["date"],
+        "ignored_header_sides" => %{"x-request-id" => "response_header"},
         "ignored_paths" => ["$.requestId"],
         "staleness" => %{"compare" => "structure", "headers" => %{"upstream" => ["etag"]}}
       }
@@ -97,6 +98,7 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "store_seed" => [],
       "expectations" => empty_expectations(),
       "ignored_headers" => [],
+      "ignored_header_sides" => %{},
       "ignored_paths" => [],
       "staleness" => %{}
     }
@@ -132,6 +134,7 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
       "store_seed" => Enum.map(test.store_seed || [], &seed/1),
       "expectations" => test.expectations || empty_expectations(),
       "ignored_headers" => ignored_header_names(ignored),
+      "ignored_header_sides" => ignored_header_sides(ignored),
       "ignored_paths" => ignored_paths(ignored),
       "staleness" => test.staleness || %{}
     }
@@ -218,6 +221,15 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
     for entry <- get_in(ignored, ["headers", "ignored"]) || [],
         name = ignored_header_name(entry),
         do: name
+  end
+
+  # The header rules that cover one side only (an every-run rule a save
+  # added, `PipelineTests`), by name: request_header or response_header.
+  defp ignored_header_sides(ignored) do
+    for %{"name" => name, "type" => type} <- get_in(ignored, ["headers", "ignored"]) || [],
+        is_binary(name) and type in ["request_header", "response_header"],
+        into: %{},
+        do: {name, type}
   end
 
   defp ignored_paths(ignored) do
@@ -542,19 +554,25 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
   # The ignore rules the editor shows (header names and body paths) put
   # into the stored ones: every other rule (a header pattern, ignore all, a
   # status code rule) stays, and an entry the draft keeps keeps what it had
-  # (its reason, its change types).
+  # (its reason, its change types). A one-sided header rule keeps its side
+  # while the draft's `ignored_header_sides` names it; **Both sides** in
+  # the editor drops it there, and the rule then covers both. A draft
+  # without the key (made before it) keeps every side as stored.
   defp ignored(draft, stored) do
     stored = stored || %{}
     headers = clean_list(draft["ignored_headers"])
     paths = clean_list(draft["ignored_paths"])
+    sides = draft["ignored_header_sides"]
 
     header_entries =
       Enum.map(headers, fn name ->
-        Enum.find(
-          get_in(stored, ["headers", "ignored"]) || [],
-          &(ignored_header_name(&1) == name)
-        ) ||
-          ignored_header(name)
+        case Enum.find(
+               get_in(stored, ["headers", "ignored"]) || [],
+               &(ignored_header_name(&1) == name)
+             ) do
+          nil -> ignored_header(name)
+          entry -> keep_side(entry, name, sides)
+        end
       end)
 
     path_entries =
@@ -574,6 +592,11 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
 
     if rules == %{}, do: Map.delete(stored, section), else: Map.put(stored, section, rules)
   end
+
+  defp keep_side(%{"type" => _} = entry, name, %{} = sides) when not is_map_key(sides, name),
+    do: Map.delete(entry, "type")
+
+  defp keep_side(entry, _name, _sides), do: entry
 
   # A header ignore rule as `IgnoreRuleMatcher` and `PipelineTests` read
   # it: a map naming the header.

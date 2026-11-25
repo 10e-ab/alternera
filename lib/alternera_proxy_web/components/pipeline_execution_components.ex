@@ -51,6 +51,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.Components.RecordedCallerFields
+  alias AlterneraProxyWeb.Live.Hooks.SaveExecutionTestHook
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.XmlFormatter
@@ -1263,7 +1264,49 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       >
         <span class="hero-rectangle-group w-4 h-4 mr-2" /> View pipeline
       </.link>
+      <.save_test_button execution={@execution} class="alternera-btn alternera-btn-outline">
+        <span class="hero-document-plus w-4 h-4 mr-2" /> Save as test
+      </.save_test_button>
     </div>
+    """
+  end
+
+  @doc """
+  **Save as test** of an execution: a test of its pipeline from its
+  exchange, answered by `Live.Hooks.SaveExecutionTestHook` in whatever
+  LiveView draws it (the button sends its event untargeted). Not for an
+  execution with no exchange, or whose pipeline is not loaded (deleted
+  since). Its look is the caller's (`class`, the inner block): it sits in
+  stream rows, where the icon is a literal span (see CLAUDE.md's stream
+  carve-out). While the save runs (two test runs) a spinner takes the
+  icon's place (`alternera-busy`).
+  """
+  attr :execution, :map, required: true
+  attr :id, :string, default: nil
+  attr :class, :string, required: true
+  slot :inner_block, required: true
+
+  def save_test_button(assigns) do
+    ~H"""
+    <button
+      :if={@execution.exchange_id && loaded?(@execution.pipeline)}
+      type="button"
+      id={@id || "pipeline-execution-save-test-#{@execution.id}"}
+      phx-click={SaveExecutionTestHook.event()}
+      phx-value-exchange={@execution.exchange_id}
+      phx-value-pipeline={@execution.pipeline.id}
+      phx-value-tenant={Map.get(@execution, :tenant_id) || @execution.pipeline.tenant_id}
+      title="Make a test of this pipeline from this execution's exchange"
+      data-no-expand
+      class={["alternera-busy", @class]}
+    >
+      <%!-- A literal span rather than <.icon>: this sits in stream rows. --%>
+      <span
+        class="alternera-busy-spinner hero-arrow-path w-3.5 h-3.5 mr-1 animate-spin"
+        aria-hidden="true"
+      />
+      {render_slot(@inner_block)}
+    </button>
     """
   end
 
@@ -1601,29 +1644,38 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             title={execution_outside_title(@execution)}
           />
         </span>
-        <%!-- The pipeline: its flow, where it is edited, previewing this
+        <span class="ml-auto inline-flex items-center gap-1">
+          <.save_test_button
+            execution={@execution}
+            id={"#{@dom}-save-test"}
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
+          >
+            <.icon name="hero-document-plus" class="w-3.5 h-3.5 mr-1" /> Save as test
+          </.save_test_button>
+          <%!-- The pipeline: its flow, where it is edited, previewing this
              exchange; a Workbench tab with the Workbench on
              (`Workbench.PipelineFlowItem`), the flow page without. --%>
-        <.link
-          :if={loaded?(@execution.pipeline)}
-          id={"#{@dom}-pipeline"}
-          data-workbench-open={
-            FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
-              tab: :executions
-            )
-          }
-          navigate={
-            FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
-              tenant_id: @execution.pipeline.tenant_id,
-              tab: :executions
-            )
-          }
-          title="The pipeline, previewing this exchange"
-          aria-label={"Pipeline #{@execution.pipeline.name}"}
-          class="ml-auto inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
-        >
-          <.icon name="hero-rectangle-group" class="w-3.5 h-3.5" /> Pipeline
-        </.link>
+          <.link
+            :if={loaded?(@execution.pipeline)}
+            id={"#{@dom}-pipeline"}
+            data-workbench-open={
+              FlowComponents.workbench_key(@execution.pipeline.id, @execution.exchange_id,
+                tab: :executions
+              )
+            }
+            navigate={
+              FlowComponents.flow_path(@execution.pipeline.id, @execution.exchange_id,
+                tenant_id: @execution.pipeline.tenant_id,
+                tab: :executions
+              )
+            }
+            title="The pipeline, previewing this exchange"
+            aria-label={"Pipeline #{@execution.pipeline.name}"}
+            class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 rounded hover:bg-gray-100 dark:hover:bg-gray-800"
+          >
+            <.icon name="hero-rectangle-group" class="w-3.5 h-3.5" /> Pipeline
+          </.link>
+        </span>
       </header>
 
       <div id={"#{@dom}-request"} class="space-y-2">

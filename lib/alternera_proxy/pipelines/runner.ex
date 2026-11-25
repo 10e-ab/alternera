@@ -1179,9 +1179,24 @@ defmodule AlterneraProxy.Pipelines.Runner do
   and the runner's state (decisions, budgets) as `:pipeline_state`;
   `exchange/1` takes both off.
   """
+  # The request's keys the runner takes into the exchange (`exchange/1`)
+  # and never reads off the message: the prepared callees and the
+  # preview's and test run's recorded outputs and drafts.
+  @runner_only_request_keys [
+    :pipeline_call_targets,
+    :pipeline_recorded_outputs,
+    :pipeline_called_drafts
+  ]
+
   @spec run_request(pipeline(), map()) :: Result.t()
   def run_request(pipeline, request) do
     exchange = exchange(request)
+    # What only the runner reads, and reads off the exchange (`exchange/1`),
+    # stays off the message the steps get: a step in a task of its own
+    # copies its message, its view and the exchange's request, each of
+    # which would hold every prepared pipeline it may call. It goes back on
+    # the message for the next pipeline of the cascade.
+    {runner_only, request} = Map.split(request, @runner_only_request_keys)
     request = request |> Map.delete(:pipeline_state) |> index_header_names()
 
     frame =
@@ -1196,7 +1211,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     result = %Result{
       status: status,
-      message: unindexed(request),
+      message: request |> Map.merge(runner_only) |> unindexed(),
       directives: frame.directives,
       outcomes: Enum.reverse(frame.outcomes),
       exchange: %{
@@ -5845,6 +5860,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # limit, a step on a body over the inline threshold. A Request's task
     # on a small exchange is not; a Script's sandbox meters itself.
     meter = if heap, do: HeapPeak.start()
+    {args, relay} = relayed_calls(args, step, heap)
 
     task =
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
@@ -5862,7 +5878,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
          outcome, JsonDoc.take_built()}
       end)
 
-    yielded = Task.yield(task, wait) || Task.shutdown(task, :brutal_kill)
+    deadline = System.monotonic_time(:millisecond) + wait
+    {yielded, relay} = await_step(task, deadline, relay)
+    yielded = yielded || Task.shutdown(task, :brutal_kill)
+    flush_relayed(relay)
     HeapPeak.note(HeapPeak.stop(meter), heap && heap * :erlang.system_info(:wordsize))
 
     case yielded do
@@ -5882,7 +5901,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         HeapPeak.note(noted)
         BodyClaim.note(claimed)
         Enum.each(built, fn {kind, doc} -> JsonDoc.note_built(kind, doc) end)
-        result
+        adopt_relayed(result, relay)
 
       {:exit, :killed} when heap != nil ->
         bytes = heap * :erlang.system_info(:wordsize)
@@ -5908,6 +5927,52 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       nil ->
         {:error, "timeout", "the step was stopped after #{wait} ms"}
+    end
+  end
+
+  # `Task.yield/2` that also answers the step's relayed `pipeline.call`s
+  # (`relayed_calls/3`) until the step's time is up: `{yielded, relay}`,
+  # `yielded` as `Task.yield/2` gives it, `relay` with the state the calls
+  # left. A call that raises here takes the task down with it, and the
+  # step fails as one that raised.
+  defp await_step(%Task{ref: ref} = task, deadline, relay) do
+    relay_ref = if relay, do: elem(relay, 0)
+    left = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {^ref, result} ->
+        Process.demonitor(ref, [:flush])
+        {{:ok, result}, relay}
+
+      {:DOWN, ^ref, :process, _pid, reason} ->
+        {{:exit, reason}, relay}
+
+      {^relay_ref, :pipeline_call, from, target, time_left_ms} when relay_ref != nil ->
+        relay =
+          try do
+            serve_call(relay, from, target, time_left_ms)
+          catch
+            kind, reason ->
+              Task.shutdown(task, :brutal_kill)
+              :erlang.raise(kind, reason, __STACKTRACE__)
+          end
+
+        await_step(task, deadline, relay)
+    after
+      left -> {nil, relay}
+    end
+  end
+
+  # A call the task asked for after `await_step/3` stopped waiting, its
+  # time up: the task is gone and nobody answers it, so it leaves this
+  # process's mailbox, which may serve the connection for a long time.
+  defp flush_relayed(nil), do: :ok
+
+  defp flush_relayed({ref, _step, _state} = relay) do
+    receive do
+      {^ref, :pipeline_call, _from, _target, _time_left_ms} -> flush_relayed(relay)
+    after
+      0 -> :ok
     end
   end
 
@@ -9614,12 +9679,96 @@ defmodule AlterneraProxy.Pipelines.Runner do
        when construct in [:call, :for_each, :async],
        do: nil
 
+  #
+  # The handle holds the whole frame, so a step that runs in a task of its
+  # own gets a small one instead (`relayed_calls/3`): its calls come back
+  # to this process, which keeps the frame, and the task copies only the
+  # reply.
   defp call_handler(step, frame) do
     %{
       state: %{frame: frame, outs: [], called_us: 0, called_reductions: 0},
-      run: fn target, state, time_left_ms -> lua_call(step, target, state, time_left_ms) end
+      run: fn target, state, time_left_ms ->
+        {reply, state} = lua_call(step, target, state, time_left_ms)
+        {read_call_reply(reply), state}
+      end
     }
   end
+
+  # A step running in a task (`invoke_in_task/5`) with a `pipeline.call`
+  # handle: the handle it gets names this process instead of holding the
+  # frame, which the task would otherwise copy whole (every earlier step's
+  # outcome and value, the prepared pipelines it may call) for a call most
+  # steps never make. `{args, relay}`: `relay` is what `serve_call/4` runs
+  # a relayed call on, nil when the step has no handle.
+  #
+  # A step under a heap limit keeps its whole handle: the pipelines it
+  # calls then run in its task, inside the limit. Its body is over the
+  # inline threshold, so the frame it copies is the smaller cost.
+  defp relayed_calls(args, _step, heap) when heap != nil, do: {args, nil}
+
+  defp relayed_calls(
+         [message, opts, %{call_pipeline: %{state: %{frame: _}} = handle} = context],
+         step,
+         nil
+       ) do
+    ref = make_ref()
+    owner = self()
+
+    relayed = %{
+      state: %{relay: ref, owner: owner},
+      run: fn target, state, time_left_ms -> relay_call(target, state, time_left_ms) end
+    }
+
+    {[message, opts, %{context | call_pipeline: relayed}], {ref, step, handle.state}}
+  end
+
+  defp relayed_calls(args, _step, nil), do: {args, nil}
+
+  # In the step's task: the call runs in the process that started the task,
+  # and the reply's body is read here, where the step runs, so that process
+  # never loads a spooled body (`read_call_reply/1`).
+  defp relay_call(target, %{relay: ref, owner: owner} = state, time_left_ms) do
+    monitor = Process.monitor(owner)
+    send(owner, {ref, :pipeline_call, self(), target, time_left_ms})
+
+    receive do
+      {^ref, :pipeline_called, reply} ->
+        Process.demonitor(monitor, [:flush])
+        {read_call_reply(reply), state}
+
+      {:DOWN, ^monitor, :process, _pid, reason} ->
+        Logger.error(
+          "A pipeline.call's runner exited before the call answered: " <>
+            inspect(reason, limit: 5)
+        )
+
+        {{:error, "crashed", "the step's runner exited during pipeline.call"}, state}
+    end
+  end
+
+  # In the runner, while the task waits on it: the call runs on the frame
+  # this process kept, and only the reply goes back.
+  defp serve_call({ref, step, state}, from, target, time_left_ms) do
+    {reply, state} = lua_call(step, target, state, time_left_ms)
+    send(from, {ref, :pipeline_called, reply})
+    {ref, step, state}
+  end
+
+  # The state the step's calls left, in place of the relayed handle's state
+  # the plugin handed back in its extras (`adopt_calls/2`).
+  defp adopt_relayed(result, nil), do: result
+
+  defp adopt_relayed(result, {ref, _step, state}) when is_tuple(result) do
+    result
+    |> Tuple.to_list()
+    |> Enum.map(fn
+      %{calls_state: %{relay: ^ref}} = extras -> %{extras | calls_state: state}
+      other -> other
+    end)
+    |> List.to_tuple()
+  end
+
+  defp adopt_relayed(result, _relay), do: result
 
   defp lua_call(step, {target, inputs}, %{frame: frame} = state, time_left_ms) do
     reductions = Reductions.now()
@@ -9705,17 +9854,22 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp call_view(%{phase: phase} = frame) when phase in [:request, :response],
     do: %{view: head_view(frame, frame.msg), current: frame.msg}
 
-  # Read here: the caller is a script, in the process its step runs in
-  # (`invoke/4`).
+  # A body phase's reply holds the body unread: `read_call_reply/1` reads
+  # it in the process the step runs in, the step's task when the call was
+  # relayed (`relay_call/3`).
   defp call_view(frame) do
     body = frame.body || {:inline, <<>>}
-
-    %{
-      view: materialize_view(body_view(frame, body), %{}, nil, nil),
-      current: Body.read(body),
-      content_type: frame.content_type
-    }
+    %{unread: {body_view(frame, body), body}, content_type: frame.content_type}
   end
+
+  defp read_call_reply({:ok, %{unread: {view, body}} = reply}) do
+    {:ok,
+     reply
+     |> Map.delete(:unread)
+     |> Map.merge(%{view: materialize_view(view, %{}, nil, nil), current: Body.read(body)})}
+  end
+
+  defp read_call_reply(reply), do: reply
 
   # The frame after the pipelines a script called, the step's own result
   # applied on it; their outcomes nest under the step.
@@ -9726,6 +9880,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
          }
        ),
        do: {called, {Enum.reverse(outs), us, reductions}}
+
+  # A relayed handle the runner did not swap for the state it kept
+  # (`adopt_relayed/2`): the calls happened, but their frame is not here.
+  defp adopt_calls(frame, %{calls_state: %{relay: _ref}}) do
+    Logger.error(
+      "A pipeline step handed back a relayed calls state the runner did not swap; " <>
+        "it goes on from the exchange before its pipeline.calls"
+    )
+
+    {frame, nil}
+  end
 
   defp adopt_calls(frame, _extras), do: {frame, nil}
 

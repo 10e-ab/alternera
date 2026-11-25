@@ -1342,22 +1342,7 @@ defmodule AlterneraProxy.Testing.IgnoreRuleMatcher do
           Map.put(header_rules, "ignored_patterns", current_patterns ++ [new_pattern])
 
         rule["name"] != nil ->
-          current_ignored = Map.get(header_rules, "ignored", [])
-
-          already_ignored =
-            Enum.any?(current_ignored, fn r -> r["name"] == rule["name"] end)
-
-          if already_ignored do
-            header_rules
-          else
-            new_ignored = %{
-              "name" => rule["name"],
-              "change_types" => rule["change_types"] || ["added", "removed", "changed"],
-              "reason" => rule["reason"] || "User ignored"
-            }
-
-            Map.put(header_rules, "ignored", current_ignored ++ [new_ignored])
-          end
+          add_named_header_rule(header_rules, rule)
 
         true ->
           header_rules
@@ -1365,6 +1350,42 @@ defmodule AlterneraProxy.Testing.IgnoreRuleMatcher do
 
     Map.put(rules, "headers", updated_headers)
   end
+
+  # A rule naming one header. A rule of that name for one side only
+  # (`"type"`, an every-run rule `PipelineTests` adds on save) and a new one
+  # for another side or both: it now covers both. Any other rule of that
+  # name: already ignored.
+  defp add_named_header_rule(header_rules, rule) do
+    current_ignored = Map.get(header_rules, "ignored", [])
+
+    same_name = Enum.filter(current_ignored, &(&1["name"] == rule["name"]))
+
+    cond do
+      same_name != [] and Enum.all?(same_name, &one_sided?(&1, rule["type"])) ->
+        widened =
+          Enum.map(current_ignored, fn r ->
+            if r["name"] == rule["name"], do: Map.delete(r, "type"), else: r
+          end)
+
+        Map.put(header_rules, "ignored", Enum.uniq(widened))
+
+      same_name != [] ->
+        header_rules
+
+      true ->
+        new_ignored = %{
+          "name" => rule["name"],
+          "change_types" => rule["change_types"] || ["added", "removed", "changed"],
+          "reason" => rule["reason"] || "User ignored"
+        }
+
+        Map.put(header_rules, "ignored", current_ignored ++ [new_ignored])
+    end
+  end
+
+  # Whether `existing` covers only a side `type` (nil: both) does not.
+  defp one_sided?(%{"type" => side}, type) when is_binary(side), do: side != type
+  defp one_sided?(_existing, _type), do: false
 
   defp add_status_ignore_rule(rules, rule) do
     status_rules = Map.get(rules, "status_code", %{})

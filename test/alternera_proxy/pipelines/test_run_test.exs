@@ -629,6 +629,20 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       assert [%{id: "return"} | _] = result.observed.pipeline_steps["helper"]
     end
 
+    # The owner's own stubs are read off the owner the run prepared for its
+    # caller (`TestRun`'s `call_owner/2`), not off a second preparation.
+    test "a Request step of the owner is answered from its stub; nothing is sent",
+         %{tenant: t, proxy_user: user} do
+      pipelines = [helper([token_step(user), returning("${var.token.access_token}")])]
+      stub = "token" |> call_stub(0, ~s({"access_token":"t1"})) |> Map.put(:pipeline_id, "helper")
+
+      result = run(call_test(%{"item_number" => "1"}, %{calls: [stub]}), pipelines, t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert %{outcome: :returned, result: "t1"} = result.observed.call
+      refute_received {:called, _}
+    end
+
     test "a call that returns nothing returned nil, not the harness's error answer", %{
       tenant: t
     } do
@@ -966,10 +980,33 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       again = run(test_case(), pipelines, t)
 
       # The steps' outcomes, flat and by pipeline, carry their timings.
-      assert Map.drop(again, [:duration_us])
+      assert Map.drop(again, [:duration_us, :timings])
              |> Map.update!(:observed, &Map.drop(&1, [:steps, :pipeline_steps])) ==
-               Map.drop(first, [:duration_us])
+               Map.drop(first, [:duration_us, :timings])
                |> Map.update!(:observed, &Map.drop(&1, [:steps, :pipeline_steps]))
     end
+  end
+
+  test "a run says where its time went", %{tenant: t} do
+    pipelines = [pipeline("endpoint", %{after: [set_header("tag", "X-Part", "1")]})]
+
+    result = run(test_case(), pipelines, t)
+
+    assert result.outcome == :passed
+
+    assert %{
+             setup_us: setup,
+             match_us: match,
+             prepare_us: prepare,
+             request_us: request,
+             request_body_us: request_body,
+             response_us: response,
+             collect_us: collect,
+             assert_us: compare
+           } = result.timings
+
+    phases = [setup, match, prepare, request, request_body, response, collect, compare]
+    assert Enum.all?(phases, &(is_integer(&1) and &1 >= 0))
+    assert Enum.sum(phases) <= result.duration_us
   end
 end

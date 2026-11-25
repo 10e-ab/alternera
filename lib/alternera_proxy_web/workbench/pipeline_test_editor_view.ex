@@ -930,11 +930,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         <.ignore_list
           id={@dom_prefix <> "pte-ignored-headers"}
           title="Ignored headers"
-          hint="Header names left out of every header comparison, request and response."
+          hint="Header names left out of every header comparison, request and response, unless marked as one side only."
           name="ignored_headers"
           list="ignored_headers"
           placeholder="date"
           items={@draft["ignored_headers"] || []}
+          sides={@draft["ignored_header_sides"] || %{}}
           read_only={@read_only}
           target={@target}
         />
@@ -961,6 +962,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   attr :list, :string, required: true
   attr :placeholder, :string, required: true
   attr :items, :list, required: true
+  # Header rules for one side only, by name (`PipelineTestDraft`'s
+  # `ignored_header_sides`): each says so, with Both sides to widen it.
+  attr :sides, :map, default: %{}
   attr :read_only, :boolean, required: true
   attr :target, :any, required: true
 
@@ -984,6 +988,26 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             phx-debounce="300"
             class="alternera-input-sm min-w-0 flex-1 font-mono"
           />
+          <span
+            :if={side = @sides[item]}
+            id={"#{@id}-#{index}-side"}
+            title="Found changing on every run when the test was saved, on this side only: the other side's header of this name is still checked"
+            class="shrink-0 text-xs text-gray-500 dark:text-gray-300"
+          >
+            {if side == "request_header", do: "request only", else: "response only"}
+          </span>
+          <button
+            :if={@sides[item] && not @read_only}
+            type="button"
+            id={"#{@id}-#{index}-both-sides"}
+            phx-click="ignore_both_sides"
+            phx-value-name={item}
+            phx-target={@target}
+            title="Ignore this header on the request and the response"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
+          >
+            Both sides
+          </button>
           <button
             :if={not @read_only}
             type="button"

@@ -4083,6 +4083,10 @@ editing**, **Discard and close**, **Close and keep the draft** or **Save
 and close** (a new pipeline: the first two). On the flow page the
 browser asks before you leave.
 
+With a step picked on **Configuration**, the right panel has two tabs,
+**Pipeline** (the pipeline's settings, as a click on the Pipeline card
+shows them) and the step's details.
+
 In edit mode:
 
 - The pipeline's settings are fields, as in the editor's **Details**:

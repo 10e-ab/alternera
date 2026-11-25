@@ -30,6 +30,7 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   alias AlterneraProxy.SystemActor
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
   alias AlterneraProxy.Testing.AssertionSchemas
+  alias AlterneraProxy.Testing.IgnoreRuleMatcher
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTestResult
@@ -82,8 +83,11 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
   @doc """
   Saves a test from built `params` (`PipelineTestFromExchange.build/4`'s):
-  the snapshot run, the redaction flags, the record. Capture saves through
-  it too. Options: `:name`, `:labels`, `:capture_test_id`.
+  the snapshot run, the ignore rules for what changes on every run
+  (a second run, `unstable_rules/5`), the redaction flags, the record. Capture saves through
+  it too, without the second run: capture saves from live traffic, where a
+  second run per exchange would double its cost. Options: `:name`, `:labels`,
+  `:capture_test_id`.
   """
   @spec save(map(), String.t(), term(), String.t(), keyword()) ::
           {:ok, PipelineTest.t()} | {:error, String.t()}
@@ -92,6 +96,8 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     test = run_input(params, owner_id)
 
     with {:ok, observed} <- snapshot_run(test, pipelines, tenant_id) do
+      expectations = Compare.snapshot(observed)
+
       attrs = %{
         pipeline_id: owner_id,
         name: Keyword.get(opts, :name) || params.name,
@@ -102,7 +108,12 @@ defmodule AlterneraProxy.Testing.PipelineTests do
         input_body_size: Map.get(params, :input_body_size),
         input_digest: params.input_digest,
         source_exchange_id: params.source_exchange_id,
-        expectations: Compare.snapshot(observed),
+        expectations: expectations,
+        ignored_diff_patterns:
+          if(Keyword.get(opts, :capture_test_id),
+            do: nil,
+            else: unstable_rules(test, expectations, owner_id, pipelines, tenant_id)
+          ),
         redaction_flags: redaction_flags(test, observed, pipelines, tenant_id),
         stubs: Enum.map(params.stubs, &plain_stub/1)
       }
@@ -122,6 +133,77 @@ defmodule AlterneraProxy.Testing.PipelineTests do
       end
     end
   end
+
+  @unstable "Changes on every run (found when the test was saved)"
+
+  # The values the pipelines make anew on every run (a generated request
+  # id, a timestamp, a random token), as the test's ignore rules: the test
+  # runs a second time against the expectations its first run gave, and
+  # each header or JSON body path that differs is what Ignore in the review
+  # would offer for that failure (`ignorable/2`). A test saved without them
+  # failed on its first run. Any other difference (a status, the URL) is
+  # left to fail: the pipeline does not answer alike twice. Nil when
+  # nothing differs.
+  #
+  # A header rule names the side that differed (`"type"`, request_header or
+  # response_header; `ignored_header?/2`), so a request header made anew
+  # on every run leaves a stable response header of the same name checked.
+  # A header that differed on both sides gets one rule for both.
+  defp unstable_rules(test, expectations, owner_id, pipelines, tenant_id) do
+    ignore_fields = TestExecutor.tenant_assertion_ignore_patterns(tenant_id)
+
+    again =
+      test
+      |> Map.merge(%{expectations: expectations, ignore_fields: ignore_fields})
+      |> TestRun.run(pipelines, tenant_id: tenant_id)
+
+    case again do
+      %{outcome: :failed, detail: %{failed: [_ | _] = failures}} ->
+        draft = %PipelineTest{
+          pipeline_id: owner_id,
+          tenant_id: tenant_id,
+          expectations: expectations,
+          ignored_diff_patterns: nil
+        }
+
+        {headers, bodies} =
+          failures
+          |> Enum.flat_map(&ignorable(draft, &1))
+          |> Enum.uniq()
+          |> Enum.split_with(&match?({:header, _type, _name}, &1))
+
+        headers
+        |> Enum.group_by(fn {:header, _type, name} -> String.downcase(name) end)
+        |> Enum.map(fn {_key, [{:header, type, name} | _] = sides} ->
+          {:header, if(length(sides) == 1, do: type), name}
+        end)
+        |> Enum.concat(bodies)
+        |> Enum.reduce(nil, &add_unstable_rule/2)
+
+      _alike ->
+        nil
+    end
+  end
+
+  # A typed header rule goes in by hand: `IgnoreRuleMatcher.add_ignore_rule/3`
+  # keeps only a rule's name, change types and reason.
+  defp add_unstable_rule({:header, type, name}, rules) do
+    rules = rules || %{}
+    headers = Map.get(rules, "headers", %{})
+
+    rule =
+      %{"name" => name, "change_types" => ["added", "removed", "changed"], "reason" => @unstable}
+      |> then(&if(type, do: Map.put(&1, "type", type), else: &1))
+
+    Map.put(rules, "headers", Map.update(headers, "ignored", [rule], &(&1 ++ [rule])))
+  end
+
+  defp add_unstable_rule({:body, _type, path}, rules),
+    do:
+      IgnoreRuleMatcher.add_ignore_rule(%{ignored_diff_patterns: rules}, "body", %{
+        "path" => path,
+        "reason" => @unstable
+      })
 
   @doc """
   Refreshes `test` from built `params` (capture's UPDATE, spec 067 FR-052):
@@ -414,15 +496,20 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     }
   end
 
-  # The header names the test's ignore rules leave out (Ignore this field on
-  # a header, spec 067 S5), lower-cased.
+  # The headers the test's ignore rules leave out (Ignore this field on
+  # a header, spec 067 S5), as `{type, name}` with the name lower-cased: a
+  # rule's `"type"` (request_header or response_header, an "every run" rule
+  # from `unstable_rules/5`) limits it to that side, nil is both sides.
   # A rule without a text name (hand-edited or imported) names no header.
   defp ignored_headers(test) do
-    for %{"name" => name} when is_binary(name) <-
+    for %{"name" => name} = rule when is_binary(name) <-
           get_in(test.ignored_diff_patterns || %{}, ["headers", "ignored"]) || [],
         into: MapSet.new(),
-        do: String.downcase(name)
+        do: {header_rule_type(rule["type"]), String.downcase(name)}
   end
+
+  defp header_rule_type(type) when type in ["request_header", "response_header"], do: type
+  defp header_rule_type(_both), do: nil
 
   # The expectations without the header assertions on an ignored header,
   # in every group.
@@ -444,7 +531,9 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
   defp ignored_header?(%{"type" => type, "header_name" => name}, ignored)
        when type in ["request_header", "response_header"] and is_binary(name),
-       do: MapSet.member?(ignored, String.downcase(name))
+       do:
+         MapSet.member?(ignored, {nil, String.downcase(name)}) or
+           MapSet.member?(ignored, {type, String.downcase(name)})
 
   defp ignored_header?(_assertion, _ignored), do: false
 
@@ -1291,7 +1380,8 @@ defmodule AlterneraProxy.Testing.PipelineTests do
           assertion_results: plain(result.assertion_results),
           observed:
             plain(result.observed && Map.drop(result.observed, [:steps, :pipeline_steps])),
-          duration_us: result.duration_us
+          duration_us: result.duration_us,
+          timings: plain(Map.get(result, :timings))
         }
       end)
 
@@ -1362,7 +1452,8 @@ defmodule AlterneraProxy.Testing.PipelineTests do
 
   @doc """
   The latest stored result of each test of `pipeline_ids`, by test id:
-  what a pipeline's badge shows (FR-040).
+  what a pipeline's badge shows (FR-040), with how long it took
+  (`duration_us`, `timings` under string keys).
   """
   @spec latest_results([String.t()], String.t()) :: %{String.t() => map()}
   def latest_results([], _tenant_id), do: %{}
@@ -1370,7 +1461,7 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   def latest_results(pipeline_ids, tenant_id) do
     sql = """
     SELECT DISTINCT ON (pipeline_test_id) pipeline_test_id, pipeline_id, outcome, id, inserted_at,
-           pipeline_version_id
+           pipeline_version_id, duration_us, timings
     FROM pipeline_test_results
     WHERE tenant_id = $1 AND pipeline_id = ANY($2)
     ORDER BY pipeline_test_id, id DESC
@@ -1379,14 +1470,16 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     with {:ok, tenant} <- Ecto.UUID.dump(tenant_id),
          {:ok, ids} <- dump_all(pipeline_ids),
          {:ok, %{rows: rows}} <- AlterneraProxy.Repo.query(sql, [tenant, ids]) do
-      Map.new(rows, fn [test_id, pipeline_id, outcome, id, inserted_at, version_id] ->
+      Map.new(rows, fn [test_id, pipeline_id, outcome, id, inserted_at, version_id, us, timings] ->
         {Ecto.UUID.cast!(test_id),
          %{
            pipeline_id: Ecto.UUID.cast!(pipeline_id),
            outcome: Map.get(@outcomes, outcome, :error),
            id: Ecto.UUID.cast!(id),
            inserted_at: inserted_at,
-           pipeline_version_id: version_id && Ecto.UUID.cast!(version_id)
+           pipeline_version_id: version_id && Ecto.UUID.cast!(version_id),
+           duration_us: us,
+           timings: timings
          }}
       end)
     else
@@ -1658,6 +1751,7 @@ defmodule AlterneraProxy.Testing.PipelineTests do
             id: result.id,
             outcome: result.outcome,
             run_at: result.inserted_at,
+            duration_us: result.duration_us,
             pipeline_version_id: result.pipeline_version_id,
             version: ordinal,
             version_saved_at: saved_at

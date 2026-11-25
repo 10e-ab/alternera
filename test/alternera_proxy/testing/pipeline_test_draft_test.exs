@@ -409,4 +409,48 @@ defmodule AlterneraProxy.Testing.PipelineTestDraftTest do
              "body" => %{"ignored_field_patterns" => [%{"path" => "$.id"}]}
            } = updated.ignored_diff_patterns
   end
+
+  describe "a one-sided header ignore rule" do
+    defp with_one_sided_rule do
+      struct(PipelineTest, %{
+        name: "t",
+        enabled: true,
+        labels: %{},
+        input: %{"method" => "GET", "url" => "http://parts.example/", "headers" => %{}},
+        stubs: [],
+        store_seed: [],
+        expectations: %{
+          "combinator" => "and",
+          "assertions" => [%{"id" => "s", "type" => "status_code", "value" => 200}],
+          "groups" => []
+        },
+        ignored_diff_patterns: %{
+          "headers" => %{
+            "ignored" => [
+              %{"name" => "x-request-id", "type" => "response_header", "reason" => "every run"}
+            ]
+          }
+        }
+      })
+    end
+
+    test "the draft names its side, and saving keeps it" do
+      test = with_one_sided_rule()
+      draft = PipelineTestDraft.from_test(test)
+
+      assert draft["ignored_header_sides"] == %{"x-request-id" => "response_header"}
+      assert {:ok, saved} = PipelineTestDraft.to_test(draft, Ecto.UUID.generate(), test)
+      assert [%{"type" => "response_header"}] = saved.ignored_diff_patterns["headers"]["ignored"]
+    end
+
+    test "Both sides (the side dropped from the draft) widens it" do
+      test = with_one_sided_rule()
+      draft = test |> PipelineTestDraft.from_test() |> Map.put("ignored_header_sides", %{})
+
+      assert {:ok, saved} = PipelineTestDraft.to_test(draft, Ecto.UUID.generate(), test)
+      assert [rule] = saved.ignored_diff_patterns["headers"]["ignored"]
+      refute Map.has_key?(rule, "type")
+      assert rule["reason"] == "every run"
+    end
+  end
 end

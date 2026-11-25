@@ -47,8 +47,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       entries switch and Clear cached responses, shown when the pipeline
       has a response cache (`FlowState.toggle_ignore_cache/1`,
       `FlowState.clear_response_caches/1`); each runs the dry run again.
-    * `flow_test_pick` (`id`) and `flow_tests_run`: the
-      Tests mode (`FlowTests`); the host starts the run.
+    * `flow_pipeline_panel` (`tab`): Configuration's Pipeline tab beside a
+      pick (`FlowState.show_pipeline_panel/3`).
+    * `flow_test_pick` (`id`), `flow_test_panel` (`tab`) and
+      `flow_tests_run`: the Tests mode (`FlowTests`); the host starts the
+      run.
     * `flow_execution_pick`, `flow_execution_connect` and
       `flow_execution_replay` (`exchange`; for the last, none is the heading's
       Send request, `FlowExecutions.replay/3`, whose chooser sends
@@ -107,7 +110,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              flow_execution_range flow_execution_step flow_execution_dates flow_execution_page flow_execution_refresh
              flow_execution_mode flow_execution_preview
              replay_picker_close replay_picker_pick replay_picker_example replay_picker_new
-             flow_history_page flow_tests_page
+             flow_history_page flow_tests_page flow_test_panel flow_pipeline_panel
              add_parameter remove_parameter
              declare_parameters parameter_change add_context remove_context context_change
              add_node_condition flow_container flow_set_part flow_set_cache flow_set_guard
@@ -703,6 +706,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       do: FlowState.set_preview_source(state, Atom.to_string(choice), user)
 
   def handle("run_preview", _params, state, _user), do: state
+
+  def handle("flow_pipeline_panel", %{"tab" => panel}, state, user),
+    do: FlowState.show_pipeline_panel(state, panel, user)
+
+  def handle("flow_test_panel", %{"tab" => panel}, state, _user),
+    do: FlowTests.show_panel(state, panel)
 
   def handle("flow_test_pick", %{"id" => id}, state, user) when is_binary(id),
     do: FlowTestEditing.pick(state, id, user)

@@ -2869,14 +2869,29 @@ three ways. Script stops itself: its sandbox's wall clock is
 `run_in_task?` flag is true (Request, through `run_in_task: true`), a body step over the inline
 threshold and a step on a file-backed body are called in a task of their
 own (`invoke/4` → `invoke_in_task/5`: `Task.Supervisor.async_nolink/4`
-under `AlterneraProxy.TaskSupervisor`, awaited with `Task.yield/2` for
-`time_left_ms`, then `Task.shutdown(task, :brutal_kill)`): a task still
+under `AlterneraProxy.TaskSupervisor`, awaited for `time_left_ms` by
+`await_step/3`, which waits as `Task.yield/2` does and answers the step's
+relayed `pipeline.call`s meanwhile, then `Task.shutdown(task,
+:brutal_kill)`): a task still
 running then fails the step with `timeout`, one that exits with
 `crashed`, and what the task held, a Request step's socket, closes with
 it; the task's `$callers` names the process that runs the decision. In
 both of those the timeout is an ordinary step failure: the step's policy,
 a try's catch and On error apply. Call and For each stop between the
 steps they run, whose budget is capped at the step's time left.
+
+A task copies what its step is given: the message, the options and the
+context, the view and `exchange_request` in it. Two things the runner
+keeps out of that copy. The request's runner-only keys
+(`:pipeline_call_targets`, `:pipeline_recorded_outputs`,
+`:pipeline_called_drafts`, every prepared pipeline a call may reach and a
+preview's or test run's recorded outputs) are taken off the message for
+the walk in `run_request/2`, read from the exchange (`exchange/1`) as
+before, and put back on the result's message for the next pipeline of the
+cascade. And the `pipeline.call` handle, which holds the whole frame, is
+swapped for a relayed one (`relayed_calls/3`, below). Before both, each
+Request step of a pipeline test's called pipeline copied 7 to 20 MB,
+growing with every step before it.
 
 Every other plugin runs inline in the process that runs the decision,
 under `Pipelines.StepWatchdog` (`invoke_watched/4`): before the call the
@@ -3194,6 +3209,31 @@ error type, except that a callee that spent a budget capped at the step's
 time left reports `timeout`, the step's, not `deadline`
 (`call_failure_type/2`), whichever of the two clocks fires first.
 
+A step that runs in a task of its own (the JavaScript and Lua 5.4 steps,
+`run_in_task: true`, and a step on a file-backed body) does not get the
+frame: `relayed_calls/3` gives its context a handle that holds
+only a reference and the runner's pid. Its `call/3` sends
+`{ref, :pipeline_call, task, target, time_left_ms}` to the runner and
+waits; the runner, waiting on the task in `await_step/3`, runs the call on
+the frame it kept (`serve_call/4`, the same `lua_call/4` an inline step's
+handler runs) and replies `{ref, :pipeline_called, reply}`. A body phase's
+reply carries its body unread, and the task reads it
+(`read_call_reply/1`), so the runner's process never loads a spooled
+body. The handle the plugin hands back as `:calls_state` is swapped for
+the state the runner kept (`adopt_relayed/2`). A call that raises in the
+runner kills the task and fails the step as a raise does; a runner that
+exits before it replies fails the call `crashed`, logged. A call asked for
+after the runner stopped waiting is dropped from its mailbox
+(`flush_relayed/1`), and a relayed state the runner did not swap back is
+logged and its calls' frame left behind (`adopt_calls/2`).
+
+A relayed call's callee runs as an inline step's does, in the runner's
+process: its steps are bounded by their own time left (capped at the
+calling step's) and, inline, by `Pipelines.StepWatchdog`, not by the
+calling step's task. A step under a heap limit (a body over the inline
+threshold) is not relayed: it keeps the whole handle, and its calls run in
+its task, inside the limit, where the frame it copies is the smaller cost.
+
 `Pipelines.Changes.RefuseDeleteWhileCalled` refuses to destroy a pipeline
 a `call` step of another pipeline of the tenant names, at any depth of
 any section, or a Script step's `pipeline.call` names with a literal
@@ -3324,7 +3364,7 @@ callee did to the message is dropped. The step is `:started` with
 a minted `exchange_id`; a failure inside goes into the summary as
 `run_error` and does not fail the step. Neither a proxy user nor a slot
 is needed. A test's call stub reaches a Request step inside an inline
-scope because `ApiActions.output_from_call/5` looks for the step's
+scope because `ApiActions.output_from_call/6` looks for the step's
 prepared settings among the inline callees' steps too
 (`with_inline_steps/1`).
 
@@ -3932,12 +3972,20 @@ way. The request carries:
   (`CallTargets.lazy_by_id_and_name/2`).
 
 *Call stubs.* Each stub is turned into the output its step takes, as
-"Use the recorded call" does (`ApiActions.output_from_call/5`,
+"Use the recorded call" does (`ApiActions.output_from_call/6`,
 `replay_recorded/2`). The replay takes the step's opts from the pipeline
 as `Runner.prepare/2` prepares it, so the step has the direction its
 place gives it: a Request step that is an Implementation's own writes the
 response through its To rows, which its settings prepared with no place
-are refused for. A stub the replay cannot use fails the run before it
+are refused for. A stub's pipeline is prepared once for all its stubs
+(`ApiActions.prepared_steps/1`). A call test's owner is the one the run
+prepares for its caller (`TestRun`'s `call_owner/2`, with the newest
+schemas the caller runs it with), and an enabled one is taken from the
+run's callees (`CallTargets.find/3`), so the call that later reaches it
+finds it already prepared: preparing it per stub and again for the call
+was most of a run's time for a pipeline whose steps make several calls,
+and preparing a call test's owner twice was half its setup.
+A stub the replay cannot use fails the run before it
 starts, as `no_stub_for_call` naming the step. A test run holds them
 as a list per step, one per call in order. Each run of the step takes the next (`call_ordinals`,
 which ride the runner's state across phases). A step with none left
@@ -3971,6 +4019,23 @@ re-frame it (`reframed/2`).
   are listed; `store_writes_cut` names a store past that, and a warning
   is logged;
 * the calls the Request steps' dry runs describe.
+
+The result also says where the run's time went (`timings`, the
+`TestRun.timings/0` type, stored in `pipeline_test_results.timings` beside
+`duration_us`), in microseconds measured in the run's task: `setup_us`
+(the seed, the call stubs and the pipelines they belong to, prepared
+there for the whole run, the request), then the cascade's own split from
+`Evaluator.run_cascade_timed/3` (`match_us` matching every pipeline tried,
+`prepare_us` preparing the ones that matched, `request_us` their request
+head phase), `request_body_us` (the request body phase, where a flow whose
+steps read the body runs them), `response_us` (the upstream stub and the
+response head and body phases; a callee no stub names is prepared
+lazily and counts in the phase that first calls it), `collect_us` (`with_call/3` and
+`with_store_writes/3`, reading back the call's answer and the private
+store) and `assert_us`
+(`TestRun.Compare`). A run that failed while setting up has `setup_us`
+alone; one killed at its cap or crashed has none. `duration_us` exceeds the
+sum by the run's own cost: the task, the private store dropped.
 
 The outcome is one of these:
 
@@ -4071,7 +4136,7 @@ step and `ordinal`). They are kept out of `Testing.Test` on purpose:
 `TestMatcher` reads every Test type except probes into live matching,
 and no live read path touches the stubs' table. A stub keeps a recorded
 exchange's request and response column names, so
-`ApiActions.output_from_call/5` replays it, and the staleness code can
+`ApiActions.output_from_call/6` replays it, and the staleness code can
 diff it as it diffs a mock. Bodies are copied into the stub, never
 referenced, since an exchange's body file follows the exchange's
 retention. Foreign keys delete a pipeline's tests, and a test's stubs,
@@ -4114,6 +4179,19 @@ body that no longer hashes to it clears the mark. The staleness check
 skips a cut answer (`StubView.checkable?/1`). `Testing.PipelineTests.save/5` runs the test once
 on the saved pipelines and stores `Compare.snapshot/1` of that run as the
 expectations; a run that does not pass refuses the save, saying why.
+It then runs the test a second time against those expectations
+(`unstable_rules/5`): each failure there is a value the pipelines make
+anew on every run (a `${request_id}` header, a timestamp), and what
+`ignorable/2` offers for it (the header's name, the JSON body paths that
+differ) goes into the test's `ignored_diff_patterns` with the reason
+"Changes on every run". A header rule carries the side that differed
+(`"type"`, `request_header` or `response_header`), which
+`ignored_header?/2` honours, so a stable header of the same name on the
+other side stays checked; a header that differed on both sides gets one
+rule without a type, as a rule from the review's Ignore has. Any other
+difference (a status, the URL) is left in the expectations. A save
+therefore costs two runs; a capture save (`:capture_test_id`) skips the
+second, since capture saves from live traffic.
 Each request header recorded as `[REDACTED]` is run once more with
 another value in its place. When anything but that header itself
 changes, the header goes in `redaction_flags`, for the author to replace
@@ -7013,15 +7091,19 @@ of the active release makes every name missing rather than serve a body
 nobody released. A preview aimed at a ready release still reads the
 newest bodies.
 
-`lookup/2` reads per name, as a single step's preparation needs. A whole
+`lookup/2` reads per name, and under release control it reads the active
+release's pins on each name it is asked for, not when it is made. A whole
 list's preparation (`Engine`'s list and candidates, the compiler) reads
-ahead instead, through `SchemaRegistry.with_snapshot/3`: on the first name
+ahead instead, and so does every pipeline prepared on its own
+(`Runner.Prepare.prepare/2` and `prepare_pipeline/2` without a lookup
+given: a pipeline test's matched pipelines and callees, a preview's),
+through `SchemaRegistry.with_snapshot/3`: on the first name
 any step, parameter or definition of the list asks for, it reads every
 stored body, or every pinned revision's, in one query, and answers from
 that. A list that names no schema reads none. What it read sits in an ETS
 table the caller owns, one row per name, so a lookup copies one body and
 the read runs in the caller's process (its transaction, and in tests its
-sandbox); the table is deleted when the list is prepared, and a lookup
+sandbox); the table is deleted when the list or pipeline is prepared, and a lookup
 kept past that answers every name missing, with an error logged.
 `Runner.Prepare`
 takes the lookup as `identity.schema_lookup` in place of a lookup per

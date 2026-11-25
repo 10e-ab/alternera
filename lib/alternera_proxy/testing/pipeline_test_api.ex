@@ -465,6 +465,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
       pipeline_id: row.pipeline_id,
       outcome: row.outcome,
       duration_us: row.duration_us,
+      timings: row.timings,
       failures: Enum.map(List.wrap(detail["failed"]), &shown_failure(&1, hiding)),
       detail: Map.drop(detail, ["failed"])
     }
@@ -700,6 +701,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
       name: test.name,
       outcome: result.outcome,
       duration_us: Map.get(result, :duration_us),
+      timings: Map.get(result, :timings),
       failures: Enum.map(List.wrap(detail[:failed]), &shown_failure(&1, hiding)),
       detail: detail |> Map.drop([:failed]) |> plain()
     }

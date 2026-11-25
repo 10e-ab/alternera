@@ -172,6 +172,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           unseen_draft?: boolean(),
           view_only?: boolean(),
           details_tab: :configuration | :tests | :executions | :history,
+          pipeline_panel: :selection | :pipeline,
           tests: FlowTests.t() | nil,
           executions: FlowExecutions.t() | nil,
           executions_window: FlowExecutions.window(),
@@ -571,6 +572,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       draft: draft && Map.delete(draft, :document),
       unseen_draft?: not historical? and unseen_draft?(read, pipeline),
       details_tab: :configuration,
+      # Configuration with a step picked: its details or the pipeline's
+      # (`show_pipeline_panel/3`).
+      pipeline_panel: :selection,
       tests: nil,
       executions: nil,
       executions_window: FlowExecutions.default_window(),
@@ -3143,11 +3147,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       state
       |> select_again(path, user)
       |> FlowExecutions.show_selection()
+      |> FlowTests.show_selection()
+      |> Map.put(:pipeline_panel, :selection)
 
   # The selection kept through a redraw: unlike a click, it leaves the
   # Executions tab shown (Connect's own redraw must not hide its result).
   defp select_again(state, path, user),
     do: state |> pick(path, user) |> FlowHistory.show_selection() |> keep_starter_due(path)
+
+  @doc """
+  Configuration with something other than the pipeline picked: the details
+  column's two tabs, **Pipeline** (`FlowPipelinePanel`, its settings and
+  last match) and the pick's details, so the pipeline's are a click away
+  from any step.
+  """
+  @spec pipeline_tabs?(t()) :: boolean()
+  def pipeline_tabs?(%{details_tab: :configuration, selected: %{kind: kind}} = state)
+      when kind != :pipeline,
+      do: not FlowParallel.parallel?(state)
+
+  def pipeline_tabs?(_state), do: false
+
+  @doc "Whether the Pipeline tab is the one shown (`pipeline_tabs?/1`)."
+  @spec pipeline_tab?(t()) :: boolean()
+  def pipeline_tab?(state),
+    do: pipeline_tabs?(state) and Map.get(state, :pipeline_panel) == :pipeline
+
+  @doc ~s{Shows the `"pipeline"` or `"selection"` tab (`pipeline_tabs?/1`).}
+  @spec show_pipeline_panel(t(), String.t(), term()) :: t()
+  def show_pipeline_panel(state, "pipeline", user) do
+    # What the pipeline's pick reads (its last match), the pick kept.
+    %{last_match: last_match} = pick(state, "pipeline", user)
+    %{state | last_match: last_match, pipeline_panel: :pipeline}
+  end
+
+  def show_pipeline_panel(state, "selection", _user), do: %{state | pipeline_panel: :selection}
+  def show_pipeline_panel(state, _panel, _user), do: state
 
   # The pipeline's own settings (`FlowPipelinePanel`), the editor's Details.
   # Its Linked exchange's Link to last match needs the last match: read

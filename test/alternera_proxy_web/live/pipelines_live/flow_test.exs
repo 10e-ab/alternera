@@ -156,6 +156,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       assert has_element?(view, "#pipeline-flow-match-host-private")
     end
 
+    test "a picked step has a Pipeline tab beside it; a new pick shows the step again", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      pipeline_panel = "#pipeline-flow-details[aria-label='Pipeline settings']"
+
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+      refute has_element?(view, "#pipeline-flow-pipeline-tabs")
+
+      render_hook(view, "select_node", %{"path" => "after/0"})
+      assert has_element?(view, "#pipeline-flow-pipeline-tabs", "Pipeline")
+      assert has_element?(view, "#pipeline-flow-details", "audit")
+      refute has_element?(view, pipeline_panel)
+
+      render_click(view, "flow_pipeline_panel", %{"tab" => "pipeline"})
+      assert has_element?(view, pipeline_panel)
+      refute has_element?(view, "#pipeline-flow-details", "audit")
+
+      render_hook(view, "select_node", %{"path" => "after/0"})
+      assert has_element?(view, "#pipeline-flow-details", "audit")
+      refute has_element?(view, pipeline_panel)
+    end
+
     test "draws the sections, the containers' lanes and the pivot", %{
       conn: conn,
       pipeline: pipeline

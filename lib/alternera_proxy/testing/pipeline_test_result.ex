@@ -7,7 +7,9 @@ defmodule AlterneraProxy.Testing.PipelineTestResult do
       failing since version M" from it (FR-041);
     * `outcome`, `detail`, `assertion_results`, `observed` — the run's
       result (contracts/run-result.md), with the per-step outcomes left
-      out of `observed`.
+      out of `observed`;
+    * `duration_us`, `timings` — how long the run took, and where the time
+      went (`Pipelines.TestRun.timings/0`, microseconds by phase).
 
   Partitioned and retained as `Testing.PipelineTestRun` is. A pipeline's
   badge reads its latest result per test through the
@@ -45,7 +47,8 @@ defmodule AlterneraProxy.Testing.PipelineTestResult do
         :detail,
         :assertion_results,
         :observed,
-        :duration_us
+        :duration_us,
+        :timings
       ]
     end
   end
@@ -95,6 +98,7 @@ defmodule AlterneraProxy.Testing.PipelineTestResult do
     attribute :assertion_results, :map, public?: true
     attribute :observed, :map, public?: true
     attribute :duration_us, :integer, public?: true
+    attribute :timings, :map, public?: true
 
     create_timestamp :inserted_at, public?: true
   end

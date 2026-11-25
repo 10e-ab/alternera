@@ -841,6 +841,28 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "pipelines_live/flow_components.ex"
     ),
 
+    # ── the flow's Configuration, a step picked: the pipeline ──────────
+    # Its `selection` tab is the same id as History's, listed above.
+    tab.(
+      :tab_pipeline_flow_pipeline,
+      "pipelines_live/flow_components.ex",
+      "pipeline",
+      "/pipelines/:id/flow (Configuration, a step picked: the pipeline)",
+      :pipeline_flow,
+      "pipelines_live/flow_pipeline_panel.ex"
+    ),
+
+    # ── the flow's Tests, a step picked: the test ──────────────────────
+    tab.(
+      :tab_pipeline_flow_test,
+      "pipelines_live/flow_components.ex",
+      "test",
+      "/pipelines/:id/flow (Tests, a step picked: the test)",
+      :pipeline_test_editor,
+      # Drawn by the test editor, whose section heading carries the link.
+      "../workbench/pipeline_test_editor_view.ex"
+    ),
+
     # ── the flow's Executions mode (a toolbar mode, no `<:tab>`) ────────
     section.(
       :section_pipeline_flow_executions,

@@ -45,6 +45,7 @@ defmodule AlterneraProxy.Plugins.Script.Cache do
 
   alias AlterneraProxy.Plugin.Provisional.Reads
   alias AlterneraProxy.Plugins.Script.Lua
+  alias AlterneraProxy.Plugins.Script.Memo
 
   @default_stamp_interval_ms 1_000
 
@@ -68,6 +69,10 @@ defmodule AlterneraProxy.Plugins.Script.Cache do
         read_concurrency: true,
         write_concurrency: true
       ])
+
+    # What scripts' sources give (`Script.Memo`) lives as long as the
+    # application's Cache; one under another name (a test's) makes none.
+    if name == __MODULE__, do: :ok = Memo.create()
 
     # States a previous incarnation left behind (it crashed before
     # `terminate/2`) are named by no row any more: they go now.

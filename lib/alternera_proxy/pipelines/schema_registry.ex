@@ -63,13 +63,20 @@ defmodule AlterneraProxy.Pipelines.SchemaRegistry do
 
   defp stored_lookup(tenant_id, :newest), do: &newest_body(tenant_id, &1)
 
-  defp stored_lookup(tenant_id, :live) do
+  # The active release's pins are read when a name is asked for, not when
+  # the lookup is made: most lookups are asked for no name. A lookup asked
+  # for several names reads the pins for each, so a caller that resolves
+  # many reads ahead with `snapshot/2` or `with_snapshot/3`, as
+  # `Runner.Prepare` does for each pipeline it prepares.
+  defp stored_lookup(tenant_id, :live), do: &live_body(tenant_id, &1)
+
+  defp live_body(tenant_id, name) do
     case pinned(tenant_id) do
-      {:ok, nil} -> &newest_body(tenant_id, &1)
-      {:ok, by_name} -> &pinned_body(tenant_id, by_name, &1)
+      {:ok, nil} -> newest_body(tenant_id, name)
+      {:ok, by_name} -> pinned_body(tenant_id, by_name, name)
       # Logged by `pinned/1`. Every name is missing: the steps that refer to
       # the registry do not run, rather than run a body nobody released.
-      :error -> fn _name -> :error end
+      :error -> :error
     end
   end
 

@@ -3,7 +3,8 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
   Spec 067 S3 (T032, T035): **Save as pipeline test** in the row menu of
   an exchange a pipeline ran on, in the monitor's HTTP tab, on Search and
   in a Workbench exchange tab.
-  One pipeline: saved at once, with a notice linking to its flow's Tests. Two (a
+  One pipeline: saved at once, with a notice linking to the test in its
+  flow's Tests. Two (a
   wrapper and the endpoint inside it): a dialog lists them, the endpoint
   preselected. A log viewer gets no such item; an exchange no pipeline
   applied to gets none either.
@@ -34,6 +35,18 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
   end
 
   defp sign_in(conn, tenant, role), do: log_in_user(conn, MaskingFixtures.member(tenant, role))
+
+  # The notice's link: the saved test, picked in its pipeline's flow.
+  defp test_link(tenant, pipeline) do
+    [test] = tests_of(tenant)
+
+    "/pipelines/#{pipeline.id}/flow?" <>
+      URI.encode_query([
+        {"tenant_id", tenant.id},
+        {"pipeline_tab", "tests"},
+        {"pipeline_test", test.id}
+      ])
+  end
 
   defp add_pipeline(tenant, attrs) do
     Pipeline
@@ -153,7 +166,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       )
 
       assert message =~ ctx.pipeline.name
-      assert link == "/pipelines/#{ctx.pipeline.id}/flow?pipeline_tab=tests"
+      assert link == test_link(ctx.tenant, ctx.pipeline)
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.pipeline.id
       refute has_element?(view, "#pipeline-test-owner-modal")
@@ -179,7 +192,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
 
       assert message =~ "Saved test"
       assert message =~ "kept only part of the upstream's answer"
-      assert link == "/pipelines/#{ctx.pipeline.id}/flow?pipeline_tab=tests"
+      assert link == test_link(ctx.tenant, ctx.pipeline)
       assert [_test] = tests_of(ctx.tenant)
     end
 
@@ -189,7 +202,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       view |> element(item(ctx.exchange)) |> render_click()
 
       assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
-      assert link == "/pipelines/#{ctx.pipeline.id}/flow?pipeline_tab=tests"
+      assert link == test_link(ctx.tenant, ctx.pipeline)
       assert [_test] = tests_of(ctx.tenant)
     end
 
@@ -199,7 +212,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       view |> element(workbench_item(ctx.exchange)) |> render_click()
 
       assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
-      assert link == "/pipelines/#{ctx.pipeline.id}/flow?pipeline_tab=tests"
+      assert link == test_link(ctx.tenant, ctx.pipeline)
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.pipeline.id
     end
@@ -250,7 +263,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       |> render_submit()
 
       assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
-      assert link == "/pipelines/#{ctx.endpoint.id}/flow?pipeline_tab=tests"
+      assert link == test_link(ctx.tenant, ctx.endpoint)
       refute has_element?(view, "#pipeline-test-owner-modal")
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.endpoint.id
@@ -273,7 +286,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       |> render_submit()
 
       assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
-      assert link == "/pipelines/#{ctx.endpoint.id}/flow?pipeline_tab=tests"
+      assert link == test_link(ctx.tenant, ctx.endpoint)
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.endpoint.id
     end

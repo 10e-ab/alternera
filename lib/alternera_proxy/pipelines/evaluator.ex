@@ -730,10 +730,28 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   """
   @spec run_cascade(map(), String.t(), [map()]) :: {map(), [map()]}
   def run_cascade(request, tenant_id, pipelines) do
-    {request, applied, _match_us, _transform_us, _prepare_us} =
+    {request, applied, _timings} = run_cascade_timed(request, tenant_id, pipelines)
+    {request, applied}
+  end
+
+  @doc """
+  `run_cascade/3` with its time split as the cascade measures it, in
+  microseconds: `match_us` matching every pipeline it tried, `prepare_us`
+  preparing the ones that matched, `transform_us` running their request
+  side (the matched pipelines' steps up to the pivot).
+  """
+  @spec run_cascade_timed(map(), String.t(), [map()]) ::
+          {map(), [map()],
+           %{
+             match_us: non_neg_integer(),
+             prepare_us: non_neg_integer(),
+             transform_us: non_neg_integer()
+           }}
+  def run_cascade_timed(request, tenant_id, pipelines) do
+    {request, applied, match_us, transform_us, prepare_us} =
       apply_pipelines_with_cascade_timed(request, stored_pipelines(pipelines, tenant_id))
 
-    {request, applied}
+    {request, applied, %{match_us: match_us, prepare_us: prepare_us, transform_us: transform_us}}
   end
 
   defp merged_directives(applied_pipelines),

@@ -409,6 +409,20 @@ variables, `Reads.store_names/1` for stores, `Reads.call_targets/1` for
 pipelines. A read the patterns miss (a
 long string as the key) fails that check rather than being left behind.
 
+`Plugins.Script.Memo` keeps what a source gives, by the SHA-256 of the
+source: its parse and its analysis (`Reads`' `parse/1` and
+`analyse/1`), which `Settings.init/1`, the signature and the other hooks
+that read the source call each time a pipeline is prepared, and a
+compile check that passed (`Lua.check/1`; a refusal compiles, and a
+compiler crash is logged, every time). All of it is pure, and none of
+it depends on the step's other settings, so settings filled per request
+add no entries. It is a public ETS table owned by the application's
+`Script.Cache` (`Memo.create/0` on its start; a Cache under another
+name makes none) of at most 256 entries and 64 MiB, emptied when either
+is reached; without the table every call computes. For a pipeline test
+run, re-parsing a pipeline's scripts on every prepare was a large part
+of its time.
+
 `Plugins.Script.Cache` keeps one prepared state per hash in
 `:persistent_term`, under `{Script.Cache, table, hash}`, so a call reads it
 without copying it into its process; from ETS, every call copied the whole

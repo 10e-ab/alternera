@@ -84,8 +84,27 @@ defmodule AlterneraProxy.Pipelines.TestRun do
           assertion_results: map() | nil,
           observed: map() | nil,
           duration_us: non_neg_integer(),
+          timings: timings() | nil,
           pipeline_version_id: String.t() | nil
         }
+
+  @typedoc """
+  Where a run's time went, in microseconds, measured in the run's task:
+  `setup_us` seeding the private store, reading the call stubs (and
+  preparing the pipelines they belong to, for the whole run) and
+  building the request; `match_us` matching the pipelines the cascade
+  tried (`Pipelines.Matcher`); `prepare_us` preparing the ones that
+  matched; `request_us` their request head phase; `request_body_us` the
+  request body phase (where a flow whose steps read the body runs them);
+  `response_us` the upstream stub and the response side (head and body);
+  `collect_us` reading back what the run did (its call's answer, its
+  store writes); `assert_us` comparing the run
+  with the test's expectations. A run that stopped while setting up has
+  `setup_us` alone, and one stopped at its cap or crashed none
+  (`timings` nil). What `duration_us` holds beyond their sum is the run's
+  own cost: its task, its private store dropped.
+  """
+  @type timings :: %{optional(atom()) => non_neg_integer()}
 
   @doc """
   Runs `test` against `pipelines` (stored form) of `opts[:tenant_id]`.
@@ -127,6 +146,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
 
     result
     |> Map.put_new(:assertion_results, nil)
+    |> Map.put_new(:timings, nil)
     |> Map.put(:duration_us, System.monotonic_time(:microsecond) - started)
     |> Map.put(:pipeline_version_id, Keyword.get(opts, :pipeline_version_id))
     |> WireSecrets.unstamp_term()
@@ -206,13 +226,16 @@ defmodule AlterneraProxy.Pipelines.TestRun do
 
   defp run_enabled(test, pipelines, scoped, opts) do
     tenant_id = Keyword.fetch!(opts, :tenant_id)
+    setup_started = now_us()
+
+    enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
+    # Prepared as a call first finds one: the run's task owns their table.
+    targets = CallTargets.lazy_by_id_and_name(enabled, tenant_id)
 
     with :ok <- seed(scoped, Map.get(test, :seed) || []),
-         {:ok, outputs} <- call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id) do
-      enabled = Enum.filter(pipelines, &(Map.get(&1, :enabled) != false))
-      # Prepared as a call first finds one: the run's task owns their table.
-      targets = CallTargets.lazy_by_id_and_name(enabled, tenant_id)
-
+         owner = call_owner(test, tenant_id),
+         {:ok, outputs} <-
+           call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id, {targets, owner}) do
       request =
         test.input
         |> request(tenant_id, scoped, outputs, targets)
@@ -222,20 +245,45 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       # Call steps find (`CallTargets.with_callees/2`).
       cascade =
         test
-        |> cascade(tenant_id, enabled)
+        |> cascade(tenant_id, enabled, owner)
         |> CallTargets.with_callees(%{targets: targets})
 
-      {request, applied} = Evaluator.run_cascade(request, tenant_id, cascade)
+      cascade_started = now_us()
 
-      test
-      |> through(request, applied, body_options(tenant_id, opts))
-      |> with_call(test, request)
-      |> with_store_writes(scoped, Map.get(test, :seed) || [])
-      |> judged(test, applied)
+      {request, applied, cascade_timings} =
+        Evaluator.run_cascade_timed(request, tenant_id, cascade)
+
+      response_started = now_us()
+
+      run = through(test, request, applied, body_options(tenant_id, opts))
+      collect_started = now_us()
+
+      run =
+        run
+        |> with_call(test, request)
+        |> with_store_writes(scoped, Map.get(test, :seed) || [])
+
+      assert_started = now_us()
+      result = judged(run, test, applied)
+      request_body_us = Map.get(run, :request_body_us, 0)
+
+      Map.put(result, :timings, %{
+        setup_us: cascade_started - setup_started,
+        match_us: cascade_timings.match_us,
+        prepare_us: cascade_timings.prepare_us,
+        request_us: cascade_timings.transform_us,
+        request_body_us: request_body_us,
+        response_us: collect_started - response_started - request_body_us,
+        collect_us: assert_started - collect_started,
+        assert_us: now_us() - assert_started
+      })
     else
-      {:error, detail} -> error(detail)
+      {:error, detail} ->
+        Map.put(error(detail), :timings, %{setup_us: now_us() - setup_started})
     end
   end
+
+  defp now_us, do: System.monotonic_time(:microsecond)
 
   # -- a call test ---------------------------------------------------------
 
@@ -258,24 +306,28 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # What the cascade runs: the tenant's enabled pipelines, or for a call
   # test only the owner's caller (`CallHarness`), which every request
   # matches. The pipelines it may call stay the tenant's (`request/5`).
-  defp cascade(test, tenant_id, enabled) do
-    if call?(test) do
-      owner =
-        test.owner
-        |> plain_map()
-        |> Map.put_new(:tenant_id, tenant_id)
-        |> then(
-          &Runner.prepare_pipeline(&1, %{
-            tenant_id: tenant_id,
-            pipeline_id: Map.get(&1, :id),
-            pipeline_name: Map.get(&1, :name),
-            schemas: :newest
-          })
-        )
+  defp cascade(test, tenant_id, enabled, owner) do
+    if call?(test),
+      do: [CallHarness.caller(owner, test.input.inputs || %{}, tenant_id: tenant_id)],
+      else: enabled
+  end
 
-      [CallHarness.caller(owner, test.input.inputs || %{}, tenant_id: tenant_id)]
-    else
-      enabled
+  # A call test's owner, prepared once for the run: the caller runs it, and
+  # its own stubs read their steps off it (`stub_steps/4`), with the same
+  # schemas. nil for a request test.
+  defp call_owner(test, tenant_id) do
+    if call?(test) do
+      test.owner
+      |> plain_map()
+      |> Map.put_new(:tenant_id, tenant_id)
+      |> then(
+        &Runner.prepare_pipeline(&1, %{
+          tenant_id: tenant_id,
+          pipeline_id: Map.get(&1, :id),
+          pipeline_name: Map.get(&1, :name),
+          schemas: :newest
+        })
+      )
     end
   end
 
@@ -392,11 +444,11 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # pipeline id => step id => outputs in call order.
   # A step's stubs are served by position, so their ordinals must be 0, 1,
   # 2, …: a gap or a duplicate is the first call left without its own stub.
-  defp call_outputs(calls, pipelines, tenant_id) do
+  defp call_outputs(calls, pipelines, tenant_id, prepared) do
     sorted = Enum.sort_by(calls, &{&1.pipeline_id, &1.step_id, &1.ordinal})
 
     case ordinal_gap(sorted) do
-      nil -> outputs_of(sorted, pipelines, tenant_id)
+      nil -> outputs_of(sorted, pipelines, tenant_id, prepared)
       gap -> {:error, Map.put(gap, :reason, :no_stub_for_call)}
     end
   end
@@ -415,13 +467,34 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     end)
   end
 
-  defp outputs_of(sorted, pipelines, tenant_id) do
+  # Each stub's pipeline is prepared once for all its stubs, and once for
+  # the run: a call test's owner is the one the run prepared for its
+  # caller (`call_owner/2`), and an enabled one is the run's callee
+  # (`targets`, `CallTargets.find/3`), so the call that reaches it later
+  # finds it prepared (`ApiActions.prepared_steps/1` reads it as it is).
+  # Preparing it per stub, and again for the call, was most of a run's
+  # time for a test of a pipeline whose steps make several calls.
+  defp outputs_of(sorted, pipelines, tenant_id, prepared) do
+    steps =
+      sorted
+      |> Enum.map(& &1.pipeline_id)
+      |> Enum.uniq()
+      |> Map.new(&{&1, stub_steps(&1, pipelines, tenant_id, prepared)})
+
     sorted
     |> Enum.reduce_while({:ok, %{}}, fn call, {:ok, acc} ->
       meta = %{tenant_id: tenant_id, source: "pipeline_test"}
 
       with %{} = pipeline <- owner(pipelines, call.pipeline_id),
-           {:ok, output} <- ApiActions.output_from_call(pipeline, call.step_id, call, nil, meta) do
+           {:ok, output} <-
+             ApiActions.output_from_call(
+               pipeline,
+               call.step_id,
+               call,
+               nil,
+               meta,
+               steps[call.pipeline_id]
+             ) do
         by_step = Map.get(acc, call.pipeline_id, %{})
         outputs = Map.get(by_step, call.step_id, []) ++ [output]
         {:cont, {:ok, Map.put(acc, call.pipeline_id, Map.put(by_step, call.step_id, outputs))}}
@@ -437,6 +510,24 @@ defmodule AlterneraProxy.Pipelines.TestRun do
             }}}
       end
     end)
+  end
+
+  defp stub_steps(id, pipelines, tenant_id, {targets, owner}) do
+    key = to_string(id)
+
+    if owner && to_string(Map.get(owner, :id)) == key,
+      do: ApiActions.prepared_steps(owner),
+      else: target_steps(key, pipelines, tenant_id, targets)
+  end
+
+  defp target_steps(key, pipelines, tenant_id, targets) do
+    with true <- Map.has_key?(targets, key),
+         {:ok, prepared} <- CallTargets.find(%{targets: targets}, tenant_id, key) do
+      ApiActions.prepared_steps(prepared)
+    else
+      _not_a_target ->
+        if pipeline = owner(pipelines, key), do: ApiActions.prepared_steps(pipeline)
+    end
   end
 
   # The request as a door hands it to the cascade, with the run's own
@@ -526,17 +617,25 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     }
   end
 
+  # The request body phase's time rides on the run (`request_body_us`),
+  # split from the response side's in `timings/0`.
   defp forwarded(test, request, applied, body_opts) do
     shared = Runner.exchange(request)
     sent = Map.get(request, :body) || ""
     type = header(request.headers, "content-type")
 
+    body_started = now_us()
+
     {body, shared, body_stop, request_outcomes} =
       request_body(applied, sent, type, shared, body_opts)
 
+    request_body_us = now_us() - body_started
+
     headers = if body == sent, do: request.headers, else: reframed(request.headers, body)
 
-    case LocalAnswer.for_stop(body_stop) do
+    body_stop
+    |> LocalAnswer.for_stop()
+    |> case do
       {:fail_closed, answer} ->
         %{
           forwarded: nil,
@@ -596,6 +695,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
             }
         end
     end
+    |> Map.put(:request_body_us, request_body_us)
   end
 
   # The URL of `request`'s parts, its port left out only when it is its
