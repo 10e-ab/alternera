@@ -3978,10 +3978,13 @@ as `Runner.prepare/2` prepares it, so the step has the direction its
 place gives it: a Request step that is an Implementation's own writes the
 response through its To rows, which its settings prepared with no place
 are refused for. A stub's pipeline is prepared once for all its stubs
-(`ApiActions.prepared_steps/1`), and an enabled one is taken from the
+(`ApiActions.prepared_steps/1`). A call test's owner is the one the run
+prepares for its caller (`TestRun`'s `call_owner/2`, with the newest
+schemas the caller runs it with), and an enabled one is taken from the
 run's callees (`CallTargets.find/3`), so the call that later reaches it
 finds it already prepared: preparing it per stub and again for the call
-was most of a run's time for a pipeline whose steps make several calls.
+was most of a run's time for a pipeline whose steps make several calls,
+and preparing a call test's owner twice was half its setup.
 A stub the replay cannot use fails the run before it
 starts, as `no_stub_for_call` naming the step. A test run holds them
 as a list per step, one per call in order. Each run of the step takes the next (`call_ordinals`,

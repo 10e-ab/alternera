@@ -233,8 +233,9 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     targets = CallTargets.lazy_by_id_and_name(enabled, tenant_id)
 
     with :ok <- seed(scoped, Map.get(test, :seed) || []),
+         owner = call_owner(test, tenant_id),
          {:ok, outputs} <-
-           call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id, targets) do
+           call_outputs(Map.get(test, :calls) || [], pipelines, tenant_id, {targets, owner}) do
       request =
         test.input
         |> request(tenant_id, scoped, outputs, targets)
@@ -244,7 +245,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       # Call steps find (`CallTargets.with_callees/2`).
       cascade =
         test
-        |> cascade(tenant_id, enabled)
+        |> cascade(tenant_id, enabled, owner)
         |> CallTargets.with_callees(%{targets: targets})
 
       cascade_started = now_us()
@@ -305,24 +306,28 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # What the cascade runs: the tenant's enabled pipelines, or for a call
   # test only the owner's caller (`CallHarness`), which every request
   # matches. The pipelines it may call stay the tenant's (`request/5`).
-  defp cascade(test, tenant_id, enabled) do
-    if call?(test) do
-      owner =
-        test.owner
-        |> plain_map()
-        |> Map.put_new(:tenant_id, tenant_id)
-        |> then(
-          &Runner.prepare_pipeline(&1, %{
-            tenant_id: tenant_id,
-            pipeline_id: Map.get(&1, :id),
-            pipeline_name: Map.get(&1, :name),
-            schemas: :newest
-          })
-        )
+  defp cascade(test, tenant_id, enabled, owner) do
+    if call?(test),
+      do: [CallHarness.caller(owner, test.input.inputs || %{}, tenant_id: tenant_id)],
+      else: enabled
+  end
 
-      [CallHarness.caller(owner, test.input.inputs || %{}, tenant_id: tenant_id)]
-    else
-      enabled
+  # A call test's owner, prepared once for the run: the caller runs it, and
+  # its own stubs read their steps off it (`stub_steps/4`), with the same
+  # schemas. nil for a request test.
+  defp call_owner(test, tenant_id) do
+    if call?(test) do
+      test.owner
+      |> plain_map()
+      |> Map.put_new(:tenant_id, tenant_id)
+      |> then(
+        &Runner.prepare_pipeline(&1, %{
+          tenant_id: tenant_id,
+          pipeline_id: Map.get(&1, :id),
+          pipeline_name: Map.get(&1, :name),
+          schemas: :newest
+        })
+      )
     end
   end
 
@@ -439,11 +444,11 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # pipeline id => step id => outputs in call order.
   # A step's stubs are served by position, so their ordinals must be 0, 1,
   # 2, …: a gap or a duplicate is the first call left without its own stub.
-  defp call_outputs(calls, pipelines, tenant_id, targets) do
+  defp call_outputs(calls, pipelines, tenant_id, prepared) do
     sorted = Enum.sort_by(calls, &{&1.pipeline_id, &1.step_id, &1.ordinal})
 
     case ordinal_gap(sorted) do
-      nil -> outputs_of(sorted, pipelines, tenant_id, targets)
+      nil -> outputs_of(sorted, pipelines, tenant_id, prepared)
       gap -> {:error, Map.put(gap, :reason, :no_stub_for_call)}
     end
   end
@@ -463,17 +468,18 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   end
 
   # Each stub's pipeline is prepared once for all its stubs, and once for
-  # the run: an enabled one is the run's callee (`targets`,
-  # `CallTargets.find/3`), so the call that reaches it later finds it
-  # prepared (`ApiActions.prepared_steps/1` reads it as it is). Preparing
-  # it per stub, and again for the call, was most of a run's time for a
-  # test of a pipeline whose steps make several calls.
-  defp outputs_of(sorted, pipelines, tenant_id, targets) do
+  # the run: a call test's owner is the one the run prepared for its
+  # caller (`call_owner/2`), and an enabled one is the run's callee
+  # (`targets`, `CallTargets.find/3`), so the call that reaches it later
+  # finds it prepared (`ApiActions.prepared_steps/1` reads it as it is).
+  # Preparing it per stub, and again for the call, was most of a run's
+  # time for a test of a pipeline whose steps make several calls.
+  defp outputs_of(sorted, pipelines, tenant_id, prepared) do
     steps =
       sorted
       |> Enum.map(& &1.pipeline_id)
       |> Enum.uniq()
-      |> Map.new(&{&1, stub_steps(&1, pipelines, tenant_id, targets)})
+      |> Map.new(&{&1, stub_steps(&1, pipelines, tenant_id, prepared)})
 
     sorted
     |> Enum.reduce_while({:ok, %{}}, fn call, {:ok, acc} ->
@@ -506,15 +512,21 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     end)
   end
 
-  defp stub_steps(id, pipelines, tenant_id, targets) do
+  defp stub_steps(id, pipelines, tenant_id, {targets, owner}) do
     key = to_string(id)
 
+    if owner && to_string(Map.get(owner, :id)) == key,
+      do: ApiActions.prepared_steps(owner),
+      else: target_steps(key, pipelines, tenant_id, targets)
+  end
+
+  defp target_steps(key, pipelines, tenant_id, targets) do
     with true <- Map.has_key?(targets, key),
          {:ok, prepared} <- CallTargets.find(%{targets: targets}, tenant_id, key) do
       ApiActions.prepared_steps(prepared)
     else
       _not_a_target ->
-        if pipeline = owner(pipelines, id), do: ApiActions.prepared_steps(pipeline)
+        if pipeline = owner(pipelines, key), do: ApiActions.prepared_steps(pipeline)
     end
   end
 

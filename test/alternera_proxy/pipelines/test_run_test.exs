@@ -629,6 +629,20 @@ defmodule AlterneraProxy.Pipelines.TestRunTest do
       assert [%{id: "return"} | _] = result.observed.pipeline_steps["helper"]
     end
 
+    # The owner's own stubs are read off the owner the run prepared for its
+    # caller (`TestRun`'s `call_owner/2`), not off a second preparation.
+    test "a Request step of the owner is answered from its stub; nothing is sent",
+         %{tenant: t, proxy_user: user} do
+      pipelines = [helper([token_step(user), returning("${var.token.access_token}")])]
+      stub = "token" |> call_stub(0, ~s({"access_token":"t1"})) |> Map.put(:pipeline_id, "helper")
+
+      result = run(call_test(%{"item_number" => "1"}, %{calls: [stub]}), pipelines, t)
+
+      assert result.outcome == :passed, inspect(result.detail)
+      assert %{outcome: :returned, result: "t1"} = result.observed.call
+      refute_received {:called, _}
+    end
+
     test "a call that returns nothing returned nil, not the harness's error answer", %{
       tenant: t
     } do
