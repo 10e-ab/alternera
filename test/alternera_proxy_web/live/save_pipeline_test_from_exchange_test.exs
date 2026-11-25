@@ -212,7 +212,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       view |> element(workbench_item(ctx.exchange)) |> render_click()
 
       assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
-      assert link == "/pipelines/#{ctx.pipeline.id}/flow?pipeline_tab=tests"
+      assert link == test_link(ctx.tenant, ctx.pipeline)
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.pipeline.id
     end
@@ -286,7 +286,7 @@ defmodule AlterneraProxyWeb.SavePipelineTestFromExchangeTest do
       |> render_submit()
 
       assert_push_event(view, "notification", %{type: "success", link: link}, @notify_timeout)
-      assert link == "/pipelines/#{ctx.endpoint.id}/flow?pipeline_tab=tests"
+      assert link == test_link(ctx.tenant, ctx.endpoint)
       assert [%{pipeline_id: owner}] = tests_of(ctx.tenant)
       assert owner == ctx.endpoint.id
     end
