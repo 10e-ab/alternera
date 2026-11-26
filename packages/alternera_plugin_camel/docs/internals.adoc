@@ -252,9 +252,11 @@ Past `max_definitions` a define first removes the least recently used
 definitions with no call in flight. A call of a definition
 (`CamelRuntime.call` with its hash, under the read lock) counts itself in
 flight on it until it answers. A reload removes every route, the written
-ones too, and forgets the definitions, so the next call of each fails
+ones too, and every route configuration (a file's `routeConfiguration`,
+which re-adding the file would otherwise refuse as a duplicate id), and
+forgets the definitions, so the next call of each fails
 `unknown_definition` and defines it again; a failed reload puts back the
-host's own routes only.
+host's own routes only, after the route configurations they had.
 
 `WrittenGuard` refuses, with `invalid_definition` and, for YAML, the line
 and column:
@@ -482,12 +484,18 @@ properties function before Camel builds the routes, in a `MainListener`'s
 `beforeConfigure`). Its producer is asynchronous and never completes the
 exchange itself: it parks it in `Sources`, unsettled at the broker, and
 returns, so an async consumer holds no thread for a parked delivery and
-the broker's prefetch bounds how many park. The proxy pulls them over the
-host's HTTP channel, `POST /sources/<name>/open|receive|settle|extend|close`
-(`HttpChannel.source`), JSON both ways; a host whose protocol is not one
-of `:http1`, `:http2`, `:https1`, `:https2` cannot be a source, and
-`open/2` says so as `invalid_config`, as it does for a host the tenant
-does not have. The hello and a reload's catalogue name the host's sources
+the consumer's own bound (RabbitMQ's prefetch) limits how many park. The
+source's `delivery` setting says how the proxy takes them:
+
+* `pull`: the proxy receives them over the host's HTTP channel, `POST
+  /sources/<name>/open|receive|settle|extend|close` (`HttpChannel.source`),
+  JSON both ways; a host whose protocol is not one of `:http1`, `:http2`,
+  `:https1`, `:https2` cannot be pulled from, and `open/2` says so as
+  `invalid_config`, as it does for a host the tenant does not have;
+* `push`, the default when the setting is absent: the host sends each
+  delivery over the frame channel (<<camel-push>>), so any protocol serves.
+
+The hello and a reload's catalogue name the host's sources
 (`"sources"`), which the proxy does not read yet.
 
 A source's route runs only while a session is open. `Sources.scan` finds
@@ -534,8 +542,16 @@ when a waiting delivery is past the endpoint's `maxParkedMs` (default
 1 200 000, under RabbitMQ's 30-minute `consumer_timeout`), or when the
 session is idle: no open, receive, settle or extend for
 `Sources.SESSION_IDLE_MS` (300 000) and no hold it gave out runs longer,
-which is a trigger that stopped without closing it. The proxy's next
-call answers `unknown_session`. `ack` and `reject` settle at the broker
+which is a trigger that stopped without closing it. A pushed session
+counts the calls alone: its pushes give holds out too, again each time
+the broker redelivers what lapsed, so an orphaned one would otherwise
+never expire. A consumer settled by its exchange's outcome (below) has no
+delivery limit to spare, so a pulled delivery of it past `maxParkedMs` is
+given back on its own and the session stays
+(`SourceKind.closesToGiveBack`); a pushed one is not given back at all,
+since it waits for the session's credit behind runs under way and a
+give-back would fail it unrun, and `maxParked` bounds how many wait. The
+proxy's next call answers `unknown_session`. `ack` and `reject` settle at the broker
 and complete the exchange; `retry` keeps it, unsettled, for its delay,
 then requeues it (a delivery whose channel already closed is not kept,
 and one whose channel closes during the delay is not requeued: the broker
@@ -557,8 +573,31 @@ with deliveries still parked would wait Camel's shutdown timeout (45 s by
 default) for them, and a requeue before the stop would have them
 delivered back to the consumer before it stops.
 
-Each component means something else by failing an exchange, so a source
-supports a component only through a `SourceKind`. `RabbitMqSource`
+A `SourceKind` says how a component's delivery is settled.
+`SourceKind.of/1` answers `RabbitMqSource` for `spring-rabbitmq` and a
+`GenericSource` for any other scheme, which settles by how the exchange
+completes, the one thing every consumer understands: an ack completes it
+as done (the exchange property `AlterneraSourceVerdict` set to `ack`), so
+the consumer commits it; a reject, a retry's requeue after its delay and a
+give-back complete it failed with a `SourceVerdictException` (public, for a
+route's `onException`) and the property set to `reject`, `retry` or
+`given_back`, so the route's error handling and the consumer decide. A
+generic delivery is alive until it completes (there is no channel to
+watch), its `id` is Camel's message id, its `receive_count` JMS's
+`JMSXDeliveryCount` or Camel's redelivery counter plus one, else nil, its
+`sent_at` the `CamelMessageTimestamp` header, and its facts
+`camel.component` and the message's own `Camel…` headers that are text, a
+number or a boolean (`CamelFileName`), which `answerHeaders` otherwise
+leaves out. It refuses no setting and takes no prefetch, so the open
+answers `"prefetch": null` and the endpoint's `maxParked` is the only
+bound past the consumer's own (a sync consumer, `file` or `timer`, parks
+one delivery per consumer thread): a delivery that finds `maxParked`
+waiting, held or retrying is failed back at once, logged. Every give-back goes through
+`SourceKind.giveBack`, a no-op for RabbitMQ (the channel's close
+redelivers) and a failure for a generic one, so a delivery handed back is
+never taken for done; a delivery that parks with no session open is given
+back the same way, by its route's scheme (`giveBackUnparked`).
+`RabbitMqSource`
 (`spring-rabbitmq`) settles on the delivery's own channel and tag, the
 exchange's `CamelSpringRabbitmqChannel` property and
 `CamelSpringRabbitmqDeliveryTag` header: `basicAck`, `basicNack` without
@@ -574,7 +613,7 @@ message id, `receive_count` the quorum queue's `x-delivery-count` plus one,
 else 2 when redelivered and 1 otherwise, `sent_at` its timestamp. The
 runtime compiles against `amqp-client` with `provided` scope.
 
-On the proxy, `open/2` checks the protocol, checks out a member
+On the proxy, a pulled source's `open/2` checks the protocol, checks out a member
 (`Pool.checkout/2`, up to 30 s, so a pool at `min: 0` starts one) and
 keeps its process, port and token in the session: the deliveries are in
 that member's memory, so every later call goes to it. Each call claims the
@@ -593,7 +632,80 @@ each handle. A 409 `unknown_session` is `session_lost` too, a 409
 step's calls' do. `empty_receive?/2`
 reads a 2xx answer to a `…/receive` path whose `messages` is empty. The
 capabilities are a batch of 100, a 20 000 ms wait, a hold of at most
-25 minutes and `extend_hold`.
+25 minutes and `extend_hold`, whatever the delivery.
+
+[[camel-push]]
+===== Pushed deliveries
+
+A pushed source's open is a `source` frame (`Channel.SOURCE`,
+`Host.source/3`, <<plugin-hosts-sources>>),
+`{"source", "verb": "open", "prefetch", "owner", "sink", "hold_ms"}`,
+answered as the HTTP open is, with `"delivery": "push"`; its settle,
+extend and close are `source` frames with the HTTP call's keys, and
+`PluginHost.source` answers them from `Sources` as `HttpChannel.source`
+does (an extend first checks the session, `Sources.touch`, so a session
+the host closed answers `unknown_session`). The open's `prefetch` is the
+session's credit. While fewer than the credit are held, `Sources.pump`
+holds the oldest waiting delivery under a handle for the open's
+`hold_ms` and sends it in a `messages` frame of id 0 (`Channel.MESSAGES`,
+JSON `{"sink", "source", "messages": [message]}`, a message as a receive
+gives it), one frame each; a delivery whose frame would pass the frame
+limit is rejected and logged, since given back it would come again as
+large. The exchange is read under the source's lock; the body, copied at
+park, is encoded and the frame written outside it, and a delivery a close
+or a sweep gave back meanwhile is not sent. A pump runs on the sources' timer thread, one at a time, after a
+park, an open, a settle and a sweep that freed a place; it first drops the
+waiting and held deliveries whose channel closed, so a dead one holds no
+credit. A retrying delivery holds none either. A pushed session's close
+(by the proxy, a reopen, a reload, the sweep or the host's stop) sends its
+sink `{"sink", "closed": why}`. Nothing waits for a receive, so a pushed
+delivery is held at once and `maxParkedMs` closes a RabbitMQ session only
+for what waits past the credit; a consumer settled by its outcome waits
+past it unharmed (above).
+
+On the proxy, `open/2` with `delivery: :push` asks only that the host is
+the tenant's and runs on this node, takes a ready member
+(`Pool.ready_member/2`, up to 30 s), starts a `Plugins.Camel.Inbox` under
+`Plugins.Camel.Inboxes` (a `DynamicSupervisor` of the package's
+application), which subscribes to a random sink on that member's Host
+(`Host.subscribe/3`) before the open names it, and keeps the member's Host
+process for every later frame, in its codec (MessagePack for a
+`:msgpack` host). A frame call that fails `unknown_session` is
+`session_lost`; `source_busy` is `source_busy`; `unknown_source`,
+`not_supported`, `invalid_route` and `start_failed` are `invalid_config`;
+a Host that is not there, whose process ended or that is restarting or
+starting is `unavailable` for an open and `session_lost` (`gone` for a
+settle's handles) after it; a busy Host or a reply it could not read is
+`source_failed`, the session kept.
+
+The inbox queues what its sink is sent. `receive/4` takes up to `max`
+(`Inbox.take/3`), waiting up to the wait for the first, then extends what
+it took by the receive's hold, so a message is the runner's from then on;
+one the extend finds `gone` lapsed on the host and is left out, and a take
+that brought only such messages takes again while the wait lasts. One
+whose extend failed otherwise is kept: its push held it for 60 000 ms,
+and the runner's settler extends it from there. A take whose caller died
+while it waited, or whose wait was over before the inbox handed it what
+arrived (its caller may have timed out), leaves that queued for the next. Every
+20 000 ms the inbox extends what it still queues by `Inbox.hold_ms/0`
+(60 000), in one extend that also keeps the host's session from closing
+as idle, and drops what that extend finds gone. The session is lost, and
+a take answers `session_lost`, when the sink is told `closed`, when the
+Host process the inbox monitors ends, or when its extend answers
+`unknown_session`; the Host tells every sink `host_down` when its OS
+process ends. An inbox whose session nobody used for 300 000 ms closes
+it and stops: its runner went away without closing it. Its beat starts
+with the inbox, before the open answers, so one whose opener died between
+the two stops too, with nothing to close; it extends nothing until the
+open answered. A settle or an
+extend counts as a use (`Inbox.touch/1`), so a runner whose every slot
+runs a long message, and so takes nothing, keeps it through its settler's
+extends. `close/2`
+closes the session and stops the inbox.
+
+A pushed source's frames are not exchanges, so `record_source_calls`
+records nothing for it, and `empty_receive?/2` is never asked. It opens
+on one member of a pool, as a pulled one does.
 
 [[camel-host-project]]
 The host's Java code is a library, `host_runtime`

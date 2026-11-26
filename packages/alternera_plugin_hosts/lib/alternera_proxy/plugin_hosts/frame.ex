@@ -14,7 +14,10 @@ defmodule AlterneraProxy.PluginHosts.Frame do
   database a written route may use. A `variables` (proxy to host, JSON,
   `{"values": {...}}`, id 0) comes before the hello of a host whose entry
   lists tenant variables, and is not answered: the values its routes on
-  disk read.
+  disk read. A `source` (proxy to host, the host's codec) is a call to one
+  of the host's message sources, answered with a `reply` of its id; a
+  `messages` (host to proxy, JSON, id 0, not answered) is what a pushing
+  source sends to the sink its open named (`PluginHosts.Host.subscribe/3`).
 
   The id sits outside the payload so `PluginHosts.Host` can route a
   reply to its caller without decoding it; the caller decodes. The port runs
@@ -38,7 +41,9 @@ defmodule AlterneraProxy.PluginHosts.Frame do
     check: 10,
     vocabulary: 11,
     describe: 12,
-    variables: 13
+    variables: 13,
+    source: 14,
+    messages: 15
   }
   @names Map.new(@types, fn {name, code} -> {code, name} end)
 
@@ -56,6 +61,8 @@ defmodule AlterneraProxy.PluginHosts.Frame do
           | :vocabulary
           | :describe
           | :variables
+          | :source
+          | :messages
 
   @doc "The frame as iodata."
   @spec encode(type(), non_neg_integer(), iodata()) :: iodata()

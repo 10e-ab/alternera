@@ -173,16 +173,17 @@ on purpose, as a Fail step does, by setting the exchange property
 
 A [source trigger](pipeline-triggers.md#source-triggers) can read
 messages a Camel route consumes: its source is `camel`, and its source
-settings name the host and the source.
+settings name the host, the source and how the messages reach the proxy.
 
 | Setting | |
 |---|---|
-| `host` | One of the tenant's Camel hosts. It must serve calls over HTTP (its label says **Recorded**). |
+| `host` | One of the tenant's Camel hosts. |
 | `source` | The source's name: the host's route that feeds it ends at `alternera:source:<name>`. |
+| `delivery` | `push` (the default): the host sends each message to the proxy as it arrives. `pull`: the trigger asks the host for messages with long polls, and the host must serve calls over HTTP (its label says **Recorded**). |
 
-Whoever runs the proxy writes that route in the host's files. RabbitMQ is
-the broker a source supports today, through Camel's `spring-rabbitmq`
-component:
+Whoever runs the proxy writes that route in the host's files. Any Camel
+consumer can feed a source. RabbitMQ, through Camel's `spring-rabbitmq`
+component, is settled at the broker:
 
 ```yaml
 - route:
@@ -195,7 +196,7 @@ component:
 ```
 
 The route runs only while a trigger consumes it, so it says
-`autoStartup: false`. It must acknowledge by hand
+`autoStartup: false`. A RabbitMQ route must acknowledge by hand
 (`acknowledgeMode=MANUAL`) and consume asynchronously
 (`asyncConsumer=true`): otherwise RabbitMQ takes a message as done the
 moment it arrives, and opening the source fails, naming the setting.
@@ -205,32 +206,106 @@ host at once, filled from the trigger: its **Messages at once** plus its
 The rest wait in the queue, where the queue's own depth shows them. A
 route that writes its own number keeps it.
 
-Each poll waits on the host for a first message up to the trigger's
-**Long poll wait**, 20 seconds at most and when it is blank, so an idle
-trigger's receive calls each take that long and answer empty.
+### Other consumers
+
+Any other consumer (`file`, `kafka`, `jms`, `sql`, a timer) is settled by
+how its exchange ends, which is what every Camel consumer understands:
+
+- a 2xx run ends the exchange as done, so the consumer commits the
+  message: a file is moved or deleted as its `move` says, a Kafka offset
+  committed, a JMS session committed;
+- a reject, a retry once its retry time is over, and a message the host
+  gives back unanswered end the exchange failed, with the exception
+  `alterneraproxy.pluginhost.SourceVerdictException` and the verdict
+  (`reject`, `retry` or `given_back`) in the exchange property
+  `AlterneraSourceVerdict`. The route's own error handling decides what
+  the consumer does then: by default the file consumer leaves the file
+  where it was and reads it again, Kafka does not commit the offset, a
+  transacted JMS session rolls back. An `onException` for that class can
+  send a rejected message to a dead-letter endpoint instead. Only
+  `reject` is the run's last word: a `given_back` message was never
+  answered (the trigger stopped, the host reloaded, its hold ran out, or
+  the source held its `maxParked` already), and `retry` asks for it
+  again, so send those two back to the consumer rather than aside:
+
+```yaml
+- routeConfiguration:
+    id: rejects-aside
+    onException:
+      - onException:
+          exception:
+            - alterneraproxy.pluginhost.SourceVerdictException
+          onWhen:
+            simple: "${exchangeProperty.AlterneraSourceVerdict} == 'reject'"
+          handled:
+            constant: true
+          steps:
+            - to: "file:/data/invoices/rejected"
+- route:
+    id: invoices.in
+    routeConfigurationId: rejects-aside
+    autoStartup: false
+    from:
+      uri: "file:/data/invoices?move=.done"
+      steps:
+        - to: "alternera:source:invoices"
+```
+
+The consumer bounds how many messages wait at once, as it bounds its own
+work. A consumer that runs one exchange per thread, as `file` and `timer`
+do, hands the trigger one message at a time; give it more consumers or
+threads (Kafka's `consumersCount`, JMS's `concurrentConsumers`) for more.
+A consumer that hands its messages on without waiting (a `threads` step,
+an asynchronous consumer) is held to the source's `maxParked`, 1 000 unless
+`alternera:source:<name>?maxParked=` says otherwise: a message past that
+is handed back failed at once, for the consumer to read again.
+The message's attributes carry the component as `camel.component` and
+Camel's own headers about it, such as `CamelFileName`.
+
+### Push and pull
+
+With `push` the host sends each message to the proxy as soon as fewer
+than the trigger's **Messages at once** plus **Messages per poll** are
+unanswered; the rest wait on the host. Nothing polls while the queue is
+empty, and the host can serve its calls in any protocol. With `pull` each
+poll waits on the host for a first message up to the trigger's **Long
+poll wait**, 20 seconds at most and when it is blank, so an idle trigger's
+receive calls each take that long and answer empty.
+
+### What happens to a message
 
 The host keeps each message it received unanswered until the pipeline's
-run settles it: a 2xx acknowledges it, a failed run's retry puts it back
-on the queue after the retry time (the host waits, then RabbitMQ delivers
-it again at once), and a reject sends it to the queue's dead-letter
-exchange, or drops it when the queue has none. A message whose hold ran
-out goes back to the queue, and counts as delivered once more. When the
-trigger stops, or the host reloads its routes or restarts, every message
-the host holds goes back to the queue unanswered and is delivered again:
-a run may see a message twice, never lose one. So does everything the
-host holds when a message waits 20 minutes without the trigger taking
-it (the route's `alternera:source:<name>?maxParkedMs=` sets another
-time; keep it under RabbitMQ's 30-minute `consumer_timeout`), or when
-the trigger makes no call to the host for 5 minutes, as one that
-stopped without closing the source: the trigger opens the source again
-on its next poll.
+run settles it. For RabbitMQ a 2xx acknowledges it, a failed run's retry
+puts it back on the queue after the retry time (the host waits, then
+RabbitMQ delivers it again at once), and a reject sends it to the queue's
+dead-letter exchange, or drops it when the queue has none. Any other
+consumer gets the run's verdict as its exchange's outcome, as
+[Other consumers](#other-consumers) says, and what it does with a failed
+one is the route's.
+
+A message whose hold ran out goes back to the consumer, and counts as
+delivered once more. When the trigger stops, or the host reloads its
+routes or restarts, every message the host holds goes back unanswered
+and is delivered again: a run may see a message twice, never lose one.
+If the proxy itself stops, so does the host, and the same holds.
+
+A RabbitMQ message that waits 20 minutes on the host without the trigger
+taking it (the route's `alternera:source:<name>?maxParkedMs=` sets
+another time; keep it under RabbitMQ's 30-minute `consumer_timeout`)
+sends back everything the host holds of that source, which counts
+nothing against a quorum queue's delivery limit. With `pull`, another
+consumer's message that waits that long goes back alone; with `push` it
+waits as long as the runs ahead of it take, since nothing it waits for
+is stuck. When the trigger makes no call to the host for 5 minutes, as
+one that stopped without closing the source, the host sends back
+everything too. The trigger opens the source again on its next poll.
 
 A source is one trigger's at a time. Another trigger that opens it
 while it is in use fails with `source_busy`, and keeps trying.
 
-A message whose body is UTF-8 text reaches the host's answer as text, so
-a recorded receive reads; other bytes travel as base64. The pipeline
-gets the same bytes either way.
+A message whose body is UTF-8 text travels as text, so a recorded receive
+reads; other bytes travel as base64. The pipeline gets the same bytes
+either way.
 
 The pipeline gets each message's body as its request body, and its
 headers as the input `message`'s attributes, with what RabbitMQ says of
@@ -239,13 +314,17 @@ the delivery beside them: `rabbitmq.exchange`, `rabbitmq.routing_key`,
 content type, correlation id, reply-to, type, app id and priority when
 it has them.
 
-The source's calls to the host (open, receive, settle, extend, close) are
-recorded as the trigger's **Record the source's calls** says
+Each run is a trigger run like any source's, listed under the trigger and
+in the pipeline's executions. With `pull`, the source's calls to the host
+(open, receive, settle, extend, close) are recorded as the trigger's
+**Record the source's calls** says
 ([Seeing the source's calls](pipeline-triggers.md#seeing-the-sources-calls)),
 as exchanges to the host: a receive shows the messages as the host saw
-them, a settle every verdict. What passes between the host and RabbitMQ
-is not recorded. The calls are made as the plugin, not as the trigger's
-proxy user, so they do not count towards its usage plan.
+them, a settle every verdict. With `push` the host and the proxy talk over
+the host's own channel, which is not recorded, so that setting records
+nothing. What passes between the host and RabbitMQ is not recorded. The
+calls are made as the plugin, not as the trigger's proxy user, so they do
+not count towards its usage plan.
 
 ## Try
 

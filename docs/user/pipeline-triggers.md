@@ -217,9 +217,9 @@ pipeline once for each message that arrives, up to its parallel runs at
 once. The pipeline holds only the work: no receive, no For each, no
 acknowledgement. An [Amazon SQS](plugin-sqs.md#as-a-triggers-source)
 queue and an [Anypoint MQ](plugin-anypoint_mq.md#as-a-triggers-source)
-queue are such sources, and so is a RabbitMQ queue a Camel host's route
-consumes, where the installation runs Camel hosts (the Camel plugin's
-page says how).
+queue are such sources, and so is whatever a Camel host's route consumes
+(a RabbitMQ queue, a Kafka topic, a directory of files), where the
+installation runs Camel hosts (the Camel plugin's page says how).
 
 The message's body is the run's request body, a `POST` typed
 `application/json` when the body is a JSON object or array, `text/plain`
@@ -296,8 +296,9 @@ section:
   and the secret access key as a secret reference
   (`{{secret.NAME}}`). For Anypoint MQ: the broker's URL, the
   organization, the environment and the queue; its token comes from the
-  tenant's auth profile for the broker. For Camel: the host and the
-  source's name; a Camel source is one trigger's at a time, and a
+  tenant's auth profile for the broker. For Camel: the host, the
+  source's name and whether the host pushes each message or the trigger
+  polls for it; a Camel source is one trigger's at a time, and a
   second trigger on it fails with `source_busy` until the first stops. A setting may hold a tenant variable (`{{NAME}}`),
   read again each time the source is opened; Save checks the settings
   and shows what the source refuses under them.

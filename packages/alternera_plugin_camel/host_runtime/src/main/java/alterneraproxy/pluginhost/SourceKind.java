@@ -7,9 +7,9 @@ import org.apache.camel.Exchange;
 /**
  * What a source needs from the component its route consumes with: the
  * consumer settings a source requires, how to settle one delivery at the
- * broker, and what a delivery says about itself. One per component a source
- * supports ({@link #of}); a route that consumes with any other is refused at
- * open, because each component means something else by failing an exchange.
+ * broker, and what a delivery says about itself. RabbitMQ has a kind of
+ * its own, settled on the delivery's channel; every other consumer is a
+ * {@link GenericSource}, settled by how its exchange completes ({@link #of}).
  */
 interface SourceKind {
     /** The component's scheme, such as {@code spring-rabbitmq}. */
@@ -34,6 +34,24 @@ interface SourceKind {
     /** Deliver it again. */
     void requeue(Exchange exchange) throws Exception;
 
+    /**
+     * Ready it to complete unsettled, before the source completes it: for
+     * RabbitMQ nothing (its channel's close delivers it again), for a
+     * consumer settled by the exchange's outcome a failure, so it is not
+     * taken for done.
+     */
+    default void giveBack(Exchange exchange) {}
+
+    /**
+     * Whether a delivery that waited past maxParkedMs is given back by
+     * closing its session (RabbitMQ: a requeue one by one counts towards a
+     * quorum queue's delivery limit, a closed channel does not), rather than
+     * on its own.
+     */
+    default boolean closesToGiveBack() {
+        return true;
+    }
+
     /** Whether a settle can still reach the broker: false once its channel closed (the broker redelivers). */
     boolean alive(Exchange exchange);
 
@@ -49,16 +67,23 @@ interface SourceKind {
     /** What the broker says of the delivery, as attributes beside the message's own headers. */
     Map<String, String> facts(Exchange exchange);
 
-    /** The kind for a consumer endpoint's scheme, or null when no source supports it. */
+    /** The kind for a consumer endpoint's scheme. */
     static SourceKind of(String scheme) {
         return switch (scheme) {
             case "spring-rabbitmq" -> new RabbitMqSource();
-            default -> null;
+            default -> new GenericSource(scheme);
         };
     }
 
-    /** The schemes a source supports, for a refusal's message. */
-    static String supported() {
-        return "spring-rabbitmq";
+    /**
+     * Readies an exchange that is completed with no session to take it (its
+     * route runs while it is being stopped): a RabbitMQ delivery comes again
+     * once its channel closes; any other would be taken for done.
+     */
+    static void giveBackUnparked(Exchange exchange) {
+        String uri = exchange.getFromEndpoint() == null ? "" : exchange.getFromEndpoint().getEndpointUri();
+        if (!uri.startsWith("spring-rabbitmq:")) {
+            GenericSource.fail(exchange, "given_back", "the source is not open: nothing took the message");
+        }
     }
 }
