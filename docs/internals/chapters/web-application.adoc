@@ -1240,8 +1240,8 @@ no `phx-target`, reaches `WorkbenchLive`: it renders its own
 `TestReview` (`TestReview.workbench_component_id/0`) after the frame, so
 the dialog stacks above it, opens it in the tab's tenant, and forwards
 the review session's messages and verdicts to it. While it is open the
-frame's `on_cancel` is nil, so Escape and the backdrop close the review
-alone. Closed, it routes `{:pipeline_test_review_closed, pipeline_id}`
+frame's `on_cancel` is nil, so Escape closes the review alone (the
+frame's backdrop sends nothing, `backdrop_cancels={false}`). Closed, it routes `{:pipeline_test_review_closed, pipeline_id}`
 to every tab; that pipeline's flow tabs read their tests again and run
 them (`FlowTests.reread/2`), and the test open in the flow's editor
 (`FlowTestEditing.reread_open/2`) or in a test tab of that pipeline
@@ -2458,8 +2458,8 @@ new pane: the focused pane's leaf becomes a split of the two at 0.5, and
 the new pane takes the focus. The hook pushes `move_tab` when a tab is
 dropped (HTML drag events, within its strip or onto another pane) and
 `focus_pane` on a pointer press in a pane without the focus. A new tab
-opens in the focused pane, Escape and the frame's cancel close that
-pane's selected tab, and a pane left with no tab goes: its sibling takes
+opens in the focused pane, its Close and × close that pane's selected
+tab, and a pane left with no tab goes: its sibling takes
 the parent split's place (`prune/3`), and a focus on the gone pane goes
 to the sibling's first pane. Merge panes (`Tabs.unsplit/1`) puts every
 tab in one pane in tree order.
@@ -3183,6 +3183,28 @@ button in the frame's tab row are marked `data-workbench-switcher`. A
 capture-phase listener in the hook turns their click into
 `toggle_switcher` and stops it, so the click never reaches the panel's
 `phx-click-away`. While the panel is open the frame takes no Escape.
+
+The frame's `on_cancel` is `minimise`: Escape and its own × (labelled
+Minimise Workbench, `close_label`) minimise the Workbench, keeping every
+tab, and its backdrop sends nothing (`backdrop_cancels={false}`). A tab is
+closed only by its own ×, Close or Close all. The header's button shows
+the active Workbench's name and tab count: the Workbench renders them,
+with whether its frame is `open`, `minimised` or `empty`, on a hidden
+`#workbench-state`, and the hook copies them into the button's
+`phx-update="ignore"` label on mount, on every update and on
+`phx:page-loading-stop`, since a page change draws the page LiveView's
+header anew.
+
+A switcher row's click (`switch`) makes its Workbench the active one and
+opens it; the row's tick sends `switch` with `activate=true`, which only
+makes it the active one, leaving the frame as it was: minimised it stays
+minimised, so what is opened next lands there, and open it shows the one
+chosen, since the frame always shows the active Workbench. An empty
+Workbench opened (its row, or a switch or New Workbench while the frame
+showed) keeps an empty frame up (`empty_open?`, with the switcher and
+Minimise); `change/2` and `restore/2` clear it once there are tabs again,
+and `minimise` clears it.
+
 Switching (`switch`) leaves the Workbench shown (`leave_current/1`: a
 named one is saved and let go, Scratch's tabs are kept in `scratch`),
 closes its tabs through `change/2`, so drawn editors are deactivated and

@@ -235,7 +235,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
 
       assert tab_keys(view) == ["test-execution:#{execution.id}", "test:#{spy.id}"]
       assert has_element?(view, "#workbench-item-test-#{spy.id} #p0-test-editor-form")
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
 
       assert has_element?(
                view,
@@ -265,7 +265,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
       view |> element("#workbench-test-execution-view-exchange") |> render_click()
 
       assert tab_keys(view) == ["test-execution:#{execution.id}", "exchange:#{exchange.id}"]
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
     end
 
     test "a reload restores it", %{conn: conn} = ctx do

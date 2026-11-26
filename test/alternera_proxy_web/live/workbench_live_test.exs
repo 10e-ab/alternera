@@ -99,7 +99,7 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
 
       assert has_element?(view, "#workbench[phx-hook='Workbench']")
       refute has_element?(view, "#workbench-modal")
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
     end
 
     test "renders nothing at all with the feature off", %{conn: conn} do
@@ -203,7 +203,7 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
       open(view, ctx.child)
 
       assert has_element?(view, "#workbench-modal")
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
     end
   end
 
@@ -234,12 +234,10 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
       assert selected_key(view) == key(ctx.grandchild)
     end
 
-    test "Close and Escape close the selected tab", %{view: view} = ctx do
+    test "Close closes the selected tab", %{view: view} = ctx do
       view |> element("#workbench-close") |> render_click()
       assert selected_key(view) == key(ctx.child)
-
-      view |> element("#workbench-modal") |> render_keydown(%{"key" => "Escape"})
-      assert tab_keys(view) == [key(ctx.root)]
+      assert tab_keys(view) == [key(ctx.root), key(ctx.child)]
     end
 
     test "closing the last one closes the Workbench", %{view: view} do
@@ -248,7 +246,7 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
       close_tab(view, 0)
 
       refute has_element?(view, "#workbench-modal")
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
       assert_push_event(view, "workbench:persist", %{items: []})
     end
 
@@ -269,14 +267,41 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
       view |> element("#workbench-minimise") |> render_click()
 
       refute has_element?(view, "#workbench-modal")
-      assert has_element?(view, "#workbench-pill", "Workbench · 2")
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "Workbench · 2")
       assert_push_event(view, "workbench:persist", %{minimised: true})
 
-      view |> element("#workbench-pill") |> render_click()
+      render_click(view, "restore", %{})
 
       assert has_element?(view, "#workbench-modal")
       assert tab_keys(view) == [key(ctx.root), key(ctx.child)]
       assert selected_key(view) == key(ctx.child)
+    end
+
+    test "Escape and the frame's × minimise, keeping every tab", %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+      open(view, ctx.child)
+
+      view |> element("#workbench-modal") |> render_keydown(%{"key" => "Escape"})
+
+      refute has_element?(view, "#workbench-modal")
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "Workbench · 2")
+
+      render_click(view, "restore", %{})
+
+      view
+      |> element("#workbench-modal-close-x[aria-label='Minimise Workbench']")
+      |> render_click()
+
+      refute has_element?(view, "#workbench-modal")
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "Workbench · 2")
+    end
+
+    test "the backdrop does nothing", %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      open(view, ctx.root)
+
+      refute has_element?(view, "#workbench-modal-backdrop[phx-click]")
     end
   end
 
@@ -323,7 +348,7 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
 
       view |> element("#workbench-minimise") |> render_click()
       assert has_element?(view, "#workbench[data-pinned='true']")
-      view |> element("#workbench-pill") |> render_click()
+      render_click(view, "restore", %{})
       assert pinned?(view)
     end
 
@@ -477,8 +502,8 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
       assert log =~ "not of the page's tenant"
       assert log =~ "Not restoring #{inspect(key(ctx.alone))}"
 
-      assert has_element?(view, "#workbench-pill", "Workbench · 2")
-      view |> element("#workbench-pill") |> render_click()
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "Workbench · 2")
+      render_click(view, "restore", %{})
       assert tab_keys(view) == [key(ctx.root), key(ctx.grandchild)]
       assert selected_key(view) == key(ctx.grandchild)
     end
@@ -641,7 +666,7 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
       assert_reply(view, %{closed: false})
 
       refute has_element?(view, "#workbench-modal")
-      assert has_element?(view, "#workbench-pill", "Workbench · 2")
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "Workbench · 2")
     end
 
     test "opening a tab beside another adds an entry from it", %{conn: conn} = ctx do

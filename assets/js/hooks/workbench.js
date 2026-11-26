@@ -119,6 +119,26 @@ document.addEventListener(
   true,
 );
 
+// The header's Workbench button shows what `#workbench-state` says: the
+// active Workbench's name and its tab count, in the button's
+// `phx-update="ignore"` label. The header belongs to the page's LiveView,
+// so this runs again after each page change, which draws the header anew.
+function syncHeader(hookEl) {
+  const state = hookEl && hookEl.querySelector("#workbench-state");
+  const button = document.getElementById("workbench-switcher-toggle");
+  if (!state || !button) return;
+  const count = Number(state.dataset.count || 0);
+  const name = state.dataset.name || "Workbench";
+  const nameEl = button.querySelector("[data-workbench-name]");
+  const countEl = button.querySelector("[data-workbench-count]");
+  if (nameEl) nameEl.textContent = count > 0 ? `${name} ·` : name;
+  if (countEl) countEl.textContent = count > 0 ? String(count) : "";
+}
+
+window.addEventListener("phx:page-loading-stop", () => {
+  if (active) syncHeader(active.el);
+});
+
 window.addEventListener("phx:workbench:open", (e) => {
   const item = e.detail && e.detail.item;
   if (item) pushOpen(item);
@@ -349,8 +369,9 @@ const Workbench = {
     };
     for (const type of USER_MOVES) this.el.addEventListener(type, this.onUserMove, true);
 
-    // The header's Workbench switcher button shows from now on (app.css).
+    // The header's Workbench button shows from now on (app.css).
     document.documentElement.dataset.workbenchReady = "true";
+    syncHeader(this.el);
 
     this.pushEvent("init", { url: window.location.href, stored: storedOnLoad(this.userId) });
     // Events on one channel arrive in order, so what waited goes after init.
@@ -379,6 +400,7 @@ const Workbench = {
     this.applyPin(this.topBefore);
     this.topBefore = null;
     this.restoreScrolls();
+    syncHeader(this.el);
   },
 
   // A scroll inside the frame, of the area that scrolls a tab (the frame's
@@ -422,7 +444,7 @@ const Workbench = {
     this.drawnEls = now;
     // Minimised, no tab is drawn but all are open: they are told apart from
     // closed ones when the panel is back.
-    if (!this.el.querySelector("#workbench-pill")) {
+    if (this.el.querySelector("#workbench-state")?.dataset.state !== "minimised") {
       this.scrolls = S.forgetClosed(this.scrolls, openKeys(this.el));
     }
 

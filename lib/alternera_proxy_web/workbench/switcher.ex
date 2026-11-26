@@ -26,20 +26,22 @@ defmodule AlterneraProxyWeb.Workbench.Switcher do
 
   def name_button(assigns) do
     ~H"""
-    <.alternera_button
-      variant="secondary"
-      size="xs"
+    <%!-- Not an `alternera-btn`: it takes the box of the tabs beside it
+         (`tab_strip`: text-xs, px-2 py-1, a border) so the tab row reads
+         as one row of the same height, which the xs button is not. --%>
+    <button
+      type="button"
       id="workbench-name"
       data-workbench-switcher
       aria-haspopup="dialog"
       aria-expanded={to_string(@open?)}
       title="Switch, name or rename this Workbench"
-      class="max-w-[12rem] shrink-0"
+      class="flex max-w-[12rem] shrink-0 items-center gap-1 rounded border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
     >
-      <.icon name="hero-briefcase" class="size-3.5 mr-1 shrink-0" />
+      <.icon name="hero-briefcase" class="size-3.5 shrink-0" />
       <span class="truncate">{name(@current)}</span>
-      <.icon name="hero-chevron-down" class="size-3 ml-1 shrink-0" />
-    </.alternera_button>
+      <.icon name="hero-chevron-down" class="size-3 shrink-0" />
+    </button>
     """
   end
 
@@ -63,6 +65,11 @@ defmodule AlterneraProxyWeb.Workbench.Switcher do
   attr :held, :list, default: [], doc: "ids shown in another browser tab"
   attr :tab_count, :integer, required: true, doc: "the tabs open now"
   attr :scratch_count, :integer, default: 0, doc: "Scratch's tabs, kept while a named one shows"
+
+  attr :tabs_shown?, :boolean,
+    default: true,
+    doc: "the Workbench is on screen (not minimised): only then does Save these tabs offer them"
+
   attr :form, :any, default: nil
 
   def panel(assigns) do
@@ -94,23 +101,40 @@ defmodule AlterneraProxyWeb.Workbench.Switcher do
       </div>
 
       <ul id="workbench-switcher-list" class="max-h-80 overflow-y-auto py-1" role="list">
-        <li>
+        <%!-- A row's click makes that Workbench the active one and opens
+             it. Its tick only makes it the active one: the frame stays as
+             it was, open or minimised, and what is opened next lands
+             there. --%>
+        <li class="flex items-center">
+          <.tick
+            id="workbench-activate-scratch"
+            target="scratch"
+            name="Scratch"
+            on={is_nil(@current)}
+          />
           <button
             type="button"
             id="workbench-switch-scratch"
             phx-click="switch"
             phx-value-id="scratch"
             aria-current={if(is_nil(@current), do: "true")}
-            class="alternera-menu-item gap-2"
+            title="Open Scratch"
+            class="alternera-menu-item min-w-0 flex-1 gap-2 pl-1"
           >
-            <.check on={is_nil(@current)} />
             <span class="min-w-0 flex-1 truncate">
               Scratch <span class="text-xs text-gray-500 dark:text-gray-400">· not saved</span>
             </span>
             <.count n={if(is_nil(@current), do: @tab_count, else: @scratch_count)} />
           </button>
         </li>
-        <li :for={saved <- @saved}>
+        <li :for={saved <- @saved} class="flex items-center">
+          <.tick
+            id={"workbench-activate-#{saved.id}"}
+            target={saved.id}
+            name={saved.name}
+            on={current?(@current, saved)}
+            held?={saved.id in @held}
+          />
           <button
             type="button"
             id={"workbench-switch-#{saved.id}"}
@@ -119,12 +143,12 @@ defmodule AlterneraProxyWeb.Workbench.Switcher do
             aria-current={if(current?(@current, saved), do: "true")}
             title={
               if(saved.id in @held,
-                do: "Shown in another browser tab; switching here moves it to this one"
+                do: "Shown in another browser tab; opening it here moves it to this one",
+                else: "Open #{saved.name}"
               )
             }
-            class="alternera-menu-item gap-2"
+            class="alternera-menu-item min-w-0 flex-1 gap-2 pl-1"
           >
-            <.check on={current?(@current, saved)} />
             <span class="min-w-0 flex-1 truncate font-medium">{saved.name}</span>
             <span
               :if={saved.id in @held}
@@ -201,18 +225,29 @@ defmodule AlterneraProxyWeb.Workbench.Switcher do
                 <.icon name="hero-trash" class="mr-2 size-4" /> Delete {@current.name}
               </button>
             <% else %>
+              <%!-- With tabs open, Scratch offers both: name it with its
+                   tabs, or start an empty named one and keep Scratch's tabs
+                   aside. Empty, naming it is the same as a new one. Save
+                   these tabs shows only while the tabs are on screen, not
+                   from the header with the Workbench minimised. --%>
               <button
+                :if={@tab_count > 0 and @tabs_shown?}
                 type="button"
                 id="workbench-save-as"
                 phx-click="name_form"
                 phx-value-kind="name"
                 class="alternera-menu-item"
               >
-                <%= if @tab_count > 0 do %>
-                  <.icon name="hero-bookmark" class="mr-2 size-4" /> Save these tabs as…
-                <% else %>
-                  <.icon name="hero-plus" class="mr-2 size-4" /> New Workbench…
-                <% end %>
+                <.icon name="hero-bookmark" class="mr-2 size-4" /> Save these tabs as…
+              </button>
+              <button
+                type="button"
+                id="workbench-new"
+                phx-click="name_form"
+                phx-value-kind={if(@tab_count > 0, do: "new", else: "name")}
+                class="alternera-menu-item"
+              >
+                <.icon name="hero-plus" class="mr-2 size-4" /> New Workbench…
               </button>
               <p class="px-4 pb-2 pt-1 text-xs text-gray-500 dark:text-gray-400">
                 A named Workbench keeps its tabs as you change them, to come back to later.
@@ -224,13 +259,40 @@ defmodule AlterneraProxyWeb.Workbench.Switcher do
     """
   end
 
-  attr :on, :boolean, required: true
+  attr :id, :string, required: true
+  attr :target, :string, required: true
+  attr :name, :string, required: true
+  attr :on, :boolean, required: true, doc: "the active Workbench"
+  attr :held?, :boolean, default: false, doc: "shown in another browser tab"
 
-  defp check(assigns) do
+  # A row's tick: makes the Workbench the active one without opening it. A
+  # check on the active one, an empty ring on the others.
+  defp tick(assigns) do
     ~H"""
-    <span class="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
+    <button
+      type="button"
+      id={@id}
+      phx-click="switch"
+      phx-value-id={@target}
+      phx-value-activate="true"
+      aria-pressed={to_string(@on)}
+      aria-label={"Make #{@name} the active Workbench without opening it"}
+      title={
+        cond do
+          @on -> "The active Workbench"
+          @held? -> "Shown in another browser tab; making it active moves it to this one"
+          true -> "Make #{@name} active without opening it"
+        end
+      }
+      class="alternera-icon-btn ml-1 shrink-0"
+    >
       <.icon :if={@on} name="hero-check" class="size-4 text-blue-600 dark:text-blue-400" />
-    </span>
+      <span
+        :if={!@on}
+        class="m-0.5 size-3 rounded-full border border-gray-400 dark:border-gray-500"
+        aria-hidden="true"
+      ></span>
+    </button>
     """
   end
 

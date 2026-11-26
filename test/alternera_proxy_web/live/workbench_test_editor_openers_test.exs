@@ -220,7 +220,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorOpenersTest do
       assert trace == "trace:#{ctx.exchange.id}"
       assert new =~ ~r/^test:new:/
       assert has_element?(view, "#p0-test-editor-form")
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
     end
 
     test "the Tests list follows a save made in the Workbench", %{conn: conn} = ctx do

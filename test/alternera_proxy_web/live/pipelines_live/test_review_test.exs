@@ -447,14 +447,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
     render_async(view, @async_ms)
 
     assert has_element?(view, "#pipeline-test-review-name", test.name)
-    # The frame takes no Escape while the review is open: it would close the tab.
+    # The frame takes no Escape while the review is open: it would minimise the Workbench.
     refute has_element?(view, "#workbench-modal[phx-window-keydown]")
 
     view |> element("#pipeline-test-review-close-x") |> render_click()
 
     refute has_element?(view, "#pipeline-test-review")
     assert has_element?(view, "#workbench-tab-0-select")
-    assert has_element?(view, "#workbench-modal[phx-window-keydown='close_selected']")
+    assert has_element?(view, "#workbench-modal[phx-window-keydown='minimise']")
   end
 
   test "a review the Workbench may not open leaves its frame closable", ctx do
@@ -477,7 +477,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
     })
 
     refute has_element?(view, "#pipeline-test-review")
-    assert has_element?(view, "#workbench-modal[phx-window-keydown='close_selected']")
+    assert has_element?(view, "#workbench-modal[phx-window-keydown='minimise']")
   end
 
   test "Previous and Next walk the queue to its end", ctx do

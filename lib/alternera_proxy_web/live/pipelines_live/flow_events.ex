@@ -474,6 +474,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       when what in ~w(edit cancel toggle remove),
       do: FlowTestActions.schedule(state, String.to_existing_atom(what), %{}, user)
 
+  # The form's Enabled switch and Cancel (`TestSchedule.schedule_form/1`),
+  # which send no `do` of their own.
+  def handle("flow_tests_schedule_toggle", _params, state, user),
+    do: FlowTestActions.schedule(state, :toggle, %{}, user)
+
+  def handle("flow_tests_schedule_cancel", _params, state, user),
+    do: FlowTestActions.schedule(state, :cancel, %{}, user)
+
   def handle("flow_tests_schedule_change", %{"schedule" => params}, state, user),
     do: FlowTestActions.schedule(state, :change, params, user)
 

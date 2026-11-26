@@ -21,7 +21,8 @@ defmodule AlterneraProxy.Repo.Migrations.SavedWorkbenches do
             type: :uuid,
             prefix: "public",
             on_delete: :delete_all
-          ), null: false
+          ),
+          null: false
 
       add :user_id,
           references(:users,
@@ -30,7 +31,8 @@ defmodule AlterneraProxy.Repo.Migrations.SavedWorkbenches do
             type: :uuid,
             prefix: "public",
             on_delete: :delete_all
-          ), null: false
+          ),
+          null: false
     end
 
     create unique_index(:saved_workbenches, [:tenant_id, :user_id, :name],

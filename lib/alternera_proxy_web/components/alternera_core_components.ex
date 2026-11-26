@@ -26,7 +26,8 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
   readable, a bordered panel with a small shadow, the title on the left
   with a close button (×) on the right when `on_cancel` is set, and a short
   fade-and-scale when it opens and closes. Escape, the backdrop and × all
-  send `on_cancel`.
+  send `on_cancel`; with `backdrop_cancels={false}` the backdrop sends
+  nothing.
 
   The panel never grows past the viewport. The title stays at the top, the
   `:actions` float in the panel's bottom-right corner, and the body scrolls
@@ -54,6 +55,13 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
   attr :title, :string, required: true, doc: "modal title text"
   attr :on_cancel, :string, default: nil, doc: "phx-click event name for cancel/backdrop click"
   attr :on_cancel_target, :any, default: nil, doc: "phx-target for cancel event (e.g., @myself)"
+
+  attr :backdrop_cancels, :boolean,
+    default: true,
+    doc: "whether a click on the backdrop sends `on_cancel` (Escape and × always do)"
+
+  attr :close_label, :string, default: "Close", doc: "the accessible name of the × button"
+
   attr :show, :boolean, default: true, doc: "whether to show the modal"
 
   attr :size, :string,
@@ -199,8 +207,8 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
         id={"#{@id}-backdrop"}
         class="fixed inset-0 bg-zinc-50/90 dark:bg-zinc-600/90 transition-opacity"
         aria-hidden="true"
-        phx-click={@on_cancel}
-        phx-target={@on_cancel_target}
+        phx-click={@backdrop_cancels && @on_cancel}
+        phx-target={@backdrop_cancels && @on_cancel_target}
       >
       </div>
 
@@ -333,7 +341,8 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
                     phx-click={@on_cancel}
                     phx-target={@on_cancel_target}
                     class="-mr-2 shrink-0 rounded p-2 text-gray-500 hover:opacity-60 dark:text-gray-400"
-                    aria-label="Close"
+                    aria-label={@close_label}
+                    title={@close_label != "Close" && @close_label}
                   >
                     <.icon name="hero-x-mark-solid" class="size-5" />
                   </button>

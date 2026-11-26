@@ -255,10 +255,6 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
 
       view |> element("#workbench-tab-0-close") |> render_click()
       ask.()
-
-      # Escape (and the backdrop) send the frame's cancel.
-      render_hook(view, "close_selected", %{"key" => "Escape"})
-      ask.()
     end
 
     test "Discard and close closes the tab and drops the draft", %{conn: conn} = ctx do
@@ -463,7 +459,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       settle(view, ctx.tenant, one)
       assert clients(ctx.tenant, one) == []
 
-      view |> element("#workbench-pill") |> render_click()
+      render_click(view, "restore", %{})
       settle(view, ctx.tenant, one)
       assert [_] = clients(ctx.tenant, one)
 

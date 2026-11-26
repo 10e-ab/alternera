@@ -1178,6 +1178,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
       <.schedule
         dom_prefix={@dom_prefix}
         schedule={@schedule}
+        no_tests={@tests == []}
         form={@schedule_form}
         licensed={@schedule_licensed}
         can_write={@can_write}
@@ -1238,10 +1239,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   attr :can_write, :boolean, required: true
   attr :timezone, :string, required: true
   attr :target, :any, required: true
+  attr :no_tests, :boolean, default: false, doc: "the pipeline has no tests"
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
   # The saved pipeline's schedule (FR-034): read-only for a member who may
-  # not write tests, else with Set, Edit and Remove.
+  # not write tests, else with Set, Edit and Remove. With no tests Set is
+  # off: a schedule runs the tests. One already set stays editable.
   defp schedule(assigns) do
     ~H"""
     <div
@@ -1264,6 +1267,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             id={@dom_prefix <> "pipeline-tests-schedule-edit"}
             phx-click="tests_schedule_edit"
             phx-target={@target}
+            disabled={@no_tests and is_nil(@schedule)}
+            title={
+              if(@no_tests and is_nil(@schedule),
+                do: "Add a test first: a schedule runs the pipeline's tests"
+              )
+            }
             class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             {if @schedule, do: "Edit schedule", else: "Set schedule"}

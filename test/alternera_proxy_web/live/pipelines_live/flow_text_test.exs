@@ -424,6 +424,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     assert has_element?(view, "#{flow}[data-layout='canvas'][data-url-orientation='vertical']")
   end
 
+  describe "Parallel and Text in Tests" do
+    # The buttons sit in the hook's phx-update="ignore" controls: the root's
+    # data-layouts-off is what turns them off after the first render, and
+    # data-layout what it marks (`FlowCanvas` applyOrientation).
+    test "are off until a test is shown, then follow the test's layout", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      refute has_element?(view, "#pipeline-flow[data-layouts-off]")
+
+      view |> element("#pipeline-flow-mode-tests") |> render_click()
+      assert has_element?(view, "#pipeline-flow[data-layouts-off^='Open or create a test']")
+
+      view |> element("#pipeline-flow-tests-new") |> render_click()
+      refute has_element?(view, "#pipeline-flow[data-layouts-off]")
+
+      render_click(view, "flow_layout", %{"layout" => "text"})
+      assert has_element?(view, "#pipeline-flow[data-layout='text']")
+    end
+
+    test "a first render in Tests with no test draws them disabled", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=tests")
+
+      assert has_element?(view, "#pipeline-flow-layout-parallel[disabled]")
+      assert has_element?(view, "#pipeline-flow-layout-text[disabled]")
+    end
+  end
+
   describe "the tab the page's address carries" do
     defp flow_tab(conn, pipeline, url, id \\ nil) do
       set_feature_flag(:workbench_enabled, true)

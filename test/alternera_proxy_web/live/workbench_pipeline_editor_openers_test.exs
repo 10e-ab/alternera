@@ -239,7 +239,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert new =~ ~r/^pipeline-flow:new:/
       flow = "#" <> Workbench.item_dom_id(new) <> "-flow"
       assert has_element?(view, ~s|#{flow} [data-flow-node="match"]|, "wbpipeedit.example.test")
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
     end
 
     test "the Pipeline Executions tab's View pipeline opens the flow after it, previewing the exchange",
@@ -264,7 +264,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert has_element?(view, "##{canvas}")
       refute has_element?(view, "#p0-pipeline-editor-form")
 
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
     end
 
     test "the Pipelines list follows a save made in the Workbench", %{conn: conn} = ctx do

@@ -195,8 +195,8 @@ Opening one from the monitor, Search, Tests, Pipelines
 or another tab adds a tab after the current one (or selects it, when it
 is open already); the page behind stays as it was.
 
-- Click a tab's title to switch to it, × to close it. **Close** and
-  **Escape** close the tab on screen and select its neighbour. An editor
+- Click a tab's title to switch to it, × to close it. **Close** closes
+  the tab on screen and selects its neighbour. An editor
   with unsaved changes asks first (**Keep editing**, **Discard and
   close**, **Close and keep the draft**, **Save and close**); switching
   tabs never asks, and the draft stays. A tab you come back to opens
@@ -205,10 +205,12 @@ is open already); the page behind stays as it was.
   there is nothing to save; **Discard** asks first. While a tab has unsaved
   changes, reloading or closing the browser tab asks first; moving to
   another page does not, since the Workbench and its tabs stay open.
-- **Minimise** hides the Workbench behind a **Workbench · N** button at
-  the bottom centre of the window, which brings every tab back as it
-  was. **Close all** closes the tabs, stopping to ask at the first editor
-  with unsaved changes.
+- **Minimise**, **Escape** or the × at the frame's top right hides the
+  Workbench and keeps every tab; a click beside the frame does nothing.
+  The **Workbench** button in the header shows the Workbench's name and
+  how many tabs it has, and its list brings them back (below). **Close
+  all** closes the tabs, stopping to ask at the first editor with unsaved
+  changes.
 - An exchange tab is titled with its method and path (hover for the
   whole URL) and shows the exchange as an expanded monitor row does,
   masked values masked. It opens from a test execution's **View
@@ -232,8 +234,8 @@ is open already); the page behind stays as it was.
   pane has its own tabs, **Close** and **Save**. Drag a title along its
   row to reorder it or onto another pane to move it; drag the line
   between panes to share the room, and double-click it for half and
-  half. A new tab opens in the pane you last worked in, and **Close**, ×
-  and **Escape** act there. A tab lives in one pane: opening it again
+  half. A new tab opens in the pane you last worked in, and **Close** and
+  × act there. A tab lives in one pane: opening it again
   selects it where it is. A pane whose last tab goes is removed and its
   neighbour takes the room; **Merge panes** puts every tab back in one. A
   pipeline's preview runs the unsaved draft of a pipeline it calls, or
@@ -268,9 +270,14 @@ Workbenches in the tenant you are in.
   is kept with it but what it shows: a tab opens again from the
   pipeline, test or exchange it shows, and an editor's unsaved changes
   stay its draft.
-- Click a Workbench in the list to switch to it. Its tabs replace the
-  ones on screen, without asking: an editor with unsaved changes keeps
-  them as its draft. Scratch's tabs are kept aside while a named
+- Click a Workbench in the list to open it, the one you are on too when
+  it is minimised. Its tabs replace the ones on screen, without asking:
+  an editor with unsaved changes keeps them as its draft. One with no
+  tab opens empty, ready for the next thing you open.
+- The ring at the left of a row makes that Workbench the active one
+  without opening it: minimised, it stays minimised, and the next
+  pipeline, test or exchange you open goes into it. The active one has a
+  check. Scratch's tabs are kept aside while a named
   Workbench shows, so switching back to **Scratch** brings them back.
   A tab that no longer opens (its pipeline deleted, its exchange past
   the retention) is left out, and you are told how many were.

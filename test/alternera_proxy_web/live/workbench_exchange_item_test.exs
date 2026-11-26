@@ -215,7 +215,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
       assert_push_event(view, "workbench:navigate", %{href: href})
       assert URI.parse(href).path == "/search"
       assert query(href) == %{"exchange_id" => ctx.exchange.id, "tenant_id" => ctx.tenant.id}
-      assert has_element?(view, "#workbench-pill")
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']")
     end
 
     test "Replay opens a Replay tab after this one", %{conn: conn} = ctx do
@@ -229,8 +229,8 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
       assert has_element?(view, "##{Workbench.item_dom_id(replay)}-replay-form")
       # The recorded Authorization stays masked in the tab too.
       refute render(view) =~ @bearer
-      # Escape closes the selected tab, as for any other.
-      assert has_element?(view, "#workbench-modal[phx-window-keydown='close_selected']")
+      # Escape minimises the Workbench, as for any other tab.
+      assert has_element?(view, "#workbench-modal[phx-window-keydown='minimise']")
     end
 
     test "Replay is not offered to a role that may not create tests", %{conn: conn} = ctx do
@@ -268,7 +268,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
       view |> element("#workbench-test-execution-view-exchange") |> render_click()
 
       assert tab_keys(view) == ["test-execution:#{execution.id}", key(ctx.exchange)]
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
     end
 
     test "a trace member's Open opens the member after the trace", %{conn: conn} = ctx do

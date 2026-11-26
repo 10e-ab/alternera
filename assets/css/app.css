@@ -176,6 +176,16 @@
     @apply absolute right-0 mt-2 z-50 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black divide-y divide-gray-100 dark:divide-gray-700;
   }
 
+  /* The header's grey pill toggles beside the command palette (Layouts.app):
+   * the Workbench switcher and the Assistant, which shows its open state
+   * with aria-pressed="true". */
+  .alternera-header-toggle {
+    @apply flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border transition-colors whitespace-nowrap shrink-0 text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 border-transparent dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 hover:text-gray-900 dark:hover:text-white;
+  }
+  .alternera-header-toggle[aria-pressed="true"] {
+    @apply bg-blue-50 text-blue-700 border-blue-200 dark:bg-gray-700 dark:text-blue-300 dark:border-blue-700;
+  }
+
   /* The header's Workbench switcher button (Layouts.app): hidden until the
    * Workbench hook is on the page and marks <html> (workbench.js). Here,
    * not a `hidden` utility on the button, which would win over the shown

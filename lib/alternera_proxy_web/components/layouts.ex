@@ -231,23 +231,29 @@ defmodule AlterneraProxyWeb.Layouts do
 
       <%!-- The Workbench switcher (`Workbench.Switcher`), drawn by the
            Workbench: the hook catches the click (`data-workbench-switcher`).
-           Shown only while a Workbench is on the page (`html[data-workbench-ready]`
-           in app.css): a page of another live_session has none. --%>
-      <.alternera_button
+           The label is the active Workbench's name and tab count, copied in
+           by the hook from `#workbench-state`, so it sits in
+           `phx-update="ignore"`. Shown only while a Workbench is on the
+           page (`html[data-workbench-ready]` in app.css): a page of another
+           live_session has none. --%>
+      <button
         :if={@current_user && AlterneraProxy.Features.workbench_enabled?()}
-        variant="secondary"
-        size="xs"
+        type="button"
         id="workbench-switcher-toggle"
         data-workbench-switcher
         aria-haspopup="dialog"
         aria-label="Workbenches"
-        title="Workbenches: switch, name or save the Workbench's tabs"
+        title="Workbenches: open, switch, name or save the Workbench's tabs"
         data-palette-section="Actions"
-        class="alternera-workbench-toggle shrink-0 gap-1.5 py-1"
+        class="alternera-header-toggle alternera-workbench-toggle"
       >
         <.icon name="hero-briefcase" class="w-3.5 h-3.5" />
-        <span class="hidden xl:inline">Workbench</span>
-      </.alternera_button>
+        <span id="workbench-header-label" phx-update="ignore" class="flex items-center gap-1">
+          <span data-workbench-name class="hidden xl:inline max-w-32 truncate">Workbench</span>
+          <span data-workbench-count class="tabular-nums"></span>
+        </span>
+        <.icon name="hero-chevron-down" class="w-3 h-3" />
+      </button>
 
       <%!-- Assistant sidebar toggle (spec 057): super admins, while available --%>
       <button
@@ -260,15 +266,7 @@ defmodule AlterneraProxyWeb.Layouts do
         aria-pressed={to_string(Map.get(@current_user, :assistant_sidebar_open) == true)}
         title="Assistant (G ?)"
         data-palette-section="Actions"
-        class={[
-          "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs border transition-colors whitespace-nowrap shrink-0",
-          if(Map.get(@current_user, :assistant_sidebar_open) == true,
-            do:
-              "bg-blue-50 text-blue-700 border-blue-200 dark:bg-gray-700 dark:text-blue-300 dark:border-blue-700",
-            else:
-              "text-gray-600 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 border-transparent dark:border-gray-600 hover:bg-gray-200 dark:hover:bg-gray-600 hover:text-gray-900 dark:hover:text-white"
-          )
-        ]}
+        class="alternera-header-toggle"
       >
         <.icon name="hero-sparkles" class="w-3.5 h-3.5" />
         <span class="hidden xl:inline">Assistant</span>

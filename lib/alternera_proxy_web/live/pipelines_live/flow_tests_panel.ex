@@ -560,6 +560,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             phx-click="flow_tests_schedule"
             phx-value-do="edit"
             phx-target={@target}
+            disabled={no_tests_to_schedule?(@tests)}
+            title={
+              if(no_tests_to_schedule?(@tests),
+                do: "Add a test first: a schedule runs the pipeline's tests"
+              )
+            }
           >
             {if @tests.schedule, do: "Edit schedule", else: "Set schedule"}
           </.alternera_button>
@@ -583,8 +589,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
         form={@tests.schedule_form}
         on_change="flow_tests_schedule_change"
         on_submit="flow_tests_schedule_save"
-        on_toggle="flow_tests_schedule"
-        on_cancel="flow_tests_schedule"
+        on_toggle="flow_tests_schedule_toggle"
+        on_cancel="flow_tests_schedule_cancel"
         target={@target}
       />
     </div>
@@ -713,6 +719,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
       _unknown -> Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
     end
   end
+
+  # Set schedule with no tests: a schedule runs the tests, so there is
+  # nothing for it to run. A schedule already set stays editable and
+  # removable.
+  defp no_tests_to_schedule?(%{list: [], schedule: nil}), do: true
+  defp no_tests_to_schedule?(_tests), do: false
 
   defp summary(%{list: []}), do: "No tests"
 

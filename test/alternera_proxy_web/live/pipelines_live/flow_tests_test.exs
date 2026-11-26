@@ -20,6 +20,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.SystemActor
+  alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestResult
   alias AlterneraProxy.Testing.PipelineTests
 
@@ -415,6 +417,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
 
       view |> element("#pipeline-flow-tests-schedule-remove") |> render_click()
       assert has_element?(view, "#pipeline-flow-tests-schedule-edit", "Set schedule")
+    end
+
+    test "the schedule form's Cancel closes it, and its switch pauses the schedule", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      view = open_tests(conn, pipeline)
+
+      view |> element("#pipeline-flow-tests-schedule-edit", "Set schedule") |> render_click()
+      assert has_element?(view, "#pipeline-flow-tests-schedule-form-enabled + label", "Enabled")
+
+      view |> element("#pipeline-flow-tests-schedule-form-enabled") |> render_click()
+      assert has_element?(view, "#pipeline-flow-tests-schedule-form-enabled + label", "Paused")
+
+      view |> element("#pipeline-flow-tests-schedule-form-cancel") |> render_click()
+      refute has_element?(view, "#pipeline-flow-tests-schedule-form")
+      assert has_element?(view, "#pipeline-flow-tests-schedule-edit", "Set schedule")
+    end
+
+    test "with no tests there is nothing to schedule", %{
+      conn: conn,
+      pipeline: pipeline,
+      saved: saved,
+      tenant: tenant
+    } do
+      :ok =
+        PipelineTest.destroy(saved,
+          actor: SystemActor.new(),
+          tenant: tenant.id
+        )
+
+      view = open_tests(conn, pipeline)
+
+      assert has_element?(view, "#pipeline-flow-tests-none")
+      assert has_element?(view, "#pipeline-flow-tests-schedule-edit[disabled]", "Set schedule")
     end
 
     test "a member who may not write tests runs them but changes nothing",

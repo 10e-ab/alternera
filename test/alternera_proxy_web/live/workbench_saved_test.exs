@@ -67,6 +67,15 @@ defmodule AlterneraProxyWeb.WorkbenchSavedTest do
     view |> element("#workbench-switch-#{id}") |> render_click()
   end
 
+  # A row's click: makes the Workbench the active one and opens it.
+  defp open_workbench(view, id), do: switch_to(view, id)
+
+  # A row's tick: makes the Workbench the active one without opening it.
+  defp activate(view, id) do
+    render_hook(view, "toggle_switcher", %{})
+    view |> element("#workbench-activate-#{id}") |> render_click()
+  end
+
   defp saved(user, tenant) do
     SavedWorkbench
     |> Ash.Query.filter(user_id == ^user.id)
@@ -160,10 +169,153 @@ defmodule AlterneraProxyWeb.WorkbenchSavedTest do
       assert has_element?(view, "#workbench-switcher-list", "google")
       assert has_element?(view, "#workbench-switcher-list", "1 tab")
       refute has_element?(view, "#workbench-switcher-list", "elsewhere")
-      assert has_element?(view, "#workbench-save-as", "New Workbench")
+      assert has_element?(view, "#workbench-new[phx-value-kind='name']", "New Workbench")
+      refute has_element?(view, "#workbench-save-as")
 
       render_hook(view, "toggle_switcher", %{})
       refute has_element?(view, "#workbench-switcher")
+    end
+
+    test "Scratch with tabs offers both Save these tabs and New Workbench", ctx do
+      view = mount_workbench(ctx.conn)
+      open(view, ctx.one)
+
+      render_hook(view, "toggle_switcher", %{})
+
+      assert has_element?(view, "#workbench-save-as", "Save these tabs as")
+      assert has_element?(view, "#workbench-new[phx-value-kind='new']", "New Workbench")
+
+      view |> element("#workbench-new") |> render_click()
+      view |> form("#workbench-name-form", workbench: %{name: "fresh"}) |> render_submit()
+
+      assert tab_keys(view) == []
+      assert saved_named(ctx.user, ctx.tenant, "fresh").snapshot == %{}
+
+      open_workbench(view, "scratch")
+      assert tab_keys(view) == [key(ctx.one)]
+    end
+
+    test "minimised, a tick only makes it active; its row opens it", ctx do
+      view = mount_workbench(ctx.conn)
+
+      {:ok, google} =
+        Saved.create(ctx.user, ctx.tenant.id, "google", %{
+          "items" => [%{"key" => key(ctx.two), "tenant_id" => ctx.tenant.id, "pane" => 0}],
+          "selected" => key(ctx.two)
+        })
+
+      open(view, ctx.one)
+      render_click(view, "minimise", %{})
+
+      activate(view, google.id)
+
+      assert has_element?(view, "#workbench-state[data-state='minimised']", "google · 1")
+      refute has_element?(view, "#workbench-modal")
+
+      render_hook(view, "toggle_switcher", %{})
+      assert has_element?(view, "#workbench-activate-#{google.id}[aria-pressed='true']")
+      assert has_element?(view, "#workbench-activate-scratch[aria-pressed='false']")
+      view |> element("#workbench-switch-#{google.id}") |> render_click()
+
+      assert tab_keys(view) == [key(ctx.two)]
+      assert has_element?(view, "#workbench-state[data-state='open']")
+    end
+
+    test "minimised, the active Workbench's row opens it", ctx do
+      view = mount_workbench(ctx.conn)
+      open(view, ctx.one)
+      render_click(view, "minimise", %{})
+
+      switch_to(view, "scratch")
+
+      assert has_element?(view, "#workbench-modal")
+      assert tab_keys(view) == [key(ctx.one)]
+    end
+
+    test "open, choosing an empty Workbench keeps the frame up, empty", ctx do
+      view = mount_workbench(ctx.conn)
+      {:ok, empty} = Saved.create(ctx.user, ctx.tenant.id, "empty", %{})
+      open(view, ctx.one)
+
+      switch_to(view, empty.id)
+
+      assert tab_keys(view) == []
+      assert has_element?(view, "#workbench-modal #workbench-empty", "No tabs in empty")
+      assert has_element?(view, "#workbench-state[data-state='open']")
+
+      # Open a tab: it lands in the empty one, in the frame.
+      open(view, ctx.two)
+      assert tab_keys(view) == [key(ctx.two)]
+      refute has_element?(view, "#workbench-empty")
+    end
+
+    test "tabs read back into an empty open frame clear it, so Close all closes", ctx do
+      view = mount_workbench(ctx.conn)
+      {:ok, empty} = Saved.create(ctx.user, ctx.tenant.id, "empty", %{})
+      open(view, ctx.one)
+      switch_to(view, empty.id)
+      assert has_element?(view, "#workbench-empty")
+
+      # A reconnect's init reads tabs back (`restore/2`), past `change/2`.
+      render_hook(view, "init", %{
+        "url" => "http://localhost/monitor",
+        "stored" => %{
+          "items" => [%{"key" => key(ctx.two), "tenant_id" => ctx.tenant.id, "pane" => 0}],
+          "selected" => key(ctx.two)
+        }
+      })
+
+      assert tab_keys(view) == [key(ctx.two)]
+
+      view |> element("#workbench-close-all") |> render_click()
+
+      refute has_element?(view, "#workbench-modal")
+      assert has_element?(view, "#workbench-state[data-state='empty']")
+    end
+
+    test "a tick on a Workbench another browser tab shows warns that it moves", ctx do
+      first = mount_workbench(ctx.conn)
+      open(first, ctx.one)
+      name_as(first, "name", "erp")
+      erp = saved_named(ctx.user, ctx.tenant, "erp")
+
+      second = mount_workbench(ctx.conn)
+      render_hook(second, "toggle_switcher", %{})
+
+      assert has_element?(
+               second,
+               "#workbench-activate-#{erp.id}[title^='Shown in another browser tab']"
+             )
+    end
+
+    test "minimised, ticking an empty Workbench leaves the frame closed", ctx do
+      view = mount_workbench(ctx.conn)
+      {:ok, empty} = Saved.create(ctx.user, ctx.tenant.id, "empty", %{})
+      open(view, ctx.one)
+      render_click(view, "minimise", %{})
+
+      activate(view, empty.id)
+
+      refute has_element?(view, "#workbench-modal")
+      assert has_element?(view, "#workbench-state[data-state='empty']")
+
+      # Its row opens it empty; Escape minimises it again.
+      switch_to(view, empty.id)
+      assert has_element?(view, "#workbench-empty")
+
+      view |> element("#workbench-modal") |> render_keydown(%{"key" => "Escape"})
+      refute has_element?(view, "#workbench-modal")
+    end
+
+    test "minimised, Scratch offers New Workbench but not Save these tabs", ctx do
+      view = mount_workbench(ctx.conn)
+      open(view, ctx.one)
+      render_click(view, "minimise", %{})
+
+      render_hook(view, "toggle_switcher", %{})
+
+      refute has_element?(view, "#workbench-save-as")
+      assert has_element?(view, "#workbench-new[phx-value-kind='new']", "New Workbench")
     end
 
     test "switching shows the other's tabs and keeps Scratch's to come back to", ctx do
@@ -214,7 +366,7 @@ defmodule AlterneraProxyWeb.WorkbenchSavedTest do
           ]
         })
 
-      capture_log(fn -> switch_to(view, erp.id) end)
+      capture_log(fn -> open_workbench(view, erp.id) end)
 
       assert tab_keys(view) == [key(ctx.one)]
       assert_push_event(view, "notification", %{message: "1 tab no longer open" <> _})
@@ -338,7 +490,7 @@ defmodule AlterneraProxyWeb.WorkbenchSavedTest do
       open(first, ctx.two)
 
       second = mount_workbench(ctx.conn)
-      switch_to(second, erp.id)
+      open_workbench(second, erp.id)
 
       assert tab_keys(second) == [key(ctx.one), key(ctx.two)]
       assert saved_keys(saved_named(ctx.user, ctx.tenant, "erp")) == [key(ctx.one), key(ctx.two)]
@@ -436,7 +588,7 @@ defmodule AlterneraProxyWeb.WorkbenchSavedTest do
           })
         end)
 
-      assert has_element?(view, "#workbench-pill", "here · 1")
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "here · 1")
     end
 
     test "a new browser tab shows the latest one no other tab shows, minimised", ctx do
@@ -449,7 +601,7 @@ defmodule AlterneraProxyWeb.WorkbenchSavedTest do
 
       view = mount_workbench(ctx.conn)
 
-      assert has_element?(view, "#workbench-pill", "latest · 1")
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "latest · 1")
       refute has_element?(view, "#workbench-modal")
 
       # The latest is shown in the first; the second gets the one left.
@@ -462,7 +614,7 @@ defmodule AlterneraProxyWeb.WorkbenchSavedTest do
     test "with no named Workbench a new browser tab is Scratch, as before", ctx do
       view = mount_workbench(ctx.conn)
 
-      refute has_element?(view, "#workbench-pill")
+      refute has_element?(view, "#workbench-state[data-state=\'minimised\']")
       assert_push_event(view, "workbench:persist", %{workbench: nil, items: []})
     end
   end
@@ -490,14 +642,14 @@ defmodule AlterneraProxyWeb.WorkbenchSavedTest do
       end)
 
       assert saved_keys(saved_named(ctx.user, ctx.tenant, "erp")) == [key(ctx.one), key(ctx.two)]
-      assert has_element?(view, "#workbench-pill", "there · 1")
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "there · 1")
 
       # Back: the first tenant's erp, no longer shown anywhere, comes back.
       capture_log(fn ->
         render_hook(view, "page", %{"url" => "http://localhost/tests?tenant_id=#{ctx.tenant.id}"})
       end)
 
-      assert has_element?(view, "#workbench-pill", "erp · 2")
+      assert has_element?(view, "#workbench-state[data-state=\'minimised\']", "erp · 2")
     end
   end
 end

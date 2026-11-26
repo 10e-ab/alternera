@@ -328,6 +328,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-flow-selected={@state.selected && @state.selected.path}
       data-orientation="horizontal"
       data-layout={if(@test_layout == :canvas, do: @state.layout, else: @test_layout)}
+      data-layouts-off={
+        no_test_shown?(@state) && "Open or create a test to see it side by side or as text"
+      }
       data-private={FlowState.private?(@state) && "true"}
       data-flow-view={@state.pipeline.id}
       data-sync-url={FlowParallel.available?(@state) && @test_layout == :canvas && @sync_url}
@@ -531,7 +534,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 :if={FlowParallel.available?(@state)}
                 type="button"
                 role="radio"
-                aria-checked={to_string(@state.layout == :parallel)}
+                aria-checked={to_string(marked_layout(@state) == :parallel)}
+                disabled={no_test_shown?(@state)}
                 id={"#{@id}-layout-parallel"}
                 data-flow-layout="parallel"
                 phx-click="flow_layout"
@@ -548,7 +552,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 :if={FlowParallel.available?(@state)}
                 type="button"
                 role="radio"
-                aria-checked={to_string(FlowParallel.text?(@state))}
+                aria-checked={to_string(marked_layout(@state) == :text)}
+                disabled={no_test_shown?(@state)}
                 id={"#{@id}-layout-text"}
                 data-flow-layout="text"
                 phx-click="flow_layout"
@@ -4391,6 +4396,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # Whether the details column holds two tabs: History's, Executions',
   # Tests' or Configuration's.
+  # Tests with no test shown: Parallel and Text lay out a test there, so
+  # they have nothing to show and are disabled. The buttons sit in the
+  # hook's `phx-update="ignore"` controls, so the first render sets
+  # `disabled` and after that the root's `data-layouts-off` says it
+  # (`FlowCanvas` applyOrientation).
+  defp no_test_shown?(state),
+    do: state.details_tab == :tests and FlowTestEditing.shown(state) == nil
+
+  # The layout the Parallel and Text buttons mark: in Tests, the test's own.
+  defp marked_layout(%{details_tab: :tests} = state), do: FlowTestEditing.layout(state)
+  defp marked_layout(state), do: state.layout
+
   defp tabbed?(state),
     do:
       history_tabs?(state) or execution_tabs?(state) or FlowTests.tabs?(state) or

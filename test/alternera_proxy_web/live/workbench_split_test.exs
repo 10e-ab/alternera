@@ -391,9 +391,9 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
       assert pane_keys(view) == [[ctx.a], [ctx.b]]
     end
 
-    test "Escape closes the focused pane's tab, which closes the split", %{view: view} = ctx do
+    test "closing the focused pane's tab closes the split", %{view: view} = ctx do
       render_hook(view, "focus_pane", %{"pane" => 0})
-      render_hook(view, "close_selected", %{"key" => "Escape"})
+      render_hook(view, "close_selected", %{})
 
       refute has_element?(view, "#workbench[data-split]")
       assert pane_keys(view) == [[ctx.b]]

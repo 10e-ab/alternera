@@ -211,6 +211,11 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       |> assign(:save_failed?, false)
       |> assign(:initialised?, false)
       |> assign(:switcher, nil)
+      # An empty Workbench opened (its row in the switcher, or a switch or
+      # New Workbench while the frame showed): its frame stays up with
+      # nothing in it. Cleared once it has a tab (`change/2`, `restore/2`),
+      # or minimised.
+      |> assign(:empty_open?, false)
       |> assign(:switcher_anchor, nil)
       |> assign(:saved_list, [])
       |> assign(:held, [])
@@ -253,6 +258,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       |> assign(:split?, Tabs.split?(assigns.tabs))
       |> assign(:can_split?, Tabs.can_split?(assigns.tabs))
       |> assign(:drawn, Tabs.drawn(assigns.tabs))
+      |> assign(:frame_state, frame_state(assigns))
 
     ~H"""
     <div
@@ -265,19 +271,16 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       data-split={@tabs.split && Atom.to_string(@tabs.split)}
       data-focused={@tabs.focused}
     >
-      <button
-        :if={@selected && @tabs.minimised?}
-        type="button"
-        id="workbench-pill"
-        phx-click="restore"
-        aria-label={"Restore the Workbench #{Switcher.name(@current)} (#{length(@tabs.tabs)} open)"}
-        class="alternera-btn alternera-btn-secondary alternera-btn-sm fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] max-w-[80vw] shadow-lg"
-      >
-        <.icon name="hero-briefcase" class="w-4 h-4 mr-1.5 shrink-0" />
-        <span class="truncate">
-          {if(@current, do: @current.name, else: "Workbench")} · {length(@tabs.tabs)}
-        </span>
-      </button>
+      <%!-- What the header's Workbench button shows (workbench.js copies it
+           there): the active Workbench's name and tab count, and whether
+           the frame is open, minimised or empty and closed. --%>
+      <span
+        id="workbench-state"
+        hidden
+        data-state={@frame_state}
+        data-name={if(@current, do: @current.name, else: "Workbench")}
+        data-count={length(@tabs.tabs)}
+      >{if(@current, do: @current.name, else: "Workbench")} · {length(@tabs.tabs)}</span>
 
       <Switcher.panel
         :if={@switcher}
@@ -287,9 +290,50 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         saved={@saved_list}
         held={@held}
         tab_count={length(@tabs.tabs)}
+        tabs_shown?={@frame_state == "open"}
         scratch_count={if(@scratch, do: Saved.tab_count(@scratch), else: 0)}
         form={@name_form}
       />
+
+      <%!-- An empty Workbench opened: the frame with the switcher and
+           Minimise, and a word on how a tab gets here. --%>
+      <.alternera_modal
+        :if={is_nil(@selected) and @empty_open?}
+        id="workbench-modal"
+        title=""
+        aria_label={"Workbench " <> Switcher.name(@current)}
+        size="full"
+        on_cancel={if(@switcher, do: nil, else: "minimise")}
+        backdrop_cancels={false}
+        close_label="Minimise Workbench"
+      >
+        <:tab_bar>
+          <nav aria-label="Workbench tabs" class="flex min-w-0 flex-wrap items-center gap-1">
+            <Switcher.name_button current={@current} open?={@switcher != nil} />
+            <span class="flex-1"></span>
+            <button
+              type="button"
+              id="workbench-minimise"
+              phx-click="minimise"
+              title="Minimise Workbench"
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
+            >
+              Minimise
+            </button>
+          </nav>
+        </:tab_bar>
+        <:body>
+          <div id="workbench-empty" class="py-16 text-center text-sm text-gray-600 dark:text-gray-300">
+            <p class="font-medium text-gray-900 dark:text-gray-100">
+              No tabs in {Switcher.name(@current)}
+            </p>
+            <p class="mt-1">
+              Minimise the Workbench, then open a pipeline, test or exchange from a page:
+              it opens here.
+            </p>
+          </div>
+        </:body>
+      </.alternera_modal>
 
       <%!-- Split in panes, the frame has no title and no close button of
            its own: each pane has its tab strip and its footer. --%>
@@ -303,7 +347,9 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         body_class={@split? && "flex min-h-0 flex-1 overflow-hidden bg-white dark:bg-gray-800"}
         size="full"
         pin={@tabs.pinned?}
-        on_cancel={if(@test_review || @switcher, do: nil, else: "close_selected")}
+        on_cancel={if(@test_review || @switcher, do: nil, else: "minimise")}
+        backdrop_cancels={false}
+        close_label="Minimise Workbench"
       >
         <:tab_bar>
           <nav aria-label="Workbench tabs" class="flex min-w-0 flex-wrap items-center gap-1">
@@ -749,9 +795,13 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         %{assigns: %{active?: true}} = socket
       )
       when kind in ["name", "new", "rename"] do
+    shown? = frame_shown?(socket.assigns)
+
     case save_name(socket, String.to_existing_atom(kind), name) do
       {:ok, socket} ->
-        {:noreply, close_switcher(socket)}
+        socket = close_switcher(socket)
+        empty_open? = shown? and Tabs.empty?(socket.assigns.tabs)
+        {:noreply, assign(socket, :empty_open?, empty_open?)}
 
       {:error, message} ->
         form = to_form(params, as: :workbench, errors: [name: {message, []}])
@@ -763,44 +813,26 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   # one shown leaves first: a named one is saved and let go, Scratch's tabs
   # are kept here. Its tabs close without asking (an editor keeps its
   # draft), and the other's open in their place.
-  def handle_event("switch", %{"id" => target}, %{assigns: %{active?: true}} = socket) do
+  #
+  # A row's click makes that Workbench the active one and opens it (an
+  # empty one in its empty frame). Its tick (`"activate" => "true"`) only
+  # makes it the active one: the frame stays as it was, open (showing the
+  # chosen one) or minimised, so what is opened next lands there.
+  def handle_event("switch", %{"id" => target} = params, %{assigns: %{active?: true}} = socket) do
+    activate? = params["activate"] == "true"
+    minimised? = activate? and not frame_shown?(socket.assigns)
     socket = close_switcher(socket)
     current_id = socket.assigns.current && socket.assigns.current.id
 
     cond do
-      target == "scratch" and is_nil(current_id) ->
-        {:noreply, change(socket, &Tabs.restore/1)}
-
-      target == current_id ->
-        {:noreply, change(socket, &Tabs.restore/1)}
+      (target == "scratch" and is_nil(current_id)) or target == current_id ->
+        {:noreply, if(activate?, do: socket, else: open_frame(socket))}
 
       target == "scratch" ->
-        scratch = socket.assigns.scratch
-
-        socket =
-          socket
-          |> leave_current()
-          |> assign(:scratch, nil)
-          |> restore_snapshot(scratch, false)
-
-        {:noreply, persist(socket)}
+        {:noreply, switch_to_scratch(socket, minimised?)}
 
       true ->
-        # Shown in another browser tab: it saves and lets go first, so the
-        # row read here has its last change.
-        if is_binary(target), do: Saved.take_over(target)
-
-        case Saved.get(socket.assigns.current_user, socket.assigns.page_tenant_id, target) do
-          {:ok, record} ->
-            {:noreply, socket |> leave_current() |> show_saved(record, false) |> persist()}
-
-          {:error, reason} ->
-            Logger.warning(
-              "[Workbench] Could not switch to saved Workbench #{target}: #{inspect(reason)}"
-            )
-
-            {:noreply, notify_error(socket, "That Workbench is gone")}
-        end
+        {:noreply, switch_to_saved(socket, target, minimised?)}
     end
   end
 
@@ -855,9 +887,9 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   def handle_event("close", %{"key" => key}, socket),
     do: {:noreply, request_close(socket, key)}
 
-  # The frame's ×, its Close button, its backdrop and Escape: the selected
-  # tab closes (or its item asks first). Escape does nothing while
-  # minimised: the frame, which listens for it, is not on the page then.
+  # A tab's Close button: the selected tab closes (or its item asks
+  # first). The frame's Escape and × minimise the Workbench instead, and its
+  # backdrop does nothing (`backdrop_cancels={false}`).
   def handle_event("close_selected", _params, socket) do
     case socket.assigns.tabs.selected do
       nil -> {:noreply, socket}
@@ -899,8 +931,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     end
   end
 
-  def handle_event("minimise", _params, socket),
-    do: {:noreply, change(socket, &Tabs.minimise/1)}
+  def handle_event("minimise", _params, socket), do: {:noreply, minimise(socket)}
 
   def handle_event("restore", _params, socket),
     do: {:noreply, change(socket, &Tabs.restore/1)}
@@ -1148,8 +1179,11 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   defp change(socket, fun) do
     before = socket.assigns.tabs
 
+    after_change = before |> fun.() |> deactivate_left(before)
+
     socket
-    |> assign(:tabs, before |> fun.() |> deactivate_left(before))
+    |> assign(:tabs, after_change)
+    |> assign(:empty_open?, socket.assigns.empty_open? and Tabs.empty?(after_change))
     |> persist()
     |> schedule_called_drafts()
   end
@@ -1546,6 +1580,73 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     end
   end
 
+  # The frame is on screen: a tab selected and not minimised, or an empty
+  # Workbench opened.
+  defp frame_shown?(%{tabs: tabs, empty_open?: empty_open?}) do
+    (tabs.selected != nil and not tabs.minimised?) or (empty_open? and Tabs.empty?(tabs))
+  end
+
+  # For the header's Workbench button (`#workbench-state`).
+  defp frame_state(assigns) do
+    cond do
+      frame_shown?(assigns) -> "open"
+      Tabs.empty?(assigns.tabs) -> "empty"
+      true -> "minimised"
+    end
+  end
+
+  defp switch_to_scratch(socket, minimised?) do
+    scratch = socket.assigns.scratch
+
+    socket
+    |> leave_current()
+    |> assign(:scratch, nil)
+    |> restore_snapshot(scratch, minimised?)
+    |> keep_empty_open(minimised?)
+    |> persist()
+  end
+
+  defp switch_to_saved(socket, target, minimised?) do
+    # Shown in another browser tab: it saves and lets go first, so the row
+    # read here has its last change.
+    if is_binary(target), do: Saved.take_over(target)
+
+    case Saved.get(socket.assigns.current_user, socket.assigns.page_tenant_id, target) do
+      {:ok, record} ->
+        socket
+        |> leave_current()
+        |> show_saved(record, minimised?)
+        |> keep_empty_open(minimised?)
+        |> persist()
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Workbench] Could not switch to saved Workbench #{target}: #{inspect(reason)}"
+        )
+
+        notify_error(socket, "That Workbench is gone")
+    end
+  end
+
+  # The active Workbench shown: restored from minimised, or its empty frame.
+  defp open_frame(socket) do
+    cond do
+      frame_shown?(socket.assigns) -> socket
+      Tabs.empty?(socket.assigns.tabs) -> assign(socket, :empty_open?, true)
+      true -> change(socket, &Tabs.restore/1)
+    end
+  end
+
+  defp minimise(socket) do
+    socket |> assign(:empty_open?, false) |> change(&Tabs.minimise/1)
+  end
+
+  # After a switch: an empty Workbench chosen while the frame showed keeps
+  # the frame up, empty.
+  defp keep_empty_open(socket, minimised?) do
+    assign(socket, :empty_open?, not minimised? and Tabs.empty?(socket.assigns.tabs))
+  end
+
   defp show_saved(socket, record, minimised?) do
     socket |> hold_current(record) |> restore_snapshot(record.snapshot, minimised?)
   end
@@ -1867,7 +1968,10 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       |> Enum.reduce(state, &Tabs.open(&2, &1))
       |> then(&if(current.selected, do: Tabs.select(&1, current.selected), else: &1))
 
-    assign(socket, :tabs, state)
+    # Tabs back: an empty frame left open is not wanted once they go again.
+    socket
+    |> assign(:tabs, state)
+    |> assign(:empty_open?, socket.assigns.empty_open? and Tabs.empty?(state))
   end
 
   # A stored tab's pane: an index the layout may have, else the first.

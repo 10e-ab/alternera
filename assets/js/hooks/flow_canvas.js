@@ -523,8 +523,16 @@ export default {
       const on = !editor && button.dataset.flowOrientation === this.orientation;
       button.setAttribute("aria-checked", on ? "true" : "false");
     });
+    // data-layouts-off: Tests with no test shown, where Parallel and Text
+    // (the test's own layouts) have nothing to show. Its value is the
+    // tooltip; the button's own title comes back when it clears.
+    const off = this.el.dataset.layoutsOff || null;
     this.el.querySelectorAll("[data-flow-layout]").forEach((button) => {
       button.setAttribute("aria-checked", button.dataset.flowLayout === layout ? "true" : "false");
+      if (button.dataset.title === undefined) button.dataset.title = button.title;
+      button.disabled = !!off;
+      if (off) button.title = off;
+      else if (button.dataset.title !== undefined) button.title = button.dataset.title;
     });
     this.syncUrl(editor ? layout : this.orientation);
     this.syncTab();
