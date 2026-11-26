@@ -129,13 +129,16 @@ defmodule AlterneraProxy.Resources.Finance.RateLookup do
   end
 
   # Every day of the period with a rate: one read of the quotes of either
-  # currency in the period gives the direct, inverted and cross rates.
+  # currency in the period gives the direct, inverted and cross rates. A
+  # currency against itself is 1 on every day it has a rate, as base or as
+  # quote (an EUR-based feed's EUR is only ever the base).
   defp days(opts, %{id: id}, %{id: id}, since, until) do
-    with {:ok, quotes} <- quotes(opts, [id], since, until) do
+    with {:ok, quotes} <- quotes(opts, [id], since, until, :either) do
       {:ok,
        quotes
        |> Enum.map(& &1.rate_date)
        |> Enum.uniq()
+       |> Enum.sort(Date)
        |> Enum.map(&%{rate: Decimal.new(1), date: &1, via: nil})}
     end
   end
@@ -155,11 +158,21 @@ defmodule AlterneraProxy.Resources.Finance.RateLookup do
     end
   end
 
-  defp quotes(opts, currency_ids, since, until) do
+  defp quotes(opts, currency_ids, since, until, side \\ :quote) do
     ExchangeRate
-    |> Ash.Query.filter(
-      quote_currency_id in ^currency_ids and rate_date >= ^since and rate_date <= ^until
-    )
+    |> then(fn query ->
+      case side do
+        :quote ->
+          Ash.Query.filter(query, quote_currency_id in ^currency_ids)
+
+        :either ->
+          Ash.Query.filter(
+            query,
+            quote_currency_id in ^currency_ids or base_currency_id in ^currency_ids
+          )
+      end
+    end)
+    |> Ash.Query.filter(rate_date >= ^since and rate_date <= ^until)
     |> Ash.Query.load(:base_currency)
     |> Ash.Query.limit(@max_quotes + 1)
     |> Ash.read(opts)
@@ -240,7 +253,9 @@ defmodule AlterneraProxy.Resources.Finance.RateLookup do
           {:error,
            invalid(
              :to,
-             "there is no exchange rate between #{from.code} and #{to.code} on or before #{date}"
+             "there is no exchange rate between #{from.code} and #{to.code} on or before #{date} " <>
+               "(a cross rate is looked for among the newest #{@cross_window} rates " <>
+               "quoting either currency)"
            )}
 
         # The newest day; `max_by` keeps the first of equal days.

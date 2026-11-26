@@ -66,6 +66,13 @@ defmodule AlterneraProxy.Resources.ExchangeRatesTest do
 
     assert {:error, error} = record(opts, "NOK", ~D[2026-11-25], %{"SEK" => "1"})
     assert Exception.message(error) =~ "there is no currency NOK"
+
+    # One code twice, once in capitals: refused, not one silently kept.
+    assert {:error, error} =
+             record(opts, "EUR", ~D[2026-11-25], %{"usd" => "1.1", "USD" => "1.2"})
+
+    assert Exception.message(error) =~ "rates names USD more than once"
+    assert length(Ash.read!(ExchangeRate, opts)) == 2
   end
 
   test "record_rates needs the role that writes", %{tenant: tenant} do
@@ -118,6 +125,7 @@ defmodule AlterneraProxy.Resources.ExchangeRatesTest do
 
     assert {:error, error} = convert(opts, %{amount: "1", from: "EUR", to: "SEK", date: ~D[2026-11-01]})
     assert Exception.message(error) =~ "no exchange rate between EUR and SEK on or before 2026-11-01"
+    assert Exception.message(error) =~ "newest 200 rates"
 
     assert {:error, error} = convert(opts, %{amount: "1", from: "EUR", to: "GBP"})
     assert Exception.message(error) =~ "there is no currency GBP"
@@ -176,6 +184,12 @@ defmodule AlterneraProxy.Resources.ExchangeRatesTest do
 
     assert {:ok, %{rates: [%{rate_date: ~D[2026-11-24]}]}} =
              calculate(opts, :history, %{input | from: "SEK", to: "EUR", since: ~D[2026-11-24]})
+
+    # A currency against itself is 1 on each day it has a rate, as the
+    # base of an EUR-based feed too.
+    assert {:ok, %{rates: rates}} = calculate(opts, :history, %{input | from: "EUR", to: "EUR"})
+    assert Enum.map(rates, & &1.rate_date) == [~D[2026-11-20], ~D[2026-11-23], ~D[2026-11-24]]
+    assert Enum.all?(rates, &Decimal.eq?(&1.rate, 1))
 
     # The last 90 days by default.
     assert {:ok, %{since: since, until: until}} = calculate(opts, :history, %{from: "EUR", to: "SEK"})

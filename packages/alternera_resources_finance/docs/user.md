@@ -52,7 +52,8 @@ the newest day winning:
 
 A conversion's result is rounded half up to the target currency's
 `decimals`. **history** carries nothing forward: a day without a rate of
-any of the three kinds is left out.
+any of the three kinds is left out. A currency against itself is 1, and its
+**history** lists each day it has a rate, as base or as quote.
 
 **Convert** above the exchange rates' table converts an amount and says,
 in its dialog, the rate it used and the day it is from; change the
@@ -188,7 +189,8 @@ only: any role in the tenant may run them.
 `POST …/resources/finance/exchange_rate/record_rates` with
 `{"data": {"base": "EUR", "date": "2026-11-26", "rates": {"SEK": "11.43"}}}`
 stores a day's rates as the daily pipeline does; it needs the
-`tenant_admin` role.
+`tenant_admin` role. Codes are read in capitals, so a `rates` that names
+one currency twice (`usd` and `USD`) is refused.
 
 ## In pipelines
 

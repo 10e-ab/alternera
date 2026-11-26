@@ -28,11 +28,13 @@ defmodule AlterneraProxy.Resources.Finance.RecordRates do
     opts = Ash.Context.to_opts(context)
     base = normalise(base)
 
-    with {:ok, currencies} <- currencies(opts),
+    normalised = Enum.map(rates, fn {code, rate} -> {normalise(code), rate} end)
+
+    with :ok <- distinct_codes(normalised),
+         {:ok, currencies} <- currencies(opts),
          {:ok, base_currency} <- fetch_base(currencies, base) do
       {known, skipped} =
-        rates
-        |> Enum.map(fn {code, rate} -> {normalise(code), rate} end)
+        normalised
         |> Enum.reject(fn {code, _rate} -> code == base end)
         |> Enum.split_with(fn {code, _rate} -> Map.has_key?(currencies, code) end)
 
@@ -55,6 +57,24 @@ defmodule AlterneraProxy.Resources.Finance.RecordRates do
           Logger.warning("record_rates for #{base} on #{date} failed: #{inspect(error)}")
           {:error, error}
       end
+    end
+  end
+
+  # Codes are read in capitals, so "usd" and "USD" are one currency: a
+  # map with both would store one of them and count two.
+  defp distinct_codes(normalised) do
+    case normalised |> Enum.frequencies_by(&elem(&1, 0)) |> Enum.filter(&(elem(&1, 1) > 1)) do
+      [] ->
+        :ok
+
+      twice ->
+        codes = twice |> Enum.map(&elem(&1, 0)) |> Enum.sort() |> Enum.join(", ")
+
+        {:error,
+         InvalidArgument.exception(
+           field: :rates,
+           message: "rates names #{codes} more than once (codes are read in capitals)"
+         )}
     end
   end
 
