@@ -40,6 +40,13 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PathInference do
   # values: what follows it is a resource name, never a slug.
   @namespace ~r/\A(?:api|rest|v\d+(?:\.\d+)*)\z/i
 
+  @doc """
+  Whether `segment` groups resources rather than naming one: `api`,
+  `rest` or a version (`v1`, `v2.1`), in any case.
+  """
+  @spec namespace?(String.t()) :: boolean()
+  def namespace?(segment), do: Regex.match?(@namespace, segment)
+
   @doc "How many different literals at one place make it a parameter."
   @spec distinct_values() :: pos_integer()
   def distinct_values, do: @distinct_values
@@ -100,7 +107,7 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.PathInference do
   # right before it, and that literal is not a namespace (`/api/v1/…`).
   defp values_place?(prefix) do
     case List.last(prefix) do
-      literal when is_binary(literal) -> not Regex.match?(@namespace, literal)
+      literal when is_binary(literal) -> not namespace?(literal)
       _none_or_param -> false
     end
   end

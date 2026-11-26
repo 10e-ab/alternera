@@ -145,6 +145,12 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
   defp select_view(view, tab),
     do: view |> element("#p0-api-definition-tabs button[phx-value-tab=#{tab}]") |> render_click()
 
+  defp definition_named(ctx, name) do
+    ApiDefinition
+    |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+    |> Enum.find(&(&1.name == name))
+  end
+
   defp reload(ctx, definition),
     do: Ash.get!(ApiDefinition, definition.id, tenant: ctx.tenant.id, authorize?: false)
 
@@ -1174,7 +1180,7 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
 
     assert has_element?(
              view,
-             ~s(#p0-pipeline-editor-api-new-definition[href="/pipelines?pipelines_tab=apis&generate_host=other.test"])
+             ~s(#p0-pipeline-editor-api-new-definition[href="/pipelines?pipelines_tab=apis&generate_host=other.test&generate_pipeline=#{other.id}"])
            )
   end
 
@@ -1187,6 +1193,105 @@ defmodule AlterneraProxyWeb.WorkbenchApiDefinitionItemTest do
 
     # Asked once: the address loses it.
     assert_patch(page, ~p"/pipelines?pipelines_tab=apis")
+  end
+
+  test "Generate opened from a pipeline is scoped to it, with a base path guess", ctx do
+    host = "other.test"
+
+    pipeline!(ctx, "Get order", [method("GET"), template("/api/v1/orders/{id}")], %{
+      host_pattern: host
+    })
+
+    picked =
+      pipeline!(ctx, "List orders", [method("GET"), template("/api/v1/orders")], %{
+        host_pattern: host
+      })
+
+    {:ok, page, _html} =
+      live(
+        ctx.conn,
+        ~p"/pipelines?pipelines_tab=apis&generate_host=#{host}&generate_pipeline=#{picked.id}"
+      )
+
+    assert has_element?(page, "input[name='api_definition[base_path]'][value='/api/v1']")
+
+    assert has_element?(
+             page,
+             ~s(#pipelines-apis-generate-scope-pipeline[aria-checked="true"]),
+             "Only List orders"
+           )
+
+    assert_patch(page, ~p"/pipelines?pipelines_tab=apis")
+
+    page
+    |> form("#pipelines-apis-dialog-form", api_definition: %{name: "Orders", namespace: "orders"})
+    |> render_submit()
+
+    assert has_element?(page, "#pipelines-apis-generate-result", "1 operation")
+    definition = definition_named(ctx, "Orders")
+    assert Map.keys(definition.document["paths"]) == ["/orders"]
+  end
+
+  test "Generate one… opens again for another pipeline on the same host", ctx do
+    host = "other.test"
+
+    first =
+      pipeline!(ctx, "Get order", [method("GET"), template("/api/v1/orders/{id}")], %{
+        host_pattern: host
+      })
+
+    second =
+      pipeline!(ctx, "List orders", [method("GET"), template("/api/v1/orders")], %{
+        host_pattern: host
+      })
+
+    {:ok, page, _html} =
+      live(
+        ctx.conn,
+        ~p"/pipelines?pipelines_tab=apis&generate_host=#{host}&generate_pipeline=#{first.id}"
+      )
+
+    assert has_element?(page, "#pipelines-apis-generate-scope-pipeline", "Only Get order")
+    assert_patch(page, ~p"/pipelines?pipelines_tab=apis")
+
+    page |> element("#pipelines-apis-dialog-cancel") |> render_click()
+    refute has_element?(page, "#pipelines-apis-dialog")
+
+    render_patch(
+      page,
+      ~p"/pipelines?pipelines_tab=apis&generate_host=#{host}&generate_pipeline=#{second.id}"
+    )
+
+    assert has_element?(page, "#pipelines-apis-generate-scope-pipeline", "Only List orders")
+  end
+
+  test "Generate opened from a pipeline can write every pipeline under the hosts", ctx do
+    host = "other.test"
+
+    pipeline!(ctx, "Get order", [method("GET"), template("/api/v1/orders/{id}")], %{
+      host_pattern: host
+    })
+
+    picked =
+      pipeline!(ctx, "List orders", [method("GET"), template("/api/v1/orders")], %{
+        host_pattern: host
+      })
+
+    {:ok, page, _html} =
+      live(
+        ctx.conn,
+        ~p"/pipelines?pipelines_tab=apis&generate_host=#{host}&generate_pipeline=#{picked.id}"
+      )
+
+    page |> element("#pipelines-apis-generate-scope-all") |> render_click()
+    assert has_element?(page, ~s(#pipelines-apis-generate-scope-all[aria-checked="true"]))
+
+    page
+    |> form("#pipelines-apis-dialog-form", api_definition: %{name: "Orders", namespace: "orders"})
+    |> render_submit()
+
+    definition = definition_named(ctx, "Orders")
+    assert Map.keys(definition.document["paths"]) |> Enum.sort() == ["/orders", "/orders/{id}"]
   end
 
   test "History is a sub-tab, and the APIs tab's Edit opens the tab", ctx do

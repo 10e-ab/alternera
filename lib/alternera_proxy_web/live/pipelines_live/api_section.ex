@@ -19,8 +19,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
     * it cannot be added: why.
 
   No definition at all offers **Generate one…**, the APIs tab's Generate
-  dialog with the pipeline's host (`ApiDefinitionsTab`, the
-  `generate_host` URL parameter).
+  dialog with the pipeline's host, scoped to this pipeline and with a base
+  path guessed from its path (`ApiDefinitionsTab`, the `generate_host` and
+  `generate_pipeline` URL parameters; `BasePath.suggest/1`).
 
   An operation the pipeline implements or wraps that has examples
   (`ApiExamples.Listing.for_status/3`) carries an "N examples" pill, which
@@ -194,7 +195,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
             :if={@can_write}
             id={@prefix <> "-api-new-definition"}
             navigate={
-              ~p"/pipelines?#{[pipelines_tab: "apis", generate_host: @pipeline.host_pattern]}"
+              ~p"/pipelines?#{[pipelines_tab: "apis", generate_host: @pipeline.host_pattern, generate_pipeline: @pipeline.id]}"
             }
             class="shrink-0 text-blue-600 hover:underline dark:text-blue-400"
           >

@@ -8016,11 +8016,15 @@ numbered, `GetRoot2Response200`). `SchemaInference` writes `type`, `properties`,
 (the members every object had) and `items`, never a value, `enum`,
 `const`, `pattern` or `format`; a mask token adds no type. A schema with
 cut bodies says how many in its `description`.
-`ApiDefinitions.Generate.document/5` writes a document the other way, an
+`ApiDefinitions.Generate.document/6` writes a document the other way, an
 operation per method of every pipeline with a method condition and a
 template under the base path, the base path stripped from the template
 (`BasePath.strip/2`; a template outside it is skipped with the reason),
-its facts from that operation's endpoint. `ApiDefinitions.PipelineSeed` builds the unsaved
+its facts from that operation's endpoint. With `only:` it writes the
+named pipelines alone, each from its own facts as `AddPipeline` does,
+and lists every one it leaves out with the reason (private, not under
+the hosts or the base path, no template or method).
+`ApiDefinitions.PipelineSeed` builds the unsaved
 pipeline a new flow opens on for a not-implemented operation
 (`from_operation`): the host, method and template conditions (the base
 path joined before the operation's path), the

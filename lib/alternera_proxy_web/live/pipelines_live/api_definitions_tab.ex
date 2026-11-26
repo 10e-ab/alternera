@@ -105,10 +105,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
       created, updated, unchanged, and those under the namespace no longer
       in the file, kept) shows above the table;
     * **Generate**: a document written from the stored pipelines under the
-      hosts (`ApiDefinitions.Generate.document/4` over
+      hosts (`ApiDefinitions.Generate.document/6` over
       `Releases.served(tenant_id, :saved)`), titled with the dialog's
       Title (the name when blank); the pipelines it skipped are listed
-      above the table with the reason;
+      above the table with the reason. Opened from a pipeline's API
+      section (`generate_host` and `generate_pipeline`), it writes only
+      that pipeline unless switched to every pipeline under the hosts, and
+      its base path starts as `BasePath.suggest/1` of the pipeline's path;
     * **From traffic**: a document inferred from the requests recorded to
       the hosts (`ApiDefinitions.Infer.document/3` over
       `ApiDefinitions.Traffic.samples/4`, read as the user, within their
@@ -154,12 +157,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.ApiDefinitions.ApiVersions
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
+  alias AlterneraProxy.Pipelines.ApiDefinitions.Contract
   alias AlterneraProxy.Pipelines.ApiDefinitions.Drift
   alias AlterneraProxy.Pipelines.ApiDefinitions.Generate
   alias AlterneraProxy.Pipelines.ApiDefinitions.Import
   alias AlterneraProxy.Pipelines.ApiDefinitions.Infer
   alias AlterneraProxy.Pipelines.ApiDefinitions.Traffic
   alias AlterneraProxy.Pipelines.ApiExamples.Listing
+  alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Schema
   alias AlterneraProxy.Pipelines.Semver
@@ -222,6 +227,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
      |> assign(:form_error, nil)
      |> assign(:import_result, nil)
      |> assign(:generate_result, nil)
+     # The pipeline Generate was opened from (its API section's Generate
+     # one…), `%{id, name, only?}`: with `only?`, the only one it writes.
+     |> assign(:generate_from, nil)
      # From traffic reading in a task (`create(socket, :traffic, params)`).
      |> assign(:inferring, false)
      |> assign_form(dialog_params(), [])
@@ -289,7 +297,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
 
     {:ok,
      socket
-     |> open_generate_for(Map.get(assigns, :generate_host))
+     |> open_generate_for(Map.get(assigns, :generate_host), Map.get(assigns, :generate_pipeline))
      |> open_definition_for(Map.get(assigns, :open_definition))}
   end
 
@@ -324,11 +332,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
 
   defp open_definition_for(socket, _id), do: socket
 
-  # `generate_host` in the page's URL (a pipeline editor's API menu): the
-  # Generate dialog, its hosts that host, once per host the tab is given.
-  defp open_generate_for(socket, host) when is_binary(host) and host != "" do
+  # `generate_host` in the page's URL (a pipeline's API section): the
+  # Generate dialog, its hosts that host, once per host and pipeline the
+  # tab is given. With `generate_pipeline`, the dialog is scoped to that
+  # pipeline and its base path guessed from the pipeline's path
+  # (`BasePath.suggest/1`). The page drops both from its address once the
+  # dialog is open, and the tab then forgets them, so the next Generate
+  # one…, for the same host or another, opens it again.
+  defp open_generate_for(socket, host, pipeline_id) when is_binary(host) and host != "" do
+    opened = {host, pipeline_id}
+
     cond do
-      socket.assigns[:generate_host_opened] == host ->
+      socket.assigns[:generate_host_opened] == opened ->
         socket
 
       not socket.assigns.can_write ->
@@ -337,17 +352,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
             socket.assigns.tenant_id
         )
 
-        assign(socket, :generate_host_opened, host)
+        assign(socket, :generate_host_opened, opened)
 
       true ->
+        %{tenant_id: tenant_id, current_user: user} = socket.assigns
+        from = generate_from(tenant_id, user, pipeline_id)
+
         params =
-          Map.merge(dialog_params(), %{"hosts_mode" => "hosts", "hosts" => host, "title" => ""})
+          Map.merge(dialog_params(), %{
+            "hosts_mode" => "hosts",
+            "hosts" => host,
+            "title" => "",
+            "base_path" => (from && from.base_path) || ""
+          })
 
         # The page drops it from its address (`PipelinesLive.Index`).
         send(self(), :generate_host_used)
 
         socket
-        |> assign(:generate_host_opened, host)
+        |> assign(:generate_host_opened, opened)
+        |> assign(:generate_from, from && Map.delete(from, :base_path))
         |> assign(:dialog, :generate)
         |> assign(:library?, false)
         |> assign(:namespace_edited?, false)
@@ -360,7 +384,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     end
   end
 
-  defp open_generate_for(socket, _host), do: socket
+  defp open_generate_for(socket, _host, _pipeline_id),
+    do: assign(socket, :generate_host_opened, nil)
+
+  # The pipeline a Generate opened from its API section is scoped to, read
+  # as the user, and the base path its path suggests; nil without one, or
+  # when it cannot be read.
+  defp generate_from(tenant_id, user, id) when is_binary(id) and id != "" do
+    case Ash.get(Pipeline, id, tenant: tenant_id, actor: user) do
+      {:ok, pipeline} ->
+        %{
+          id: pipeline.id,
+          name: pipeline.name,
+          only?: true,
+          base_path: BasePath.suggest(Contract.of(pipeline).template)
+        }
+
+      {:error, error} ->
+        Logger.warning(
+          "#{@log} pipeline #{inspect(id)} not read to scope Generate to in tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp generate_from(_tenant_id, _user, _id), do: nil
 
   ## Events
 
@@ -386,6 +436,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
     with_write(socket, "create an API definition", fn socket ->
       socket
       |> assign(:dialog, dialog)
+      |> assign(:generate_from, nil)
       |> assign(:library?, library?)
       |> assign(:namespace_edited?, false)
       |> assign(:form_error, nil)
@@ -399,7 +450,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   end
 
   def handle_event("cancel", _params, socket) do
-    {:noreply, socket |> assign(:dialog, nil) |> assign(:form_error, nil) |> cancel_uploads()}
+    {:noreply,
+     socket
+     |> assign(:dialog, nil)
+     |> assign(:generate_from, nil)
+     |> assign(:form_error, nil)
+     |> cancel_uploads()}
+  end
+
+  # Generate opened from a pipeline: that pipeline only, or every pipeline
+  # under the hosts.
+  def handle_event("set_generate_scope", %{"scope" => scope}, socket)
+      when scope in ["pipeline", "all"] do
+    case socket.assigns.generate_from do
+      %{} = from ->
+        {:noreply, assign(socket, :generate_from, %{from | only?: scope == "pipeline"})}
+
+      nil ->
+        {:noreply, socket}
+    end
   end
 
   def handle_event("set_hosts_mode", %{"mode" => mode}, socket) when mode in ["site", "hosts"] do
@@ -950,8 +1019,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
          {:ok, pipelines} <- served(tenant_id) do
       title = blank_default(params["title"], attrs.name)
 
+      only =
+        case socket.assigns.generate_from do
+          %{only?: true, id: id} -> [only: [id]]
+          _all -> []
+        end
+
       {document, skipped} =
-        Generate.document(title, hosts, pipelines, tenant_id, BasePath.normalize(attrs.base_path))
+        Generate.document(
+          title,
+          hosts,
+          pipelines,
+          tenant_id,
+          BasePath.normalize(attrs.base_path),
+          only
+        )
 
       attrs = Map.put(attrs, :document, document)
 
@@ -959,6 +1041,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
         {:ok, definition} ->
           socket
           |> assign(:import_result, nil)
+          |> assign(:generate_from, nil)
           |> assign(:generate_result, %{
             definition: definition,
             operations: ApiDefinitionForm.operation_count(document),
@@ -1994,8 +2077,50 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
               id="pipelines-apis-generate-note"
               class="text-sm text-gray-600 dark:text-gray-300"
             >
-              Writes an operation for every stored pipeline under the hosts that has a method and a path template or exact path, with its path parameters and the bodies its Validate JSON steps check.
+              {if(@generate_from && @generate_from.only?,
+                do:
+                  "Writes the pipeline's operations, from its method and its path template or exact path, with its path parameters and the bodies its Validate JSON steps check.",
+                else:
+                  "Writes an operation for every stored pipeline under the hosts that has a method and a path template or exact path, with its path parameters and the bodies its Validate JSON steps check."
+              )}
             </p>
+
+            <div
+              :if={@dialog == :generate and @generate_from}
+              class="flex justify-center"
+            >
+              <div
+                id="pipelines-apis-generate-scope"
+                role="radiogroup"
+                aria-label="Which pipelines to write"
+                class="alternera-segmented"
+              >
+                <button
+                  type="button"
+                  id="pipelines-apis-generate-scope-pipeline"
+                  role="radio"
+                  aria-checked={to_string(@generate_from.only?)}
+                  phx-click="set_generate_scope"
+                  phx-value-scope="pipeline"
+                  phx-target={@myself}
+                  class="alternera-segment px-3"
+                >
+                  Only {@generate_from.name}
+                </button>
+                <button
+                  type="button"
+                  id="pipelines-apis-generate-scope-all"
+                  role="radio"
+                  aria-checked={to_string(not @generate_from.only?)}
+                  phx-click="set_generate_scope"
+                  phx-value-scope="all"
+                  phx-target={@myself}
+                  class="alternera-segment px-3"
+                >
+                  Every pipeline under the hosts
+                </button>
+              </div>
+            </div>
 
             <p
               :if={@dialog == :traffic}
