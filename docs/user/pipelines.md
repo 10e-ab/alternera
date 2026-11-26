@@ -2384,7 +2384,9 @@ and `yes`/`no`, and a string of digits is read as a number.
   [setting of that name](tenant-settings.md) for the calls
   [Request](plugin-request.md) steps make after this step, in this
   pipeline, in the pipelines after it and in After sections. A Request
-  step's own **Send traceparent** choice still decides for that step.
+  step's own **Send traceparent** choice still decides for that step; left
+  to a Configuration step, it names this setting's value, **always** or
+  **never**, in its **From Configuration** choice.
 - **Record exchange** **Off** keeps a served exchange out of the
   [**HTTP**](app:/monitor?monitor_tab=http) tab and the exchange table:
   no row, no bodies, no pipeline executions; a row the monitor showed

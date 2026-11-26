@@ -25,6 +25,21 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Runner
 
+  @doc """
+  `pipeline` (a record or its map) with `tenant_id` as its tenant unless it
+  already names one. A record read with some of its fields (`Ash.Query.select`)
+  holds `%Ash.NotLoaded{}` there, which `Map.put_new/3` keeps, and a step
+  that reads the tenant's API definitions or schemas as it is prepared
+  then fails to prepare and never runs.
+  """
+  @spec with_tenant_id(map(), String.t() | nil) :: map()
+  def with_tenant_id(pipeline, tenant_id) when is_map(pipeline) do
+    case Map.get(pipeline, :tenant_id) do
+      own when is_binary(own) -> pipeline
+      _missing -> Map.put(pipeline, :tenant_id, tenant_id)
+    end
+  end
+
   @doc "The ids of the pipelines `pipeline`'s Call, For each and Async steps run, at any depth."
   @spec called_ids(map()) :: [String.t()]
   def called_ids(pipeline) do
@@ -152,7 +167,7 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
   @spec by_id_and_name([map()], String.t()) :: %{String.t() => map()}
   def by_id_and_name(pipelines, tenant_id) do
     Enum.reduce(pipelines, %{}, fn pipeline, acc ->
-      prepared = prepare(Map.put_new(pipeline, :tenant_id, tenant_id))
+      prepared = prepare(with_tenant_id(pipeline, tenant_id))
       name = Map.get(pipeline, :name)
 
       acc
@@ -176,7 +191,7 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
     memo = :ets.new(__MODULE__, [:set, :public, read_concurrency: true])
 
     Enum.reduce(pipelines, %{}, fn pipeline, acc ->
-      pipeline = Map.put_new(pipeline, :tenant_id, tenant_id)
+      pipeline = with_tenant_id(pipeline, tenant_id)
       lazy = {:unprepared, memo, pipeline}
       name = Map.get(pipeline, :name)
 

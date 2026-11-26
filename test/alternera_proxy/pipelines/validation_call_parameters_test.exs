@@ -375,6 +375,10 @@ defmodule AlterneraProxy.Pipelines.ValidationCallParametersTest do
       assert [error] = result.errors
       assert error.message =~ "order does not match its schema: $: missing id"
       refute error.message =~ "s3cr3t"
+      # The callee leads, its id in its own parentheses, not nested in a
+      # trailing pair.
+      assert error.message =~ "calling #{callee.name} (#{callee.id}): order does not match"
+      refute error.message =~ "))"
 
       for value <- [~s({"id":1}), "${input.order}", "{{ORDER}}"] do
         result = Validation.validate(ordering_caller(callee, value), tenant_id: t)

@@ -114,10 +114,18 @@ defmodule AlterneraProxy.Pipelines.Responses do
         errors(
           pipeline,
           raises || Raises.of(pipeline),
-          tenant_id || Map.get(pipeline, :tenant_id)
+          tenant_id || own_tenant(pipeline)
         ),
       on_error_answers?: Enum.any?(found, &(&1.source.section == "on_error"))
     }
+  end
+
+  # A record read without its tenant holds `%Ash.NotLoaded{}` there.
+  defp own_tenant(pipeline) do
+    case Map.get(pipeline, :tenant_id) do
+      tenant_id when is_binary(tenant_id) -> tenant_id
+      _none -> nil
+    end
   end
 
   @doc """

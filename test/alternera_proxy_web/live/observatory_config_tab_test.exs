@@ -620,9 +620,9 @@ defmodule AlterneraProxyWeb.ObservatoryConfigTabTest do
 
     targets_before = Target |> Ash.read!(authorize?: false) |> length()
 
-    # Open-modal event is refused with a flash and no modal. Flash messages
-    # are not rendered into the page HTML in this app (flash_group is an
-    # empty container), so assert the flash on the LiveView socket directly.
+    # Open-modal event is refused with a flash and no modal. The flash is
+    # only data for the toast hook (flash_group), so assert it on the
+    # LiveView socket directly.
     render_click(view, "new_target", %{})
     assert flash_error(view) == "Administrator access required"
 

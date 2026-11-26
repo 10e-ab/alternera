@@ -62,6 +62,7 @@ import { jsonSchemaYamlExtensions } from "./lua_editor/json_schema_yaml";
 import { pastedJson, pasteEdit } from "./lua_editor/paste_json";
 import { findExtension, find as findInView } from "./lua_editor/find";
 import { registeredMode } from "./lua_editor/registered_modes";
+import { completionInfoPosition } from "./lua_editor/completion_info";
 
 // Marks a transaction that brings the textarea's value in, so the update
 // listener does not send it back to the server.
@@ -841,6 +842,7 @@ function languageExtensions(
       ...(text.complete
         ? [
             autocompletion({
+              positionInfo: completionInfoPosition,
               override: [
                 textCompletionSource(text.complete, getSchema, completionSource(getFieldTree, text.script), onNeed),
               ],
@@ -911,6 +913,7 @@ function languageExtensions(
     return [
       StreamLanguage.define(yaml),
       autocompletion({
+        positionInfo: completionInfoPosition,
         override: [openapiCompletionSource(dependencies, startCompletion), openapiSource(schemaNames)],
       }),
       hoverTooltip((view, pos) => {
@@ -930,7 +933,7 @@ function languageExtensions(
       StreamLanguage.define(json),
       placeholders,
       placeholderTheme,
-      autocompletion({ override: [templateCompletionSource(getFields)] }),
+      autocompletion({ positionInfo: completionInfoPosition, override: [templateCompletionSource(getFields)] }),
       EditorView.theme({ ".cm-scroller": { minHeight: "6.5rem" } }),
     ];
   }
@@ -950,7 +953,7 @@ function languageExtensions(
 
   return [
     StreamLanguage.define(lua),
-    autocompletion({ override: [completionSource(getFieldTree, scriptContext)] }),
+    autocompletion({ positionInfo: completionInfoPosition, override: [completionSource(getFieldTree, scriptContext)] }),
     hoverDocs(scriptContext),
   ];
 }

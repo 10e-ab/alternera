@@ -45,9 +45,9 @@ defmodule AlterneraProxyWeb.AlterneraEmptyState do
       # Pipelines and Tests trees and table, the Search tree)
       <.alternera_empty_state
         variant="card"
-        icon="hero-tag"
-        message="No labeled tests"
-        description="Tests with labels will appear here grouped by label keys."
+        icon="hero-document-magnifying-glass"
+        message="No tests found"
+        description="Get started by creating a new test."
       />
   """
   use Phoenix.Component

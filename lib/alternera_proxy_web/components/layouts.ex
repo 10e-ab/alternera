@@ -169,8 +169,10 @@ defmodule AlterneraProxyWeb.Layouts do
     # docs sidebars, stick at top-20 or lower to clear its 3.5rem.
     ~H"""
     <header class="sticky top-0 z-40 flex items-center gap-4 px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
-      <%!-- Logo (never shrinks) --%>
-      <div class="flex-1 flex items-center gap-3 min-w-0">
+      <%!-- Logo (never shrinks: a box that could would let the name run
+           under the buttons beside it). The name needs room the nav's
+           labels take below 2xl, so it shows from there. --%>
+      <div class="flex-1 shrink-0 flex items-center gap-3">
         <.link
           navigate="/"
           class="flex items-center gap-2 whitespace-nowrap shrink-0"
@@ -178,7 +180,7 @@ defmodule AlterneraProxyWeb.Layouts do
           data-palette-exclude
         >
           <.icon name="hero-signal" class="w-7 h-7 text-blue-600" />
-          <span class="hidden xl:inline text-lg font-bold text-gray-900 dark:text-white">
+          <span class="hidden 2xl:inline text-lg font-bold text-gray-900 dark:text-white">
             Alternera Proxy
           </span>
         </.link>
@@ -617,9 +619,18 @@ defmodule AlterneraProxyWeb.Layouts do
 
   def flash_group(assigns) do
     ~H"""
-    <div id={@id} aria-live="polite" class="hidden">
-      <%!-- All notifications including connection errors are now handled by toast notifications --%>
-      <%!-- The NotificationHook handles persistent connection error notifications --%>
+    <%!-- Notifications show as toasts. A message put with `put_flash`
+          before a redirect or a navigation reaches the new page only as
+          @flash: it is written here as data, and the Notification hook
+          (#notification-container, assets/js/app.js) shows it as a toast
+          when the page mounts and then clears it. --%>
+    <div id={@id} class="hidden">
+      <span
+        :for={{kind, message} <- @flash}
+        :if={kind in ["info", "warning", "error"] and is_binary(message)}
+        data-flash-kind={kind}
+        data-flash-message={message}
+      />
     </div>
     """
   end

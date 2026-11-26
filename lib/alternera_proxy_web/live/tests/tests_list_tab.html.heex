@@ -292,12 +292,15 @@
           >
             Loading tests...
           </div>
+          <%!-- A test with no label is under "(no …)", so an empty tree
+              means no test matched: said as the table says it. --%>
         <% @labels_tree == [] -> %>
           <.alternera_empty_state
+            description_id="tests-tree-empty-hint"
             variant="card"
-            icon="hero-tag"
-            message="No labeled tests"
-            description="Tests with labels will appear here grouped by label keys."
+            icon="hero-document-magnifying-glass"
+            message="No tests found"
+            description={@can_create_test && "Get started by creating a new test."}
           />
         <% true -> %>
           <.labels_tree_nodes

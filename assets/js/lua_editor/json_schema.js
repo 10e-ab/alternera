@@ -7,6 +7,7 @@ import { hoverTooltip } from "@codemirror/view";
 import { linter } from "@codemirror/lint";
 import { autocompletion } from "@codemirror/autocomplete";
 import { completions, hoverAt, lint, parse } from "./json_schema_core";
+import { completionInfoPosition } from "./completion_info";
 
 export function jsonSchemaExtensions(getNames, docTooltip) {
   // The last text that parsed: "required" and local references read it
@@ -39,7 +40,7 @@ export function jsonSchemaExtensions(getNames, docTooltip) {
   };
 
   return [
-    autocompletion({ override: [source], activateOnTyping: true }),
+    autocompletion({ positionInfo: completionInfoPosition, override: [source], activateOnTyping: true }),
     hoverTooltip((view, pos) => {
       const doc = hoverAt(view.state.doc.toString(), pos);
       if (!doc) return null;

@@ -286,6 +286,33 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
     assert inspect(error) =~ "implementation step implementation/0"
   end
 
+  test "list_pipelines' detail describes a directional step for its section's side" do
+    tenant = TestHelpers.create_tenant()
+
+    transform = fn id ->
+      %{"id" => id, "plugin" => "transform", "settings" => %{"actions" => []}}
+    end
+
+    assert {:ok, %{id: _id}} =
+             run(
+               :create_pipeline,
+               %{
+                 name: "sided",
+                 host_pattern: "sided.example.com",
+                 before: [transform.("in")],
+                 implementation: [@upstream],
+                 after: [transform.("out")]
+               },
+               tenant
+             )
+
+    assert {:ok, %{pipelines: [row]}} = run(:list_pipelines, %{detail: true}, tenant)
+    assert [before] = row.before
+    assert [after_step] = row.after
+    assert before =~ "request"
+    assert after_step =~ "response"
+  end
+
   test "create_pipeline and update_pipeline take labels, and get_pipeline returns them" do
     tenant = TestHelpers.create_tenant()
 

@@ -183,7 +183,14 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
       |> assign(:has_title, has_title?)
       |> assign(:close_row, close_row?)
       |> assign(:labelledby, has_title? && "#{assigns.id}-title")
-      |> assign(:label, not has_title? && accessible_name(assigns.id, assigns.aria_label))
+      # A hidden modal renders nothing, so it needs no name yet: a dialog
+      # whose title follows what it opens for (empty while closed) is not
+      # one without a title.
+      |> assign(
+        :label,
+        assigns.show == true and not has_title? and
+          accessible_name(assigns.id, assigns.aria_label)
+      )
 
     ~H"""
     <div

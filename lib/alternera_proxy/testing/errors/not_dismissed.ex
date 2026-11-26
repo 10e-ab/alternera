@@ -6,14 +6,17 @@ defmodule AlterneraProxy.Testing.Errors.NotDismissed do
   Renders as JSON:API 409 `not_dismissed`.
 
   With `covered_by_rules?: true` it is the refusal of a candidate that ignore
-  rules dismissed (`Review.restore_candidate/2` answers `:covered_by_rules`):
-  the sweeper would dismiss it again, so the rule is what to change. Renders
-  as 409 `covered_by_rules`.
+  rules, or its pipeline test's structure-only comparison, dismissed
+  (`Review.restore_candidate/2` answers `:covered_by_rules`): the sweeper
+  would dismiss it again, so the rule or the comparison is what to change.
+  Renders as 409 `covered_by_rules`.
   """
   use Splode.Error, fields: [candidate_id: nil, covered_by_rules?: false], class: :invalid
 
   def message(%{candidate_id: id, covered_by_rules?: true}),
-    do: "update candidate #{id} was dismissed by ignore rules, which would dismiss it again"
+    do:
+      "update candidate #{id} was dismissed by ignore rules or its test's structure-only " <>
+        "comparison, which would dismiss it again; change the rule or the comparison instead"
 
   def message(%{candidate_id: id}), do: "update candidate #{id} is not dismissed"
 
@@ -21,7 +24,7 @@ defmodule AlterneraProxy.Testing.Errors.NotDismissed do
     def to_json_api_error(error) do
       {code, title} =
         if error.covered_by_rules?,
-          do: {"covered_by_rules", "Covered by ignore rules"},
+          do: {"covered_by_rules", "Covered by ignore rules or comparison"},
           else: {"not_dismissed", "Not dismissed"}
 
       %AshJsonApi.Error{

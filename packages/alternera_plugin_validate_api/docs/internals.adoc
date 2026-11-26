@@ -113,7 +113,8 @@ among them (no setting of its own): with `body` out of a run's checks,
 `Check.request_errors/3` and `Check.response_errors/3` refuse a
 `Content-Type` the operation's request body, or the status's response,
 does not list (`Check.pick/2`: exact, `type/*`, `*/*`), the error the
-body check gives for it, word for word. A request body the operation
+body check gives for it, word for word, at the path `header content-type`
+in both runs, since the head run reports it. A request body the operation
 does not describe, no `Content-Type`, a request head that declares no
 body (`context.body_declared?` false: no Content-Length above zero, no
 chunked coding, an HTTP/2 HEADERS frame that ends the stream),

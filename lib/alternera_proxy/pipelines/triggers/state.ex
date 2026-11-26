@@ -182,7 +182,8 @@ defmodule AlterneraProxy.Pipelines.Triggers.State do
   and a consumer's `message_failures_in_row` (its retried messages in a
   row), both as the trigger's and as this node's (`in_row_by_node`), and
   announces the write on `topic/1`. `:ok`, or `:error` (logged), in which
-  case the caller keeps `pending`.
+  case the caller keeps `pending`. A trigger deleted meanwhile is `:ok`:
+  its counts are dropped, since no later write could keep them.
   """
   @spec flush(
           String.t(),
@@ -256,12 +257,36 @@ defmodule AlterneraProxy.Pipelines.Triggers.State do
 
     announce(tenant_id, trigger_id)
   rescue
-    error ->
-      Logger.error(
-        "[Triggers.State] Could not write trigger #{trigger_id}'s state: #{inspect(error)}"
-      )
+    # The trigger, or its tenant, was deleted while a runner still held
+    # counts for it: its runner is being stopped, and there is no row to
+    # write them to now or later, so they are dropped rather than kept for
+    # a write that can only fail again.
+    error in Postgrex.Error ->
+      if foreign_key_violation?(error) do
+        Logger.warning(
+          "[Triggers.State] Trigger #{trigger_id} is gone: its last counts were not written"
+        )
 
-      :error
+        :ok
+      else
+        write_failed(trigger_id, error)
+      end
+
+    error ->
+      write_failed(trigger_id, error)
+  end
+
+  defp foreign_key_violation?(%Postgrex.Error{postgres: %{code: :foreign_key_violation}}),
+    do: true
+
+  defp foreign_key_violation?(_error), do: false
+
+  defp write_failed(trigger_id, error) do
+    Logger.error(
+      "[Triggers.State] Could not write trigger #{trigger_id}'s state: #{inspect(error)}"
+    )
+
+    :error
   end
 
   @doc """

@@ -5223,9 +5223,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   # The parts a Request step's call carries its caller's stamped references
   # in; a call that does not say may carry them anywhere in its request.
+  # A call without its caller's token carries none: no reference in it
+  # would resolve, and none is stamped (a message source's own call, which
+  # signs with its secret revealed).
   defp forward_call_secrets(%{forward_call: %{secrets: parts}}) when is_list(parts), do: parts
 
-  defp forward_call_secrets(%{forward_call: %{}}),
+  defp forward_call_secrets(%{forward_call: %{secret_token: token}}) when is_binary(token),
     do: [:url, :request_headers, :request_body]
 
   defp forward_call_secrets(_state), do: []

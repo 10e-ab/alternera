@@ -248,6 +248,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             <%!-- Time Range --%>
             <.range_select
               id="pipeline-executions-time-range"
+              class="col-span-2"
               name="time_range"
               range={@time_range}
               anchor={@time_anchor}

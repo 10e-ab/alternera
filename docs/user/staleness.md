@@ -183,8 +183,9 @@ with the JSON:API:
 - `POST /api/json/tenants/:tenant_id/test-update-candidates/:id/restore`
   takes one back. It needs `test_admin` or `tenant_admin`, and answers
   409 `not_dismissed` for a candidate that is not dismissed, and 409
-  `covered_by_rules` for one that ignore rules dismissed: those come back
-  only when the rule changes.
+  `covered_by_rules` for one that ignore rules, or a pipeline test's
+  structure-only comparison, dismissed: those come back only when the rule
+  or the comparison changes.
 
 Both answer with the kind of change, the parts it touches (`body`,
 `headers`, `status`) and when and why it was dismissed, never the

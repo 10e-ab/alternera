@@ -369,6 +369,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
       assert path =~ ~r{^/pipelines/[0-9a-f-]+/flow\?pipeline_layout=text$}
     end
 
+    # A link that names its tenant (a Workbench or a notification under
+    # another tenant than the session's) keeps naming it: the created
+    # pipeline's flow would otherwise be looked up in the session's tenant.
+    test "Create keeps the tenant the link named", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/new/flow?#{[pipeline_layout: "text", tenant_id: tenant.id]}")
+
+      edit_text(view, %{
+        "name" => "Made for a named tenant",
+        "host_pattern" => "n.example.com",
+        "implementation" => "[{type: upstream}]"
+      })
+
+      view |> form("#pipeline-editor-form") |> render_submit()
+
+      {path, _flash} = assert_redirect(view)
+      %URI{query: query} = URI.parse(path)
+
+      assert URI.decode_query(query) == %{
+               "pipeline_layout" => "text",
+               "tenant_id" => tenant.id
+             }
+    end
+
     test "a refused Create stays on the draft and says why", %{conn: conn} do
       {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow?pipeline_layout=parallel")
 

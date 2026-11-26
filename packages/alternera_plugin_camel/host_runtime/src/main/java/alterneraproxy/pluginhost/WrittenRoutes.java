@@ -503,7 +503,7 @@ final class WrittenRoutes {
                 to.setUri(beans(to.getUri(), beanNames));
                 if (DynamicUriCheck.needed(to.getUri())) {
                     var check = new org.apache.camel.model.ProcessDefinition(
-                            new DynamicUriCheck(context, to.getUri(), rules));
+                            new DynamicUriCheck(context, to, rules));
                     check.setParent(node.getParent());
                     nodes.add(i, check);
                     i++;
