@@ -11,7 +11,13 @@ defmodule AlterneraProxy.Resources.RegistryTest do
     assert Registry.domains() == [Finance]
 
     names = Enum.map(Registry.all(), & &1.name)
-    assert names == ["finance.currency", "finance.unit_of_measure", "finance.vat_code"]
+
+    assert names == [
+             "finance.currency",
+             "finance.exchange_rate",
+             "finance.unit_of_measure",
+             "finance.vat_code"
+           ]
 
     entry = Registry.get("finance.currency")
 

@@ -348,6 +348,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
     assert private.private
   end
 
+  # The flow's dry run takes the pipeline as `PreviewSetup.pipeline/2`
+  # builds it; without `private` a private pipeline was previewed as one a
+  # request matches, and a last step that returns without a To row failed
+  # `no_response` there, where the call that runs it answers with it.
+  test "the preview's pipeline says it is private, so the preview runs it as a call", %{
+    private: private,
+    caller: caller
+  } do
+    alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
+
+    assert %{private: true} = PreviewSetup.pipeline(%{}, private)
+    assert %{private: false} = PreviewSetup.pipeline(%{}, caller)
+    # A draft that switched it says so over what is saved.
+    assert %{private: false} = PreviewSetup.pipeline(%{"private" => false}, private)
+    assert PreviewSetup.call_values([], PreviewSetup.pipeline(%{}, private)) == %{}
+  end
+
   test "an ordinary pipeline's Match box opens the match alone", %{conn: conn, caller: caller} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow")
     render_hook(view, "select_node", %{"path" => "match"})

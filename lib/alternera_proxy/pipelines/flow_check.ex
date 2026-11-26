@@ -2438,12 +2438,13 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         {errors, seen}
 
       id ->
-        case Map.fetch(seen, id) do
+        # Unique regardless of case: `Fetch` and `fetch` read as one step.
+        case Map.fetch(seen, String.downcase(id)) do
           {:ok, earlier} ->
             {errors ++ [{key, "#{where}: id #{inspect(id)} is already used by #{earlier}"}], seen}
 
           :error ->
-            {errors, Map.put(seen, id, where)}
+            {errors, Map.put(seen, String.downcase(id), where)}
         end
     end
   end

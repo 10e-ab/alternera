@@ -2,11 +2,11 @@ defmodule AlterneraProxy.Resource.UI.Test.Harness do
   @moduledoc """
   The LiveView that plays the host in a package's UI tests: it mounts the
   component under test (`id` `"subject"`) and an action runner, does what
-  the component asks the host (`put_params`, `flash`, `subscribe`, …) and
+  the component asks the host (`put_params`, `notify`, `subscribe`, …) and
   tells the test process each request as `{:resource_ui, request}`.
   Mounted by `AlterneraProxy.Resource.UI.Test.live_ui/3`.
 
-  Toasts are drawn in `#harness-flash` (one `[data-kind]` element each), so
+  Notifications are drawn in `#harness-notifications` (one `[data-kind]` element each), so
   a test can find them. A surface with `load/2`
   (`AlterneraProxy.Resource.UI.Surface`) is loaded first, as the Workbench
   loads its tab, and gets the result as `state`; `title/1` names
@@ -62,7 +62,7 @@ defmodule AlterneraProxy.Resource.UI.Test.Harness do
     ~H"""
     <div id="harness">
       <h1 :if={@title} id="harness-title">{@title}</h1>
-      <div id="harness-flash">
+      <div id="harness-notifications">
         <p :for={{kind, message} <- Enum.reverse(@toasts)} data-kind={kind}>{message}</p>
       </div>
       <%= if @kind == :surface do %>
@@ -99,7 +99,7 @@ defmodule AlterneraProxy.Resource.UI.Test.Harness do
 
   defp apply_request(socket, {:put_params, params}), do: assign(socket, params: params)
 
-  defp apply_request(socket, {:flash, kind, message}),
+  defp apply_request(socket, {:notify, kind, message}),
     do: update(socket, :toasts, &[{kind, message} | &1])
 
   defp apply_request(socket, {:set_title, title}), do: assign(socket, title: title)

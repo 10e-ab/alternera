@@ -255,7 +255,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
     set_id(view, 1, "Not A Slug")
 
     assert view |> element("#pipeline-step-before-1-id-error") |> render() =~
-             "must be lowercase"
+             "must be letters, digits"
 
     refute has_element?(view, "#pipeline-step-before-0-id-error")
 
@@ -480,7 +480,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
       assert attr(section(view, 0), "#pipeline-step-before-0-meta", "data-error") == "true"
 
       assert view |> element("#pipeline-step-before-0-id-error") |> render() =~
-               "must be lowercase"
+               "must be letters, digits"
     end
   end
 end

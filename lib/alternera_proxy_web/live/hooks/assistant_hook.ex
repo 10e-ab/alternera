@@ -34,6 +34,20 @@ defmodule AlterneraProxyWeb.Live.Hooks.AssistantHook do
       the URL through `AlterneraProxyWeb.ViewerModals` on every URL change
       and kept as `:assistant_modal` (`{name, id}` or `nil`).
 
+  ## The page follows what the assistant changes
+
+  The connected mount also subscribes to the user's
+  `ConversationServer.user_topic/1`, which hears `{:assistant_wrote,
+  tenant_id}` when a turn of any of the user's conversations finishes after
+  a tool that may write (`ToolScope.write_tool?/1`) ran without an error,
+  so every page of the user, in any browser tab and with the sidebar open or
+  not, shows the change when it shows that tenant. A LiveView that defines `assistant_refresh/1` (taking and
+  returning its socket) reads again what it shows, keeping what the user
+  has open; any other page gets `"assistant:refresh"`, and `app.js` navigates
+  it to its own URL, which mounts it again, unless something on it holds
+  unsaved changes (an `UnsavedGuard` is drawn). The page refreshes once a
+  turn, at its end, so a turn of many writes does not reload it each time.
+
   The conversation topic is subscribed by the sidebar through
   `subscribe/1` when it shows a conversation — the sidebar chooses which one
   — and `unsubscribe/1`d when it switches or closes; both run in the
@@ -93,6 +107,10 @@ defmodule AlterneraProxyWeb.Live.Hooks.AssistantHook do
       socket = assign(socket, :assistant_page_context, default_context(socket))
 
       if connected?(socket) do
+        # What the user's turns change, from any conversation, so the page
+        # follows (see the moduledoc).
+        Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ConversationServer.user_topic(user.id))
+
         socket
         |> attach_hook(:assistant_info, :handle_info, &handle_info/2)
         |> attach_hook(:assistant_events, :handle_event, &handle_event/3)
@@ -237,7 +255,22 @@ defmodule AlterneraProxyWeb.Live.Hooks.AssistantHook do
     {:halt, socket}
   end
 
+  # A turn of the user's changed something (`ConversationServer.user_topic/1`):
+  # the page shows it when it shows that tenant.
+  defp handle_info({:assistant_wrote, tenant_id}, socket) do
+    if tenant_id == tenant_id(socket),
+      do: {:halt, refresh_page(socket)},
+      else: {:halt, socket}
+  end
+
   defp handle_info(_message, socket), do: {:cont, socket}
+
+  # The page shows what the turn changed (see the moduledoc).
+  defp refresh_page(socket) do
+    if function_exported?(socket.view, :assistant_refresh, 1),
+      do: socket.view.assistant_refresh(socket),
+      else: push_event(socket, "assistant:refresh", %{})
+  end
 
   defp handle_event("assistant_toggle", _params, socket) do
     {:halt, toggle(socket)}

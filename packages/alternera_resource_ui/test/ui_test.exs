@@ -200,8 +200,30 @@ defmodule AlterneraProxy.Resource.UITest do
 
       view |> element("[role=dialog] form") |> render_submit(%{})
       assert_receive {:resource_ui, :records_changed}
-      assert has_element?(view, "#harness-flash [data-kind=success]", "Deactivate: done")
+      # The outcome shows in the dialog, not as a notification; a confirmed
+      # action is not offered a second time.
+      dialog = "#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx)
+      assert has_element?(view, dialog <> "-outcome", "Deactivate: done")
+      refute has_element?(view, dialog <> "-submit")
+      refute has_element?(view, "#harness-notifications [data-kind]")
       refute Ash.get!(Gadget, gadget.id, AlterneraProxy.Resource.UI.opts(ctx)).active
+
+      view |> element(dialog <> "-close") |> render_click()
+      refute has_element?(view, "[role=dialog]")
+    end
+
+    test "an outcome whose dialog was closed during the run comes as a notification",
+         %{ctx: ctx} do
+      gadget!(ctx, "A")
+      {:ok, view, _html} = live_ui(UISample.Screen, ctx)
+      dialog = "#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx)
+
+      view |> element("button[phx-value-action=deactivate]") |> render_click()
+      view |> element("[role=dialog] form") |> render_submit(%{})
+      # Close before the run reports: nothing else would show the outcome.
+      view |> element(dialog <> "-close") |> render_click()
+      assert_receive {:resource_ui, :records_changed}
+      assert has_element?(view, "#harness-notifications [data-kind=success]", "Deactivate: done")
     end
 
     test "a hidden record action pressed anyway is refused", %{ctx: ctx} do
@@ -212,7 +234,7 @@ defmodule AlterneraProxy.Resource.UITest do
       |> with_target("#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx))
       |> render_click("run", %{"action" => "deactivate", "record" => gadget.id})
 
-      assert has_element?(view, "#harness-flash [data-kind=error]", "not offered")
+      assert has_element?(view, "#harness-notifications [data-kind=error]", "not offered")
       refute has_element?(view, "[role=dialog]")
     end
 
@@ -238,11 +260,22 @@ defmodule AlterneraProxy.Resource.UITest do
       |> render_submit(%{"input" => %{"note" => "spring", "count" => "4"}})
 
       assert_push_event(view, "download", %{filename: "stock.csv"})
-      assert has_element?(view, "#harness-flash [data-kind=success]", "Counted 4: spring")
-      # What the handler asked of the host while it ran reaches the host.
-      assert_receive {:resource_ui, {:flash, :info, "Counting spring"}}
-      assert has_element?(view, "#harness-flash [data-kind=info]", "Counting spring")
-      refute has_element?(view, "[role=dialog]")
+      dialog = "#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx)
+      assert has_element?(view, dialog <> "-outcome", "Counted 4: spring")
+      refute has_element?(view, "#harness-notifications [data-kind=success]")
+      # What the handler asked of the host while it ran reaches the host:
+      # its own notification is the only one.
+      assert_receive {:resource_ui, {:notify, :info, "Counting spring"}}
+      assert has_element?(view, "#harness-notifications [data-kind=info]", "Counting spring")
+
+      # An action with input stays open for another run, with what was typed.
+      assert has_element?(view, "[role=dialog] input[name='input[note]'][value='spring']")
+
+      view
+      |> element("[role=dialog] form")
+      |> render_submit(%{"input" => %{"note" => "autumn", "count" => "2"}})
+
+      assert has_element?(view, dialog <> "-outcome", "Counted 2: autumn")
     end
 
     test "an update on one record shows its values and clears an emptied one", %{ctx: ctx} do
@@ -255,6 +288,15 @@ defmodule AlterneraProxy.Resource.UITest do
       view |> element("[role=dialog] form") |> render_submit(%{"input" => %{"weight" => ""}})
       assert_receive {:resource_ui, :records_changed}
       assert Ash.get!(Gadget, gadget.id, AlterneraProxy.Resource.UI.opts(ctx)).weight == nil
+
+      # The dialog stays for another run, on the record as the first run
+      # left it: setting the weight back to 5 is a change, not a no-op on
+      # the record as it was when the dialog opened.
+      view |> element("[role=dialog] form") |> render_submit(%{"input" => %{"weight" => "5"}})
+      assert_receive {:resource_ui, :records_changed}
+
+      assert Ash.get!(Gadget, gadget.id, AlterneraProxy.Resource.UI.opts(ctx)).weight ==
+               Decimal.new(5)
     end
 
     test "a record offers its selection actions too", %{ctx: ctx} do
@@ -282,7 +324,9 @@ defmodule AlterneraProxy.Resource.UITest do
       view |> element("button[phx-value-action=recount]") |> render_click()
 
       assert_receive {:resource_ui, :records_changed}, 1_000
-      assert has_element?(view, "#harness-flash [data-kind=error]", "Recount failed")
+      # An action with no input opens its dialog to show how it went.
+      dialog = "#" <> AlterneraProxy.Resource.UI.ActionRunner.dom_id(ctx)
+      assert has_element?(view, dialog <> "-outcome", "Recount failed")
     end
 
     test "put_params refuses a value the URL cannot hold, in the component", %{ctx: ctx} do

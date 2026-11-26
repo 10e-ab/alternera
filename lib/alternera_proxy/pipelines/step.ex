@@ -29,10 +29,10 @@ defmodule AlterneraProxy.Pipelines.Step do
   `timeout_ms` is optional, 1..600 000 (default 10 000).
 
   `id` is the step id, which identifies the step within its pipeline (not
-  to be confused with the plugin id in `plugin`): a slug of lowercase
-  letters, digits and `-`, starting with a letter or digit, at most 64
-  characters, unique within the pipeline (the flow and On error, all depths; a
-  container's id included). It is optional on every write: a node without
+  to be confused with the plugin id in `plugin`): letters, digits, `-`
+  and `_`, starting with a letter or digit, at most 64 characters, unique
+  within the pipeline regardless of case (the flow and On error, all
+  depths; a container's id included). It is optional on every write: a node without
   one gets `default_id/2` (`assign_ids/2`, run by `ValidateSections`),
   once, and keeps it — moving the node never changes it.
   A step stored before step ids existed, or read from a version or a
@@ -65,7 +65,9 @@ defmodule AlterneraProxy.Pipelines.Step do
   @type t :: %{required(String.t()) => term()}
 
   @max_id_length 64
-  @id_pattern ~r/^[a-z0-9][a-z0-9-]*$/
+  # No `.` (the separator of `${steps.<id>.<output>.<path>}`), no space,
+  # `}` or quote (they end a template or a script's string).
+  @id_pattern ~r/^[A-Za-z0-9][A-Za-z0-9_-]*$/
   @max_description_length 500
   # Any control character but the line feed (a description may run over
   # several lines; `normalize/1` turns CR LF and a lone CR into one).
@@ -288,7 +290,7 @@ defmodule AlterneraProxy.Pipelines.Step do
         "id #{inspect(id)} is longer than #{@max_id_length} characters"
 
       not Regex.match?(@id_pattern, id) ->
-        ~s(id #{inspect(id)} must be lowercase letters, digits and "-", starting with a letter or digit)
+        ~s(id #{inspect(id)} must be letters, digits, "-" and "_", starting with a letter or digit)
 
       true ->
         nil
@@ -330,12 +332,23 @@ defmodule AlterneraProxy.Pipelines.Step do
   @spec default_id(String.t() | nil, Enumerable.t()) :: String.t()
   def default_id(plugin, taken) do
     base = id_base(plugin)
-    taken = MapSet.new(taken)
+    # Ids are unique regardless of case.
+    taken = MapSet.new(taken, &String.downcase/1)
 
     1
     |> Stream.iterate(&(&1 + 1))
     |> Stream.map(&"#{base}-#{&1}")
     |> Enum.find(&(not MapSet.member?(taken, &1)))
+  end
+
+  @doc """
+  Whether `id` is among the step ids `taken`, regardless of case: ids are
+  unique regardless of case, so `Fetch` takes `fetch`.
+  """
+  @spec id_taken?(String.t(), Enumerable.t()) :: boolean()
+  def id_taken?(id, taken) do
+    id = String.downcase(id)
+    Enum.any?(taken, &(is_binary(&1) and String.downcase(&1) == id))
   end
 
   # Leaves room for "-<n>" within the length limit.
@@ -410,7 +423,7 @@ defmodule AlterneraProxy.Pipelines.Step do
       for {step, position} <- Enum.with_index(previous_steps),
           is_map(step),
           id = id(step),
-          not MapSet.member?(taken, id),
+          not id_taken?(id, taken),
           do: {position, definition(step), id}
 
     # First every step identical to a stored one takes its id, then the

@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Pipelines.StepIdsTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Plugin.StepOutputs
 
   @header %{
     "plugin" => "rewrite",
@@ -89,22 +90,48 @@ defmodule AlterneraProxy.Pipelines.StepIdsTest do
       assert Step.display_id(%{plugin: "transform", id: "  "}, 1) == "transform-1"
     end
 
-    test "id_error/1 takes slugs of at most 64 characters, exactly" do
+    test "id_error/1 takes letters, digits, - and _, at most 64 characters, exactly" do
       assert Step.id_error("rewrite-1") == nil
       assert Step.id_error("1st") == nil
+      assert Step.id_error("Rewrite") == nil
+      assert Step.id_error("store_Rates-2") == nil
       assert Step.id_error(String.duplicate("a", 64)) == nil
       assert Step.id_error(String.duplicate("a", 65)) =~ "longer than 64"
-      assert Step.id_error("Rewrite") =~ "lowercase"
       assert Step.id_error("-x") =~ "starting with"
-      assert Step.id_error("a b") =~ "lowercase"
+      assert Step.id_error("_x") =~ "starting with"
+      # A `.` starts the path in `${steps.<id>.body}`; a space ends nothing well.
+      assert Step.id_error("a b") =~ "letters, digits"
       assert Step.id_error(7) =~ "must be a string"
 
-      assert Step.id_error("Rewrite") ==
-               ~s(id "Rewrite" must be lowercase letters, digits and "-", starting with a letter or digit)
+      assert Step.id_error("store.rate") ==
+               ~s(id "store.rate" must be letters, digits, "-" and "_", starting with a letter or digit)
     end
 
-    test "ids are compared exactly" do
-      assert Step.default_id("rewrite", ["Rewrite-1"]) == "rewrite-1"
+    test "a template reads an id with uppercase letters and _, and stops at the dot" do
+      assert StepOutputs.template_refs("${steps.store_Rates.body.EUR}") ==
+               [{"store_Rates", "body"}]
+    end
+
+    test "ids are compared regardless of case" do
+      assert Step.default_id("rewrite", ["Rewrite-1"]) == "rewrite-2"
+      assert Step.id_taken?("rewrite", MapSet.new(["Rewrite"]))
+      refute Step.id_taken?("rewrite-1", ["Rewrite"])
+    end
+
+    test "a stored id comes back only when no node took it in another case" do
+      previous = %{"before" => [%{"plugin" => "rewrite", "id" => "Fetch", "config" => %{}}]}
+
+      lists = %{
+        "before" => [
+          %{"plugin" => "transform", "id" => "fetch", "config" => %{}},
+          %{"plugin" => "rewrite", "config" => %{}}
+        ]
+      }
+
+      assert %{"before" => [%{"id" => "fetch"}, %{"id" => id}]} =
+               Step.assign_flow_ids(lists, previous)
+
+      refute String.downcase(id) == "fetch"
     end
 
     test "description_error/1 takes free text of at most 500 characters, line breaks allowed" do
@@ -254,7 +281,7 @@ defmodule AlterneraProxy.Pipelines.StepIdsTest do
       assert {:error, _} = result
       assert [message] = messages(result)
       # A step is named by its id, even one that is refused.
-      assert message =~ ~s(before step Bad Name: id "Bad Name" must be lowercase letters)
+      assert message =~ ~s(before step Bad Name: id "Bad Name" must be letters, digits)
 
       too_long = Map.put(@header, "id", String.duplicate("a", 65))
       assert [message] = messages(create_pipeline(tenant_id, [too_long]))
@@ -288,14 +315,31 @@ defmodule AlterneraProxy.Pipelines.StepIdsTest do
 
       assert message =~
                ~s(after step after/0: id "same" is already used by before step before/0)
+
+      # Whatever the case: `Same` reads as `same`.
+      result =
+        create_pipeline(tenant_id, [
+          Map.put(@header, "id", "same"),
+          Map.put(@append, "id", "Same")
+        ])
+
+      assert [message] = messages(result)
+
+      assert message =~
+               ~s(before step before/1: id "Same" is already used by before step before/0)
+    end
+
+    test "an id with uppercase letters and _ is kept as written", %{tenant_id: tenant_id} do
+      assert {:ok, pipeline} = create_pipeline(tenant_id, [Map.put(@header, "id", "store_Rates")])
+      assert [%{"id" => "store_Rates"}] = pipeline.before
     end
 
     test "an id error and a settings error are both reported", %{tenant_id: tenant_id} do
       bad = %{"plugin" => "configuration", "settings" => %{"timeout_ms" => 50}}
-      result = create_pipeline(tenant_id, [bad, Map.put(@append, "id", "X")])
+      result = create_pipeline(tenant_id, [bad, Map.put(@append, "id", "x.y")])
       messages = messages(result)
       assert Enum.any?(messages, &(&1 =~ "before step before/0:" and &1 =~ "timeout_ms"))
-      assert Enum.any?(messages, &(&1 =~ ~s(before step X: id "X")))
+      assert Enum.any?(messages, &(&1 =~ ~s(before step x.y: id "x.y")))
     end
 
     test "giving a stored gated step another id or a description is not changing it",
@@ -359,13 +403,13 @@ defmodule AlterneraProxy.Pipelines.StepIdsTest do
       assert message =~
                "before step before/0: description must not contain control characters"
 
-      both = @header |> Map.put("id", "Bad") |> Map.put("description", 7)
+      both = @header |> Map.put("id", "bad.id") |> Map.put("description", 7)
 
       assert [id_message, description_message] =
                messages(capture_log_result(fn -> create_pipeline(tenant_id, [@append, both]) end))
 
-      assert id_message =~ ~s(before step Bad: id "Bad")
-      assert description_message =~ "before step Bad: description must be a string"
+      assert id_message =~ ~s(before step bad.id: id "bad.id")
+      assert description_message =~ "before step bad.id: description must be a string"
     end
 
     test "executions record each step's id, not its description (interpreted)",

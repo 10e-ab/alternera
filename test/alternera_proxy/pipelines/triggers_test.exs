@@ -833,6 +833,48 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
       refute Runner.whereis(trigger.id)
     end
 
+    # Counted as a runner counts: a failed run adds to the failures in a
+    # row, a run that works ends the stretch.
+    test "an off trigger's run counts its failures in a row as a runner does", ctx do
+      previous = Application.get_env(:alternera_proxy, :pipeline_triggers_enabled)
+      Application.put_env(:alternera_proxy, :pipeline_triggers_enabled, true)
+
+      on_exit(fn ->
+        Application.put_env(:alternera_proxy, :pipeline_triggers_enabled, previous)
+      end)
+
+      pipeline = callee(ctx, [return_step("x")])
+      trigger = trigger!(ctx, pipeline, %{record_runs: false})
+      :ok = State.flush(trigger.id, ctx.tenant.id, State.empty(), 4, 0)
+
+      # One run, to the end: its state written, its key in the registry let go.
+      run = fn trigger ->
+        started = fn ->
+          Repo.query!(
+            "SELECT started FROM pipeline_trigger_states WHERE trigger_id = $1",
+            [Ecto.UUID.dump!(trigger.id)]
+          ).rows
+        end
+
+        was = started.()
+        assert :ok = Triggers.run_now(trigger)
+        wait_until(fn -> started.() != was end)
+        wait_until(fn -> Registry.lookup(Runner.registry(), {:run_once, trigger.id}) == [] end)
+        Ash.get!(TriggerState, trigger.id, authorize?: false)
+      end
+
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{enabled: false}, authorize?: false)
+      |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
+
+      assert %{failures_in_row: 5} = run.(trigger)
+
+      # A run that works ends the stretch.
+      working = trigger!(ctx, callee(ctx, [return_step("x")]), %{record_runs: false})
+      :ok = State.flush(working.id, ctx.tenant.id, State.empty(), 4, 0)
+      assert %{failures_in_row: 0} = run.(working)
+    end
+
     # No max_parallel bounds an off trigger's run, so a Run now while one
     # is going (its key held here, as the run's task holds it) is refused.
     test "refuses a second run of a trigger that is off while one is going", ctx do

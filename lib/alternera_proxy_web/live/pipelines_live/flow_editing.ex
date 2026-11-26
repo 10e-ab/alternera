@@ -1309,17 +1309,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   @doc """
   Sets a node's `"step_id"`, `"description"`, `"on_error"` or
   `"timeout_ms"` (`set_node`), by its path in the flow: a value the draft
-  refuses (an id taken, or not one) says why in the notice row; an empty
+  refuses (an id taken, or not one) stays in its field, which says why
+  (`field_refusal`), until the field takes a value; an empty
   description is none, an empty timeout the default one. A new id keeps
   the node picked.
   """
   @spec set_node(FlowState.t(), String.t(), String.t(), String.t(), term()) :: FlowState.t()
-  def set_node(state, path, field, value, user)
+  def set_node(state, path, field, typed, user)
       when field in ["step_id", "description", "on_error", "timeout_ms"] do
     value =
-      case {field, String.trim(value)} do
+      case {field, String.trim(typed)} do
         {"description", ""} -> nil
-        {"description", _text} -> value
+        {"description", _text} -> typed
         # An empty timeout is the default one.
         {"timeout_ms", ""} -> nil
         {"timeout_ms", typed} -> timeout(typed)
@@ -1328,12 +1329,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
 
     if value == :invalid,
       do:
-        redraw_fields(%{
-          state
-          | edit_notice: {:error, "A timeout is a whole number of milliseconds, over 0."}
-        }),
-      else: put_node(state, path, field, value, user)
+        refuse_field(
+          state,
+          path,
+          field,
+          typed,
+          "A timeout is a whole number of milliseconds, over 0."
+        ),
+      else: put_node(state, path, field, value, typed, user)
   end
+
+  # The typed value stays in its field with the reason under it, and the
+  # notice row says nothing: the field is where the user is looking.
+  defp refuse_field(state, path, field, typed, message) do
+    %{
+      state
+      | edit_notice: nil,
+        field_refusal: %{
+          path: path,
+          field: field,
+          value: typed,
+          message: message,
+          gen: state.edit_gen
+        }
+    }
+  end
+
+  @doc """
+  The message and the typed value of a node field the draft refused
+  (`set_node/5`), when that field is the one drawn (same node, same
+  `edit_gen`); nil otherwise.
+  """
+  @spec field_refusal(FlowState.t(), String.t(), String.t()) :: map() | nil
+  def field_refusal(
+        %{field_refusal: %{path: path, field: field, gen: gen} = refusal, edit_gen: gen},
+        path,
+        field
+      ),
+      do: refusal
+
+  def field_refusal(_state, _path, _field), do: nil
 
   defp timeout(typed) do
     case Integer.parse(typed) do
@@ -1342,11 +1377,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     end
   end
 
-  # A value the draft refused stays in its field unless the field is drawn
-  # anew (the form is keyed by `edit_gen`): nothing the server holds changed.
+  # Draws the fields anew (the form is keyed by `edit_gen`), so they show
+  # what the draft holds.
   defp redraw_fields(state), do: %{state | edit_gen: state.edit_gen + 1}
 
-  defp put_node(state, path, field, value, user) do
+  # A field that took its value drops its refusal; another field's stays,
+  # with its typed value.
+  defp settle_field(%{field_refusal: %{path: path, field: field}} = state, path, field),
+    do: %{state | field_refusal: nil}
+
+  defp settle_field(state, _path, _field), do: state
+
+  defp put_node(state, path, field, value, typed, user) do
     {result, state} =
       try_ops(
         state,
@@ -1369,7 +1411,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
         user
       )
 
-    if result == :ok, do: state, else: redraw_fields(state)
+    case {result, state.edit_notice} do
+      {:ok, _notice} ->
+        settle_field(state, path, field)
+
+      {:error, {:error, message}} ->
+        Logger.warning("Pipeline flow: refused #{field} #{inspect(typed)}: #{message}")
+        refuse_field(state, path, field, typed, message)
+
+      {:error, _notice} ->
+        redraw_fields(state)
+    end
   end
 
   # The node's stored id, for a node of this pipeline (not a wrapper's or
@@ -1597,7 +1649,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   """
   @spec save(FlowState.t(), term()) :: FlowState.t()
   def save(state, user) do
-    with {:ok, state} <- ensure_client(state, user),
+    with :ok <- no_refused_field(state),
+         {:ok, state} <- ensure_client(state, user),
          {:none, state} <- ask_renames(state, user) do
       commit_and_finish(state, user, [])
     else
@@ -1610,6 +1663,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
         |> Map.merge(%{edit_notice: {:error, message}, save_tried?: true})
     end
   end
+
+  # A field that shows a value the draft refused (`field_refusal/3`) would
+  # be saved as the draft holds it, not as it shows: the save waits until
+  # the field takes a value.
+  defp no_refused_field(%{field_refusal: %{gen: gen} = refusal, edit_gen: gen}) do
+    Logger.info(
+      "Pipeline flow: save held, #{refusal.field} #{inspect(refusal.value)} was refused"
+    )
+
+    {:error,
+     "Not saved: #{field_label(refusal.field)} #{inspect(refusal.value)} was refused " <>
+       "(#{String.trim_trailing(refusal.message, ".")}). Correct it, or put back what it held, then save."}
+  end
+
+  defp no_refused_field(_state), do: :ok
+
+  defp field_label("step_id"), do: "the id"
+  defp field_label("timeout_ms"), do: "the timeout"
+  defp field_label(field), do: "the #{field}"
 
   # Save asks first when the draft renames an input other pipelines pass.
   defp ask_renames(state, user) do

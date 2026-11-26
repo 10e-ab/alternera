@@ -21,6 +21,39 @@ defmodule AlterneraProxy.Resources.RecordsTest do
     }
   end
 
+  describe "subscribe/2" do
+    test "hears every write to the resource in the tenant, and nothing that failed", %{
+      ctx: ctx,
+      currency: currency,
+      unit: unit
+    } do
+      :ok = Records.subscribe(currency, ctx.tenant_id)
+
+      {:ok, sek} = Records.create(currency, ctx, %{"code" => "SEK", "name" => "Krona"})
+      assert_receive {:resource_records_changed, "finance.currency"}
+
+      {:ok, sek} = Records.update(currency, ctx, sek, %{"name" => "Swedish krona"})
+      assert_receive {:resource_records_changed, "finance.currency"}
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, _} = Records.create(currency, ctx, %{"code" => "", "name" => ""})
+      end)
+
+      refute_receive {:resource_records_changed, _}
+
+      # Another resource's write is on its own topic.
+      {:ok, _} = Records.create(unit, ctx, %{"code" => "PCS", "name" => "Pieces"})
+      refute_receive {:resource_records_changed, _}
+
+      :ok = Records.delete(currency, ctx, sek)
+      assert_receive {:resource_records_changed, "finance.currency"}
+
+      :ok = Records.unsubscribe(currency, ctx.tenant_id)
+      {:ok, _} = Records.create(currency, ctx, %{"code" => "EUR", "name" => "Euro"})
+      refute_receive {:resource_records_changed, _}
+    end
+  end
+
   describe "list/3" do
     setup %{ctx: ctx, currency: currency} do
       for {code, name, decimals} <- [

@@ -1563,6 +1563,27 @@ LiveView does both:
   `:assistant` row also pushes `"assistant:reset"`, since the row replaces
   the streamed text. Every other event goes to the component by
   `send_update/3`. The same JS hook ticks the permission card's countdown.
+* The page shows what a turn changed. The conversation's server notes,
+  in the turn's `wrote?`, a tool result without an error for a tool
+  `ToolScope.write_tool?/1` takes for a write (any tool but the reading
+  verbs: `list_`, `get_`, `search_`, `query_`, `check_` and the like, the
+  MCP prefix taken off; `check_pipeline_test_staleness` and
+  `fetch_auth_profile_token` store what they find, so they count as
+  writes). When that turn finishes it broadcasts
+  `{:assistant_wrote, tenant_id}` on the user's topic,
+  `ConversationServer.user_topic/1` (`"assistant:writes:<user_id>"`), once
+  a turn. Every page of the user subscribes on its connected mount, in any
+  browser tab and whether or not its sidebar is open, and refreshes when it
+  shows that tenant. A LiveView that defines `assistant_refresh/1` does it
+  itself (Search reads its saved searches again and loads the one the turn
+  wrote of its traffic type; a resource's records already follow every
+  write, and the list of resources reads its counts again); any other page
+  gets `push_event("assistant:refresh", …)`, and `app.js` navigates it to
+  its own URL, which mounts it again, unless an `UnsavedGuard` is drawn
+  (one marked `data-reload-only` aside). `WorkbenchLive` subscribes too and
+  reads each of that tenant's tabs again whose item would close without
+  asking (`Item.request_close/1`), so a tab with unsaved changes keeps
+  them; a flow tab is left to follow the pipeline's saves itself.
 * The send form is untargeted, so its event reaches the LiveView, whose
   hook builds the page context at send time (`AssistantHook.page_context/1`:
   the default, the tab's current tenant, the URL's path, the open viewer

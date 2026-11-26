@@ -333,7 +333,7 @@ defmodule AlterneraProxyWeb.Workbench.ResourceUiItem do
     {:ok, %{state | params: params}, [:persist]}
   end
 
-  defp request(state, {:flash, kind, message}), do: {:ok, state, [{:notify, kind, message}]}
+  defp request(state, {:notify, kind, message}), do: {:ok, state, [{:notify, kind, message}]}
   defp request(state, {:set_title, title}), do: {:ok, %{state | title: title}, []}
   defp request(state, :records_changed), do: {:ok, state, []}
 

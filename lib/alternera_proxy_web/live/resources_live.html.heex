@@ -136,11 +136,12 @@
               <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-1" /> Export CSV
             </.link>
             <%!-- The resource's REST routes in Swagger UI, opened at its tag,
-                  where the reader authorizes with an API key and tries them. --%>
+                  where the reader authorizes with an API key and tries them.
+                  `tenant_id` fills the routes' tenant (`OpenApiPlug`). --%>
             <.link
               :if={@entry.expose.api != []}
               id="resource-api-link"
-              href={"/api/json/swaggerui#/#{@entry.name}"}
+              href={"/api/json/swaggerui?tenant_id=#{@tenant_id}#/#{@entry.name}"}
               target="_blank"
               rel="noopener"
               title="This resource's REST API, in the API browser"
@@ -654,7 +655,12 @@
           <%!-- A view the package declares, fed the records the search
                 matches, up to the view's own limit. --%>
           <div :if={view = Grid.custom_view(@entry, @grid)} id="resource-view" class="space-y-2">
-            <.callout :if={@view_truncated} id="resource-view-truncated" kind={:info}>
+            <%!-- A view that reads its own data (`reads_own`) is not cut. --%>
+            <.callout
+              :if={@view_truncated and not view.reads_own}
+              id="resource-view-truncated"
+              kind={:info}
+            >
               {view.label} shows the first {view.limit} of {@count} records. Narrow the search to
               see the rest.
             </.callout>

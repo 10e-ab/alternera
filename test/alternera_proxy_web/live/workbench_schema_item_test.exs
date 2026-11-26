@@ -132,6 +132,59 @@ defmodule AlterneraProxyWeb.WorkbenchSchemaItemTest do
     assert {:ok, %Schema{description: "Mine"}} = by_name(ctx, "orders/Order")
   end
 
+  describe "after an assistant turn that wrote" do
+    defp assistant_wrote(view, tenant_id) do
+      send(view.pid, {:assistant_wrote, tenant_id})
+      render(view)
+    end
+
+    test "a tab with no unsaved changes is read again", %{schema: schema} = ctx do
+      view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
+
+      {:ok, _elsewhere} =
+        Schema.update(schema, %{description: "Saved by the assistant"},
+          actor: ctx.user,
+          tenant: ctx.tenant.id
+        )
+
+      # Another tenant's write leaves it.
+      assistant_wrote(view, Ecto.UUID.generate())
+
+      refute has_element?(
+               view,
+               ~s(#p0-pipelines-schema-description[value="Saved by the assistant"])
+             )
+
+      assistant_wrote(view, ctx.tenant.id)
+
+      assert has_element?(
+               view,
+               ~s(#p0-pipelines-schema-description[value="Saved by the assistant"])
+             )
+
+      # Saved from what it now holds, the tab's save is not refused.
+      change(view, %{"schema" => %{"description" => "Mine"}})
+      view |> element("#wb-schema-save") |> render_click()
+      refute has_element?(view, "#p0-pipelines-schema-form-error")
+      assert {:ok, %Schema{description: "Mine"}} = by_name(ctx, "orders/Order")
+    end
+
+    test "a tab with unsaved changes keeps them", %{schema: schema} = ctx do
+      view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, schema.id))
+      change(view, %{"schema" => %{"description" => "Mine"}})
+
+      {:ok, _elsewhere} =
+        Schema.update(schema, %{description: "Saved by the assistant"},
+          actor: ctx.user,
+          tenant: ctx.tenant.id
+        )
+
+      assistant_wrote(view, ctx.tenant.id)
+
+      assert has_element?(view, ~s(#p0-pipelines-schema-description[value="Mine"]))
+    end
+  end
+
   test "the text's code editor takes the pane's ids and edits YAML", ctx do
     view = mount_workbench(ctx.conn, SchemaItem.key(ctx.tenant.id, ctx.schema.id))
 

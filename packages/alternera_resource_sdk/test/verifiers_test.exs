@@ -148,6 +148,16 @@ defmodule AlterneraProxy.Resource.VerifiersTest do
     assert message =~ ":archive"
   end
 
+  test "rule 5: an exposed or read-only name that is no generic action" do
+    section =
+      ~s|alternera_resource do\n  label "Bad"\n  list_fields [:code]\n  expose api: [:index, :read]\n  read_only_actions [:create]\nend|
+
+    message = compile_error(ExposeGeneric, valid("expose_generic", "", section))
+    assert message =~ "rule 5 (exposure)"
+    assert message =~ "expose api: :read is not a generic action"
+    assert message =~ "read_only_actions :create is not a generic action"
+  end
+
   test "rule 6: a list field that is not public" do
     section = ~s|alternera_resource do\n  label "Bad"\n  list_fields [:code, :secret]\nend|
     message = compile_error(ListFields, valid("list_fields", "", section))

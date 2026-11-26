@@ -938,7 +938,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
         "timeout_ms" => "soon"
       })
 
-      assert has_element?(view, "#pipeline-flow-edit-notice", "whole number")
+      # The field keeps what was typed, marked, with why under it.
+      assert has_element?(
+               view,
+               "[id^='pipeline-flow-node-timeout'].alternera-input-error[value='soon']"
+             )
+
+      assert has_element?(view, "#pipeline-flow-details", "whole number")
+      refute has_element?(view, "#pipeline-flow-edit-notice")
 
       # Empty: the default again.
       view
@@ -996,12 +1003,65 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
         "description" => "Rewrites the head"
       })
 
-      assert has_element?(view, "#pipeline-flow-edit-notice", "already used")
       assert [%{"id" => "rewrite-head"} | _] = draft_document(key)["before"]
 
-      # The form is drawn anew, so the refused text does not stay in the field.
-      refute has_element?(view, "form[id='#{form_id}']")
-      assert has_element?(view, "[id^='pipeline-flow-node-step-id'][value='rewrite-head']")
+      # The refused id stays in its field, marked, with why under it; the
+      # form is not drawn anew under the user's typing.
+      assert has_element?(view, "form[id='#{form_id}']")
+
+      assert has_element?(
+               view,
+               "[id^='pipeline-flow-node-step-id'].alternera-input-error[value='tf']"
+             )
+
+      assert has_element?(view, "#pipeline-flow-details", "already used")
+      refute has_element?(view, "#pipeline-flow-edit-notice")
+
+      # Another field's change leaves the refused id as it is.
+      view
+      |> element("form[id^='pipeline-flow-node-fields-']")
+      |> render_change(%{
+        "_target" => ["description"],
+        "path" => "before/0",
+        "step_id" => "tf",
+        "description" => "Rewrites it"
+      })
+
+      assert has_element?(
+               view,
+               "[id^='pipeline-flow-node-step-id'].alternera-input-error[value='tf']"
+             )
+
+      # Save waits while the field shows what the draft refused: it would
+      # save the old id, not the one shown.
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+      assert has_element?(view, "#pipeline-flow-edit-notice", ~s(the id "tf" was refused))
+      assert [%{"id" => "rewrite-head"} | _] = draft_document(key)["before"]
+      assert has_element?(view, "#pipeline-flow-edit-save")
+
+      # An id the draft takes clears the mark.
+      view
+      |> element("form[id^='pipeline-flow-node-fields-']")
+      |> render_change(%{
+        "_target" => ["step_id"],
+        "path" => "before/0",
+        "step_id" => "head",
+        "description" => "Rewrites it"
+      })
+
+      assert [%{"id" => "head"} | _] = draft_document(key)["before"]
+      refute has_element?(view, "[id^='pipeline-flow-node-step-id'].alternera-input-error")
+      assert has_element?(view, "[id^='pipeline-flow-node-step-id'][value='head']")
+    end
+
+    test "the id and timeout fields send as typed, not on leaving the field",
+         %{conn: conn, pipeline: pipeline} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      for field <- ["step-id", "timeout"] do
+        assert has_element?(view, "[id^='pipeline-flow-node-#{field}'][phx-debounce='300']")
+      end
     end
 
     # Enter in a field: the fields send their own changes, so the submit

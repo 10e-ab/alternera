@@ -15,7 +15,10 @@ defmodule AlterneraProxy.Resource.ExtensionTest do
     assert Info.label(Thing) == "Things"
     assert Info.list_fields(Thing) == [:code, :name]
     assert Info.lookup_key(Thing) == :code
-    assert Info.expose_mcp(Thing) == [:read, :create]
+    assert Info.expose_mcp(Thing) == [:read, :create, :shout]
+    assert Info.expose_routes(Thing) == [:index, :get, :post, :patch, :delete]
+    assert Info.expose_api_actions(Thing) == [:shout, :touch]
+    assert Info.read_only_actions(Thing) == [:shout]
     assert Info.lookup_key(Part) == nil
     assert Info.expose_api(Part) == []
     assert Info.cache(Thing) == %{ttl_ms: 300_000}
@@ -39,10 +42,60 @@ defmodule AlterneraProxy.Resource.ExtensionTest do
                {:get, :get, base <> "/:id", :alternera_json_api_read},
                {:post, :post, base, :create},
                {:patch, :patch, base <> "/:id", :update},
-               {:delete, :delete, base <> "/:id", :destroy}
+               {:delete, :delete, base <> "/:id", :destroy},
+               {:route, :get, base <> "/shout", :shout},
+               {:route, :post, base <> "/touch", :touch}
              ])
 
     assert AshJsonApi.Resource.Info.routes(Part) == []
+
+    # The route's tenant path parameter is an argument of the action.
+    assert Enum.any?(Ash.Resource.Info.action(Thing, :shout).arguments, &(&1.name == :tenant_id))
+  end
+
+  test "a reference is named by its destination's lookup key" do
+    assert [%{field: :thing_code, attribute: :thing_id, relationship: :thing, key: :code}] =
+             Info.reference_keys(Part)
+
+    assert Info.reference_keys(Thing) == []
+    assert %{public?: true} = Ash.Resource.Info.calculation(Part, :thing_code)
+
+    for action <- [:create, :update],
+        do: assert(Enum.any?(Ash.Resource.Info.action(Part, action).arguments, &(&1.name == :thing_code)))
+
+    tenant = Test.create_tenant!()
+    opts = [tenant: tenant, actor: Host.actor([tenant])]
+    thing = Ash.create!(Ash.Changeset.for_create(Thing, :create, %{code: "AB", name: "A"}, opts))
+
+    part =
+      Part
+      |> Ash.Changeset.for_create(:create, %{name: "p", count: 1, thing_code: "AB"}, opts)
+      |> Ash.create!(load: [:thing_code])
+
+    assert %{thing_id: thing_id, thing_code: "AB"} = part
+    assert thing_id == thing.id
+
+    assert {:error, error} =
+             Part
+             |> Ash.Changeset.for_create(:create, %{name: "q", count: 1, thing_code: "ZZ"}, opts)
+             |> Ash.create()
+
+    assert Exception.message(error) =~ ~s|names no thing with code "ZZ"|
+  end
+
+  test "a read-only generic action needs any role, any other one the role that writes" do
+    tenant = Test.create_tenant!()
+    viewer = Host.actor([tenant], :viewer)
+    admin = Host.actor([tenant])
+    run = fn name, input, actor ->
+      Thing
+      |> Ash.ActionInput.for_action(name, input, tenant: tenant, actor: actor)
+      |> Ash.run_action()
+    end
+
+    assert {:ok, "HI"} = run.(:shout, %{text: "hi"}, viewer)
+    assert {:error, %Ash.Error.Forbidden{}} = run.(:touch, %{}, viewer)
+    assert {:ok, "touched"} = run.(:touch, %{}, admin)
   end
 
   test "a resource without the cache tells the host nothing" do

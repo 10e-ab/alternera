@@ -686,9 +686,9 @@ defmodule AlterneraProxy.Editing.Document do
     do: check_new_node(node, section)
 
   defp check_new_ids(doc, node) do
-    taken = MapSet.new(ids(doc))
+    taken = MapSet.new(ids(doc), &String.downcase/1)
 
-    case Enum.find(Node.ids([node]), &MapSet.member?(taken, &1)) do
+    case Enum.find(Node.ids([node]), &MapSet.member?(taken, String.downcase(&1))) do
       nil -> :ok
       id -> {:error, {:invalid, "id #{id} is already used in this pipeline"}}
     end
@@ -724,7 +724,8 @@ defmodule AlterneraProxy.Editing.Document do
       error = Step.id_error(value) ->
         {:error, {:invalid, error}}
 
-      value != id and value in ids(doc) ->
+      # Unique regardless of case; a step may change its own id's case.
+      String.downcase(value) in Enum.map(ids(doc) -- [id], &String.downcase/1) ->
         {:error, {:invalid, "id #{value} is already used in this pipeline"}}
 
       true ->

@@ -470,6 +470,7 @@ defmodule AlterneraProxyWeb.Router do
         :update_resource_record,
         :delete_resource_record,
         :list_resource_changes,
+        :run_resource_calculation,
         # Pipeline store tools (spec 062)
         :list_stores,
         :get_store_entry,

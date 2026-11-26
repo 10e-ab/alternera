@@ -68,8 +68,10 @@ user settings), whatever zone the trigger's cron is read in; the
 trigger's last runs, with the error of each failed one, are kept even
 when its runs are not recorded. **Run now** starts one run at once, also
 of a trigger that is off, so you can try a trigger before switching it
-on; its timing stays off. A second **Run now** while that run is going
-is refused.
+on; its timing stays off. Its run counts toward the failures in a row
+as any other does: one that works clears them. A second **Run now** while
+that run is going is refused. **Run now** and **Edit** are also buttons
+in a trigger's expanded row.
 
 A trigger starts switched off. Switching it on starts it on one of the
 proxy's instances within a few seconds.

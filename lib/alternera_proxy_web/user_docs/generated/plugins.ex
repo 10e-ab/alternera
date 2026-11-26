@@ -47,8 +47,8 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
       of the APIs, carries the plugin id listed below.
 
       Besides `plugin` and `settings`, a step has a step id, `id`: optional
-      on every write, lowercase letters, digits and `-` (at most 64
-      characters), unique within the pipeline. A step without one gets
+      on every write, letters, digits, `-` and `_` (at most 64
+      characters), unique within the pipeline regardless of case. A step without one gets
       `<plugin id>-<n>` (`rewrite-1`, `transform-2`), and keeps that step id
       when steps are reordered. A step may also carry a free-text
       `description`, and `enabled`: `false` keeps the step but stops it

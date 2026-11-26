@@ -11,6 +11,11 @@ defmodule AlterneraProxy.Resources.Records do
 
   Every `{:error, _}` is logged here before it is returned.
 
+  Every write that succeeds (a create, update, delete or restore, each row
+  of an import) is broadcast on the resource's topic in the tenant
+  (`subscribe/2`) as `{:resource_records_changed, name}`, whichever surface
+  made it, so an open Resources page shows an MCP or API write too.
+
   ## CSV
 
   `export_csv/2` writes a header of the public attributes, the primary key
@@ -152,6 +157,7 @@ defmodule AlterneraProxy.Resources.Records do
     |> Ash.Changeset.for_create(action(entry, :create).name, params, ash_opts(ctx))
     |> Ash.create()
     |> log_error(entry, "create")
+    |> changed(entry, ctx)
   end
 
   @doc "Updates `record` with `params`."
@@ -161,6 +167,7 @@ defmodule AlterneraProxy.Resources.Records do
     |> Ash.Changeset.for_update(action(entry, :update).name, params, ash_opts(ctx))
     |> Ash.update()
     |> log_error(entry, "update")
+    |> changed(entry, ctx)
   end
 
   @doc """
@@ -178,7 +185,7 @@ defmodule AlterneraProxy.Resources.Records do
         |> Ash.Changeset.for_destroy(action(entry, :destroy).name, %{}, ash_opts(ctx))
         |> Ash.destroy()
         |> case do
-          :ok -> :ok
+          :ok -> changed(:ok, entry, ctx)
           {:error, error} -> logged(entry, "delete", error)
         end
 
@@ -190,6 +197,60 @@ defmodule AlterneraProxy.Resources.Records do
 
         {:error, {:referenced, referenced}}
     end
+  end
+
+  @doc """
+  Runs the generic action `name` of `entry` (`action :name, type` in the
+  resource) with `input`, an argument name to value map (string keys
+  welcome), and answers what the action returns. An action outside the
+  resource's `read_only_actions` counts as a write: it needs the role that
+  writes and, when it succeeds, is broadcast like one.
+  """
+  @spec run_action(Registry.entry(), ctx(), atom(), map()) :: {:ok, term()} | {:error, term()}
+  def run_action(entry, ctx, name, input) do
+    entry.module
+    |> Ash.ActionInput.for_action(name, input, ash_opts(ctx))
+    |> Ash.run_action()
+    |> case do
+      :ok -> {:ok, nil}
+      {:ok, _} = ok -> ok
+      {:error, _} = error -> error
+    end
+    |> log_error(entry, "run #{name}")
+    |> then(fn result ->
+      if name in AlterneraProxy.Resource.Info.read_only_actions(entry.module),
+        do: result,
+        else: changed(result, entry, ctx)
+    end)
+  end
+
+  @doc """
+  Subscribes the calling process to the writes to `entry`'s records in
+  `tenant_id`: it receives `{:resource_records_changed, entry.name}` after
+  each one, on every node.
+  """
+  @spec subscribe(Registry.entry(), String.t()) :: :ok | {:error, term()}
+  def subscribe(entry, tenant_id),
+    do: Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, topic(entry, tenant_id))
+
+  @doc "Undoes `subscribe/2`."
+  @spec unsubscribe(Registry.entry(), String.t()) :: :ok
+  def unsubscribe(entry, tenant_id),
+    do: Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, topic(entry, tenant_id))
+
+  defp topic(entry, tenant_id), do: "resource_records:#{tenant_id}:#{entry.name}"
+
+  # A write that succeeded is told to whoever shows the resource.
+  defp changed({:error, _} = error, _entry, _ctx), do: error
+
+  defp changed(result, entry, ctx) do
+    Phoenix.PubSub.broadcast(
+      AlterneraProxy.PubSub,
+      topic(entry, ctx.tenant_id),
+      {:resource_records_changed, entry.name}
+    )
+
+    result
   end
 
   @doc "A record's versions, newest first."
@@ -318,6 +379,7 @@ defmodule AlterneraProxy.Resources.Records do
         |> Ash.Changeset.force_change_attribute(primary_key(entry), id)
         |> Ash.create()
         |> log_error(entry, "restore")
+        |> changed(entry, ctx)
 
       {:error, _} = error ->
         error
@@ -425,13 +487,74 @@ defmodule AlterneraProxy.Resources.Records do
     end
   end
 
+  @doc """
+  The fields a record shows outside the proxy (the API, MCP, pipelines),
+  in order: the public attributes, with each reference whose destination
+  has a lookup key named by that key (`base_currency_code`) in place of
+  the id attribute it is stored in
+  (`AlterneraProxy.Resource.Info.reference_keys/1`).
+  """
+  @spec external_fields(Registry.entry()) :: [
+          %{
+            name: atom(),
+            type: term(),
+            allow_nil?: boolean(),
+            default: term(),
+            constraints: keyword()
+          }
+        ]
+  def external_fields(entry) do
+    by_attribute =
+      Map.new(AlterneraProxy.Resource.Info.reference_keys(entry.module), &{&1.attribute, &1})
+
+    for attribute <- ResourceInfo.public_attributes(entry.module) do
+      case Map.get(by_attribute, attribute.name) do
+        nil ->
+          Map.take(attribute, [:name, :type, :allow_nil?, :default, :constraints])
+
+        reference ->
+          %{
+            name: reference.field,
+            type: reference.type,
+            allow_nil?: attribute.allow_nil?,
+            default: nil,
+            constraints: reference.constraints
+          }
+      end
+    end
+  end
+
+  @doc """
+  Loads the reference keys `external_fields/1` names onto `record`, anew:
+  after a write the keys loaded before it are stale.
+  """
+  @spec load_reference_keys(Registry.entry(), ctx(), struct()) ::
+          {:ok, struct()} | {:error, term()}
+  def load_reference_keys(entry, ctx, record) do
+    case reference_fields(entry) do
+      [] -> {:ok, record}
+      fields -> Ash.load(record, fields, ash_opts(ctx))
+    end
+  end
+
+  defp reference_fields(entry),
+    do: entry.module |> AlterneraProxy.Resource.Info.reference_keys() |> Enum.map(& &1.field)
+
   # -- reading ---------------------------------------------------------------
 
   defp base_query(entry, ctx, filter) do
-    query = Ash.Query.for_read(entry.module, action(entry, :read).name, %{}, ash_opts(ctx))
+    query =
+      entry.module
+      |> Ash.Query.for_read(action(entry, :read).name, %{}, ash_opts(ctx))
+      |> Ash.Query.load(reference_fields(entry))
 
+    # The public attributes, and the references by their key, filter as
+    # Ash's filter input names them.
     public =
-      entry.module |> ResourceInfo.public_attributes() |> Map.new(&{to_string(&1.name), &1})
+      entry.module
+      |> ResourceInfo.public_attributes()
+      |> Enum.concat(external_fields(entry))
+      |> Map.new(&{to_string(&1.name), &1})
 
     # Only public attributes, and only the known operators, reach the query.
     Enum.reduce_while(filter || %{}, {:ok, query}, fn {field, condition}, {:ok, query} ->
@@ -480,7 +603,12 @@ defmodule AlterneraProxy.Resources.Records do
   defp sort(_entry, []), do: []
 
   defp sort(entry, sort) do
-    public = entry.module |> ResourceInfo.public_attributes() |> Enum.map(& &1.name)
+    public =
+      entry.module
+      |> ResourceInfo.public_attributes()
+      |> Enum.concat(external_fields(entry))
+      |> Enum.map(& &1.name)
+      |> Enum.uniq()
 
     for {field, dir} <- sort,
         field = to_existing_attribute(field, public),

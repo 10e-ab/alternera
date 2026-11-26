@@ -10,7 +10,13 @@ defmodule AlterneraProxy.Resources.Finance.UnitOfMeasure do
     description "Units of measure and their conversion factor to a base unit."
     list_fields([:code, :name, :base_unit_id, :factor])
     lookup_key(:code)
-    expose(api: [:index, :get, :post, :patch, :delete], mcp: [:read, :create, :update])
+
+    expose(
+      api: [:index, :get, :post, :patch, :delete, :convert],
+      mcp: [:read, :create, :update, :convert]
+    )
+
+    read_only_actions([:convert])
 
     ui do
       panel(:conversions, "Conversions", AlterneraProxy.Resources.Finance.UI.ConversionsPanel,
@@ -79,5 +85,22 @@ defmodule AlterneraProxy.Resources.Finance.UnitOfMeasure do
 
   actions do
     defaults [:read, :destroy, create: :*, update: :*]
+
+    action :convert, :map do
+      description "An amount in one unit, in another unit of the same base unit."
+
+      constraints fields: [
+                    amount: [type: :decimal, allow_nil?: false],
+                    from: [type: :string, allow_nil?: false],
+                    to: [type: :string, allow_nil?: false],
+                    result: [type: :decimal, allow_nil?: false]
+                  ]
+
+      argument :amount, :decimal, allow_nil?: false, description: "The amount to convert."
+      argument :from, :string, allow_nil?: false, description: "A unit's code (KG)."
+      argument :to, :string, allow_nil?: false, description: "A unit's code (G)."
+
+      run AlterneraProxy.Resources.Finance.Convert
+    end
   end
 end

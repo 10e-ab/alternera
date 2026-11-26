@@ -56,7 +56,7 @@ default, `UI.Test.Host`, calls Ash directly and searches, sorts and pages in
 memory.
 
 A LiveComponent runs in its LiveView's process, so `put_params/2`,
-`flash/3`, `subscribe/2`, `set_title/2`, `open/2` and `records_changed/1`
+`notify/3`, `subscribe/2`, `set_title/2`, `open/2` and `records_changed/1`
 send `{:alternera_resource_ui, ctx.key, request}` to `self()`; the host
 handles it in `handle_info/2`. An action handler runs in the runner's task,
 where `self()` is not the LiveView: `UI.with_requests/1` sets a buffer in
@@ -115,20 +115,31 @@ key's value); the record is read back through `Records.get` with the
 viewer's context, so a forged id reads nothing it could not, and an action
 whose `visible` says no for that record is refused. A submit with no dialog
 open is logged and ignored. The host sends a selection with
-`send_update(ActionRunner, id:, run: {action, target})`. An action with
-input or a `confirm` opens the dialog; the run is a `start_async`, one at a
-time, and ends in a toast, `records_changed` for an action that is not
-read-only, and a `download` push event for a handler's download (the
-proxy's `Download` hook saves it). A task that exits (an `exit/1`, or a
-raise in an Ash action, which `run/5` does not rescue) ends in a "failed"
-toast and `records_changed` too, since a selection may have changed some
-records first.
+`send_update(ActionRunner, id:, run: {action, target})`. Every action runs
+in the dialog: one with input or a `confirm` asks first, one without opens
+it as it starts. The run is a `start_async`, one at a time; the dialog
+shows Running… and then the outcome (`pending.outcome`: status, message,
+the records that failed) in a callout, `records_changed` for an action
+that is not read-only, and a `download` push event for a handler's
+download (the proxy's `Download` hook saves it). An outcome with `open:`
+opens it and closes the dialog. Run again is offered after an outcome only
+to an action with input and no `confirm`, on the resource or one record,
+never on a selection of several. After a write the dialog's record is
+read again (`refresh_target/3`), so the next run starts from what the
+first one stored: an Ash update on the record as it was would see a value
+set back to the old one as no change. A task that exits (an `exit/1`,
+or a raise in an Ash action, which `run/5` does not rescue) ends in a
+"failed" outcome and `records_changed` too, since a selection may have
+changed some records first. The runner sends no notification of an
+outcome while its dialog shows it (`outcome/3`); one whose dialog is gone,
+closed during the run or for another context, goes out through
+`UI.notify/3`.
 
 The Resources page keeps one runner, `id="resource-action-runner"`, while
 the reader moves between resources. `update/2` closes an open dialog when
 the context's `key` changes. A run remembers the context it started in
 (`running: %{action, ctx}`) and reports under it; the host answers a
-`{:flash, …}` from any key, so the toast shows wherever the reader is, and
+`{:notify, …}` from any key, so the notification shows wherever the reader is, and
 ignores the other requests of a key it no longer shows (logged).
 
 [[resource-ui-views]]
@@ -144,7 +155,10 @@ built-in one's id. The page reads the records the search matches a page of 200 a
 a time, up to the view's `limit` (500 by default), as it reads the tree's,
 and mounts the view with `records`, `count`, `truncated?` and `ctx`; when
 there are more than `limit` it says so above the view in
-`#resource-view-truncated`. The search bar, saved searches, actions and
+`#resource-view-truncated`, unless the view declares `reads_own: true`:
+such a view reads what it shows itself and uses the records only to pick
+what to show (the finance exchange rates' History reads each pair's whole
+period), so the notice would be wrong for it. The search bar, saved searches, actions and
 **Run on matching** stay above the view; the table's columns and paging
 do not apply to it.
 
@@ -171,7 +185,7 @@ that key is the tab's key without its `p_` params, since a tab a reload
 restored carries them in its own key: `put_params`
 becomes the state's `params` with the effect `:persist`, and
 `storage_key/1` writes them into the key a reload opens as `p_<name>`
-query keys, which `load/2` reads back; `flash` is a `{:notify, …}` effect;
+query keys, which `load/2` reads back; `notify` is a `{:notify, …}` effect;
 `set_title` the tab's title; `subscribe` subscribes the Workbench's
 process to the topic unless `UIHost.subscribed?/1` finds it already
 there, so a process holds one subscription however many tabs ask and
@@ -206,7 +220,7 @@ none.
 `UI.Test.Endpoint`. `live_ui/3`, a macro so that `live_isolated` finds the
 test's `@endpoint`, mounts `UI.Test.Harness`, a LiveView that plays the
 host: the component as `subject`, an `ActionRunner` when the context has a
-resource, toasts in `#harness-flash`, every request forwarded to the test
+resource, notifications in `#harness-notifications`, every request forwarded to the test
 as `{:resource_ui, request}`. A surface with `load/2` is loaded first, as
 the Workbench loads it, and gets `state`; its `title/1` fills
 `#harness-title`. The package's own tests run on a sample

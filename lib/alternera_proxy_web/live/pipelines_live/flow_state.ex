@@ -164,6 +164,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           own_client: String.t() | nil,
           edit_notice: {:info | :warning | :error, String.t()} | nil,
           edit_gen: non_neg_integer(),
+          field_refusal:
+            %{
+              path: String.t(),
+              field: String.t(),
+              value: String.t(),
+              message: String.t(),
+              gen: non_neg_integer()
+            }
+            | nil,
           save_tried?: boolean(),
           rename_wizard: AlterneraProxyWeb.PipelinesLive.RenameWizard.t() | nil,
           resolve_confirm: :take_theirs | :overwrite | nil,
@@ -607,6 +616,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       own_client: nil,
       edit_notice: nil,
       edit_gen: 0,
+      # A node field's value the draft refused, kept in its field with why
+      # (`FlowEditing.set_node/5`) until that field takes a value or the
+      # fields are drawn anew (`edit_gen`).
+      field_refusal: nil,
       save_tried?: false,
       # Save's question about the pipelines a renamed input reaches
       # (`RenameWizard`), nil when not asked.
@@ -1016,6 +1029,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
               own_client: state.own_client,
               edit_notice: state.edit_notice,
               edit_gen: state.edit_gen,
+              field_refusal: state.field_refusal,
               save_tried?: state.save_tried?,
               typed_host: state.typed_host,
               can_replay?: Map.get(state, :can_replay?, fresh.can_replay?)

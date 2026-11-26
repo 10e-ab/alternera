@@ -689,6 +689,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
             trigger={row.trigger}
             state={row.state}
             timezone={@timezone}
+            can_write={@can_write}
+            myself={@myself}
           />
         </:expanded>
       </.alternera_expandable_table>
@@ -832,13 +834,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
   attr :trigger, :map, required: true
   attr :state, :map, default: nil
   attr :timezone, :string, required: true
+  attr :can_write, :boolean, default: false
+  attr :myself, :any, required: true
 
-  # The expanded row: failures in a row and the last runs.
+  # The expanded row: the row menu's Run now and Edit as buttons, failures
+  # in a row and the last runs.
   defp trigger_details(assigns) do
     assigns = assign(assigns, :runs, if(assigns.state, do: assigns.state.last_runs, else: []))
 
     ~H"""
     <div id={"pipelines-trigger-details-#{@trigger.id}"}>
+      <div :if={@can_write} class="flex items-center gap-2 mb-3">
+        <.alternera_button
+          :if={@trigger.mode != :source}
+          id={"pipelines-trigger-details-run-#{@trigger.id}"}
+          size="sm"
+          phx-click="run_now"
+          phx-value-id={@trigger.id}
+          phx-target={@myself}
+        >
+          <.icon name="hero-play" class="w-4 h-4 mr-1" /> Run now
+        </.alternera_button>
+        <.alternera_button
+          id={"pipelines-trigger-details-edit-#{@trigger.id}"}
+          variant="secondary"
+          size="sm"
+          phx-click="edit_trigger"
+          phx-value-id={@trigger.id}
+          phx-target={@myself}
+        >
+          <.icon name="hero-pencil-square" class="w-4 h-4 mr-1" /> Edit
+        </.alternera_button>
+      </div>
       <div :if={@trigger.mode == :source} id={"pipelines-trigger-consumer-#{@trigger.id}"}>
         <.alternera_detail_list layout="grid" cols={4} size="xs" class="mb-3">
           <:item label="Polls">

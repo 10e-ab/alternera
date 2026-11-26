@@ -303,6 +303,19 @@ later operation refused (its node removed meanwhile) leaves the ones
 before it applied. `Document.apply/2` itself renames nothing: an API or
 MCP `set_node` changes the step alone.
 
+The details panel's Id and Timeout fields send as typed, 300 ms after the
+last key (Description after 500 ms), so Save turns on with the first
+change the draft takes. A value the draft refuses (an id taken or not
+one, a timeout that is not a number) is kept as the state's
+`field_refusal` (node path, field, typed value, `edit_gen`):
+`FlowEditing.field_refusal/3` hands the panel the typed value and the
+reason, which the field shows marked as an error, and the notice row
+stays empty. The refusal goes when that field takes a value or the
+fields are drawn anew (a Save or a Discard moves `edit_gen`); a change
+to another field leaves it. While it stands, `FlowEditing.save/2` holds
+the save and says so in the notice row, since the draft still holds the
+earlier value and would save that, not the one the field shows.
+
 [[step-defaults]]
 A pipeline's step defaults, per plugin an `on_error` and a `timeout_ms`
 under `plugins.<id>.step_defaults` of its Configuration steps, are

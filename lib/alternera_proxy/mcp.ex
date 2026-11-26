@@ -1464,7 +1464,8 @@ defmodule AlterneraProxy.Mcp do
       description """
       The tenant's resources (reference data such as currencies, units of measure, VAT codes):
       `name` ("<package>.<resource>", the `resource` argument of the other resource tools),
-      `label`, `lookup_key`, `fields` and `mcp_actions` (the actions open to MCP). Start here.
+      `label`, `lookup_key`, `fields`, `mcp_actions` (the actions open to MCP) and
+      `calculations` (for run_resource_calculation). Start here.
       """
     end
 
@@ -1500,6 +1501,15 @@ defmodule AlterneraProxy.Mcp do
       description """
       Delete a record found by `id` or `key`; `restricted` names the records still referring to
       it. Needs tenant_admin; most resources do not open delete to MCP.
+      """
+    end
+
+    tool :run_resource_calculation,
+         AlterneraProxy.Mcp.ResourceTools,
+         :run_resource_calculation do
+      description """
+      Run one of a resource's `calculations` (list_resources), e.g. a currency conversion, with
+      `input` (argument to value). Reads only; returns `result`.
       """
     end
 

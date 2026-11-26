@@ -20,8 +20,9 @@ defmodule AlterneraProxy.Plugin.Host do
   conditions and cache vocabulary. A file a user uploads into a step
   (`Plugin.Provisional.Files`) is kept in the application's storage. A map is written as YAML
   (`write_yaml/1`) by the application's writer. A resource record is read by
-  its lookup key (`resource_get/3`, an optional callback) from the
-  application's resources. The SDK asks
+  its lookup key (`resource_get/3`) and a resource's action is run
+  (`resource_run/5`), both optional callbacks, by the application's
+  resources. The SDK asks
   through this behaviour, so it names no module of the application. The
   application names the implementation under `:host`:
 
@@ -141,7 +142,10 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback resource_get(String.t(), String.t(), term()) ::
               {:ok, map()} | :not_found | {:error, term()}
 
-  @optional_callbacks resource_get: 3
+  @callback resource_run(String.t(), String.t(), String.t(), map(), keyword()) ::
+              {:ok, term()} | {:error, term()}
+
+  @optional_callbacks resource_get: 3, resource_run: 5
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()
@@ -299,6 +303,30 @@ defmodule AlterneraProxy.Plugin.Host do
 
     if Code.ensure_loaded?(host) and function_exported?(host, :resource_get, 3),
       do: host.resource_get(tenant_id, name, key),
+      else: {:error, :unsupported}
+  end
+
+  @doc """
+  Runs the generic action `action` of resource `name` (`"<package>.<resource>"`)
+  in `tenant_id` with `input` (argument name to value) on the pipeline's
+  behalf: `{:ok, result}`, the result JSON-ready (string keys, decimals and
+  dates as text), or `{:error, reason}`: `:unknown_resource`,
+  `{:unknown_action, open}` (no such action open to the API; `open` lists
+  the ones that are), `:unlicensed`, `{:invalid, message}` (the action
+  refused the input or failed, the message says why) or the reason a run
+  failed, which the application logs. Only the generic actions the
+  resource's `expose api:` lists run here. With `dry_run?: true` (a
+  preview, a dry run) an action that may write, one not in the resource's
+  `read_only_actions`, is not run: `{:ok, :not_run}`. An optional
+  callback: a host without it answers `{:error, :unsupported}`.
+  """
+  @spec resource_run(String.t(), String.t(), String.t(), map(), keyword()) ::
+          {:ok, term()} | {:error, term()}
+  def resource_run(tenant_id, name, action, input, opts \\ []) do
+    host = impl()
+
+    if Code.ensure_loaded?(host) and function_exported?(host, :resource_run, 5),
+      do: host.resource_run(tenant_id, name, action, input, opts),
       else: {:error, :unsupported}
   end
 

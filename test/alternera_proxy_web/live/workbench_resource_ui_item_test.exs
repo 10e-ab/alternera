@@ -127,7 +127,7 @@ defmodule AlterneraProxyWeb.WorkbenchResourceUiItemTest do
 
     assert {:ok, _state, [{:notify, :warning, "Careful"}]} =
              ResourceUiItem.handle_info(
-               {:alternera_resource_ui, {:workbench, key}, {:flash, :warning, "Careful"}},
+               {:alternera_resource_ui, {:workbench, key}, {:notify, :warning, "Careful"}},
                tab,
                %{}
              )

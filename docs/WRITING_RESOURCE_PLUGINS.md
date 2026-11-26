@@ -160,6 +160,18 @@ to change its `on_delete` (the default is `:restrict`) or name, and the SDK
 adds the tenant match to it. A reference may point at a resource of another
 registered package.
 
+A reference to a resource with a `lookup_key` is named by that key outside
+the proxy, never by the id it is stored as. For `belongs_to :base_currency`
+to currencies keyed by `code` the SDK adds `base_currency_code`: a public
+calculation the REST API, the MCP tools and pipelines show (and filter and
+sort on) in place of `base_currency_id`, and an argument of every create
+and update that accepts `base_currency_id`, which finds the currency by its
+code in the tenant and sets the id; a code no currency has is an error on
+that argument. The JSON:API document hides the id and the relationship. The
+page and CSV files are unchanged: they already show the key. The target's
+key is read when your resource compiles, so two resources that refer to
+each other both ways cannot both be named this way.
+
 ### `alternera_resource`
 
 | Option | Required | Meaning |
@@ -168,12 +180,24 @@ registered package.
 | `description` | no | one sentence for lists and MCP |
 | `list_fields` | yes | the grid's columns, in order; public attributes |
 | `lookup_key` | no | the attribute a pipeline lookup, Lua, a CSV import and a reference select find a record by; an identity on it alone must make it unique |
-| `expose api:` | no | JSON:API routes: `:index`, `:get`, `:post`, `:patch`, `:delete`, on the primary action of each type |
-| `expose mcp:` | no | the action names the generic MCP tools may run |
+| `expose api:` | no | JSON:API routes: `:index`, `:get`, `:post`, `:patch`, `:delete`, on the primary action of each type, and the names of generic actions, each served at `<base>/<name>` and run by Lua's `resources.run` |
+| `expose mcp:` | no | the action names the generic MCP tools may run; a read-only generic action here is a `calculation` that `run_resource_calculation` runs |
+| `read_only_actions` | no | generic actions that change nothing (a conversion, a lookup): any role may run them, and the API serves them as a GET with the arguments in the query string; any other generic action is a POST and needs `tenant_admin` |
 | `cache` | no | `false` (default), `true` (60 000 ms) or `[ttl_ms: n]`: keep pipeline and Lua lookups in each node's memory |
 | `ui do … end` | no | the resource's own UI: a `screen`, cells, panels and actions (see [Your own UI](#your-own-ui)) |
 
-Nothing is exposed over REST or MCP unless listed. Turn the cache on for a
+Nothing is exposed over REST or MCP unless listed. A generic action is
+one the resource declares with `action :name, type` and `run`; the
+finance package's `ExchangeRate.convert` is one:
+
+```elixir
+expose api: [:index, :get, :convert], mcp: [:read, :convert]
+read_only_actions [:convert]
+```
+
+answers `GET …/exchange_rate/convert?amount=100&from=SEK&to=EUR` and is the
+MCP calculation `convert`. An exposed generic action that reads needs
+`read_only_actions`, or it takes the role that writes. Turn the cache on for a
 resource pipelines read on many requests: a lookup is then a memory read, a
 write drops the record on every node at once, and the time-to-live bounds a
 node that missed the drop. Without it every lookup is one indexed query.
@@ -249,7 +273,7 @@ A view and a Workbench item:
 
 | Declaration | Written as | Where it shows |
 |---|---|---|
-| `view :id, "Label", M, icon:, description:, limit:` | `use AlterneraProxy.Resource.UI, :component` (gets `records`, `count`, `truncated?`, `ctx`) | a button beside Table and Tree; the URL keeps it as `view=<id>`. It gets the records the search matches, up to `limit` (500); the page says when there are more. `:table` and `:tree` are the page's own and refused as ids |
+| `view :id, "Label", M, icon:, description:, limit:, reads_own:` | `use AlterneraProxy.Resource.UI, :component` (gets `records`, `count`, `truncated?`, `ctx`) | a button beside Table and Tree; the URL keeps it as `view=<id>`. It gets the records the search matches, up to `limit` (500); the page says when there are more, unless `reads_own: true` says the view reads what it shows itself and uses the records only to pick what to show. `:table` and `:tree` are the page's own and refused as ids |
 | `workbench_item :id, "Label", M, description:` (in `ui`, or in the domain's `alternera_ui`) | `use AlterneraProxy.Resource.UI, :surface` | a Workbench tab, opened from a button in the resource's toolbar (or under the package on the Resources page) or from a component with `UI.open(ctx, {:workbench, :id, arg})` |
 
 The finance package has three views (VAT codes **By country** and
@@ -308,7 +332,7 @@ LiveComponent cannot take messages or own the URL, so it asks the host:
 | Call | Does |
 |---|---|
 | `UI.put_params(ctx, map)` | keeps the map in the URL (as `ui_<key>`, beside the generated page's search, sort and page, which stay); it comes back as `params`, every value a string. A value is a string, a number, an atom or nil; anything else raises in the component |
-| `UI.flash(ctx, kind, text)` | the app's toast, `:info`, `:success`, `:warning` or `:error` |
+| `UI.notify(ctx, kind, text)` | a notification, `:info`, `:success`, `:warning` or `:error`, shown wherever the reader is; the one way a package sends one |
 | `UI.subscribe(socket, topic)` / `UI.broadcast(ctx, topic, message)` | messages between the package's components, scoped to the package and the tenant, on every node; one arrives once, at each component that subscribed (pass its own `socket`), through `update/2` as `%{message: {topic, message}}`, until the reader leaves the page |
 | `UI.set_title(ctx, text)` | the page's title |
 | `UI.records_changed(ctx)` | the generated table reloads |
@@ -321,18 +345,24 @@ dialog asks for the action's public arguments and the attributes it
 accepts. An action with `handler` calls `handle_action(id, target, input,
 ctx)` with the `argument`s it declares, cast to their types, and answers
 `{:ok, message}`, `{:ok, message, download: {name, iodata}}` or
-`{:error, message}`. It runs in a task of its own, so a slow call does not
-hold the page; what it asks of the host meanwhile (`UI.flash/3`,
-`UI.open/2`) reaches the page when it is done. `target` is `:resource`, `{:record, record}` or
+`{:error, message}`; the message shows in the action's dialog, as a
+success or an error, and `{:ok, message, open: target}` opens the target
+and closes the dialog. The host sends no notification of an outcome: a
+handler that wants one calls `UI.notify/3`. It runs in a task of its own,
+so a slow call does not hold the page; what it asks of the host meanwhile
+(`UI.notify/3`, `UI.open/2`) reaches the page when it is done. `target` is `:resource`, `{:record, record}` or
 `{:selection, records}`; a selection runs the action once per record, so
-each gets its own policy check and version, and the toast names the
-records that failed. A `confirm` question and any input go in one dialog.
+each gets its own policy check and version, and the dialog names the
+records that failed. An action with input stays open after its outcome
+for another run, on the record as the run left it; one without, with a
+`confirm`, or on a selection of several records, offers only Close. A `confirm` question and any input go in one dialog.
 On one record (`{:record, record}`) the dialog starts from the record's
 values for the inputs that are its attributes; for a `run` action an input
 the reader empties is passed as nil, so the action clears it. On a
 selection the inputs start blank, and a blank one leaves each record's
 value as it is. If the reader moves to another resource while the dialog is
-open, it closes; a run still going finishes and reports its toast there.
+open, it closes; a run still going finishes and its outcome comes as a
+notification, as it does when the reader closes the dialog while it runs.
 An action is offered only to a viewer who may write, unless it says
 `read_only true`, which only a `handler` action that changes nothing may
 say; `visible {M, :fun}` decides per record.
@@ -377,7 +407,7 @@ end
 ```
 
 `live_ui/3` mounts a component in a harness that plays the host: the
-component's id is `subject`, toasts are drawn in `#harness-flash`, and every
+component's id is `subject`, notifications are drawn in `#harness-notifications`, and every
 request to the host reaches the test as `{:resource_ui, request}`.
 `run_ui_action/5` runs a declared action without the dialog. The finance
 package is a worked example of each kind.
