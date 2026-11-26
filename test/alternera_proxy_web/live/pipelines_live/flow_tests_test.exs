@@ -495,7 +495,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       view = open_tests(conn, pipeline)
 
       assert has_element?(view, "#pipeline-flow-test-#{saved.id}-pick[aria-pressed='true']")
-      assert has_element?(view, "#pipeline-flow-pte-name[value='#{saved.name}']")
+      assert has_element?(view, "#pipeline-flow-pte-name", saved.name)
 
       assert has_element?(
                view,
@@ -780,7 +780,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
       tests_page(view, 2)
 
       refute has_element?(view, "#pipeline-flow-test-#{saved.id}-pick")
-      assert has_element?(view, "#pipeline-flow-pte-name[value='#{saved.name}']")
+      assert has_element?(view, "#pipeline-flow-pte-name", saved.name)
       assert test_rows(view) == 2
     end
 

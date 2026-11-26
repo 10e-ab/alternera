@@ -327,7 +327,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
 
     test "no node: the test, Store seed, Ignore, Last run and History", %{view: view} = ctx do
       render_async(view, 10_000)
-      assert has_element?(view, "#{@p}-name[disabled]")
+      assert has_element?(view, "h3#{@p}-name")
       assert has_element?(view, "#{@sidebar} [data-tab-item][phx-value-tab='ignore']")
       assert has_element?(view, "#pipeline-flow-test-panel-result", "Passed")
       assert has_element?(view, "#pipeline-flow-test-#{ctx.saved.id}-history-toggle")
@@ -382,7 +382,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
 
     refute has_element?(view, "#pipeline-flow-test-edit")
     assert has_element?(view, "#{@sidebar}[data-test-view]")
-    assert has_element?(view, "#{@p}-name[disabled]")
+    assert has_element?(view, "h3#{@p}-name")
   end
 
   test "suggestions add what the run recorded, and a new row is filled", ctx do

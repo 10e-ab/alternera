@@ -329,7 +329,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     open(view, "pipeline-test:#{test.id}")
 
     assert has_element?(view, "#p0-pte-read-only")
-    assert has_element?(view, "#p0-pte-name[disabled]")
+    assert has_element?(view, "h3#p0-pte-name", test.name)
     assert has_element?(view, "#p0-pte-request-fields[disabled]")
     refute has_element?(view, "#p0-pte-save")
     refute has_element?(view, "#p0-pte-run")

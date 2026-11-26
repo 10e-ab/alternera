@@ -92,7 +92,17 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
       class="sticky top-0 z-10 -mx-4 -mt-3 px-4 pt-3 pb-3 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700"
     >
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2 pr-20">
+        <%!-- Read-only (viewing on the flow, or no right to edit), the name is
+             a heading that wraps: a disabled field cut it at its width. --%>
+        <h3
+          :if={@read_only}
+          id={@dom_prefix <> "pte-name"}
+          class="min-w-0 basis-full break-words text-base font-semibold text-gray-900 dark:text-white"
+        >
+          {@draft["name"]}
+        </h3>
         <.form
+          :if={not @read_only}
           for={%{}}
           id={@dom_prefix <> "pte-heading-form"}
           phx-change="heading_change"
@@ -107,7 +117,6 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             value={@draft["name"]}
             aria-label="Test name"
             placeholder="Test name"
-            disabled={@read_only}
             phx-debounce="300"
             class="alternera-input w-full sm:w-80 text-base font-semibold"
           />
