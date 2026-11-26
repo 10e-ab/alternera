@@ -156,7 +156,19 @@ defmodule AlterneraProxy.Plugins.Camel.Inbox do
     end
   end
 
+  # A push after the session was lost has no session to settle it in: the
+  # host gives those back itself, so queueing them would only grow the inbox
+  # until its idle stop.
   @impl true
+  def handle_info({:plugin_host_messages, sink, %{"messages" => messages}}, %{sink: sink} = state)
+      when is_list(messages) and state.lost != nil do
+    Logger.warning(
+      "Camel source #{state.source}: dropped #{length(messages)} message(s) pushed after its session was lost"
+    )
+
+    {:noreply, state}
+  end
+
   def handle_info({:plugin_host_messages, sink, %{"messages" => messages}}, %{sink: sink} = state)
       when is_list(messages) do
     state = %{state | queue: Enum.reduce(messages, state.queue, &:queue.in/2)}

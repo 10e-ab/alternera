@@ -121,6 +121,13 @@ defmodule AlterneraProxy.Plugins.Camel.InboxTest do
       assert why =~ "reload"
       assert {:error, "session_lost", _why} = Inbox.take(inbox, 5, 0)
     end
+
+    test "drops what is pushed after the session was lost", %{host: host} do
+      inbox = start_inbox(host)
+      send(inbox, {:plugin_host_messages, @sink, %{"sink" => @sink, "closed" => "reload"}})
+      push(inbox, ~w(a b))
+      assert :queue.is_empty(:sys.get_state(inbox).queue)
+    end
   end
 
   describe "beat" do

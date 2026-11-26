@@ -693,7 +693,9 @@ as idle, and drops what that extend finds gone. The session is lost, and
 a take answers `session_lost`, when the sink is told `closed`, when the
 Host process the inbox monitors ends, or when its extend answers
 `unknown_session`; the Host tells every sink `host_down` when its OS
-process ends. An inbox whose session nobody used for 300 000 ms closes
+process ends. Messages pushed after the session was lost are dropped
+with a warning, since no session is left to settle them. An inbox whose
+session nobody used for 300 000 ms closes
 it and stops: its runner went away without closing it. Its beat starts
 with the inbox, before the open answers, so one whose opener died between
 the two stops too, with nothing to close; it extends nothing until the
