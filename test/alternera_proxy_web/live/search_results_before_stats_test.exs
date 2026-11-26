@@ -119,13 +119,17 @@ defmodule AlterneraProxyWeb.SearchResultsBeforeStatsTest do
       # already delivered there is nothing to wait for.
       render_click(view, "toggle_timeline", %{})
       assert_patch(view)
-      put_assigns(view, %{search_loading: false})
+      put_assigns(view, %{search_loading: false, timeline_elapsed_ms: nil})
       render_click(view, "toggle_timeline", %{})
       assert_patch(view)
 
+      # The load started at once; with one exchange it may already have
+      # finished, which clears the start and records the elapsed time.
       assigns = assigns(view)
       assert assigns.timeline_pending_request == nil
-      assert is_integer(assigns.timeline_started_at)
+
+      assert is_integer(assigns.timeline_started_at) or
+               is_integer(assigns.timeline_elapsed_ms)
     end
 
     test "switching the graph type mid-search defers too", %{
