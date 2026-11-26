@@ -455,9 +455,11 @@
         <%!-- The "Trace" filter, likewise. --%>
         <input type="hidden" name="filters[trace_id]" value={@filters["trace_id"] || ""} />
 
-        <%!-- Time Range --%>
+        <%!-- Time Range: two of the grid's columns, as one at xl (eight
+              of them) leaves the select too narrow for "Last 1 hour". --%>
         <.range_select
           id="time-range-filter"
+          class="col-span-2"
           name="time_range"
           range={@http_time_range}
           anchor={@time_anchor}

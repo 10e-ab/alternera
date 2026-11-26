@@ -396,7 +396,10 @@ trigger row, so a run never writes what an export, a release or a compare
 reads and a state write restarts nothing. A runner collects them and
 writes at most every 2 000 ms, and only when something happened
 (`Triggers.State.flush/5`): one upsert that adds the counts and prepends
-the new runs, capped at 50. A trigger never changes kind
+the new runs, capped at 50. A write that fails keeps the counts for the
+next one, except when the trigger (or its tenant) was deleted under its
+runner: the row's foreign key refuses it, and the counts are dropped with a
+warning, since no later write could keep them. A trigger never changes kind
 (`Trigger.kind/1`: a schedule stays a schedule and a source trigger a
 source trigger, `Triggers.Validate` refuses an update that would turn
 one into the other), so a loop's runs and a queue's messages are never

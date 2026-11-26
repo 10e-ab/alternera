@@ -15,6 +15,7 @@ defmodule AlterneraProxy.ErrorMessageTest do
   alias AlterneraProxy.ErrorMessage
   alias Ash.Error.Changes.InvalidArgument
   alias Ash.Error.Changes.InvalidAttribute
+  alias Ash.Error.Changes.Required
   alias Ash.Error.Forbidden
   alias Ash.Error.Forbidden.Policy
   alias Ash.Error.Unknown.UnknownError
@@ -158,6 +159,13 @@ defmodule AlterneraProxy.ErrorMessageTest do
       error = %{message: "%{min} then %{blob}", vars: [min: 12, blob: %{a: 1}]}
 
       assert ErrorMessage.field_message(error) == "12 then %{blob}"
+    end
+
+    # A form's empty required field (a trigger's name, its pipeline) said
+    # "is invalid", which reads as a value that is wrong, not one missing.
+    test "renders a missing required value as is required" do
+      error = Required.exception(field: :name, type: :attribute)
+      assert ErrorMessage.field_message(error) == "is required"
     end
 
     test "renders anything without a message as is invalid" do

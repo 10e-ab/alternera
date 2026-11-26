@@ -708,8 +708,11 @@ final class WrittenGuard {
                     throw new Refused(where + ": #" + ref + " picks its bean as the call runs, which takes a toD");
                 }
                 if (!rules.beans().contains(pattern)) {
-                    throw new Refused(where + ": #" + ref + " picks a bean by ${" + picked.group(2) + "}, which takes "
-                            + pattern + " among the host's beans (they are: " + rules.shown() + ")");
+                    // Worded as the other refusals of a bean are, the
+                    // group it needs named as the rules would list it.
+                    throw new Refused(where + ": #" + ref + " picks a bean by ${" + picked.group(2)
+                            + "} from " + pattern + ", which is not a group of beans a written route may use"
+                            + " (allowed: " + rules.shown() + ")");
                 }
                 continue;
             }

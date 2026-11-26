@@ -54,7 +54,8 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
              certain?: false,
              order: {100, "api"},
              private: false,
-             called_by: MapSet.new()
+             called_by: MapSet.new(),
+             override?: false
            }
 
     assert partner.pipeline == "partner"
@@ -86,7 +87,8 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
              certain?: false,
              order: nil,
              private: false,
-             called_by: MapSet.new()
+             called_by: MapSet.new(),
+             override?: false
            }
 
     assert own.pipeline_id == nil
@@ -109,12 +111,12 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
     walk = ConfiguredBy.walk(lists)
 
     assert ConfiguredBy.before(walk, "deny") == [
-             {"fail", "status", "first", %{value: 503, certain?: true}}
+             {"fail", "status", "first", %{value: 503, certain?: true, override?: false}}
            ]
 
     assert ConfiguredBy.before(walk, "after-fail") == [
-             {"fail", "status", "first", %{value: 503, certain?: true}},
-             {"fail", "message", "later", %{value: "too late", certain?: true}}
+             {"fail", "status", "first", %{value: 503, certain?: true, override?: false}},
+             {"fail", "message", "later", %{value: "too late", certain?: true, override?: false}}
            ]
 
     # A step not in the walk (no id yet) may be filled by any of them, and
@@ -303,5 +305,62 @@ defmodule AlterneraProxy.Pipelines.ConfiguredByTest do
 
     # Without the pipeline's place, other pipelines are not judged.
     assert values.(here, nil) == %{"status" => [503, 418, 409, 401, 402], "message" => ["x"]}
+  end
+
+  test "a Configuration step's Pipeline call traceparent is listed as Request's trace_context, weaker than a setting" do
+    traceparent = fn id, value, plugins ->
+      %{
+        "id" => id,
+        "plugin" => "configuration",
+        "settings" => %{"pipeline_calls_send_traceparent" => value, "plugins" => plugins}
+      }
+    end
+
+    # An override alone lists as the value it decides; it is not a setting
+    # the step is filled with.
+    lists = %{"before" => [traceparent.("off", false, %{})]}
+    assert ConfiguredBy.in_lists(lists) == []
+
+    assert [{"off", [{"request", "trace_context", "off", true}], :before, true}] =
+             ConfiguredBy.walk(lists)
+
+    elsewhere =
+      ConfiguredBy.by_plugin([
+        pipeline("outer", "outer", [traceparent.("outer-on", true, %{})], %{priority: 10}),
+        pipeline(
+          "wrapper",
+          "wrapper",
+          [config("wrapper-send", %{"request" => %{"trace_context" => "off"}})],
+          %{priority: 20}
+        )
+      ])
+
+    edited = %{priority: 50, name: "edited", before: []}
+
+    values = fn here ->
+      elsewhere
+      |> ConfiguredBy.for_plugin("request", here, ConfiguredBy.cut(false, edited))
+      |> Map.new(fn {key, entries} -> {key, Enum.map(entries, &{&1.step, &1.value})} end)
+    end
+
+    assert values.([]) == %{
+             "trace_context" => [{"outer-on", "send"}, {"wrapper-send", "off"}]
+           }
+
+    # An own override certain to run replaces an earlier override, but not
+    # a setting, which fills the step and so wins.
+    own_off = [
+      {"request", "trace_context", "cfg", %{value: "off", certain?: true, override?: true}}
+    ]
+
+    assert values.(own_off) == %{"trace_context" => [{"cfg", "off"}, {"wrapper-send", "off"}]}
+
+    # An own setting certain to run replaces both.
+    own_set = [
+      {"request", "trace_context", "cfg", %{value: "off", certain?: true, override?: true}},
+      {"request", "trace_context", "set", %{value: "send", certain?: true, override?: false}}
+    ]
+
+    assert values.(own_set) == %{"trace_context" => [{"set", "send"}]}
   end
 end

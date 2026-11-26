@@ -275,9 +275,17 @@ defmodule AlterneraProxy.Workers.PipelineTestStructureStalenessTest do
       assert swept.dismissed_reason == CandidateSweeper.structure_reason()
       refute upstream_stub(ctx).update_available
 
-      # The test's comparison dismissed it and would again: no restore.
-      assert {:error, :covered_by_rules} =
-               Review.restore_candidate(candidate.id, actor: ctx.admin, tenant: ctx.tenant.id)
+      # The test's comparison dismissed it and would again: no restore, and
+      # the log names the comparison, not ignore rules.
+      AlterneraProxy.LogLevelHelpers.raise_module_level(Review, :warning)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, :covered_by_rules} =
+                   Review.restore_candidate(candidate.id, actor: ctx.admin, tenant: ctx.tenant.id)
+        end)
+
+      assert log =~ "Covered by structure-only comparison"
     end
   end
 

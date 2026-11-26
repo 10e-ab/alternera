@@ -111,10 +111,14 @@ defmodule AlterneraProxy.ErrorMessage do
   wants its own). The caller groups the errors by field; this renders one.
 
   A var whose value does not implement `String.Chars` leaves its placeholder
-  standing rather than discarding the substitutions around it, and anything
-  without a binary `:message` renders as "is invalid".
+  standing rather than discarding the substitutions around it. A missing
+  required value (`Ash.Error.Changes.Required`, which carries no `:message`)
+  renders as "is required", anything else without a binary `:message` as
+  "is invalid".
   """
   @spec field_message(term()) :: String.t()
+  def field_message(%Ash.Error.Changes.Required{}), do: "is required"
+
   def field_message(%{message: message} = error) when is_binary(message) do
     error
     |> Map.get(:vars, [])

@@ -28,6 +28,14 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
   this one in the cascade and this pipeline's own earlier steps. So for a
   key such a step sets, `for_plugin/4` leaves those out, keeping a private
   pipeline and one this pipeline calls, which may run after it.
+
+  A Configuration step's own setting may decide a plugin's setting too
+  (`@fed`): `pipeline_calls_send_traceparent` is what a Request step's
+  Send traceparent left alone follows (`OutboundCall.send_traceparent?/2`),
+  so it is listed as that step's `trace_context`, `"send"` or `"off"`,
+  marked `override?`. It is weaker than `plugins.request.trace_context`,
+  which fills the step itself (`Runner.Fill`): an override never hides a
+  setting, while a setting hides an override as it hides a setting.
   """
 
   alias AlterneraProxy.Pipelines.Callers
@@ -54,8 +62,16 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
           certain?: boolean(),
           order: order() | nil,
           private: boolean(),
-          called_by: MapSet.t(String.t())
+          called_by: MapSet.t(String.t()),
+          override?: boolean()
         }
+
+  # A Configuration step's own setting that decides a plugin's setting the
+  # step leaves alone: the plugin, its key and each value's equivalent.
+  @fed %{
+    "pipeline_calls_send_traceparent" =>
+      {"request", "trace_context", %{true => "send", false => "off"}}
+  }
 
   @typedoc "A pipeline's place in the cascade (`Pipelines.Nesting.order/1`)."
   @type order :: {integer(), String.t()}
@@ -71,30 +87,34 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
 
   @typedoc """
   Every enabled step of a pipeline in walk order, its id with the
-  `{plugin_id, key, value}` it sets (none but for a Configuration step),
+  `{plugin_id, key, value, override?}` it sets (none but for a
+  Configuration step; `override?` for what one of its own settings decides),
   the section it is in (`Flow.keys/0`) and whether it runs on every
   request the pipeline runs on (`top?`: at the top of Before,
   Implementation or After, outside any container).
   """
   @type walk :: [
-          {String.t() | nil, [{String.t(), String.t(), term()}], atom(), boolean()}
+          {String.t() | nil, [{String.t(), String.t(), term(), boolean()}], atom(), boolean()}
         ]
 
   @typedoc """
   A Configuration step of the pipeline being edited that sets a key before
-  a step (`before/2`): `{plugin_id, key, step_id, %{value, certain?}}`.
+  a step (`before/2`): `{plugin_id, key, step_id, %{value, certain?,
+  override?}}`.
   """
-  @type here :: {String.t(), String.t(), String.t() | nil, %{value: term(), certain?: boolean()}}
+  @type here ::
+          {String.t(), String.t(), String.t() | nil,
+           %{value: term(), certain?: boolean(), override?: boolean()}}
 
   @doc """
   The `{plugin_id, key, step_id}` each enabled Configuration step of
   `lists` (a pipeline's sections, stored or as written) sets, in walk
-  order.
+  order; not what one of its own settings decides (`override?`).
   """
   @spec in_lists(map()) :: [{String.t(), String.t(), String.t() | nil}]
   def in_lists(lists) when is_map(lists) do
     for {step, sets, _section, _top?} <- walk(lists),
-        {plugin, key, _value} <- sets,
+        {plugin, key, _value, false} <- sets,
         do: {plugin, key, step}
   end
 
@@ -110,7 +130,7 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
         is_map(node),
         Node.type(node) == :step,
         not Node.disabled?(node) do
-      {Node.id(node), sets(node), key, top?(key, path)}
+      {Node.id(node), marked_sets(node), key, top?(key, path)}
     end
   end
 
@@ -141,8 +161,8 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
           {walk, false}
       end
 
-    for {step, sets, _section, top?} <- earlier, {plugin, key, value} <- sets do
-      {plugin, key, step, %{value: value, certain?: sure? and top?}}
+    for {step, sets, _section, top?} <- earlier, {plugin, key, value, override?} <- sets do
+      {plugin, key, step, %{value: value, certain?: sure? and top?, override?: override?}}
     end
   end
 
@@ -165,6 +185,23 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
     end
   end
 
+  # What `node` sets (`sets/1`), each marked `override?: false`, after what
+  # its own settings decide (`@fed`), marked true: in walk order a
+  # setting of the same step comes later, as it wins.
+  defp marked_sets(node) do
+    fed =
+      with "configuration" <- Node.step_kind(node),
+           %{} = settings <- Node.settings(node) do
+        for {own, {plugin, key, values}} <- @fed,
+            {:ok, value} <- [Map.fetch(values, Map.get(settings, own))],
+            do: {plugin, key, value, true}
+      else
+        _other -> []
+      end
+
+    fed ++ Enum.map(sets(node), fn {plugin, key, value} -> {plugin, key, value, false} end)
+  end
+
   @doc """
   What `pipelines` (stored, each with `id`, `name`, `host_pattern`,
   `enabled`, `conditions` and its sections) set, by plugin and key:
@@ -182,8 +219,8 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
     |> Enum.filter(&(Map.get(&1, :enabled) != false))
     |> Enum.flat_map(fn pipeline ->
       for {step, sets, _section, _top?} <- walk(Flow.sections(pipeline)),
-          {plugin, key, value} <- sets do
-        {plugin, key, entry(pipeline, step, value, called_by)}
+          {plugin, key, value, override?} <- sets do
+        {plugin, key, %{entry(pipeline, step, value, called_by) | override?: override?}}
       end
     end)
     |> Enum.reduce(%{}, fn {plugin, key, entry}, acc ->
@@ -235,9 +272,9 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
     elsewhere
     |> Map.get(plugin, %{})
     |> Enum.flat_map(fn {key, entries} ->
-      overridden? = Enum.any?(Map.get(own, key, []), & &1.certain?)
+      certain = Enum.filter(Map.get(own, key, []), & &1.certain?)
 
-      case Enum.filter(entries, &(ran_by?(&1, cut) and not (overridden? and before?(&1, cut)))) do
+      case Enum.filter(entries, &(ran_by?(&1, cut) and not overridden?(&1, certain, cut))) do
         [] -> []
         kept -> [{key, kept}]
       end
@@ -249,14 +286,27 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
 
   def for_plugin(_elsewhere, _plugin, _here, _cut), do: []
 
-  # An own step's entries from the last one certain to run: it overrides
-  # every earlier one for each request the step runs on.
+  # An own step's entries without those a later one certain to run
+  # replaces for each request the step runs on (`beats?/2`).
   defp from_last_certain(entries) do
-    case entries |> Enum.with_index() |> Enum.filter(&elem(&1, 0).certain?) |> List.last() do
-      {_last, index} -> Enum.drop(entries, index)
-      nil -> entries
-    end
+    indexed = Enum.with_index(entries)
+
+    for {entry, index} <- indexed,
+        not Enum.any?(indexed, fn {later, at} ->
+          at > index and later.certain? and beats?(later, entry)
+        end),
+        do: entry
   end
+
+  # Whether an own step certain to run replaces an entry of a pipeline
+  # whose Configuration steps run before this one's.
+  defp overridden?(entry, certain, cut),
+    do: before?(entry, cut) and Enum.any?(certain, &beats?(&1, entry))
+
+  # Whether `later` replaces `earlier`: a setting replaces either, an
+  # override (`@fed`) only another override.
+  defp beats?(%{override?: true}, %{override?: false}), do: false
+  defp beats?(_later, _earlier), do: true
 
   # Whether an entry's pipeline may have run by then: any without a cut or
   # for a step past the request head; a private one or one the pipeline
@@ -342,11 +392,12 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
       certain?: false,
       order: Nesting.order(pipeline),
       private: Map.get(pipeline, :private) == true,
-      called_by: Map.get(called_by, pipeline |> Map.get(:id) |> to_string(), MapSet.new())
+      called_by: Map.get(called_by, pipeline |> Map.get(:id) |> to_string(), MapSet.new()),
+      override?: false
     }
   end
 
-  defp own_entry(step, %{value: value, certain?: certain?}),
+  defp own_entry(step, %{value: value, certain?: certain?} = set),
     do: %{
       pipeline_id: nil,
       pipeline: nil,
@@ -357,6 +408,7 @@ defmodule AlterneraProxy.Pipelines.ConfiguredBy do
       certain?: certain?,
       order: nil,
       private: false,
-      called_by: MapSet.new()
+      called_by: MapSet.new(),
+      override?: Map.get(set, :override?) == true
     }
 end

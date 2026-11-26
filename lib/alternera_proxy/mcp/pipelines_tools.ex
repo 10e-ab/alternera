@@ -2097,26 +2097,36 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   # step; a step stored before steps had ids shows its plugin id alone in
   # front. A disabled step ends in " [disabled]".
   # Every node of a section, depth first, a container as "choice-1 (choice)".
-  defp section_labels(nodes) do
+  # A directional plugin's step is described for its section's side
+  # (`Flow.direction/1`), which its stored settings do not carry.
+  defp section_labels(nodes, section) do
+    direction = section |> Flow.section_side() |> Flow.direction()
+
     (nodes || [])
     |> AlterneraProxy.Pipelines.Node.flatten("")
     |> Enum.map(fn {node, _path} ->
       case AlterneraProxy.Pipelines.Node.type(node) do
-        :step -> step_label(node)
+        :step -> step_label(node, direction)
         type -> "#{AlterneraProxy.Pipelines.Node.id(node)} (#{type})"
       end
     end)
   end
 
-  defp step_label(step) do
+  defp step_label(step, direction) do
     cond do
       Node.step_kind(step) == nil -> "invalid step"
-      Step.enabled?(step) -> enabled_step_label(step)
-      true -> enabled_step_label(step) <> " [disabled]"
+      Step.enabled?(step) -> enabled_step_label(step, direction)
+      true -> enabled_step_label(step, direction) <> " [disabled]"
     end
   end
 
-  defp enabled_step_label(step) do
+  defp sided(plugin, settings, direction) do
+    if direction && Map.get(StepKinds.meta(plugin), :directional, false) == true,
+      do: Map.put(settings || %{}, "direction", direction),
+      else: settings
+  end
+
+  defp enabled_step_label(step, direction) do
     id = Node.step_kind(step)
 
     prefix =
@@ -2126,8 +2136,11 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
     case StepKinds.fetch(id) do
-      {:ok, plugin} -> "#{prefix}: #{plugin.describe(Node.settings(step))}"
-      :error -> "#{prefix}: not installed"
+      {:ok, plugin} ->
+        "#{prefix}: #{plugin.describe(sided(plugin, Node.settings(step), direction))}"
+
+      :error ->
+        "#{prefix}: not installed"
     end
   end
 
@@ -2192,10 +2205,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       private: rule.private,
       pivot: pivot_name(rule),
       conditions_count: length(rule.conditions || []),
-      before: section_labels(rule.before),
-      implementation: section_labels(rule.implementation),
-      after: section_labels(rule.after),
-      on_error: section_labels(rule.on_error),
+      before: section_labels(rule.before, :before),
+      implementation: section_labels(rule.implementation, :implementation),
+      after: section_labels(rule.after, :after),
+      on_error: section_labels(rule.on_error, :on_error),
       deadline_ms: rule.deadline_ms,
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,

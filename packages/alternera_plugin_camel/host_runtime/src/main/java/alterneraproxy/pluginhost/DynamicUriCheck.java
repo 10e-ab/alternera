@@ -8,6 +8,7 @@ import org.apache.camel.CamelContext;
 import org.apache.camel.Exchange;
 import org.apache.camel.Expression;
 import org.apache.camel.Processor;
+import org.apache.camel.model.ToDynamicDefinition;
 
 /**
  * Runs just before a written route's {@code toD} and checks what its
@@ -37,11 +38,14 @@ final class DynamicUriCheck implements Processor {
 
     private final CamelContext context;
     private final WrittenGuard.Rules rules;
+    private final ToDynamicDefinition toD;
     private final List<Part> parts = new ArrayList<>();
 
-    DynamicUriCheck(CamelContext context, String uri, WrittenGuard.Rules rules) {
+    DynamicUriCheck(CamelContext context, ToDynamicDefinition toD, WrittenGuard.Rules rules) {
         this.context = context;
         this.rules = rules;
+        this.toD = toD;
+        String uri = toD.getUri();
         // Where each picked bean's ${ starts, to the bean's prefix.
         java.util.Map<Integer, String> picked = new java.util.HashMap<>();
         Matcher m = PICKED.matcher(uri);
@@ -66,6 +70,21 @@ final class DynamicUriCheck implements Processor {
     @Override
     public String toString() {
         return "check the next toD's ${…} values";
+    }
+
+    /**
+     * The id a trace and an error show for this check: its toD's, since the
+     * check is the proxy's own step, which the route's author never wrote,
+     * and its generated id ({@code process2}) would point at nothing in the
+     * document. Null before Camel has given the toD an id.
+     */
+    String stepId() {
+        return toD.getId();
+    }
+
+    /** The label a trace and an error show for this check, naming its toD. */
+    String label() {
+        return "check the ${…} values of " + toD.getLabel();
     }
 
     /** Whether {@code uri} has a part this check would look at. */

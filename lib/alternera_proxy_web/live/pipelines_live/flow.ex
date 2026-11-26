@@ -608,18 +608,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   defp follow_created(socket), do: socket
 
+  # The new pipeline's flow, in the layout this one shows and under the
+  # tenant its link named: without `tenant_id` the new flow would look the
+  # pipeline up in the session's tenant, another one when the link named
+  # its own.
   defp created_path(socket, id) do
     %URI{query: query} = URI.parse(socket.assigns.current_uri)
+    params = URI.decode_query(query || "")
 
     layout =
       case socket.assigns.flow.layout do
-        :canvas -> URI.decode_query(query || "")["pipeline_layout"]
+        :canvas -> params["pipeline_layout"]
         layout -> Atom.to_string(layout)
       end
 
-    if layout,
-      do: ~p"/pipelines/#{id}/flow?#{[pipeline_layout: layout]}",
-      else: ~p"/pipelines/#{id}/flow"
+    case Enum.reject(
+           [pipeline_layout: layout, tenant_id: params["tenant_id"]],
+           &is_nil(elem(&1, 1))
+         ) do
+      [] -> ~p"/pipelines/#{id}/flow"
+      kept -> ~p"/pipelines/#{id}/flow?#{kept}"
+    end
   end
 
   # What runs off this process when it is due: the Preview's dry run

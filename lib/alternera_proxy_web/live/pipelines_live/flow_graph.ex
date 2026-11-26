@@ -415,7 +415,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     case base.kind do
       :step ->
         base
-        |> Map.merge(step_fields(node, disabled?))
+        |> Map.merge(step_fields(node, disabled?, path))
         |> Map.merge(%{
           pair: pair(node),
           continue?: continue?(node, section),
@@ -490,7 +490,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
   defp continue?(_node, _section), do: false
 
-  defp step_fields(node, disabled?) do
+  # A step's side is its section, which its stored settings do not carry:
+  # a plugin that takes one (`directional: true`) is described with the
+  # `direction` its section gives it (`Flow.direction/1`), as the pipelines
+  # list does, so a Validate API step in After reads "Checks the response".
+  # The section is the path's first segment, after a wrapper's `w0:`; a
+  # lane further down has colons of its own ("before/2/branch:0/1").
+  defp with_direction(settings, plugin, path) do
+    with true <- Map.get(StepKinds.meta(plugin), :directional, false) == true,
+         direction when is_binary(direction) <- path_direction(path) do
+      Map.put(settings, "direction", direction)
+    else
+      _none -> settings
+    end
+  end
+
+  defp path_direction(path) do
+    [head | _rest] = String.split(path, "/", parts: 2)
+    section = head |> String.split(":") |> List.last()
+    section |> Flow.section_side() |> Flow.direction()
+  end
+
+  defp step_fields(node, disabled?, path) do
     plugin_id = to_string(Node.step_kind(node))
     settings = node |> settings() |> EditorTree.loop_mode(node)
 
@@ -500,7 +521,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
         %{
           name: StepKinds.meta(plugin).name,
-          summary: plugin.describe(settings),
+          summary: plugin.describe(with_direction(settings, plugin, path)),
           plugin: plugin_id,
           settings: settings,
           calls: called_pipeline(plugin_id, settings),

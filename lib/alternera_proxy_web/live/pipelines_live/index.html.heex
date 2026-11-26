@@ -349,12 +349,15 @@
                 >
                   Loading pipelines...
                 </div>
+                <%!-- A pipeline with no label is under "(no …)", so an empty
+                    tree means no pipeline matched: said as the table says it. --%>
               <% @labels_tree == [] -> %>
                 <.alternera_empty_state
+                  description_id="pipelines-tree-empty-hint"
                   variant="card"
-                  icon="hero-tag"
-                  message="No labeled pipelines"
-                  description="Pipelines with labels will appear here grouped by label keys."
+                  icon="hero-document-magnifying-glass"
+                  message="No pipelines found"
+                  description={@can_write_pipelines && "Create a new pipeline to get started."}
                 />
               <% true -> %>
                 <.labels_tree_nodes

@@ -1007,9 +1007,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   defp read_tenant_pipelines(%{tenant_id: tenant_id, current_user: user} = assigns) do
     own_id = assigns.pipeline.id
 
+    # `tenant_id` too: a wrapper's possible responses prepare its steps
+    # (`Responses.around/2`), and a step that reads the tenant's API
+    # definitions or schemas cannot be prepared without it.
     Pipelines.Pipeline
     |> Ash.Query.select(
-      [:id, :name, :parameters, :context, :host_pattern, :priority, :enabled, :private] ++
+      [:id, :tenant_id, :name, :parameters, :context, :host_pattern, :priority, :enabled] ++
+        [:private] ++
         [:conditions, :deadline_ms, :over_limit] ++
         Flow.keys()
     )

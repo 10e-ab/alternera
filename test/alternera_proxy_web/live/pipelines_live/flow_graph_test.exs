@@ -85,6 +85,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
              node.lanes
   end
 
+  test "a directional step is summed up for the side its section gives it" do
+    check = fn id ->
+      step("validate_api", %{"id" => id, "settings" => %{"api_definition" => "Pets"}})
+    end
+
+    flow =
+      FlowGraph.build(%{
+        "before" => [check.("in")],
+        "after" => [
+          check.("out"),
+          %{"type" => "try", "steps" => [check.("inner")], "catches" => []},
+          # A branch's path has a colon of its own: "after/2/branch:0/0".
+          %{"type" => "choice", "branches" => [%{"when" => [], "steps" => [check.("branched")]}]}
+        ]
+      })
+
+    summary = fn id -> flow |> FlowGraph.find_by_id(id) |> Map.fetch!(:summary) end
+
+    assert summary.("in") =~ "Checks the request against API definition Pets"
+    assert summary.("out") =~ "Checks the response against API definition Pets"
+    assert summary.("inner") =~ "Checks the response against API definition Pets"
+    assert summary.("branched") =~ "Checks the response against API definition Pets"
+    # The editor's settings stay as stored: the side is not one of them.
+    refute Map.has_key?(FlowGraph.find_by_id(flow, "out").settings, "direction")
+  end
+
   test "a cache around the Upstream and the Upstream in it are the pivot" do
     cache = %{
       "type" => "around",

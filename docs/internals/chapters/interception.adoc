@@ -4959,7 +4959,10 @@ that holds none. The caller's parts are those it held before the step
 ran (`Runner` hands them to the step in `context.secrets` before
 `note_secret_parts/3` adds the step's own writes). The caller's other
 parts go on as they are. A call
-that does not say counts its whole request. The row records the parts
+that does not say counts its whole request, when it carries its caller's
+token; one without a token counts none, since nothing in it would resolve
+(a message source's own call, which signs with its secret revealed:
+`H1PoolForwarder.forward_call_secrets/1`). The row records the parts
 in `http_exchanges.metadata`.
 
 *Where the token comes off.* Nothing the proxy keeps or shows holds the

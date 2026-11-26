@@ -784,7 +784,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       acc ->
         Ash.Changeset.add_error(acc,
           field: String.to_existing_atom(section),
-          message: "#{section} step #{step["id"]}: #{message} (#{callee_label})"
+          # The label holds its id in parentheses already, so it leads
+          # rather than trailing in another pair.
+          message: "#{section} step #{step["id"]}, calling #{callee_label}: #{message}"
         )
     end
   end

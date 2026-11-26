@@ -525,6 +525,29 @@ defmodule AlterneraProxy.Pipelines.TriggersTest do
       assert [%{"outcome" => "failed", "error" => "boom"}, %{"outcome" => "done"}] =
                state.last_runs
     end
+
+    test "of a trigger deleted under its runner is dropped, not kept to write again", ctx do
+      trigger = trigger!(ctx, callee(ctx, [return_step("x")]))
+      Ash.destroy!(trigger, authorize?: false)
+      pending = State.add_started(State.empty())
+      # The test log level is `:none`: let the state's warnings through.
+      Logger.put_module_level(State, :warning)
+      on_exit(fn -> Logger.delete_module_level(State) end)
+
+      log =
+        capture_log([level: :warning], fn ->
+          assert :ok = State.flush(trigger.id, ctx.tenant.id, pending, 0, 0)
+        end)
+
+      assert log =~ "Trigger #{trigger.id} is gone"
+      refute log =~ "[error]"
+
+      assert %{rows: [[0]]} =
+               Repo.query!(
+                 "SELECT count(*) FROM pipeline_trigger_states WHERE trigger_id = $1",
+                 [Ecto.UUID.dump!(trigger.id)]
+               )
+    end
   end
 
   describe "the share of a spread trigger" do

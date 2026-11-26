@@ -319,7 +319,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     if call?(test) do
       test.owner
       |> plain_map()
-      |> Map.put_new(:tenant_id, tenant_id)
+      |> CallTargets.with_tenant_id(tenant_id)
       |> then(
         &Runner.prepare_pipeline(&1, %{
           tenant_id: tenant_id,

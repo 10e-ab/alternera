@@ -12,6 +12,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraModalLayoutTest do
   use ExUnit.Case, async: true
 
   import Phoenix.Component
+  import ExUnit.CaptureLog
   import Phoenix.LiveViewTest, only: [rendered_to_string: 1]
   import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_modal: 1]
 
@@ -171,5 +172,35 @@ defmodule AlterneraProxyWeb.Components.AlterneraModalLayoutTest do
     refute present?(doc, "#m-actions")
     refute "pb-28" in classes(doc, "#m-body")
     assert present?(doc, "#m-body p")
+  end
+
+  describe "a modal with no title" do
+    # The test log level is `:none`: let the component's warning through.
+    setup do
+      Logger.put_module_level(AlterneraProxyWeb.AlterneraCoreComponents, :warning)
+      on_exit(fn -> Logger.delete_module_level(AlterneraProxyWeb.AlterneraCoreComponents) end)
+    end
+
+    defp untitled(show) do
+      assigns = %{show: show}
+
+      ~H"""
+      <.alternera_modal id="m" title="" show={@show} on_cancel="close">
+        <:body>
+          <p>Body</p>
+        </:body>
+      </.alternera_modal>
+      """
+      |> rendered_to_string()
+    end
+
+    test "says it has no name only when it is shown" do
+      # A dialog whose title follows what it opens for is untitled while
+      # closed, and renders nothing then.
+      assert capture_log([level: :warning], fn -> assert untitled(false) == "" end) == ""
+
+      log = capture_log([level: :warning], fn -> untitled(true) end)
+      assert log =~ ~s(alternera_modal "m" renders no visible title and no aria_label)
+    end
   end
 end

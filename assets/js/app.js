@@ -1233,15 +1233,56 @@ function dismissToast(toast) {
   setTimeout(() => toast.remove(), 300);
 }
 
+// Messages a `notify_*` helper toasted in the last few seconds. The helper
+// pushes a toast and also puts the same text in the flash; that flash must
+// not be toasted a second time, on this page or, when the same reply
+// navigates, on the next one. Each entry stands for one toast and is used
+// up by the one flash that repeats it, so a later message with the same
+// text (a second "deleted") is still shown. Kept here, not in the hook,
+// because the next page's hook is a new one.
+const pushedToasts = new Map();
+const PUSHED_TOAST_MS = 4000;
+
+function notePushedToast(message) {
+  const now = Date.now();
+  for (const [text, entry] of pushedToasts) {
+    if (now - entry.at > PUSHED_TOAST_MS) pushedToasts.delete(text);
+  }
+  const entry = pushedToasts.get(message);
+  pushedToasts.set(message, { at: now, count: entry ? entry.count + 1 : 1 });
+}
+
+// Whether `message` repeats a pushed toast, using that toast up if so.
+function takePushedToast(message) {
+  const entry = pushedToasts.get(message);
+  if (!entry || Date.now() - entry.at > PUSHED_TOAST_MS) return false;
+  if (entry.count > 1) entry.count -= 1;
+  else pushedToasts.delete(message);
+  return true;
+}
+
 // Notification Hook for showing toast notifications
 const NotificationHook = {
   mounted() {
+    // The flash, which `flash_group` writes as data (Layouts.flash_group/1):
+    // what the page arrived with (a message put with `put_flash` before a
+    // redirect or a navigation: a refusal, "not found", "deleted") and what
+    // a later reply puts there without navigating.
+    this.shownFlash = new Set();
+    const group = document.getElementById("flash-group");
+    if (group) {
+      this.flashObserver = new MutationObserver(() => this.scheduleFlash());
+      this.flashObserver.observe(group, { childList: true });
+    }
+    this.showFlash();
+
     // `id` replaces a toast with the same id in place (one toast that
     // grows, as live-editing changes do); `persist` keeps it until it is
     // dismissed, by its ✕ or by "notification-dismiss" {id}; `action`
     // {label, selector} adds a button that scrolls to an element of the
     // page and flashes it (AlterneraProxyWeb.EditingFeedback).
     this.handleEvent("notification", (payload) => {
+      if (typeof payload.message === "string") notePushedToast(payload.message);
       this.showNotification(payload.type, payload.message, payload.persist === true, payload.link, payload.link_text, payload.duration, payload.id, payload.action);
     });
 
@@ -1311,8 +1352,40 @@ const NotificationHook = {
     if (this.connectionInterval) {
       clearInterval(this.connectionInterval);
     }
+    if (this.flashObserver) this.flashObserver.disconnect();
   },
   
+  // After the reply's own events: a `notify_*` toast pushed in the same
+  // reply as the flash it repeats is noted before the flash is looked at.
+  scheduleFlash() {
+    if (this.flashPending) return;
+    this.flashPending = true;
+    setTimeout(() => {
+      this.flashPending = false;
+      this.showFlash();
+    }, 0);
+  },
+
+  // Shows each flash message once, then clears the flash, so a later
+  // server-side navigation from this page does not carry it on. Until the
+  // clear comes back, a message already shown is not shown again.
+  showFlash() {
+    const items = document.querySelectorAll("#flash-group [data-flash-kind]");
+    if (items.length === 0) {
+      this.shownFlash.clear();
+      return;
+    }
+    items.forEach((el) => {
+      const message = el.dataset.flashMessage;
+      const key = `${el.dataset.flashKind}\u0000${message}`;
+      if (!message || this.shownFlash.has(key)) return;
+      this.shownFlash.add(key);
+      if (takePushedToast(message)) return;
+      this.showNotification(el.dataset.flashKind, message);
+    });
+    this.pushEvent("lv:clear-flash", {});
+  },
+
   showNotification(type, message, persist = false, link = null, linkText = null, duration = 5000, id = null, action = null) {
     // A toast with this id already up is replaced where it is, without
     // sliding in again.

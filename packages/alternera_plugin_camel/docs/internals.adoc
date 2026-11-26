@@ -348,7 +348,11 @@ of the registry that `Rules.bean` allows. Any other part must give a
 value without `?`, `&` and `#`: a value with one would add an option to
 the URI the `toD` builds, a `dataSource=#other` among them, or start the
 options inside a `sql:` query. A refusal fails the call with an
-`IllegalArgumentException` that names the part, never the value. A part
+`IllegalArgumentException` that names the part, never the value. The
+author wrote no such step, so the trace and the error's `at` show the
+check under its `toD`'s id, labelled `check the ${…} values of
+toD[…]` (`RouteOutcome.trace`), not under the `process` id Camel
+generates for it and the `Processor@…` label it would carry. A part
 that reads the body twice reads the same body; `random()` may give the
 `toD` another number than the check, which is a number all the same.
 

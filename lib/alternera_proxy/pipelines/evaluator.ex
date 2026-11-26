@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.CompilationStatus
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Runner
@@ -765,7 +766,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   # registry schemas read) for the two or three a request reaches is most
   # of a pipeline test run's time.
   defp stored_pipelines(pipelines, tenant_id),
-    do: Enum.map(pipelines, &(&1 |> plain_map() |> Map.put_new(:tenant_id, tenant_id)))
+    do: Enum.map(pipelines, &(&1 |> plain_map() |> CallTargets.with_tenant_id(tenant_id)))
 
   defp prepare_matched(pipeline) do
     Runner.prepare_pipeline(pipeline, %{

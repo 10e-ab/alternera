@@ -167,7 +167,8 @@ passes an operation that takes no body. The `Content-Type` is the head's
 part of the body check: a type the definition does not list for the
 operation (or for the response's status) fails as soon as the head
 arrives, before the head steps after the step run, even when the body
-itself is not checked. A type is listed when the definition gives it
+itself is not checked. Such an error, and a body without a
+`Content-Type`, names `header content-type` as its `path`. A type is listed when the definition gives it
 exactly, its `type/*` or `*/*`, without parameters and in any case. An
 empty body (`Content-Length: 0`) and the answer to a `HEAD` keep their
 type unchecked, and so do a request sent without a body and a 1xx, 204
@@ -208,7 +209,7 @@ Validate JSON's:
 | Output | What it is |
 |--------|------------|
 | Valid  | `true` when the message matched, else `false`; under `skip_head` or `skip_body`, the part that was checked |
-| Errors | a list of `{"path": "query page", "message": "type must be integer"}`, empty when valid; `path` is `path <name>`, `query <name>`, `header <name>`, `status`, `operation` or `body` followed by where in the body; at most 50, and one last entry `… and N more` when there were more |
+| Errors | a list of `{"path": "query page", "message": "type must be integer"}`, empty when valid; `path` is `path <name>`, `query <name>`, `header <name>` (`header content-type` for a media type the definition does not list), `status`, `operation` or `body` followed by where in the body; at most 50, and one last entry `… and N more` when there were more |
 
 ```yaml
 - plugin: validate_api

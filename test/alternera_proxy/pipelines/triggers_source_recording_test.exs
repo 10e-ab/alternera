@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Pipelines.TriggersSourceRecordingTest do
 
   alias AlterneraProxy.Pipelines.Triggers.Source
   alias AlterneraProxy.Plugin.Provisional.Outbound
+  alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Test.SourceRecordingPlugin
   alias AlterneraProxy.TrafficRepo
 
@@ -165,6 +166,26 @@ defmodule AlterneraProxy.Pipelines.TriggersSourceRecordingTest do
 
     for request <- requests, not (request =~ "/marker ") do
       refute request =~ ~r/^traceparent:/im
+    end
+  end
+
+  # A source's call carries no caller's token, so nothing stamped can be in
+  # it: its row names no part a secret was written to, where it once read
+  # "URL, request headers, request body" for an SQS receive.
+  test "a recorded call names no part as holding a secret", ctx do
+    %{prefix: prefix} = consumer_calls(ctx, :all)
+    marker(ctx, prefix)
+
+    {:ok, %{rows: rows}} =
+      TrafficRepo.query(
+        "SELECT metadata FROM http_exchanges WHERE tenant_id = $1 AND url LIKE $2",
+        [Ecto.UUID.dump!(ctx.tenant.id), "%" <> prefix <> "/%"]
+      )
+
+    assert length(rows) == 5
+
+    for [metadata] <- rows do
+      assert ExchangeMetadata.get(metadata, :secrets) == []
     end
   end
 

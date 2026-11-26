@@ -7,6 +7,7 @@ import java.util.Map;
 import org.apache.camel.Exchange;
 import org.apache.camel.ExchangePropertyKey;
 import org.apache.camel.MessageHistory;
+import org.apache.camel.model.ProcessDefinition;
 
 /**
  * What a call's exchange says beside its answer, for either channel: the
@@ -127,9 +128,18 @@ final class RouteOutcome {
             // says nothing to whoever reads the trace.
             map.put("route", WrittenRoutes.shown(step.getRouteId()));
             if (step.getNode() != null) {
-                map.put("step", WrittenRoutes.shown(step.getNode().getId()));
+                String id = step.getNode().getId();
+                String label = step.getNode().getLabel();
+                // A toD's check is shown as its toD's: the author wrote no
+                // step of that id, and its label would be "Processor@…".
+                if (step.getNode() instanceof ProcessDefinition process
+                        && process.getProcessor() instanceof DynamicUriCheck check) {
+                    if (check.stepId() != null) id = check.stepId();
+                    label = check.label();
+                }
+                map.put("step", WrittenRoutes.shown(id));
                 // Scrubbed before it is cut, so no part of a secret is left.
-                map.put("label", cut(scrubber.scrub(WrittenRoutes.shown(step.getNode().getLabel())), MAX_LABEL));
+                map.put("label", cut(scrubber.scrub(WrittenRoutes.shown(label)), MAX_LABEL));
             }
             map.put("ms", step.getElapsed());
             steps.add(map);

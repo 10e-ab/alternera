@@ -309,7 +309,11 @@ calls** in the tenant's settings; **Always** (`send`) sends it;
 only whether the service hears of it. When the header is sent, the proxy
 writes `traceparent`, and `tracestate` when the client sent one; a value
 the step's own headers give them is replaced. With **Never** a
-`traceparent` header the step writes goes as written.
+`traceparent` header the step writes goes as written. Left to a
+Configuration step, the choice names what applies: an earlier
+Configuration step's **Pipeline call traceparent** reads as **always** or
+**never**, and the hover names that step, unless a Configuration step
+sets this step's Send traceparent itself, which wins.
 
 ## As the response
 

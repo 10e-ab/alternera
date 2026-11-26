@@ -770,8 +770,11 @@ defmodule AlterneraProxy.Testing.Review do
   # `:covered_by_rules`.
   defp not_covered_by_rules(candidate) do
     if candidate.dismissed_reason in CandidateSweeper.covered_reasons() do
+      # The reason names which covered it: ignore rules or the test's
+      # structure-only comparison.
       Logger.warning(
-        "[Testing.Review] Candidate #{candidate.id} was dismissed by ignore rules; " <>
+        "[Testing.Review] Candidate #{candidate.id} was dismissed as " <>
+          "#{inspect(candidate.dismissed_reason)}, which would dismiss it again; " <>
           "not restoring it"
       )
 

@@ -3515,7 +3515,18 @@ inside a LiveComponent only reaches the parent if the same branch also
 navigates; a toast from a component is a `push_event` instead, which is
 why the Releases, Stores and Triggers tabs of Pipelines report their
 outcomes through `NotificationHelpers.notify_*` (a toast, the flash beside
-it). And an
+it). The page shows no flash of its own: `Layouts.flash_group/1` writes
+the flash as `data-flash-kind` and `data-flash-message` spans, and the
+`Notification` hook shows those as toasts when it mounts and, through a
+`MutationObserver` on `#flash-group`, whenever a later reply adds one, so
+a message put before a redirect or a navigation ("Pipeline not found", a
+refusal) appears on the page it lands on and one put in place appears at
+once. The hook then pushes `lv:clear-flash`: LiveView copies the whole
+flash into every server-side navigation, and a message already shown
+would otherwise come back on the next page. A `notify_*` toast puts the
+same text in the flash, so each `notification` event's text is noted for
+four seconds and used up by the one flash message that repeats it, on
+this page or the next; a later message with the same text is shown. And an
 `<input type="number">` swallows the change event while the browser
 considers the value malformed, so server-side validation of junk text
 never runs; nothing in the app currently works around it, so a numeric

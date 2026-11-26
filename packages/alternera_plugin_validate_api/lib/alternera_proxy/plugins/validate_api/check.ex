@@ -848,7 +848,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
   defp body_errors(content, headers, body, side) do
     case header_values(headers, "content-type") do
       [] ->
-        [error("body", "the #{side} has a body and no Content-Type")]
+        [error("header content-type", "the #{side} has a body and no Content-Type")]
 
       [content_type | _] ->
         type = media_type(content_type)
@@ -881,7 +881,8 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
 
   # The Content-Type against the content the definition lists, when there
   # is one: the same error the body check gives, so a body run after a
-  # head run that reported it does not report it twice.
+  # head run that reported it does not report it twice. Placed at the
+  # header, as a parameter's error is, since the head run reports it.
   defp media_type_errors(content, headers, side) do
     case header_values(headers, "content-type") do
       [] -> []
@@ -894,7 +895,7 @@ defmodule AlterneraProxy.Plugins.ValidateApi.Check do
       nil ->
         [
           error(
-            "body",
+            "header content-type",
             "the definition gives this #{side} no #{type} body, only " <>
               Enum.join(Enum.sort(Map.keys(content)), ", ")
           )

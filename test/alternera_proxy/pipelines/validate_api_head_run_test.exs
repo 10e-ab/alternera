@@ -522,7 +522,7 @@ defmodule AlterneraProxy.Pipelines.ValidateApiHeadRunTest do
         })
       end
 
-      assert [%{"path" => "body", "message" => message}] = check.("POST", html)
+      assert [%{"path" => "header content-type", "message" => message}] = check.("POST", html)
       assert message =~ "no text/html body"
       assert check.("HEAD", html) == []
       assert check.("POST", Map.put(html, "content-length", ["0"])) == []
@@ -539,6 +539,21 @@ defmodule AlterneraProxy.Pipelines.ValidateApiHeadRunTest do
                  body: nil
                }) == []
       end
+    end
+
+    test "a body without a Content-Type is reported at the header's path" do
+      {:ok, definition} = ValidateApi.Check.prepare(@definition)
+      operation = ValidateApi.Check.operation(definition, "POST /checkout/{cart_id}")
+
+      assert [%{"path" => "header content-type", "message" => message}] =
+               ValidateApi.Check.response_errors(operation, MapSet.new(["body"]), %{
+                 method: "POST",
+                 status: 200,
+                 headers: %{},
+                 body: ~s({"ok":true})
+               })
+
+      assert message == "the response has a body and no Content-Type"
     end
 
     test "response_check skip_body leaves the response body out" do

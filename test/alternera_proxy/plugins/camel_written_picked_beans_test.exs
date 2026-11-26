@@ -219,6 +219,10 @@ defmodule AlterneraProxy.Plugins.CamelWrittenPickedBeansTest do
     message = failed(run(picked(), %{"company" => "999"}))
     assert message =~ "#erp_${header.company} named no bean a written route may use"
     refute message =~ "999"
+    # Placed at the toD the author wrote, not at the check the host put
+    # before it (a generated "process…" id labelled "Processor@…").
+    assert message =~ ~r/step toD\d* \(check the \$\{…\} values of toD\[sql:/
+    refute message =~ "Processor@"
   end
 
   test "a header that would reach another bean or add an option fails the call" do
@@ -256,7 +260,10 @@ defmodule AlterneraProxy.Plugins.CamelWrittenPickedBeansTest do
 
     unlisted = route(~S|toD: "sql:select NAME from CUSTOMER?dataSource=#other${header.company}"|)
     assert [%{"severity" => "error", "message" => message}] = check(unlisted)
-    assert message =~ "takes other* among the host's beans (they are: erp-db, erp_*)"
+
+    assert message =~
+             "picks a bean by ${header.company} from other*, which is not a group of beans " <>
+               "a written route may use (allowed: erp-db, erp_*)"
 
     assert check(picked()) == []
   end

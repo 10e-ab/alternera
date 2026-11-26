@@ -411,6 +411,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRequestTest do
       refute Map.has_key?(saved_settings(view, pipeline, tenant), "trace_context")
     end
 
+    test "follows a Configuration step's Pipeline call traceparent before it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        create_pipeline(tenant, %{
+          on_receive: [
+            %{
+              "id" => "cfg",
+              "plugin" => "configuration",
+              "settings" => %{"pipeline_calls_send_traceparent" => true}
+            }
+          ]
+        })
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_layout=parallel")
+      add_step(view, "request")
+      card = "pipeline-step-before-1"
+
+      assert has_element?(
+               view,
+               "##{card}-trace-context option[value=''][selected]",
+               "From Configuration (always)"
+             )
+    end
+
     # Saving navigates away, so each choice is saved from a view of its own.
     for {label, value} <- [{"Always", "send"}, {"Never", "off"}, {"tenant's setting", "tenant"}] do
       test "#{label} stores #{value}", %{conn: conn, tenant: tenant, pipeline: pipeline} do
