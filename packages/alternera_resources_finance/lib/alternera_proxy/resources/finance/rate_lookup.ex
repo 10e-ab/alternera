@@ -21,7 +21,12 @@ defmodule AlterneraProxy.Resources.Finance.RateLookup do
   2. a rate from `to` to `from`, inverted;
   3. a cross rate through a base both are quoted against on the same day
      (EUR→SEK and EUR→USD give SEK→USD), the way a feed of one base's
-     rates is used for every pair.
+     rates is used for every pair. It is looked for among the newest
+     200 rates quoting either currency on or before the day
+     (`@cross_window`): a daily feed's 100 days. When one currency has
+     many newer quotes the other lacks (quoted against several bases, or
+     the other's feed stopped), an older day that has both is past the
+     window and the cross rate is not found.
 
   `history` lists only the days that have a rate of one of those kinds,
   with no carrying forward. Every rate is answered to 10 decimals (a
@@ -39,7 +44,9 @@ defmodule AlterneraProxy.Resources.Finance.RateLookup do
   alias Ash.Error.Action.InvalidArgument
 
   # How many of the newest quotes of the two currencies a cross rate is
-  # looked for in: a day's rates against one base are two of them.
+  # looked for in: a day's rates against one base are two of them, so a
+  # daily feed reaches 100 days back. A day with both beyond it is not
+  # found (see the moduledoc); a bounded read keeps each lookup cheap.
   @cross_window 200
 
   # An inverted or cross rate divides, so it has as many digits as the

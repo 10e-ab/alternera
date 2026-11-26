@@ -45,6 +45,10 @@ the newest day winning:
 - a cross rate through a base both are quoted against on the same day:
   with EUR→SEK and EUR→USD kept, SEK→USD is the USD rate divided by the
   SEK rate. A feed of one base's rates therefore converts every pair.
+  A cross rate is looked for among the newest 200 rates of the two
+  currencies, about 100 days of a daily feed: when one of them has many
+  newer rates the other lacks (its feed stopped, say), an older day with
+  both is not found, and the answer is that there is no rate.
 
 A conversion's result is rounded half up to the target currency's
 `decimals`. **history** carries nothing forward: a day without a rate of
