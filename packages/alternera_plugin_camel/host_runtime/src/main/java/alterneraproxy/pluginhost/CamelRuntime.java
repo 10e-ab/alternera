@@ -20,6 +20,7 @@ import org.apache.camel.main.DefaultRoutesCollector;
 import org.apache.camel.main.Main;
 import org.apache.camel.main.MainListenerSupport;
 import org.apache.camel.model.ModelCamelContext;
+import org.apache.camel.model.RouteConfigurationDefinition;
 import org.apache.camel.model.RouteDefinition;
 import org.apache.camel.model.RouteDefinitionHelper;
 import org.apache.camel.spi.Resource;
@@ -79,11 +80,11 @@ final class CamelRuntime {
     }
 
     /** Opens a source ({@link Sources#open}), with no reload running meanwhile. */
-    Map<String, Object> openSource(String name, int prefetch, String owner)
+    Map<String, Object> openSource(String name, int prefetch, String owner, Sources.Push push)
             throws Sources.UnknownSource, Sources.Refused {
         lock.readLock().lock();
         try {
-            return sources.open(name, prefetch, owner);
+            return sources.open(name, prefetch, owner, push);
         } finally {
             lock.readLock().unlock();
         }
@@ -228,10 +229,15 @@ final class CamelRuntime {
             ModelCamelContext model = (ModelCamelContext) context;
             List<RouteDefinition> previous = new ArrayList<>(model.getRouteDefinitions());
             previous.removeIf(definition -> WrittenRoutes.GROUP.equals(definition.getGroup()));
+            // A file's routeConfiguration (an onException its routes
+            // share) is re-added with it, so it goes with the routes.
+            List<RouteConfigurationDefinition> previousConfigurations =
+                    new ArrayList<>(model.getRouteConfigurationDefinitions());
             // A source's parked deliveries go back first: stopping its
             // route with them parked waits Camel's shutdown timeout.
             sources.closeAll("reloaded");
             removeAll();
+            removeConfigurations(model);
             if (written != null) written.clear();
             try {
                 for (RoutesBuilder builder : builders) context.addRoutes(builder);
@@ -239,7 +245,9 @@ final class CamelRuntime {
             } catch (Exception e) {
                 System.err.println("plugin host: the reloaded routes did not start, putting the old ones back: " + e);
                 removeAll();
+                removeConfigurations(model);
                 try {
+                    model.addRouteConfigurations(previousConfigurations);
                     model.addRouteDefinitions(previous);
                 } catch (Exception again) {
                     System.err.println("plugin host: the old routes did not start again either: " + again);
@@ -288,6 +296,17 @@ final class CamelRuntime {
                 context.removeRoute(id);
             } catch (Exception e) {
                 System.err.println("plugin host: could not remove route " + id + ": " + e);
+            }
+        }
+    }
+
+    private static void removeConfigurations(ModelCamelContext model) {
+        for (RouteConfigurationDefinition configuration : new ArrayList<>(model.getRouteConfigurationDefinitions())) {
+            try {
+                model.removeRouteConfiguration(configuration);
+            } catch (Exception e) {
+                System.err.println("plugin host: could not remove route configuration "
+                        + configuration.getId() + ": " + e);
             }
         }
     }

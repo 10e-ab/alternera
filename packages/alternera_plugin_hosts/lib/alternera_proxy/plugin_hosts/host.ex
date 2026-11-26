@@ -76,6 +76,18 @@ defmodule AlterneraProxy.PluginHosts.Host do
   reload within `:reload_timeout_ms` fails it with `:timeout`, and is left
   running: a host that does not know the frame ignores it.
 
+  ## Message sources
+
+  `source/3` sends a call to one of the host's message sources (a `source`
+  frame, answered as a call is). A source that pushes sends its messages
+  in `messages` frames of id 0 naming a sink; `subscribe/3` names the
+  process that gets them, as `{:plugin_host_messages, sink, payload}` (the
+  frame's JSON, decoded), monitored and dropped when it ends. A frame for a
+  sink nobody holds is dropped: the host takes its messages back when their
+  hold lapses. When the host's process ends, every sink gets `%{"closed" =>
+  "host_down"}` and is dropped, since what it was sent went back with the
+  process.
+
   ## Restart and pools
 
   `restart/1` drains: the Host takes no new calls (`:host_restarting`),
@@ -287,6 +299,32 @@ defmodule AlterneraProxy.PluginHosts.Host do
   @spec describe(GenServer.server(), map(), keyword()) :: {:ok, map()} | {:error, error()}
   def describe(host, request, opts \\ []), do: request(host, :describe, request, opts)
 
+  @doc """
+  A call to one of the host's message sources (a `source` frame:
+  `%{"source", "verb", …}`): `{:ok, values}` or `{:error, t:error/0}`, a
+  refusal as `{:op_failed, type, message, details}`. Options as `define/3`.
+  """
+  @spec source(GenServer.server(), map(), keyword()) :: {:ok, map()} | {:error, error()}
+  def source(host, request, opts \\ []), do: request(host, :source, request, opts)
+
+  @doc """
+  Sends the `messages` frames that name `sink` to `pid` (see "Message
+  sources"), until `unsubscribe/2`, `pid`'s end or the host process's end.
+  `{:error, :host_gone}` when the Host is not there.
+  """
+  @spec subscribe(GenServer.server(), String.t(), pid()) :: :ok | {:error, :host_gone}
+  def subscribe(host, sink, pid) when is_binary(sink) and is_pid(pid) do
+    GenServer.call(host, {:subscribe, sink, pid})
+  catch
+    :exit, reason ->
+      Logger.warning("Plugin host subscribe found no host: #{inspect(reason)}")
+      {:error, :host_gone}
+  end
+
+  @doc "Stops sending `sink`'s messages."
+  @spec unsubscribe(GenServer.server(), String.t()) :: :ok
+  def unsubscribe(host, sink), do: GenServer.cast(host, {:unsubscribe, sink})
+
   # A define, check, vocabulary or describe: a frame on the channel whose
   # reply has its id.
   defp request(host, type, payload_map, opts) do
@@ -463,6 +501,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
         token: nil,
         tls: nil,
         http_calls: MapSet.new(),
+        sinks: %{},
+        sink_refs: %{},
         variables: nil,
         resolving: nil,
         tracked: 0,
@@ -485,8 +525,20 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
   # Answered as a call is: a reply of its id.
   def handle_call({type, payload, deadline}, from, state)
-      when type in [:define, :check, :vocabulary, :describe],
+      when type in [:define, :check, :vocabulary, :describe, :source],
       do: send_request(type, payload, deadline, from, state)
+
+  def handle_call({:subscribe, sink, pid}, _from, state) do
+    state = drop_sink(state, sink)
+    mref = Process.monitor(pid)
+
+    {:reply, :ok,
+     %{
+       state
+       | sinks: Map.put(state.sinks, sink, {pid, mref}),
+         sink_refs: Map.put(state.sink_refs, mref, sink)
+     }}
+  end
 
   def handle_call(:vocabulary_cached, _from, %{vocabulary: {gen, reply}, gen: gen} = state),
     do: {:reply, {:ok, reply}, state}
@@ -582,6 +634,8 @@ defmodule AlterneraProxy.PluginHosts.Host do
   @impl true
   def handle_cast({:end_http, mref}, state), do: {:noreply, end_http_call(state, mref)}
 
+  def handle_cast({:unsubscribe, sink}, state), do: {:noreply, drop_sink(state, sink)}
+
   def handle_cast({:vocabulary_cached, gen, reply}, %{gen: gen} = state),
     do: {:noreply, %{state | vocabulary: {gen, reply}}}
 
@@ -671,9 +725,11 @@ defmodule AlterneraProxy.PluginHosts.Host do
   def handle_info({:resolve_timeout, _ref}, state), do: {:noreply, state}
 
   def handle_info({:DOWN, mref, :process, _pid, _reason}, state) do
-    if MapSet.member?(state.http_calls, mref),
-      do: {:noreply, end_http_call(state, mref)},
-      else: {:noreply, caller_gone(state, mref)}
+    cond do
+      MapSet.member?(state.http_calls, mref) -> {:noreply, end_http_call(state, mref)}
+      Map.has_key?(state.sink_refs, mref) -> {:noreply, drop_sink(state, state.sink_refs[mref])}
+      true -> {:noreply, caller_gone(state, mref)}
+    end
   end
 
   def handle_info(:retired, state), do: {:stop, :normal, state}
@@ -1059,6 +1115,40 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
   defp handle_frame(:pong, _id, _payload, state), do: {:ok, state}
 
+  # What a pushing source sends: to the sink's process, or dropped.
+  defp handle_frame(:messages, _id, payload, state) do
+    case JSON.decode(payload) do
+      {:ok, %{"sink" => sink} = frame} when is_binary(sink) ->
+        case Map.fetch(state.sinks, sink) do
+          {:ok, {pid, _mref}} ->
+            send(pid, {:plugin_host_messages, sink, frame})
+
+          # A `closed` after the sink's own close is the usual end; messages
+          # are deliveries held for a session nobody reads, until the host
+          # expires it.
+          :error when is_map_key(frame, "messages") ->
+            Logger.warning(
+              "Plugin host #{state.name}: messages for sink #{sink}, which nobody holds; " <>
+                "the host gives them back when the session expires"
+            )
+
+          :error ->
+            Logger.debug(
+              "Plugin host #{state.name}: #{inspect(Map.keys(frame))} for sink #{sink}, which nobody holds"
+            )
+        end
+
+        {:ok, state}
+
+      other ->
+        Logger.error(
+          "Plugin host #{state.name}: messages outside the protocol: #{inspect(other, limit: 5)}"
+        )
+
+        {:violation, :bad_messages}
+    end
+  end
+
   defp handle_frame(type, _id, _payload, state) do
     Logger.error("Plugin host #{state.name}: unexpected #{type} frame")
     {:violation, {:unexpected, type}}
@@ -1198,7 +1288,33 @@ defmodule AlterneraProxy.PluginHosts.Host do
     end)
 
     Enum.each(state.http_calls, &Process.demonitor(&1, [:flush]))
-    track(%{state | pending: %{}, callers: %{}, reloads: %{}, http_calls: MapSet.new()})
+
+    # What the sinks were sent went back with the process.
+    Enum.each(state.sinks, fn {sink, {pid, mref}} ->
+      Process.demonitor(mref, [:flush])
+      send(pid, {:plugin_host_messages, sink, %{"sink" => sink, "closed" => "host_down"}})
+    end)
+
+    track(%{
+      state
+      | pending: %{},
+        callers: %{},
+        reloads: %{},
+        http_calls: MapSet.new(),
+        sinks: %{},
+        sink_refs: %{}
+    })
+  end
+
+  defp drop_sink(state, sink) do
+    case Map.pop(state.sinks, sink) do
+      {nil, _sinks} ->
+        state
+
+      {{_pid, mref}, sinks} ->
+        Process.demonitor(mref, [:flush])
+        %{state | sinks: sinks, sink_refs: Map.delete(state.sink_refs, mref)}
+    end
   end
 
   # The hello's HTTP endpoint, with the token this start handed the host.

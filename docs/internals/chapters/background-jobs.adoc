@@ -534,7 +534,9 @@ link filters the Monitor on that trace. An idle consumer long-polls every
 `poll_wait_ms`, or the source's `max_wait_ms` (20 000 ms for SQS, Anypoint
 MQ and Camel) when that is unset, so at the longest wait `:all` writes
 about 4 320 rows a day per trigger and `:messages` writes none while the queue
-is empty. The runner opens the source anew when `record_source_calls`
+is empty. A pushed Camel source's receive waits on the proxy's own inbox
+and makes no call (xref:plugins.adoc#camel-push[Pushed deliveries]), so
+there is nothing to record. The runner opens the source anew when `record_source_calls`
 changes (`opened_with/1`). A variable changed later reaches the source when it is opened
 again. `receive/4` takes a positive `max` and hold and the trigger's
 `poll_wait_ms` (`Consumer.poll/3` passes it), asks for at most the

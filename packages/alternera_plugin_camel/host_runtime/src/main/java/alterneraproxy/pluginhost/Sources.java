@@ -39,8 +39,21 @@ import org.apache.camel.util.URISupport;
  * The host's message sources: a consumer route that ends at {@code
  * alternera:source:<name>} ({@link SourceComponent}) parks each exchange it
  * receives here, uncompleted and unsettled at its broker, and the proxy's
- * source trigger pulls them over the HTTP channel ({@code POST
- * /sources/<name>/open|receive|settle|extend|close}, {@link HttpChannel}).
+ * source trigger takes them in one of two ways, which the open chooses:
+ *
+ * <ul>
+ * <li><em>pull</em>: the proxy receives them over the HTTP channel ({@code
+ *     POST /sources/<name>/open|receive|settle|extend|close}, {@link
+ *     HttpChannel});
+ * <li><em>push</em>: the open names a {@code sink}, and the host sends each
+ *     delivery to the proxy as it comes, in a {@link Channel#MESSAGES} frame
+ *     of that sink, while fewer than the open's {@code prefetch} (its
+ *     credit) are held; a settle or a lapsed hold frees a place for the next.
+ *     A pushed delivery is held for the open's {@code hold_ms} until the
+ *     proxy extends it. The calls (open, settle, extend, close) go over the
+ *     frame channel ({@link Channel#SOURCE}), and a session that ends tells
+ *     the sink ({@code "closed"}).
+ * </ul>
  *
  * <p>A source runs only while a session is open: {@link #open} starts its
  * route and {@link #close} stops it, after giving back every delivery it
@@ -64,10 +77,14 @@ import org.apache.camel.util.URISupport;
  * counts towards a quorum queue's delivery limit. A session closes instead,
  * giving everything back through its channel, which counts nothing, when a
  * delivery has waited past the endpoint's {@code maxParkedMs} (kept under
- * the broker's own limit on an unsettled delivery), or when the proxy has
- * made no call on it for {@value #SESSION_IDLE_MS} ms and no hold it gave
- * out runs longer (a trigger that stopped without closing it). The proxy's
- * next call answers {@code unknown_session}, and it opens the source again.
+ * the broker's own limit on an unsettled delivery; a consumer settled by
+ * its exchange's outcome gives back just that delivery, {@link
+ * SourceKind#closesToGiveBack}, and none of a pushing session, whose
+ * waiting deliveries wait for the proxy's credit), or when the proxy has made no call on it
+ * for {@value #SESSION_IDLE_MS} ms and no hold it gave out runs longer (a
+ * trigger that stopped without closing it; a pushing session counts the
+ * calls alone, since its pushes give holds out too). The proxy's next call
+ * answers {@code unknown_session}, and it opens the source again.
  *
  * <p>An open names its owner, the trigger: a source is one trigger's at a
  * time, and another owner's open is refused {@code source_busy} while the
@@ -116,6 +133,19 @@ final class Sources {
         }
     }
 
+    /** Where a pushing source's frames go: the channel to the proxy. */
+    interface Pusher {
+        /** Writes one {@link Channel#MESSAGES} frame's payload. */
+        void push(byte[] payload) throws java.io.IOException;
+
+        /** The largest payload a frame carries. */
+        int maxBytes();
+    }
+
+    /** A pushing open's terms: the proxy's sink and how long a pushed delivery is held. */
+    record Push(String sink, long holdMs) {}
+
+    private volatile Pusher pusher;
     private CamelContext context;
     private final ReentrantLock routes = new ReentrantLock();
     private final Map<String, Source> sources = new ConcurrentHashMap<>();
@@ -167,6 +197,11 @@ final class Sources {
                 return Integer.toString(prefetch == null ? IDLE_PREFETCH : prefetch);
             }
         };
+    }
+
+    /** The channel a pushing source sends on; none until the host serves frames. */
+    void pusher(Pusher pusher) {
+        this.pusher = pusher;
     }
 
     /** The context the routes run in, once Camel started; finds the source routes and stops any running. */
@@ -234,10 +269,15 @@ final class Sources {
      * messages at once (its in-flight runs and one poll): checks the route,
      * re-adds it with that prefetch when its URI takes the placeholder,
      * starts it and answers the session. An open session of the source is
-     * closed first: one trigger consumes a source at a time.
+     * closed first: one trigger consumes a source at a time. With {@code
+     * push} the deliveries are sent to its sink, at most {@code prefetch}
+     * held at once; without, the proxy receives them.
      */
-    Map<String, Object> open(String name, int prefetch, String owner) throws UnknownSource, Refused {
+    Map<String, Object> open(String name, int prefetch, String owner, Push push) throws UnknownSource, Refused {
         Source source = source(name);
+        if (push != null && pusher == null) {
+            throw new Refused("not_supported", "source " + name + ": this host has no frame channel to push on");
+        }
         routes.lock();
         try {
             String holder = busy(source, owner, System.currentTimeMillis());
@@ -258,10 +298,6 @@ final class Sources {
             String uri = route.getEndpoint().getEndpointUri();
             String scheme = uri.substring(0, Math.max(uri.indexOf(':'), 0));
             SourceKind kind = SourceKind.of(scheme);
-            if (kind == null) {
-                throw new Refused("not_supported", "source " + name + "'s route consumes from " + scheme
-                        + ", which no source supports; supported: " + SourceKind.supported());
-            }
             Function<String, Object> option = options(route.getEndpoint(), scheme, parameters(uri));
             String refusal = kind.refusal(option);
             if (refusal != null) throw new Refused("invalid_route", "source " + name + ": " + refusal);
@@ -279,6 +315,9 @@ final class Sources {
                 source.kind = kind;
                 source.owner = owner;
                 source.lastCall = System.currentTimeMillis();
+                source.push = push;
+                source.credit = Math.max(prefetch, 1);
+                source.parkLimit = routePrefetch < 0 ? maxParked : 0;
             } finally {
                 source.lock.unlock();
             }
@@ -289,12 +328,17 @@ final class Sources {
                 throw new Refused("start_failed", "source " + name + "'s route " + source.routeId
                         + " did not start: " + LogScrub.scrub(String.valueOf(CamelRuntime.rootCause(e).getMessage())));
             }
-            System.err.printf("plugin host: source %s opened, route %s, prefetch %d%n", name, source.routeId, routePrefetch);
+            System.err.printf("plugin host: source %s opened (%s), route %s, prefetch %s%n", name,
+                    push == null ? "pull" : "push, credit " + source.credit, source.routeId,
+                    routePrefetch > 0 ? routePrefetch : "the consumer's own");
             Map<String, Object> opened = new LinkedHashMap<>();
             opened.put("session", session);
             opened.put("route", source.routeId);
             opened.put("component", scheme);
-            opened.put("prefetch", routePrefetch);
+            opened.put("prefetch", routePrefetch > 0 ? routePrefetch : null);
+            opened.put("delivery", push == null ? "pull" : "push");
+            // A delivery that parked before the open's answer is sent now.
+            if (push != null) pumpLater(source);
             return opened;
         } finally {
             routes.unlock();
@@ -382,10 +426,13 @@ final class Sources {
     // `session` null closes whichever is open; a stale one closes nothing.
     private void close(Source source, String session, String why) {
         List<Parked> back;
+        Push push;
         source.lock.lock();
         try {
             if (source.session == null || (session != null && !session.equals(source.session))) return;
             source.session = null;
+            push = source.push;
+            source.push = null;
             back = source.drain();
             source.arrived.signalAll();
         } finally {
@@ -393,8 +440,9 @@ final class Sources {
         }
         // Completed unsettled: the route's stop closes the channel, and the
         // broker delivers them again.
-        for (Parked parked : back) parked.complete();
+        for (Parked parked : back) parked.giveBack();
         stopRoute(source.routeId);
+        if (push != null) send(source, closed(push.sink(), why));
         System.err.printf("plugin host: source %s %s, %d deliveries given back%n", source.name, why, back.size());
     }
 
@@ -417,19 +465,35 @@ final class Sources {
         }
         byte[] body = body(exchange);
         boolean parked = false;
+        boolean full = false;
         source.lock.lock();
         try {
             if (source.session != null && source.kind != null) {
-                source.waiting.add(new Parked(source.kind, exchange, callback, body, System.currentTimeMillis()));
-                source.arrived.signalAll();
-                parked = true;
+                if (source.parkLimit > 0 && source.parked() >= source.parkLimit) {
+                    full = true;
+                } else {
+                    source.waiting.add(new Parked(source.kind, exchange, callback, body, System.currentTimeMillis()));
+                    source.arrived.signalAll();
+                    parked = true;
+                }
             }
         } finally {
             source.lock.unlock();
         }
         // The route runs with no session (it is being stopped): the stop
-        // closes the channel, and the broker delivers it again.
-        if (!parked) callback.done(false);
+        // closes the channel, and the broker delivers it again. A consumer
+        // no prefetch bounds gets it back failed once maxParked wait.
+        if (full) {
+            System.err.println("plugin host: source " + name + " gave a delivery back at once: "
+                    + source.parkLimit + " (its maxParked) are parked");
+            GenericSource.fail(exchange, "given_back", "the source holds its maxParked deliveries already");
+            callback.done(false);
+        } else if (!parked) {
+            SourceKind.giveBackUnparked(exchange);
+            callback.done(false);
+        } else if (source.push != null) {
+            pumpLater(source);
+        }
     }
 
     private static byte[] body(Exchange exchange) {
@@ -478,7 +542,7 @@ final class Sources {
             answer.put("parked_bytes", source.bytes());
         } finally {
             source.lock.unlock();
-            for (Parked parked : dead) parked.complete();
+            for (Parked parked : dead) parked.giveBack();
         }
         return answer;
     }
@@ -509,12 +573,13 @@ final class Sources {
             }
             results.add(result(verdict.handle(), settle(source, parked, verdict)));
         }
+        if (source.push != null) pumpLater(source);
         return results;
     }
 
     private Map<String, String> settle(Source source, Parked parked, Verdict verdict) {
         if (parked == null || !parked.alive()) {
-            if (parked != null) parked.complete();
+            if (parked != null) parked.giveBack();
             return gone();
         }
         try {
@@ -540,7 +605,7 @@ final class Sources {
             return null;
         } catch (Exception e) {
             forget(source, parked);
-            parked.complete();
+            parked.giveBack();
             if (!parked.alive()) return gone();
             String message = LogScrub.scrub(String.valueOf(CamelRuntime.rootCause(e).getMessage()));
             System.err.println("plugin host: source " + source.name + " could not " + verdict.verdict() + " "
@@ -567,6 +632,22 @@ final class Sources {
             source.lock.unlock();
         }
         requeue(source, parked, "retry");
+    }
+
+    /**
+     * A pushing session's sign of life, which keeps it from closing as idle
+     * while nothing comes: refused {@link UnknownSession} once the session is
+     * not the source's, so the proxy opens it again.
+     */
+    void touch(String name, String session) throws UnknownSource, UnknownSession {
+        Source source = source(name);
+        source.lock.lock();
+        try {
+            if (!session.equals(source.session)) throw new UnknownSession();
+            source.lastCall = System.currentTimeMillis();
+        } finally {
+            source.lock.unlock();
+        }
     }
 
     /** Lengthens each handle's hold to {@code ms} from now; the answers as {@link #settle}'s. */
@@ -637,6 +718,7 @@ final class Sources {
             for (Source source : sources.values()) {
                 List<Parked> back = new ArrayList<>();
                 List<Parked> dead = new ArrayList<>();
+                List<Parked> aged = new ArrayList<>();
                 long maxParkedMs = options(source).maxParkedMs();
                 String close = null;
                 String why = null;
@@ -647,8 +729,19 @@ final class Sources {
                         if (!parked.alive()) return dead.add(parked);
                         return now > parked.holdUntil && back.add(parked);
                     });
+                    // A pushing session's waiting deliveries of a consumer
+                    // settled by its exchange's outcome wait for the
+                    // proxy's credit, not for a receive that may never
+                    // come: giving them back would fail them unrun, and
+                    // maxParked already bounds them.
+                    boolean backlog = source.push != null && source.kind != null && !source.kind.closesToGiveBack();
+                    if (source.session != null && source.kind != null && !source.kind.closesToGiveBack() && !backlog) {
+                        while (!source.waiting.isEmpty() && now - source.waiting.peek().parkedAt > maxParkedMs) {
+                            aged.add(source.waiting.poll());
+                        }
+                    }
                     if (source.session != null) {
-                        Parked oldest = source.waiting.peek();
+                        Parked oldest = backlog ? null : source.waiting.peek();
                         if (oldest != null && now - oldest.parkedAt > maxParkedMs) {
                             close = source.session;
                             why = "closed: a delivery waited past maxParkedMs " + maxParkedMs;
@@ -660,8 +753,14 @@ final class Sources {
                 } finally {
                     source.lock.unlock();
                 }
-                for (Parked parked : dead) parked.complete();
+                for (Parked parked : dead) parked.giveBack();
+                if (!aged.isEmpty()) {
+                    System.err.println("plugin host: source " + source.name + " gave back " + aged.size()
+                            + " delivery(ies) that waited past maxParkedMs " + maxParkedMs);
+                }
+                for (Parked parked : aged) parked.giveBack();
                 for (Parked parked : back) requeue(source, parked, "lapsed");
+                if (!back.isEmpty() || !dead.isEmpty()) pumpLater(source);
                 if (close != null) {
                     routes.lock();
                     try {
@@ -684,6 +783,124 @@ final class Sources {
                     + "); the broker takes it back when its channel closes: " + CamelRuntime.rootCause(e));
         } finally {
             parked.complete();
+        }
+    }
+
+    // Sends what a pushing session may take now, off the caller's thread:
+    // pumps run one at a time on the timer, in the order asked.
+    private void pumpLater(Source source) {
+        try {
+            timer.execute(() -> pump(source));
+        } catch (RuntimeException e) {
+            // The host is stopping: its close gives everything back.
+            System.err.println("plugin host: source " + source.name + " could not schedule a push: " + e);
+        }
+    }
+
+    // Holds and sends the waiting deliveries while fewer than the session's
+    // credit are held, one frame each. A delivery too large for a frame is
+    // rejected: it would be given back and come again, as large, for ever.
+    private void pump(Source source) {
+        try {
+            List<Parked> out = new ArrayList<>();
+            List<Map<String, Object>> messages = new ArrayList<>();
+            List<Parked> dead = new ArrayList<>();
+            String sink;
+            String session;
+            source.lock.lock();
+            try {
+                if (source.session == null || source.push == null) return;
+                sink = source.push.sink();
+                session = source.session;
+                long now = System.currentTimeMillis();
+                source.takeDead(dead);
+                // A held delivery whose channel closed holds no place: the
+                // broker delivers it again, and this push may take it.
+                source.held.values().removeIf(parked -> !parked.alive() && dead.add(parked));
+                while (source.held.size() < source.credit && !source.waiting.isEmpty()) {
+                    Parked parked = source.waiting.poll();
+                    parked.handle = session + ":" + (++source.sequence);
+                    parked.holdUntil = now + Math.max(source.push.holdMs(), 1);
+                    source.held.put(parked.handle, parked);
+                    out.add(parked);
+                    // What the exchange says, read while held: a close
+                    // drains under this lock before it completes what it
+                    // gives back. The body, copied at park, and the JSON
+                    // are done outside it.
+                    messages.add(parked.describe());
+                }
+            } finally {
+                source.lock.unlock();
+            }
+            for (Parked parked : dead) parked.giveBack();
+            Pusher pusher = this.pusher;
+            for (int i = 0; i < out.size(); i++) {
+                Parked parked = out.get(i);
+                Map<String, Object> message = messages.get(i);
+                parked.putBody(message);
+                Map<String, Object> frame = new LinkedHashMap<>();
+                frame.put("sink", sink);
+                frame.put("source", source.name);
+                frame.put("messages", List.of(message));
+                byte[] payload = PluginHost.JSON.writeValueAsBytes(frame);
+                if (payload.length > pusher.maxBytes()) {
+                    tooLarge(source, parked, payload.length, pusher.maxBytes());
+                } else if (stillHeld(source, parked)) {
+                    pusher.push(payload);
+                }
+            }
+        } catch (Throwable e) {
+            // A channel that failed ends the host; the broker takes back what it held.
+            System.err.println("plugin host: source " + source.name + " could not push: " + e);
+        }
+    }
+
+    // Whether a close or a sweep gave it back since the pump held it.
+    private static boolean stillHeld(Source source, Parked parked) {
+        source.lock.lock();
+        try {
+            return source.held.get(parked.handle) == parked;
+        } finally {
+            source.lock.unlock();
+        }
+    }
+
+    private void tooLarge(Source source, Parked parked, int bytes, int max) {
+        source.lock.lock();
+        try {
+            // A close since gave it back: it is no longer this source's to reject.
+            if (source.held.get(parked.handle) != parked) return;
+            source.held.remove(parked.handle);
+        } finally {
+            source.lock.unlock();
+        }
+        System.err.printf("plugin host: source %s rejected a delivery of %d bytes as a frame, over the %d a frame carries%n",
+                source.name, bytes, max);
+        try {
+            parked.kind.reject(parked.exchange);
+        } catch (Exception e) {
+            System.err.println("plugin host: source " + source.name + " could not reject it: " + CamelRuntime.rootCause(e));
+            parked.giveBack();
+            return;
+        }
+        parked.complete();
+        pumpLater(source);
+    }
+
+    private static Map<String, Object> closed(String sink, String why) {
+        Map<String, Object> frame = new LinkedHashMap<>();
+        frame.put("sink", sink);
+        frame.put("closed", why);
+        return frame;
+    }
+
+    private void send(Source source, Map<String, Object> frame) {
+        Pusher pusher = this.pusher;
+        if (pusher == null) return;
+        try {
+            pusher.push(PluginHost.JSON.writeValueAsBytes(frame));
+        } catch (Exception e) {
+            System.err.println("plugin host: source " + source.name + " could not tell its sink: " + e);
         }
     }
 
@@ -723,6 +940,12 @@ final class Sources {
         String owner;
         long lastCall;
         SourceKind kind;
+        // A pushing session's terms and the most it holds at once; null when pulled.
+        volatile Push push;
+        int credit;
+        // The most a consumer that no prefetch bounds may park at once
+        // (maxParked); 0 when its prefetch does.
+        int parkLimit;
         long sequence;
         final ArrayDeque<Parked> waiting = new ArrayDeque<>();
         final Map<String, Parked> held = new HashMap<>();
@@ -733,11 +956,19 @@ final class Sources {
         }
 
         // No call from the proxy for SESSION_IDLE_MS, and no hold it gave
-        // out runs past that.
+        // out runs past that. A pushing session's holds come from its
+        // pushes too, given again as the broker redelivers what lapsed, so
+        // only the proxy's calls (its inbox's beat among them) keep it.
         boolean expired(long now) {
             long until = lastCall + SESSION_IDLE_MS;
-            for (Parked parked : held.values()) until = Math.max(until, parked.holdUntil + SWEEP_MS);
+            if (push == null) {
+                for (Parked parked : held.values()) until = Math.max(until, parked.holdUntil + SWEEP_MS);
+            }
             return now > until;
+        }
+
+        int parked() {
+            return waiting.size() + held.size() + retrying.size();
         }
 
         List<Parked> drain() {
@@ -790,6 +1021,20 @@ final class Sources {
             return kind.alive(exchange);
         }
 
+        // Completes the exchange unsettled.
+        // One monitor for the check, the failure and the completion, so a
+        // settle completing it meanwhile never finds a give-back's failure
+        // on an exchange it completed as done.
+        synchronized void giveBack() {
+            if (completed) return;
+            try {
+                kind.giveBack(exchange);
+            } catch (Throwable e) {
+                System.err.println("plugin host: giving back a parked exchange failed: " + e);
+            }
+            complete();
+        }
+
         // Completes the exchange once, settled or not.
         synchronized void complete() {
             if (completed) return;
@@ -814,17 +1059,28 @@ final class Sources {
         }
 
         Map<String, Object> toMessage() {
-            Map<String, Object> message = new LinkedHashMap<>();
-            String id = kind.id(exchange);
-            message.put("id", id == null ? exchange.getExchangeId() : id);
-            message.put("handle", handle);
-            // Text as text, so a recorded receive reads; other bytes as base64.
+            Map<String, Object> message = describe();
+            putBody(message);
+            return message;
+        }
+
+        // Text as text, so a recorded receive reads; other bytes as base64.
+        // Reads only the body copied at park, so it needs no lock.
+        void putBody(Map<String, Object> message) {
             String text = utf8(body);
             if (text != null) {
                 message.put("body", text);
             } else {
                 message.put("body_base64", Base64.getEncoder().encodeToString(body));
             }
+        }
+
+        // The message without its body, read from the exchange.
+        Map<String, Object> describe() {
+            Map<String, Object> message = new LinkedHashMap<>();
+            String id = kind.id(exchange);
+            message.put("id", id == null ? exchange.getExchangeId() : id);
+            message.put("handle", handle);
             Map<String, String> attributes = new LinkedHashMap<>(CamelRuntime.answerHeaders(exchange.getMessage()));
             attributes.putAll(kind.facts(exchange));
             message.put("attributes", attributes);

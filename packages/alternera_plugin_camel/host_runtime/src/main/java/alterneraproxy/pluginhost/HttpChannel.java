@@ -314,7 +314,7 @@ final class HttpChannel {
         Sources sources = camel.sources();
         return switch (verb) {
             case "open" -> Answer.of(camel.openSource(name, (int) number(request, "prefetch", 1),
-                    request.get("owner") instanceof String owner && !owner.isEmpty() ? owner : null), null);
+                    request.get("owner") instanceof String owner && !owner.isEmpty() ? owner : null, null), null);
             case "receive" -> {
                 long wait = Math.max(0, Math.min(number(request, "wait_ms", 0), deadlineMs - RECEIVE_MARGIN_MS));
                 yield Answer.of(sources.receive(name, text(request, "session"),
@@ -342,21 +342,21 @@ final class HttpChannel {
         throw new CamelRuntime.BadInput("the body is not a JSON object");
     }
 
-    private static long number(Map<String, Object> request, String key, long fallback) throws CamelRuntime.BadInput {
+    static long number(Map<String, Object> request, String key, long fallback) throws CamelRuntime.BadInput {
         Object value = request.get(key);
         if (value == null) return fallback;
         if (value instanceof Number number) return number.longValue();
         throw new CamelRuntime.BadInput(key + " is not a number");
     }
 
-    private static String text(Map<String, Object> request, String key) throws CamelRuntime.BadInput {
+    static String text(Map<String, Object> request, String key) throws CamelRuntime.BadInput {
         Object value = request.get(key);
         if (value instanceof String text && !text.isEmpty()) return text;
         throw new CamelRuntime.BadInput(key + " is required");
     }
 
     // A settle's verdicts or an extend's holds: `ms` is the delay or the hold.
-    private static List<Sources.Verdict> verdicts(Map<String, Object> request, String key, String ms)
+    static List<Sources.Verdict> verdicts(Map<String, Object> request, String key, String ms)
             throws CamelRuntime.BadInput {
         if (!(request.get(key) instanceof List<?> entries)) throw new CamelRuntime.BadInput(key + " is a list");
         List<Sources.Verdict> verdicts = new java.util.ArrayList<>();

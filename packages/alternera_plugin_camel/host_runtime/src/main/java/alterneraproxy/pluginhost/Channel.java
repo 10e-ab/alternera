@@ -61,6 +61,19 @@ final class Channel {
      * host's own routes read ({@link DiskVariables}). Not answered.
      */
     static final byte VARIABLES = 13;
+    /**
+     * Proxy to host: a source call on the frame channel, {@code {"source",
+     * "verb", …}} with the verb's own keys ({@code open}, {@code settle},
+     * {@code extend}, {@code close}), answered with a {@link #REPLY} whose
+     * values are what the same call answers over HTTP ({@link Sources}).
+     */
+    static final byte SOURCE = 14;
+    /**
+     * Host to proxy, id 0, not answered: what a pushing source sends ({@link
+     * Sources}), JSON {@code {"sink", "messages": […]}}, or {@code {"sink",
+     * "closed": why}} when its session ended.
+     */
+    static final byte MESSAGES = 15;
 
     record Frame(byte type, long id, byte[] payload) {}
 

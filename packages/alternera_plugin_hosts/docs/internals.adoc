@@ -539,6 +539,26 @@ them over in the SDK's failure `summary` key, which the runner puts on
 the failed step's summary, not on the error. The execution details show a
 trace one line per step.
 
+[[plugin-hosts-sources]]
+=== Message sources
+
+A host may serve message sources over its frame channel (the Camel
+host's, <<camel-push,Pushed deliveries>>). A `source`
+frame (type 14, `Host.source/3`) is a call to one, in the host's codec,
+answered with a `reply` of its id as a define is, so it has a call's
+deadline, limit on frames in flight and errors. A `messages` frame (type
+15, host to proxy, JSON, id 0, not answered) carries what a pushing source
+sends, `{"sink", …}`: the Host sends it to the process subscribed under
+that sink (`Host.subscribe/3`) as `{:plugin_host_messages, sink, frame}`,
+the frame decoded, and drops one for a sink nobody holds (logged at debug:
+the host takes its messages back when their hold lapses). A frame that is
+not a JSON object with a `sink` is a protocol violation, and the process
+is killed. The Host monitors each subscriber and forgets it when it ends
+or unsubscribes (`Host.unsubscribe/2`); when the OS process ends
+(`fail_pending/1`, on a crash, a restart or a retirement) it sends every
+sink `%{"sink" => sink, "closed" => "host_down"}` and forgets them all,
+since what they were sent went back with the process.
+
 [[plugin-hosts-http]]
 === Over HTTP
 

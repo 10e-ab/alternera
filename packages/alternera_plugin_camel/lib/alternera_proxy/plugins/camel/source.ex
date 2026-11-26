@@ -4,17 +4,31 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
   (`AlterneraProxy.Plugin.Provisional.Source`), which a source trigger
   reads: a route on one of the tenant's Camel hosts that ends at
   `alternera:source:<name>` parks each delivery its consumer gets, and the
-  trigger's runner pulls them, runs a pipeline once per message and settles
+  trigger's runner takes them, runs a pipeline once per message and settles
   each by how its run ended. The host's side is `Sources` in its runtime
-  (`host_runtime`); RabbitMQ (`spring-rabbitmq`) is the component it
-  supports today.
+  (`host_runtime`). A RabbitMQ (`spring-rabbitmq`) delivery is settled on its
+  channel; any other consumer's by how its exchange completes (`GenericSource`
+  there): done for an ack, failed for a reject, a retry or a give-back, the
+  route's own error handling deciding.
 
-  Its settings: `host`, the Camel host (an entry of the tenant's whose
-  `protocol` serves HTTP, `:http1`, `:http2`, `:https1` or `:https2`), and
-  `source`, the name its route ends at. How long a poll waits, how long a
-  message is held and how many come at once are the runner's.
+  Its settings: `host`, the Camel host, `source`, the name its route ends
+  at, and `delivery`, how the messages reach the proxy:
 
-  The calls go over the host's HTTP channel (`PluginHosts.Endpoint`), each
+    * `push` (the default): the host sends each delivery as it comes, over
+      the host's frame channel, to an inbox on the proxy
+      (`Plugins.Camel.Inbox`), while fewer than the trigger's prefetch are
+      held; a receive takes from the inbox and polls nothing. The open,
+      settle, extend and close are `source` frames (`Host.source/3`) to the
+      member the source opened on, so any host protocol serves, and they are
+      not recorded (`record_source_calls` has nothing to record);
+    * `pull`: the runner long-polls the host over its HTTP channel, so the
+      host's `protocol` must serve HTTP (`:http1`, `:http2`, `:https1` or
+      `:https2`).
+
+  How long a poll waits, how long a message is held and how many come at
+  once are the runner's.
+
+  A pulled source's calls go over the host's HTTP channel (`PluginHosts.Endpoint`), each
   through `Plugin.Provisional.Outbound` with the host as its upstream, as a
   Camel step's calls do, so the trigger's `record_source_calls` records
   them; they are the plugin's calls, made as no proxy user:
@@ -49,10 +63,14 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
   alias AlterneraProxy.PluginHosts
   alias AlterneraProxy.PluginHosts.{Endpoint, Host, Pool}
   alias AlterneraProxy.Plugins.Camel
+  alias AlterneraProxy.Plugins.Camel.Inbox
 
   require Logger
 
   @http_protocols [:http1, :http2, :https1, :https2]
+  @deliveries ~w(push pull)
+  # A pushed session's member answering so is gone, its session with it.
+  @member_gone [:host_down, :host_gone, :host_restarting, :host_starting, :host_unavailable]
   # The most messages a receive brings, and its longest wait.
   @max_batch 100
   @max_wait_ms 20_000
@@ -76,7 +94,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
         type: :string,
         required: true,
         description:
-          "The Camel host whose route feeds the source: one of the tenant's, whose protocol serves HTTP."
+          "The Camel host whose route feeds the source: one of the tenant's. A pulled source needs one whose protocol serves HTTP."
       },
       %{
         key: "source",
@@ -85,18 +103,31 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
         required: true,
         description:
           "The source's name: its route ends at `alternera:source:<name>` and consumes with the settings its component needs (RabbitMQ: `acknowledgeMode=MANUAL&asyncConsumer=true&prefetchCount={{alternera:source:prefetch}}`)."
+      },
+      %{
+        key: "delivery",
+        label: "Delivery",
+        type: :enum,
+        required: false,
+        values: @deliveries,
+        description:
+          "How the messages reach the proxy: `push` (the default), the host sends each one as it comes, up to the messages the trigger holds at once; `pull`, the trigger long-polls the host, which must serve HTTP."
       }
     ]
   end
 
   @impl true
   def source_init(settings) when is_map(settings) do
-    checks = [host(Map.get(settings, "host")), name(Map.get(settings, "source"))]
+    checks = [
+      host(Map.get(settings, "host")),
+      name(Map.get(settings, "source")),
+      delivery(Map.get(settings, "delivery"))
+    ]
 
     case for({:error, message} <- checks, do: message) do
       [] ->
-        [{:ok, host}, {:ok, source}] = checks
-        {:ok, %{host: host, source: source}}
+        [{:ok, host}, {:ok, source}, {:ok, delivery}] = checks
+        {:ok, %{host: host, source: source, delivery: delivery}}
 
       messages ->
         {:error, messages}
@@ -133,6 +164,13 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
   defp name(_name),
     do: {:error, "source is required: the name its route ends at, alternera:source:<name>"}
 
+  defp delivery(nil), do: {:ok, :push}
+  defp delivery("push"), do: {:ok, :push}
+  defp delivery("pull"), do: {:ok, :pull}
+
+  defp delivery(other),
+    do: {:error, "delivery #{inspect(other)} is not one of #{Enum.join(@deliveries, ", ")}"}
+
   @impl true
   def capabilities(_opts),
     do: %{
@@ -143,6 +181,8 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
     }
 
   @impl true
+  def open(%{delivery: :push} = opts, context), do: open_push(opts, context)
+
   def open(%{host: host, source: source}, context) do
     tenant_id = context.tenant_id
 
@@ -169,7 +209,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
               "prefetch #{inspect(opened["prefetch"])}"
           )
 
-          {:ok, Map.put(session, :id, id)}
+          {:ok, session |> Map.put(:id, id) |> Map.put(:delivery, :pull)}
 
         {:ok, other} ->
           Logger.error(
@@ -196,7 +236,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
 
       protocol ->
         {:error, "invalid_config",
-         "Camel host #{host} serves #{protocol}: a source needs a host whose protocol serves HTTP " <>
+         "Camel host #{host} serves #{protocol}: a pulled source needs a host whose protocol serves HTTP " <>
            "(http1, http2, https1 or https2)"}
     end
   end
@@ -223,7 +263,105 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
     end
   end
 
+  # A pushing open: an inbox subscribed under a sink of its own on one
+  # ready member, then the open, which names that sink. Any protocol: the
+  # calls are frames.
+  defp open_push(%{host: host, source: source}, context) do
+    tenant_id = context.tenant_id
+
+    with :ok <- on_this_node(host, tenant_id),
+         {:ok, member} <- ready_member(host, tenant_id) do
+      codec =
+        if PluginHosts.protocol(Camel, host, tenant_id) == :msgpack, do: :msgpack, else: :json
+
+      sink = 16 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+
+      case Inbox.start(member, source, sink, codec) do
+        {:ok, inbox} ->
+          session = %{
+            delivery: :push,
+            host: host,
+            source: source,
+            tenant_id: tenant_id,
+            member: %{pid: member},
+            codec: codec,
+            inbox: inbox,
+            context: context
+          }
+
+          open = %{
+            "prefetch" => Map.get(context, :max_messages) || 1,
+            "owner" => Map.get(context, :trigger_id),
+            "sink" => sink,
+            "hold_ms" => Inbox.hold_ms()
+          }
+
+          case frame(session, "open", open) do
+            {:ok, %{"session" => id} = opened} when is_binary(id) ->
+              Logger.info(
+                "Camel source #{source} on host #{host}: opened to push, route " <>
+                  "#{inspect(opened["route"])}, component #{inspect(opened["component"])}"
+              )
+
+              Inbox.opened(inbox, id)
+              {:ok, Map.put(session, :id, id)}
+
+            {:ok, other} ->
+              Inbox.stop(inbox)
+
+              Logger.error(
+                "Camel source #{source} on host #{host}: the open answered no session: #{inspect(other)}"
+              )
+
+              {:error, "invalid_response", "host #{host} answered the open with no session"}
+
+            {:error, _type, _message} = error ->
+              Inbox.stop(inbox)
+              error
+          end
+
+        {:error, reason} ->
+          Logger.error(
+            "Camel source #{source} on host #{host}: could not start its inbox: #{inspect(reason)}"
+          )
+
+          {:error, "unavailable", "Camel host #{host}'s member went away during the open"}
+      end
+    end
+  end
+
+  defp on_this_node(host, tenant_id) do
+    cond do
+      PluginHosts.protocol(Camel, host, tenant_id) == nil ->
+        {:error, "invalid_config", "the tenant has no Camel host #{host}"}
+
+      PluginHosts.here?(Camel, host, tenant_id) ->
+        :ok
+
+      true ->
+        {:error, "unavailable", "Camel host #{host} does not run on this node"}
+    end
+  end
+
+  defp ready_member(host, tenant_id) do
+    case Pool.ready_member(PluginHosts.key(tenant_id, host),
+           registry: PluginHosts.pool_registry(Camel),
+           deadline_ms: @checkout_ms
+         ) do
+      {:ok, pid, _left_ms} ->
+        {:ok, pid}
+
+      {:error, reason} ->
+        {:error, "unavailable", "Camel host #{host} has no ready member (#{inspect(reason)})"}
+    end
+  end
+
   @impl true
+  def receive(%{delivery: :push} = session, max, wait_ms, hold_ms) do
+    deadline = System.monotonic_time(:millisecond) + min(wait_ms, @max_wait_ms)
+    take(session, min(max, @max_batch), deadline, hold_ms)
+  end
+
   def receive(session, max, wait_ms, hold_ms) do
     wait_ms = min(wait_ms, @max_wait_ms)
 
@@ -318,8 +456,53 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
 
   defp sent_at(_ms), do: nil
 
+  # Takes from the inbox until something it took is still held or the wait
+  # is over: what lapsed on the host while it waited in the inbox is not
+  # an answer, since the broker delivers it again.
+  defp take(session, max, deadline, hold_ms) do
+    wait_ms = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    case Inbox.take(session.inbox, max, wait_ms) do
+      {:ok, []} ->
+        {:ok, []}
+
+      {:ok, raw} ->
+        with {:ok, messages} <- messages(raw, session),
+             {:ok, []} <- held(session, messages, hold_ms) do
+          if wait_ms > 0, do: take(session, max, deadline, hold_ms), else: {:ok, []}
+        end
+
+      {:error, _type, _message} = error ->
+        error
+    end
+  end
+
+  # A pushed message is the runner's from its receive: held for the hold
+  # the receive asked, counted from now. One the extend answers `gone`
+  # lapsed on the host and comes again. One whose extend failed otherwise
+  # (a busy host, a timeout) is still held by its push, for
+  # `Inbox.hold_ms/0`, and the runner's own extends hold it from there.
+  defp held(session, messages, hold_ms) do
+    holds = Enum.map(messages, &{&1.handle, hold_ms})
+
+    case extend(session, holds) do
+      {:ok, results} ->
+        gone = for {handle, {:error, "gone", _message}} <- results, into: MapSet.new(), do: handle
+
+        if MapSet.size(gone) > 0 do
+          Logger.warning(
+            "Camel source #{session.source}: #{MapSet.size(gone)} pushed message(s) lapsed on the host before the receive"
+          )
+        end
+
+        {:ok, Enum.reject(messages, &MapSet.member?(gone, &1.handle))}
+    end
+  end
+
   @impl true
   def settle(session, verdicts) do
+    touch(session)
+
     entries =
       Enum.map(verdicts, fn
         {handle, :ack} -> %{"handle" => handle, "verdict" => "ack"}
@@ -332,6 +515,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
 
   @impl true
   def extend(session, holds) do
+    touch(session)
     entries = Enum.map(holds, fn {handle, ms} -> %{"handle" => handle, "hold_ms" => ms} end)
     results(session, "extend", %{"session" => session.id, "holds" => entries}, holds)
   end
@@ -339,7 +523,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
   # Each handle's answer, in the order asked. A call that failed answers
   # every handle with its failure; a member that is gone answers `gone`.
   defp results(session, verb, body, asked) do
-    case call(session, verb, body, @call_timeout_ms) do
+    case session_call(session, verb, body) do
       {:ok, %{"results" => results}} when is_list(results) ->
         answered =
           for %{"handle" => handle} = result <- results, into: %{}, do: {handle, result(result)}
@@ -386,7 +570,7 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
 
   @impl true
   def close(session, reason) do
-    case call(session, "close", %{"session" => session.id}, @call_timeout_ms) do
+    case session_call(session, "close", %{"session" => session.id}) do
       {:ok, _answer} ->
         :ok
 
@@ -397,8 +581,76 @@ defmodule AlterneraProxy.Plugins.Camel.Source do
         )
     end
 
+    if session.delivery == :push, do: Inbox.stop(session.inbox)
     :ok
   end
+
+  # A settle or an extend is a runner still using its pushed session, with
+  # runs in flight even when it takes nothing (`Inbox.touch/1`).
+  defp touch(%{delivery: :push, inbox: inbox}), do: Inbox.touch(inbox)
+  defp touch(_session), do: :ok
+
+  defp session_call(%{delivery: :push} = session, verb, body), do: frame(session, verb, body)
+  defp session_call(session, verb, body), do: call(session, verb, body, @call_timeout_ms)
+
+  # One source frame to the member a pushing source opened on: `{:ok,
+  # values}` or a failure, as `call/4` answers one over HTTP. A member that
+  # ended its process since lost the session.
+  defp frame(session, verb, body) do
+    request = Map.merge(body, %{"source" => session.source, "verb" => verb})
+
+    case Host.source(session.member.pid, request,
+           deadline_ms: @call_timeout_ms,
+           codec: session.codec
+         ) do
+      {:ok, values} ->
+        {:ok, values}
+
+      {:error, {:op_failed, type, message, _details}} ->
+        Logger.warning(
+          "Camel source #{session.source} on host #{session.host}: #{verb} answered #{type}: #{message}"
+        )
+
+        case type do
+          "unknown_session" ->
+            {:error, "session_lost", message}
+
+          "source_busy" ->
+            {:error, "source_busy", message}
+
+          refused when refused in ~w(unknown_source not_supported invalid_route start_failed) ->
+            {:error, "invalid_config", message}
+
+          type ->
+            {:error, "source_failed", "#{type}: #{message}"}
+        end
+
+      {:error, :timeout} ->
+        Logger.warning(
+          "Camel source #{session.source} on host #{session.host}: #{verb} timed out"
+        )
+
+        {:error, "timeout", "host #{session.host} did not answer the #{verb} in time"}
+
+      {:error, reason} ->
+        Logger.warning(
+          "Camel source #{session.source} on host #{session.host}: #{verb} failed: #{inspect(reason)}"
+        )
+
+        member_failure(session, verb, reason)
+    end
+  end
+
+  defp member_failure(session, "open", reason),
+    do: {:error, "unavailable", "Camel host #{session.host}'s member: #{inspect(reason)}"}
+
+  # The member the session lives in ended, or is ending.
+  defp member_failure(_session, _verb, reason) when reason in @member_gone,
+    do: {:error, "session_lost", "the host member the source opened on: #{inspect(reason)}"}
+
+  # A busy member or a garbled answer: the session is still there.
+  defp member_failure(session, _verb, reason),
+    do: {:error, "source_failed", "Camel host #{session.host}: #{inspect(reason)}"}
 
   # A receive (said by its path) answered 2xx with no message.
   @impl true

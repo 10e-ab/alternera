@@ -118,6 +118,18 @@ public final class PluginHost {
             host.http = HttpChannel.start(camel, host.debug, host.workers, System.getenv("ALTERNERA_HOST_TOKEN"), maxFrame, protocol);
             err.printf("plugin host: HTTP channel on 127.0.0.1:%d%n", host.http.port());
         }
+        int pushMax = maxFrame - Channel.HEADER;
+        camel.sources().pusher(new Sources.Pusher() {
+            @Override
+            public void push(byte[] payload) throws IOException {
+                channel.write(Channel.MESSAGES, 0, payload);
+            }
+
+            @Override
+            public int maxBytes() {
+                return pushMax;
+            }
+        });
         if (watch) RouteWatch.start(routes, () -> host.reload(0));
         host.serve(first);
     }
@@ -167,6 +179,11 @@ public final class PluginHost {
                         long id = frame.id();
                         byte[] payload = frame.payload();
                         workers.execute(() -> describe(id, payload));
+                    }
+                    case Channel.SOURCE -> {
+                        long id = frame.id();
+                        byte[] payload = frame.payload();
+                        workers.execute(() -> source(id, payload));
                     }
                     case Channel.RELOAD -> {
                         long id = frame.id();
@@ -448,6 +465,65 @@ public final class PluginHost {
             channel.write(Channel.REPLY, id, reply);
         } catch (IOException e) {
             System.err.println("plugin host: could not write the reply to describe " + id + ": " + e);
+        }
+    }
+
+    /**
+     * A source call on the frame channel ({@link Channel#SOURCE}): {@code
+     * {"source", "verb", …}}, the verb's keys as over HTTP ({@link
+     * HttpChannel}), {@code open} with {@code "sink"} and {@code "hold_ms"}
+     * opening it to push ({@link Sources}). The reply's values are the
+     * answer: the session for an open, the results for a settle or an
+     * extend, nothing for a close.
+     */
+    @SuppressWarnings("unchecked")
+    private void source(long id, byte[] payload) {
+        byte[] reply;
+        try {
+            Map<String, Object> request = payloads.readValue(payload, Map.class);
+            String name = HttpChannel.text(request, "source");
+            String verb = HttpChannel.text(request, "verb");
+            Sources sources = camel.sources();
+            Map<String, Object> answer = switch (verb) {
+                case "open" -> {
+                    String owner = request.get("owner") instanceof String text && !text.isEmpty() ? text : null;
+                    Sources.Push push = request.get("sink") instanceof String sink && !sink.isEmpty()
+                            ? new Sources.Push(sink, Math.max(1, HttpChannel.number(request, "hold_ms", 60_000)))
+                            : null;
+                    yield camel.openSource(name, (int) HttpChannel.number(request, "prefetch", 1), owner, push);
+                }
+                case "settle" -> Map.of("results",
+                        sources.settle(name, HttpChannel.verdicts(request, "verdicts", "delay_ms")));
+                case "extend" -> {
+                    sources.touch(name, HttpChannel.text(request, "session"));
+                    yield Map.of("results", sources.extend(name, HttpChannel.verdicts(request, "holds", "hold_ms")));
+                }
+                case "close" -> {
+                    camel.closeSource(name, HttpChannel.text(request, "session"));
+                    yield Map.of();
+                }
+                default -> throw new CamelRuntime.BadInput(
+                        "a source's verbs on the frame channel are open, settle, extend and close, not " + verb);
+            };
+            reply = payloads.writeValueAsBytes(Map.of("ok", true, "values", answer));
+        } catch (Sources.UnknownSource e) {
+            reply = error("unknown_source", e.getMessage());
+        } catch (Sources.UnknownSession e) {
+            reply = error("unknown_session", e.getMessage());
+        } catch (Sources.Refused e) {
+            reply = error(e.type, e.getMessage());
+        } catch (CamelRuntime.BadInput e) {
+            reply = error("invalid_input", e.getMessage());
+        } catch (Throwable e) {
+            Throwable cause = CamelRuntime.rootCause(e);
+            String message = LogScrub.scrub(cause.getClass().getSimpleName() + ": " + cause.getMessage());
+            System.err.println("plugin host: a source call failed: " + message);
+            reply = error("source_failed", message);
+        }
+        try {
+            channel.write(Channel.REPLY, id, reply);
+        } catch (IOException e) {
+            System.err.println("plugin host: could not write the reply to source call " + id + ": " + e);
         }
     }
 
