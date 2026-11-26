@@ -177,9 +177,24 @@ defmodule AlterneraProxy.Pipelines.Triggers do
   # The one run of a trigger that is off (`run_now/1`): its result is
   # written as a runner's are, keeping the runs-in-row counts the state
   # holds, since one try does not start or end a stretch of failures.
+  # Counted as the runner counts (`Runner`'s `count_failures/2`): a failed
+  # run adds one to the failures in a row, any other ends the stretch and
+  # resolves its "Trigger failing" notice. A run of a trigger that is off
+  # raises no notice of its own: it is a try, and nothing runs after it.
   defp run_once(trigger) do
     result = Run.run(trigger)
     {failures, messages} = State.in_row(trigger.id)
+
+    failures =
+      case result.outcome do
+        :failed ->
+          failures + 1
+
+        _done_or_empty ->
+          if failures >= trigger.notify_after_failures, do: Runner.resolve_notice(trigger)
+          0
+      end
+
     pending = State.empty() |> State.add_started() |> State.add_run(result)
     State.flush(trigger.id, trigger.tenant_id, pending, failures, messages)
   end

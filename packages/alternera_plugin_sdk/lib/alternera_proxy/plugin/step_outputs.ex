@@ -53,7 +53,7 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
   @read_only_when_referenced ["body", "outputs"]
 
   # `${steps.<id>.<output>}` and `${steps.<id>.<output>.<key-or-path>}`.
-  @template ~r/\$\{steps\.([a-z0-9][a-z0-9-]*)\.([A-Za-z_][A-Za-z0-9_]*)(?:\.([^}]*))?\}/
+  @template ~r/\$\{steps\.([A-Za-z0-9][A-Za-z0-9_-]*)\.([A-Za-z_][A-Za-z0-9_]*)(?:\.([^}]*))?\}/
 
   @doc "The key of the outputs of `pipeline_id`'s steps in `call_scope`."
   @spec scope_key(String.t() | nil, String.t()) :: scope_key()
@@ -172,7 +172,7 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
 
   # `${steps.<id>}`: the step alone, which reads nothing (`fetch/3` needs an
   # output) but still names it, so a rename keeps it pointing at the step.
-  @whole_template ~r/\$\{steps\.([a-z0-9][a-z0-9-]*)\}/
+  @whole_template ~r/\$\{steps\.([A-Za-z0-9][A-Za-z0-9_-]*)\}/
 
   @doc """
   The step outputs a stored step reads in its `settings` and a container's

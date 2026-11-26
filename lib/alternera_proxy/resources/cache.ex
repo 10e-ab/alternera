@@ -34,7 +34,6 @@ defmodule AlterneraProxy.Resources.Cache do
 
   alias AlterneraProxy.Resources.Records
   alias AlterneraProxy.Resources.Registry
-  alias Ash.Resource.Info, as: ResourceInfo
 
   @entries :alternera_resource_cache
   @generations :alternera_resource_cache_generations
@@ -123,11 +122,11 @@ defmodule AlterneraProxy.Resources.Cache do
     end
   end
 
-  # The public attributes as JSON reads them: string keys, decimals and
-  # dates as strings.
+  # The external fields (a reference by its key, not its id) as JSON reads
+  # them: string keys, decimals and dates as strings.
   defp to_map(entry, record) do
-    entry.module
-    |> ResourceInfo.public_attributes()
+    entry
+    |> Records.external_fields()
     |> Map.new(&{to_string(&1.name), Map.get(record, &1.name)})
     |> Jason.encode!()
     |> Jason.decode!()

@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Mcp.ResourceToolsTest do
   @moduledoc """
-  The seven generic resource MCP tools (spec 069, T043): every row of the MCP
+  The eight generic resource MCP tools (spec 069, T043): every row of the MCP
   table in `contracts/surfaces.md`, the exposure refusal, roles, the session
   tenant and the licence gate.
   """
@@ -56,6 +56,13 @@ defmodule AlterneraProxy.Mcp.ResourceToolsTest do
     assert currency.label == "Currencies"
     assert currency.lookup_key == "code"
     assert currency.mcp_actions == ["read", "create", "update"]
+    assert currency.calculations == []
+
+    rates = Enum.find(resources, &(&1.name == "finance.exchange_rate"))
+    assert ~w(convert rate history) == Enum.map(rates.calculations, & &1.name)
+    convert = Enum.find(rates.calculations, &(&1.name == "convert"))
+    assert Enum.map(convert.arguments, & &1.name) == ~w(amount from to date)
+    assert %{type: "decimal", required: true} = hd(convert.arguments)
 
     code = Enum.find(currency.fields, &(&1.name == "code"))
     assert %{type: "string", required: true} = code
@@ -335,6 +342,95 @@ defmodule AlterneraProxy.Mcp.ResourceToolsTest do
     end
   end
 
+  describe "run_resource_calculation" do
+    setup %{admin: admin, tenant: t} do
+      for code <- ~w(EUR SEK USD), do: currency(admin, t, code, code)
+
+      {:ok, _} =
+        Records.run_action(
+          Registry.get("finance.exchange_rate"),
+          %{tenant_id: t.id, actor: admin},
+          :record_rates,
+          %{
+            "base" => "EUR",
+            "date" => "2026-11-24",
+            "rates" => %{"SEK" => "11.5", "USD" => "1.15"}
+          }
+        )
+
+      :ok
+    end
+
+    test "converts between currencies for any role, reading only", %{viewer: viewer, tenant: t} do
+      assert {:ok, %{result: result}} =
+               run(
+                 :run_resource_calculation,
+                 %{
+                   resource: "finance.exchange_rate",
+                   calculation: "convert",
+                   input: %{"amount" => "100", "from" => "SEK", "to" => "USD"}
+                 },
+                 viewer,
+                 t
+               )
+
+      assert %{result: "10.00", rate_date: "2026-11-24", via: "EUR", from: "SEK"} = result
+    end
+
+    test "answers a historic rate and a period's rates", %{viewer: viewer, tenant: t} do
+      calc = fn calculation, input ->
+        run(
+          :run_resource_calculation,
+          %{resource: "finance.exchange_rate", calculation: calculation, input: input},
+          viewer,
+          t
+        )
+      end
+
+      assert {:ok, %{result: %{rate: "11.5", rate_date: "2026-11-24", via: nil}}} =
+               calc.("rate", %{"from" => "EUR", "to" => "SEK", "date" => "2026-11-25"})
+
+      assert {:ok, %{result: %{rates: [%{rate_date: "2026-11-24", rate: "0.1", via: "EUR"}]}}} =
+               calc.("history", %{
+                 "from" => "SEK",
+                 "to" => "USD",
+                 "since" => "2026-11-01",
+                 "until" => "2026-11-30"
+               })
+    end
+
+    test "names what is wrong", %{viewer: viewer, tenant: t} do
+      calc = fn resource, calculation, input ->
+        error_text(
+          run(
+            :run_resource_calculation,
+            %{resource: resource, calculation: calculation, input: input},
+            viewer,
+            t
+          )
+        )
+      end
+
+      assert calc.("finance.exchange_rate", "convert", %{
+               "amount" => "1",
+               "from" => "SEK",
+               "to" => "GBP"
+             }) =~
+               "there is no currency GBP"
+
+      assert calc.("finance.exchange_rate", "convert", %{"from" => "SEK", "to" => "USD"}) =~
+               "amount"
+
+      assert calc.("finance.exchange_rate", "record_rates", %{}) =~
+               "not_exposed: finance.exchange_rate has no calculation \"record_rates\" open to MCP (calculations: convert, rate, history)"
+
+      assert calc.("finance.currency", "convert", %{}) =~
+               "not_exposed: finance.currency has no calculation \"convert\" open to MCP (calculations: none)"
+
+      assert calc.("finance.nope", "convert", %{}) =~ "unknown_resource"
+    end
+  end
+
   describe "the licence" do
     test "reads and writes are refused, and the tools hidden, without :resources", %{
       admin: admin,
@@ -362,6 +458,72 @@ defmodule AlterneraProxy.Mcp.ResourceToolsTest do
     test "the tools are listed while it is on" do
       tools = [:list_tests | ResourceTools.tools()]
       assert McpNormalizeInput.available_tools(tools) == tools
+    end
+  end
+
+  describe "references by code" do
+    test "a rate is described, written, queried and listed with currency codes", %{
+      admin: admin,
+      viewer: viewer,
+      tenant: t
+    } do
+      for code <- ~w(EUR SEK USD), do: currency(admin, t, code, code)
+
+      {:ok, resources} = run(:list_resources, %{}, viewer, t)
+      rates = Enum.find(resources, &(&1.name == "finance.exchange_rate"))
+      names = Enum.map(rates.fields, & &1.name)
+      assert "base_currency_code" in names
+      refute "base_currency_id" in names
+
+      assert %{type: "string", required: true} =
+               Enum.find(rates.fields, &(&1.name == "quote_currency_code"))
+
+      fields = %{
+        "base_currency_code" => "EUR",
+        "quote_currency_code" => "SEK",
+        "rate" => "11.4",
+        "rate_date" => "2026-11-24"
+      }
+
+      assert {:ok, %{id: id, base_currency_code: "EUR", quote_currency_code: "SEK"} = created} =
+               run(
+                 :create_resource_record,
+                 %{resource: "finance.exchange_rate", fields: fields},
+                 admin,
+                 t
+               )
+
+      refute Map.has_key?(created, :base_currency_id)
+
+      assert {:ok, %{quote_currency_code: "USD"}} =
+               run(
+                 :update_resource_record,
+                 %{
+                   resource: "finance.exchange_rate",
+                   id: id,
+                   fields: %{"quote_currency_code" => "USD"}
+                 },
+                 admin,
+                 t
+               )
+
+      assert {:ok, %{records: [%{id: ^id}], count: 1}} =
+               run(
+                 :query_resource_records,
+                 %{resource: "finance.exchange_rate", filter: %{"quote_currency_code" => "USD"}},
+                 viewer,
+                 t
+               )
+
+      assert {:ok, %{changes: [update | _]}} =
+               run(
+                 :list_resource_changes,
+                 %{resource: "finance.exchange_rate", id: id},
+                 viewer,
+                 t
+               )
+
+      assert update.changes == %{"quote_currency_code" => %{from: "SEK", to: "USD"}}
     end
   end
 

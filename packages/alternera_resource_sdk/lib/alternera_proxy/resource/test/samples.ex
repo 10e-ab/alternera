@@ -10,6 +10,11 @@ defmodule AlterneraProxy.Resource.Test.Samples do
   of resource module to the attributes that override the generated ones:
 
       Samples.create!(Finance.Currency, tenant, actor, %{Finance.Currency => %{code: "SEK"}})
+
+  A sample may also be a function of no arguments that returns the map,
+  called for each record: a resource with two required references to the
+  same parent needs two parents, and a parent with a unique attribute then
+  needs a new value each time.
   """
 
   alias AlterneraProxy.Resource.Verifiers.Expose
@@ -19,7 +24,7 @@ defmodule AlterneraProxy.Resource.Test.Samples do
   @spec input(module(), map()) :: map()
   def input(resource, samples \\ %{}) do
     action = Expose.primary_action(resource, :create)
-    sample = Map.get(samples, resource, %{})
+    sample = sample(samples, resource)
     parents = parent_attributes(resource)
 
     generated =
@@ -66,13 +71,22 @@ defmodule AlterneraProxy.Resource.Test.Samples do
       for rel <- ResourceInfo.relationships(resource),
           rel.type == :belongs_to,
           not rel.allow_nil?,
-          not Map.has_key?(Map.get(samples, resource, %{}), rel.source_attribute),
+          not Map.has_key?(sample(samples, resource), rel.source_attribute),
           into: %{} do
         parent = create!(rel.destination, tenant, actor, samples, depth + 1)
         {rel.source_attribute, Map.fetch!(parent, rel.destination_attribute)}
       end
 
     Map.merge(input(resource, samples), parents)
+  end
+
+  @doc "The sample attributes for `resource` in `samples`: the map, or what its function returns."
+  @spec sample(map(), module()) :: map()
+  def sample(samples, resource) do
+    case Map.get(samples, resource, %{}) do
+      fun when is_function(fun, 0) -> fun.()
+      map -> map
+    end
   end
 
   defp parent_attributes(resource) do

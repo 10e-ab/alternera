@@ -364,6 +364,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :update_resource_record,
     :delete_resource_record,
     :list_resource_changes,
+    :run_resource_calculation,
     :create_variable,
     :update_variable,
     :delete_variable,
@@ -621,6 +622,40 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   # not into the lists above, so this module does not recompile with every
   # plugin.
   defp plugin(access), do: PluginTools.names(access)
+
+  # The verbs of the tools that only read: everything else may write.
+  @read_prefixes ~w(list_ get_ search_ query_ check_ describe_ lint_ grep_ explain_ preview_
+                    find_ export_ format_ compare_ validate_ match_ fetch_ infer_ focus_ join_
+                    leave_ propose_ pipeline_test_history)
+
+  # Tools named like a read that store something a page shows: the pending
+  # updates a staleness check finds, the token state a forced fetch leaves.
+  @writes_named_as_reads ~w(check_pipeline_test_staleness fetch_auth_profile_token)
+  # And the other way round: a resource calculation reads the records and
+  # changes nothing (`Mcp.ResourceTools` runs only read-only actions).
+  @reads_named_as_writes ~w(run_resource_calculation)
+
+  @doc """
+  Whether the tool `name` may change what a page shows: any tool but the
+  ones that only read (`list_`, `get_`, `search_` and the like). `name` may
+  carry the MCP server's prefix (`mcp__alternera__create_pipeline`). The
+  assistant's sidebar refreshes the page after a turn that ran one
+  (`AlterneraProxyWeb.Live.Hooks.AssistantHook`); a tool wrongly taken for a
+  write only costs a refresh.
+  """
+  @spec write_tool?(String.t() | atom() | nil) :: boolean()
+  def write_tool?(nil), do: false
+  def write_tool?(name) when is_atom(name), do: write_tool?(Atom.to_string(name))
+
+  def write_tool?(name) when is_binary(name) do
+    tool = name |> String.split("__") |> List.last()
+
+    tool in @writes_named_as_reads or
+      (tool not in Enum.map(@own_tools, &Atom.to_string/1) and
+         tool not in @reads_named_as_writes and
+         String.match?(tool, ~r/^[a-z][a-z0-9_]*$/) and
+         not String.starts_with?(tool, @read_prefixes))
+  end
 
   @doc "Tools that read recorded traffic or make a live upstream call."
   @spec traffic_tools() :: [atom()]

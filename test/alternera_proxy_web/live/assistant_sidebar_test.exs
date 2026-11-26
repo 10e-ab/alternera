@@ -28,6 +28,8 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.FakeAgent
+  alias AlterneraProxy.Search.QueryHelper
+  alias AlterneraProxy.Search.SavedSearch
   alias AlterneraProxy.SystemSettings
 
   @sidebar "#assistant-sidebar"
@@ -426,6 +428,117 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       view |> element("#assistant-show-tools") |> render_click()
       eventually(view, "#assistant-transcript [data-kind='tool_call']")
       assert Ash.get!(User, ctx.admin.id, authorize?: false).assistant_show_tools
+    end
+
+    for {fixture, wrote?} <- [{"tool_call", false}, {"write_call", true}] do
+      test "a turn that ran #{fixture} #{if wrote?, do: "refreshes", else: "leaves"} the page at its end",
+           ctx do
+        {:ok, listener} =
+          start_supervised(
+            {Bandit, plug: AlterneraProxyWeb.Endpoint, port: 0, ip: :loopback, startup_log: false}
+          )
+
+        {:ok, {_ip, port}} = ThousandIsland.listener_info(listener)
+        put_env(:assistant_mcp_url, "http://127.0.0.1:#{port}/mcp")
+
+        Phoenix.PubSub.subscribe(
+          AlterneraProxy.PubSub,
+          ConversationServer.user_topic(ctx.admin.id)
+        )
+
+        # `PipelinesLive` has no `assistant_refresh/1`: the browser mounts it again.
+        conversation_with_server(ctx, unquote(fixture))
+        {:ok, view, _html} = live(ctx.conn, ~p"/pipelines")
+        render_async(view, 5_000)
+        send_message(view, "go")
+        assert %{kind: :result} = await_turn()
+        _ = render(view)
+
+        if unquote(wrote?) do
+          # The write really ran (the fake agent calls the proxy's MCP).
+          assert_receive {:assistant_wrote, tenant_id}, 2_000
+          assert tenant_id == ctx.tenant.id
+          assert_push_event(view, "assistant:refresh", %{}, 2_000)
+
+          assert [%{name: "Fixture search"}] =
+                   Ash.read!(AlterneraProxy.Search.SavedSearch,
+                     authorize?: false,
+                     tenant: ctx.tenant.id
+                   )
+        else
+          refute_receive {:assistant_wrote, _}, 300
+          refute_push_event(view, "assistant:refresh", %{})
+        end
+      end
+    end
+
+    test "a write in another tenant does not refresh the page", ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/pipelines")
+      render_async(view, 5_000)
+
+      Phoenix.PubSub.broadcast(
+        AlterneraProxy.PubSub,
+        ConversationServer.user_topic(ctx.admin.id),
+        {:assistant_wrote, Ecto.UUID.generate()}
+      )
+
+      _ = render(view)
+      refute_push_event(view, "assistant:refresh", %{})
+    end
+
+    test "a page with assistant_refresh/1 refreshes itself: Search loads the search written",
+         ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      # Saved while the page is open, as the assistant's tool would.
+      {:ok, saved} =
+        SavedSearch.create(
+          %{
+            name: "Saved by the assistant",
+            query_structure: QueryHelper.default_query(),
+            search_mode: "advanced",
+            search_type: "http",
+            tenant_id: ctx.tenant.id,
+            user_id: ctx.admin.id
+          },
+          actor: ctx.admin,
+          tenant: ctx.tenant.id
+        )
+
+      wrote = fn ->
+        Phoenix.PubSub.broadcast(
+          AlterneraProxy.PubSub,
+          ConversationServer.user_topic(ctx.admin.id),
+          {:assistant_wrote, ctx.tenant.id}
+        )
+
+        _ = render(view)
+        :sys.get_state(view.pid).socket.assigns
+      end
+
+      assigns = wrote.()
+      refute_push_event(view, "assistant:refresh", %{})
+      assert saved.id in Enum.map(assigns.saved_searches, & &1.id)
+      assert assigns.current_saved_search.id == saved.id
+
+      # A later turn changes it: the page loads its new conditions.
+      query = %{
+        "type" => "group",
+        "operator" => "AND",
+        "conditions" => [
+          %{"type" => "condition", "field" => "method", "operator" => "equals", "value" => "GET"}
+        ]
+      }
+
+      {:ok, _} =
+        SavedSearch.update(saved, %{query_structure: query},
+          actor: ctx.admin,
+          tenant: ctx.tenant.id
+        )
+
+      assigns = wrote.()
+      assert assigns.query_structure["conditions"] |> hd() |> Map.get("field") == "method"
     end
 
     test "a tool call card shows the input the agent sent, folded", ctx do

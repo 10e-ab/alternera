@@ -97,6 +97,18 @@ defmodule AlterneraProxy.Plugin.Test do
   end
 
   @doc """
+  Sets the resource actions the calling process runs through
+  `AlterneraProxy.Plugin.Host.resource_run/5`: a map of resource name to a
+  map of action name to a function of the input that answers what the host
+  would, e.g. `%{"finance.exchange_rate" => %{"convert" => fn _ -> {:ok, %{"result" => "8.75"}} end}}`.
+  """
+  @spec stub_resource_actions(%{String.t() => %{String.t() => (map() -> term())}}) :: :ok
+  def stub_resource_actions(actions) when is_map(actions) do
+    TestHost.put_resource_actions(actions)
+    :ok
+  end
+
+  @doc """
   Marks store `name` of `tenant` secret in the calling process, for
   `Plugin.Provisional.Store.secret?/2`.
   """

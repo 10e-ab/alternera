@@ -1551,9 +1551,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
 
     #### Step ids and descriptions
     "id" identifies the node in its pipeline ("plugin" is the plugin id).
-    It is optional: a slug of lowercase letters, digits and "-", starting
-    with a letter or digit, at most #{Step.max_id_length()} characters, unique across all
-    the sections and On error. A node without one gets "<plugin>-<n>" (or "choice-<n>",
+    It is optional: letters, digits, "-" and "_", starting with a letter
+    or digit, at most #{Step.max_id_length()} characters, unique regardless of case across
+    all the sections and On error (no "." or space: an id stands in
+    ${steps.<id>.<output>}). A node without one gets "<plugin>-<n>" (or "choice-<n>",
     "try-<n>"), n the smallest number not already used ("rewrite-1",
     "transform-1", "transform-2"); a step without an id identical to a
     stored step keeps that step's id. A step id is kept when steps move

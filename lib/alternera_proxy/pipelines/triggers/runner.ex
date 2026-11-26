@@ -1373,7 +1373,12 @@ defmodule AlterneraProxy.Pipelines.Triggers.Runner do
     )
   end
 
-  defp resolve(trigger),
+  defp resolve(trigger), do: resolve_notice(trigger)
+
+  @doc false
+  # Resolves the trigger's "Trigger failing" notice; a run of a trigger
+  # that is off ends a stretch too (`Triggers.run_now/1`).
+  def resolve_notice(trigger),
     do: SystemNotifications.resolve(reference(trigger), tenant_id: trigger.tenant_id)
 
   defp reference(trigger), do: "pipeline_trigger_failing:" <> trigger.id

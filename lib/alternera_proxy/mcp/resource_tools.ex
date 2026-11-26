@@ -1,9 +1,11 @@
 defmodule AlterneraProxy.Mcp.ResourceTools do
   @moduledoc """
-  Seven generic MCP tools over the hosted resources (spec 069, R9): list what
+  Eight generic MCP tools over the hosted resources (spec 069, R9): list what
   exists, then query, get, create, update and delete records of any resource
-  by its name `"<package>.<resource>"`, and read what changed in them
-  (`list_resource_changes`, from the resource's paper trail).
+  by its name `"<package>.<resource>"`, read what changed in them
+  (`list_resource_changes`, from the resource's paper trail) and run a
+  resource's calculations (`run_resource_calculation`: a generic action the
+  resource lists in `read_only_actions`, such as a currency conversion).
 
   The tools are generic on purpose: a tool per resource would change the tool
   list, and every assistant's prompt, with each package. Every call runs
@@ -12,7 +14,10 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
 
   A call is refused with `not_exposed` when the resource's `expose mcp:` does
   not list the action the tool runs (query and get: the primary read action,
-  create, update and delete: the primary create, update and destroy action).
+  create, update and delete: the primary create, update and destroy action;
+  a calculation: the action itself). A generic action that writes is never
+  run here, exposed or not: a calculation changes nothing, so the tool
+  needs no permission card.
   The errors are strings that start with a code: `unknown_resource`,
   `not_exposed`, `not_found`, `invalid`, `restricted`, `forbidden`.
   """
@@ -20,6 +25,7 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
   use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias AlterneraProxy.Mcp.ErrorLog
+  alias AlterneraProxy.Resource.Info, as: ResourceSdkInfo
   alias AlterneraProxy.Resource.Verifiers.Expose
   alias AlterneraProxy.Resources.Records
   alias AlterneraProxy.Resources.Registry
@@ -37,13 +43,14 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
     :create_resource_record,
     :update_resource_record,
     :delete_resource_record,
-    :list_resource_changes
+    :list_resource_changes,
+    :run_resource_calculation
   ]
 
   # Snapshot keys that are not the record's own fields.
   @ignored_fields ~w(id tenant_id inserted_at updated_at)
 
-  @doc "The names of the seven tools."
+  @doc "The names of the eight tools."
   @spec tools() :: [atom()]
   def tools, do: @tools
 
@@ -55,8 +62,9 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
       "<package>.<resource>" you pass as `resource` to the other resource tools), `label`,
       `description`, `lookup_key` (the field that identifies a record in words, or null),
       `fields` (each with `name`, `type`, `required` and, for a fixed set of values, `one_of`)
-      and `mcp_actions` (the actions the resource exposes over MCP: `read` allows query and
-      get, `create`, `update` and `destroy` the matching tools). Start here.
+      `mcp_actions` (the actions the resource exposes over MCP: `read` allows query and
+      get, `create`, `update` and `destroy` the matching tools) and `calculations` (each with
+      `name`, `description` and `arguments`, run with run_resource_calculation). Start here.
       """
 
       run fn _input, context -> list_resources(context) end
@@ -183,6 +191,31 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
       run fn input, context -> delete_record(input.arguments, context) end
     end
 
+    action :run_resource_calculation, :map do
+      description """
+      Run a resource's calculation, one of the `calculations` list_resources names (a currency
+      conversion, a unit conversion), with `input`, argument name to value (decimals and dates
+      as strings). It reads the tenant's records and changes nothing. Returns `{"result": …}`,
+      what the calculation answers, or `invalid` with what is wrong.
+      """
+
+      argument :resource, :string do
+        allow_nil? false
+        description ~s|The resource name, "<package>.<resource>"|
+      end
+
+      argument :calculation, :string do
+        allow_nil? false
+        description "The calculation's name, from list_resources"
+      end
+
+      argument :input, :map do
+        description ~s|Argument name to value, e.g. {"amount": "100", "from": "SEK", "to": "EUR"}|
+      end
+
+      run fn input, context -> run_calculation(input.arguments, context) end
+    end
+
     action :list_resource_changes, :map do
       description """
       What changed in a resource's records, newest first, from its history: each change has
@@ -222,7 +255,8 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
              :list_resources,
              :query_resource_records,
              :get_resource_record,
-             :list_resource_changes
+             :list_resource_changes,
+             :run_resource_calculation
            ]) do
       forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :resources}
 
@@ -253,8 +287,37 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
       label: entry.label,
       description: entry.description,
       lookup_key: entry.lookup_key && to_string(entry.lookup_key),
-      fields: entry.module |> ResourceInfo.public_attributes() |> Enum.map(&field/1),
-      mcp_actions: entry.expose.mcp |> Enum.map(&to_string/1)
+      fields: entry |> Records.external_fields() |> Enum.map(&field/1),
+      mcp_actions: entry.expose.mcp |> Enum.map(&to_string/1),
+      calculations: Enum.map(calculation_actions(entry), &calculation/1)
+    }
+  end
+
+  # The read-only generic actions the resource exposes over MCP.
+  defp calculation_actions(entry) do
+    read_only = ResourceSdkInfo.read_only_actions(entry.module)
+
+    for name <- entry.expose.mcp,
+        name in read_only,
+        %{type: :action} = action <- [ResourceInfo.action(entry.module, name)],
+        do: action
+  end
+
+  defp calculation(action) do
+    %{
+      name: to_string(action.name),
+      description: action.description,
+      arguments:
+        for argument <- action.arguments,
+            argument.public?,
+            argument.name != :tenant_id do
+          %{
+            name: to_string(argument.name),
+            type: type_name(argument.type),
+            required: not argument.allow_nil? and is_nil(argument.default),
+            description: argument.description
+          }
+        end
     }
   end
 
@@ -313,6 +376,30 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
     end
   end
 
+  # -- calculations -----------------------------------------------------------
+
+  defp run_calculation(args, context) do
+    with {:ok, ctx} <- ctx(context),
+         {:ok, entry} <- Registry.get(args.resource) |> known(args.resource),
+         {:ok, action} <- find_calculation(entry, args.calculation),
+         {:ok, result} <-
+           Records.run_action(entry, ctx, action.name, stringify_keys(args[:input] || %{})) do
+      {:ok, %{result: json(result)}}
+    else
+      {:error, error} -> failure("calculation", args, error)
+    end
+  end
+
+  defp known(nil, name), do: {:error, {:unknown_resource, name}}
+  defp known(entry, _name), do: {:ok, entry}
+
+  defp find_calculation(entry, name) do
+    case Enum.find(calculation_actions(entry), &(to_string(&1.name) == name)) do
+      nil -> {:error, {:no_calculation, entry.name, name, calculation_actions(entry)}}
+      action -> {:ok, action}
+    end
+  end
+
   # -- history ----------------------------------------------------------------
 
   defp list_changes(args, context) do
@@ -323,9 +410,11 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
          limit = min(args[:limit] || 50, @max_limit),
          {:ok, versions, count} <-
            Records.changes(entry, ctx, record_ids: ids, since: since, limit: limit),
-         {:ok, history} <- predecessors(entry, ctx, versions) do
+         {:ok, history} <- predecessors(entry, ctx, versions),
+         {:ok, references} <- reference_names(entry, ctx, Enum.concat(Map.values(history))) do
       labels = actor_labels(versions)
       fields = entry.module |> ResourceInfo.public_attributes() |> Enum.map(&to_string(&1.name))
+      fields = {fields, references}
 
       {:ok,
        %{
@@ -420,13 +509,47 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
 
   defp snapshot(nil, _fields), do: %{}
 
-  defp snapshot(version, fields) do
+  defp snapshot(version, {fields, references}) do
     for {key, value} <- version.changes || %{},
         key = to_string(key),
         key in fields,
         key not in @ignored_fields,
         into: %{},
-        do: {key, value}
+        do: named(references, key, value)
+  end
+
+  # A reference stored as an id is shown, as everywhere outside the proxy,
+  # by its field (`base_currency_code`) and the key of the record it names;
+  # an id whose record is gone stays an id.
+  defp named(references, key, value) do
+    case Map.get(references, key) do
+      nil -> {key, value}
+      {field, keys} -> {field, Map.get(keys, value, value)}
+    end
+  end
+
+  # For each reference by key: its attribute → `{field, %{id => key}}` over
+  # the ids the versions name.
+  defp reference_names(entry, ctx, versions) do
+    entry.module
+    |> AlterneraProxy.Resource.Info.reference_keys()
+    |> Enum.reduce_while({:ok, %{}}, fn reference, {:ok, acc} ->
+      attribute = to_string(reference.attribute)
+
+      ids =
+        versions
+        |> Enum.map(&Map.get(&1.changes || %{}, attribute))
+        |> Enum.reject(&is_nil/1)
+        |> Enum.uniq()
+
+      destination = Enum.find(Registry.all(), &(&1.module == reference.destination))
+
+      case destination && Records.keys(destination, ctx, ids) do
+        nil -> {:cont, {:ok, acc}}
+        {:ok, keys} -> {:cont, {:ok, Map.put(acc, attribute, {to_string(reference.field), keys})}}
+        {:error, _logged} = error -> {:halt, error}
+      end
+    end)
   end
 
   defp diff(from, to) do
@@ -466,7 +589,8 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
   defp create_record(args, context) do
     with {:ok, ctx} <- ctx(context),
          {:ok, entry} <- exposed(args.resource, :create),
-         {:ok, record} <- Records.create(entry, ctx, stringify_keys(args.fields)) do
+         {:ok, record} <- Records.create(entry, ctx, stringify_keys(args.fields)),
+         {:ok, record} <- Records.load_reference_keys(entry, ctx, record) do
       {:ok, record(entry, record)}
     else
       {:error, error} -> failure("create", args, error)
@@ -478,7 +602,8 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
          {:ok, entry} <- exposed(args.resource, :update),
          {:ok, ref} <- record_ref(args),
          {:ok, record} <- Records.get(entry, ctx, ref),
-         {:ok, updated} <- Records.update(entry, ctx, record, stringify_keys(args.fields)) do
+         {:ok, updated} <- Records.update(entry, ctx, record, stringify_keys(args.fields)),
+         {:ok, updated} <- Records.load_reference_keys(entry, ctx, updated) do
       {:ok, record(entry, updated)}
     else
       {:error, error} -> failure("update", args, error)
@@ -557,12 +682,11 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
 
   defp stringify_keys(map) when is_map(map), do: Map.new(map, fn {k, v} -> {to_string(k), v} end)
 
-  # The primary key and the public attributes, as JSON-safe values.
+  # The primary key and the external fields (a reference by its key), as
+  # JSON-safe values.
   defp record(entry, record) do
     pk = ResourceInfo.primary_key(entry.module)
-
-    names =
-      Enum.uniq(pk ++ Enum.map(ResourceInfo.public_attributes(entry.module), & &1.name))
+    names = Enum.uniq(pk ++ Enum.map(Records.external_fields(entry), & &1.name))
 
     Map.new(names, fn name -> {name, json(Map.get(record, name))} end)
   end
@@ -622,6 +746,14 @@ defmodule AlterneraProxy.Mcp.ResourceTools do
     {:warning,
      "not_exposed: #{name} does not expose #{what} over MCP " <>
        "(exposed: #{Enum.map_join(mcp, ", ", &to_string/1)})"}
+  end
+
+  defp explain({:no_calculation, resource, name, known}, _args) do
+    names = Enum.map_join(known, ", ", &to_string(&1.name))
+
+    {:warning,
+     "not_exposed: #{resource} has no calculation #{inspect(name)} open to MCP " <>
+       "(calculations: #{if names == "", do: "none", else: names})"}
   end
 
   defp explain({:referenced, referenced}, _args) do

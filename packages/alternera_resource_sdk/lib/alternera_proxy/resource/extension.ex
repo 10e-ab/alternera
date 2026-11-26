@@ -8,9 +8,14 @@ defmodule AlterneraProxy.Resource.Extension do
 
   @expose_schema [
     api: [
-      type: {:list, {:in, [:index, :get, :post, :patch, :delete]}},
+      type: {:list, :atom},
       default: [],
-      doc: "The JSON:API routes the proxy serves for the resource's primary actions."
+      doc:
+        "The JSON:API routes the proxy serves: `:index`, `:get`, `:post`, `:patch` and " <>
+          "`:delete` for the primary actions, and the name of a generic action (one declared " <>
+          "with `action :name, type`) for a route that runs it, `GET <base>/<name>` with its " <>
+          "arguments in the query string when it is listed in `read_only_actions`, else " <>
+          "`POST <base>/<name>`."
     ],
     mcp: [
       type: {:list, :atom},
@@ -135,7 +140,14 @@ defmodule AlterneraProxy.Resource.Extension do
       module: [type: :atom, required: true],
       icon: [type: :string],
       description: [type: :string, required: true],
-      limit: [type: :pos_integer, default: 500, doc: "The most records the view is given."]
+      limit: [type: :pos_integer, default: 500, doc: "The most records the view is given."],
+      reads_own: [
+        type: :boolean,
+        default: false,
+        doc:
+          "The view reads what it shows itself and uses the records it is given only to " <>
+            "pick what to show, so the host does not say they were cut at `limit`."
+      ]
     ]
   }
 
@@ -202,6 +214,14 @@ defmodule AlterneraProxy.Resource.Extension do
         default: [],
         doc: "What the proxy exposes beyond its UI. Nothing is exposed unless listed."
       ],
+      read_only_actions: [
+        type: {:list, :atom},
+        default: [],
+        doc:
+          "Generic actions that change nothing (a calculation, a lookup): any role in the " <>
+            "tenant may run them, as it may read, and the API serves them as a GET. Any other " <>
+            "generic action needs the role that writes."
+      ],
       screen: [
         type: :atom,
         doc: "A LiveComponent shown in place of the generated page; the same as `ui`'s `screen`."
@@ -219,6 +239,7 @@ defmodule AlterneraProxy.Resource.Extension do
   use Spark.Dsl.Extension,
     sections: [@section],
     transformers: [
+      AlterneraProxy.Resource.Transformers.AddReferenceKeys,
       AlterneraProxy.Resource.Transformers.AddJsonApi,
       AlterneraProxy.Resource.Transformers.AddCacheChange,
       AlterneraProxy.Resource.Transformers.AddTenantReferences

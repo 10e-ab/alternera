@@ -322,7 +322,12 @@ A trigger that is off has no runner: its one run starts on this node,
 under `AlterneraProxy.TaskSupervisor`. No `max_parallel` bounds it, so the
 task holds `{:run_once, id}` in the triggers' registry while it runs and
 a second Run now meanwhile is refused. `State.flush/5` writes its result
-as a runner's, keeping the runs-in-row counts the state holds.
+as a runner's, and counts it as `Runner` counts a run: a failed run adds
+one to `failures_in_row`, a done or empty one sets it to 0 and resolves
+the "Trigger failing" notice when the count had reached
+`notify_after_failures`. It raises no notice of its own and sets no
+backoff, since nothing runs after it; `message_failures_in_row` stays as
+the state holds it.
 It refuses a source trigger, which runs when a message arrives, and a
 consumer's runner ignores the cast.
 

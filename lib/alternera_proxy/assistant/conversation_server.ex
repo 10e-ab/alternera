@@ -140,6 +140,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Assistant.PipelineSaveCard
   alias AlterneraProxy.Assistant.Recording
   alias AlterneraProxy.Assistant.TenantConfig
+  alias AlterneraProxy.Assistant.ToolScope
   alias AlterneraProxy.Assistant.Turn
   alias AlterneraProxy.Editing.ClientToken
   alias AlterneraProxy.Editing.Kind
@@ -163,6 +164,15 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   def start_link(opts) do
     GenServer.start_link(__MODULE__, opts, name: Keyword.fetch!(opts, :name))
   end
+
+  @doc """
+  The PubSub topic that hears `{:assistant_wrote, tenant_id}` when a turn of
+  one of `user_id`'s conversations finishes after a tool that may write
+  (`ToolScope.write_tool?/1`) ran without an error. The user's pages
+  (`AssistantHook`) and Workbench subscribe, so what they show follows.
+  """
+  @spec user_topic(String.t()) :: String.t()
+  def user_topic(user_id), do: "assistant:writes:#{user_id}"
 
   @doc "The PubSub topic a conversation's events go to."
   @spec topic(String.t()) :: String.t()
@@ -954,6 +964,10 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
             resume?: resume?,
             streamed: [],
             tools: %{},
+            # A tool that may write finished without an error
+            # (`ToolScope.write_tool?/1`): the turn's end says so on the
+            # user's topic (`user_topic/1`).
+            wrote?: false,
             draft_calls: %{},
             model: nil,
             context_window: nil,
@@ -1421,6 +1435,12 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
           case Message.finish_tool(row, attrs, actor: SystemActor.new()) do
             {:ok, row} ->
               broadcast(state, {:message_updated, state.turn.id, row})
+
+              state =
+                if not result.is_error and ToolScope.write_tool?(row.tool_name),
+                  do: put_in(state.turn.wrote?, true),
+                  else: state
+
               put_in(state.turn.tools[result.tool_use_id], row)
 
             {:error, error} ->
@@ -1619,6 +1639,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       end
 
     broadcast(state, {:turn_finished, turn.id, row})
+    if Map.get(turn, :wrote?), do: announce_write(state)
     state = schedule_idle(%{state | turn: nil})
 
     cond do
@@ -2330,6 +2351,16 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   end
 
   # --- Helpers -------------------------------------------------------------
+
+  # Every page and Workbench of the conversation's user, in any browser
+  # tab, hears that a turn changed something (`user_topic/1`).
+  defp announce_write(state) do
+    Phoenix.PubSub.broadcast(
+      AlterneraProxy.PubSub,
+      user_topic(state.conversation.user_id),
+      {:assistant_wrote, state.conversation.tenant_id}
+    )
+  end
 
   defp broadcast(state, event) do
     Phoenix.PubSub.broadcast(

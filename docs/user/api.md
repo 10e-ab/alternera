@@ -391,7 +391,11 @@ resources whose definition exposes them; the
 [JSON:API reference](reference-json-api.md) lists the routes this
 installation has. A record's type is `<package>.<resource>`
 (`finance.currency`), and its attributes are the resource's own, without
-the tenant.
+the tenant. A record that refers to another one names it by that
+record's key, never by its internal id: an exchange rate has
+`base_currency_code` and `quote_currency_code` (`"EUR"`), which you send
+to create or change it and filter on (`filter[quote_currency_code]=SEK`).
+A key no record of the tenant has answers `400` on that attribute.
 
 - `GET` on the collection lists the records: `filter[code]=SEK`,
   `sort=-code`, and `page[limit]` (default 50, at most 200) with

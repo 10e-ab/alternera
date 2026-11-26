@@ -82,11 +82,11 @@ defmodule AlterneraProxy.Resources.Finance.UI.ConverterItem do
   def handle_event("reload", _params, socket) do
     case load(nil, socket.assigns.ctx) do
       {:ok, %{units: units}} ->
-        UI.flash(socket.assigns.ctx, :info, "Units read again: #{length(units)}")
+        UI.notify(socket.assigns.ctx, :info, "Units read again: #{length(units)}")
         {:noreply, socket |> assign(:units, units) |> compute()}
 
       {:error, message} ->
-        UI.flash(socket.assigns.ctx, :error, "The " <> message)
+        UI.notify(socket.assigns.ctx, :error, "The " <> message)
         {:noreply, socket}
     end
   end

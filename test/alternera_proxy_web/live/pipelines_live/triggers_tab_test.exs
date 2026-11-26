@@ -461,6 +461,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
       assert has_element?(view, "#pipelines-triggers-error-text", "licensed")
     end
 
+    test "the expanded row runs and edits the trigger as its menu does", ctx do
+      set_feature_flag(:workbench_enabled, true)
+      put_features(pipeline_triggers: false)
+      trigger = trigger!(ctx, %{enabled: true})
+      raise_module_level(AlterneraProxyWeb.PipelinesLive.TriggersTab, :none)
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      view |> element(row(trigger)) |> render_click()
+
+      view |> element("#pipelines-trigger-details-run-#{trigger.id}") |> render_click()
+      assert has_element?(view, "#pipelines-triggers-error-text", "licensed")
+
+      view |> element("#pipelines-trigger-details-edit-#{trigger.id}") |> render_click()
+      edit_key = TriggerItem.key(ctx.tenant.id, trigger.id)
+      assert_push_event(view, "workbench:open", %{item: ^edit_key})
+    end
+
     test "deletes a trigger", ctx do
       trigger = trigger!(ctx)
       {:ok, view, _html} = live(ctx.conn, @tab_path)
@@ -508,6 +525,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTabTest do
       refute has_element?(view, "#pipelines-triggers-new")
       refute has_element?(view, "#pipelines-trigger-menu-#{trigger.id}")
       assert has_element?(view, "#pipelines-trigger-enabled-#{trigger.id}[disabled]")
+
+      view |> element(row(trigger)) |> render_click()
+      assert has_element?(view, "#pipelines-trigger-details-#{trigger.id}")
+      refute has_element?(view, "#pipelines-trigger-details-run-#{trigger.id}")
+      refute has_element?(view, "#pipelines-trigger-details-edit-#{trigger.id}")
     end
   end
 

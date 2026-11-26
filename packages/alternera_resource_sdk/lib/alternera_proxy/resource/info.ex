@@ -120,9 +120,43 @@ defmodule AlterneraProxy.Resource.Info do
   @spec expose_api(module() | map()) :: [atom()]
   def expose_api(resource), do: Keyword.get(opt(resource, :expose, []) || [], :api, [])
 
+  @route_kinds [:index, :get, :post, :patch, :delete]
+
+  @doc "The JSON:API route kinds in `expose api:` (`:index`, `:get`, `:post`, `:patch`, `:delete`)."
+  @spec expose_routes(module() | map()) :: [atom()]
+  def expose_routes(resource), do: Enum.filter(expose_api(resource), &(&1 in @route_kinds))
+
+  @doc "The generic actions in `expose api:`, each served as a route of its own."
+  @spec expose_api_actions(module() | map()) :: [atom()]
+  def expose_api_actions(resource), do: Enum.reject(expose_api(resource), &(&1 in @route_kinds))
+
+  @doc "The generic actions that change nothing (`read_only_actions`)."
+  @spec read_only_actions(module() | map()) :: [atom()]
+  def read_only_actions(resource), do: opt(resource, :read_only_actions, []) || []
+
   @doc "The action names exposed to the MCP tools."
   @spec expose_mcp(module() | map()) :: [atom()]
   def expose_mcp(resource), do: Keyword.get(opt(resource, :expose, []) || [], :mcp, [])
+
+  @typedoc "A reference named by its destination's lookup key (`Transformers.AddReferenceKeys`)."
+  @type reference_key :: %{
+          relationship: atom(),
+          attribute: atom(),
+          destination: module(),
+          key: atom(),
+          field: atom(),
+          type: term(),
+          constraints: keyword()
+        }
+
+  @doc """
+  The `belongs_to` references whose destination has a lookup key, each
+  with `field`, the calculation and argument (`<relationship>_<key>`) that
+  name the record by that key outside the proxy in place of `attribute`.
+  """
+  @spec reference_keys(module()) :: [reference_key()]
+  def reference_keys(resource),
+    do: Spark.Dsl.Extension.get_persisted(resource, :alternera_reference_keys, [])
 
   defp opt(resource, name, default),
     do: Spark.Dsl.Extension.get_opt(resource, [:alternera_resource], name, default)

@@ -97,7 +97,7 @@ defmodule AlterneraProxy.Resource.UISample.Stocktake do
   @impl true
   def handle_action(:stocktake, :resource, %{note: note} = input, ctx) do
     # Asked from the action's task: the runner passes it on afterwards.
-    UI.flash(ctx, :info, "Counting #{note}")
+    UI.notify(ctx, :info, "Counting #{note}")
 
     if note == "fail",
       do: {:error, "The store is closed"},

@@ -23,10 +23,14 @@ defmodule AlterneraProxyWeb.UserDocsResourcePagesTest do
 
     assert [
              "currencies",
+             "exchange-rates",
+             "example-rates",
+             "updating-the-rates-every-day",
              "units-of-measure",
              "vat-codes",
              "finance-overview",
              "unit-converter",
+             "conversions-over-the-api-and-mcp",
              "in-pipelines",
              "reference" | _
            ] =

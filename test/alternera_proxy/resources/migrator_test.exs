@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Resources.MigratorTest do
 
     assert tables ==
              Enum.sort(
-               ~w(currencies currencies_versions units_of_measure
+               ~w(currencies currencies_versions exchange_rates exchange_rates_versions units_of_measure
                           units_of_measure_versions vat_codes vat_codes_versions schema_migrations)
              )
   end

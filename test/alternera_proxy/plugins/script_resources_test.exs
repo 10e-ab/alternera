@@ -33,7 +33,7 @@ defmodule AlterneraProxy.Plugins.ScriptResourcesTest do
     %{tenant: tenant.id}
   end
 
-  defp run(tenant, source) do
+  defp run(tenant, source, extra \\ %{}) do
     {:ok, opts} =
       ScriptStep.init(%{"direction" => "response", "language" => "lua", "source" => source})
 
@@ -46,8 +46,30 @@ defmodule AlterneraProxy.Plugins.ScriptResourcesTest do
       content_type: "application/json"
     }
 
+    context = Map.merge(context, extra)
+
     {result, _log} = with_log(fn -> ScriptStep.run("{}", opts, context, []) end)
     result
+  end
+
+  test "a reference is the code of the record it names", %{tenant: t} do
+    ctx = %{tenant_id: t, actor: %{system: true}}
+    units = Registry.get("finance.unit_of_measure")
+    {:ok, _} = Records.create(units, ctx, %{code: "G", name: "Gram"})
+
+    {:ok, _} =
+      Records.create(units, ctx, %{
+        code: "KG",
+        name: "Kilogram",
+        base_unit_code: "G",
+        factor: 1000
+      })
+
+    assert {:ok, "G nil", _summary} =
+             run(
+               t,
+               ~s|local u = resources.get("finance.unit_of_measure", "KG") return u.base_unit_code .. " " .. tostring(u.base_unit_id)|
+             )
   end
 
   test "a hit is a table of the record", %{tenant: t} do
@@ -82,5 +104,92 @@ defmodule AlterneraProxy.Plugins.ScriptResourcesTest do
 
     assert {:error, :unlicensed} =
              PluginHost.resource_get(t, "finance.vat_code", "SE25")
+  end
+
+  describe "resources.run" do
+    setup %{tenant: t} do
+      admin = create_user(%{})
+      create_membership(admin, %{id: t}, "tenant_admin")
+      ctx = %{tenant_id: t, actor: admin}
+
+      for code <- ~w(EUR SEK USD),
+          do:
+            {:ok, _} =
+              Records.create(Registry.get("finance.currency"), ctx, %{code: code, name: code})
+
+      :ok
+    end
+
+    test "stores a day's rates and converts at them", %{tenant: t} do
+      assert {:ok, "2 0", _summary} =
+               run(t, """
+               local r = resources.run("finance.exchange_rate", "record_rates",
+                 {base = "EUR", date = "2026-11-24", rates = {SEK = "11.5", USD = "1.15"}})
+               return r.stored .. " " .. #r.skipped
+               """)
+
+      assert {:ok, "10.00 EUR", _summary} =
+               run(t, """
+               local c = resources.run("finance.exchange_rate", "convert",
+                 {amount = "100", from = "SEK", to = "USD", date = "2026-11-25"})
+               return c.result .. " " .. c.via
+               """)
+    end
+
+    test "a dry run stores nothing: a write answers nil, a read-only action runs",
+         %{tenant: t} do
+      rates = Registry.get("finance.exchange_rate")
+
+      assert {:ok, "not run", _summary} =
+               run(
+                 t,
+                 """
+                 local r = resources.run("finance.exchange_rate", "record_rates",
+                   {base = "EUR", date = "2026-11-24", rates = {SEK = "11.5"}})
+                 if r == nil then return "not run" end
+                 return "stored"
+                 """,
+                 %{dry_run?: true}
+               )
+
+      assert {:ok, %{count: 0}} = Records.list(rates, %{tenant_id: t, actor: %{system: true}})
+
+      {:ok, _stored} =
+        PluginHost.resource_run(
+          t,
+          "finance.exchange_rate",
+          "record_rates",
+          %{"base" => "EUR", "date" => "2026-11-24", "rates" => %{"SEK" => "11.5"}},
+          []
+        )
+
+      assert {:ok, "115.00", _summary} =
+               run(
+                 t,
+                 """
+                 return resources.run("finance.exchange_rate", "convert",
+                   {amount = "10", from = "EUR", to = "SEK", date = "2026-11-24"}).result
+                 """,
+                 %{dry_run?: true}
+               )
+    end
+
+    test "a refused input and a closed action fail with resource_error", %{tenant: t} do
+      assert {:error, "resource_error", message} =
+               run(
+                 t,
+                 ~s|return resources.run("finance.exchange_rate", "convert", {amount = "1", from = "SEK", to = "GBP"})|
+               )
+
+      assert message =~ "convert: "
+      assert message =~ "there is no currency GBP"
+
+      assert {:error, "resource_error", message} =
+               run(t, ~s|return resources.run("finance.exchange_rate", "create", {})|)
+
+      assert message =~
+               "finance.exchange_rate has no action create open to pipelines " <>
+                 "(open: record_rates, convert, rate, history)"
+    end
   end
 end

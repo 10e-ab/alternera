@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Resource.Transformers.AddJsonApi do
   use Spark.Dsl.Transformer
 
   alias AlterneraProxy.Resource.Info
+  alias AlterneraProxy.Resource.Transformers.AddReferenceKeys
   alias AlterneraProxy.Resource.Verifiers
   alias AlterneraProxy.Resource.Verifiers.Expose
   alias Spark.Dsl.Transformer
@@ -40,9 +41,10 @@ defmodule AlterneraProxy.Resource.Transformers.AddJsonApi do
 
   @impl true
   def transform(dsl) do
-    routes = Info.expose_api(dsl)
+    routes = Info.expose_routes(dsl)
+    actions = Info.expose_api_actions(dsl)
 
-    case {routes, Verifiers.identity(dsl)} do
+    case {routes ++ actions, Verifiers.identity(dsl)} do
       {[], _} ->
         {:ok, dsl}
 
@@ -50,7 +52,7 @@ defmodule AlterneraProxy.Resource.Transformers.AddJsonApi do
       {_, nil} ->
         {:ok, dsl}
 
-      {routes, %{package_id: package, resource_id: id}} ->
+      {_exposed, %{package_id: package, resource_id: id}} ->
         dsl =
           dsl
           |> Transformer.set_option([:json_api], :type, "#{package}.#{id}")
@@ -59,21 +61,74 @@ defmodule AlterneraProxy.Resource.Transformers.AddJsonApi do
             :base,
             "/tenants/:tenant_id/resources/#{package}/#{id}"
           )
+          |> name_references_by_key()
 
         dsl = add_read_action(dsl)
-        {:ok, Enum.reduce(routes, dsl, &add_route/2)}
+        dsl = Enum.reduce(routes, dsl, &add_route/2)
+        read_only = Info.read_only_actions(dsl)
+        {:ok, Enum.reduce(actions, dsl, &add_action_route(&1, &2, read_only))}
+    end
+  end
+
+  # A reference keyed by its destination's lookup key shows only that key
+  # (`AddReferenceKeys`): the id attribute and the relationship are hidden,
+  # and the key, a calculation, is in the default fields so it is loaded.
+  defp name_references_by_key(dsl) do
+    case Transformer.get_persisted(dsl, AddReferenceKeys.persisted_key(), []) do
+      [] ->
+        dsl
+
+      references ->
+        hidden = Enum.flat_map(references, &[&1.attribute, &1.relationship])
+
+        shown =
+          for(
+            attribute <- Ash.Resource.Info.public_attributes(dsl),
+            attribute.name not in hidden,
+            do: attribute.name
+          ) ++ Enum.map(references, & &1.field)
+
+        dsl
+        |> Transformer.set_option([:json_api], :hide_fields, hidden)
+        |> Transformer.set_option([:json_api], :default_fields, shown)
+    end
+  end
+
+  defp tenant_argument(section) do
+    Transformer.build_entity!(Ash.Resource.Dsl, [:actions, section], :argument,
+      name: :tenant_id,
+      type: :uuid,
+      allow_nil?: true,
+      public?: true,
+      description: "The tenant in the path; the router sets the tenant from it."
+    )
+  end
+
+  # The Verify persister names a name that is no generic action.
+  defp add_action_route(name, dsl, read_only) do
+    case Enum.find(Transformer.get_entities(dsl, [:actions]), &(&1.name == name)) do
+      %{type: :action} = action ->
+        with_tenant = %{action | arguments: action.arguments ++ [tenant_argument(:action)]}
+
+        dsl =
+          Transformer.replace_entity(dsl, [:actions], with_tenant, &(&1.name == name))
+
+        {:ok, route} =
+          Transformer.build_entity(AshJsonApi.Resource, [:json_api, :routes], :route,
+            method: if(name in read_only, do: :get, else: :post),
+            route: "/#{name}",
+            action: name
+          )
+
+        Transformer.add_entity(dsl, [:json_api, :routes], route, type: :append)
+
+      _other ->
+        dsl
     end
   end
 
   defp add_read_action(dsl) do
-    argument =
-      Transformer.build_entity!(Ash.Resource.Dsl, [:actions, :read], :argument,
-        name: :tenant_id,
-        type: :uuid,
-        allow_nil?: true,
-        public?: true,
-        description: "The tenant in the path; the router sets the tenant from it."
-      )
+    argument = tenant_argument(:read)
 
     # `page[limit]` and `page[offset]` on the index route.
     pagination =

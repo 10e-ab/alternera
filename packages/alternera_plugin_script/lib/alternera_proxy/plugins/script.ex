@@ -1448,8 +1448,11 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp resources_access(context) do
     case Map.get(context, :tenant_id) do
-      tenant when is_binary(tenant) -> %{tenant_id: tenant}
-      _none -> nil
+      tenant when is_binary(tenant) ->
+        %{tenant_id: tenant, dry_run?: Map.get(context, :dry_run?) == true}
+
+      _none ->
+        nil
     end
   end
 

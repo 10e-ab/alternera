@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Resource.UI.Test do
   `live_ui/3` mounts a component in a harness that plays the host
   (`AlterneraProxy.Resource.UI.Test.Harness`): every request the
   component makes of the host arrives in the test as
-  `{:resource_ui, request}`, and toasts are drawn in `#harness-flash`.
+  `{:resource_ui, request}`, and notifications are drawn in `#harness-notifications`.
   Records go through `AlterneraProxy.Resource.UI.Test.Host`, Ash with the
   context's tenant and actor.
   """

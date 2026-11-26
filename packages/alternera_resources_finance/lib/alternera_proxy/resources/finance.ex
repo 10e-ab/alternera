@@ -7,6 +7,7 @@ defmodule AlterneraProxy.Resources.Finance do
 
   resources do
     resource AlterneraProxy.Resources.Finance.Currency
+    resource AlterneraProxy.Resources.Finance.ExchangeRate
     resource AlterneraProxy.Resources.Finance.UnitOfMeasure
     resource AlterneraProxy.Resources.Finance.VatCode
   end

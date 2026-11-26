@@ -1377,12 +1377,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
           message = Pipelines.Step.id_error(step_id) ->
             {Map.put(errors, node.key, sentence(message)), seen}
 
-          Map.has_key?(seen, step_id) ->
+          Map.has_key?(seen, String.downcase(step_id)) ->
             {Map.put(errors, node.key, "Id #{inspect(step_id)} is already used by another step"),
              seen}
 
           true ->
-            {errors, Map.put(seen, step_id, node.key)}
+            {errors, Map.put(seen, String.downcase(step_id), node.key)}
         end
       end)
 

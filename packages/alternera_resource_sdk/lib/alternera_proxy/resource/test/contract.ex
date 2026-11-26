@@ -394,7 +394,7 @@ defmodule AlterneraProxy.Resource.Test.Contract do
     |> Enum.find(fn attr ->
       attr.name in update.accept and attr.type in [Ash.Type.String, Ash.Type.CiString] and
         attr.name not in identity_keys and is_nil((attr.constraints || [])[:match]) and
-        not Map.has_key?(Map.get(samples, resource, %{}), attr.name)
+        not Map.has_key?(Samples.sample(samples, resource), attr.name)
     end)
     |> case do
       nil -> %{}

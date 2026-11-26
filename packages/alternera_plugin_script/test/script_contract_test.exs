@@ -154,6 +154,33 @@ defmodule AlterneraProxy.Plugins.ScriptContractTest do
                )
     end
 
+    test "resources.run answers the action's result, and raises its refusal" do
+      PluginTest.stub_resource_actions(%{
+        "finance.exchange_rate" => %{
+          "convert" => fn
+            %{"to" => "GBP"} -> {:error, {:invalid, "there is no currency GBP"}}
+            %{"amount" => amount} -> {:ok, %{"result" => amount <> "0", "via" => "EUR"}}
+          end
+        }
+      })
+
+      assert {:ok, "1000 EUR", _type} =
+               lookup(
+                 ~s|local c = resources.run("finance.exchange_rate", "convert", {amount = "100", to = "SEK"}) | <>
+                   ~s|return c.result .. " " .. c.via|
+               )
+
+      assert {:error, {:store_error, "resource_error", message}} =
+               lookup(~s|return resources.run("finance.exchange_rate", "convert", {to = "GBP"})|)
+
+      assert message == "resources.run: convert: there is no currency GBP"
+
+      assert {:error, {:store_error, "resource_error", message}} =
+               lookup(~s|return resources.run("finance.exchange_rate", "create", {})|)
+
+      assert message =~ "has no action create open to pipelines (open: convert)"
+    end
+
     test "a script that runs for no tenant has no resources" do
       assert {:error, {:store_error, "resource_error", message}} =
                lookup(~s|return resources.get("finance.vat_code", "SE25")|, nil)

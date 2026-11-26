@@ -53,6 +53,51 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
     |> Enum.map(&String.trim/1)
   end
 
+  describe "writes from another surface" do
+    test "the records shown follow a create, update and delete made elsewhere", %{
+      conn: conn,
+      ctx: ctx,
+      currency: currency
+    } do
+      currency!(ctx, "SEK", "Krona")
+      {:ok, view, _html} = live(conn, @currencies)
+      assert codes(view) == ~w(SEK)
+
+      # As the MCP tools or the API write: through `Records`, not the page.
+      eur = currency!(ctx, "EUR", "Euro")
+      assert eventually_codes(view, ~w(EUR SEK))
+
+      {:ok, _} = Records.update(currency, ctx, eur, %{"code" => "EUX"})
+      assert eventually_codes(view, ~w(EUX SEK))
+
+      {:ok, eux} = Records.get(currency, ctx, {:key, "EUX"})
+      :ok = Records.delete(currency, ctx, eux)
+      assert eventually_codes(view, ~w(SEK))
+    end
+
+    test "another tenant's write does not reach the page", %{conn: conn, ctx: ctx} do
+      currency!(ctx, "SEK", "Krona")
+      {:ok, view, _html} = live(conn, @currencies)
+
+      other = create_tenant()
+      someone = create_user(%{current_tenant_id: other.id})
+      currency!(%{tenant_id: other.id, actor: someone}, "EUR", "Euro")
+
+      Process.sleep(300)
+      assert codes(view) == ~w(SEK)
+      assert is_nil(:sys.get_state(view.pid).socket.assigns.records_reload)
+    end
+  end
+
+  # The page reads its records again a moment after a write.
+  defp eventually_codes(view, expected, tries \\ 40) do
+    cond do
+      codes(view) == expected -> true
+      tries == 0 -> flunk("codes stayed #{inspect(codes(view))}, expected #{inspect(expected)}")
+      true -> Process.sleep(25) && eventually_codes(view, expected, tries - 1)
+    end
+  end
+
   describe "the index" do
     test "lists the finance package's resources with their counts", %{conn: conn, ctx: ctx} do
       currency!(ctx, "SEK", "Krona")
@@ -241,9 +286,10 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
     test "links the resource's REST API", %{conn: conn} do
       {:ok, view, _html} = live(conn, @currencies)
 
+      # With the tenant, which the API browser fills into the routes.
       assert has_element?(
                view,
-               "#resource-api-link[href='/api/json/swaggerui#/finance.currency']"
+               "#resource-api-link[href^='/api/json/swaggerui?tenant_id='][href$='#/finance.currency']"
              )
     end
 
@@ -686,7 +732,9 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
 
       view |> element("[role=dialog] form") |> render_submit(%{})
       render_async(view)
-      assert_push_event(view, "notification", %{type: "success", message: "Deactivate: done"})
+      # The outcome is the dialog's, not a notification.
+      assert has_element?(view, "[role=dialog] [id$='-outcome']", "Deactivate: done")
+      refute_push_event(view, "notification", %{message: "Deactivate: done"})
 
       refute Records.get(Registry.get("finance.vat_code"), ctx, {:id, vat.id})
              |> elem(1)
@@ -703,7 +751,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       view |> element("#resource-run-matching-activate") |> render_click()
       render_async(view)
 
-      assert_push_event(view, "notification", %{type: "success", message: "Activate: 2 of 2 done"})
+      assert has_element?(view, "[role=dialog] [id$='-outcome']", "Activate: 2 of 2 done")
 
       {:ok, %{records: records}} = Records.list(Registry.get("finance.vat_code"), ctx)
       assert Enum.all?(records, & &1.active)
@@ -730,7 +778,16 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       |> render_submit(%{"input" => %{"amount" => "3", "from" => "KG", "to" => "G"}})
 
       render_async(view)
-      assert_push_event(view, "notification", %{type: "success", message: "3 KG = 3000 G"})
+      assert has_element?(view, "[role=dialog] [id$='-outcome']", "3 KG = 3000 G")
+
+      # The dialog stays for another conversion, with what was typed.
+      view
+      |> element("[role=dialog] form")
+      |> render_submit(%{"input" => %{"amount" => "2", "from" => "KG", "to" => "G"}})
+
+      render_async(view)
+      assert has_element?(view, "[role=dialog] [id$='-outcome']", "2 KG = 2000 G")
+      refute_push_event(view, "notification", %{type: "success"})
     end
 
     test "a package page is listed under its package and keeps its params in the URL", %{
@@ -852,7 +909,7 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       send(
         view.pid,
         {:alternera_resource_ui, {:resource_page, "finance.currency"},
-         {:flash, :success, "Done there"}}
+         {:notify, :success, "Done there"}}
       )
 
       assert_push_event(view, "notification", %{type: "success", message: "Done there"})
@@ -880,6 +937,30 @@ defmodule AlterneraProxyWeb.ResourcesLiveTest do
       # A view the resource does not declare is the table.
       {:ok, view, _html} = live(conn, @vat_codes <> "?view=nope")
       assert has_element?(view, "#resource-records")
+    end
+
+    test "a view that reads its own data is not said to be cut", %{conn: conn, ctx: ctx} do
+      for code <- ~w(EUR SEK), do: currency!(ctx, code, code)
+      today = Date.utc_today()
+
+      csv =
+        Enum.map_join(0..510, "", fn days ->
+          "#{Date.add(today, -days)},EUR,SEK,11.#{rem(days, 90) + 10},test\n"
+        end)
+
+      {:ok, %{failed: []}} =
+        Records.import_csv(
+          Registry.get("finance.exchange_rate"),
+          ctx,
+          "rate_date,base_currency_id,quote_currency_id,rate,source\n" <> csv
+        )
+
+      {:ok, view, _html} = live(conn, "/resources/finance.exchange_rate?view=history")
+
+      assert has_element?(view, ~s|[data-pair="EUR → SEK"]|)
+      refute has_element?(view, "#resource-view-truncated")
+      # 90 days of rates, read by the view, not the 500 the page handed it.
+      assert render(view) =~ "91 rates since #{Date.add(today, -90)}"
     end
 
     test "the index offers the package's Workbench items", %{conn: conn, tenant: tenant} do

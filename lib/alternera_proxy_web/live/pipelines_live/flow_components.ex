@@ -3824,6 +3824,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # A refused save's messages about one of a step's own fields
   # (`"id …"`), under that field, as a sentence.
+  defp field_errors(flow, node, field, errors, prefix) do
+    refused =
+      case FlowEditing.field_refusal(flow, node.path, field) do
+        %{message: message} -> [sentence(message)]
+        nil -> []
+      end
+
+    refused ++ field_errors(errors, prefix)
+  end
+
+  # What a field shows: the value the draft refused while it is refused
+  # (`FlowEditing.field_refusal/3`), else what the draft holds.
+  defp field_value(flow, node, field, held) do
+    case FlowEditing.field_refusal(flow, node.path, field) do
+      %{value: typed} -> typed
+      nil -> held
+    end
+  end
+
+  defp sentence(message) do
+    {first, rest} = String.split_at(message, 1)
+    String.upcase(first) <> rest
+  end
+
   defp field_errors(errors, prefix) do
     for message <- errors, String.starts_with?(message, prefix) do
       {first, rest} = String.split_at(message, 1)
@@ -4004,13 +4028,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           class="space-y-2"
         >
           <input type="hidden" name="path" value={@node.path} />
+          <%!-- Sent as typed, so Save turns on at once; a refused id
+               stays in the field with why under it. --%>
           <.input
             id={"#{@id}-node-step-id-#{@flow.edit_gen}"}
             name="step_id"
             label="Id"
-            value={@node.step_id}
-            errors={field_errors(@save_errors, "id ")}
-            phx-debounce="blur"
+            value={field_value(@flow, @node, "step_id", @node.step_id)}
+            errors={field_errors(@flow, @node, "step_id", @save_errors, "id ")}
+            phx-debounce="300"
             control_size="sm"
             class="mt-1 block w-full font-mono"
           />
@@ -4019,8 +4045,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             type="textarea"
             name="description"
             label="Description"
-            value={@node.description}
-            errors={field_errors(@save_errors, "description ")}
+            value={field_value(@flow, @node, "description", @node.description)}
+            errors={field_errors(@flow, @node, "description", @save_errors, "description ")}
             phx-debounce="500"
             control_size="sm"
             rows="2"
@@ -4156,11 +4182,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               type="number"
               name="timeout_ms"
               label="Timeout (ms)"
-              value={@node.timeout_ms}
-              errors={field_errors(@save_errors, "timeout_ms ")}
+              value={field_value(@flow, @node, "timeout_ms", @node.timeout_ms)}
+              errors={field_errors(@flow, @node, "timeout_ms", @save_errors, "timeout_ms ")}
               placeholder="10000 (default)"
               min="1"
-              phx-debounce="blur"
+              phx-debounce="300"
               control_size="sm"
               class="mt-1 block w-full"
             />

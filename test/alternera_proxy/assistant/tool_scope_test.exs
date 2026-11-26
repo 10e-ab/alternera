@@ -171,4 +171,29 @@ defmodule AlterneraProxy.Assistant.ToolScopeTest do
       refute :export_all in narrowed
     end
   end
+
+  describe "write_tool?/1" do
+    test "a tool that only reads is not a write; any other is" do
+      for read <- ~w(list_pipelines get_pipeline search_http_proxy_logs query_resource_records
+                     check_pipeline_text describe_pipelines preview_pipeline) do
+        refute ToolScope.write_tool?(read), read
+      end
+
+      for write <- ~w(create_resource_record update_pipeline delete_pipeline save_pipeline_text
+                      activate_pipeline_release run_pipeline_tests
+                      check_pipeline_test_staleness fetch_auth_profile_token) do
+        assert ToolScope.write_tool?(write), write
+      end
+    end
+
+    test "takes the MCP server's prefix and an atom; the agent's own and built-in tools are not writes" do
+      assert ToolScope.write_tool?("mcp__alternera_proxy__create_saved_search")
+      refute ToolScope.write_tool?("mcp__alternera_proxy__list_saved_searches")
+      assert ToolScope.write_tool?(:update_pipeline)
+      refute ToolScope.write_tool?("mcp__alternera_proxy__propose_form_values")
+      refute ToolScope.write_tool?("mcp__alternera_proxy__run_resource_calculation")
+      refute ToolScope.write_tool?("Read")
+      refute ToolScope.write_tool?(nil)
+    end
+  end
 end

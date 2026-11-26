@@ -2,7 +2,15 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
   @moduledoc """
   Runs a resource's declared actions for the host: asks for the action's
   input and confirmation in a dialog, runs it in the background with the
-  viewer's context, and reports the outcome as a toast. The host mounts
+  viewer's context, and shows the outcome, its message or its error, in
+  that dialog. An action with no input and no confirmation opens the
+  dialog as it starts, to show it running and then its outcome. An
+  action with input stays open for another run (a second conversion);
+  Close ends it. The runner sends no notification of its own: a handler
+  that wants one calls `AlterneraProxy.Resource.UI.notify/3`. Only an
+  outcome whose dialog is gone (closed while it ran, or the host moved
+  on) is said in a notification, as nothing else would show it. An
+  outcome that opens something (`open:`) closes the dialog. The host mounts
   one per mounted surface and one on the generated page, with `id`, `ctx`
   (whose `resource` is the resource the actions belong to) and nothing
   else.
@@ -73,7 +81,7 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
       {:noreply, request(socket, action.id, target)}
     else
       {:error, message} ->
-        UI.flash(ctx, :error, message)
+        UI.notify(ctx, :error, message)
         {:noreply, socket}
     end
   end
@@ -81,6 +89,13 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
   def handle_event("submit", _params, %{assigns: %{pending: nil}} = socket) do
     # A second submit, or one that arrives after the dialog closed.
     Logger.warning("Resource action dialog: ignoring a submit with no dialog open")
+    {:noreply, socket}
+  end
+
+  def handle_event("submit", _params, %{assigns: %{running: %{}}} = socket) do
+    # The dialog's button is off while a run goes; a submit that still
+    # arrives waits for nothing.
+    Logger.warning("Resource action dialog: ignoring a submit while the action runs")
     {:noreply, socket}
   end
 
@@ -95,7 +110,8 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
 
     case Actions.cast(inputs, values, clear: clear?) do
       {:ok, input} ->
-        {:noreply, start(socket, action, target, input)}
+        # What was typed stays in the dialog for another run.
+        {:noreply, socket |> assign(values: values) |> start(action, target, input)}
 
       {:error, errors} ->
         {:noreply, assign(socket, errors: errors, values: values)}
@@ -110,12 +126,24 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
   def handle_async(:run, {:ok, {result, requests}}, socket) do
     %{action: action, ctx: run_ctx} = socket.assigns.running
     # What the handler asked of the host while it ran, in order, under the
-    # context it ran in: the host answers a toast whatever it shows now,
-    # and the rest only while it still shows that context.
+    # context it ran in: the host answers a notification whatever it shows
+    # now, and the rest only while it still shows that context.
     Enum.each(requests, &send(self(), &1))
-    UI.flash(run_ctx, if(result.status == :ok, do: :success, else: :error), summary(result))
     unless action.read_only, do: UI.records_changed(run_ctx)
-    if result.open, do: UI.open(run_ctx, result.open)
+
+    socket =
+      if result.open do
+        UI.open(run_ctx, result.open)
+        assign(socket, pending: nil)
+      else
+        socket
+        |> refresh_target(action, run_ctx)
+        |> outcome(run_ctx, %{
+          status: result.status,
+          message: result.message,
+          failed: result.failed
+        })
+      end
 
     socket =
       case result.download do
@@ -136,10 +164,75 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
   def handle_async(:run, {:exit, reason}, socket) do
     %{action: action, ctx: run_ctx} = socket.assigns.running
     Logger.error("Resource action #{inspect(action.id)} crashed: #{inspect(reason)}")
-    UI.flash(run_ctx, :error, "#{action.label} failed")
     # A selection may have changed some records before the crash.
     unless action.read_only, do: UI.records_changed(run_ctx)
+
+    socket =
+      outcome(socket, run_ctx, %{status: :error, message: "#{action.label} failed", failed: []})
+
     {:noreply, assign(socket, running: nil)}
+  end
+
+  # A dialog left open for another run holds the records it was opened
+  # on; after a write they are read again, so the next run starts from
+  # what the first one stored rather than from the record before it.
+  defp refresh_target(socket, %{read_only: true}, _run_ctx), do: socket
+
+  defp refresh_target(socket, _action, run_ctx) do
+    case socket.assigns do
+      %{pending: %{target: target} = pending, ctx: %Context{key: key}}
+      when key == run_ctx.key ->
+        assign(socket, pending: %{pending | target: reread(target, run_ctx)})
+
+      _gone ->
+        socket
+    end
+  end
+
+  defp reread({:record, record}, ctx) do
+    case reread_one(record, ctx) do
+      nil -> {:record, record}
+      fresh -> {:record, fresh}
+    end
+  end
+
+  defp reread({:selection, [record]}, ctx), do: {:selection, [reread_one(record, ctx) || record]}
+
+  defp reread(target, _ctx), do: target
+
+  # The record as stored now; nil (the one held stays) when it cannot be
+  # read, such as after the action deleted it.
+  defp reread_one(record, ctx) do
+    case Records.get(ctx, {:id, UI.record_id(record)}) do
+      {:ok, fresh} ->
+        fresh
+
+      {:error, error} ->
+        Logger.warning(
+          "Resource action dialog: reading record #{inspect(UI.record_id(record))} " <>
+            "again failed: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  # The outcome in the dialog it ran from, when that is still open for the
+  # same context; else in a notification, the only place left to say it.
+  defp outcome(socket, run_ctx, outcome) do
+    case socket.assigns do
+      %{pending: %{} = pending, ctx: %Context{key: key}} when key == run_ctx.key ->
+        assign(socket, pending: Map.put(pending, :outcome, outcome))
+
+      _gone ->
+        UI.notify(
+          run_ctx,
+          if(outcome.status == :ok, do: :success, else: :error),
+          summary(outcome)
+        )
+
+        socket
+    end
   end
 
   defp summary(%{failed: []} = result), do: result.message
@@ -158,36 +251,41 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
       {:ok, action} ->
         cond do
           not Actions.allowed?(action, ctx) ->
-            UI.flash(ctx, :error, "Only a tenant administrator may run #{action.label}")
+            UI.notify(ctx, :error, "Only a tenant administrator may run #{action.label}")
             socket
 
           socket.assigns.running ->
-            UI.flash(ctx, :warning, "#{socket.assigns.running.action.label} is still running")
+            UI.notify(ctx, :warning, "#{socket.assigns.running.action.label} is still running")
             socket
 
           (inputs = Actions.inputs(resource(socket), action)) != [] or action.confirm ->
             assign(socket,
-              pending: %{action: action, target: target},
+              pending: %{action: action, target: target, outcome: nil},
               errors: %{},
               values: Actions.prefill(inputs, target)
             )
 
           true ->
-            start(socket, action, target, %{})
+            socket
+            |> assign(pending: %{action: action, target: target, outcome: nil})
+            |> start(action, target, %{})
         end
 
       {:error, message} ->
-        UI.flash(ctx, :error, message)
+        UI.notify(ctx, :error, message)
         socket
     end
   end
 
+  # The dialog stays, with what was typed, and shows the outcome when the
+  # run is done (`outcome/3`).
   defp start(socket, action, target, input) do
     ctx = socket.assigns.ctx
     resource = resource(socket)
+    pending = Map.put(socket.assigns.pending || %{action: action, target: target}, :outcome, nil)
 
     socket
-    |> assign(pending: nil, errors: %{}, values: %{}, running: %{action: action, ctx: ctx})
+    |> assign(pending: pending, errors: %{}, running: %{action: action, ctx: ctx})
     |> start_async(:run, fn ->
       UI.with_requests(fn -> Actions.run(resource, action, target, input, ctx) end)
     end)
@@ -247,6 +345,10 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
   defp resource(%Phoenix.LiveView.Socket{assigns: assigns}), do: resource(assigns)
   defp resource(%{ctx: ctx}), do: ctx.resource.module
 
+  defp many?({:selection, [_one]}), do: false
+  defp many?({:selection, _records}), do: true
+  defp many?(_target), do: false
+
   defp target_text(:resource, _resource), do: nil
   defp target_text({:record, record}, resource), do: key(resource, record)
 
@@ -265,12 +367,24 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
     assigns =
       case assigns.pending do
         nil ->
-          assign(assigns, inputs: [], about: nil)
+          assign(assigns, inputs: [], about: nil, outcome: nil, again?: false)
 
-        %{action: action, target: target} ->
+        %{action: action, target: target} = pending ->
+          inputs = Actions.inputs(resource(assigns), action)
+          outcome = Map.get(pending, :outcome)
+
           assign(assigns,
-            inputs: Actions.inputs(resource(assigns), action),
-            about: target_text(target, resource(assigns))
+            inputs: inputs,
+            about: target_text(target, resource(assigns)),
+            outcome: outcome,
+            # Run (again) is offered before any outcome, and after one only
+            # to an action that asks for input and no confirmation, on the
+            # resource or one record (read again, `refresh_target/3`):
+            # another conversion, never a second delete or a second pass
+            # over a whole selection.
+            again?:
+              is_nil(outcome) or
+                (inputs != [] and is_nil(action.confirm) and not many?(target))
           )
       end
 
@@ -316,18 +430,45 @@ defmodule AlterneraProxy.Resource.UI.ActionRunner do
               error={@errors[input.name]}
             />
           </div>
+          <p
+            :if={@running}
+            id={dom_id(@ctx) <> "-running"}
+            class="text-sm text-gray-600 dark:text-gray-300"
+            role="status"
+          >
+            Running…
+          </p>
+          <div :if={@outcome && !@running} id={dom_id(@ctx) <> "-outcome"} role="status">
+            <.callout
+              kind={if(@outcome.status == :ok, do: :success, else: :error)}
+              size={:sm}
+            >
+              <span class="whitespace-pre-line">{@outcome.message}</span>
+              <ul :if={@outcome.failed != []} class="mt-1 list-disc pl-5 text-xs">
+                <li :for={f <- Enum.take(@outcome.failed, 10)}>
+                  <span class="font-mono">{f.key}</span>: {f.message}
+                </li>
+                <li :if={length(@outcome.failed) > 10}>
+                  and {length(@outcome.failed) - 10} more
+                </li>
+              </ul>
+            </.callout>
+          </div>
           <div class="flex justify-end gap-2 pt-2">
             <button
               type="button"
+              id={dom_id(@ctx) <> "-close"}
               class="alternera-btn alternera-btn-secondary"
               phx-click="cancel"
               phx-target={@myself}
             >
-              Cancel
+              {if(@outcome || @running, do: "Close", else: "Cancel")}
             </button>
             <button
+              :if={@again?}
               type="submit"
               id={dom_id(@ctx) <> "-submit"}
+              disabled={@running != nil}
               class={[
                 "alternera-btn",
                 if(@pending.action.confirm, do: "alternera-btn-danger", else: "alternera-btn-primary")

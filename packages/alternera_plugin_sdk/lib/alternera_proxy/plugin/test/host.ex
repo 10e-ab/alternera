@@ -451,6 +451,22 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     end
   end
 
+  # The actions `Plugin.Test.stub_resource_actions/1` set in the calling
+  # process: a function of the input per resource name and action. A stub
+  # writes nothing, so it runs on a dry run too.
+  @impl true
+  def resource_run(_tenant_id, name, action, input, _opts) do
+    case Process.get({__MODULE__, :resource_actions}, %{}) do
+      %{^name => %{^action => fun}} -> fun.(input)
+      %{^name => actions} -> {:error, {:unknown_action, Map.keys(actions)}}
+      _none -> {:error, :unknown_resource}
+    end
+  end
+
+  @doc false
+  def put_resource_actions(actions) when is_map(actions),
+    do: Process.put({__MODULE__, :resource_actions}, actions)
+
   @doc false
   def put_resources(resources) when is_map(resources) do
     resources =

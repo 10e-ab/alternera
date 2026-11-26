@@ -217,6 +217,86 @@ defmodule AlterneraProxyWeb.ResourcesJsonApiTest do
     end
   end
 
+  describe "the API browser" do
+    test "fills in the tenant of the page that opened it", %{tenant: tenant} do
+      tenant_example = fn referer ->
+        spec =
+          build_conn()
+          |> put_req_header("referer", referer)
+          |> get("/api/json/open_api")
+          |> json_response(200)
+
+        get_in(spec, [
+          "paths",
+          "/tenants/{tenant_id}/resources/finance/currency",
+          "get",
+          "parameters",
+          Access.filter(&(&1["name"] == "tenant_id")),
+          "example"
+        ])
+      end
+
+      assert tenant_example.("http://localhost/api/json/swaggerui?tenant_id=#{tenant.id}") == [
+               tenant.id
+             ]
+
+      assert tenant_example.("http://localhost/api/json/swaggerui?tenant_id=x'") == [nil]
+      assert tenant_example.("http://localhost/api/json/swaggerui") == [nil]
+    end
+  end
+
+  describe "references by code" do
+    setup %{ctx: ctx} do
+      for code <- ~w(EUR SEK), do: currency!(ctx, code)
+      :ok
+    end
+
+    test "a rate is written and read with its currencies' codes, never their ids", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      post_rate = fn attributes ->
+        post(conn, base(tenant, "exchange_rate"), %{
+          "data" => %{"type" => "finance.exchange_rate", "attributes" => attributes}
+        })
+      end
+
+      attributes = %{
+        "base_currency_code" => "EUR",
+        "quote_currency_code" => "SEK",
+        "rate" => "11.4",
+        "rate_date" => "2026-11-24"
+      }
+
+      %{"data" => %{"id" => id, "attributes" => created}} =
+        attributes |> post_rate.() |> json_response(201)
+
+      assert %{"base_currency_code" => "EUR", "quote_currency_code" => "SEK"} = created
+      refute Map.has_key?(created, "base_currency_id")
+
+      %{"data" => [%{"id" => ^id, "attributes" => listed} | _], "meta" => _} =
+        conn
+        |> get(base(tenant, "exchange_rate") <> "?filter[quote_currency_code]=SEK")
+        |> json_response(200)
+
+      assert listed["base_currency_code"] == "EUR"
+      refute Map.has_key?(listed, "quote_currency_id")
+
+      body =
+        attributes |> Map.put("quote_currency_code", "GBP") |> post_rate.() |> json_response(400)
+
+      assert Enum.any?(
+               body["errors"],
+               &(get_in(&1, ["source", "pointer"]) == "/data/attributes/quote_currency_code")
+             )
+
+      %{"paths" => _, "components" => %{"schemas" => schemas}} =
+        conn |> get("/api/json/open_api") |> json_response(200)
+
+      refute schemas |> Jason.encode!() |> String.contains?("base_currency_id")
+    end
+  end
+
   describe "access" do
     test "a key of another tenant gets 403", %{conn: conn, tenant: tenant} do
       other = create_tenant()
@@ -258,6 +338,63 @@ defmodule AlterneraProxyWeb.ResourcesJsonApiTest do
 
       spec = build_conn() |> get("/api/json/open_api") |> json_response(200)
       refute Enum.any?(Map.keys(spec["paths"]), &String.contains?(&1, "/resources/"))
+    end
+  end
+
+  describe "generic actions" do
+    setup %{ctx: ctx} do
+      for code <- ~w(EUR SEK USD), do: currency!(ctx, code)
+      :ok
+    end
+
+    test "POST record_rates stores a day, GET convert, rate and history read it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      body =
+        conn
+        |> post(base(tenant, "exchange_rate") <> "/record_rates", %{
+          "data" => %{
+            "base" => "EUR",
+            "date" => "2026-11-24",
+            "rates" => %{"SEK" => "11.5", "USD" => "1.15"},
+            "source" => "api test"
+          }
+        })
+        |> json_response(201)
+
+      assert %{"stored" => 2, "skipped" => [], "base" => "EUR"} = body
+
+      body =
+        conn
+        |> get(base(tenant, "exchange_rate") <> "/convert?amount=100&from=SEK&to=USD")
+        |> json_response(200)
+
+      assert %{"result" => "10.00", "rate_date" => "2026-11-24", "via" => "EUR"} = body
+
+      body =
+        conn
+        |> get(base(tenant, "exchange_rate") <> "/rate?from=EUR&to=SEK&date=2026-11-25")
+        |> json_response(200)
+
+      assert %{"rate" => "11.5", "rate_date" => "2026-11-24", "via" => nil} = body
+
+      body =
+        conn
+        |> get(
+          base(tenant, "exchange_rate") <>
+            "/history?from=EUR&to=USD&since=2026-11-01&until=2026-11-30"
+        )
+        |> json_response(200)
+
+      assert %{"rates" => [%{"rate_date" => "2026-11-24", "rate" => "1.15"}]} = body
+
+      body =
+        conn
+        |> get(base(tenant, "unit_of_measure") <> "/convert?amount=1&from=KG&to=G")
+        |> json_response(400)
+
+      assert inspect(body["errors"]) =~ "There is no unit KG"
     end
   end
 end

@@ -20,7 +20,10 @@ defmodule AlterneraProxy.Resource.Sample.Thing do
     label "Things"
     list_fields [:code, :name]
     lookup_key :code
-    expose api: [:index, :get, :post, :patch, :delete], mcp: [:read, :create]
+    expose api: [:index, :get, :post, :patch, :delete, :shout, :touch],
+           mcp: [:read, :create, :shout]
+
+    read_only_actions [:shout]
     cache ttl_ms: 300_000
   end
 
@@ -37,6 +40,17 @@ defmodule AlterneraProxy.Resource.Sample.Thing do
 
   actions do
     defaults [:read, :destroy, create: :*, update: :*]
+
+    # A calculation: any role in the tenant may run it.
+    action :shout, :string do
+      argument :text, :string, allow_nil?: false
+      run fn input, _context -> {:ok, String.upcase(input.arguments.text)} end
+    end
+
+    # A generic action that is not read-only: it needs the role that writes.
+    action :touch, :string do
+      run fn _input, _context -> {:ok, "touched"} end
+    end
   end
 end
 

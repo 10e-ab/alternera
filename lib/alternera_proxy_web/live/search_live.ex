@@ -5602,6 +5602,49 @@ defmodule AlterneraProxyWeb.SearchLive do
     build_uri_with_all_params("/search", combined_params, %{})
   end
 
+  @doc """
+  After an assistant turn that wrote (`AssistantHook`): the saved searches
+  are read again, so one the assistant saved shows in Load, and the search
+  the turn created or changed is loaded, its conditions replacing the
+  builder's: the one loaded when the turn changed it, else the latest the
+  turn wrote of this page's traffic type. The results stay until Search
+  runs: the assistant changes no recorded traffic.
+  """
+  @spec assistant_refresh(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def assistant_refresh(socket) do
+    before = Map.new(socket.assigns.saved_searches, &{&1.id, &1.updated_at})
+
+    saved_searches =
+      load_saved_searches(socket.assigns.current_tenant_id, socket.assigns.current_user)
+
+    socket = assign(socket, :saved_searches, saved_searches)
+
+    # Written since the page last read them: new, or saved again.
+    written =
+      Enum.filter(saved_searches, fn saved ->
+        saved.search_type == socket.assigns.search_type and
+          Map.get(before, saved.id) != saved.updated_at
+      end)
+
+    current = socket.assigns.current_saved_search
+
+    pick =
+      Enum.find(written, &(current && &1.id == current.id)) ||
+        Enum.max_by(written, & &1.updated_at, DateTime, fn -> nil end)
+
+    cond do
+      pick ->
+        {:noreply, socket} = handle_info({:load_saved_search, pick}, socket)
+        socket
+
+      current && not Enum.any?(saved_searches, &(&1.id == current.id)) ->
+        assign(socket, :current_saved_search, nil)
+
+      true ->
+        socket
+    end
+  end
+
   # Load saved searches for a tenant and user
   # Returns both personal searches (user's own) and shared searches (tenant-wide)
   defp load_saved_searches(nil, _current_user), do: []

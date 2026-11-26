@@ -114,6 +114,10 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   def view(%{screen: screen}) when is_atom(screen) and not is_nil(screen), do: {:screen, screen}
   def view(_entry), do: :grid
 
+  # How long a write to the records shown waits before they are read
+  # again, so a burst of writes is read once.
+  @records_reload_ms 150
+
   @impl true
   def mount(_params, _session, socket) do
     user = socket.assigns.current_user
@@ -135,6 +139,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
      |> assign(:can_write, can_write?(user, tenant_id))
      |> assign(:groups, [])
      |> assign(:entry, nil)
+     |> assign(:records_reload, nil)
      |> assign(:grid, nil)
      |> assign(:records, [])
      |> assign(:count, 0)
@@ -191,6 +196,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   defp index(socket, not_found) do
     socket
     |> drop_ui_subscriptions()
+    |> drop_records_subscription()
     |> assign(:entry, nil)
     |> assign(:ui_ctx, nil)
     |> assign(:package_page, nil)
@@ -219,6 +225,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
         {:noreply,
          socket
+         |> drop_records_subscription()
          |> assign(:entry, nil)
          |> assign(:not_found, nil)
          |> assign(:package_page, {package, page})
@@ -284,6 +291,8 @@ defmodule AlterneraProxyWeb.ResourcesLive do
   defp open_entry(socket, entry) do
     socket
     |> drop_ui_subscriptions()
+    |> drop_records_subscription()
+    |> subscribe_records(entry)
     |> reset_panels()
     |> assign(:entry, entry)
     |> assign(:ui_ctx, ui_ctx(socket, entry))
@@ -364,7 +373,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
       # A toast says what an action that ran for the resource before
       # finished as: the reader sees it whatever the page shows now.
-      {_other, {:flash, kind, message}} ->
+      {_other, {:notify, kind, message}} ->
         {:noreply, notify(socket, kind, message)}
 
       _other ->
@@ -375,6 +384,28 @@ defmodule AlterneraProxyWeb.ResourcesLive do
         {:noreply, socket}
     end
   end
+
+  # A write to the records shown, from any surface (another tab, the MCP
+  # tools, the API, an import): the records are read again. A burst (an
+  # import's rows) is read once, a moment after its first write.
+  def handle_info({:resource_records_changed, name}, socket) do
+    if (socket.assigns.entry && socket.assigns.entry.name == name) and
+         is_nil(socket.assigns.records_reload) do
+      ref = make_ref()
+      Process.send_after(self(), {:reload_changed_records, ref}, @records_reload_ms)
+      {:noreply, assign(socket, :records_reload, ref)}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  def handle_info({:reload_changed_records, ref}, %{assigns: %{records_reload: ref}} = socket) do
+    socket = assign(socket, :records_reload, nil)
+    {:noreply, if(socket.assigns.entry, do: reload(socket), else: socket)}
+  end
+
+  # A reload asked for before the page left that resource.
+  def handle_info({:reload_changed_records, _ref}, socket), do: {:noreply, socket}
 
   # Only the components that subscribed to the topic hear it.
   def handle_info({:alternera_resource_ui_broadcast, topic, message}, socket) do
@@ -404,7 +435,7 @@ defmodule AlterneraProxyWeb.ResourcesLive do
     push_patch(socket, to: page_path(socket, base, query))
   end
 
-  defp ui_request(socket, {:flash, kind, message}), do: notify(socket, kind, message)
+  defp ui_request(socket, {:notify, kind, message}), do: notify(socket, kind, message)
 
   # One PubSub subscription per topic, however many components (or how
   # often) ask; each component that asked is a recipient.
@@ -473,6 +504,36 @@ defmodule AlterneraProxyWeb.ResourcesLive do
 
     socket
   end
+
+  # The writes to the resource shown (`Records.subscribe/2`), so the page
+  # follows what another surface changes.
+  defp subscribe_records(socket, entry) do
+    if connected?(socket) and socket.assigns.tenant_id do
+      Records.subscribe(entry, socket.assigns.tenant_id)
+    end
+
+    socket
+  end
+
+  defp drop_records_subscription(%{assigns: %{entry: %{} = entry, tenant_id: tenant_id}} = socket)
+       when is_binary(tenant_id) do
+    Records.unsubscribe(entry, tenant_id)
+    assign(socket, :records_reload, nil)
+  end
+
+  defp drop_records_subscription(socket), do: assign(socket, :records_reload, nil)
+
+  @doc """
+  After an assistant turn that wrote (`AssistantHook`). A resource's
+  records already follow every write (`Records.subscribe/2`), so that page
+  keeps what the user has open. The list of resources reads its counts
+  again; a package's own page mounts again in the browser, as any page
+  without this callback does.
+  """
+  @spec assistant_refresh(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def assistant_refresh(%{assigns: %{entry: %{}}} = socket), do: socket
+  def assistant_refresh(%{assigns: %{package_page: nil}} = socket), do: load_groups(socket)
+  def assistant_refresh(socket), do: push_event(socket, "assistant:refresh", %{})
 
   # The reader left the page or the resource: its components are gone.
   defp drop_ui_subscriptions(socket) do

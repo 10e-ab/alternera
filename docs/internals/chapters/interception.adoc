@@ -1560,8 +1560,13 @@ target's lookup key; a text a spreadsheet would run as a formula (starting
 with `=`, `+`, `-`, `@`, a tab or a carriage return, after any `'`s) is
 written with one more leading `'`, which an import takes off again. An
 import saves each valid row in its own action and reports the rest by
-line. A package domain authorises every call unless it says
-`authorize: :by_default` (xref:plugins.adoc#resource-sdk-macros[The
+line. Every write that succeeds (each import row, each restore) is
+broadcast on `"resource_records:<tenant_id>:<resource name>"` as
+`{:resource_records_changed, name}`; the Resources page subscribes to the
+resource it shows (`Records.subscribe/2`) and reads its records again
+once, 150 ms after the first write of a burst, so an MCP, API or other tab's
+write shows without a reload. A package domain authorises every call
+unless it says `authorize: :by_default` (xref:plugins.adoc#resource-sdk-macros[The
 domain and the resource]), so what `Records` reads beside the records the
 caller asked for (versions, deleted records, the records referring to one,
 the lookup keys of references) it reads as the system actor,
@@ -1600,20 +1605,52 @@ licence first.
   (xref:plugins.adoc#resource-sdk-extension[The `alternera_resource`
   section]); without `:resources`, `FeatureFlagRoutes` answers 404 for
   `/tenants/*/resources/…` and drops those paths from the OpenAPI document.
-* *MCP.* `Mcp.ResourceTools`, seven generic tools (`list_resources`,
+  A reference to a resource with a lookup key is named by that key
+  (`<relationship>_<key>`, `Resource.Transformers.AddReferenceKeys`) and its
+  id attribute is hidden, here, in MCP and in pipelines alike.
+* *MCP.* `Mcp.ResourceTools`, eight generic tools (`list_resources`,
   `query_resource_records`, `get_resource_record`, `create_resource_record`,
   `update_resource_record`, `delete_resource_record`,
-  `list_resource_changes`), each naming a resource
+  `list_resource_changes`, `run_resource_calculation`), each naming a resource
   as `<package>.<resource>` and refused `not_exposed` for an action the
   resource's `expose mcp:` lacks. `McpNormalizeInput` hides them without the
   licence or with no package registered; `Assistant.ToolScope` offers them,
-  the writes behind a card. `list_resource_changes` reads the paper trail
-  (`Records.changes/3`, newest first, `since` and a record's ids as
-  filters) and sets each version against the one before it of the same
-  record, as **History** does.
+  the writes behind a card. They describe, return and filter a record by
+  `Records.external_fields/1`: the public attributes with each keyed
+  reference's id attribute replaced by its key field, loaded with the
+  read (`Records.load_reference_keys/3` after a write). A create or update
+  passes the key field to the action as its argument. `list_resource_changes`
+  reads the paper trail (`Records.changes/3`, newest first, `since` and a
+  record's ids as filters), sets each version against the one before it of
+  the same record, as **History** does, and shows a keyed reference by its
+  field and the key of the record each stored id names (`Records.keys/3`;
+  an id whose record is gone stays an id).
 * *Pipelines.* The `resource_lookup` step and Lua's `resources.get` call
   `Plugin.Host.resource_get/3`, which `Plugins.PluginHost` answers, after a
-  licence check, from `Resources.Cache.lookup/3`.
+  licence check, from `Resources.Cache.lookup/3`, which keeps a record's
+  `Records.external_fields/1`. Lua's `resources.run`
+  calls `Plugin.Host.resource_run/5`: `Plugins.PluginHost` runs only a
+  generic action the resource's `expose api:` lists, through
+  `Records.run_action/4` as the system actor in the exchange's tenant, and
+  answers its result with string keys, decimals and dates as text. With
+  `dry_run?: true` (the Script passes its context's `dry_run?`: a preview,
+  a dry run, a pipeline test run) an action not in the resource's
+  `read_only_actions` is not run and answers `{:ok, :not_run}`, which
+  Lua reads as `nil`, so a preview stores nothing.
+
+A resource's generic actions (`action :name, type`) are a fourth way in.
+A name in `expose api:` that is no route kind gets a route of its own,
+`<base>/<name>` (`Resource.Transformers.AddJsonApi`): a GET taking the
+arguments from the query string when `read_only_actions` lists the
+action, else a POST, and the transformer adds the unused `tenant_id`
+argument the path needs. `read_only_actions` also tells
+`Resource.Checks.TenantRole` that the action reads, so any role in the
+tenant may run it; any other generic action needs the role that writes.
+`Records.run_action/4` runs one and broadcasts a write as the record
+writes are broadcast, unless the action is read-only. The MCP tool
+`run_resource_calculation` (`Mcp.ResourceTools`) runs only read-only
+actions the resource's `expose mcp:` lists, so it never needs a
+permission card, and `list_resources` names them as `calculations`.
 
 `Resources.Cache` serves those lookups. For a resource with `cache` on it
 keeps this node's copy in an ETS table owned by its process, keyed

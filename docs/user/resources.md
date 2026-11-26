@@ -28,7 +28,8 @@ the current tenant, grouped by package, each with its number of records.
 Open one to see its records in a table with the columns the resource names.
 **API** beside the record buttons opens the resource's REST operations in
 the interactive API browser at `/api/json/swaggerui`, for a resource its
-package offers over the API (see [The API](api.md)).
+package offers over the API (see [The API](api.md)), with the current
+tenant already filled into each operation's `tenant_id` when you try it.
 
 ### Searching
 
@@ -100,8 +101,13 @@ A resource package can add to the generated page, or replace it:
   beside **Export CSV**; one that acts on a record is among the
   buttons of the record's open row; one that acts on several records also sits in the toolbar as
   its name and the number of records the search matches, and runs on all
-  of them, up to 5000: narrow a search that matches more. An action that needs input or confirmation asks in a dialog
-  first, and a message says how it went, naming any record it failed on.
+  of them, up to 5000: narrow a search that matches more. An action
+  runs in a dialog, which asks first for any input or confirmation and
+  then shows how it went, naming any record it failed on. One that asks
+  for input stays open for another run with other values (another
+  conversion), on the record as the first run left it; on several
+  records it runs once. **Close** ends it. Close it while it runs, or move to
+  another page, and a notification says how it went instead.
   On one record the dialog starts from the record's values; empty a field
   to clear it.
   Most actions change records and are offered to a tenant administrator
@@ -133,7 +139,10 @@ another record already has, or a reference to a record that does not
 exist is shown on the field it concerns, and nothing is saved.
 
 A field the form cannot edit, such as a nested structure, is shown read-only
-and named under the form; the API and MCP tools still carry it.
+and named under the form; the API and MCP tools still carry it. Outside the
+page, in the API, the MCP tools and pipelines, a field that refers to
+another record is named by that record's key: a unit's base unit is
+`base_unit_code`, with the base unit's code as its value.
 
 **Delete** removes a record. When other records still refer to it, the
 delete is refused and the message names them, so you can change or delete
@@ -190,6 +199,28 @@ end
 the key. Any other failure, such as an unknown resource name, a resource
 without a lookup key or a read that failed, stops the script with the error
 type `resource_error`, which a try can catch by name.
+
+`resources.run` runs one of a resource's own actions, such as a
+conversion, with a table of its inputs, and returns what the action
+answers as a table:
+
+```lua
+local c = resources.run("finance.exchange_rate", "convert", {amount = "100", from = "SEK", to = "EUR"})
+```
+
+Only the actions the resource opens to its REST API run this way; one it
+does not open, or input it refuses, stops the script with
+`resource_error`, saying why. A script runs them on the pipeline's
+behalf, so an action that stores records (the finance package's
+`record_rates`) stores them whoever's request the pipeline is serving.
+A preview stores nothing: there such an action does not run, and
+`resources.run` returns `nil`; an action that only reads (`convert`)
+runs as usual.
+
+A record that refers to another one names it by that record's key, as
+the API and the MCP tools do: a unit of measure's base unit is
+`base_unit_code` (`"KG"`), and an exchange rate's currencies
+`base_currency_code` and `quote_currency_code`.
 
 Lookups read the current tenant's records. A resource that keeps a cache
 answers repeated lookups from memory; an edit reaches the cache at once.

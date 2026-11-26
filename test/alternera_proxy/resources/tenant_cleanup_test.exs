@@ -85,7 +85,7 @@ defmodule AlterneraProxy.Resources.TenantCleanupTest do
       capture_log([level: :warning], fn ->
         assert {:ok, removed} = TenantSweeper.sweep()
         assert removed["resources_finance.units_of_measure"] == 2
-        assert removed["resources_finance.currencies"] == 1
+        assert removed["resources_finance.currencies"] == 2
       end)
 
     assert log =~ "Resource sweep removed the records of 1 deleted tenant(s)"
@@ -135,6 +135,16 @@ defmodule AlterneraProxy.Resources.TenantCleanupTest do
   # reference of a resource to itself).
   defp seed!(tenant) do
     create!(Finance.Currency, tenant, %{code: "SEK", name: "Krona"})
+    create!(Finance.Currency, tenant, %{code: "EUR", name: "Euro"})
+
+    # By the currencies' codes, as the API names them.
+    create!(Finance.ExchangeRate, tenant, %{
+      base_currency_code: "EUR",
+      quote_currency_code: "SEK",
+      rate: Decimal.new("11.4"),
+      rate_date: ~D[2026-11-24]
+    })
+
     create!(Finance.VatCode, tenant, %{code: "SE25", rate: Decimal.new("25"), country_code: "SE"})
     kg = create!(UnitOfMeasure, tenant, %{code: "KG", name: "Kilogram"})
 

@@ -413,7 +413,7 @@ defmodule AlterneraProxy.Pipelines.Flow do
 
   defp pivot_step(plugin, nodes) do
     taken = Node.ids(nodes)
-    id = if plugin in taken, do: Step.default_id(plugin, taken), else: plugin
+    id = if Step.id_taken?(plugin, taken), do: Step.default_id(plugin, taken), else: plugin
     Node.new_step(plugin, %{}, %{"id" => id})
   end
 

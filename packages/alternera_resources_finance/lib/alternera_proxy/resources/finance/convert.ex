@@ -1,22 +1,65 @@
 defmodule AlterneraProxy.Resources.Finance.Convert do
   @moduledoc """
-  The units of measure's **Convert** action: an amount in one unit, in
-  another of the same base unit. It reads the two units with the viewer's
-  context and changes nothing.
+  The units of measure's **Convert**: an amount in one unit, in another of
+  the same base unit. It reads the two units in the caller's tenant, as the
+  caller, and changes nothing.
+
+  It is the Ash action `UnitOfMeasure.convert` (`run/3`), which the REST
+  API (`GET …/unit_of_measure/convert?amount=2&from=KG&to=G`) and the MCP
+  tool `run_resource_calculation` run, and the page's Convert button
+  (`handle_action/4`) runs that same action.
   """
 
   use AlterneraProxy.Resource.UI, :handler
+  use Ash.Resource.Actions.Implementation
 
+  require Ash.Query
   require Logger
 
   alias AlterneraProxy.Resources.Finance.UnitOfMeasure
+  alias Ash.Error.Action.InvalidArgument
 
-  @impl true
-  def handle_action(:convert, :resource, %{amount: amount, from: from, to: to}, ctx) do
-    with {:ok, from_unit} <- unit(ctx, from),
-         {:ok, to_unit} <- unit(ctx, to),
+  @impl AlterneraProxy.Resource.UI.ActionHandler
+  def handle_action(:convert, :resource, input, ctx) do
+    UnitOfMeasure
+    |> Ash.ActionInput.for_action(:convert, input, UI.opts(ctx))
+    |> Ash.run_action()
+    |> case do
+      {:ok, %{amount: amount, from: from, to: to, result: result}} ->
+        {:ok, "#{show(amount)} #{from} = #{show(result)} #{to}"}
+
+      {:error, error} ->
+        Logger.warning("Convert of #{inspect(input)} failed: #{inspect(error)}")
+        {:error, message(error)}
+    end
+  end
+
+  @doc """
+  What an Ash error from a convert action says, for the action's dialog: each error's
+  own message (`KG and L have different base units`), not the error's
+  report with its bread crumbs.
+  """
+  @spec message(term()) :: String.t()
+  def message(%{errors: [_ | _] = errors}), do: Enum.map_join(errors, "; ", &message/1)
+  def message(%{message: message}) when is_binary(message), do: message
+  def message(error) when is_exception(error), do: Exception.message(error)
+  def message(error), do: inspect(error)
+
+  @impl Ash.Resource.Actions.Implementation
+  def run(input, _opts, context) do
+    %{amount: amount, from: from, to: to} = input.arguments
+    opts = Ash.Context.to_opts(context)
+
+    with {:ok, from_unit} <- unit(opts, from),
+         {:ok, to_unit} <- unit(opts, to),
          {:ok, result} <- convert(amount, from_unit, to_unit) do
-      {:ok, "#{show(amount)} #{from_unit.code} = #{show(result)} #{to_unit.code}"}
+      {:ok, %{amount: amount, from: from_unit.code, to: to_unit.code, result: result}}
+    else
+      {:error, message} when is_binary(message) ->
+        {:error, InvalidArgument.exception(field: :to, message: message)}
+
+      {:error, _} = error ->
+        error
     end
   end
 
@@ -37,17 +80,22 @@ defmodule AlterneraProxy.Resources.Finance.Convert do
   @spec show(Decimal.t()) :: String.t()
   def show(decimal), do: decimal |> Decimal.normalize() |> Decimal.to_string(:normal)
 
-  defp unit(ctx, code) do
-    case Records.get(ctx, UnitOfMeasure, {:key, String.upcase(String.trim(code))}) do
+  defp unit(opts, code) do
+    code = String.upcase(String.trim(code))
+
+    UnitOfMeasure
+    |> Ash.Query.filter(code == ^code)
+    |> Ash.read_one(opts)
+    |> case do
+      {:ok, nil} ->
+        {:error, "There is no unit #{code}"}
+
       {:ok, unit} ->
         {:ok, unit}
 
-      {:error, :not_found} ->
-        {:error, "There is no unit #{code}"}
-
       {:error, error} ->
         Logger.warning("Convert: reading unit #{code} failed: #{inspect(error)}")
-        {:error, "Unit #{code} could not be read"}
+        {:error, error}
     end
   end
 

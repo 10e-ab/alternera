@@ -143,10 +143,12 @@ A step's `id`, its step id, tells it apart from the pipeline's other
 steps in the editor, the pipelines list, the
 [executions](#step-outcomes) and the logs; it is not the plugin id in
 `plugin`. It is optional when you save, in the editor, over the
-JSON:API, through the MCP tools and on import. A step id is lowercase
-letters, digits and `-`, starting with a letter or digit
-(`strip-password`), at most 64 characters, and used by one node of the
-pipeline only, across the sections, On error, choices and tries; a
+JSON:API, through the MCP tools and on import. A step id is letters,
+digits, `-` and `_`, starting with a letter or digit (`strip-password`,
+`storeRates`), at most 64 characters. It has no `.` or space, because
+it stands in templates such as `${steps.<id>.body}`, where a `.` starts
+the path. It is used by one node of the pipeline only, whatever the
+case (`Fetch` and `fetch` are the same id), across the sections, On error, choices and tries; a
 repeat is refused ("on_error step on_error/0: id "tag" is already used
 by before step before/0") and the pipeline is not saved. A step without
 an id is named by its path in such messages: section, position and,
@@ -4107,12 +4109,16 @@ In edit mode:
   preview exchange at that step, masked as the preview is, or why it
   does not resolve (in Executions' **As recorded**, on a dry run of the
   recorded request). A template you just typed shows its value once the
-  preview has run again. **Id** and **Description** are fields too (the
-  description applies as you type, the id when you leave the field; a
-  duplicate id is refused with a note). **Policy** holds **On failure**
-  (**on failure: fail** or **on failure: go on**, as in the
-  [editor](#steps)) and **Timeout (ms)**, empty for the default; a
-  timeout that is not a whole number over 0 is refused. The **Enabled**
+  preview has run again. **Id** and **Description** are fields too, and
+  apply as you type, so **Save** turns on with the first change; an id
+  the draft refuses (one another step has, or one with a `.`, a space or
+  another character a [step id](#step-ids) cannot hold) stays in the
+  field, marked, with the reason under it, and **Save** waits until you
+  correct it, since the step still has its earlier id.
+  **Policy** holds **On failure** (**on failure: fail** or **on failure:
+  go on**, as in the [editor](#steps)) and **Timeout (ms)**, empty for
+  the default; a timeout that is not a whole number over 0 is refused in
+  the same way. The **Enabled**
   switch beside the step's section turns a step, or a container with all
   it holds, off and on; the step the response comes from has none.
 - A container's details hold its settings: a **Choice**'s branches

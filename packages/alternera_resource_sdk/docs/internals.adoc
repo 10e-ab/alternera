@@ -84,8 +84,9 @@ holds the whole record and a deleted one can be restored from its last.
 === The `alternera_resource` section
 
 `AlterneraProxy.Resource.Extension` declares `label` and `list_fields`
-(required), `description`, `lookup_key`, `expose` (`api:` route kinds,
-`mcp:` action names, both default `[]`), `screen`, `cache` (`false`,
+(required), `description`, `lookup_key`, `expose` (`api:` route kinds and
+generic action names, `mcp:` action names, both default `[]`),
+`read_only_actions` (generic actions that change nothing), `screen`, `cache` (`false`,
 `true` or `[ttl_ms: n]`) and a nested `ui` section, the resource's own UI
 (xref:plugins.adoc#resource-ui-declarations[Declarations and the check]);
 `DomainExtension` adds the domain's `alternera_ui` section.
@@ -105,10 +106,34 @@ Three transformers act on the resource:
   and offset pagination (default 50, at most 200): the index and get routes
   run it, the patch and delete routes fetch their record with it. A filter
   or preparation on the package's own primary read does not apply to it.
+  A generic action named in `expose api:` gets a `route` of its own at
+  `<base>/<name>`: a GET reading its arguments from the query string when
+  `read_only_actions` lists it, else a POST (AshJsonApi answers 201), and
+  the transformer appends the same unused `tenant_id` argument to the
+  action, since AshJsonApi refuses a path parameter that is no argument.
 * `Transformers.AddCacheChange`, with `cache` on: `Changes.NotifyHost` on
   every create, update and destroy, before Ash's
   `ValidationsAndChangesForType` collects the global changes.
 
+* `Transformers.AddReferenceKeys`, on every resource, before `AddJsonApi`:
+  for each `belongs_to` whose destination has a `lookup_key` (the resource
+  itself, or one `Code.ensure_compiled/1` loads), with `<field>` =
+  `<relationship>_<key>`, a public calculation `<field>`
+  (`Calculations.ReferenceKey`, the expression `<relationship>.<key>`, so
+  the database answers it and the API filters and sorts on it), and on
+  every create and update action that accepts the reference's attribute a
+  public argument `<field>` with `Changes.SetReferenceByKey`. That change
+  reads the destination by its key in the changeset's tenant as the
+  changeset's actor and sets the attribute to the id (`nil` clears it, a
+  key no record has is an `InvalidArgument` on `<field>`, no argument leaves
+  the attribute alone), atomically on an atomic update. The list is
+  persisted as `:alternera_reference_keys` (`Info.reference_keys/1`), and
+  `AddJsonApi` puts each reference's attribute and relationship in
+  `json_api`'s `hide_fields` and the public attributes plus the key
+  calculations in `default_fields`, so the document carries the key and
+  never the id. Reading the destination's key at compile time makes the
+  destination compile first: two resources referring to each other both
+  ways deadlock the compiler.
 * `Transformers.AddTenantReferences`, on every resource: each `belongs_to`
   gets an AshPostgres reference with `match_with: [tenant_id: :tenant_id]`
   and `match_type: :simple` (one the package declared keeps its other
@@ -143,7 +168,9 @@ a destroy the database refused for a foreign key, into
 multitenancy on `tenant_id`, not global (1); AshPostgres on the resource
 repo in the package's schema (2); the policy prefix first (3); a lookup key
 with an identity on it alone (4); every exposed route kind with a primary
-action of its type and every exposed MCP action existing (5); list fields
+action of its type, every other name in `expose api:` and every name in
+`read_only_actions` a generic action, and every exposed MCP action
+existing (5); list fields
 that are public attributes (6); the paper trail in snapshot mode with a
 version on destroy and the version mixin (7); `cache` `false`, `true` or
 `[ttl_ms: n]` with n > 0 (8); every `belongs_to` matched on `tenant_id` and

@@ -30,6 +30,13 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   (`Tabs.to_storage/1`) to sessionStorage under the user's id on every
   change, and hands them back on mount, when each tab is read again.
 
+  ## After the assistant writes
+
+  A turn of the user's assistant that wrote (`ConversationServer.user_topic/1`)
+  reads again each tab of that tenant with no unsaved changes
+  (`refresh_tabs/2`), so it shows the change; a flow tab follows the
+  pipeline's saves on its own.
+
   ## Back and Forward
 
   Selecting a tab, or opening one (`with_history/2`), pushes
@@ -140,6 +147,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   import AlterneraProxyWeb.NotificationHelpers
 
+  alias AlterneraProxy.Assistant.ConversationServer
   alias AlterneraProxy.Pipelines.ApiDefinitions
   alias AlterneraProxy.Pipelines.SchemaRegistry
   alias AlterneraProxy.Pipelines.Triggers
@@ -228,6 +236,8 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         if connected?(socket) do
           _ = Workbench.register(transport_pid(socket))
           Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "user_status:#{user.id}")
+          # What the user's assistant turns change (`refresh_tabs/2`).
+          Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ConversationServer.user_topic(user.id))
           follow_pipelines(nil, user.current_tenant_id)
         end
 
@@ -1125,6 +1135,9 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     {:noreply, socket}
   end
 
+  def handle_info({:assistant_wrote, tenant_id}, socket),
+    do: {:noreply, refresh_tabs(socket, tenant_id)}
+
   # Anything else is the items' (`Item.handle_info/3`).
   def handle_info(message, socket) do
     case route_to_items(socket, message) do
@@ -1977,6 +1990,37 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   # A stored tab's pane: an index the layout may have, else the first.
   defp stored_pane(pane) when is_integer(pane) and pane >= 0, do: pane
   defp stored_pane(_pane), do: 0
+
+  # A turn of the user's assistant changed something in `tenant_id`
+  # (`ConversationServer.user_topic/1`): each of that tenant's tabs that
+  # holds no unsaved changes (it would close without asking,
+  # `Item.request_close/1`) is read again, as on a reload, so it shows the
+  # change. A flow tab is left as it is: it follows the pipeline's saves
+  # itself (`follow_pipelines/2`) and holds an editing session. A tab that
+  # no longer loads (its record deleted) keeps what it showed.
+  defp refresh_tabs(socket, tenant_id) do
+    tabs =
+      Enum.reduce(socket.assigns.tabs.tabs, socket.assigns.tabs, fn tab, tabs ->
+        with true <- tab.tenant_id == tenant_id and tab.type != PipelineFlowItem,
+             :close <- ask_close(tab),
+             {:ok, fresh} <- load_tab(socket, tab.key, tab.tenant_id),
+             true <- fresh.key == tab.key do
+          Tabs.put_state(tabs, tab.key, fresh.state)
+        else
+          {:error, reason} ->
+            Logger.info(
+              "[Workbench] Kept #{tab.key} as it was after an assistant write: #{inspect(reason)}"
+            )
+
+            tabs
+
+          _kept ->
+            tabs
+        end
+      end)
+
+    assign(socket, :tabs, tabs)
+  end
 
   # The page's URL, and from it the page's tenant: its `tenant_id`
   # parameter as `LiveUserAuth` resolves it, else the user's own. Read again

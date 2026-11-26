@@ -103,7 +103,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSync do
   defp new_id(node, taken) do
     typed = String.trim(Map.get(node, :step_id) || "")
 
-    if typed != "" and is_nil(Step.id_error(typed)) and not MapSet.member?(taken, typed) do
+    if typed != "" and is_nil(Step.id_error(typed)) and not Step.id_taken?(typed, taken) do
       typed
     else
       base =

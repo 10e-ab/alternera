@@ -226,7 +226,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   The map a run takes, from a stored pipeline (a `Pipeline`) or a draft
   document in the stored shape (`Editing.Document.to_stored/1`), with
   `saved`, the pipeline as stored, for what a draft does not hold (its
-  id, its priority, its saved step outputs).
+  id, its priority, its saved step outputs), and whether it is private.
   """
   @spec pipeline(map(), map()) :: map()
   def pipeline(source, saved) do
@@ -249,7 +249,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
       over_limit: get.(:over_limit),
       step_outputs: saved_value.(:step_outputs) || %{},
       parameters: get.(:parameters) || saved_value.(:parameters) || [],
-      context: get.(:context) || saved_value.(:context) || []
+      context: get.(:context) || saved_value.(:context) || [],
+      # A private pipeline only a call runs, so the preview runs it as one
+      # (`call_values/2`, `FlowInputs.run_values/3`).
+      private:
+        if(is_nil(get.(:private)), do: saved_value.(:private) == true, else: get.(:private))
     }
   end
 

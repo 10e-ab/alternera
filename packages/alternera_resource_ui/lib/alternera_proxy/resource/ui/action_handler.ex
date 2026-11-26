@@ -13,15 +13,20 @@ defmodule AlterneraProxy.Resource.UI.ActionHandler do
 
   It answers:
 
-    * `{:ok, message}` or `{:error, message}`: a toast, and the list reloads;
-    * `{:ok, message, open: target}`: the same, and `target` opens
-      (`AlterneraProxy.Resource.UI.open/2`'s targets);
-    * `{:ok, message, download: {filename, iodata}}`: the same, and the
-      browser saves the file.
+    * `{:ok, message}` or `{:error, message}`: the message in the action's
+      dialog, as a success or an error, and the list reloads;
+    * `{:ok, message, open: target}`: `target` opens
+      (`AlterneraProxy.Resource.UI.open/2`'s targets) and the dialog closes;
+    * `{:ok, message, download: {filename, iodata}}`: the message in the
+      dialog, and the browser saves the file.
+
+  The host sends no notification of an outcome; a handler that wants one
+  (work that goes on after the dialog, a note to the reader) calls
+  `AlterneraProxy.Resource.UI.notify/3`.
 
   The host runs it in a task of its own (`start_async`), so a slow call
   does not hold the page. What it asks of the host while it runs
-  (`AlterneraProxy.Resource.UI.flash/3`, `open/2`, `records_changed/1`)
+  (`AlterneraProxy.Resource.UI.notify/3`, `open/2`, `records_changed/1`)
   waits in that task and reaches the host, in order, when it is done.
   """
 

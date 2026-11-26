@@ -48,7 +48,10 @@ defmodule AlterneraProxy.Plugins.PluginHost do
   alias AlterneraProxy.Proxy.CallerLimits.Rate
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Proxy.Streaming.Http1Head
+  alias AlterneraProxy.Resource.Info, as: ResourceInfo
   alias AlterneraProxy.Resources.Cache, as: ResourceCache
+  alias AlterneraProxy.Resources.Records, as: ResourceRecords
+  alias AlterneraProxy.Resources.Registry, as: ResourceRegistry
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
 
@@ -459,6 +462,120 @@ defmodule AlterneraProxy.Plugins.PluginHost do
         {:error, :unlicensed}
     end
   end
+
+  # A resource's generic action on the pipeline's behalf (Lua
+  # `resources.run`): only the ones its `expose api:` opens, run as the
+  # system in the exchange's tenant, as a pipeline lookup reads. A write
+  # (`ExchangeRate.record_rates`) is broadcast like any other
+  # (`Resources.Records.run_action/4`). On a dry run an action not in the
+  # resource's `read_only_actions` is not run (`{:ok, :not_run}`): a
+  # preview stores nothing.
+  @impl true
+  def resource_run(tenant_id, name, action, input, opts) do
+    with :ok <- resources_available(tenant_id, name),
+         %{} = entry <- ResourceRegistry.get(name) || {:error, :unknown_resource},
+         {:ok, action_name} <- open_action(entry, action),
+         :run <- dry_run_check(entry, action_name, opts) do
+      entry
+      |> ResourceRecords.run_action(
+        %{tenant_id: tenant_id, actor: %{system: true}},
+        action_name,
+        input
+      )
+      |> case do
+        {:ok, result} ->
+          {:ok, jsonable(result)}
+
+        {:error, error} ->
+          {:error,
+           {:invalid,
+            error
+            |> ResourceRecords.field_errors()
+            |> Enum.map_join("; ", fn
+              %{field: nil, message: message} -> message
+              %{field: field, message: message} -> "#{field}: #{message}"
+            end)}}
+      end
+    else
+      {:ok, :not_run} = not_run ->
+        Logger.info(
+          "Resource action #{name}.#{action} in tenant #{tenant_id}: not run on a dry run"
+        )
+
+        not_run
+
+      {:error, :unknown_resource} = error ->
+        Logger.warning(
+          "Resource action #{name}.#{action} in tenant #{tenant_id}: no such resource"
+        )
+
+        error
+
+      {:error, _} = error ->
+        error
+    end
+  end
+
+  defp resources_available(tenant_id, name) do
+    case AlterneraProxy.Resources.availability() do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Resource action on #{name} in tenant #{tenant_id} refused: resources are #{reason}"
+        )
+
+        {:error, :unlicensed}
+    end
+  end
+
+  defp dry_run_check(entry, action_name, opts) do
+    if Keyword.get(opts, :dry_run?, false) and
+         action_name not in ResourceInfo.read_only_actions(entry.module),
+       do: {:ok, :not_run},
+       else: :run
+  end
+
+  defp open_action(entry, action) do
+    open = ResourceInfo.expose_api_actions(entry.module)
+
+    case Enum.find(open, &(Atom.to_string(&1) == action)) do
+      nil ->
+        Logger.warning("Resource action #{entry.name}.#{action}: not open to pipelines")
+        {:error, {:unknown_action, Enum.map(open, &Atom.to_string/1)}}
+
+      name ->
+        {:ok, name}
+    end
+  end
+
+  defp jsonable(%Decimal{} = value), do: Decimal.to_string(value, :normal)
+  defp jsonable(%Date{} = value), do: Date.to_iso8601(value)
+  defp jsonable(%DateTime{} = value), do: DateTime.to_iso8601(value)
+  defp jsonable(%NaiveDateTime{} = value), do: NaiveDateTime.to_iso8601(value)
+  defp jsonable(%Time{} = value), do: Time.to_iso8601(value)
+  defp jsonable(%Ash.CiString{} = value), do: Ash.CiString.value(value)
+
+  # A struct with no plain form here: its text, said so in the log, since
+  # a script that reads it gets no value it can use.
+  defp jsonable(%module{} = value) do
+    Logger.warning(
+      "Resource action result: no plain form for #{inspect(module)}, passed as its inspect text"
+    )
+
+    inspect(value)
+  end
+
+  defp jsonable(value) when is_map(value),
+    do: Map.new(value, fn {k, v} -> {to_string(k), jsonable(v)} end)
+
+  defp jsonable(value) when is_list(value), do: Enum.map(value, &jsonable/1)
+
+  defp jsonable(value) when is_atom(value) and not is_boolean(value) and not is_nil(value),
+    do: Atom.to_string(value)
+
+  defp jsonable(value), do: value
 
   # `YamlSource.write/1` logs, then raises, on a map it cannot write.
   @impl true

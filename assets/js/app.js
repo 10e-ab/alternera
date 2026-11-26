@@ -2383,6 +2383,16 @@ function scrollToWhenDrawn(selector, flash) {
 // The assistant's links and proposals (spec 058): a page brings an element
 // into view by its DOM id (`?group=` on the tenant settings tab, a form the
 // assistant filled).
+// A turn of the assistant changed something the page may show
+// (`AssistantHook`): the page mounts again at its own URL, as a reload would,
+// unless something on it holds unsaved changes (an `UnsavedGuard` is drawn
+// only then). A guard marked `data-reload-only` (a Workbench tab's changes,
+// which outlive a navigation) does not hold it back.
+window.addEventListener("phx:assistant:refresh", () => {
+  if (document.querySelector('[phx-hook="UnsavedGuard"]:not([data-reload-only])')) return;
+  liveSocket.js().navigate(window.location.href, { replace: true });
+});
+
 window.addEventListener("phx:assistant:scroll_to", (e) => {
   const { id } = e.detail;
   if (typeof id !== "string") return;

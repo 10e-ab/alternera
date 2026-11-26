@@ -43,7 +43,8 @@ defmodule AlterneraProxy.Resource.UI do
     * `put_params/2`: keep state where a reload restores it (the URL on a
       page, the tab in the Workbench); the new `params` come back through
       `update/2`, as strings.
-    * `flash/3`: the host's toast.
+    * `notify/3`: a notification from the host, the one way a package
+      sends one (an action's own outcome shows in its dialog instead).
     * `subscribe/2` and `broadcast/3`: messages between a package's
       components, scoped to the package and the tenant; one arrives through
       `update/2` as `%{message: {topic, message}}`, once, at each component
@@ -191,10 +192,14 @@ defmodule AlterneraProxy.Resource.UI do
     ask(ctx, {:put_params, params})
   end
 
-  @doc "Shows a toast: `kind` is `:info`, `:success`, `:warning` or `:error`."
-  @spec flash(Context.t(), :info | :success | :warning | :error, String.t()) :: :ok
-  def flash(ctx, kind, message) when kind in [:info, :success, :warning, :error],
-    do: ask(ctx, {:flash, kind, message})
+  @doc """
+  Sends a notification: `kind` is `:info`, `:success`, `:warning` or
+  `:error`. The host shows it wherever the reader is, also after they
+  moved on from the page that sent it.
+  """
+  @spec notify(Context.t(), :info | :success | :warning | :error, String.t()) :: :ok
+  def notify(ctx, kind, message) when kind in [:info, :success, :warning, :error],
+    do: ask(ctx, {:notify, kind, message})
 
   @doc """
   Receives what `broadcast/3` sends to `topic` in this package and tenant,
@@ -222,7 +227,7 @@ defmodule AlterneraProxy.Resource.UI do
   Opens something else: `{:page, page_id}` (a page of the package) or
   `{:resource, module}` (a resource's page). `{:workbench, item_id, arg}`
   and `{:record, resource, id}` are reserved for the Workbench; the
-  Resources page answers them with an error toast until it opens them.
+  Resources page answers them with an error notification until it opens them.
   """
   @spec open(Context.t(), tuple()) :: :ok
   def open(ctx, target) when is_tuple(target), do: ask(ctx, {:open, target})
