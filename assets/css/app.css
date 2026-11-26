@@ -176,6 +176,14 @@
     @apply absolute right-0 mt-2 z-50 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black divide-y divide-gray-100 dark:divide-gray-700;
   }
 
+  /* The header's Workbench switcher button (Layouts.app): hidden until the
+   * Workbench hook is on the page and marks <html> (workbench.js). Here,
+   * not a `hidden` utility on the button, which would win over the shown
+   * state; specific enough to win over `.alternera-btn`'s display. */
+  html:not([data-workbench-ready]) .alternera-workbench-toggle {
+    display: none;
+  }
+
   /* The panel a server-toggled popover opens under its button
    * (<.popover_panel>, the Observatory's Run selectors). */
   .alternera-popover {

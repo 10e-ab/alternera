@@ -332,6 +332,9 @@ defmodule AlterneraProxy.Application do
       # (`AlterneraProxyWeb.Workbench.open/3`). Before the Endpoint, whose
       # sockets mount the Workbenches that register here.
       {Registry, keys: :unique, name: AlterneraProxyWeb.WorkbenchRegistry},
+      # Which Workbench process shows each named Workbench
+      # (`AlterneraProxyWeb.Workbench.Saved.hold/1`).
+      {Registry, keys: :duplicate, name: AlterneraProxyWeb.SavedWorkbenchHolders},
 
       # Web UI (depends on core + proxy infrastructure)
       AlterneraProxyWeb.Endpoint,

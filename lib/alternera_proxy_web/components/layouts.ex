@@ -229,6 +229,26 @@ defmodule AlterneraProxyWeb.Layouts do
         </span>
       </button>
 
+      <%!-- The Workbench switcher (`Workbench.Switcher`), drawn by the
+           Workbench: the hook catches the click (`data-workbench-switcher`).
+           Shown only while a Workbench is on the page (`html[data-workbench-ready]`
+           in app.css): a page of another live_session has none. --%>
+      <.alternera_button
+        :if={@current_user && AlterneraProxy.Features.workbench_enabled?()}
+        variant="secondary"
+        size="xs"
+        id="workbench-switcher-toggle"
+        data-workbench-switcher
+        aria-haspopup="dialog"
+        aria-label="Workbenches"
+        title="Workbenches: switch, name or save the Workbench's tabs"
+        data-palette-section="Actions"
+        class="alternera-workbench-toggle shrink-0 gap-1.5 py-1"
+      >
+        <.icon name="hero-briefcase" class="w-3.5 h-3.5" />
+        <span class="hidden xl:inline">Workbench</span>
+      </.alternera_button>
+
       <%!-- Assistant sidebar toggle (spec 057): super admins, while available --%>
       <button
         :if={assistant_sidebar?(@current_user)}

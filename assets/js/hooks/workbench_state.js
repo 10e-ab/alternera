@@ -19,7 +19,11 @@
 //                    divider) in [MIN_RATIO, MAX_RATIO]; null for none,
 //     split:         the root's orientation, "right" | "down" | null,
 //     focused:       the focused pane's index,
-//     pane_selected: each pane's selected key
+//     pane_selected: each pane's selected key,
+//     workbench:     the named Workbench shown, {id, name}, or null for
+//                    Scratch (`AlterneraProxyWeb.Workbench.Saved`),
+//     scratch:       Scratch's tabs while a named Workbench shows (items to
+//                    pane_selected as above, no user), or null
 //   }
 //
 // A copy written before the layout was a tree has no `layout` and at most
@@ -43,6 +47,28 @@ export const PIN_STORAGE_KEY = "alternera-workbench-pin";
 export function toStored(userId, payload) {
   return {
     user: String(userId),
+    ...normalizeTabs(payload),
+    workbench: normalizeWorkbench(payload && payload.workbench),
+    scratch: normalizeScratch(payload && payload.scratch),
+  };
+}
+
+// The named Workbench shown ({id, name}), or null for Scratch.
+function normalizeWorkbench(workbench) {
+  if (!workbench || typeof workbench.id !== "string" || workbench.id === "") return null;
+  return { id: workbench.id, name: typeof workbench.name === "string" ? workbench.name : "" };
+}
+
+// Scratch's tabs, kept while a named Workbench shows, or null for none.
+function normalizeScratch(scratch) {
+  if (!scratch || typeof scratch !== "object") return null;
+  const tabs = normalizeTabs(scratch);
+  return tabs.items.length === 0 ? null : tabs;
+}
+
+// The tabs of one Workbench, as `Tabs.to_storage/1` gives them.
+function normalizeTabs(payload) {
+  return {
     items: normalizeItems(payload && payload.items),
     selected: (payload && typeof payload.selected === "string" && payload.selected) || null,
     minimised: Boolean(payload && payload.minimised),
@@ -129,10 +155,14 @@ export function fromStored(raw, userId) {
   if (String(parsed.user) !== String(userId)) return null;
 
   const items = normalizeItems(parsed.items);
-  if (items.length === 0) return null;
+  const workbench = normalizeWorkbench(parsed.workbench);
+  const scratch = normalizeScratch(parsed.scratch);
+  if (items.length === 0 && !workbench && !scratch) return null;
 
   return {
     items,
+    workbench,
+    scratch,
     selected: typeof parsed.selected === "string" ? parsed.selected : null,
     minimised: parsed.minimised === true,
     pinned: parsed.pinned === true,

@@ -96,6 +96,29 @@ document.addEventListener(
   true,
 );
 
+// The Workbench switcher's buttons (`data-workbench-switcher`: the header's
+// Workbench button and the name button in the Workbench's top bar) open
+// and close it. Caught here, before LiveView, so the click is not also a
+// click away from the switcher (its `phx-click-away`), which would close
+// it again at once.
+document.addEventListener(
+  "click",
+  (e) => {
+    if (!active || !active.ready || !S.plainClick(e)) return;
+    const button = e.target instanceof Element && e.target.closest("[data-workbench-switcher]");
+    if (!button) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    // The panel opens under the button, kept inside the window (its width
+    // is 20rem, w-80, with a 1rem gutter).
+    const rect = button.getBoundingClientRect();
+    const width = Math.min(320, window.innerWidth - 32);
+    const left = Math.max(16, Math.min(rect.left, window.innerWidth - width - 16));
+    active.pushEvent("toggle_switcher", { left: Math.round(left), top: Math.round(rect.bottom + 6) });
+  },
+  true,
+);
+
 window.addEventListener("phx:workbench:open", (e) => {
   const item = e.detail && e.detail.item;
   if (item) pushOpen(item);
@@ -326,6 +349,9 @@ const Workbench = {
     };
     for (const type of USER_MOVES) this.el.addEventListener(type, this.onUserMove, true);
 
+    // The header's Workbench switcher button shows from now on (app.css).
+    document.documentElement.dataset.workbenchReady = "true";
+
     this.pushEvent("init", { url: window.location.href, stored: storedOnLoad(this.userId) });
     // Events on one channel arrive in order, so what waited goes after init.
     this.ready = true;
@@ -513,6 +539,7 @@ const Workbench = {
   },
 
   destroyed() {
+    delete document.documentElement.dataset.workbenchReady;
     this.el.removeEventListener("pointerdown", this.onPanePress, true);
     for (const [type, handler] of Object.entries(this.dragHandlers)) {
       this.el.removeEventListener(type, handler);
