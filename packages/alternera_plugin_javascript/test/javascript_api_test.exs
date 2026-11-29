@@ -133,6 +133,18 @@ defmodule AlterneraProxy.Plugins.JavascriptApiTest do
     assert line =~ ~r/^line 2: SyntaxError/
   end
 
+  # The guest wraps the source in a function whose closing line comes after
+  # the source's last: an error at the end of input would name that line,
+  # one the editor does not have.
+  test "an error at the end of the source names its last line" do
+    language = Javascript.language()
+
+    for source <- ["return 1\nreq.", "if (true) {\n  return 1"] do
+      assert {:error, [line]} = AlterneraProxy.PluginWasmFramework.Language.check(language, source)
+      assert line =~ ~r/^line 2: SyntaxError/, "#{inspect(source)}: #{line}"
+    end
+  end
+
   test "pipeline.call: the callee's body is the step's own from then on" do
     run = fn target, state, _time_left ->
       send(self(), {:called, target})

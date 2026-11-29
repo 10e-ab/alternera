@@ -162,6 +162,34 @@ defmodule AlterneraProxy.PluginWasmFramework.PortRuntimeTest do
     assert_received :killed
   end
 
+  # A port's monitor says `:normal` however its process ended: the holder's
+  # line is the one that says what happened, and the pool adds none.
+  test "a host process that dies mid-call is logged once, without the monitor's reason",
+       %{prepared: prepared} do
+    host = %{
+      state: nil,
+      call: fn _op, _arg, state ->
+        [{port, _depth, _state}] = Pool.rows(self())
+        {:os_pid, os_pid} = Port.info(port, :os_pid)
+        Compiler.kill(os_pid)
+        Process.sleep(100)
+        {{:ok, "[]"}, state}
+      end,
+      body: fn _which, _offset, _len, state -> {:none, state} end
+    }
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        call(prepared, ~s(host kit.op []), @limits, host)
+        # The pool's `:DOWN` comes after the call's answer: a call to the
+        # pool returns once it has handled it.
+        Pool.stats()
+      end)
+
+    assert log =~ "A WebAssembly host process stopped in a call"
+    refute log =~ "exited: :normal"
+  end
+
   test "a task whose holder's guest is running gets a process of its own, not the holder's",
        %{prepared: prepared} do
     test = self()

@@ -19,6 +19,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Plugin.Provisional.Files
+  alias AlterneraProxy.PluginWasmFramework.Modules
 
   @deny %{"id" => "deny", "plugin" => "fail", "settings" => %{"type" => "failed"}}
 
@@ -637,6 +639,63 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
       assert has_element?(view, "[id='#{canvas}-node-after/0']", "added")
     end
+  end
+
+  # The editor contract gives every editor the tenant's other pipelines, not
+  # only Call, For each and Async: a WebAssembly module binds the pipelines
+  # it calls, and with none given its binding was a bare text input.
+  test "a WebAssembly module step picks the pipelines it calls from the tenant's", %{
+    conn: conn,
+    tenant: tenant,
+    user: user
+  } do
+    module = File.read!("packages/alternera_plugin_wasm_module/test/fixtures/params.wasm")
+    digest = Modules.digest(module)
+
+    {:ok, _stored} =
+      Files.put(tenant.id, "wasm_module", module, %{}, uploaded_by: user.id)
+
+    create = fn name, before ->
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: name,
+          host_pattern: "#{String.downcase(name)}-#{tenant.id}.example.com",
+          before: before,
+          implementation: [%{"id" => "upstream", "type" => "upstream"}]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.create!(tenant: tenant.id)
+    end
+
+    create.("Enrich", [])
+
+    pipeline =
+      create.("Module", [
+        %{
+          "id" => "module",
+          "plugin" => "wasm_module",
+          "settings" => %{
+            "module" => %{"digest" => "sha256:#{digest}", "name" => "params.wasm"},
+            "bindings" => %{
+              "stores" => %{"sessions" => "sessions"},
+              "pipelines" => %{"enrich" => "Enrich"},
+              "variables" => %{"region" => "REGION"},
+              "secrets" => %{"api_key" => "API_KEY"}
+            },
+            "source" => ~s({"do": "log"})
+          }
+        }
+      ])
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    render_hook(view, "select_node", %{"path" => "before/0"})
+
+    assert has_element?(view, "#{@editor} select[id$='-bind-pipelines-enrich'] option", "Enrich")
   end
 
   test "the step lists the other pipelines' Configuration steps that set its settings", %{

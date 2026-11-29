@@ -404,9 +404,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
   def handle_info({:DOWN, _monitor, :port, port, reason}, state) do
     retiring? = MapSet.member?(state.retiring, port)
 
+    # No log line here: a port's monitor says `:normal` however its process
+    # ended. An idle one's exit status reached the pool first and was logged
+    # (the `:exit_status` clause); a held one's holder logs its call stopping.
     if Map.has_key?(state.ports, port) and not retiring? do
-      Logger.error("A WebAssembly host process exited: #{inspect(reason)}")
-
       :telemetry.execute([:alternera_proxy, :wasm_port, :exit], %{count: 1}, %{
         reason: reason
       })
