@@ -19,7 +19,7 @@
 //     sends those links' `return_to` there instead and moves its entry
 //     there, so the next modal and this one switch on one page.
 //   * the modal's own close (the element whose `phx-click` is the modal's
-//     `on_cancel`: ×, the backdrop, a Close button; anything marked
+//     `on_cancel`: ×, a Close button; anything marked
 //     `data-modal-stack-close`; Escape): "pop", this modal leaves the stack
 //     when it leaves the page. If the page it lands on shows no stacked
 //     modal (a viewer modal closes in place), the hook goes on to the one

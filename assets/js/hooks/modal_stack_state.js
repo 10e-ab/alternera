@@ -200,7 +200,7 @@ const pathOf = (url) => {
   }
 };
 
-// The user is closing the modal `key` (×, Close, Escape, the backdrop).
+// The user is closing the modal `key` (×, Close, Escape).
 export const markPop = (stack, key, now = Date.now()) => ({
   ...stack,
   pending: { kind: "pop", key, at: now },

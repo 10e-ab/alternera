@@ -40,7 +40,7 @@ defmodule AlterneraProxyWeb.Workbench.Item do
       Workbench to apply (`t:effect/0`).
     * `editing_key/1`: the editing session the tab's editor joins, so a
       session's messages reach that tab even when two editors are drawn.
-    * `request_close/1`: Close, ×, Escape, the backdrop and Close all ask
+    * `request_close/1`: Close, × and Escape all ask
       first; `{:ask, state}` keeps the tab open, selected, showing the
       question in `state`.
     * `closing?/1`: the frame leaves out its own Close while the item asks.

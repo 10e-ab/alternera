@@ -249,7 +249,7 @@ defmodule AlterneraProxyWeb.Search.TableLayouts do
   # Use: what the dialog changed stays on screen.
   def handle_event("close_columns_modal", _params, socket), do: close_modal(socket)
 
-  # Cancel (also the dialog's close button, Escape and a click outside):
+  # Cancel (also the dialog's close button and Escape):
   # back to what was on screen when it opened, or since the last save in it.
   def handle_event("cancel_columns_modal", _params, socket) do
     case socket.assigns.columns_modal_snapshot do

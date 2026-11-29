@@ -559,7 +559,7 @@ shared, it reads **Save as…** and opens the dialog at **Save as new**.
 
 In the dialog every change shows on the table at once. **Use** keeps
 what is on screen (still unsaved until you save it); **Cancel**, the
-close button, Escape and a click outside take back what changed since
+close button and Escape take back what changed since
 the dialog opened, or since a save in it. **Save as new** stores the
 columns and widths on screen as a named layout (up to 255 characters),
 which **Share with all users in this tenant** makes available to every

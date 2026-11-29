@@ -25,9 +25,9 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
   The look: a light, translucent backdrop that leaves the page behind
   readable, a bordered panel with a small shadow, the title on the left
   with a close button (×) on the right when `on_cancel` is set, and a short
-  fade-and-scale when it opens and closes. Escape, the backdrop and × all
-  send `on_cancel`; with `backdrop_cancels={false}` the backdrop sends
-  nothing.
+  fade-and-scale when it opens and closes. Escape and × send `on_cancel`;
+  a click beside the panel, on the backdrop, does nothing, so a stray click
+  never throws away what the modal holds.
 
   The panel never grows past the viewport. The title stays at the top, the
   `:actions` float in the panel's bottom-right corner, and the body scrolls
@@ -53,12 +53,8 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
   """
   attr :id, :string, required: true, doc: "unique identifier for the modal"
   attr :title, :string, required: true, doc: "modal title text"
-  attr :on_cancel, :string, default: nil, doc: "phx-click event name for cancel/backdrop click"
+  attr :on_cancel, :string, default: nil, doc: "phx-click event name for × and Escape"
   attr :on_cancel_target, :any, default: nil, doc: "phx-target for cancel event (e.g., @myself)"
-
-  attr :backdrop_cancels, :boolean,
-    default: true,
-    doc: "whether a click on the backdrop sends `on_cancel` (Escape and × always do)"
 
   attr :close_label, :string, default: "Close", doc: "the accessible name of the × button"
 
@@ -138,7 +134,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
     default: true,
     doc:
       "whether the panel draws its own close button (with `on_cancel`); without it " <>
-        "Escape and the backdrop still send `on_cancel` and no heading row is drawn " <>
+        "Escape still sends `on_cancel` and no heading row is drawn " <>
         "for the button alone (the Workbench split in panes, whose tabs and " <>
         "panes close themselves)"
 
@@ -214,8 +210,6 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
         id={"#{@id}-backdrop"}
         class="fixed inset-0 bg-zinc-50/90 dark:bg-zinc-600/90 transition-opacity"
         aria-hidden="true"
-        phx-click={@backdrop_cancels && @on_cancel}
-        phx-target={@backdrop_cancels && @on_cancel_target}
       >
       </div>
 

@@ -40,7 +40,7 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
       becomes `"test:<id>"` in place; Save and close, Discard and close and
       Close and keep the draft close it.
 
-  Close, the tab's ×, Escape and the backdrop on a draft with unsaved
+  Close, the tab's × and Escape on a draft with unsaved
   changes ask first (`request_close/1`, `TestEditorHost.request_close/1`):
   the footer shows the editor's own question, and the tab stays open until
   an answer that closes. Switching to another tab asks nothing.

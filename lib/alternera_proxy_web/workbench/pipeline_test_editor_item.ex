@@ -70,7 +70,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
   this module holds what the Workbench adds and the state both hosts keep
   (`load/2`, `saved/2`, `dirty?/1`). The component tells the tab each
   change (`{:workbench_item, key, {:pte_put, changes}}`), so a pane switch
-  draws the tab again as it was. Close, ×, Escape and the backdrop on a draft with unsaved changes ask
+  draws the tab again as it was. Close, × and Escape on a draft with unsaved changes ask
   first (`request_close/1`): Discard and close, or Keep editing.
   """
 

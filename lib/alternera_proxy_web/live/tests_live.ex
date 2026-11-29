@@ -877,7 +877,7 @@ defmodule AlterneraProxyWeb.TestsLive do
     {:noreply, socket}
   end
 
-  # Close, the modal's ✕, Escape and the backdrop: a draft with unsaved
+  # Close, the modal's ✕ and Escape: a draft with unsaved
   # changes asks first, in the action row (`TestEditorHost.request_close/1`).
   def handle_event("close_editor", _, socket) do
     case TestEditorHost.request_close(editor_host_state(socket.assigns)) do

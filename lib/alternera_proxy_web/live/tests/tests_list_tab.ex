@@ -2119,7 +2119,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
 
   defp do_handle_event("close_diff_modal", _, socket) do
     # Refresh so changes made in the modal are visible. Closing part-way through
-    # a queue (Close, Escape, backdrop) after items were resolved — the queue
+    # a queue (Close, Escape) after items were resolved — the queue
     # shrank — or after navigating means earlier rows may show stale badges, so
     # the whole list is reloaded rather than just the open row.
     socket =

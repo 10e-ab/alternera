@@ -1411,7 +1411,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
-  # The trace modal's close control, Escape and the backdrop. Reads nothing.
+  # The trace modal's close control and Escape. Reads nothing.
   # `trace` leaves the URL (`ViewerModalParam.closed/2`).
   def handle_event("close_trace_modal", _params, socket) do
     {:noreply, socket |> close_trace_modal() |> ViewerModalParam.closed("trace")}

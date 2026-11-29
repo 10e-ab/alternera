@@ -556,7 +556,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     end
   end
 
-  # The confirmation's Cancel (or Escape, or the backdrop): nothing is saved
+  # The confirmation's Cancel (or Escape): nothing is saved
   # and the form keeps what was typed into it.
   def handle_event("cancel_body_transformations_off", _params, socket) do
     {:noreply, assign(socket, :body_off_confirm, nil)}

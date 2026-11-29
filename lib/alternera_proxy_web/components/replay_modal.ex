@@ -43,8 +43,8 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   credentials and replaces the request's `Authorization`.
 
   A host that needs to know when the dialog closes (a pipeline's page, which
-  draws it only while it is open) passes `notify_close: true`; Close, Escape
-  and the backdrop then also send
+  draws it only while it is open) passes `notify_close: true`; Close and
+  Escape then also send
   `{AlterneraProxyWeb.Components.ReplayModal, :closed, id}` to the LiveView's
   process.
 

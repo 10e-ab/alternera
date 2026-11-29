@@ -20,7 +20,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
     * `title/2`: the editor's label, "Edit · <name>", "View · <name>" or
       "New pipeline".
     * `new_state/0`, `request_close/2` and `stay/1`: the close question.
-      Close, ×, Escape and the backdrop on a draft with unsaved changes (for
+      Close, × and Escape on a draft with unsaved changes (for
       a member who may write, and who does not only watch) ask first; the
       answer closes or keeps editing.
     * `message/2`: one of the editor's messages, as the host's next step.
@@ -257,7 +257,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
     do: %{dirty: false, watching: false, close_warning: false, save_warnings: nil, new_draft: nil}
 
   @doc """
-  Close, ×, Escape or the backdrop. A draft with unsaved changes is not
+  Close, × or Escape. A draft with unsaved changes is not
   closed at once: `{:ask, state}` shows the question (Keep editing, Discard
   and close, Close and keep the draft for a saved pipeline, Save and close;
   an in-page question, since a browser that suppresses dialogs answers

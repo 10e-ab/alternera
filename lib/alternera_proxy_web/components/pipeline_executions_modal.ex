@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
   The table's Pipelines badge goes to the pipeline's flow and comes here only
   when no pipeline of the exchange exists any more (`open_flow/5`).
 
-  The modal's Close button, Escape and the backdrop close it here.
+  The modal's Close button and Escape close it here.
 
   With the Workbench on (`AlterneraProxyWeb.Workbench`), the modal does not
   open: a click and a `pipeline_executions` in the URL open the exchange's

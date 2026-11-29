@@ -16,7 +16,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
       saved one, or a new one, blank or seeded from a recorded exchange
       (`?type=` and `?from_exchange=`).
     * `new_state/0`, `request_close/1` and `stay/1`: the close question.
-      Close, ×, Escape and the backdrop on a draft with unsaved changes
+      Close, × and Escape on a draft with unsaved changes
       (and not only watched) ask first; the answer closes or keeps editing.
     * `message/2`: one of the editor's messages, as the host's next step.
     * `save_buttons/1` and `close_warning/1`: the footer (Save and Close,
@@ -256,7 +256,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
   def new_state, do: %{dirty: false, watching: false, viewing: false, close_warning: false}
 
   @doc """
-  Close, ×, Escape or the backdrop. A draft with unsaved changes is not
+  Close, × or Escape. A draft with unsaved changes is not
   closed at once: `{:ask, state}` shows the question (Keep editing, Discard
   and close, Close and keep the draft for a saved test, Save and close; an
   in-page question, since a browser that suppresses dialogs answers

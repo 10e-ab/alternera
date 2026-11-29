@@ -133,12 +133,12 @@ defmodule AlterneraProxyWeb.Components.AlterneraModalLayoutTest do
     refute present?(doc, "#m-assistant-toggle[phx-target]")
   end
 
-  test "the backdrop is light and translucent, and also cancels" do
+  test "the backdrop is light and translucent, and a click on it closes nothing" do
     doc = render_with_actions()
 
     assert "bg-zinc-50/90" in classes(doc, "#m-backdrop")
     assert "dark:bg-zinc-600/90" in classes(doc, "#m-backdrop")
-    assert present?(doc, "#m-backdrop[phx-click=close]")
+    refute present?(doc, "#m-backdrop[phx-click]")
   end
 
   test "the modal animates in and out" do

@@ -86,8 +86,8 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   ## Items that ask before closing
 
   An item may ask before its tab closes (`Item.request_close/1`, the test
-  editor with unsaved changes): the tab's ×, the frame's Close, its
-  backdrop and Escape then select that tab and show the item's question
+  editor with unsaved changes): the tab's ×, the frame's Close and
+  Escape then select that tab and show the item's question
   instead, and the tab closes when the item says so
   (`{:workbench_close, key}`). Close all closes the tabs in order up to the
   first one that asks, which is selected with its question; the tabs after
@@ -317,7 +317,6 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         aria_label={"Workbench " <> Switcher.name(@current)}
         size="full"
         on_cancel={if(@switcher, do: nil, else: "minimise")}
-        backdrop_cancels={false}
         close_label="Minimise Workbench"
       >
         <:tab_bar>
@@ -365,7 +364,6 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         size="full"
         pin={@tabs.pinned?}
         on_cancel={if(@test_review || @switcher, do: nil, else: "minimise")}
-        backdrop_cancels={false}
         close_label="Minimise Workbench"
       >
         <:tab_bar>
@@ -485,7 +483,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       <%!-- A flow tab's Review failures and Review updates open the review
            here, over the Workbench (`open_test_review`), rather than on the
            Pipelines page. After the frame, so its dialog stacks above it;
-           while it is open the frame takes no Escape or backdrop click
+           while it is open the frame takes no Escape
            (its `on_cancel` is nil), which would close the tab under it. --%>
       <.live_component
         module={TestReview}
@@ -959,8 +957,8 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     do: {:noreply, request_close(socket, key)}
 
   # A tab's Close button: the selected tab closes (or its item asks
-  # first). The frame's Escape and × minimise the Workbench instead, and its
-  # backdrop does nothing (`backdrop_cancels={false}`).
+  # first). The frame's Escape and × minimise the Workbench instead; no
+  # modal's backdrop does anything.
   def handle_event("close_selected", _params, socket) do
     case socket.assigns.tabs.selected do
       nil -> {:noreply, socket}
