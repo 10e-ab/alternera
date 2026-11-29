@@ -61,8 +61,8 @@ defmodule Alternera.Contract.EnvironmentsApi.CreateTest do
       assert json["data"]["attributes"]["name"] == "Production"
       assert json["data"]["attributes"]["description"] == "Production environment"
       assert json["data"]["attributes"]["color"] == "#EF4444"
-      # First environment created is automatically set as active
-      assert json["data"]["attributes"]["is_active"] == true
+      # The tenant's first environment is first in its order
+      assert json["data"]["attributes"]["position"] == 1
       assert json["data"]["id"]
     end
 
@@ -179,7 +179,10 @@ defmodule Alternera.Contract.EnvironmentsApi.CreateTest do
       assert json["errors"]
     end
 
-    test "first environment created is set as active", %{conn: conn, tenant_id: tenant_id} do
+    test "the first environment created is first in the order", %{
+      conn: conn,
+      tenant_id: tenant_id
+    } do
       params = %{
         "data" => %{
           "type" => "environment",
@@ -196,7 +199,7 @@ defmodule Alternera.Contract.EnvironmentsApi.CreateTest do
         |> post("/api/tenants/#{tenant_id}/environments", params)
 
       assert json = json_response(conn, 201)
-      assert json["data"]["attributes"]["is_active"] == true
+      assert json["data"]["attributes"]["position"] == 1
     end
   end
 end

@@ -208,6 +208,7 @@ defmodule Alternera.Proxy.HttpExchange do
         # Traffic direction (feature 026: reverse-proxy support)
         :direction,
         :reverse_site_id,
+        :environment_id,
         # Trailing headers
         :request_trailing_headers,
         :response_trailing_headers
@@ -1252,6 +1253,16 @@ defmodule Alternera.Proxy.HttpExchange do
                     "NOT nilified on these append-only audit rows — historical " <>
                     "exchanges retain the now-deleted site id (it simply no longer " <>
                     "resolves), which is acceptable for an audit table."
+    end
+
+    attribute :environment_id, :uuid do
+      allow_nil? true
+      public? true
+
+      description "The Testing.Environment the request ran in " <>
+                    "(`Proxy.RequestEnvironment`: the proxy user's, else the " <>
+                    "reverse site's), nil for none. A soft reference like " <>
+                    "reverse_site_id: a deleted environment's id stays on the row."
     end
 
     # Trailing headers (trailers sent after the body)

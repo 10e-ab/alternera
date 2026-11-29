@@ -43,7 +43,7 @@ defmodule Alternera.Proxy.ReverseSite do
   }
 
   alias Alternera.Accounts.Changes.BroadcastCallerLimitsChanged
-  alias Alternera.Accounts.Validations.UsagePlanInTenant
+  alias Alternera.Accounts.Validations.{EnvironmentInTenant, UsagePlanInTenant}
 
   alias Alternera.Proxy.ReverseSite.Validations.{
     AnonymousUsagePlan,
@@ -125,6 +125,7 @@ defmodule Alternera.Proxy.ReverseSite do
       :upstream_http2_connections,
       :client_certificate,
       :client_ca_pem,
+      :environment_id,
       :hostnames,
       :inserted_at,
       :updated_at
@@ -165,7 +166,8 @@ defmodule Alternera.Proxy.ReverseSite do
         :pass_token_upstream,
         :default_usage_plan_id,
         :anonymous_usage_plan_id,
-        :rate_limit_fields
+        :rate_limit_fields,
+        :environment_id
       ]
 
       argument :hostnames, {:array, :string} do
@@ -183,6 +185,7 @@ defmodule Alternera.Proxy.ReverseSite do
       validate {AnonymousUsagePlan, []}
 
       validate {UsagePlanInTenant, attributes: [:default_usage_plan_id, :anonymous_usage_plan_id]}
+      validate EnvironmentInTenant
 
       change {EnforceSiteLimit, []}
       change {EnforceCertificateReference, []}
@@ -221,7 +224,8 @@ defmodule Alternera.Proxy.ReverseSite do
         :pass_token_upstream,
         :default_usage_plan_id,
         :anonymous_usage_plan_id,
-        :rate_limit_fields
+        :rate_limit_fields,
+        :environment_id
       ]
 
       argument :hostnames, {:array, :string} do
@@ -237,6 +241,7 @@ defmodule Alternera.Proxy.ReverseSite do
       validate {AnonymousUsagePlan, []}
 
       validate {UsagePlanInTenant, attributes: [:default_usage_plan_id, :anonymous_usage_plan_id]}
+      validate EnvironmentInTenant
 
       change {EnforceCertificateReference, []}
       change {ManageHostnames, []}
@@ -311,6 +316,16 @@ defmodule Alternera.Proxy.ReverseSite do
                          user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                        )
                    )
+    end
+
+    # Running a site's requests in an environment is licensed; clearing it
+    # back to none stays free, so a lapsed tenant can always undo it.
+    policy [
+      action_type([:create, :update]),
+      {Alternera.Policies.ChangingAnyAttribute, attributes: [:environment_id]}
+    ] do
+      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :environments}
+      authorize_if always()
     end
 
     policy action_type(:destroy) do
@@ -519,6 +534,16 @@ defmodule Alternera.Proxy.ReverseSite do
       constraints max_length: 262_144
 
       description "PEM bundle of the CA certificates a client certificate must chain to. Needed unless client_certificate is off."
+    end
+
+    # A plain id, not a `belongs_to`: `Testing.Environment` sits in a
+    # boundary above this one. The foreign key (on delete set null) is in
+    # the migration; `EnvironmentInTenant` keeps it to the site's tenant.
+    attribute :environment_id, :uuid do
+      allow_nil? true
+      public? true
+
+      description "The environment this site's requests run in, unless the signed-in proxy user names one of its own. Empty: none."
     end
 
     create_timestamp :inserted_at, public?: true

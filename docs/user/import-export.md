@@ -349,11 +349,13 @@ while they run. A disabled pipeline needs nothing and adds nothing.
 The **Export all** ZIP also carries the tenant's environments,
 variables, reverse sites and proxy users, each naming what it refers to
 by name, never by id. A variable names its environment; a reverse site
-its hostnames, server certificate, usage plans and trusted issuers; a
-proxy user its usage plan and reverse sites. A **secret variable
+its hostnames, server certificate, usage plans, trusted issuers and
+environment; a proxy user its usage plan, reverse sites and environment. A **secret variable
 travels without its value**, and a **proxy user without its
 credentials**: no username, password, API key or client certificate.
-Which environment is active is the target's choice and does not travel.
+An environment carries its place in the source tenant's order: the
+import creates new environments in that order, after the target's own,
+and an environment the target already has keeps its place.
 
 It also carries the records of every [resource](resources.md) the
 build hosts, one JSON file per resource, `resources/finance.currency.json`
@@ -760,7 +762,7 @@ file names with `stored` (the tenant has it) and `supplied`. A variable
 the tenant has keeps its stored value when none is sent, and one sent
 equal to the stored value is **Unchanged**; a new one without a value is a warning in the preview and a failure in the
 results. A reverse site or proxy user naming a certificate, usage plan,
-issuer or site the tenant lacks is written without it, and the preview
+issuer, site or environment the tenant lacks is written without it, and the preview
 says so. A proxy user created by an import gets a new username and,
 for password sign-in, a new password; read them on the
 [**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page.

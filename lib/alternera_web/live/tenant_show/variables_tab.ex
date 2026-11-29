@@ -1,7 +1,11 @@
 defmodule AlterneraWeb.TenantShow.VariablesTab do
   @moduledoc """
-  LiveComponent for managing environments and variables in tenant page.
-  Handles environments, global variables, and environment-specific variables.
+  LiveComponent for the tenant's variables: the global ones, and those of
+  each environment. The environments themselves are managed on their own
+  page (`AlterneraWeb.TenantShow.EnvironmentsTab`).
+
+  The Environment Variables part shows only while `:environments` is
+  licensed; `Variable` refuses a non-global write without it.
 
   A global variable something outside a step reads (a plugin host's entry,
   `Pipelines.VariableReaders`) carries a badge per reader; deleting it asks
@@ -11,7 +15,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
 
   use AlterneraWeb, :live_component
 
-  import AlterneraWeb.AlterneraEmptyState
   require Logger
   require Ash.Query
 
@@ -25,9 +28,8 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   def mount(socket) do
     socket =
       socket
-      |> assign(:environments_empty?, true)
+      |> assign(:loaded?, false)
       |> assign(:environments_list, [])
-      |> Pagination.assign_page(:environments, [], 1)
       |> assign(:all_global_variables, [])
       |> assign(:variable_readers, [])
       |> assign(:missing_variables, [])
@@ -41,10 +43,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
       |> assign(:env_variables_total_pages, 1)
       |> assign(:env_variables_total_count, 0)
       |> assign(:selected_env_id, nil)
-      |> assign(:show_environment_modal, false)
-      |> assign(:editing_environment, nil)
-      |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
-      |> assign(:environment_form_error, nil)
       |> assign(:show_variable_modal, false)
       |> assign(:editing_variable, nil)
       |> assign(:variable_form, %{
@@ -66,13 +64,17 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
       socket
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign(
+        :environments_licensed,
+        Alternera.Licensing.feature_enabled?(:environments)
+      )
 
     # Load environments and variables if not already loaded or if tenant changed
     socket =
-      if socket.assigns[:environments_empty?] == true ||
-           Map.get(socket.assigns, :tenant_id) != tenant.id do
+      if not socket.assigns.loaded? or Map.get(socket.assigns, :tenant_id) != tenant.id do
         socket
         |> assign(:tenant_id, tenant.id)
+        |> assign(:loaded?, true)
         |> load_environments_and_variables()
       else
         socket
@@ -94,83 +96,12 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
     {:noreply, socket}
   end
 
-  def handle_event("environments_page", %{"page" => page}, socket) do
-    {:noreply,
-     Pagination.assign_page(
-       socket,
-       :environments,
-       socket.assigns.environments_list,
-       Pagination.parse_page(page)
-     )}
-  end
-
   def handle_event("global_variables_page", %{"page" => page}, socket) do
     {:noreply, paginate_global_variables(socket, Pagination.parse_page(page))}
   end
 
   def handle_event("env_variables_page", %{"page" => page}, socket) do
     {:noreply, paginate_env_variables(socket, Pagination.parse_page(page))}
-  end
-
-  # Environment modal handlers
-  def handle_event("show_create_environment_modal", _params, socket) do
-    socket =
-      socket
-      |> assign(:show_environment_modal, true)
-      |> assign(:editing_environment, nil)
-      |> assign(:environment_form, %{"name" => "", "description" => "", "color" => "#6B7280"})
-      |> assign(:environment_form_error, nil)
-
-    {:noreply, socket}
-  end
-
-  def handle_event("edit_environment", %{"id" => env_id}, socket) do
-    tenant_id = socket.assigns.tenant.id
-
-    case Ash.get(Environment, env_id, tenant: tenant_id, actor: socket.assigns.current_user) do
-      {:ok, env} ->
-        socket =
-          socket
-          |> assign(:show_environment_modal, true)
-          |> assign(:editing_environment, env)
-          |> assign(:environment_form, %{
-            "name" => env.name || "",
-            "description" => env.description || "",
-            "color" => env.color || "#6B7280"
-          })
-          |> assign(:environment_form_error, nil)
-
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to load environment #{env_id}: #{inspect(error)}")
-        notify_parent({:error, "Environment not found"})
-        {:noreply, socket}
-    end
-  end
-
-  def handle_event("hide_environment_modal", _params, socket) do
-    {:noreply, assign(socket, :show_environment_modal, false)}
-  end
-
-  def handle_event("update_environment_form", %{"environment_form" => params}, socket) do
-    {:noreply, assign(socket, :environment_form, params)}
-  end
-
-  def handle_event("save_environment", %{"environment_form" => params}, socket) do
-    tenant_id = socket.assigns.tenant.id
-
-    case socket.assigns.editing_environment do
-      nil ->
-        create_environment(params, tenant_id, socket)
-
-      env ->
-        update_environment(env, params, tenant_id, socket)
-    end
-  end
-
-  def handle_event("delete_environment", %{"id" => env_id}, socket) do
-    delete_environment(env_id, socket)
   end
 
   # Variable modal handlers
@@ -251,47 +182,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   end
 
   # Private helpers
-
-  defp delete_environment(env_id, socket) do
-    tenant_id = socket.assigns.tenant.id
-    current_user = socket.assigns.current_user
-
-    case Ash.get(Environment, env_id, read_opts(socket)) do
-      {:ok, env} ->
-        case Ash.destroy(env, tenant: tenant_id, actor: current_user) do
-          :ok ->
-            environments = load_environments(socket)
-            selected_env_id = if(environments != [], do: hd(environments).id, else: nil)
-
-            env_variables =
-              if selected_env_id,
-                do: load_env_variables(socket, selected_env_id),
-                else: []
-
-            socket =
-              socket
-              |> assign(:environments_empty?, environments == [])
-              |> assign(:environments_list, environments)
-              |> Pagination.assign_page(:environments, environments, 1)
-              |> assign(:selected_env_id, selected_env_id)
-              |> assign(:all_env_variables, env_variables)
-              |> paginate_env_variables(1)
-
-            notify_parent({:success, "Environment deleted"})
-            {:noreply, socket}
-
-          {:error, error} ->
-            Logger.error("Failed to delete environment #{env_id}: #{inspect(error)}")
-            notify_parent({:error, "Failed to delete environment"})
-            {:noreply, socket}
-        end
-
-      {:error, error} ->
-        Logger.warning("Environment not found #{env_id}: #{inspect(error)}")
-        notify_parent({:error, "Environment not found"})
-        {:noreply, socket}
-    end
-  end
 
   defp delete_variable(var_id, socket) do
     tenant_id = socket.assigns.tenant.id
@@ -435,63 +325,6 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
   defp read_opts(socket),
     do: [tenant: socket.assigns.tenant.id, actor: socket.assigns.current_user]
 
-  defp create_environment(params, tenant_id, socket) do
-    create_attrs = %{
-      name: params["name"],
-      description: params["description"],
-      color: params["color"],
-      tenant_id: tenant_id
-    }
-
-    case Environment
-         |> Ash.Changeset.for_create(:create, create_attrs,
-           tenant: tenant_id,
-           actor: socket.assigns.current_user
-         )
-         |> Ash.create() do
-      {:ok, _env} ->
-        socket =
-          socket
-          |> assign(:show_environment_modal, false)
-          |> load_environments_and_variables()
-
-        notify_parent({:success, "Environment created"})
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to create environment: #{inspect(error)}")
-        {:noreply, assign(socket, :environment_form_error, format_ash_error(error))}
-    end
-  end
-
-  defp update_environment(env, params, tenant_id, socket) do
-    update_attrs = %{
-      name: params["name"],
-      description: params["description"],
-      color: params["color"]
-    }
-
-    case env
-         |> Ash.Changeset.for_update(:update, update_attrs,
-           tenant: tenant_id,
-           actor: socket.assigns.current_user
-         )
-         |> Ash.update() do
-      {:ok, _updated_env} ->
-        socket =
-          socket
-          |> assign(:show_environment_modal, false)
-          |> load_environments_and_variables()
-
-        notify_parent({:success, "Environment updated"})
-        {:noreply, socket}
-
-      {:error, error} ->
-        Logger.error("Failed to update environment #{env.id}: #{inspect(error)}")
-        {:noreply, assign(socket, :environment_form_error, format_ash_error(error))}
-    end
-  end
-
   defp create_variable(params, is_secret, is_global, environment_id, tenant_id, socket) do
     create_attrs = %{
       key: params["key"],
@@ -608,9 +441,7 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
         else: []
 
     socket
-    |> assign(:environments_empty?, environments == [])
     |> assign(:environments_list, environments)
-    |> Pagination.assign_page(:environments, environments, 1)
     |> assign(:all_global_variables, global_variables)
     |> assign_readers()
     |> paginate_global_variables(1)
@@ -619,15 +450,18 @@ defmodule AlterneraWeb.TenantShow.VariablesTab do
     |> assign(:selected_env_id, selected_env_id)
   end
 
+  # The tenant's environments in their order, for the selector; none
+  # while `:environments` is unlicensed, as that part is hidden then.
+  defp load_environments(%{assigns: %{environments_licensed: false}}), do: []
+
   defp load_environments(socket) do
     tenant_id = socket.assigns.tenant.id
 
-    # Only select fields needed for display
     query =
       Environment
       |> Ash.Query.filter(tenant_id == ^tenant_id)
-      |> Ash.Query.sort(name: :asc)
-      |> Ash.Query.select([:id, :name, :description, :color])
+      |> Ash.Query.sort(position: :asc, name: :asc)
+      |> Ash.Query.select([:id, :name, :color, :position])
 
     case Ash.read(query, read_opts(socket)) do
       {:ok, environments} ->

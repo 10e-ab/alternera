@@ -1,14 +1,20 @@
 defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
   @moduledoc """
-  Tests for the Environments tab in Tenant Settings.
-  Tests environment CRUD operations and activation.
+  Tests for the tenant admin's Environments page (`?tenants_tab=environments`,
+  `AlterneraWeb.TenantShow.EnvironmentsTab`): the list in the tenant's
+  order, create, edit, delete, Move up / Move down, and the page's absence
+  while the `:environments` feature is unlicensed.
   """
 
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
+  alias Alternera.Licensing
   alias Alternera.Testing.Environment
+  alias AlterneraWeb.TenantShow.EnvironmentsTab
+
+  @page "?tenants_tab=environments"
 
   setup do
     unique_id = System.unique_integer([:positive])
@@ -24,81 +30,82 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
     {:ok, user: user, tenant: tenant}
   end
 
-  describe "mount and initial state" do
-    test "loads variables tab with environments section", %{
+  describe "the page" do
+    test "is in the side navigation, before Variables", %{conn: conn, user: user, tenant: tenant} do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}")
+
+      assert has_element?(view, "[phx-value-tab='environments']")
+
+      html = render(view)
+      {env_at, _} = :binary.match(html, "phx-value-tab=\"environments\"")
+      {var_at, _} = :binary.match(html, "phx-value-tab=\"variables\"")
+      assert env_at < var_at
+    end
+
+    test "shows the empty state when there are no environments", %{
       conn: conn,
       user: user,
       tenant: tenant
     } do
-      conn = log_in_user(conn, user)
+      {:ok, view, html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
 
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      assert html =~ "Environments"
-      assert html =~ "Organize variables by environment"
+      assert has_element?(view, "#environments-tab")
+      assert has_element?(view, "#new-environment")
+      refute has_element?(view, "#environments-list")
+      assert html =~ "No environments"
     end
 
-    test "shows empty state when no environments exist", %{conn: conn, user: user, tenant: tenant} do
-      conn = log_in_user(conn, user)
+    test "lists the environments in their order, with colour and description", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, prod} =
+        create_environment(tenant, %{
+          name: "Production",
+          description: "Prod env",
+          color: "#EF4444"
+        })
 
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      {:ok, dev} = create_environment(tenant, %{name: "Development"})
 
-      assert html =~ "No environments" or html =~ "Create your first environment"
+      {:ok, view, html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      # Production was created first, so it is first although D sorts first.
+      assert rows_shown(html) == ["environment-#{prod.id}", "environment-#{dev.id}"]
+      assert has_element?(view, "#environment-#{prod.id}", "Prod env")
+      assert html =~ "#EF4444"
     end
 
-    test "displays existing environments", %{conn: conn, user: user, tenant: tenant} do
-      # Create an environment
-      {:ok, _env} = create_environment(tenant, %{name: "Production", description: "Prod env"})
+    test "is absent while :environments is unlicensed", %{conn: conn, user: user, tenant: tenant} do
+      Licensing.put_test_override(:features, %{environments: false})
+      {:ok, _env} = create_environment(tenant, %{name: "Kept"})
 
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      # The page's URL lands on the default entry.
+      assert {:error, {:live_redirect, %{to: to}}} = live(conn, "/tenants/#{tenant.id}#{@page}")
+      assert to =~ "tenants_tab=overview"
 
-      assert html =~ "Production"
-      assert html =~ "Prod env"
-    end
+      {:ok, view, _html} = live(conn, to)
 
-    test "shows active badge on active environment", %{conn: conn, user: user, tenant: tenant} do
-      # First environment is automatically active
-      {:ok, _env} = create_environment(tenant, %{name: "Development"})
-
-      conn = log_in_user(conn, user)
-
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      assert html =~ "Development"
-      assert html =~ "Active"
+      refute has_element?(view, "[phx-value-tab='environments']")
+      refute has_element?(view, "#environments-tab")
+      # Variables stays under its own feature.
+      assert has_element?(view, "[phx-value-tab='variables']")
     end
   end
 
-  describe "environment creation" do
-    test "opens create environment modal", %{conn: conn, user: user, tenant: tenant} do
-      conn = log_in_user(conn, user)
+  describe "creating" do
+    test "New environment opens the dialog and saves", %{conn: conn, user: user, tenant: tenant} do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
 
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      view |> element("#new-environment") |> render_click()
+      assert has_element?(view, "#environment-form")
 
       html =
         view
-        |> element("button", "New Environment")
-        |> render_click()
-
-      assert html =~ "Create Environment" or html =~ "New Environment"
-    end
-
-    test "creates a new environment", %{conn: conn, user: user, tenant: tenant} do
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      # Open modal
-      view
-      |> element("button", "New Environment")
-      |> render_click()
-
-      # Submit form
-      html =
-        view
-        |> form("form[phx-submit='save_environment']", %{
+        |> form("#environment-form", %{
           "environment_form" => %{
             "name" => "Staging",
             "description" => "Staging environment",
@@ -107,98 +114,62 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
         })
         |> render_submit()
 
-      assert html =~ "Staging"
       assert html =~ "Staging environment"
+      assert [%Environment{name: "Staging", position: 1}] = environments(tenant)
     end
 
-    test "validates required name field", %{conn: conn, user: user, tenant: tenant} do
-      conn = log_in_user(conn, user)
+    test "a new environment goes last", %{conn: conn, user: user, tenant: tenant} do
+      {:ok, _first} = create_environment(tenant, %{name: "Zulu"})
 
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
 
-      # Open modal
-      view
-      |> element("button", "New Environment")
-      |> render_click()
-
-      # Submit with empty name
-      html =
-        view
-        |> form("form[phx-submit='save_environment']", %{
-          "environment_form" => %{
-            "name" => "",
-            "description" => "Some description"
-          }
-        })
-        |> render_submit()
-
-      # Should show validation error or still be on modal
-      assert html =~ "required" or html =~ "can't be blank" or
-               has_element?(view, "form[phx-submit='save_environment']")
-    end
-
-    test "first environment is automatically active", %{conn: conn, user: user, tenant: tenant} do
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      # Open modal and create first environment
-      view
-      |> element("button", "New Environment")
-      |> render_click()
+      view |> element("#new-environment") |> render_click()
 
       html =
         view
-        |> form("form[phx-submit='save_environment']", %{
-          "environment_form" => %{
-            "name" => "First Env"
-          }
-        })
+        |> form("#environment-form", %{"environment_form" => %{"name" => "Alpha"}})
         |> render_submit()
 
-      assert html =~ "First Env"
-      assert html =~ "Active"
+      assert Enum.map(environments(tenant), & &1.name) == ["Zulu", "Alpha"]
+      assert length(rows_shown(html)) == 2
+    end
+
+    test "a blank name keeps the dialog open with an error", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      view |> element("#new-environment") |> render_click()
+
+      view
+      |> form("#environment-form", %{"environment_form" => %{"name" => ""}})
+      |> render_submit()
+
+      assert has_element?(view, "#environment-form")
+      assert environments(tenant) == []
     end
   end
 
-  describe "environment editing" do
-    test "opens edit modal for existing environment", %{conn: conn, user: user, tenant: tenant} do
-      {:ok, env} =
-        create_environment(tenant, %{name: "Development", description: "Dev environment"})
-
-      conn = log_in_user(conn, user)
-
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      html =
-        view
-        |> element("button[phx-click='edit_environment'][phx-value-id='#{env.id}']")
-        |> render_click()
-
-      assert html =~ "Edit Environment"
-      assert html =~ "Development"
-    end
-
-    test "updates environment name and description", %{conn: conn, user: user, tenant: tenant} do
+  describe "editing" do
+    test "Edit opens the dialog filled and saves the change", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
       {:ok, env} = create_environment(tenant, %{name: "Old Name"})
 
-      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
 
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      html = view |> element("#edit-environment-#{env.id}") |> render_click()
+      assert html =~ "Edit Environment"
+      assert html =~ "Old Name"
 
-      # Open edit modal
-      view
-      |> element("button[phx-click='edit_environment'][phx-value-id='#{env.id}']")
-      |> render_click()
-
-      # Submit updated form
       html =
         view
-        |> form("form[phx-submit='save_environment']", %{
-          "environment_form" => %{
-            "name" => "New Name",
-            "description" => "Updated description"
-          }
+        |> form("#environment-form", %{
+          "environment_form" => %{"name" => "New Name", "description" => "Updated description"}
         })
         |> render_submit()
 
@@ -208,26 +179,114 @@ defmodule AlterneraWeb.TenantShowLiveEnvironmentsTest do
     end
   end
 
-  describe "environment colors" do
-    test "displays environment color indicator", %{conn: conn, user: user, tenant: tenant} do
-      {:ok, _env} = create_environment(tenant, %{name: "Production", color: "#EF4444"})
+  describe "deleting" do
+    test "Delete warns about the variables and removes the environment", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, env} = create_environment(tenant, %{name: "Doomed"})
 
-      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
 
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      assert has_element?(
+               view,
+               "#delete-environment-#{env.id}[data-confirm*='All variables in this environment will be deleted.']"
+             )
 
-      assert html =~ "#EF4444" or html =~ "background-color"
+      view |> element("#delete-environment-#{env.id}") |> render_click()
+
+      refute has_element?(view, "#environment-#{env.id}")
+      assert environments(tenant) == []
     end
   end
 
-  # Helper function to create environments
-  defp create_environment(tenant, attrs) do
-    default_attrs = %{
-      tenant_id: tenant.id,
-      name: "Environment #{System.unique_integer([:positive])}"
-    }
+  describe "moving" do
+    setup %{tenant: tenant} do
+      envs =
+        for name <- ["One", "Two", "Three"] do
+          {:ok, env} = create_environment(tenant, %{name: name})
+          env
+        end
 
-    attrs = Map.merge(default_attrs, attrs)
+      {:ok, envs: envs}
+    end
+
+    test "the first cannot move up and the last cannot move down", %{
+      conn: conn,
+      user: user,
+      tenant: tenant,
+      envs: [one, two, three]
+    } do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      assert has_element?(view, "#move-environment-up-#{one.id}[disabled]")
+      refute has_element?(view, "#move-environment-down-#{one.id}[disabled]")
+      refute has_element?(view, "#move-environment-up-#{two.id}[disabled]")
+      refute has_element?(view, "#move-environment-down-#{two.id}[disabled]")
+      refute has_element?(view, "#move-environment-up-#{three.id}[disabled]")
+      assert has_element?(view, "#move-environment-down-#{three.id}[disabled]")
+    end
+
+    test "Move up swaps an environment with the one above", %{
+      conn: conn,
+      user: user,
+      tenant: tenant,
+      envs: [one, two, three]
+    } do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      html = view |> element("#move-environment-up-#{three.id}") |> render_click()
+
+      assert Enum.map(environments(tenant), & &1.name) == ["One", "Three", "Two"]
+
+      assert rows_shown(html) == [
+               "environment-#{one.id}",
+               "environment-#{three.id}",
+               "environment-#{two.id}"
+             ]
+    end
+
+    test "Move down swaps an environment with the one below", %{
+      conn: conn,
+      user: user,
+      tenant: tenant,
+      envs: [one, two, three]
+    } do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tenants/#{tenant.id}#{@page}")
+
+      html = view |> element("#move-environment-down-#{one.id}") |> render_click()
+
+      assert Enum.map(environments(tenant), & &1.name) == ["Two", "One", "Three"]
+      assert List.first(rows_shown(html)) == "environment-#{two.id}"
+      assert has_element?(view, "#move-environment-up-#{two.id}[disabled]")
+      refute has_element?(view, "#move-environment-up-#{one.id}[disabled]")
+      _ = three
+    end
+  end
+
+  describe "swapped/3" do
+    test "swaps neighbours and refuses at the ends or for an unknown id" do
+      assert EnvironmentsTab.swapped(~w(a b c), "b", "up") == {:ok, ~w(b a c)}
+      assert EnvironmentsTab.swapped(~w(a b c), "b", "down") == {:ok, ~w(a c b)}
+      assert EnvironmentsTab.swapped(~w(a b c), "a", "up") == :error
+      assert EnvironmentsTab.swapped(~w(a b c), "c", "down") == :error
+      assert EnvironmentsTab.swapped(~w(a b c), "x", "up") == :error
+    end
+  end
+
+  defp environments(tenant),
+    do: Environment.by_tenant!(tenant.id, tenant: tenant.id, authorize?: false)
+
+  defp rows_shown(html) do
+    html
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("#environments-list tbody tr")
+    |> LazyHTML.attribute("id")
+  end
+
+  defp create_environment(tenant, attrs) do
+    attrs = Map.merge(%{tenant_id: tenant.id}, attrs)
 
     Environment
     |> Ash.Changeset.for_create(:create, attrs)

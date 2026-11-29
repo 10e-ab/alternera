@@ -1281,8 +1281,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
         cms = build_condition_match_status(socket, ed)
 
-        av = load_available_variables(assigns.tenant_id, test, assigns.current_user)
-        ae = load_available_environments(assigns.tenant_id, assigns.current_user)
+        {av, ae} = load_licensed_choices(assigns, test)
 
         {ed, cms, av, ae}
       else
@@ -1516,6 +1515,19 @@ defmodule AlterneraWeb.TestsLive.Editor do
         value: if(var.is_secret, do: nil, else: var.value)
       }
     end)
+  end
+
+  # The variables and the environments the editor offers, the environments
+  # only while licensing covers them.
+  defp load_licensed_choices(assigns, test) do
+    variables = load_available_variables(assigns.tenant_id, test, assigns.current_user)
+
+    environments =
+      if Alternera.Licensing.feature_enabled?(:environments),
+        do: load_available_environments(assigns.tenant_id, assigns.current_user),
+        else: []
+
+    {variables, environments}
   end
 
   defp load_available_environments(tenant_id, current_user) do
@@ -8233,6 +8245,7 @@ defmodule AlterneraWeb.TestsLive.Editor do
 
     <%!-- Environment Selection --%>
     <div
+      :if={Alternera.Licensing.feature_enabled?(:environments)}
       class="relative"
       data-editing-node="meta"
       data-editing-field="environment_id"

@@ -456,6 +456,15 @@
         </div>
       </:col>
 
+      <:col :let={user} :if={@environments_licensed?} label="Environment" class="w-40">
+        <.environment_tag
+          id={"proxy-user-environment-#{user.id}"}
+          environment={user.environment_label}
+          none="—"
+          class="text-sm"
+        />
+      </:col>
+
       <:col :let={user} label="Usage" class="w-48">
         <div class="text-xs text-gray-500 dark:text-gray-300">
           <p>Requests (24h): {user.total_requests || 0}</p>
@@ -666,6 +675,14 @@
             id_prefix="create_proxy_user"
             usage_plans={@usage_plans}
           />
+
+          <.environment_field
+            :if={@environments_licensed?}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+            environments={@environments}
+          />
         </div>
       </form>
     </:body>
@@ -794,6 +811,14 @@
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
               usage_plans={@usage_plans}
+            />
+
+            <.environment_field
+              :if={@environments_licensed?}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+              environments={@environments}
             />
           </div>
         </form>

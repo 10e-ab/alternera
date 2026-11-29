@@ -15,6 +15,7 @@ defmodule AlterneraWeb.Live.Shared.ExchangeDetail do
   alias Alternera.Proxy.HttpExchange
   alias Alternera.Proxy.RecordedCaller
   alias AlterneraWeb.Components.BlockedAddressNote
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.ExchangePipelineChanges
 
   @loads [
@@ -46,6 +47,7 @@ defmodule AlterneraWeb.Live.Shared.ExchangeDetail do
        loaded_exchange
        |> Map.put(:proxy_user_name, proxy_user_name(loaded_exchange))
        |> RecordedCaller.put_plan_name(tenant_id)
+       |> EnvironmentTag.put_environment(tenant_id)
        |> ExchangePipelineChanges.put(current_user, tenant_id)
        |> BlockedAddressNote.put_reverse_site_upstream(current_user, tenant_id)}
     end

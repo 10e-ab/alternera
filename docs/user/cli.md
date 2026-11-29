@@ -203,8 +203,9 @@ and then imports the archives under `import`. It shows the plan first
 and asks; `--dry-run` stops there. A secret takes its value from
 `from_env`, `from_file` or `value`, and keeps the stored one when it
 has none; where the tenant stores none (a new tenant, a new secret) the
-plan refuses it. Sites and proxy users are written in the fields an export
-writes them in.
+plan refuses it. Environments are created in the order they are
+listed, after those the tenant has; one it has keeps its place. Sites and
+proxy users are written in the fields an export writes them in.
 
 A record is written in the fields the file states; a field it leaves
 out keeps its value, so applying the same file twice changes nothing

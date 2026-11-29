@@ -12,8 +12,10 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   require Logger
 
   import AlterneraWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
+  import AlterneraWeb.Components.EnvironmentTag, only: [environment_tag: 1]
 
   alias Alternera.Settings.Defaults
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
   alias AlterneraWeb.TenantShow.{CallerUsage, ReverseSiteForm, UsagePlansTab}
   alias AlterneraWeb.Workbench
@@ -53,6 +55,8 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
       |> assign(:server_certificates, [])
       |> assign(:trusted_issuers, [])
       |> assign(:usage_plans, [])
+      |> assign(:environments, [])
+      |> assign(:environments_licensed, false)
       |> assign(:show_site_modal, false)
       |> assign(:editing_site, nil)
       |> assign(:site_form, ReverseSiteForm.default_form())
@@ -89,7 +93,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
 
   # A site saved, switched or deleted in the Workbench (`ReverseSiteItem`).
   def update(%{reload_sites: true}, socket) do
-    {:ok, reload_sites(socket)}
+    {:ok, socket |> reload_environments() |> reload_sites()}
   end
 
   def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
@@ -97,6 +101,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
       socket
       |> assign(:current_user, current_user)
       |> assign(:workbench?, Workbench.enabled?())
+      |> assign(:environments_licensed, EnvironmentTag.licensed?())
 
     # The switch and the cap follow whatever tenant the parent holds, so a
     # save on the Configuration tab shows here without a remount; the lists
@@ -114,6 +119,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
         |> reload_certificates()
         |> reload_trusted_issuers()
         |> reload_usage_plans()
+        |> reload_environments()
         |> reload_sites()
       else
         socket
@@ -213,6 +219,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
   def handle_event("show_create_site_modal", _params, socket) do
     socket =
       socket
+      |> reload_environments()
       |> assign(:show_site_modal, true)
       |> assign(:editing_site, nil)
       |> assign(:site_form, ReverseSiteForm.default_form())
@@ -231,6 +238,7 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
       site ->
         socket =
           socket
+          |> reload_environments()
           |> assign(:show_site_modal, true)
           |> assign(:editing_site, site)
           |> assign(:site_form, ReverseSiteForm.form_for(site))
@@ -487,6 +495,17 @@ defmodule AlterneraWeb.TenantShow.ReverseSitesTab do
       socket,
       :usage_plans,
       UsagePlansTab.load_plans(socket.assigns.tenant_id, socket.assigns.current_user)
+    )
+  end
+
+  # The tenant's environments, for the Environment select and column. Read
+  # with the sites and again when the modal opens, so one made on the
+  # Environments page shows there; none while licensing does not cover them.
+  defp reload_environments(socket) do
+    assign(
+      socket,
+      :environments,
+      EnvironmentTag.load_if_licensed(socket.assigns.tenant_id, socket.assigns.current_user)
     )
   end
 

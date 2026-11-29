@@ -23,6 +23,8 @@ defmodule Alternera.Proxy.SiteCache.RefreshChange do
   use Ash.Resource.Change
   require Logger
 
+  alias Alternera.Proxy.RequestEnvironment
+  alias Alternera.Proxy.ReverseSite
   alias Alternera.Proxy.SiteCache
 
   @impl true
@@ -30,6 +32,7 @@ defmodule Alternera.Proxy.SiteCache.RefreshChange do
     Ash.Changeset.after_transaction(changeset, fn
       changeset, {:ok, record} = result ->
         maybe_invalidate_cert(record)
+        maybe_forget_environment(record)
         maybe_refresh(changeset, record)
         result
 
@@ -43,6 +46,12 @@ defmodule Alternera.Proxy.SiteCache.RefreshChange do
   end
 
   defp maybe_invalidate_cert(_record), do: :ok
+
+  # A site's environment is cached apart from the vhost table, per site.
+  defp maybe_forget_environment(%ReverseSite{id: site_id}),
+    do: RequestEnvironment.forget_site(site_id)
+
+  defp maybe_forget_environment(_record), do: :ok
 
   defp maybe_refresh(changeset, record) do
     if Process.whereis(SiteCache) do

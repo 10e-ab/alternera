@@ -105,7 +105,7 @@ defmodule Alternera.Contract.EnvironmentsApi.ListTest do
       # Required fields per contract
       assert env["id"]
       assert env["attributes"]["name"] == "Test"
-      assert env["attributes"]["is_active"] == true
+      assert env["attributes"]["position"] == 1
 
       # Optional fields
       assert env["attributes"]["description"] == "Test environment"

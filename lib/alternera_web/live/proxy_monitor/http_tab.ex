@@ -33,6 +33,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   alias Alternera.Settings.Defaults
   alias Alternera.SettingsCache
   alias AlterneraWeb.Components.BlockedAddressNote
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.PipelineExecutionsModal
   alias AlterneraWeb.Components.SaveAsExample
   alias AlterneraWeb.Components.SavePipelineTest
@@ -482,6 +483,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     socket
     |> assign(:tenant_id, assigns.tenant_id)
     |> assign(:current_user, assigns[:current_user])
+    |> assign_environments(assigns.tenant_id, assigns[:current_user])
     # A refused address's note shows the allowlist to the operator only.
     |> assign(:operator, BlockedAddressNote.operator?(assigns[:current_user]))
     |> assign(:timezone, assigns[:timezone] || "UTC")
@@ -495,6 +497,26 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     # Read by the page at mount and on a tenant change (PipelineWriteAccess).
     |> assign(:can_create_pipeline, assigns[:can_create_pipeline] == true)
     |> sync_parent_masking_assigns(assigns)
+  end
+
+  # The tenant's environments, for the Environment filter, read once per
+  # tenant: the parent updates this component on every render. Nothing while
+  # licensing does not cover environments, which hides the filter.
+  defp assign_environments(socket, tenant_id, current_user) do
+    if socket.assigns[:environments_tenant_id] == tenant_id and
+         Map.has_key?(socket.assigns, :environments) do
+      socket
+    else
+      licensed? = EnvironmentTag.licensed?()
+
+      socket
+      |> assign(:environments_tenant_id, tenant_id)
+      |> assign(:environments_licensed, licensed?)
+      |> assign(
+        :environments,
+        if(licensed?, do: EnvironmentTag.load(tenant_id, current_user), else: [])
+      )
+    end
   end
 
   defp sync_parent_masking_assigns(socket, assigns) do
@@ -1668,6 +1690,9 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       "termination" => "",
       "upstream" => "",
       "on_error" => "",
+      # The environment the request ran in (`EnvironmentTag`): "" any,
+      # "none", or an environment's id. Licensed; see `sanitize_filters/2`.
+      "environment" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",
@@ -2094,10 +2119,15 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       exchange_status_matches?(exchange, filters["status"]) and
       exchange_protocol_matches?(exchange, filters["protocol"]) and
       exchange_client_protocol_matches?(exchange, filters["client_protocol"]) and
-      exchange_direction_matches?(exchange, filters["direction"]) and
+      exchange_passes_outcome_filters?(exchange, filters) and
+      exchange_response_time_matches?(exchange, filters)
+  end
+
+  defp exchange_passes_outcome_filters?(exchange, filters) do
+    exchange_direction_matches?(exchange, filters["direction"]) and
       exchange_termination_matches?(exchange, filters["termination"]) and
       exchange_outcome_matches?(exchange, filters) and
-      exchange_response_time_matches?(exchange, filters)
+      EnvironmentTag.matches?(Map.get(exchange, :environment_id), filters["environment"])
   end
 
   defp exchange_passes_id_filters?(exchange, filters) do
@@ -2272,7 +2302,12 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
   # filter state too, so a crafted/stale query string can't drive the hidden
   # feature through the backend query anyway.
   defp sanitize_filters(filters, socket) do
-    filters = SafeParams.drop_unused_markers(filters)
+    filters =
+      filters
+      |> SafeParams.drop_unused_markers()
+      # The Environment filter is hidden while licensing does not cover
+      # environments; a URL cannot drive it either.
+      |> Map.update("environment", "", &EnvironmentTag.sanitize_filter/1)
 
     if socket.assigns[:reverse_proxy_enabled] do
       filters
@@ -3446,6 +3481,8 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
       # badge and the two filters.
       :upstream,
       :on_error,
+      # The environment the request ran in: the Environment filter.
+      :environment_id,
       :test_executed,
       :executed_test_id,
       :test_execution_id,
@@ -3509,6 +3546,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
     |> QueryBuilder.apply_termination_filter(filters["termination"])
     |> QueryBuilder.apply_upstream_filter(filters["upstream"])
     |> QueryBuilder.apply_on_error_filter(filters["on_error"])
+    |> QueryBuilder.apply_environment_filter(filters["environment"])
     |> QueryBuilder.apply_response_time_filter(
       filters["response_time_min"],
       filters["response_time_max"]
@@ -3854,6 +3892,7 @@ defmodule AlterneraWeb.ProxyMonitor.HttpTab do
           loaded_exchange_with_user
           |> Map.put(:proxy_user_name, get_proxy_user_name(loaded_exchange_with_user))
           |> RecordedCaller.put_plan_name(tenant_id)
+          |> EnvironmentTag.put_environment(tenant_id)
           |> put_call_count(tenant_id)
           |> put_parent_call(tenant_id)
           |> put_trace(tenant_id)

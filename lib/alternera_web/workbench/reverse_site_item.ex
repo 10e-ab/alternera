@@ -44,6 +44,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
   import AlterneraWeb.Components.EnabledSwitch, only: [enabled_switch: 1, switch_button: 1]
   import AlterneraWeb.Components.SectionJump, only: [section_jump: 1]
 
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.TenantShow.{ReverseSiteForm, ReverseSitesTab, UsagePlansTab}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.EditorActions
@@ -56,6 +57,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
     {"upstream", "Upstream"},
     {"tls", "TLS"},
     {"headers", "Headers"},
+    {"environment", "Environment"},
     {"sign-in", "Sign-in"},
     {"delete", "Delete"}
   ]
@@ -220,6 +222,8 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
 
   # Everything the editor shows, read as `current_user` in `tenant_id`.
   defp new_state(tenant_id, site, current_user) do
+    environments_licensed = EnvironmentTag.licensed?()
+
     saved_form =
       normalize(if site, do: ReverseSiteForm.form_for(site), else: ReverseSiteForm.default_form())
 
@@ -230,6 +234,9 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
       saved_form: saved_form,
       error: nil,
       close_warning: false,
+      environments_licensed: environments_licensed,
+      environments:
+        if(environments_licensed, do: EnvironmentTag.load(tenant_id, current_user), else: []),
       server_certificates: ReverseSiteForm.load_certificates(tenant_id, current_user),
       trusted_issuers: ReverseSiteForm.load_trusted_issuers(tenant_id, current_user),
       usage_plans: UsagePlansTab.load_plans(tenant_id, current_user)
@@ -511,6 +518,11 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
             <.upstream_section state={@state} prefix={@dom_prefix} />
             <.tls_section state={@state} prefix={@dom_prefix} myself={@myself} />
             <.headers_section state={@state} prefix={@dom_prefix} />
+            <.environment_section
+              :if={@state.environments_licensed}
+              state={@state}
+              prefix={@dom_prefix}
+            />
             <.sign_in_section state={@state} prefix={@dom_prefix} myself={@myself} />
             <section
               :if={@state.site}
@@ -544,6 +556,7 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
   # The sections the editor shows, for the list beside them.
   defp sections(state) do
     Enum.filter(@sections, fn
+      {"environment", _label} -> state.environments_licensed
       {"delete", _label} -> state.site != nil
       _section -> true
     end)
@@ -860,6 +873,30 @@ defmodule AlterneraWeb.Workbench.ReverseSiteItem do
         label="Add Server-Timing"
         form={@state.form}
         help="Add the proxy's timings to the upstream's responses: total time, pipeline evaluation and the wait for the upstream. Browser developer tools show them. The upstream's own Server-Timing is kept."
+      />
+    </.section>
+    """
+  end
+
+  attr :state, :map, required: true
+  attr :prefix, :string, required: true
+
+  # Shown only while licensing covers environments; `EnvironmentTag.change/1`
+  # reads the select at the save.
+  defp environment_section(assigns) do
+    ~H"""
+    <.section
+      id={@prefix <> "environment"}
+      title="Environment"
+      hint="The environment this site's requests run in. A signed-in proxy user's own environment wins over it."
+    >
+      <.alternera_select
+        id={@prefix <> "environment-select"}
+        label="Environment"
+        name="site_form[environment_id]"
+        value={@state.form["environment_id"]}
+        options={EnvironmentTag.select_options(@state.environments)}
+        prompt="None"
       />
     </.section>
     """

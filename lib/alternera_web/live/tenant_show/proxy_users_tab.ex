@@ -18,10 +18,13 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
 
   alias Alternera.Partition.UUIDv7
   alias Alternera.SSL.ProxyClientCertificate
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.Pagination
   alias AlterneraWeb.TenantShow.{CallerUsage, ProxyUserForm, UsagePlansTab}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.ProxyUserItem
+
+  import EnvironmentTag, only: [environment_tag: 1]
 
   import ProxyUserForm,
     only: [
@@ -88,6 +91,8 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       |> assign(:jwt_subject_error, nil)
       |> assign(:reverse_sites, [])
       |> assign(:usage_plans, [])
+      |> assign(:environments, [])
+      |> assign(:environments_licensed?, EnvironmentTag.licensed?())
       |> assign(:usage_user, nil)
       |> assign(:usage_plan, nil)
       |> assign(:usage, nil)
@@ -124,6 +129,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
     socket =
       socket
       |> assign(:all_proxy_users, proxy_users)
+      |> assign(:environments_licensed?, EnvironmentTag.licensed?())
       |> Pagination.assign_page(:proxy_users, proxy_users, socket.assigns.proxy_users_page)
       |> assign(:loading, false)
       |> assign_compiled_versions_licensed()
@@ -248,6 +254,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
       |> assign_can_grant_pipelines()
       |> assign_reverse_sites()
       |> assign_usage_plans()
+      |> assign_environments()
       |> assign(:show_create_proxy_user_modal, true)
       |> assign(:create_proxy_user_form, ProxyUserForm.default_form())
       |> assign(:create_proxy_user_error, nil)
@@ -373,6 +380,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
           |> assign_can_grant_pipelines()
           |> assign_reverse_sites()
           |> assign_usage_plans()
+          |> assign_environments()
           |> assign(:editing_proxy_user, proxy_user)
           # Certificates already bound to this user start checked, so saving
           # without touching them is a no-op rather than a mass unbind.
@@ -989,6 +997,24 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
     )
   end
 
+  # The tenant's environments, offered by the Environment field. Read when a
+  # modal opens, and only while licensing covers environments (the field is
+  # hidden otherwise), so one made on the Environments page shows at the
+  # next open.
+  defp assign_environments(socket) do
+    licensed? = EnvironmentTag.licensed?()
+
+    socket
+    |> assign(:environments_licensed?, licensed?)
+    |> assign(
+      :environments,
+      if(licensed?,
+        do: EnvironmentTag.load(socket.assigns.tenant.id, socket.assigns.current_user),
+        else: []
+      )
+    )
+  end
+
   # The tenant's reverse sites, offered by the Reverse sites field. Read when
   # a modal opens.
   defp assign_reverse_sites(socket) do
@@ -1208,6 +1234,8 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         :reverse_site_ids,
         # The row offers Plan usage only for a user with a plan.
         :usage_plan_id,
+        # The Environment column.
+        :environment_id,
         :mock_version,
         :spy_version,
         :compiled_pipelines_version
@@ -1224,6 +1252,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         # Fetch stats for all proxy users in a single efficient query
         stats = fetch_proxy_user_stats(tenant.id)
         subject_counts = jwt_subject_counts(tenant.id, current_user)
+        environments = EnvironmentTag.load_if_licensed(tenant.id, current_user)
 
         # Merge stats into proxy users
         Enum.map(results, fn user ->
@@ -1235,6 +1264,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
           |> Map.put(:client_certificate_count, length(user.client_certificates || []))
           |> Map.put(:api_key_count, length(user.api_keys || []))
           |> Map.put(:jwt_subject_count, Map.get(subject_counts, user.id, 0))
+          |> Map.put(:environment_label, EnvironmentTag.find(environments, user.environment_id))
         end)
 
       {:error, error} ->
@@ -1697,6 +1727,30 @@ defmodule AlterneraWeb.TenantShow.ProxyUsersTab do
         options={UsagePlansTab.plan_options(@usage_plans)}
         prompt="No plan"
         help="How much this user may send, at the forward door and at each reverse site, counted apart per site. No plan: a reverse site's plan for signed-in callers applies there. Plans are made in the Usage plans section of the Reverse Sites tab."
+      />
+    </div>
+    """
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
+  attr :environments, :list, required: true
+
+  # The environment of the create and edit modals. The call sites render it
+  # only while `@environments_licensed?` holds; `EnvironmentTag.change/1`
+  # reads it.
+  defp environment_field(assigns) do
+    ~H"""
+    <div id={"#{@id_prefix}_environment_field"}>
+      <.alternera_select
+        id={"#{@id_prefix}_environment"}
+        label="Environment"
+        name={"#{@name}[environment_id]"}
+        value={@form["environment_id"]}
+        options={EnvironmentTag.select_options(@environments)}
+        prompt="None"
+        help="The environment this user's requests run in, at the forward door and at every reverse site. It wins over a reverse site's environment. None: the site's, or no environment. Environments are made on the Environments page."
       />
     </div>
     """

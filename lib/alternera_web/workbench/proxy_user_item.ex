@@ -49,6 +49,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
   import AlterneraWeb.Components.SectionJump, only: [section_jump: 1]
 
   alias Alternera.Accounts.ProxyUser
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.TenantShow.{CallerUsage, ProxyUserForm}
   alias AlterneraWeb.Workbench
   alias AlterneraWeb.Workbench.EditorActions
@@ -60,6 +61,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     {"sign-in", "Sign-in"},
     {"access", "Access"},
     {"permissions", "Permissions"},
+    {"environment", "Environment"},
     {"overrides", "Overrides"},
     {"usage", "Usage"},
     {"delete", "Delete"}
@@ -237,7 +239,8 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
     licences = %{
       secure_relay: Alternera.Licensing.feature_enabled?(:secure_relay),
       secure_ingress: Alternera.Licensing.feature_enabled?(:secure_ingress),
-      compiled_versions: Alternera.Licensing.feature_enabled?(:compiled_proxy_users)
+      compiled_versions: Alternera.Licensing.feature_enabled?(:compiled_proxy_users),
+      environments: EnvironmentTag.licensed?()
     }
 
     certificates =
@@ -264,6 +267,11 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
       certificates: certificates,
       reverse_sites: ProxyUserForm.load_reverse_sites(tenant_id, current_user),
       usage_plans: ProxyUserForm.load_usage_plans(tenant_id, current_user),
+      environments:
+        if(licences.environments,
+          do: EnvironmentTag.load(tenant_id, current_user),
+          else: []
+        ),
       versions: ProxyUserForm.version_data(tenant_id),
       new_api_key: nil,
       api_key_form: %{"name" => "", "expires_on" => ""},
@@ -978,6 +986,12 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
           <.sign_in_section state={@state} methods={@methods} prefix={@dom_prefix} myself={@myself} />
           <.access_section state={@state} prefix={@dom_prefix} myself={@myself} />
           <.permissions_section state={@state} prefix={@dom_prefix} myself={@myself} />
+          <.environment_section
+            :if={@state.licences.environments}
+            state={@state}
+            prefix={@dom_prefix}
+            myself={@myself}
+          />
           <.overrides_section
             :if={overrides?(@state)}
             state={@state}
@@ -1017,6 +1031,7 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
   # The sections the editor shows, for the list beside them.
   defp sections(state) do
     Enum.filter(@sections, fn
+      {"environment", _label} -> state.licences.environments
       {"overrides", _label} -> overrides?(state)
       {id, _label} when id in ["usage", "delete"] -> state.user != nil
       _section -> true
@@ -1863,6 +1878,54 @@ defmodule AlterneraWeb.Workbench.ProxyUserItem do
       </.enabled_switch>
       <p id={@id <> "-hint"} class="ml-10 text-xs text-gray-500 dark:text-gray-300">{@hint}</p>
     </div>
+    """
+  end
+
+  # ---- Environment ----
+
+  attr :state, :map, required: true
+  attr :prefix, :string, required: true
+  attr :myself, :any, required: true
+
+  # Shown only while licensing covers environments; `EnvironmentTag.change/1`
+  # reads the select at the save.
+  defp environment_section(assigns) do
+    ~H"""
+    <section id={@prefix <> "environment"} class="py-5">
+      <h3 class="text-sm font-medium text-gray-900 dark:text-white">Environment</h3>
+      <p class="text-xs text-gray-500 dark:text-gray-300 mb-3">
+        The environment this user's requests run in, at the forward door and at every reverse
+        site. It wins over a reverse site's. None: the site's, or no environment.
+      </p>
+      <form
+        id={@prefix <> "environment-form"}
+        phx-change="change"
+        phx-submit="save"
+        phx-target={@myself}
+        class="flex flex-wrap items-center gap-3"
+      >
+        <label
+          for={@prefix <> "environment-select"}
+          class="text-sm text-gray-600 dark:text-gray-300 w-32"
+        >
+          Environment
+        </label>
+        <select
+          id={@prefix <> "environment-select"}
+          name="user[environment_id]"
+          class="alternera-input-sm"
+        >
+          <option value="" selected={@state.form["environment_id"] in [nil, ""]}>None</option>
+          <option
+            :for={{id, name} <- EnvironmentTag.select_options(@state.environments)}
+            value={id}
+            selected={@state.form["environment_id"] == id}
+          >
+            {name}
+          </option>
+        </select>
+      </form>
+    </section>
     """
   end
 

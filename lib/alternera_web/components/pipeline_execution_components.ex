@@ -47,6 +47,7 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   alias AlterneraWeb.Components.BeforeAfterComponents
   alias AlterneraWeb.Components.CacheOutcome
   alias AlterneraWeb.Components.CallResponse
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.ExchangeChanges
   alias AlterneraWeb.Components.HttpExchangeComponents
   alias AlterneraWeb.Components.OutsideMark
@@ -99,6 +100,11 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
   attr :loading, :boolean, default: false
   attr :scan_capped_from, :any, default: nil
   attr :scan_cap_limit, :any, default: nil
+
+  attr :environments, :list,
+    default: nil,
+    doc:
+      "The tenant's environments for the Environment filter; nil hides the filter (licensing does not cover environments)"
 
   attr :changes, :map,
     default: %{},
@@ -246,6 +252,16 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
                 {"Success", "success"},
                 {"Error", "error"}
               ]}
+            />
+
+            <%!-- The environment the exchange ran in, copied onto the row --%>
+            <.alternera_filter_select
+              :if={@environments}
+              label="Environment"
+              id="pipeline-executions-environment"
+              name="pipelines_filters[environment]"
+              value={Map.get(@pipelines_filters, "environment") || ""}
+              options={EnvironmentTag.filter_options(@environments)}
             />
 
             <%!-- Time Range --%>
@@ -823,9 +839,14 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
           </.details_subsection>
 
           <%!-- The exchange's caller and plan, copied onto the row; none on
-                an execution recorded before they were. --%>
+                an execution recorded before they were. The environment it
+                ran in, put on by the tab's loader only while licensing
+                covers environments. --%>
           <.details_subsection
-            :if={Map.get(@execution, :caller_key) || Map.get(@execution, :usage_plan_id)}
+            :if={
+              Map.get(@execution, :caller_key) || Map.get(@execution, :usage_plan_id) ||
+                Map.get(@execution, :environment_label)
+            }
             title="Caller"
             id={"execution-caller-#{@execution.id}"}
             remember="execution-details-caller"
@@ -834,6 +855,14 @@ defmodule AlterneraWeb.Components.PipelineExecutionComponents do
               record={@execution}
               id_prefix={"execution-#{@execution.id}"}
             />
+
+            <.details_field :if={Map.get(@execution, :environment_label)} label="Environment">
+              <EnvironmentTag.environment_tag
+                id={"execution-environment-#{@execution.id}"}
+                environment={Map.get(@execution, :environment_label)}
+                class="text-sm"
+              />
+            </.details_field>
           </.details_subsection>
 
           <%!-- The two timings get their own fields: the total is the whole

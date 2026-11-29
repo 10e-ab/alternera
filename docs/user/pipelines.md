@@ -4765,7 +4765,10 @@ compiled without **Record pipeline executions**.
 
 Filters: **Pipeline Name** (a substring of the current name), **Host**
 and **Path** (substrings of the full original URL), **Exchange ID**
-(exact), **Status** (All, Success, Error) and the time range, from
+(exact), **Status** (All, Success, Error), **Environment** (the
+[environment](variables-and-auth-profiles.md#environments) the exchange
+ran in, **None** or **Any**, where licensing covers environments) and
+the time range, from
 **Last 5 minutes** to **Last 7 days** or **Custom Range**, by default
 **Last 1 hour**. In the text filters `|` separates alternatives. Rows
 arrive live, twenty per page; **Pause** freezes the window and counts
@@ -4789,7 +4792,8 @@ remembered per browser: **Summary** (any **Execution Error**, the match
 **Status**, **Conditions Matched** or **No Match**, **Result**, time and
 method), **Pipeline** (its name, description, revision, priority and
 **Evaluation Mode** badge), **Caller** (the exchange's **Caller**,
-**Caller Key** and **Usage Plan**, only when it had one), **Timing**
+**Caller Key** and **Usage Plan**, only when it had one, and the
+**Environment** it ran in, where licensing covers environments), **Timing**
 (**Total Pipeline Engine Time** against **Pipeline Evaluation Time**,
 **Step Reductions**) and **Identifiers** (the execution, exchange and
 request ids with copy buttons). On the right (below on narrow screens), **Changes

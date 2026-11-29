@@ -21,7 +21,6 @@ defmodule Alternera.Integration.ProbeVariableSubstitutionTest do
     setup do
       tenant = Alternera.TestHelpers.create_tenant()
 
-      # First environment created is automatically set as active
       {:ok, env} =
         Environment
         |> Ash.Changeset.for_create(
@@ -163,20 +162,10 @@ defmodule Alternera.Integration.ProbeVariableSubstitutionTest do
         |> Ash.Changeset.for_create(:create, %{name: "Development"}, tenant: tenant.id)
         |> Ash.create(tenant: tenant.id, authorize?: false)
 
-      # Second environment is created inactive
       {:ok, prod_env} =
         Environment
         |> Ash.Changeset.for_create(:create, %{name: "Production"}, tenant: tenant.id)
         |> Ash.create(tenant: tenant.id, authorize?: false)
-
-      # Activate the Production environment
-      {:ok, _prod_env} =
-        Environment
-        |> Ash.ActionInput.for_action(:set_active, %{id: prod_env.id},
-          tenant: tenant.id,
-          authorize?: false
-        )
-        |> Ash.run_action()
 
       # Global variable
       {:ok, _global} =

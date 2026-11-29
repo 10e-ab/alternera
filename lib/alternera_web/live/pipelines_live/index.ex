@@ -69,6 +69,7 @@ defmodule AlterneraWeb.PipelinesLive.Index do
   alias Alternera.StreamTypes
   alias Alternera.Testing.PipelineTests
   alias AlterneraWeb.Components.AlterneraExpandableTree
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.ReplayModal
   alias AlterneraWeb.ListChanges
   alias AlterneraWeb.Live.Hooks.VisibilityHook
@@ -561,7 +562,10 @@ defmodule AlterneraWeb.PipelinesLive.Index do
         case Map.get(params, "pipelines_source") do
           source when source in ["traffic", "triggered", "async"] -> source
           _all -> "all"
-        end
+        end,
+      # Hidden, and so ignored, while licensing does not cover environments.
+      "environment" =>
+        EnvironmentTag.sanitize_filter(Map.get(params, "pipelines_environment", ""))
     }
   end
 

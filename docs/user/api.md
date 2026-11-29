@@ -250,10 +250,13 @@ whichever way it points.
 
 ### Gated resources
 
-Resources of a gated feature answer `403` without it: setting a proxy
-user's pinned versions (`compiled_proxy_users`; clearing one is always
-allowed) and version reads (`version_history`). Gated tenant settings
-follow the rule under
+Resources of a gated feature answer `403` without it: writes to
+environments (`environments`; a variable of an environment is refused as
+invalid instead), setting a proxy user's pinned versions
+(`compiled_proxy_users`; clearing one is always allowed) and version
+reads (`version_history`). A `DELETE` of an environment is never gated,
+only held to its usual role, because the rows block deleting the tenant.
+Gated tenant settings follow the rule under
 [gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
 
 ### Custom actions

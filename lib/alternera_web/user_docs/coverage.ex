@@ -621,6 +621,14 @@ defmodule AlterneraWeb.UserDocs.Coverage do
       "tenant_show/reverse_sites_tab.html.heex"
     ),
     tab.(
+      :tenant_environments,
+      @tenant_bar,
+      "environments",
+      "/tenants/:id?tenants_tab=environments",
+      :environments,
+      "tenant_show/environments_tab.html.heex"
+    ),
+    tab.(
       :tenant_variables,
       @tenant_bar,
       "variables",

@@ -640,6 +640,7 @@ defmodule Alternera.Proxy.ExchangeBuffer do
       caller_key: Map.get(exchange, :caller_key),
       caller_name: Map.get(exchange, :caller_name),
       usage_plan_id: Map.get(exchange, :usage_plan_id),
+      environment_id: Map.get(exchange, :environment_id),
       pipeline_evaluation_mode: Map.get(exchange, :pipeline_evaluation_mode),
       pipeline_evaluation_time_us: Map.get(exchange, :pipeline_evaluation_time_us),
       test_matching_time_us: Map.get(exchange, :test_matching_time_us),

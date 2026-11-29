@@ -1,12 +1,16 @@
 defmodule Alternera.Testing.Environment do
   @moduledoc """
-  Environment resource for organizing variables into named containers.
+  A named environment of a tenant, such as Development or Staging, holding
+  variables that override the tenant's global ones.
 
-  Each tenant can have multiple environments (e.g., Development, Staging, Production)
-  with different variable values.
+  Environments are kept in an order (`position`, 1 first): a new one goes
+  last and `reorder` sets the whole order at once. The order is the one
+  every list shows and the one promotion will follow
+  (`docs/ENVIRONMENTS_DESIGN.md`).
 
-  A default environment is automatically created when the tenant first accesses variables.
-  If only one environment exists, the environment selector is hidden in the UI.
+  Creating, changing and reordering need the `environments` licence;
+  deleting does not, so a tenant whose licence lapsed can always remove
+  one (`Alternera.Accounts.TenantDeletion` counts them as a blocker).
   """
 
   use Ash.Resource,
@@ -15,6 +19,8 @@ defmodule Alternera.Testing.Environment do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer],
     extensions: [AshJsonApi.Resource]
+
+  alias Alternera.Proxy.RequestEnvironment
 
   postgres do
     table "environments"
@@ -31,15 +37,15 @@ defmodule Alternera.Testing.Environment do
       patch :update
       delete :destroy
       index :api_read
-      route :post, "/:id/activate", :set_active
+      route :post, "/reorder", :reorder
     end
 
     default_fields [
       :id,
       :name,
       :description,
-      :is_active,
       :color,
+      :position,
       :tenant_id,
       :inserted_at,
       :updated_at
@@ -49,6 +55,7 @@ defmodule Alternera.Testing.Environment do
   code_interface do
     domain Alternera.Testing
     define :by_tenant, args: [:tenant_id]
+    define :reorder, args: [:ids]
   end
 
   actions do
@@ -61,6 +68,19 @@ defmodule Alternera.Testing.Environment do
       # The database cascades the environment's variables away; the cached
       # copies in the substitutor would otherwise keep resolving.
       change Alternera.Testing.Changes.InvalidateVariableCache
+
+      # The foreign keys clear `environment_id` on the proxy users and sites
+      # that named it; their cached copies would otherwise keep stamping it.
+      change fn changeset, _context ->
+        Ash.Changeset.after_transaction(changeset, fn
+          _changeset, {:ok, _} = result ->
+            RequestEnvironment.clear()
+            result
+
+          _changeset, result ->
+            result
+        end)
+      end
     end
 
     create :create do
@@ -92,24 +112,8 @@ defmodule Alternera.Testing.Environment do
         end
       end
 
-      # Set is_active to true if this is the first environment for the tenant
-      change fn changeset, context ->
-        tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id) || context.tenant
-        actor = context.actor || Alternera.SystemActor.new()
-
-        case Ash.read(Alternera.Testing.Environment, tenant: tenant_id, actor: actor) do
-          {:ok, []} ->
-            # First environment - make it active
-            Ash.Changeset.force_change_attribute(changeset, :is_active, true)
-
-          {:ok, _environments} ->
-            # Other environments exist - start inactive
-            Ash.Changeset.force_change_attribute(changeset, :is_active, false)
-
-          {:error, _} ->
-            changeset
-        end
-      end
+      # A new environment goes last.
+      change Alternera.Testing.Changes.AppendEnvironmentPosition
     end
 
     update :update do
@@ -123,59 +127,29 @@ defmodule Alternera.Testing.Environment do
       ]
     end
 
-    action :set_active, :struct do
-      description "Set this environment as the active one (deactivates others)"
-      constraints instance_of: __MODULE__
-      argument :id, :uuid, allow_nil?: false
+    action :reorder, {:array, :uuid} do
+      description """
+      Sets the order of the tenant's environments: `ids` lists every one of
+      them, first first. Answers the ids in their new order.
+      """
 
-      run fn input, context ->
-        tenant_id = context.tenant
-        env_id = input.arguments.id
+      argument :ids, {:array, :uuid}, allow_nil?: false
+      transaction? true
 
-        # First, fetch the environment to activate
-        case Ash.get(__MODULE__, env_id,
-               tenant: tenant_id,
-               actor: Alternera.SystemActor.new()
-             ) do
-          {:ok, env} ->
-            # Deactivate all OTHER active environments (exclude target to avoid stale data)
-            require Ash.Query
-            query = Ash.Query.for_read(__MODULE__, :read)
-            query = Ash.Query.filter(query, expr(is_active == true and id != ^env_id))
-
-            {:ok, active_envs} =
-              Ash.read(query, tenant: tenant_id, actor: Alternera.SystemActor.new())
-
-            Enum.each(active_envs, fn active_env ->
-              active_env
-              |> Ash.Changeset.for_update(:update, %{}, actor: Alternera.SystemActor.new())
-              |> Ash.Changeset.force_change_attribute(:is_active, false)
-              |> Ash.update!(tenant: tenant_id, actor: Alternera.SystemActor.new())
-            end)
-
-            # Activate this environment (idempotent - works even if already active)
-            env
-            |> Ash.Changeset.for_update(:update, %{}, actor: Alternera.SystemActor.new())
-            |> Ash.Changeset.force_change_attribute(:is_active, true)
-            |> Ash.update(tenant: tenant_id, actor: Alternera.SystemActor.new())
-
-          {:error, error} ->
-            {:error, error}
-        end
-      end
+      run Alternera.Testing.Actions.ReorderEnvironments
     end
 
     read :api_read do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
-      prepare build(sort: [inserted_at: :asc])
+      prepare build(sort: [position: :asc, name: :asc])
       pagination offset?: true, default_limit: 100, max_page_size: 1000
     end
 
     read :by_tenant do
       argument :tenant_id, :uuid, allow_nil?: false
       filter expr(tenant_id == ^arg(:tenant_id))
-      prepare build(sort: [inserted_at: :asc])
+      prepare build(sort: [position: :asc, name: :asc])
     end
   end
 
@@ -193,9 +167,29 @@ defmodule Alternera.Testing.Environment do
       authorize_if always()
     end
 
-    # Environments exist for variables, so the writes follow the same
-    # membership roles as `Variable`; reads stay open to every member so
-    # the scenario editor can list them.
+    # The writes need the `environments` feature and the membership roles
+    # `Variable` asks for; reads stay open to every member so the scenario
+    # editor can list them.
+    #
+    # `:destroy` is deliberately EXCLUDED from the gate: deleting an
+    # environment moves the tenant toward the free-tier default (no stored
+    # environments) and must stay possible after a licence lapse, so a
+    # tenant holding one is never permanently stuck on TenantDeletion's
+    # `environments` blocker. The tenant_admin/test_admin role requirement
+    # for destroy is unchanged — see the `[:update, :destroy]` policy below.
+    policy action_type([:create, :update, :action]) do
+      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :environments}
+      authorize_if always()
+    end
+
+    # `reorder` writes every environment of the tenant: the roles that
+    # create one may set their order.
+    policy action(:reorder) do
+      forbid_if {Alternera.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin, :test_admin]}
+
+      authorize_if {Alternera.Checks.ActorTenantMembership, roles: [:tenant_admin, :test_admin]}
+    end
+
     policy action_type(:create) do
       # `ActorTenantMembership` below only ever looks at the real membership
       # row — see Alternera.Testing.Variable for the same fix/rationale.
@@ -242,11 +236,12 @@ defmodule Alternera.Testing.Environment do
       description "Optional description of the environment"
     end
 
-    attribute :is_active, :boolean do
+    attribute :position, :integer do
       allow_nil? false
-      default false
+      default 1
       public? true
-      description "Whether this is the active environment for the tenant"
+      constraints min: 1
+      description "The environment's place in the tenant's order, 1 first"
     end
 
     attribute :color, :string do

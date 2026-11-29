@@ -1,0 +1,183 @@
+defmodule Alternera.Proxy.RequestEnvironmentTest do
+  @moduledoc """
+  The environment a request runs in (`Proxy.RequestEnvironment`): a proxy
+  user's `environment_id` over a reverse site's, the `environments` licence
+  over both, the cache and what drops it, and the writes that set it.
+  """
+  use Alternera.DataCase, async: true
+
+  alias Alternera.Licensing
+  alias Alternera.Proxy.Interceptors.PipelineHook
+  alias Alternera.Proxy.RequestEnvironment
+  alias Alternera.ReverseProxyTestHelpers
+  alias Alternera.TestHelpers
+  alias Alternera.Testing.Environment
+
+  setup do
+    tenant = TestHelpers.create_tenant()
+    admin = TestHelpers.create_user()
+    TestHelpers.create_membership(admin, tenant, "tenant_admin")
+    set_licence(true)
+
+    {:ok,
+     tenant: tenant,
+     admin: admin,
+     qa: environment(tenant, "QA"),
+     prod: environment(tenant, "Prod")}
+  end
+
+  defp set_licence(enabled?) do
+    features = Map.new(Licensing.configured_features())
+
+    Licensing.put_test_override(
+      :features,
+      Map.merge(features, %{environments: enabled?, reverse_proxy: true, client_auth: true})
+    )
+  end
+
+  defp environment(tenant, name) do
+    Environment
+    |> Ash.Changeset.for_create(:create, %{tenant_id: tenant.id, name: name})
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp site(tenant, attrs \\ %{}) do
+    site =
+      ReverseProxyTestHelpers.create_reverse_site!(tenant,
+        hostname: "env-#{System.unique_integer([:positive])}.test",
+        upstream_port: 9
+      )
+
+    if attrs == %{}, do: site, else: update!(site, tenant, attrs)
+  end
+
+  defp update!(record, tenant, attrs) do
+    record
+    |> Ash.Changeset.for_update(:update, attrs, tenant: tenant.id, authorize?: false)
+    |> Ash.update!(authorize?: false, tenant: tenant.id)
+  end
+
+  # A site's policy reads the actor's current tenant.
+  defp update_as(record, actor, tenant, attrs) do
+    actor = Map.put(actor, :current_tenant_id, tenant.id)
+
+    record
+    |> Ash.Changeset.for_update(:update, attrs, actor: actor, tenant: tenant.id)
+    |> Ash.update(actor: actor, authorize?: true, tenant: tenant.id)
+  end
+
+  describe "resolve/2" do
+    test "the proxy user's environment wins over the site's", ctx do
+      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      site = site(ctx.tenant, %{environment_id: ctx.prod.id})
+
+      assert RequestEnvironment.resolve(user.id, site.id) == ctx.qa.id
+    end
+
+    test "a proxy user without one takes the site's", ctx do
+      user = TestHelpers.create_proxy_user(ctx.tenant)
+      site = site(ctx.tenant, %{environment_id: ctx.prod.id})
+
+      assert RequestEnvironment.resolve(user.id, site.id) == ctx.prod.id
+      assert RequestEnvironment.resolve(nil, site.id) == ctx.prod.id
+      assert RequestEnvironment.resolve(user.id, nil) == nil
+    end
+
+    test "nothing named gives none", ctx do
+      assert RequestEnvironment.resolve(nil, nil) == nil
+      assert RequestEnvironment.resolve(nil, site(ctx.tenant).id) == nil
+    end
+
+    test "without the licence every request runs in none", ctx do
+      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      set_licence(false)
+
+      assert RequestEnvironment.resolve(user.id, nil) == nil
+    end
+
+    test "changing a proxy user's environment applies on the next request", ctx do
+      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      assert RequestEnvironment.resolve(user.id, nil) == ctx.qa.id
+
+      update!(user, ctx.tenant, %{environment_id: ctx.prod.id})
+      assert RequestEnvironment.resolve(user.id, nil) == ctx.prod.id
+    end
+
+    test "changing a site's environment applies on the next request", ctx do
+      site = site(ctx.tenant, %{environment_id: ctx.qa.id})
+      assert RequestEnvironment.resolve(nil, site.id) == ctx.qa.id
+
+      update!(site, ctx.tenant, %{environment_id: nil})
+      assert RequestEnvironment.resolve(nil, site.id) == nil
+    end
+
+    test "deleting an environment clears it from users and sites", ctx do
+      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      site = site(ctx.tenant, %{environment_id: ctx.qa.id})
+      assert RequestEnvironment.resolve(user.id, site.id) == ctx.qa.id
+
+      Ash.destroy!(ctx.qa, authorize?: false, tenant: ctx.tenant.id)
+
+      assert RequestEnvironment.resolve(user.id, site.id) == nil
+
+      assert Ash.get!(Alternera.Accounts.ProxyUser, user.id,
+               authorize?: false,
+               tenant: ctx.tenant.id
+             ).environment_id == nil
+    end
+  end
+
+  describe "setting it" do
+    test "a tenant admin sets a proxy user's and a site's under the licence", ctx do
+      user = TestHelpers.create_proxy_user(ctx.tenant)
+
+      assert {:ok, %{environment_id: id}} =
+               update_as(user, ctx.admin, ctx.tenant, %{environment_id: ctx.qa.id})
+
+      assert id == ctx.qa.id
+
+      assert {:ok, %{environment_id: ^id}} =
+               update_as(site(ctx.tenant), ctx.admin, ctx.tenant, %{environment_id: id})
+    end
+
+    test "without the licence setting one is forbidden, clearing it is not", ctx do
+      user = TestHelpers.create_proxy_user(ctx.tenant, %{environment_id: ctx.qa.id})
+      site = site(ctx.tenant, %{environment_id: ctx.qa.id})
+      set_licence(false)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               update_as(user, ctx.admin, ctx.tenant, %{environment_id: ctx.prod.id})
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               update_as(site, ctx.admin, ctx.tenant, %{environment_id: ctx.prod.id})
+
+      assert {:ok, %{environment_id: nil}} =
+               update_as(user, ctx.admin, ctx.tenant, %{environment_id: nil})
+
+      assert {:ok, %{environment_id: nil}} =
+               update_as(site, ctx.admin, ctx.tenant, %{environment_id: nil})
+    end
+
+    test "another tenant's environment is refused", ctx do
+      other = TestHelpers.create_tenant()
+      theirs = environment(other, "Theirs")
+      user = TestHelpers.create_proxy_user(ctx.tenant)
+
+      assert {:error, %Ash.Error.Invalid{} = error} =
+               update_as(user, ctx.admin, ctx.tenant, %{environment_id: theirs.id})
+
+      assert Exception.message(error) =~ "same tenant"
+
+      assert {:error, %Ash.Error.Invalid{}} =
+               update_as(site(ctx.tenant), ctx.admin, ctx.tenant, %{environment_id: theirs.id})
+    end
+  end
+
+  test "the exchange's execution rows carry its environment" do
+    id = "0192f3a0-0000-7000-8000-0000000000cc"
+
+    assert %{environment_id: raw} = PipelineHook.exchange_outcome(%{environment_id: id})
+    assert raw == Ecto.UUID.dump!(id)
+    assert %{environment_id: nil} = PipelineHook.exchange_outcome(%{})
+  end
+end

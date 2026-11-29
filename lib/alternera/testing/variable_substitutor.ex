@@ -6,10 +6,13 @@ defmodule Alternera.Testing.VariableSubstitutor do
   ## Resolution Order
 
   When loading variables, the resolution order is:
-  1. Environment-specific variables (from active environment)
+  1. Environment-specific variables (of the environment the caller names)
   2. Global variables
 
   Environment variables override global variables with the same key.
+  Without the `environments` licence an environment's variables are not
+  read: every caller gets the global variables only, and the
+  environment's rows stay stored for when the licence returns.
 
   ## Secret Handling
 
@@ -103,6 +106,7 @@ defmodule Alternera.Testing.VariableSubstitutor do
   def load_variables_with_secrets(nil, _environment_id), do: {%{}, []}
 
   def load_variables_with_secrets(tenant_id, environment_id) do
+    environment_id = licensed_environment(environment_id)
     cache_key = {tenant_id, environment_id}
 
     # Check cache first
@@ -135,6 +139,7 @@ defmodule Alternera.Testing.VariableSubstitutor do
   @spec fetch_variables_with_secrets(String.t(), String.t() | nil) ::
           {:ok, {map(), [String.t()]}} | :error
   def fetch_variables_with_secrets(tenant_id, environment_id) do
+    environment_id = licensed_environment(environment_id)
     cache_key = {tenant_id, environment_id}
 
     case lookup_cache(cache_key) do
@@ -147,6 +152,15 @@ defmodule Alternera.Testing.VariableSubstitutor do
           {:ok, result}
         end
     end
+  end
+
+  # The environment a load reads: the one named while `environments` is
+  # licensed, else none (globals only). Decided before the cache key, so a
+  # licence change picks the other key rather than a stale entry.
+  defp licensed_environment(nil), do: nil
+
+  defp licensed_environment(environment_id) do
+    if Alternera.Licensing.feature_enabled?(:environments), do: environment_id
   end
 
   defp lookup_cache(cache_key) do
@@ -245,6 +259,8 @@ defmodule Alternera.Testing.VariableSubstitutor do
   def variable_names(nil, _environment_id), do: %{plain: [], secret: []}
 
   def variable_names(tenant_id, environment_id) do
+    environment_id = licensed_environment(environment_id)
+
     with {:ok, global_vars} <- load_global_variables(tenant_id),
          {:ok, env_vars} <- load_environment_variables(tenant_id, environment_id) do
       kinds = Map.new(global_vars ++ env_vars, &{to_string(&1.key), &1.is_secret == true})

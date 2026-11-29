@@ -11,7 +11,7 @@ defmodule AlterneraWeb.ProxyMonitor.FilterHelpers do
   alias Alternera.Search.QueryBuilder
 
   # HTTP filter fields with their default values (empty string unless specified)
-  @http_filter_fields ~w(id status protocol client_protocol direction termination upstream on_error url query_params headers body
+  @http_filter_fields ~w(id status protocol client_protocol direction termination upstream on_error environment url query_params headers body
                          response_time_min response_time_max request_body_size response_body_size
                          connection_id parent_exchange_id trace_id)
 
@@ -131,6 +131,7 @@ defmodule AlterneraWeb.ProxyMonitor.FilterHelpers do
       "termination" => "",
       "upstream" => "",
       "on_error" => "",
+      "environment" => "",
       "url" => "",
       "query_params" => "",
       "headers" => "",

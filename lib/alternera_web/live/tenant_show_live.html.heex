@@ -169,9 +169,9 @@
   <.no_active_ca_banner active_ca?={@tenant_has_active_ca} class="mb-4" />
 
   <div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-6">
-    <%!-- Assistant exists while the assistant is licensed, Rate limits
-          while licensed or while stored limits still apply. See
-          `tab_modes/1` in the LiveView. --%>
+    <%!-- Environments exist while licensed, Assistant while the assistant
+          is licensed, Rate limits while licensed or while stored limits
+          still apply. See `tab_modes/1` in the LiveView. --%>
     <div>
       <.side_nav id="tenant-nav" active={@active_tab} label="Tenant sections">
         <:tab id="overview" label="Overview" group="Tenant" />
@@ -222,6 +222,12 @@
         <:tab id="client_certificates" label="Upstream client" group="Certificates" />
         <:tab id="ssl_verification" label="Verification" group="Certificates" />
         <:tab id="automock" label="Auto-mock and staleness" group="Testing" />
+        <:tab
+          :if={@tab_modes.environments != :hidden}
+          id="environments"
+          label="Environments"
+          group="Testing"
+        />
         <:tab
           id="variables"
           label="Variables"
@@ -416,6 +422,15 @@
             tenant={@tenant}
             current_user={@current_user}
           />
+        <% "environments" -> %>
+          <%= if @tab_modes.environments != :hidden do %>
+            <.live_component
+              module={EnvironmentsTab}
+              id="environments-tab"
+              tenant={@tenant}
+              current_user={@current_user}
+            />
+          <% end %>
         <% "variables" -> %>
           <.live_component
             module={VariablesTab}

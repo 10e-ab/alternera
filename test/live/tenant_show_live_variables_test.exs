@@ -431,76 +431,75 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
     end
   end
 
-  describe "environments list pagination" do
-    # The environments card list used to be an unpaginated stream, so a tenant
-    # with many environments got an unbounded wall of cards. The selector strip
-    # below it still has to offer EVERY environment, not just the visible page.
+  describe "environment selector" do
+    # The environments are managed on their own page (EnvironmentsTab); here
+    # only the selector of the Environment Variables part lists them.
 
-    test "a list that exactly fills one page renders no pagination control", %{
+    test "offers every environment, in the tenant's order", %{
       conn: conn,
       user: user,
-      tenant: tenant
+      tenant: tenant,
+      environment: default
     } do
-      # The setup already created one environment, so add nine.
-      create_environments(tenant, 9)
+      names = create_environments(tenant, 3)
 
-      conn = log_in_user(conn, user)
-      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      ids =
+        Enum.map(Environment.by_tenant!(tenant.id, authorize?: false, tenant: tenant.id), & &1.id)
 
-      assert length(cards_shown(html)) == 10
-      refute has_element?(view, "#environments-pagination")
-    end
-
-    test "one environment past a full page opens a second page holding it", %{
-      conn: conn,
-      user: user,
-      tenant: tenant
-    } do
-      create_environments(tenant, 10)
-
-      conn = log_in_user(conn, user)
-      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      assert has_element?(view, "#environments-pagination")
-      first_page = cards_shown(html)
-      assert length(first_page) == 10
-
-      second_page =
-        view
-        |> element("button[phx-click='environments_page'][phx-value-page='2']")
-        |> render_click()
-        |> cards_shown()
-
-      assert length(second_page) == 1
-      assert MapSet.new(first_page ++ second_page) |> MapSet.size() == 11
-    end
-
-    test "the selector still offers every environment, not just page 1", %{
-      conn: conn,
-      user: user,
-      tenant: tenant
-    } do
-      names = create_environments(tenant, 10)
+      # Put the last one first: the selector must follow position, not name.
+      {:ok, _} =
+        Environment.reorder([List.last(ids) | Enum.drop(ids, -1)],
+          tenant: tenant.id,
+          authorize?: false
+        )
 
       conn = log_in_user(conn, user)
       {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-      # Only ten cards render, but all eleven environments are selectable —
-      # paginating the cards must not narrow the dropdown.
-      assert length(cards_shown(html)) == 10
-
-      selector =
+      options =
         html
         |> LazyHTML.from_fragment()
-        |> LazyHTML.query("#environment-selector")
+        |> LazyHTML.query("#environment-selector option")
+        |> Enum.map(&LazyHTML.text/1)
+        |> Enum.map(&String.trim/1)
 
-      assert selector |> LazyHTML.query("option") |> Enum.count() == 11
+      assert options == [List.last(names), default.name | Enum.drop(names, -1)]
+    end
 
-      # Scoped to the select on purpose: every one of these names also appears
-      # in the card list, so a whole-page search would pass even if the
-      # dropdown had been narrowed to the visible page.
-      selector_text = LazyHTML.text(selector)
-      assert Enum.all?(names, &String.contains?(selector_text, &1))
+    test "with no environments it links to the Environments page", %{
+      conn: conn,
+      user: user,
+      tenant: tenant,
+      environment: default
+    } do
+      :ok = Ash.destroy!(default, authorize?: false, tenant: tenant.id)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      assert has_element?(view, "#no-environments")
+
+      assert has_element?(
+               view,
+               "#environments-page-link[href='/tenants/#{tenant.id}?tenants_tab=environments']"
+             )
+
+      refute has_element?(view, "#environment-selector")
+    end
+
+    test "is absent, with its whole part, while environments are unlicensed", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      Alternera.Licensing.put_test_override(:features, %{environments: false})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      assert has_element?(view, "#global-variables-table")
+      refute has_element?(view, "#environment-variables")
+      refute has_element?(view, "#environment-selector")
     end
 
     test "picking an environment from the dropdown loads its variables", %{
@@ -577,12 +576,5 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
       {:ok, _env} = create_environment(tenant, %{name: name})
       name
     end)
-  end
-
-  defp cards_shown(html) do
-    html
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query("#environments-list > div")
-    |> LazyHTML.attribute("id")
   end
 end

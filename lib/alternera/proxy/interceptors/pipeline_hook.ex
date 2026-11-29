@@ -328,8 +328,9 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   chart them per pipeline without a join. A terminated exchange's response
   time is time nobody waited for, as `Search.TimelineResponseTime` counts it,
   so it is left out. The rows carry the exchange's caller too
-  (`caller_key`, `caller_name`, `usage_plan_id`, `Proxy.RecordedCaller`),
-  the plan id dumped for the raw insert. Plain data, read by the proxy: no
+  (`caller_key`, `caller_name`, `usage_plan_id`, `Proxy.RecordedCaller`)
+  and the environment it ran in (`environment_id`,
+  `Proxy.RequestEnvironment`), the ids dumped for the raw insert. Plain data, read by the proxy: no
   implementation needed.
   """
   @spec exchange_outcome(map()) :: %{
@@ -337,7 +338,8 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
           status_code: integer() | nil,
           caller_key: String.t() | nil,
           caller_name: String.t() | nil,
-          usage_plan_id: binary() | nil
+          usage_plan_id: binary() | nil,
+          environment_id: binary() | nil
         }
   def exchange_outcome(exchange) do
     %{
@@ -346,15 +348,16 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
       status_code: Map.get(exchange, :status_code),
       caller_key: Map.get(exchange, :caller_key),
       caller_name: Map.get(exchange, :caller_name),
-      usage_plan_id: dump_plan_id(Map.get(exchange, :usage_plan_id))
+      usage_plan_id: dump_id(Map.get(exchange, :usage_plan_id)),
+      environment_id: dump_id(Map.get(exchange, :environment_id))
     }
   end
 
-  # The exchange map carries the plan id as a string; a raw-binary id is
-  # already in the insert's form.
-  defp dump_plan_id(nil), do: nil
-  defp dump_plan_id(<<_::128>> = raw), do: raw
-  defp dump_plan_id(id) when is_binary(id), do: Ecto.UUID.dump!(id)
+  # The exchange map carries the plan and environment ids as strings; a
+  # raw-binary id is already in the insert's form.
+  defp dump_id(nil), do: nil
+  defp dump_id(<<_::128>> = raw), do: raw
+  defp dump_id(id) when is_binary(id), do: Ecto.UUID.dump!(id)
 
   @doc "Puts `exchange_outcome/1` on each of an exchange's execution records."
   @spec put_exchange_outcome([map()], map()) :: [map()]

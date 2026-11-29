@@ -1,13 +1,17 @@
 defmodule AlterneraWeb.TenantShow.LicensedTabsTest do
   @moduledoc """
   The reverse proxy entries (Sites, Caller sign-in, Usage plans), Variables
-  and Authorization show every control to a tenant admin.
+  and Authorization show every control to a tenant admin. Environments
+  exists only while its licensed feature is on: unlicensed it is hidden
+  whatever rows the tenant still holds, its URL id lands on the default
+  entry, and the rows are left untouched for when the licence comes back.
   """
 
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
+  alias Alternera.Licensing
   alias Alternera.Proxy.ReverseSite
   alias Alternera.Testing.{AuthProfile, Environment, Variable}
 
@@ -18,6 +22,12 @@ defmodule AlterneraWeb.TenantShow.LicensedTabsTest do
   end
 
   defp tab_path(tenant, tab), do: "/tenants/#{tenant.id}?tenants_tab=#{tab}"
+
+  # Scoped to this test process and the LiveView it spawns.
+  defp put_feature(feature, enabled) do
+    global = Application.get_env(:alternera, :features, %{})
+    Licensing.put_test_override(:features, Map.put(global, feature, enabled))
+  end
 
   defp create_site(tenant) do
     attrs = %{
@@ -66,6 +76,27 @@ defmodule AlterneraWeb.TenantShow.LicensedTabsTest do
     |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
+  defp count(resource, tenant),
+    do: resource |> Ash.read!(tenant: tenant.id, authorize?: false) |> length()
+
+  describe "unlicensed with rows left" do
+    test "Environments is hidden and the environment is kept", %{conn: conn, tenant: tenant} do
+      create_environment(tenant)
+      put_feature(:environments, false)
+
+      assert {:error, {:live_redirect, %{to: to}}} =
+               live(conn, tab_path(tenant, "environments"))
+
+      assert to =~ "tenants_tab=overview"
+
+      {:ok, view, _html} = live(conn, to)
+      refute has_element?(view, "#tenant-nav-environments")
+      refute has_element?(view, "#tenant-nav-select option[value=environments]")
+      assert has_element?(view, "#settings-tab")
+      assert count(Environment, tenant) == 1
+    end
+  end
+
   describe "with every control" do
     test "Reverse Sites shows every control", %{conn: conn, tenant: tenant} do
       site = create_site(tenant)
@@ -96,12 +127,26 @@ defmodule AlterneraWeb.TenantShow.LicensedTabsTest do
       {:ok, view, _html} = live(conn, tab_path(tenant, "variables"))
 
       assert has_element?(view, "#global-variables-table", "shown-value")
-      assert has_element?(view, "#new-environment")
       assert has_element?(view, "#new-global-variable")
       assert has_element?(view, "#new-env-variable")
-      assert has_element?(view, "#edit-environment-#{env.id}")
+      assert has_element?(view, "#environment-selector option[value='#{env.id}']")
       assert has_element?(view, "#edit-variable-#{var.id}")
       assert has_element?(view, "#delete-variable-#{var.id}")
+      # The environments themselves are on their own page.
+      refute has_element?(view, "#new-environment")
+    end
+
+    test "Environments shows every control", %{conn: conn, tenant: tenant} do
+      env = create_environment(tenant)
+      put_feature(:environments, true)
+
+      {:ok, view, _html} = live(conn, tab_path(tenant, "environments"))
+
+      assert has_element?(view, "#new-environment")
+      assert has_element?(view, "#edit-environment-#{env.id}")
+      assert has_element?(view, "#delete-environment-#{env.id}")
+      assert has_element?(view, "#move-environment-up-#{env.id}")
+      assert has_element?(view, "#move-environment-down-#{env.id}")
     end
 
     test "Authorization shows every control", %{conn: conn, tenant: tenant} do

@@ -1644,6 +1644,7 @@ defmodule Alternera.Pipelines.Engine do
           caller_key: nil,
           caller_name: nil,
           usage_plan_id: nil,
+          environment_id: nil,
           inserted_at: now
         }
     end
@@ -1703,7 +1704,10 @@ defmodule Alternera.Pipelines.Engine do
         pipeline_id: load_uuid(db_record.pipeline_id)
     }
 
-    execution = Map.put(execution, :usage_plan_id, load_uuid(Map.get(db_record, :usage_plan_id)))
+    execution =
+      execution
+      |> Map.put(:usage_plan_id, load_uuid(Map.get(db_record, :usage_plan_id)))
+      |> Map.put(:environment_id, load_uuid(Map.get(db_record, :environment_id)))
 
     tenant_id_str = Alternera.StreamTypes.normalize_tenant_id(execution.tenant_id)
     stream_type = Alternera.StreamTypes.pipeline_executions(tenant_id_str)

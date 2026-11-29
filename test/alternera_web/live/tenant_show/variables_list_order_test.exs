@@ -1,8 +1,9 @@
 defmodule AlterneraWeb.TenantShow.VariablesListOrderTest do
   @moduledoc """
-  The Environments list and both variable lists on the Variables tab issued no
-  `sort`, so rows could change page between visits. Environments come by
-  name, variables by key.
+  The environment selector and both variable lists on the Variables tab
+  issued no `sort`, so rows could change page between visits. Environments
+  come in the tenant's order (`position`; a new one goes last), variables
+  by key.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -46,7 +47,7 @@ defmodule AlterneraWeb.TenantShow.VariablesListOrderTest do
     |> Ash.create!(tenant: tenant.id, authorize?: false)
   end
 
-  test "environments are listed by name and global variables by key", %{
+  test "environments are listed in their order and global variables by key", %{
     conn: conn,
     tenant: tenant,
     admin: admin,
@@ -61,7 +62,8 @@ defmodule AlterneraWeb.TenantShow.VariablesListOrderTest do
     conn = log_in_user(conn, admin)
     {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-    assert positions(html, Enum.sort(envs)) == Enum.sort(positions(html, envs))
+    # Created Zulu, Alpha, Mike: that is their order, not the alphabet's.
+    assert positions(html, envs) == Enum.sort(positions(html, envs))
 
     global_table = html |> String.split("global-variables-table") |> List.last()
     assert positions(global_table, Enum.sort(keys)) == Enum.sort(positions(global_table, keys))

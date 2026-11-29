@@ -95,6 +95,7 @@ defmodule Alternera.Accounts.ProxyUser do
       :mock_version,
       :spy_version,
       :compiled_pipelines_version,
+      :environment_id,
       :inserted_at,
       :updated_at
     ]
@@ -186,7 +187,8 @@ defmodule Alternera.Accounts.ProxyUser do
         :pipelines_may_act_as,
         :mock_version,
         :spy_version,
-        :compiled_pipelines_version
+        :compiled_pipelines_version,
+        :environment_id
       ]
 
       change fn changeset, _context ->
@@ -256,7 +258,8 @@ defmodule Alternera.Accounts.ProxyUser do
         :pipelines_may_act_as,
         :mock_version,
         :spy_version,
-        :compiled_pipelines_version
+        :compiled_pipelines_version,
+        :environment_id
       ]
 
       # Password lifecycle, kept symmetric so a password is only ever usable
@@ -367,6 +370,16 @@ defmodule Alternera.Accounts.ProxyUser do
       authorize_if always()
     end
 
+    # Running a proxy user's requests in an environment is licensed;
+    # clearing it back to none stays free.
+    policy [
+      action_type([:create, :update]),
+      {Alternera.Policies.ChangingAnyAttribute, attributes: [:environment_id]}
+    ] do
+      forbid_unless {Alternera.Policies.FeatureEnabled, feature: :environments}
+      authorize_if always()
+    end
+
     # Letting a proxy user assert the end client's address belongs to the
     # licensed secure relay. The proxy-users tab gated the switch; the
     # JSON:API and MCP reached it without the licence. Turning it off stays
@@ -439,6 +452,8 @@ defmodule Alternera.Accounts.ProxyUser do
   validations do
     validate {Alternera.Accounts.Validations.UsagePlanInTenant, attributes: [:usage_plan_id]},
       on: [:create, :update]
+
+    validate Alternera.Accounts.Validations.EnvironmentInTenant, on: [:create, :update]
   end
 
   multitenancy do
@@ -646,6 +661,16 @@ defmodule Alternera.Accounts.ProxyUser do
       public? true
 
       description "Override compiled pipeline version: nil=tenant default, 0=interpreted, N=specific version"
+    end
+
+    # A plain id, not a `belongs_to`: `Testing.Environment` sits in a
+    # boundary above Accounts. The foreign key (on delete set null) is in
+    # the migration; `EnvironmentInTenant` keeps it to the user's tenant.
+    attribute :environment_id, :uuid do
+      allow_nil? true
+      public? true
+
+      description "The environment this proxy user's requests run in, on both doors; it wins over a reverse site's. Empty: the site's, or none."
     end
 
     create_timestamp :inserted_at, public?: true

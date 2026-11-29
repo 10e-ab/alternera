@@ -48,26 +48,50 @@ Pipelines name a secret by its kind, `{{secret.NAME}}`, and refuse a
 plain `{{NAME}}` that names a secret; mocks, spies and auth profiles
 resolve a secret through `{{NAME}}`.
 
-### Creating and deleting environments
+### Environments [pro]
 
-The **Variables** page opens with
-[**Environments**](app:/tenants/{tenant}?tenants_tab=variables): named
-sets such as Development or Staging, each with a **Name** (unique per
-tenant, up to 100 characters), an optional **Description** and a
-**Color** shown as a dot beside the name. **New Environment** and
-**Edit** open the same dialog; **Delete** warns "All variables in this
-environment will be deleted." and means it. Environments are listed by
-name, ten per page. The API's `is_active` flag on an environment has no
-effect and no control on the page. Tenant admins and test admins create,
-edit and delete environments.
+An environment is a named set of variables, such as Development or
+Staging, whose values override the global ones. The
+[**Environments**](app:/tenants/{tenant}?tenants_tab=environments) page
+lists them in their order, each with its **Color** dot, **Name** and
+**Description**. **New environment** and **Edit** open the same dialog:
+a **Name** (unique per tenant, up to 100 characters), an optional
+**Description** and a **Color**. A new environment goes last; **Move
+up** and **Move down** change the order, which every list of
+environments follows. **Delete** warns "All variables in this
+environment will be deleted." and means it. Tenant admins and test
+admins create, edit, reorder and delete environments.
+
+A request can run in an environment. A proxy user's **Environment**
+applies to every request it signs in for, on either door; a reverse
+site's applies to its requests otherwise. When both name one, the proxy
+user's wins, so a tester's account reaches QA through any of the
+tenant's hostnames. The environment is recorded with each exchange and
+its pipeline executions, shown in the exchange's details, and the
+**Environment** filter in
+[**HTTP**](app:/monitor?monitor_tab=http) and in a pipeline's
+executions narrows to it. Deleting an environment takes it off the proxy
+users and sites that named it; exchanges already recorded keep it. For
+now an environment decides only what a request is recorded under:
+pipelines still read the global variables and run the same revision in
+every environment.
+
+Environments are gated by the `environments` feature; variables are
+not. Without it the page is gone, environment variables are not
+substituted anywhere (a test that names an environment gets the global
+variables only), requests run in none, and none is created, changed or
+set on a proxy user or site; deleting one, or clearing a proxy user's or
+site's, still works. The environments and their variables are kept and come back with
+the licence.
 
 ### Global and environment variables
 
 Two lists follow.
 [**Global Variables**](app:/tenants/{tenant}?tenants_tab=variables)
-apply everywhere. **Environment Variables** belong to the environment
-chosen in the **Environment** select above the list, one at a time, and
-override a global variable with the same key. **New Variable** adds to
+apply everywhere. **Environment Variables**, shown when environments are
+licensed, belong to the environment chosen in the **Environment** select
+above the list, one at a time, and override a global variable with the
+same key. **New Variable** adds to
 the global list and **Add Variable** to the environment list; a
 variable's scope is fixed when it is created. Both lists show **Key**,
 **Value**, **Description** and **Actions** (**Edit**, **Delete**),
@@ -99,8 +123,9 @@ may write; a log viewer sees the lists.
 
 ### Choosing the environment a test uses
 
-A test picks its environment in the editor's **Environment** field;
-**(Global variables only)** is the default. The choice applies when a
+A test picks its environment in the editor's **Environment** field,
+shown when environments are licensed; **(Global variables only)** is the
+default. The choice applies when a
 mock or spy matches and asserts on proxied traffic, and in the editor's
 condition preview.
 
@@ -137,7 +162,8 @@ request.
 The MCP tools are `list_variables`, `get_variable`, `create_variable`,
 `update_variable` and `delete_variable`. There are none for
 environments, so an environment id comes from the page's URL or the
-JSON:API. A field left out of `update_variable` is unchanged;
+JSON:API, whose `POST /tenants/{tenant}/environments/reorder` takes every
+environment id in the new order. A field left out of `update_variable` is unchanged;
 `create_variable` makes a global variable unless an `environment_id` is
 given.
 

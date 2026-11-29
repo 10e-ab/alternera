@@ -36,6 +36,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
   alias Alternera.Proxy.{Authenticator, ReverseSite}
   alias Alternera.SSL.ProxyClientCertificate
   alias Alternera.Testing.{TestsRuntime, TestsStorage}
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Live.Shared.CompiledVersions
   alias AlterneraWeb.TenantShow.UsagePlansTab
 
@@ -78,7 +79,8 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
       "allowed_networks" => "",
       "all_reverse_sites" => "false",
       "reverse_site_ids" => [],
-      "usage_plan_id" => ""
+      "usage_plan_id" => "",
+      "environment_id" => ""
     }
   end
 
@@ -101,7 +103,8 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
       "allowed_networks" => Enum.join(proxy_user.allowed_networks || [], ", "),
       "all_reverse_sites" => to_string(proxy_user.all_reverse_sites == true),
       "reverse_site_ids" => proxy_user.reverse_site_ids || [],
-      "usage_plan_id" => proxy_user.usage_plan_id || ""
+      "usage_plan_id" => proxy_user.usage_plan_id || "",
+      "environment_id" => proxy_user.environment_id || ""
     }
   end
 
@@ -131,7 +134,8 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
   What a save changes about the user, beside its display name, methods and
   matching: every `*_change` below merged. `can_grant_pipelines?` is whether
   the signed-in user may change the pipelines grant (`can_grant_pipelines?/2`),
-  `usage_plans` the plans the editor offered.
+  `usage_plans` the plans the editor offered. The Environment select's
+  change is `EnvironmentTag.change/1`.
   """
   @spec changes(map(), boolean(), list()) :: map()
   def changes(form_params, can_grant_pipelines?, usage_plans) do
@@ -143,6 +147,7 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
     |> Map.merge(allowed_networks_change(form_params))
     |> Map.merge(reverse_sites_change(form_params))
     |> Map.merge(usage_plan_change(form_params, usage_plans))
+    |> Map.merge(EnvironmentTag.change(form_params))
   end
 
   # What a submit changes about `relay_client_address`, as a map to merge into
@@ -421,6 +426,9 @@ defmodule AlterneraWeb.TenantShow.ProxyUserForm do
         # Prefills the Usage plan select, and has to be loaded for No plan
         # to land, for the same reason as the pins below.
         :usage_plan_id,
+        # Prefills the Environment select, and has to be loaded for None to
+        # land, for the same reason as the pins below.
+        :environment_id,
         # The pins must be loaded for a CLEAR to land: Ash drops a change to
         # nil on an attribute the record was read without, so with these
         # unselected "Tenant Default" reported success and wrote nothing.

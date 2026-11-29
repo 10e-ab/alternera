@@ -28,6 +28,7 @@ defmodule Alternera.Proxy.Authenticator do
   alias Alternera.Proxy.GrantedProxyUsers
   alias Alternera.Proxy.InternalAuth
   alias Alternera.Proxy.JwtSignIn
+  alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Settings.Defaults
 
   defp cache_ttl_ms, do: Defaults.auth_cache_ttl_ms()
@@ -96,6 +97,7 @@ defmodule Alternera.Proxy.Authenticator do
     CallerNetworks.init_cache()
     JwtSignIn.init_cache()
     CallerAssertion.init_cache()
+    RequestEnvironment.init_cache()
 
     # Don't pre-load IP addresses during init - they'll be loaded on first auth attempt
     # This avoids trying to access the Repo before it's started
@@ -1253,6 +1255,7 @@ defmodule Alternera.Proxy.Authenticator do
     ApiKeySignIn.forget_user(proxy_user_id)
     CallerNetworks.forget_user(proxy_user_id)
     JwtSignIn.forget_user(proxy_user_id)
+    RequestEnvironment.forget_user(proxy_user_id)
 
     :ok
   end
@@ -1267,7 +1270,8 @@ defmodule Alternera.Proxy.Authenticator do
 
   Node-local, like `invalidate_proxy_user_cache/1`. The cached groups
   (`CallerGroups`), pipeline grants (`GrantedProxyUsers`), API keys
-  (`ApiKeySignIn`) and JWT sign-in (`JwtSignIn`) go with it.
+  (`ApiKeySignIn`), JWT sign-in (`JwtSignIn`) and request environments
+  (`RequestEnvironment`) go with it.
   """
   @spec clear_auth_cache() :: :ok | {:error, :no_auth_cache}
   def clear_auth_cache do
@@ -1279,6 +1283,7 @@ defmodule Alternera.Proxy.Authenticator do
     CallerNetworks.clear()
     JwtSignIn.clear()
     CallerAssertion.clear()
+    RequestEnvironment.clear()
 
     if table_exists?(auth_table) do
       :ets.delete_all_objects(auth_table)

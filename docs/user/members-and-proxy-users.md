@@ -225,7 +225,9 @@ and on exchanges), a generated username of the form
 (`?tenants_tab=proxy`) lists them with **Name** (display name, username,
 **Active** or **Inactive**), **Authentication**, **Usage** (**Requests
 (24h)** and **Last used**) and **Actions**, by display name, ten rows
-per page. The page itself needs no licence. A row's actions are **Edit**,
+per page; where licensing covers environments an **Environment** column
+names each user's environment with its colour, or "—" for none. The page
+itself needs no licence. A row's actions are **Edit**,
 **Deactivate** or **Activate** (pause and play icons) and **Delete**.
 
 The **Authentication** column shows one badge per method (**Password**,
@@ -255,6 +257,10 @@ listed on the left for jumping to one:
   scopes**.
 - **Permissions**: **Pipelines may act as this user**, **Test-control
   headers** and **Relay client address**.
+- **Environment**, where licensing covers environments: the
+  [environment](variables-and-auth-profiles.md#environments) the user's
+  requests run in, on both doors, or **None**. It wins over a reverse
+  site's.
 - **Overrides**, where there are compiled versions to pin or a pin to
   clear: the [version pins](#pinning-a-version-to-one-proxy-user).
 - **Usage**: requests in the last 24 hours, the last request (in UTC),

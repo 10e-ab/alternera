@@ -35,6 +35,7 @@ defmodule AlterneraWeb.TenantShowLive do
     CallerAssertionKeysTab,
     CertificatesTab,
     ClientCertificatesTab,
+    EnvironmentsTab,
     MembersTab,
     NotificationsTab,
     ProxyUserForm,
@@ -90,6 +91,7 @@ defmodule AlterneraWeb.TenantShowLive do
     "client_certificates" => "Upstream client certificates",
     "ssl_verification" => "Verification",
     "automock" => "Auto-mock and staleness",
+    "environments" => "Environments",
     "variables" => "Variables",
     "authorization" => "Authorization",
     "storage" => "Storage",
@@ -335,7 +337,7 @@ defmodule AlterneraWeb.TenantShowLive do
     # computes the real modes.
     |> assign(
       :tab_modes,
-      %{assistant: :hidden, rate_limits: :hidden}
+      %{assistant: :hidden, rate_limits: :hidden, environments: :hidden}
     )
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
@@ -810,12 +812,18 @@ defmodule AlterneraWeb.TenantShowLive do
 
     %{
       assistant: if(Availability.licensed?(), do: :licensed, else: :hidden),
-      rate_limits: if(rate_limits?, do: :licensed, else: :hidden)
+      rate_limits: if(rate_limits?, do: :licensed, else: :hidden),
+      environments:
+        if(Alternera.Licensing.feature_enabled?(:environments), do: :licensed, else: :hidden)
     }
   end
 
   defp tab_hidden?(tab_modes, active_tab) do
-    [{:assistant, @assistant_pages}, {:rate_limits, ["rate_limits"]}]
+    [
+      {:assistant, @assistant_pages},
+      {:rate_limits, ["rate_limits"]},
+      {:environments, ["environments"]}
+    ]
     |> Enum.any?(fn {key, tabs} -> active_tab in tabs and Map.get(tab_modes, key) == :hidden end)
   end
 
@@ -1009,6 +1017,10 @@ defmodule AlterneraWeb.TenantShowLive do
   end
 
   def handle_info({:variables_tab_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:environments_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
 

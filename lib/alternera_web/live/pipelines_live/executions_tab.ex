@@ -22,6 +22,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
   alias Alternera.Proxy.RecordedCaller
   alias Alternera.Proxy.TrafficQuery
   alias Alternera.Search.QueryBuilder
+  alias AlterneraWeb.Components.EnvironmentTag
   alias AlterneraWeb.Components.ExchangeChanges
   alias AlterneraWeb.Live.Shared.ExpansionIds
   alias AlterneraWeb.Live.Shared.FrozenWindow
@@ -76,6 +77,10 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
      |> assign(:date_to, "")
      |> assign(:scan_capped_from, nil)
      |> assign(:scan_cap_limit, nil)
+     # The tenant's environments, for the Environment filter and the rows'
+     # Environment line, read once per tenant (`assign_environments/1`).
+     |> assign(:environments, [])
+     |> assign(:environments_licensed, false)
      |> stream(:pipeline_executions, [])}
   end
 
@@ -170,6 +175,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
       |> assign(:current_user, assigns.current_user)
       |> assign(:timezone, assigns[:timezone] || "UTC")
       |> assign(:return_to, assigns[:return_to])
+      |> assign_environments()
       |> maybe_initialize(assigns)
 
     {:ok, socket}
@@ -284,7 +290,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
       "exchange_id" => Map.get(filters, "exchange_id", ""),
       "status" => Map.get(filters, "status", "all"),
       "path" => Map.get(filters, "path", ""),
-      "source" => source_filter(filters["source"], socket.assigns.pipelines_filters["source"])
+      "source" => source_filter(filters["source"], socket.assigns.pipelines_filters["source"]),
+      "environment" => EnvironmentTag.sanitize_filter(Map.get(filters, "environment", ""))
     }
 
     active_count = count_active_filters(normalized_filters)
@@ -431,6 +438,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
          "pipelines_status" => "",
          "pipelines_path" => "",
          "pipelines_source" => "",
+         "pipelines_environment" => "",
          @page_param => ""
        }}
     )
@@ -450,7 +458,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
       "exchange_id" => "",
       "status" => "all",
       "path" => "",
-      "source" => "all"
+      "source" => "all",
+      "environment" => ""
     }
   end
 
@@ -479,7 +488,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
         if(filters["source"] in ["traffic", "triggered", "async"],
           do: filters["source"],
           else: ""
-        )
+        ),
+      "pipelines_environment" => filters["environment"] || ""
     }
   end
 
@@ -563,6 +573,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
     |> Enum.map(&Map.put(&1, :pipeline, Map.get(pipelines, &1.pipeline_id)))
     |> DeletedNames.put_on_executions(socket.assigns.tenant_id)
     |> RecordedCaller.put_plan_names(socket.assigns.tenant_id)
+    |> put_environments(socket)
   end
 
   defp read_pipelines_by_id([], _socket), do: %{}
@@ -621,7 +632,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
       method_match?(execution, filters["method"]) and
       status_match?(execution, filters["status"]) and
       path_match?(execution, path_terms) and
-      source_match?(execution, filters["source"], filters["exchange_id"])
+      source_match?(execution, filters["source"], filters["exchange_id"]) and
+      EnvironmentTag.matches?(Map.get(execution, :environment_id), filters["environment"])
   end
 
   # Mirrors `apply_source_filter/3`.
@@ -963,7 +975,8 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
           {:ok,
            executions
            |> DeletedNames.put_on_executions(tenant_id)
-           |> RecordedCaller.put_plan_names(tenant_id)}
+           |> RecordedCaller.put_plan_names(tenant_id)
+           |> put_environments(socket)}
 
         {:error, %Ash.Error.Invalid{errors: errors} = reason} ->
           if Enum.any?(errors, &match?(%Ash.Error.Invalid.Timeout{}, &1)) do
@@ -1039,6 +1052,7 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
     |> apply_status_filter(filters["status"])
     |> apply_path_filter(filters["path"])
     |> apply_source_filter(filters["source"], filters["exchange_id"])
+    |> QueryBuilder.apply_environment_filter(filters["environment"])
   end
 
   # Trigger runs are recorded under `Triggers.run_url_prefixes/0`, Async
@@ -1170,8 +1184,40 @@ defmodule AlterneraWeb.PipelinesLive.ExecutionsTab do
       :caller_key,
       :caller_name,
       :usage_plan_id,
+      :environment_id,
       :inserted_at
     ]
+  end
+
+  # Read once per tenant: the parent updates this component on every render.
+  defp assign_environments(socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    if socket.assigns[:environments_tenant_id] == tenant_id do
+      socket
+    else
+      licensed? = EnvironmentTag.licensed?()
+
+      socket
+      |> assign(:environments_tenant_id, tenant_id)
+      |> assign(:environments_licensed, licensed?)
+      |> assign(
+        :environments,
+        if(licensed?,
+          do: EnvironmentTag.load(tenant_id, socket.assigns.current_user),
+          else: []
+        )
+      )
+    end
+  end
+
+  # The Environment line of an expanded row, from the list read above.
+  defp put_environments(executions, socket) do
+    EnvironmentTag.put_environments(
+      executions,
+      socket.assigns.environments,
+      socket.assigns.environments_licensed
+    )
   end
 
   defp pipeline_display_fields do

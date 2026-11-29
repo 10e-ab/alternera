@@ -1,7 +1,7 @@
 defmodule Alternera.ExportImport.TenantResourcesImportTest do
   @moduledoc """
   A tenant's environments, variables, reverse sites and proxy users travel
-  in an archive (format version 17), by name: an import creates them in
+  in an archive (format version 18), by name: an import creates them in
   another tenant, leaves them Unchanged on a second run, skips them under
   Create only, takes secret values from `:secrets` (never from the file),
   and finds the proxy users and sites the file brings for the pipelines
@@ -135,6 +135,46 @@ defmodule Alternera.ExportImport.TenantResourcesImportTest do
     assert user.display_name == "billing"
     assert user.groups == ["finance"]
     assert user.reverse_site_ids == [site.id]
+  end
+
+  test "new environments arrive in the file's order, after the target's own", ctx do
+    env! = fn tenant, name ->
+      Environment
+      |> Ash.Changeset.for_create(:create, %{name: name}, tenant: tenant.id)
+      |> Ash.create!(authorize?: false)
+    end
+
+    alpha = env!.(ctx.source, "alpha")
+    zeta = env!.(ctx.source, "zeta")
+    staging = Enum.find(read_all(Environment, ctx.source), &(&1.name == "staging"))
+
+    {:ok, _} =
+      Environment.reorder([zeta.id, staging.id, alpha.id],
+        tenant: ctx.source.id,
+        authorize?: false
+      )
+
+    env!.(ctx.target, "local")
+
+    {:ok, docs} = TenantResources.export(ctx.source.id)
+
+    assert docs.environments |> Enum.map(&{&1["name"], &1["position"]}) |> Enum.sort() ==
+             [{"alpha", 3}, {"staging", 2}, {"zeta", 1}]
+
+    {:ok, results} =
+      Importer.apply_import(export!(ctx.source), ctx.target.id, :create_only,
+        secrets: %{"TOKEN" => "x"}
+      )
+
+    assert results.environments.created == 3
+
+    assert Environment.by_tenant!(ctx.target.id, tenant: ctx.target.id, authorize?: false)
+           |> Enum.map(&{&1.name, &1.position}) ==
+             [{"local", 1}, {"zeta", 2}, {"staging", 3}, {"alpha", 4}]
+
+    # A second import finds them Unchanged: a position is never compared.
+    {:ok, again} = Importer.apply_import(export!(ctx.source), ctx.target.id, :update_existing)
+    assert again.environments.unchanged == 3
   end
 
   test "a second import is Unchanged, and Create only skips", ctx do

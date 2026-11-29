@@ -70,6 +70,7 @@ defmodule Alternera.Licensing do
     advanced_staleness
     test_staleness
     metrics
+    environments
     secure_ingress
     secure_relay
     version_history
@@ -163,6 +164,8 @@ defmodule Alternera.Licensing do
       "The automated staleness scan and tuning of the five staleness settings; on-demand checks need no licence.",
     test_staleness: "Flags tests whose recorded upstream behaviour has changed.",
     metrics: "The Metrics tab: request rates, latency, pools and instance health over time.",
+    environments:
+      "Named environments, such as Development or Staging, kept in an order, each with variables that override the global ones; without it a tenant has the global variables only.",
     secure_ingress: "TLS and client-certificate authentication on the forward-proxy port.",
     secure_relay:
       "The companion relay that carries clients to the proxy over a single TLS channel.",

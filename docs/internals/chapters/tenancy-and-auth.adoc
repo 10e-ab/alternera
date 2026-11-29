@@ -56,7 +56,9 @@ settings that the rest of the system reads.
   `^[a-z0-9][a-z0-9._-]{0,63}$`) are what a pipeline's `caller_group`
   condition matches; `Proxy.CallerGroups` caches them per user and
   `Authenticator.invalidate_proxy_user_cache/1` drops the entry on a
-  change (<<interception>>). `all_reverse_sites` (default false) and
+  change (<<interception>>). `environment_id` (default nil) is the
+  environment the user's requests run in, over a reverse site's
+  (<<request-environment>>). `all_reverse_sites` (default false) and
   `reverse_site_ids` (default `[]`, at most 100) say at which reverse
   sites the user's API keys sign in (<<reverse-sign-in>>). `auth_methods`
   may be empty: such a user never signs in at port 8888, since each
@@ -1277,6 +1279,16 @@ checks.
 | `metrics`
 | The metrics aggregator, which is not started, and the Metrics tab.
 
+| `environments`
+| `Environment` create, update and `reorder` (never destroy), a
+  non-global `Variable`'s create and update, the Environments page and the
+  environment selects. Without it `Testing.VariableSubstitutor` drops the
+  environment a load names before its cache key, so every caller resolves
+  the global variables only. Setting a `ProxyUser`'s or `ReverseSite`'s
+  `environment_id` (clearing it stays free), and without it
+  `Proxy.RequestEnvironment.resolve/2` answers none, so traffic is
+  recorded under no environment.
+
 | `secure_ingress`
 | Free by default: TLS to the forward port with client-certificate
   authentication.
@@ -1329,7 +1341,7 @@ The reverse proxy, client sign-in (proxy users' API keys, groups, scopes
 and networks, trusted issuers and token subjects, reverse sites' sign-in
 policies, access blocks, usage plans, the token endpoint and the Assert
 caller step), pipeline triggers, auth profiles, the protocol bridging
-policy, variables and environments, the Configuration step's proxy keys,
+policy, variables, the Configuration step's proxy keys,
 and the scheduled runs of pipeline tests, probes and scenarios are not
 licence features: no code path asks `Licensing` about them.
 
