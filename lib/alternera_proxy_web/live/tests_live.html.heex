@@ -36,8 +36,11 @@
       >
         <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export
       </.link>
+      <%!-- The tenant is named, as on Export: Import otherwise falls back to
+            the user's stored default tenant. --%>
       <.link
-        navigate={~p"/import"}
+        id="tests-import-link"
+        navigate={~p"/import?tenant_id=#{@tenant_id}"}
         class="alternera-btn alternera-btn-secondary alternera-btn-sm"
       >
         <span class="hero-arrow-up-tray w-3.5 h-3.5 mr-1" /> Import

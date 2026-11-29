@@ -45,7 +45,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
-  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.SchemaRegistry
@@ -745,14 +744,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
     SharedNames.for_plugin(elsewhere, node.plugin, here)
   end
 
-  # What the step's form lists, read once: the pipelines a Call, For each
-  # or Async may run, and the proxy users a Request or Async may act as.
+  # What the step's form lists, read once: the tenant's other pipelines,
+  # which the editor contract (`AlterneraProxy.Plugin.Editor`) gives every
+  # editor (a Call, For each or Async runs one; a WebAssembly module binds
+  # the pipelines it calls), and the proxy users a Request or Async may act
+  # as.
   defp load_plugin_lists(socket) do
     plugin = socket.assigns.node.plugin
 
     socket
     |> then(fn socket ->
-      if plugin in Node.pipeline_steps() and is_nil(socket.assigns.call_targets),
+      if is_nil(socket.assigns.call_targets),
         do: assign(socket, :call_targets, call_targets(socket.assigns)),
         else: socket
     end)

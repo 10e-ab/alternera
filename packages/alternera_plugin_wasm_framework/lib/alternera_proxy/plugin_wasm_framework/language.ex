@@ -581,7 +581,10 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
       :ok
     else
       {:error, problems} when is_list(problems) ->
-        {:error, Enum.map(problems, fn {line, message} -> at_line(line, message) end)}
+        last = source_lines(source)
+
+        {:error,
+         Enum.map(problems, fn {line, message} -> at_line(within(line, last), message) end)}
 
       {other, _stats, _state} ->
         {:error, ["the source could not be checked: #{failure_text(other)}"]}
@@ -589,6 +592,14 @@ defmodule AlterneraProxy.PluginWasmFramework.Language do
   end
 
   defp no_host, do: Runtime.no_host()
+
+  # A guest that wraps the source (JavaScript's `(function () {<source>\n})`)
+  # puts an error at the end of input on the wrapper's closing line, one
+  # past the source's last: that is the last line the editor can mark.
+  defp within(line, last) when is_integer(line) and line > last, do: last
+  defp within(line, _last), do: line
+
+  defp source_lines(source), do: source |> String.split("\n") |> length()
 
   defp at_line(nil, message), do: message
   defp at_line(line, message), do: "line #{line}: #{message}"

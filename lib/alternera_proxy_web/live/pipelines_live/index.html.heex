@@ -107,11 +107,13 @@
             <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export
           </.link>
           <%!-- An import writes pipelines (and tests, and settings), so it is
-                offered to whoever may write them. --%>
+                offered to whoever may write them. It names the tenant as
+                Export does: without it Import falls back to the user's
+                stored default and would write into another tenant. --%>
           <.link
             :if={@can_write_pipelines}
             id="pipelines-import-link"
-            navigate={~p"/import"}
+            navigate={~p"/import?tenant_id=#{@tenant_id}"}
             class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
             <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import

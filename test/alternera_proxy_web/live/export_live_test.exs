@@ -83,6 +83,22 @@ defmodule AlterneraProxyWeb.ExportLiveTest do
     refute has_element?(view, "#export-download[disabled]")
   end
 
+  # Import falls back to the user's stored default tenant, so each Import
+  # link names the tenant of the page it is on, as Export does.
+  test "the Import links on Export, Pipelines and Tests name the tenant", %{conn: conn} = ctx do
+    conn = log_in_user(conn, ctx.admin)
+    href = "/import?tenant_id=#{ctx.tenant.id}"
+
+    {:ok, export, _html} = live(conn, "/export?tenant_id=#{ctx.tenant.id}")
+    assert has_element?(export, ~s|#export-import-link[href="#{href}"]|)
+
+    {:ok, pipelines, _html} = live(conn, "/pipelines")
+    assert has_element?(pipelines, ~s|#pipelines-import-link[href="#{href}"]|)
+
+    {:ok, tests, _html} = live(conn, "/tests")
+    assert has_element?(tests, ~s|#tests-import-link[href="#{href}"]|)
+  end
+
   test "the host groups tick their pipelines, and nothing ticked disables Download",
        %{conn: conn} = ctx do
     {:ok, view, _html} = conn |> log_in_user(ctx.admin) |> live("/export")

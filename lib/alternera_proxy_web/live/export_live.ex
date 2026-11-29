@@ -87,6 +87,11 @@ defmodule AlterneraProxyWeb.ExportLive do
     end
   end
 
+  # Import into the tenant being exported from, not the user's stored
+  # default, which may be another one.
+  defp import_path(nil), do: ~p"/import"
+  defp import_path(tenant_id), do: ~p"/import?tenant_id=#{tenant_id}"
+
   # Every record read as the user may read it, as the download reads them.
   defp load(socket, %Tenant{} = tenant, user, select) do
     with {:ok, pipelines} <- read(Pipeline, user, tenant.id),
@@ -213,7 +218,7 @@ defmodule AlterneraProxyWeb.ExportLive do
           <.link
             id="export-import-link"
             data-palette-section="Actions"
-            navigate={~p"/import"}
+            navigate={import_path(@export_tenant_id)}
             class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
             <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import
