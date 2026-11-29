@@ -152,7 +152,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDocsLive do
       persistent_notifications={@persistent_notifications}
     >
       <div class="mb-4">
-        <nav class="mb-1 text-sm" aria-label="Breadcrumb">
+        <nav class="mb-1 text-sm" aria-label="Breadcrumb" data-palette-section="Navigation">
           <.link navigate={~p"/pipelines"} class="text-blue-600 hover:underline dark:text-blue-400">
             Pipelines
           </.link>

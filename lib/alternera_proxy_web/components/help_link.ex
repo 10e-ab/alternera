@@ -43,10 +43,13 @@ defmodule AlterneraProxyWeb.Components.HelpLink do
       |> assign(:path, path)
       |> assign(:title, "Read about #{heading} in the docs")
 
+    # In the command palette a help link sits with the guide's pages, under
+    # Docs, wherever the page puts it.
     ~H"""
     <.link
       navigate={@path}
       data-help-topic={@topic}
+      data-palette-section="Docs"
       title={@title}
       aria-label={@title}
       class={[

@@ -67,6 +67,7 @@ defmodule AlterneraProxyWeb.Components.EnabledSwitch do
         checked={@checked}
         form={@form}
         disabled={@read_only}
+        data-palette-label={@inner_block == [] && "Enabled"}
         class="peer sr-only"
       />
       <%!-- The knob is the track's sibling, not its child: `.alternera-switch` and

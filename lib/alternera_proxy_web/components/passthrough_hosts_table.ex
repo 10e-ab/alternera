@@ -88,10 +88,13 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
   def passthrough_hosts_table(assigns) do
     ~H"""
     <%!-- Filter Panel --%>
-    <div class={[
-      "alternera-card transition-all",
-      if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
-    ]}>
+    <div
+      data-palette-section="Filters"
+      class={[
+        "alternera-card transition-all",
+        if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+      ]}
+    >
       <%!-- Collapsed State --%>
       <% active_filter_count =
         Enum.count(

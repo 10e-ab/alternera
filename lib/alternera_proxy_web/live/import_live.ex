@@ -218,6 +218,7 @@ defmodule AlterneraProxyWeb.ImportLive do
           </div>
           <.link
             id="import-export-link"
+            data-palette-section="Actions"
             navigate={~p"/export"}
             class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >

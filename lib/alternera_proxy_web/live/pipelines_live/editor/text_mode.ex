@@ -475,6 +475,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     ~H"""
     <div
       id={@dom_prefix <> "pipeline-editor-column-text"}
+      data-palette-section="Text"
       data-editor-column="text"
       class="min-w-0 space-y-2 xl:pr-2"
     >

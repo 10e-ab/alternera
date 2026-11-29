@@ -133,8 +133,10 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
   slot :inner_block, required: true
 
   def details_section(assigns) do
+    # `data-palette-scope`: the command palette tells apart two entries of
+    # the same name by it (Request's and Response's "Copy all Headers").
     ~H"""
-    <div id={@id} class={["space-y-4", @class]}>
+    <div id={@id} class={["space-y-4", @class]} data-palette-scope={@title}>
       <div class="flex items-center justify-between">
         <h2 :if={!@collapsible} class="font-semibold text-gray-900 dark:text-white border-b pb-2">
           {@title}

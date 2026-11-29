@@ -212,6 +212,7 @@ defmodule AlterneraProxyWeb.ExportLive do
           </div>
           <.link
             id="export-import-link"
+            data-palette-section="Actions"
             navigate={~p"/import"}
             class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
@@ -222,7 +223,7 @@ defmodule AlterneraProxyWeb.ExportLive do
         <.callout :if={@error} kind={:error} class="mb-6">{@error}</.callout>
 
         <div :if={@selection} class="space-y-6 pb-24">
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2" data-palette-section="Selection">
             <button
               type="button"
               id="export-select-everything"

@@ -356,5 +356,28 @@ defmodule AlterneraProxyWeb.DocsLiveTest do
 
       refute has_element?(view, "#command-palette #docs-palette-entries")
     end
+
+    # The Tenant settings guide and its generated Reference table share a
+    # title; each entry says its section, so the two can be told apart.
+    test "pages that share a title say their section", %{conn: conn} do
+      {:ok, view, _html} = live(conn, "/monitor")
+      render_async(view, 5_000)
+
+      shared =
+        UserDocs.all()
+        |> Enum.frequencies_by(& &1.title)
+        |> Enum.filter(fn {_title, count} -> count > 1 end)
+        |> Enum.map(fn {title, _count} -> title end)
+
+      assert "Tenant settings" in shared
+
+      for page <- UserDocs.all(), page.title in shared do
+        assert has_element?(
+                 view,
+                 "#docs-palette-entries a[href='/docs/#{page.slug}']",
+                 "Docs: #{page.title} (#{page.section})"
+               )
+      end
+    end
   end
 end

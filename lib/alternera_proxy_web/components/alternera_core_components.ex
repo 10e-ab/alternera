@@ -377,7 +377,8 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
                     phx-click={@on_cancel}
                     phx-target={@on_cancel_target}
                     class="-mr-2 shrink-0 rounded p-2 text-gray-500 hover:opacity-60 dark:text-gray-400"
-                    aria-label="Close"
+                    aria-label={@close_label}
+                    title={@close_label != "Close" && @close_label}
                   >
                     <.icon name="hero-x-mark-solid" class="size-5" />
                   </button>

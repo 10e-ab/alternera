@@ -443,6 +443,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         :for={{{key, condition}, index} <- @entries}
         id={"#{@id_prefix}#{key}"}
         data-condition-type={condition["type"]}
+        data-palette-scope={"condition #{index}: #{type_label(condition["type"])}"}
         data-editing-node={@editing_field && condition["_eid"]}
         data-editing-field={@editing_field && condition["_eid"] && @editing_field}
         class={[

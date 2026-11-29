@@ -1549,6 +1549,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                 <%!-- Right Column: the steps --%>
                 <div
                   id={@dom_prefix <> "pipeline-editor-column-pipeline"}
+                  data-palette-section="Steps"
                   data-editor-column="pipeline"
                   class="min-w-0"
                 >

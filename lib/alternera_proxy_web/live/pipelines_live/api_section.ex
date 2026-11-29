@@ -184,7 +184,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiSection do
           <.icon name="hero-arrow-path" class="h-3 w-3" />
         </button>
       </div>
-      <ClampBox.clamp_box id={@prefix <> "-api-rows"}>
+      <ClampBox.clamp_box id={@prefix <> "-api-rows"} label="API">
         <div
           :if={@entries == []}
           id={@prefix <> "-api-none"}

@@ -36,6 +36,7 @@ defmodule AlterneraProxyWeb.Workbench.Switcher do
       aria-haspopup="dialog"
       aria-expanded={to_string(@open?)}
       title="Switch, name or rename this Workbench"
+      data-palette-label={"Workbenches (" <> name(@current) <> ")"}
       class="flex max-w-[12rem] shrink-0 items-center gap-1 rounded border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
     >
       <.icon name="hero-briefcase" class="size-3.5 shrink-0" />
@@ -119,6 +120,7 @@ defmodule AlterneraProxyWeb.Workbench.Switcher do
             phx-value-id="scratch"
             aria-current={if(is_nil(@current), do: "true")}
             title="Open Scratch"
+            data-palette-label="Open Workbench: Scratch"
             class="alternera-menu-item min-w-0 flex-1 gap-2 pl-1"
           >
             <span class="min-w-0 flex-1 truncate">
@@ -147,6 +149,7 @@ defmodule AlterneraProxyWeb.Workbench.Switcher do
                 else: "Open #{saved.name}"
               )
             }
+            data-palette-label={"Open Workbench: #{saved.name}"}
             class="alternera-menu-item min-w-0 flex-1 gap-2 pl-1"
           >
             <span class="min-w-0 flex-1 truncate font-medium">{saved.name}</span>

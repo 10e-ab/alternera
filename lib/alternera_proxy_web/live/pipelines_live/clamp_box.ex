@@ -19,6 +19,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ClampBox do
   @box {:closest, ".alternera-flow-clamp"}
 
   attr :id, :string, required: true
+
+  attr :label, :string,
+    required: true,
+    doc: "the box's name, for its toggle in the command palette (`Expand: Triggers`)"
+
   slot :inner_block, required: true
 
   def clamp_box(assigns) do
@@ -35,6 +40,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ClampBox do
         aria-controls={@id}
         class="alternera-flow-clamp-toggle"
         data-flow-clamp-toggle
+        data-palette-disclosure={@label}
       >
         <span class="alternera-flow-clamp-more">Show more</span>
         <span class="alternera-flow-clamp-less">Show less</span>

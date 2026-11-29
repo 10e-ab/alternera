@@ -59,6 +59,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
       id={"#{@id}-executions-list"}
       class="alternera-flow-history-list"
       aria-label="Executions"
+      data-palette-section="Executions"
       data-place-private
     >
       <div class="border-b border-gray-200 px-3 py-2 dark:border-gray-700">

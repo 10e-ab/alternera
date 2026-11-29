@@ -32,6 +32,7 @@ defmodule AlterneraProxyWeb.Components.NotificationComponents do
     ~H"""
     <div
       id={"#{@id_prefix}-#{@notification.id}"}
+      data-palette-scope={@notification.title}
       class={[
         "px-6 py-4 flex items-start gap-4",
         (@notification.acknowledged || @notification.resolved_at) &&

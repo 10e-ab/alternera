@@ -7391,6 +7391,16 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
 
   defp response_header_toggle_label(_name), do: "Send this header"
 
+  # A header row's name in the command palette, which tells its Remove
+  # header and fields from the other rows' by it: the header's name, or its
+  # place while the name is empty.
+  defp header_scope(header, key) do
+    case Map.get(header, "name", "") do
+      name when is_binary(name) and name != "" -> name
+      _empty -> "header #{key}"
+    end
+  end
+
   defp auto_managed_header_label(name) when is_binary(name) and name != "",
     do: "Auto-managed header #{name}, cannot be enabled"
 
@@ -7823,6 +7833,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
               header_rows(Map.get(@test, :response_headers, %{}), @masking, @tenant_id)
           }
           id={"#{@dom_prefix}response-header-#{key}"}
+          data-palette-scope={header_scope(header, key)}
           data-editing-node={header["id"]}
           data-editing-field={header["id"] && "header"}
           class={[

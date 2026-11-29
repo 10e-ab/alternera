@@ -27,7 +27,12 @@ defmodule AlterneraProxyWeb.Components.VersionList do
 
   def list(assigns) do
     ~H"""
-    <aside id={"#{@id}-history-list"} class="alternera-flow-history-list" aria-label="Versions">
+    <aside
+      id={"#{@id}-history-list"}
+      class="alternera-flow-history-list"
+      aria-label="Versions"
+      data-palette-section="Versions"
+    >
       <div class="border-b border-gray-200 px-3 py-2 dark:border-gray-700">
         <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Versions</h2>
         <p class="text-xs text-gray-500 dark:text-gray-400">{@hint}</p>

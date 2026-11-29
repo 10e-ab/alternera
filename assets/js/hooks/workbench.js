@@ -337,6 +337,17 @@ const Workbench = {
       if (S.plainClick(e) && S.followsLiveLink(e.target)) this.pushEvent("minimise", {});
     };
     this.el.addEventListener("click", this.onLinkClick);
+    // A live link outside the frame, followed while it covers the page:
+    // the header's, which the command palette and the G shortcuts click
+    // (the header itself is under the frame), or a Docs entry of the
+    // palette. Following a link shows that page, so the Workbench
+    // minimises, as it does for a link inside it.
+    this.onOutsideLinkClick = (e) => {
+      if (this.el.contains(e.target)) return;
+      if (this.el.querySelector("#workbench-state")?.dataset.state !== "open") return;
+      if (S.plainClick(e) && S.followsLiveLink(e.target)) this.pushEvent("minimise", {});
+    };
+    document.addEventListener("click", this.onOutsideLinkClick);
 
     // A press in a pane without the focus gives it the focus.
     this.onPanePress = (e) => {
@@ -569,6 +580,7 @@ const Workbench = {
     this.el.removeEventListener("scroll", this.onScrollBound, true);
     for (const type of USER_MOVES) this.el.removeEventListener(type, this.onUserMove, true);
     this.el.removeEventListener("click", this.onLinkClick);
+    document.removeEventListener("click", this.onOutsideLinkClick);
     if (active === this) active = null;
     setHtmlPin(null);
   },

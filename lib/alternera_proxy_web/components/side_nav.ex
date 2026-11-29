@@ -62,7 +62,9 @@ defmodule AlterneraProxyWeb.Components.SideNav do
       data-palette-section="Navigation"
       class="alternera-card hidden lg:block sticky top-20 max-h-[calc(100dvh-6.5rem)] overflow-y-auto p-3"
     >
-      <div :for={{group, tabs} <- @groups} class="mb-5 last:mb-0">
+      <%!-- The group names its entries in the command palette when two
+           share a label (Settings under Configuration and Assistant). --%>
+      <div :for={{group, tabs} <- @groups} class="mb-5 last:mb-0" data-palette-scope={group}>
         <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
           {group}
         </h2>

@@ -18,7 +18,7 @@
        links, and every page-wide action in one menu. --%>
   <div class="mb-6">
     <%= if @is_super_admin and AlterneraProxy.Licensing.feature_enabled?(:multi_tenant) do %>
-      <nav class="mb-2" aria-label="Breadcrumb">
+      <nav class="mb-2" aria-label="Breadcrumb" data-palette-section="Navigation">
         <%!-- Forgets this tenant, so the navbar "Admin" link doesn't drag you
               straight back in after you explicitly asked for the list. --%>
         <%!-- Anchor written out rather than `<.link navigate=>`, whose single

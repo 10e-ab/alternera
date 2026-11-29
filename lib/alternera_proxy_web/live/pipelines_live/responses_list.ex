@@ -277,6 +277,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ResponsesList do
         type="button"
         class="font-mono text-blue-600 hover:underline dark:text-blue-400"
         title={"Go to #{label(@source)}"}
+        data-palette-label={"Go to #{label(@source)}"}
         {@attrs}
       >
         {label(@source)}

@@ -347,7 +347,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <%!-- The rows above the tab's content stay at the top of what
            scrolls (`.alternera-flow-top`); the hook measures them for the
            editor's sticky headers below (`--alternera-flow-top-height`). --%>
-      <div class="alternera-flow-top" data-flow-top>
+      <%!-- The command palette's regions (`data-palette-section`): the
+           rows up here, the diagram, a pick's details and the tab's list
+           on the left (its own aside). --%>
+      <div class="alternera-flow-top" data-flow-top data-palette-section="Flow">
         <div class="alternera-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
           <%!-- What the step details and the diagram show: the steps as set,
              or what they did on the preview exchange (`FlowState.preview`,
@@ -477,6 +480,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               type="button"
               data-flow-action="reset"
               data-flow-zoom-label
+              data-palette-label="Actual size"
               class="alternera-btn alternera-btn-outline alternera-btn-xs min-w-[3.5rem] tabular-nums"
               title="Actual size (0)"
             >
@@ -858,6 +862,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               (history_text?(@state) or @parallel? or @test_layout != :canvas) && "hidden"
             ]}
             data-flow-viewport
+            data-palette-section="Steps"
             tabindex="0"
             aria-label="Pipeline flow. Drag to pan, Ctrl or Cmd and the wheel to zoom."
           >
@@ -966,7 +971,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
              pick's details share the column, one tab each
              (`FlowHistory.show_panel/2`). Without tabs the wrapper is
              `display: contents`, out of the layout. --%>
-          <div class={if(@tabbed?, do: "alternera-flow-details-tabbed", else: "contents")}>
+          <div
+            class={if(@tabbed?, do: "alternera-flow-details-tabbed", else: "contents")}
+            data-palette-section="Details"
+          >
             <.alternera_tabs
               :if={execution_tabs?(@state)}
               id={"#{@id}-execution-tabs"}
@@ -1441,7 +1449,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <div id={"#{@id}-called-by"} class="alternera-flow-called-by">
       <span class="alternera-flow-sheet-label">Called by</span>
-      <ClampBox.clamp_box id={"#{@id}-called-by-rows"}>
+      <ClampBox.clamp_box id={"#{@id}-called-by-rows"} label="Called by">
         <span :if={@callers == []} class="text-gray-500 dark:text-gray-400">
           no pipeline: a Call step or a Script's pipeline.call names it by id or name
         </span>
@@ -1498,7 +1506,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </button>
         </span>
       </div>
-      <ClampBox.clamp_box id={"#{@id}-triggers-rows"}>
+      <ClampBox.clamp_box id={"#{@id}-triggers-rows"} label="Triggers">
         <span :if={@triggers == []} class="text-gray-500 dark:text-gray-400">
           none: runs come only from traffic and calls
         </span>
@@ -1558,7 +1566,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <.icon name="hero-arrow-uturn-left" class="h-3 w-3" /> Possible responses
         <span class="font-mono font-normal normal-case">{ResponsesList.detail(@summary)}</span>
       </span>
-      <ClampBox.clamp_box id={"#{@id}-responses-rows"}>
+      <ClampBox.clamp_box id={"#{@id}-responses-rows"} label="Possible responses">
         <ResponsesList.responses_groups
           id={"#{@ctx.id}-responses"}
           summary={@summary}
@@ -1583,8 +1591,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <div id={"#{@id}-wrapped-by"} class="alternera-flow-called-by">
       <span class="alternera-flow-sheet-label">Wrapped by</span>
-      <ClampBox.clamp_box id={"#{@id}-wrapped-by-rows"}>
-        <div :for={wrapper <- @wrappers} id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}"}>
+      <ClampBox.clamp_box id={"#{@id}-wrapped-by-rows"} label="Wrapped by">
+        <div
+          :for={wrapper <- @wrappers}
+          id={"#{@id}-wrapped-by-#{wrapper.pipeline.id}"}
+          data-palette-scope={wrapper.pipeline.name}
+        >
           <div class="flex items-center gap-2">
             <.link
               navigate={
@@ -1642,7 +1654,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <div id={"#{@id}-calls-box"} class="alternera-flow-called-by">
       <span class="alternera-flow-sheet-label">Calls</span>
-      <ClampBox.clamp_box id={"#{@id}-calls-box-rows"}>
+      <ClampBox.clamp_box id={"#{@id}-calls-box-rows"} label="Calls">
         <div :for={call <- @calls} id={"#{@id}-calls-box-#{call.dom}"} class="flex items-center gap-2">
           <.link
             navigate={flow_path(call.pipeline.id, FlowState.link_exchange(@flow), @flow.details_tab)}
@@ -2467,6 +2479,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         nodes={@section.nodes}
         list={@section.list}
         pivot_list?={@section.pivot_list?}
+        where={if(@owner, do: "#{@owner}: #{@section.label}", else: @section.label)}
         inner={@inner}
         ctx={@ctx}
       />
@@ -2477,6 +2490,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :nodes, :list, required: true
   attr :list, :string, required: true, doc: "the list drawn (`FlowGraph`'s `list`)"
   attr :pivot_list?, :boolean, required: true
+
+  attr :where, :string,
+    required: true,
+    doc: "the list's name, for its empty place's label: a section, or a branch of a step"
+
   attr :inner, :list, required: true
   attr :ctx, :map, required: true
 
@@ -2488,11 +2506,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <div class="alternera-flow-seq" data-flow-list={@slots? && @list}>
       <div :if={@nodes == []} class="alternera-flow-empty">No steps</div>
-      <.drop_place :if={@slots?} list={@list} index={0} ctx={@ctx} />
+      <.drop_place
+        :if={@slots?}
+        list={@list}
+        index={0}
+        label={slot_label(@nodes, 0, @where)}
+        ctx={@ctx}
+      />
       <%= for {node, index} <- Enum.with_index(@nodes) do %>
         <div :if={index > 0} class="alternera-flow-arrow" aria-hidden="true"></div>
         <%= if @slots? and index > 0 do %>
-          <.drop_place list={@list} index={index} ctx={@ctx} />
+          <.drop_place
+            list={@list}
+            index={index}
+            label={slot_label(@nodes, index, @where)}
+            ctx={@ctx}
+          />
           <div class="alternera-flow-arrow" aria-hidden="true"></div>
         <% end %>
         <%!-- The step being edited carries its live result under it
@@ -2510,6 +2539,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         :if={@slots? and @nodes != []}
         list={@list}
         index={length(@nodes)}
+        label={slot_label(@nodes, length(@nodes), @where)}
         ctx={@ctx}
       />
     </div>
@@ -2519,10 +2549,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp slots?(%{edit?: true}, list, false), do: elem(FlowState.split_scope(list), 0) == nil
   defp slots?(_ctx, _list, _pivot_list?), do: false
 
+  # A place's name says where a step goes: by the steps around it, or in an
+  # empty list by the list. Every place of a flow reads "Add a step here" on
+  # screen, where its position says the rest; a screen reader and the
+  # command palette have only the name, and the palette kept one of twenty.
+  defp slot_label([], _index, where), do: "Add a step to #{where}"
+  defp slot_label([first | _], 0, _where), do: "Add a step before #{node_ref(first)}"
+
+  defp slot_label(nodes, index, _where) when index >= length(nodes),
+    do: "Add a step after #{nodes |> List.last() |> node_ref()}"
+
+  defp slot_label(nodes, index, _where),
+    do:
+      "Add a step between #{node_ref(Enum.at(nodes, index - 1))} and #{node_ref(Enum.at(nodes, index))}"
+
+  defp node_ref(node), do: Map.get(node, :id) || Map.get(node, :name) || "a step"
+
+  # A step's name in the command palette: its kind and id ("Step: Script
+  # canonical"). Its on-screen text adds a summary, and its title a
+  # description, which would otherwise name it there.
+  defp step_palette_label(node),
+    do:
+      "Step: " <> Enum.join(Enum.reject([node.name, Map.get(node, :id)], &(&1 in [nil, ""])), " ")
+
   # A place a step may go: a click opens the step picker for it; a step
   # dragged onto it moves there (`FlowCanvas`).
   attr :list, :string, required: true
   attr :index, :integer, required: true
+  attr :label, :string, required: true, doc: "where it adds (`slot_label/3`)"
   attr :ctx, :map, required: true
 
   defp drop_place(assigns) do
@@ -2539,7 +2593,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       phx-value-list={@list}
       phx-value-index={@index}
       phx-target={@ctx.target}
-      aria-label="Add a step here"
+      aria-label={@label}
       title="Add a step here, or drop a step here to move it"
     >
       <.icon name="hero-plus" class="h-3 w-3" />
@@ -2654,6 +2708,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <button
           type="button"
           data-flow-node={@node.path}
+          data-palette-label={step_palette_label(@node)}
           data-place={"step:#{@node.id}"}
           data-flow-draggable={draggable?(@node, @ctx) && "true"}
           class="alternera-flow-container-head flex-1 border-b-0 pl-1"
@@ -2726,6 +2781,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <button
         type="button"
         data-flow-node-pick
+        data-palette-label={step_palette_label(@node)}
         class="flex max-w-full cursor-pointer flex-col items-start gap-0.5 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
       >
         <span class="alternera-flow-node-name">{@node.name}</span>
@@ -2792,6 +2848,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <button
             type="button"
             data-flow-node-pick
+            data-palette-label={step_palette_label(@node)}
             class="flex max-w-full cursor-pointer flex-col items-start gap-0.5 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
           >
             <span class="alternera-flow-node-name">{@node.name}</span>
@@ -2852,6 +2909,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <button
         type="button"
         data-flow-node-pick
+        data-palette-label={step_palette_label(@node)}
         class="flex max-w-full cursor-pointer flex-col items-start gap-0.5 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
       >
         <span class="alternera-flow-node-name">{@node.name}</span>
@@ -2884,7 +2942,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     assigns = assign(assigns, :play, FlowRuns.play(Map.get(assigns.ctx, :runs), assigns.node))
 
     ~H"""
-    <div id={"#{@ctx.id}-node-#{@node.path}-box"} class="alternera-flow-node-box">
+    <div
+      id={"#{@ctx.id}-node-#{@node.path}-box"}
+      data-palette-scope={node_ref(@node)}
+      class="alternera-flow-node-box"
+    >
       <.step_node node={@node} ctx={@ctx} play?={@play != nil} />
       <FlowRuns.play_button
         :if={@play}
@@ -2929,6 +2991,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <button
         type="button"
         data-flow-node={@node.path}
+        data-palette-label={step_palette_label(@node)}
         data-place={"step:#{@node.id}"}
         data-flow-draggable={draggable?(@node, @ctx) && "true"}
         class="alternera-flow-container-head"
@@ -2975,7 +3038,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 phx-value-to={lane.branch - 1}
                 phx-target={@ctx.target}
                 disabled={lane.branch == 0}
-                aria-label={"Move branch #{lane.branch + 1} earlier"}
+                aria-label={"Move branch #{lane.branch + 1} of #{@node.id} earlier"}
                 title="Earlier: tried before the one above"
               >
                 <.icon name="hero-arrow-up" class="h-3 w-3" />
@@ -2990,7 +3053,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 phx-value-to={lane.branch + 1}
                 phx-target={@ctx.target}
                 disabled={lane.branch == @branches - 1}
-                aria-label={"Move branch #{lane.branch + 1} later"}
+                aria-label={"Move branch #{lane.branch + 1} of #{@node.id} later"}
                 title="Later: tried after the one below"
               >
                 <.icon name="hero-arrow-down" class="h-3 w-3" />
@@ -3003,6 +3066,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             nodes={lane.nodes}
             list={lane.list}
             pivot_list?={lane.pivot_list?}
+            where={"#{@node.id}, #{lane.label}"}
             inner={@inner}
             ctx={@ctx}
           />
@@ -3023,6 +3087,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       type="button"
       id={"#{@ctx.id}-node-#{@node.path}"}
       data-flow-node={@node.path}
+      data-palette-label={step_palette_label(@node)}
       data-place={"step:#{@node.id}"}
       data-flow-draggable={draggable?(@node, @ctx) && "true"}
       class={[
@@ -3301,7 +3366,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp script_callees(assigns) do
     ~H"""
     <span :if={@node.summary} class="alternera-flow-node-summary">{@node.summary}</span>
-    <ClampBox.clamp_box id={"#{@ctx.id}-script-callees-#{@node.path}-clamp"}>
+    <ClampBox.clamp_box
+      id={"#{@ctx.id}-script-callees-#{@node.path}-clamp"}
+      label={"Pipelines #{@node.id} calls"}
+    >
       <span
         id={"#{@ctx.id}-script-callees-#{@node.path}"}
         class="alternera-flow-node-callees"
