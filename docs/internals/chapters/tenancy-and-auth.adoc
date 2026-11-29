@@ -1091,6 +1091,25 @@ actor straight from the cache without re-verifying the token, so a
 revoked or expired session token would keep working for the rest of that
 window.
 
+The JSON:API at `/api/json` also accepts the browser session, so the
+Swagger UI at `/api/json/swaggerui` runs its calls as the signed-in user;
+`/api` and `/api/webhooks` take keys alone. `Plugs.ApiSessionAuth` runs
+first in that scope (the `:api_session` pipeline) and only when the request
+has no `Authorization` header, so a bearer token or API key always decides
+the actor and a script never touches the session. It fetches the session
+and loads the user from it; when one is found, the request must carry the
+session's CSRF token in `x-csrf-token` whatever its method, or it is
+refused with 403. The browser sends the cookie on its own, so the token is
+what shows a call comes from one of our pages: with reads checked too, a
+cross-site navigation that carries the cookie under `SameSite=Lax` reads
+nothing. The Swagger UI page embeds the token and sends it on every call to
+its own origin; its route runs `:fetch_session` and `:protect_from_forgery`
+(the `:swagger_ui` pipeline) so that token is stored in the session the
+check reads, and `Plugs.PutCspHeaders`, whose nonce the page's inline
+script carries. The page loads Swagger UI from `/assets/swagger-ui/`, the
+pinned `swagger-ui-dist` files that the `swagger_ui` esbuild profile copies
+there, never from a CDN: a script on that page can act as the user.
+
 === Licensing
 
 `AlterneraProxy.Licensing` is the one place that knows whether a feature

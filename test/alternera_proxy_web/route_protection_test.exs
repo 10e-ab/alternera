@@ -182,8 +182,8 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
     # A tenant's caller-assertion key set: public keys for upstreams, no
     # session, outside every pipeline
     {:get, "/.well-known/alternera/:tenant_id/jwks.json"},
-    # API documentation (:api_public)
-    {:*, "/api/json/swaggerui"},
+    # API documentation (:swagger_ui, :api_public)
+    {:get, "/api/json/swaggerui"},
     {:*, "/api/json/open_api"}
   ]
 

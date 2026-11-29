@@ -189,7 +189,10 @@ For a CI job or another unattended client:
 
 The JSON:API is mounted at `/api/json` and, identically, at `/api`. Its
 OpenAPI description is at `/api/json/open_api` and an interactive
-browser of it at `/api/json/swaggerui`; neither needs a key. Requests and responses use
+browser of it at `/api/json/swaggerui`; neither needs a key. The browser's
+**Try it out** runs as you, the user signed in to the proxy in the same
+browser, with your roles in the tenant you name in the path; signed out, it
+answers 401. Requests and responses use
 the JSON:API media type, `application/vnd.api+json`. Every route, with
 its method and path, is on [JSON:API routes](reference-json-api.md).
 

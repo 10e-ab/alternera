@@ -876,6 +876,16 @@ config :esbuild,
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ],
+  # The JSON:API's own Swagger UI page (/api/json/swaggerui): the pinned
+  # swagger-ui-dist files copied as they are, so the page loads nothing from
+  # a CDN. Its "Try it out" runs as the signed-in user, so a script swapped
+  # on a third-party host would act as them.
+  swagger_ui: [
+    args:
+      ~w(node_modules/swagger-ui-dist/swagger-ui-bundle.js node_modules/swagger-ui-dist/swagger-ui-standalone-preset.js node_modules/swagger-ui-dist/swagger-ui.css --outdir=../priv/static/assets/swagger-ui),
+    cd: Path.expand("../assets", __DIR__),
+    env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
+  ],
   # The Lua editor's Format button: StyLua (WebAssembly, ~870 KB gzipped)
   # in a Web Worker, fetched only when Format is first pressed. The .wasm is
   # emitted beside the bundle under a content-hashed name. A worker so the

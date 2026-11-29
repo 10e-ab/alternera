@@ -49,6 +49,25 @@ defmodule AlterneraProxyWeb.Router do
     plug :put_secure_browser_headers
   end
 
+  # The Swagger UI page embeds a CSRF token in every call it makes; the
+  # session and forgery plugs store that token in the session, so the
+  # JSON:API can check it when the call is authenticated by the session
+  # (AlterneraProxyWeb.Plugs.ApiSessionAuth). The page loads Swagger UI from
+  # our own /assets/swagger-ui, under the browser pages' CSP.
+  pipeline :swagger_ui do
+    plug :fetch_session
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug AlterneraProxyWeb.Plugs.PutCspHeaders
+  end
+
+  # /api/json alone: a call with no Authorization header may use the browser
+  # session (the Swagger UI's "Try it out") if it carries the session's CSRF
+  # token; a bearer token or API key always wins. Runs before :api.
+  pipeline :api_session do
+    plug AlterneraProxyWeb.Plugs.ApiSessionAuth
+  end
+
   # Bearer-token gate for the external-monitoring health endpoint
   # (fails closed when :health_check_token is unset)
   pipeline :health_api do
@@ -631,13 +650,22 @@ defmodule AlterneraProxyWeb.Router do
       otp_app: :alternera_proxy
   end
 
-  # Swagger UI and OpenAPI spec - no auth required (documentation)
+  # Swagger UI and OpenAPI spec - no auth required (documentation). Its
+  # "Try it out" calls run as the signed-in user, by the session cookie.
+  scope "/api/json" do
+    pipe_through [:swagger_ui]
+
+    get "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
+      path: "/api/json/open_api",
+      default_model_expand_depth: 4,
+      swagger_ui_js_bundle_url: "/assets/swagger-ui/swagger-ui-bundle.js",
+      swagger_ui_js_standalone_preset_url: "/assets/swagger-ui/swagger-ui-standalone-preset.js",
+      swagger_ui_css_url: "/assets/swagger-ui/swagger-ui.css",
+      csp_nonce_assign_key: :csp_nonce
+  end
+
   scope "/api/json" do
     pipe_through [:api_public]
-
-    forward "/swaggerui", OpenApiSpex.Plug.SwaggerUI,
-      path: "/api/json/open_api",
-      default_model_expand_depth: 4
 
     # OpenAPI spec served without auth for SwaggerUI to fetch
     forward "/open_api", AlterneraProxyWeb.OpenApiPlug
@@ -645,7 +673,7 @@ defmodule AlterneraProxyWeb.Router do
 
   # JSON:API - authenticated
   scope "/api/json" do
-    pipe_through [:api, :hide_disabled_features]
+    pipe_through [:api_session, :api, :hide_disabled_features]
 
     forward "/", AlterneraProxyWeb.AshJsonApiRouter
   end

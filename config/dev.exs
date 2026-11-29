@@ -168,6 +168,7 @@ config :alternera_proxy, AlterneraProxyWeb.Endpoint,
     docs_esbuild: {Esbuild, :install_and_run, [:docs, ~w(--watch)]},
     lua_editor_esbuild: {Esbuild, :install_and_run, [:lua_editor, ~w(--watch)]},
     api_docs_esbuild: {Esbuild, :install_and_run, [:api_docs, ~w(--watch)]},
+    swagger_ui_esbuild: {Esbuild, :install_and_run, [:swagger_ui, ~w()]},
     lua_format_worker_esbuild: {Esbuild, :install_and_run, [:lua_format_worker, ~w(--watch)]},
     js_format_worker_esbuild: {Esbuild, :install_and_run, [:js_format_worker, ~w(--watch)]},
     tailwind: {Tailwind, :install_and_run, [:alternera_proxy, ~w(--watch)]}

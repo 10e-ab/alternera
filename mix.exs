@@ -296,6 +296,7 @@ defmodule AlterneraProxy.MixProject do
         "esbuild docs",
         "esbuild lua_editor",
         "esbuild api_docs",
+        "esbuild swagger_ui",
         "esbuild lua_format_worker",
         "esbuild js_format_worker"
       ],
@@ -306,6 +307,7 @@ defmodule AlterneraProxy.MixProject do
         "esbuild docs --minify",
         "esbuild lua_editor --minify",
         "esbuild api_docs --minify",
+        "esbuild swagger_ui --minify",
         "esbuild lua_format_worker --minify",
         "esbuild js_format_worker --minify",
         "cmd scripts/check_docs_bundle_size.sh",
