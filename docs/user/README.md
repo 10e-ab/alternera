@@ -174,4 +174,4 @@ Proxy users are managed on the tenant's
 
 Every page and heading is a search entry; the box on `/docs` and
 `/docs?q=term` search them. The command palette lists every page as
-"Docs: <title>". Nothing to maintain: both are derived from the pages.
+"Docs: <title>", or "Docs: <title> (<section>)" when two pages share a title. Nothing to maintain: both are derived from the pages.

@@ -151,7 +151,7 @@ defmodule AlterneraProxyWeb.TenantShow.NotificationsTab do
   def render(assigns) do
     ~H"""
     <div>
-      <div class="alternera-card overflow-hidden">
+      <div class="alternera-card overflow-hidden" data-palette-section="Notifications">
         <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center justify-between">
             <div>

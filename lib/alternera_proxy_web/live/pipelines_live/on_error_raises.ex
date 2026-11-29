@@ -317,6 +317,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
                 class="alternera-btn alternera-btn-outline alternera-btn-xs"
                 phx-value-type={entry.type}
                 title={row_add_title(@summary, entry.type)}
+                data-palette-label={"On error: add a branch for #{entry.type}"}
                 {@switch_attrs}
               >
                 + branch
@@ -420,6 +421,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
               class="alternera-btn alternera-btn-outline alternera-btn-xs whitespace-nowrap"
               phx-value-type={entry.type}
               title={row_add_title(@summary, entry.type)}
+              data-palette-label={"On error: add a branch for #{entry.type}"}
               {@switch_attrs}
             >
               + branch
@@ -473,6 +475,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
       id={@id}
       class="font-mono whitespace-nowrap text-blue-600 hover:underline dark:text-blue-400"
       title={"Go to #{label(@source)}"}
+      data-palette-label={"Go to #{label(@source)}"}
       {@attrs}
     >
       {label(@source)}

@@ -159,6 +159,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     <div
       :for={{branch, i} <- Enum.with_index(@branches)}
       id={"#{@dom}-branch-#{i}"}
+      data-palette-scope={"Branch #{i + 1}"}
       class="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700"
     >
       <div class="flex items-center gap-2">
@@ -271,6 +272,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     <div
       :for={{handler, i} <- Enum.with_index(@catches)}
       id={"#{@dom}-catch-#{i}"}
+      data-palette-scope={"Catch #{i + 1}"}
       class="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700"
     >
       <div class="flex items-center gap-2">

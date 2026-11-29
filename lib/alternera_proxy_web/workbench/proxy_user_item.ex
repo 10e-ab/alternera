@@ -1549,6 +1549,7 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
         <li
           :for={ip <- @state.ip_addresses}
           id={@prefix <> "ip-" <> ip.id}
+          data-palette-scope={ip.ip_address}
           class="flex flex-wrap items-center gap-x-2 gap-y-1"
         >
           <code class="font-mono text-sm text-gray-900 dark:text-white break-all">{ip.ip_address}</code>

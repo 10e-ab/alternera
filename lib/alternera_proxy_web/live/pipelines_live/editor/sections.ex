@@ -548,6 +548,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
         <%= for name <- @names do %>
           <section
             id={"#{@dom_prefix}pipeline-section-#{name}"}
+            data-palette-section={section_title(name)}
             data-section={name}
             data-state={name == "implementation" && @ctx.pivot_state}
             data-diff={name in @ctx.diff_marks.sections && "changed"}

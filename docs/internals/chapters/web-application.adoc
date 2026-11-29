@@ -3533,6 +3533,55 @@ never runs; nothing in the app currently works around it, so a numeric
 field's server-side validation only sees values the browser already
 accepted.
 
+[[web-command-palette]]
+==== The command palette
+
+The palette (`commandPaletteData` in `assets/js/hooks/command_palette.js`)
+keeps no list of its own: each time it opens it scans the page for links,
+buttons, fields, checkboxes and table rows and groups them by the nearest
+`data-palette-section`. The other attributes it reads are
+`data-palette-label` (an entry's label, before the element's own text),
+`data-palette-scope` (a name for what the element acts on),
+`data-palette-prefix` (put before the names of the sections inside it, as
+a split Workbench pane does with its tab's heading), `data-palette-row`,
+`data-palette-order`, `data-palette-disclosure`, `data-palette-exclude`
+(left out, as the prose of a guide page is) and `data-palette-global`.
+
+An open dialog comes first. `openDialogs/1` takes the last modal in the
+document (`aria-modal="true"` or `data-palette-modal`) and every dialog
+that is not modal, such as the Workbench switcher; `layer/3` ranks their
+entries first, and while a modal is open leaves out the page beneath it
+except what
+sits inside a `data-palette-global` element: the header, the hidden Docs
+list of `Layouts.app` and the Workbench's hidden **Switch Workbench**
+list (`WorkbenchLive.palette_entries/1`, read from the same
+`saved_list` as the switcher). Inside a dialog an entry without a section
+of its own goes under the dialog's name (`dialogName/1`); a dialog
+with neither an `aria-label` nor an `aria-labelledby` names nothing, and
+what it holds keeps the section around it.
+
+`layer/3` and `dedupe/2` live in `palette_entries.js`, which reads no
+document (an element only through `tagName`, `attributes`, `form` and
+`contains`), so `palette_entries.test.mjs` runs them on plain objects.
+`dedupe/2` groups entries by label, section and sort key. Entries of a
+group that do the same thing (`behaviour/1`: a link's `href`, or a
+control's `phx-click`, `phx-target`, `name`, `value`,
+`data-workbench-open`, `phx-value-*` and `data-flow-*` attributes and
+its form) collapse into one; the others get a suffix from
+`entrySuffixes/1` in `palette_names.js`, which is pure so that
+`palette_names.test.mjs` runs it under `node --test`. Its input is the
+chain `qualifiers/1` builds per entry, innermost first, walking up to the
+section or dialog: a `data-palette-scope`, a name-like `aria-label` (at
+most 40 characters, no sentence), and the name a container gives
+(`implicitScope/1`: an expandable row, an `.alternera-setting`, an
+`aria-labelledby`, a table row's first cell with text, a fieldset's
+legend). Each entry takes the innermost name no other entry of the group
+shares, adding the names further out while it is shared; names that stay
+shared are numbered per name, and a single nameless entry beside named
+ones keeps its plain label. The pipeline editor and the flow view name
+their places this way: a step card scopes by its step id, a Choice
+branch by `step id, branch n`, a flow node by its reference.
+
 [[web-api-docs-tab]]
 ==== An API definition's docs
 

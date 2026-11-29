@@ -1112,6 +1112,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       refute has_element?(view, ~s|[data-flow-node="implementation/0"][data-flow-draggable]|)
     end
 
+    # The command palette and a screen reader have only a place's name: it
+    # says where the step goes, by the steps around it or by its list.
+    test "each place and step is named for the command palette", %{conn: conn, pipeline: pipeline} do
+      view = conn |> open(pipeline) |> edit()
+
+      assert has_element?(view, "[data-palette-section='Steps'] #pipeline-flow-slot-before-0")
+      assert has_element?(view, "#pipeline-flow-slot-before-0[aria-label='Add a step before rw']")
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-slot-before-1[aria-label='Add a step between rw and tf']"
+             )
+
+      assert has_element?(view, "#pipeline-flow-slot-before-2[aria-label='Add a step after tf']")
+
+      assert has_element?(
+               view,
+               ~s|[data-flow-slot][data-list="after/0/branch:0"][aria-label^="Add a step to pick, "]|
+             )
+
+      assert has_element?(view, ~s|[data-flow-node="before/0"][data-palette-label$=" rw"]|)
+      assert has_element?(view, ~s|[data-flow-node="before/0"][data-palette-label^="Step: "]|)
+    end
+
     test "a Try added is one the pipeline saves: its catch says what happens then",
          %{conn: conn, pipeline: pipeline, tenant: tenant} do
       view = conn |> open(pipeline) |> edit()

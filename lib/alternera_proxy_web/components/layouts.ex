@@ -167,8 +167,14 @@ defmodule AlterneraProxyWeb.Layouts do
     # open), toasts 70 over all of them, and the command palette's z-40
     # backdrop comes later in the document. Sticky elements below it, like the
     # docs sidebars, stick at top-20 or lower to clear its 3.5rem.
+    #
+    # `data-palette-global`: the command palette keeps the header's entries
+    # while a dialog or the Workbench covers the page, whose own it leaves out.
     ~H"""
-    <header class="sticky top-0 z-40 flex items-center gap-4 px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700">
+    <header
+      data-palette-global
+      class="sticky top-0 z-40 flex items-center gap-4 px-4 sm:px-6 lg:px-8 h-14 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700"
+    >
       <%!-- Logo (never shrinks: a box that could would let the name run
            under the buttons beside it). The name needs room the nav's
            labels take below 2xl, so it shows from there. --%>
@@ -247,6 +253,7 @@ defmodule AlterneraProxyWeb.Layouts do
         aria-label="Workbenches"
         title="Workbenches: open, switch, name or save the Workbench's tabs"
         data-palette-section="Actions"
+        data-palette-order="990"
         class="alternera-header-toggle alternera-workbench-toggle"
       >
         <.icon name="hero-briefcase" class="w-3.5 h-3.5" />
@@ -268,6 +275,7 @@ defmodule AlterneraProxyWeb.Layouts do
         aria-pressed={to_string(Map.get(@current_user, :assistant_sidebar_open) == true)}
         title="Assistant (G ?)"
         data-palette-section="Actions"
+        data-palette-order="990"
         class="alternera-header-toggle"
       >
         <.icon name="hero-sparkles" class="w-3.5 h-3.5" />
@@ -583,11 +591,22 @@ defmodule AlterneraProxyWeb.Layouts do
   # so the list lives in the layout, laid out but clipped away (sr-only), and
   # is hidden from assistive tech and the tab order — it exists only for the
   # scanner. Static per build and edition: UserDocs is compiled, and the
-  # Free edition leaves out the pages it does not show.
+  # Free edition leaves out the pages it does not show. Two pages with one
+  # title (the Tenant settings guide and its Reference table) say their
+  # section, so each entry names one page.
   defp docs_palette_entries(assigns) do
+    sections = AlterneraProxyWeb.UserDocs.sections(AlterneraProxyWeb.UserDocs.edition())
+    shared = sections |> Enum.flat_map(fn {_section, pages} -> pages end) |> shared_titles()
+
     pages =
-      AlterneraProxyWeb.UserDocs.sections(AlterneraProxyWeb.UserDocs.edition())
-      |> Enum.flat_map(fn {_section, pages} -> pages end)
+      for {section, pages} <- sections, page <- pages do
+        label =
+          if MapSet.member?(shared, page.title),
+            do: "#{page.title} (#{section})",
+            else: page.title
+
+        %{slug: page.slug, label: label}
+      end
 
     assigns = assign(assigns, :pages, pages)
 
@@ -595,16 +614,24 @@ defmodule AlterneraProxyWeb.Layouts do
     <ul
       id="docs-palette-entries"
       data-palette-section="Docs"
+      data-palette-global
       class="sr-only"
       aria-hidden="true"
     >
       <li :for={page <- @pages}>
         <.link navigate={~p"/docs/#{page.slug}"} tabindex="-1" data-palette-order="900">
-          Docs: {page.title}
+          Docs: {page.label}
         </.link>
       </li>
     </ul>
     """
+  end
+
+  defp shared_titles(pages) do
+    pages
+    |> Enum.frequencies_by(& &1.title)
+    |> Enum.flat_map(fn {title, count} -> if(count > 1, do: [title], else: []) end)
+    |> MapSet.new()
   end
 
   @doc """

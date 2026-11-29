@@ -47,9 +47,30 @@ function isInputActive() {
   );
 }
 
-// Annotate [data-tab-item] buttons with "G N" shortcut hints.
+// The tabs G 1–9 switch: those of the topmost open dialog (a Workbench tab's
+// own, a modal's), or the page's when none is open. The page's tabs under a
+// dialog cannot be seen, so a key there would switch them unseen. The
+// command palette's own dialog does not count: it opens over whatever is
+// there and reads the hints.
+function tabScope() {
+  const dialogs = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')].filter(
+    (dialog) => dialog.getClientRects().length > 0 && !dialog.closest("#command-palette"),
+  );
+  return dialogs[dialogs.length - 1] || document;
+}
+
+function shortcutTabs() {
+  return [...tabScope().querySelectorAll("[data-tab-item]")];
+}
+
+// Annotate the [data-tab-item] buttons G 1–9 reach with "G N" shortcut hints,
+// and take the hint off any other (the page's, under a dialog).
 export function addTabShortcutHints() {
-  const tabs = [...document.querySelectorAll("[data-tab-item]")];
+  const tabs = shortcutTabs();
+  document.querySelectorAll("[data-tab-item][data-shortcut]").forEach((tab) => {
+    const i = tabs.indexOf(tab);
+    if (i < 0 || i >= 9) delete tab.dataset.shortcut;
+  });
   tabs.forEach((tab, i) => {
     if (i < 9) {
       const expected = `G ${i + 1}`;
@@ -117,8 +138,7 @@ export function initKeyboardShortcuts() {
       // G + 1–9 → click the Nth visible tab button.
       if (/^[1-9]$/.test(key)) {
         e.preventDefault();
-        const tabs = [...document.querySelectorAll("[data-tab-item]")];
-        const tab = tabs[parseInt(key, 10) - 1];
+        const tab = shortcutTabs()[parseInt(key, 10) - 1];
         if (tab) tab.click();
         return;
       }

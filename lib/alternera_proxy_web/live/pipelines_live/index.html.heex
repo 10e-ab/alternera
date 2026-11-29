@@ -31,7 +31,7 @@
             Configure how requests are matched and transformed
           </p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2" data-palette-section="Actions">
           <%!-- Runs every saved pipeline's enabled tests and stores the run
                 (spec 067 FR-033); not gated on the write role, as opening
                 the editor is not. --%>
@@ -244,7 +244,10 @@
         </.alternera_filter_panel>
 
         <%!-- View Mode Toggle & Organize By --%>
-        <div class="flex flex-wrap items-center justify-between gap-y-2 mb-3">
+        <div
+          class="flex flex-wrap items-center justify-between gap-y-2 mb-3"
+          data-palette-section="View"
+        >
           <%!-- Group-by key selector (labels view only) --%>
           <div :if={@view_mode == :labels} class="flex items-center gap-2 flex-wrap">
             <%= cond do %>

@@ -292,6 +292,8 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         data-count={length(@tabs.tabs)}
       >{if(@current, do: @current.name, else: "Workbench")} · {length(@tabs.tabs)}</span>
 
+      <.palette_entries :if={@initialised?} current={@current} saved={@saved_list} />
+
       <Switcher.panel
         :if={@switcher}
         mode={@switcher}
@@ -318,7 +320,11 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         close_label="Minimise Workbench"
       >
         <:tab_bar>
-          <nav aria-label="Workbench tabs" class="flex min-w-0 flex-wrap items-center gap-1">
+          <nav
+            aria-label="Workbench tabs"
+            data-palette-section="Workbench"
+            class="flex min-w-0 flex-wrap items-center gap-1"
+          >
             <Switcher.name_button current={@current} open?={@switcher != nil} />
             <span class="flex-1"></span>
             <button
@@ -362,7 +368,11 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         close_label="Minimise Workbench"
       >
         <:tab_bar>
-          <nav aria-label="Workbench tabs" class="flex min-w-0 flex-wrap items-center gap-1">
+          <nav
+            aria-label="Workbench tabs"
+            data-palette-section="Workbench"
+            class="flex min-w-0 flex-wrap items-center gap-1"
+          >
             <Switcher.name_button current={@current} open?={@switcher != nil} />
             <.tab_strip :if={not @split?} tabs={@tabs} pane={0} />
             <p
@@ -485,6 +495,53 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     </div>
     """
   end
+
+  # The command palette's entries for the other Workbenches: one per named
+  # Workbench, and Scratch while a named one shows, each opening it as its
+  # row in the switcher does. The palette lists what is laid out on the
+  # page, so they are laid out but clipped away (sr-only), hidden from
+  # assistive tech and the tab order, like the layout's Docs entries; and
+  # kept while the Workbench's frame covers the page (`data-palette-global`).
+  attr :current, :map, default: nil
+  attr :saved, :list, required: true
+
+  defp palette_entries(assigns) do
+    ~H"""
+    <ul
+      id="workbench-palette-entries"
+      data-palette-section="Workbench"
+      data-palette-global
+      class="sr-only"
+      aria-hidden="true"
+    >
+      <li :if={@current}>
+        <button
+          type="button"
+          id="workbench-palette-switch-scratch"
+          phx-click="switch"
+          phx-value-id="scratch"
+          tabindex="-1"
+        >
+          Switch Workbench: Scratch
+        </button>
+      </li>
+      <li :for={saved <- @saved} :if={not current?(@current, saved)}>
+        <button
+          type="button"
+          id={"workbench-palette-switch-#{saved.id}"}
+          phx-click="switch"
+          phx-value-id={saved.id}
+          tabindex="-1"
+        >
+          Switch Workbench: {saved.name}
+        </button>
+      </li>
+    </ul>
+    """
+  end
+
+  defp current?(%{id: id}, %{id: id}), do: true
+  defp current?(_current, _saved), do: false
 
   # A pane's tabs: one strip per pane, the first pane's is `workbench-tabs`.
   # Each tab is named by its place across the panes (`workbench-tab-<n>`)
@@ -678,6 +735,8 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       data-workbench-pane={@index}
       data-focused={to_string(@focused?)}
       aria-label={"Workbench pane #{@index + 1}" <> if(@focused?, do: " (focused)", else: "")}
+      data-palette-section={@tab && heading(@tab)}
+      data-palette-prefix={@tab && heading(@tab)}
       class="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <div class={[
@@ -764,7 +823,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         _scratch -> socket
       end
 
-    {:noreply, socket |> assign(:initialised?, true) |> persist()}
+    {:noreply, socket |> assign(:initialised?, true) |> refresh_saved_list() |> persist()}
   end
 
   # ---- Named Workbenches -----------------------------------------------------
@@ -809,7 +868,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
     case save_name(socket, String.to_existing_atom(kind), name) do
       {:ok, socket} ->
-        socket = close_switcher(socket)
+        socket = socket |> close_switcher() |> refresh_saved_list()
         empty_open? = shown? and Tabs.empty?(socket.assigns.tabs)
         {:noreply, assign(socket, :empty_open?, empty_open?)}
 
@@ -854,6 +913,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
          socket
          |> close_switcher()
          |> to_scratch()
+         |> refresh_saved_list()
          |> notify_info("Deleted the Workbench #{current.name}. Its tabs stay open, in Scratch.")}
 
       {:error, _error} ->
@@ -1505,6 +1565,18 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   defp close_switcher(socket), do: socket |> assign(:switcher, nil) |> assign(:name_form, nil)
 
+  # The user's named Workbenches in the page's tenant, for the command
+  # palette's Switch Workbench entries (`palette_entries/1`) as well as the
+  # switcher: read once the hook has said what it kept (`init`), and again
+  # when the tenant, a name or the list changes here. A Workbench named in
+  # another browser tab shows from the next page load or switcher opening.
+  defp refresh_saved_list(%{assigns: %{initialised?: true, active?: true}} = socket) do
+    %{current_user: user, page_tenant_id: tenant_id} = socket.assigns
+    assign(socket, :saved_list, Saved.list(user, tenant_id))
+  end
+
+  defp refresh_saved_list(socket), do: socket
+
   defp switcher_anchor(%{"left" => left, "top" => top})
        when is_number(left) and is_number(top) and left >= 0 and top >= 0,
        do: %{left: round(left), top: round(top)}
@@ -2073,7 +2145,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       if connected?(socket) and socket.assigns.active?,
         do: follow_pipelines(socket.assigns.page_tenant_id, tenant_id)
 
-      socket = assign(socket, :page_tenant_id, tenant_id)
+      socket = socket |> assign(:page_tenant_id, tenant_id) |> refresh_saved_list()
 
       if Keyword.get(opts, :attach, true) and socket.assigns.initialised? and
            socket.assigns.active?,

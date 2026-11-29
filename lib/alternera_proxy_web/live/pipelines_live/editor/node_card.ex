@@ -145,6 +145,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
     ~H"""
     <div
       id={@dom}
+      data-palette-scope={@effective_id || @path}
       data-pipeline-step
       data-node-item
       data-node-key={@node.key}

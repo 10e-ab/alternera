@@ -160,6 +160,7 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
     ~H"""
     <div
       id={@id}
+      data-palette-section="License"
       class="alternera-card overflow-hidden"
     >
       <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">

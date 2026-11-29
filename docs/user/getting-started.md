@@ -183,8 +183,30 @@ the list:
 | `,`    | Filters only; a collapsed filter panel is expanded first  |
 | `.`    | Table rows and pagination only                            |
 
-Every page of this guide is listed as **Docs: <title>**, so the palette
-is the quickest way into the documentation from anywhere.
+While a dialog is open, such as the Workbench or a page's own dialog,
+the palette lists what that dialog holds first, under its own sections
+(a Workbench tab's heading, a split pane's heading before its sections),
+and leaves out the page underneath it, apart from the navigation bar.
+**Switch Workbench: <name>** opens another of your named Workbenches, or
+**Scratch**, from anywhere.
+
+Entries with the same label that act on different things carry the name
+of what they act on, such as **Remove header — Accept** in a test's
+header rows or **Add step — route, branch 2** for a branch of the Choice
+step `route`. Where the nearest name is shared, the names around it are
+added (a step's field, then the step), and where two things have the
+same name, such as two trusted roots called GlobalSign, the entries are
+numbered as well: **— GlobalSign (1)** and **— GlobalSign (2)**.
+Controls that do the same thing, such as a button shown both in a toolbar
+and in a menu, appear only once.
+
+Every page of this guide is listed as **Docs: <title>**, and as
+**Docs: <title> (<section>)** when two pages have the same title, so the
+palette is the quickest way into the documentation from anywhere. A
+page's help links are listed under **Docs** too, and a setting's **More
+about <setting>** button under its settings group. On a page of the
+guide, its headings are listed under **On this page** and the guide's
+contents under **Guide: <section>**.
 
 ### The Workbench
 
@@ -329,7 +351,9 @@ Press **G**, then within one second a second key:
 | `G ?`       | Opens or closes the assistant, when its button shows |
 | `G 1`–`G 9` | The first to ninth tab of the current page       |
 
-Tab buttons show their `G N` hint. Shortcuts do nothing while a field
+Tab buttons show their `G N` hint. While a dialog or the Workbench is
+open, `G 1`–`G 9` switch its own tabs (a Workbench tab's sub-tabs), and
+the page's tabs underneath it lose their hints until it closes. Shortcuts do nothing while a field
 has focus or a modifier key is held, so typing `g` into a filter is safe.
 
 **Cmd+Enter** (**Ctrl+Enter** on Windows and Linux) presses **Refresh**

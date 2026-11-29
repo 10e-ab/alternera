@@ -4288,6 +4288,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       <li
         :for={{node, depth} <- @rows}
         id={"#{@dom_prefix}trace-modal-member-#{node.exchange.id}"}
+        data-palette-scope={"#{node.exchange.method} #{display_url(node.exchange.url || "")}"}
         data-depth={depth}
         data-current={node.exchange.id == @modal.opened_from}
         data-expanded={trace_member_open?(@modal, node.exchange.id)}

@@ -82,7 +82,7 @@ defmodule AlterneraProxyWeb.Components.SettingRow do
         </span>
       </div>
       {render_slot(@inner_block)}
-      <.help_line help={@help} more={@more} more_id={@more_id} />
+      <.help_line help={@help} more={@more} more_id={@more_id} label={@label} />
     </div>
     """
   end
@@ -138,7 +138,7 @@ defmodule AlterneraProxyWeb.Components.SettingRow do
         <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{@label}</span>
       </label>
       <div class="ml-6">
-        <.help_line help={@help} more={@more} more_id={@more_id} />
+        <.help_line help={@help} more={@more} more_id={@more_id} label={@label} />
       </div>
     </div>
     """
@@ -189,7 +189,7 @@ defmodule AlterneraProxyWeb.Components.SettingRow do
           {text}
         </label>
       </div>
-      <.help_line help={@help} more={@more} more_id={@more_id} />
+      <.help_line help={@help} more={@more} more_id={@more_id} label={@label} />
     </div>
     """
   end
@@ -210,7 +210,12 @@ defmodule AlterneraProxyWeb.Components.SettingRow do
 
   def settings_section(assigns) do
     ~H"""
-    <section id={@id} class="alternera-card scroll-mt-4 px-4 py-5 sm:p-6" {@rest}>
+    <section
+      id={@id}
+      data-palette-section={@title}
+      class="alternera-card scroll-mt-4 px-4 py-5 sm:p-6"
+      {@rest}
+    >
       <h3 class="flex flex-wrap items-center gap-2 text-base font-semibold text-gray-900 dark:text-white">
         {@title} {render_slot(@help_links)}
       </h3>
@@ -237,6 +242,10 @@ defmodule AlterneraProxyWeb.Components.SettingRow do
   attr :more, :list, required: true
   attr :more_id, :string, required: true
 
+  attr :label, :string,
+    default: nil,
+    doc: "the setting's label, naming More in the command palette"
+
   defp help_line(assigns) do
     ~H"""
     <p
@@ -248,6 +257,7 @@ defmodule AlterneraProxyWeb.Components.SettingRow do
         :if={@more != []}
         type="button"
         id={@more_id <> "-toggle"}
+        data-palette-label={@label && "More about " <> @label}
         aria-expanded="false"
         aria-controls={@more_id}
         phx-click={

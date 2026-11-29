@@ -92,7 +92,7 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
 
   def render(assigns) do
     ~H"""
-    <div id={@id} class="space-y-4">
+    <div id={@id} class="space-y-4" data-palette-section={"#{@resource_label} History"}>
       <%!-- Header with compare button --%>
       <div class="flex items-center justify-between">
         <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">

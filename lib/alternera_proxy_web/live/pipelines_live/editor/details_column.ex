@@ -84,6 +84,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
         under them start level. --%>
     <div
       id={@dom_prefix <> "pipeline-editor-column-details"}
+      data-palette-section="Details"
       data-editor-column="details"
       class="min-w-0"
     >
@@ -566,6 +567,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 phx-blur="update_new_label"
                 phx-value-field="key"
                 phx-target={@myself}
+                aria-label="New label key"
                 placeholder="Key (e.g., env)"
                 class="alternera-input-sm flex-1 min-w-0"
               />
@@ -576,6 +578,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 phx-blur="update_new_label"
                 phx-value-field="value"
                 phx-target={@myself}
+                aria-label="New label value"
                 placeholder="Value (e.g., prod)"
                 class="alternera-input-sm flex-1 min-w-0"
               />
@@ -583,6 +586,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 type="button"
                 phx-click="add_label"
                 phx-target={@myself}
+                data-palette-label="Add label"
                 class="alternera-btn alternera-btn-primary alternera-btn-sm flex-shrink-0"
               >
                 <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add

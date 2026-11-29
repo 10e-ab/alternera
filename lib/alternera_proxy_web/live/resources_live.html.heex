@@ -14,6 +14,7 @@
         :if={@entry || @package_page}
         class="mb-1 text-sm text-gray-500 dark:text-gray-300"
         aria-label="Breadcrumb"
+        data-palette-section="Navigation"
       >
         <.link
           id="resources-back"
@@ -461,7 +462,10 @@
           </.callout>
 
           <%!-- The view: the table's columns, or the tree's grouping. --%>
-          <div class="flex flex-wrap items-center justify-between gap-2">
+          <div
+            class="flex flex-wrap items-center justify-between gap-2"
+            data-palette-section="View"
+          >
             <div :if={@grid.view == :tree} class="flex flex-wrap items-center gap-2">
               <span class="text-sm text-gray-500 dark:text-gray-300">Organize by:</span>
               <div

@@ -73,6 +73,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewColumn do
     ~H"""
     <aside
       id={@dom_prefix <> "pipeline-editor-preview-column"}
+      data-palette-section="Preview"
       data-editor-column="preview"
       class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto"
     >

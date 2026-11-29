@@ -125,6 +125,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
     <section
       :if={@items != []}
       id={"#{@id_prefix}-draft-changes"}
+      data-palette-section="Draft changes"
       class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4"
     >
       <AlterneraDetailsView.details_subsection
@@ -381,6 +382,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
     ~H"""
     <section
       id={"#{@id_prefix}-activity"}
+      data-palette-section="Activity"
       class="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4"
     >
       <%!-- Not "editing-activity": its toggle id is the Show all button's. --%>

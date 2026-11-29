@@ -911,7 +911,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     >
       <div class="mb-4 flex flex-wrap items-center gap-3">
         <div class="min-w-0 flex-1">
-          <nav class="mb-1 text-sm" aria-label="Breadcrumb">
+          <nav class="mb-1 text-sm" aria-label="Breadcrumb" data-palette-section="Navigation">
             <.link
               navigate={~p"/pipelines"}
               class="text-blue-600 hover:underline dark:text-blue-400"

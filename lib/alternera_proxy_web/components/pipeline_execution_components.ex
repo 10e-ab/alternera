@@ -122,10 +122,13 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     ~H"""
     <div class="space-y-6">
       <%!-- Filter Panel --%>
-      <div class={[
-        "alternera-card transition-all",
-        if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
-      ]}>
+      <div
+        data-palette-section="Filters"
+        class={[
+          "alternera-card transition-all",
+          if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
+        ]}
+      >
         <div class={[
           "flex items-center gap-2",
           !@filters_collapsed && "mb-4"

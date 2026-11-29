@@ -228,6 +228,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
     ~H"""
     <div
       id={@dom_prefix <> "pipeline-parameters"}
+      data-palette-scope="Parameters"
       data-editing-node="meta"
       data-editing-field="parameters"
       class={["relative", @headed && "border-t border-gray-200 dark:border-gray-700 pt-4"]}
@@ -479,6 +480,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
     ~H"""
     <div
       id={@dom_prefix <> "pipeline-context"}
+      data-palette-scope="Context"
       data-editing-node="meta"
       data-editing-field="context"
       class="relative border-t border-gray-200 dark:border-gray-700 pt-4"

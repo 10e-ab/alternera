@@ -1683,7 +1683,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ApiDefinitionsTab do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="pipelines-apis-tab" class="w-full space-y-6">
+    <div id="pipelines-apis-tab" class="w-full space-y-6" data-palette-section="APIs">
       <div class="flex justify-between items-start gap-4">
         <p class="text-sm text-gray-600 dark:text-gray-300">
           OpenAPI definitions of the APIs this tenant runs through the proxy, each compared with the pipelines under its hosts.

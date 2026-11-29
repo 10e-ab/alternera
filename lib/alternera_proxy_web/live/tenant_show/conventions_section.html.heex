@@ -21,7 +21,7 @@
     </p>
   </.alternera_section>
 
-  <div id="conventions-card" class="alternera-card">
+  <div id="conventions-card" class="alternera-card" data-palette-section="Rules">
     <%= if @rows == [] do %>
       <div id="conventions-empty" class="p-6">
         <.alternera_empty_state
@@ -144,7 +144,7 @@
   </div>
 
   <%!-- Try a value: what a save would answer, against the saved, enabled rules. --%>
-  <div id="convention-try" class="alternera-card p-6">
+  <div id="convention-try" class="alternera-card p-6" data-palette-section="Try a value">
     <h3 class="text-base font-medium text-gray-900 dark:text-white">Try a value</h3>
     <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
       Checks a value against the saved rules that are switched on, as a save would.

@@ -451,7 +451,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="pipelines-triggers-tab" class="w-full space-y-6">
+    <div id="pipelines-triggers-tab" class="w-full space-y-6" data-palette-section="Triggers">
       <div class="flex justify-between items-start gap-4">
         <p class="text-sm text-gray-600 dark:text-gray-300">
           Pipelines that run on their own: on a schedule (cron, interval or continuous), or once for each message a source delivers.
@@ -738,6 +738,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
         <button
           type="button"
           id="pipelines-triggers-new-schedule"
+          data-palette-label="New schedule"
           phx-click="new_trigger"
           phx-value-kind="schedule"
           phx-target={@myself}
@@ -756,6 +757,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TriggersTab do
         <button
           type="button"
           id="pipelines-triggers-new-source"
+          data-palette-label="New source trigger"
           phx-click="new_trigger"
           phx-value-kind="source"
           phx-target={@myself}

@@ -460,6 +460,63 @@ defmodule AlterneraProxyWeb.WorkbenchSavedTest do
     end
   end
 
+  describe "the command palette" do
+    # The palette scans the page; the Workbench offers a switch to every
+    # other Workbench as a visually hidden list beside its frame.
+    test "lists a switch to Scratch and to every other named Workbench", ctx do
+      view = mount_workbench(ctx.conn)
+
+      assert has_element?(
+               view,
+               "#workbench-palette-entries[data-palette-section='Workbench'][data-palette-global]"
+             )
+
+      refute has_element?(view, "#workbench-palette-switch-scratch")
+
+      open(view, ctx.one)
+      name_as(view, "name", "erp")
+
+      assert has_element?(view, "#workbench-palette-switch-scratch", "Switch Workbench: Scratch")
+      refute has_element?(view, "#workbench-palette-entries", "Switch Workbench: erp")
+
+      # One named elsewhere shows once the list is read again: here, as the
+      # switcher opens.
+      {:ok, google} = Saved.create(ctx.user, ctx.tenant.id, "google", %{})
+      refute has_element?(view, "#workbench-palette-switch-#{google.id}")
+
+      render_hook(view, "toggle_switcher", %{})
+
+      assert has_element?(
+               view,
+               "#workbench-palette-switch-#{google.id}",
+               "Switch Workbench: google"
+             )
+    end
+
+    test "an entry switches to its Workbench", ctx do
+      view = mount_workbench(ctx.conn)
+      open(view, ctx.one)
+
+      {:ok, google} =
+        Saved.create(ctx.user, ctx.tenant.id, "google", %{
+          "items" => [%{"key" => key(ctx.two), "tenant_id" => ctx.tenant.id, "pane" => 0}],
+          "selected" => key(ctx.two)
+        })
+
+      render_hook(view, "toggle_switcher", %{})
+      render_hook(view, "toggle_switcher", %{})
+      view |> element("#workbench-palette-switch-#{google.id}") |> render_click()
+
+      assert tab_keys(view) == [key(ctx.two)]
+      assert has_element?(view, "#workbench-name", "google")
+      refute has_element?(view, "#workbench-palette-switch-#{google.id}")
+
+      view |> element("#workbench-palette-switch-scratch") |> render_click()
+      assert tab_keys(view) == [key(ctx.one)]
+      assert has_element?(view, "#workbench-name", "Scratch")
+    end
+  end
+
   describe "one browser tab at a time" do
     test "showing it in a second browser tab moves it there; the first keeps its tabs", ctx do
       first = mount_workbench(ctx.conn)

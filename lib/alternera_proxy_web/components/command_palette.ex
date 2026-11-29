@@ -11,11 +11,14 @@ defmodule AlterneraProxyWeb.Components.CommandPalette do
 
   def command_palette(assigns) do
     ~H"""
+    <%!-- The palette takes its keys on the window in the capture phase
+         (`handleKey`), before anything under it: Escape, Enter, the arrows
+         and Tab while it is open, wherever focus is. --%>
     <div
       id="command-palette"
       phx-hook="CommandPalette"
       x-data="commandPalette"
-      x-on:keydown.window="handleKey"
+      x-on:keydown.window.capture="handleKey"
     >
       <%!-- Backdrop --%>
       <div
@@ -89,10 +92,6 @@ defmodule AlterneraProxyWeb.Components.CommandPalette do
               x-ref="search"
               x-bind:value="query"
               x-on:input="onQueryInput"
-              x-on:keydown.enter.prevent.stop="executeActive"
-              x-on:keydown.arrow-up.prevent.stop="moveUp"
-              x-on:keydown.arrow-down.prevent.stop="moveDown"
-              x-on:keydown.escape.prevent.stop="close"
               type="text"
               placeholder="Search commands..."
               autocomplete="off"

@@ -233,6 +233,7 @@
   <div
     id="metrics-section-hosts"
     data-metrics-section="hosts"
+    data-palette-section="Hosts"
     class={__MODULE__.live_section_class(@live_excluded)}
   >
     <div class="px-4 py-5 sm:p-6">
@@ -1709,7 +1710,10 @@
   </div>
 
   <%!-- Pools by Host (node-local live reads) --%>
-  <div class={__MODULE__.live_section_class(@live_excluded)}>
+  <div
+    class={__MODULE__.live_section_class(@live_excluded)}
+    data-palette-section="Pools by Host"
+  >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
         <h3 class="text-lg font-medium text-gray-900 dark:text-white">

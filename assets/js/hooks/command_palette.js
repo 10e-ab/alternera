@@ -7,6 +7,107 @@
 
 import { addTabShortcutHints } from "./keyboard_shortcuts";
 import { rowLabel } from "../row_label";
+import { dedupe, layer } from "./palette_entries";
+
+// A dialog's accessible name: its aria-label, or the text of the element
+// aria-labelledby names (a modal with a title). Null when it has neither.
+function dialogName(dialog) {
+  const label = dialog.getAttribute("aria-label");
+  if (label && label.trim()) return label.trim();
+  const by = dialog.getAttribute("aria-labelledby");
+  const named = by && document.getElementById(by);
+  const text = named && named.textContent.replace(/\s+/g, " ").trim();
+  return text || null;
+}
+
+// The dialogs on screen, but the palette's own: `top` is the topmost modal
+// (aria-modal, or marked data-palette-modal), the last one in the document,
+// which is drawn over the ones before it (the Workbench comes after the
+// page, a dialog it opens after its frame); `popovers` are the dialogs that
+// are not modal, which float over everything while they are open.
+function openDialogs(paletteEl) {
+  const dialogs = [...document.querySelectorAll("[role='dialog'], [data-palette-modal]")].filter(
+    (d) => !(paletteEl && paletteEl.contains(d)) && d.getClientRects().length > 0,
+  );
+  const modal = (d) => d.getAttribute("aria-modal") === "true" || d.hasAttribute("data-palette-modal");
+  const modals = dialogs.filter(modal);
+  return {
+    top: modals[modals.length - 1] || null,
+    popovers: dialogs.filter((d) => !modal(d)),
+  };
+}
+
+// The first piece of text in an element: a cell's title without the
+// description under it.
+function firstText(el) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.textContent.replace(/\s+/g, " ").trim();
+    if (text) return text;
+  }
+  return null;
+}
+
+// The name a table row, a fieldset or a labelled group gives what is
+// inside it: an expandable row's label, the first text of a row's first
+// cell with any (a key's name, a recipe's title), the fieldset's legend,
+// the group's aria-labelledby (the inbound and the outbound protocols).
+function implicitScope(node) {
+  if (node.classList.contains("main-row-content")) return rowLabel(node);
+  // A setting (SettingRow): its label, which names its More.
+  if (node.classList.contains("alternera-setting")) {
+    const label = node.querySelector("label");
+    const text = label && label.textContent.replace(/\s+/g, " ").trim();
+    if (text) return text;
+  }
+  const by = node.getAttribute("aria-labelledby");
+  if (by && !by.includes(" ")) {
+    const named = document.getElementById(by);
+    const text = named && named.textContent.replace(/\s+/g, " ").trim();
+    if (text) return text;
+  }
+  if (node.tagName === "TR" || node.getAttribute("role") === "row" || "paletteRow" in node.dataset) {
+    const cell = [...node.children].find((c) => c.textContent.trim());
+    const text = cell && firstText(cell);
+    return text && text.length <= 80 ? text : null;
+  }
+  if (node.tagName === "FIELDSET") {
+    const legend = node.querySelector(":scope > legend");
+    return legend ? legend.textContent.trim().replace(/\s+/g, " ") : null;
+  }
+  return null;
+}
+
+// An aria-label that names a place ("Main", "Mode"), not one that
+// describes it in sentences (the flow canvas's "Pipeline flow. Drag to
+// pan…").
+function nameLike(label) {
+  const text = label && label.trim();
+  return text && text.length <= 40 && !text.includes(". ") ? text : null;
+}
+
+// The names around an element, innermost first, inside its section: each
+// ancestor's aria-label or data-palette-scope (a flow section, a row), or
+// the name a table row or fieldset gives it, up to the section or dialog
+// that holds it. An element listed in a section of its own (a table's Reset
+// column widths, under Actions) is named by the section it sits in, too.
+function qualifiers(el) {
+  const moved = el.dataset.paletteSection;
+  const names = [];
+  let node = el.parentElement;
+  while (node && node !== document.body) {
+    const section = node.dataset.paletteSection;
+    const scope = node.dataset.paletteScope || nameLike(node.getAttribute("aria-label")) || implicitScope(node);
+    if (scope && scope.trim() && !names.includes(scope.trim())) names.push(scope.trim());
+    if (section) {
+      if (moved && section !== moved) names.push(section);
+      break;
+    }
+    if (node.getAttribute("role") === "dialog") break;
+    node = node.parentElement;
+  }
+  return names;
+}
 
 // Returns true if every character in `query` appears in `target` in order.
 function fuzzyMatch(query, target) {
@@ -98,6 +199,9 @@ export function commandPaletteData() {
       // LiveView updates that arrive during an open session are picked up on the
       // next open via the palette:dom-changed handler below.
       this.items = this._scanPageElements();
+      // Where focus goes back to on close (`close/0`).
+      const active = document.activeElement;
+      this._returnFocusTo = active && !this.$root.contains(active) ? active : null;
       this.$nextTick(() => this.$refs.search?.focus());
     },
 
@@ -105,6 +209,16 @@ export function commandPaletteData() {
       this.open = false;
       this.query = "";
       this.items = null; // invalidate cache so next open re-scans fresh DOM
+      // Focus leaves the hidden search box, back to where it was before the
+      // palette opened: left there, the next Escape (meant for a modal or the
+      // Workbench switcher) and the next keys typed would go to the palette.
+      // A picked entry is clicked or focused after this (`selectItem/1`).
+      const back = this._returnFocusTo;
+      this._returnFocusTo = null;
+      if (this.$root.contains(document.activeElement)) {
+        if (back && back.isConnected && back !== document.body) back.focus();
+        else document.activeElement.blur();
+      }
     },
 
     // Tab: switch to Actions only (the ">" prefix), or back. Replaces any other
@@ -116,7 +230,7 @@ export function commandPaletteData() {
       this.$refs.search?.focus();
     },
 
-    // ── Global key handler (attached to window) ──────────────────────────────
+    // ── Global key handler (attached to window, capture phase) ───────────────
 
     handleKey(e) {
       // A live navigation replaces the palette, but the old instance's window
@@ -137,24 +251,40 @@ export function commandPaletteData() {
 
       if (!this.open) return;
 
-      if (e.key === "ArrowDown") {
+      // The palette's own keys are taken here, in the capture phase on the
+      // window, and stopped, so nothing under the palette sees them: an
+      // Escape that closes the palette does not also reach a window-level
+      // Escape under it (`phx-window-keydown`, which minimises the Workbench
+      // or closes a modal), and Enter does not press a button there. Focus is
+      // usually in the search box, but a dialog that focuses its first
+      // control as it opens can take it back.
+      const take = () => {
         e.preventDefault();
+        e.stopPropagation();
+      };
+
+      if (e.key === "ArrowDown") {
+        take();
         this.moveDown();
       } else if (e.key === "ArrowUp") {
-        e.preventDefault();
+        take();
         this.moveUp();
       } else if (e.key === "Enter") {
-        e.preventDefault();
+        take();
         this.executeActive();
       } else if (e.key === "Escape") {
-        e.preventDefault();
+        take();
         this.close();
       } else if (e.key === "Tab") {
         // Focus trap: keep Tab/Shift+Tab inside the palette panel while open —
         // the search input is the only focusable element. Tab itself toggles
         // Actions mode.
-        e.preventDefault();
+        take();
         this.toggleActionsMode();
+      } else if (!this.$root.contains(document.activeElement)) {
+        // Anything else is typing: into the search box, should focus have
+        // left it (the key's character follows the focus).
+        this.$refs.search?.focus();
       }
     },
 
@@ -169,11 +299,27 @@ export function commandPaletteData() {
 
     // ── Focus field discovery ────────────────────────────────────────────────
 
-    // Walk up the DOM to find the nearest data-palette-section ancestor.
+    // Walk up the DOM to find the nearest data-palette-section ancestor. A
+    // dialog is a region of its own: what it holds without a section of its
+    // own goes under the dialog's name (the Workbench's tab heading, a
+    // modal's title), not under a section of the page it was drawn in.
+    //
+    // A data-palette-prefix around the section names the place it sits in,
+    // which goes before it: one of the Workbench's panes ("Flow · a ›
+    // Steps"), so two panes showing the same kind of tab keep their
+    // entries apart.
     _getSectionForEl(el) {
       let node = el;
       while (node && node !== document.body) {
-        if (node.dataset.paletteSection) return node.dataset.paletteSection;
+        // A dialog with no name of its own does not stop the walk: what it
+        // holds keeps the section around it.
+        let name = null;
+        if (node.dataset.paletteSection) name = node.dataset.paletteSection;
+        else if (node !== el && node.getAttribute("role") === "dialog") name = dialogName(node);
+        if (name) {
+          const place = node.parentElement && node.parentElement.closest("[data-palette-prefix]");
+          return place && name ? `${place.dataset.palettePrefix} › ${name}` : name;
+        }
         node = node.parentElement;
       }
       return null;
@@ -251,13 +397,16 @@ export function commandPaletteData() {
 
       const scopeFor = (el) => {
         if (actionsMenuCount < 2) return null;
-        const scoped = el.closest("[data-palette-scope]");
+        const scoped = el.closest(".actions-dropdown[data-palette-scope]");
         return scoped ? scoped.dataset.paletteScope : null;
       };
 
+      // A label that already names its row ("Actions for checkout") is
+      // left as it is.
       const qualify = (label, el) => {
         const scope = scopeFor(el);
-        return scope ? `${label} — ${scope}` : label;
+        if (!scope || label.toLowerCase().includes(scope.toLowerCase())) return label;
+        return `${label} — ${scope}`;
       };
 
       const buttons = [...document.querySelectorAll("button:not([disabled])")]
@@ -371,24 +520,21 @@ export function commandPaletteData() {
           };
         });
 
-      // An open modal's items go first (a stable sort), so they win the
-      // de-duplication below and lead their section: with a modal open over a
-      // page, a "Save" is the modal's, not the one on the page behind it.
-      const inModal = (el) => !!el.closest("[data-palette-modal], [aria-modal='true']");
-      const all = [...links, ...buttons, ...fields, ...checkboxes, ...expandableRows, ...simpleRows]
-        .map((item) => ({ ...item, modal: inModal(item.el) }))
-        .sort((a, b) => Number(b.modal) - Number(a.modal));
+      // What is on top: a popover (a dialog that is not modal, such as the
+      // Workbench switcher) over the topmost modal (a page's dialog, the
+      // Workbench) over the page. Their items go first (a stable sort) and
+      // lead their sections. While a modal is open the page under it is left
+      // out, as it cannot be clicked: only what stays usable beside it
+      // remains, the header's navigation and actions, the Docs entries and
+      // the Workbench's Switch Workbench entries (`data-palette-global`).
+      // The assistant sidebar is never listed (`data-palette-exclude`).
+      const all = layer(
+        [...links, ...buttons, ...fields, ...checkboxes, ...expandableRows, ...simpleRows],
+        openDialogs(paletteEl),
+        (el) => !!el.closest("[data-palette-global]"),
+      );
 
-      // Deduplicate by (label, section) pair — items with the same name in different
-      // page regions are kept (e.g. "Clear Filters" in Actions vs Filters sections).
-      // Within the same section, the first occurrence wins: a modal's, then DOM order.
-      const seen = new Set();
-      return all.filter((item) => {
-        const key = `${item.label.toLowerCase().trim()}|${item.section ?? ""}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
+      return dedupe(all, qualifiers);
     },
 
     // Returns focus items grouped by section for the current query.
@@ -456,19 +602,38 @@ export function commandPaletteData() {
         map.get(s).push(item);
       }
 
+      // An open dialog's sections first (a popover's, then the modal's),
+      // then Navigation, Actions and Filters, then the page's regions; each
+      // group in page order: where each section's first element is. The items come grouped by kind (links, then buttons, then
+      // fields), so the order they arrive in would put a region holding one
+      // link before the regions above it.
       const PRIORITY = ["Navigation", "Actions", "Filters"];
-      const prioritized = PRIORITY.filter((s) => map.has(s));
-      const rest = order.filter((s) => !PRIORITY.includes(s));
+      const firstEl = (s) =>
+        map.get(s).reduce((first, item) =>
+          first && !(item.el.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING)
+            ? first
+            : item.el, null);
+      const byPage = (a, b) =>
+        firstEl(a).compareDocumentPosition(firstEl(b)) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+      const rankOf = (s) => Math.max(...map.get(s).map((item) => item.rank));
+      const onTop = order
+        .filter((s) => rankOf(s) > 0)
+        .sort((a, b) => rankOf(b) - rankOf(a) || byPage(a, b));
+      const prioritized = PRIORITY.filter((s) => map.has(s) && !onTop.includes(s));
+      const rest = order.filter((s) => !PRIORITY.includes(s) && !onTop.includes(s)).sort(byPage);
 
       // Sort items within each section: an open modal's first, pagination last,
-      // then by data-palette-order
+      // then by data-palette-order, then as on the page (a flow's steps in
+      // the flow's order, rather than its links before its buttons).
       for (const [, items] of map) {
         items.sort((a, b) => {
           if (a.modal !== b.modal) return a.modal ? -1 : 1;
           const aLast = a.kind === "pagination" ? 1 : 0;
           const bLast = b.kind === "pagination" ? 1 : 0;
           if (aLast !== bLast) return aLast - bLast;
-          return (a.order ?? 0) - (b.order ?? 0);
+          const byOrder = (a.order ?? 0) - (b.order ?? 0);
+          if (byOrder !== 0 || a.el === b.el) return byOrder;
+          return a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
         });
       }
 
@@ -483,7 +648,7 @@ export function commandPaletteData() {
 
       // Stamp a flat visible index on each item so isActive() avoids DOM queries.
       let globalIdx = 0;
-      const result = [...prioritized, ...rest].map((name) => {
+      const result = [...onTop, ...prioritized, ...rest].map((name) => {
         const sectionItems = map.get(name).map((item) => ({ ...item, _idx: globalIdx++ }));
         return { name, shortcut: sectionShortcut(name, sectionItems), items: sectionItems };
       });
@@ -493,6 +658,7 @@ export function commandPaletteData() {
     },
 
     _getFieldLabel(el) {
+      if (el.dataset.paletteLabel) return el.dataset.paletteLabel;
       if (el.id) {
         // el.id may contain CSS-special characters (e.g. ".", "[", "]") that make the
         // selector invalid. Wrap in try/catch to avoid a SyntaxError crash.
@@ -579,6 +745,14 @@ export function commandPaletteData() {
       // (an on/off switch: "Pipeline on: X") says what a click does here.
       const paletteLabel = el.getAttribute("data-palette-label");
       if (paletteLabel) return paletteLabel;
+
+      // A disclosure whose text flips with it in CSS (Show more / Show less,
+      // both in the DOM) names what it opens; the label follows its state.
+      const disclosure = el.getAttribute("data-palette-disclosure");
+      if (disclosure) {
+        const open = el.getAttribute("aria-expanded") === "true";
+        return `${open ? "Collapse" : "Expand"}: ${disclosure}`;
+      }
 
       const ariaLabel = el.getAttribute("aria-label");
       if (ariaLabel) return ariaLabel;

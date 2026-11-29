@@ -353,10 +353,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       |> assign(:last_branch, length(assigns.node.branches) - 1)
       |> assign(:otherwise_collapsed?, Map.get(assigns.node, :otherwise_collapsed, false))
       |> assign(:meta_fields, StepFields.meta_fields())
+      |> assign(:step_id, Map.get(assigns.ctx.info, assigns.node.key, %{id: nil}).id)
 
     ~H"""
     <%!-- Configuration folds the branches and Otherwise as other steps fold
-         their settings (`StepFields.section_toggle/1`, on the client). --%>
+         their settings (`StepFields.section_toggle/1`, on the client). Each
+         branch and Otherwise names what is in it in the command palette
+         (route, branch 2), as the step's card names the step. --%>
     <div id={"#{@dom}-configuration"} class="group/code">
       <StepFields.section_toggle id={"#{@dom}-configuration"}>
         Configuration
@@ -371,6 +374,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         <div
           :for={{branch, i} <- Enum.with_index(@node.branches)}
           id={"#{@dom}-branch-#{i}"}
+          data-palette-scope={part_scope(@step_id, branch_id(branch) || "branch #{i + 1}")}
           data-branch={branch.key}
           data-collapsed={Map.get(branch, :collapsed, false) && "true"}
           class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
@@ -473,6 +477,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         <div
           :if={@node.otherwise}
           id={"#{@dom}-otherwise"}
+          data-palette-scope={part_scope(@step_id, "otherwise")}
           class="pl-3 border-l-2 border-gray-300 dark:border-gray-600 space-y-2"
         >
           <div class="flex items-center justify-between gap-2">
@@ -1354,6 +1359,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
 
   # A branch's own id, a slug like a node's, to tell the branches of a
   # choice apart in the editor; nil when blank.
+  defp part_scope(nil, part), do: part
+  defp part_scope(step_id, part), do: "#{step_id}, #{part}"
+
   defp branch_id(branch) do
     case String.trim(Map.get(branch, :step_id) || "") do
       "" -> nil

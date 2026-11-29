@@ -58,7 +58,7 @@
       </form>
 
       <%= if @results do %>
-        <div id="docs-search-results" class="mb-5">
+        <div id="docs-search-results" class="mb-5" data-palette-section="Search results">
           <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
             Results
           </h2>
@@ -89,8 +89,10 @@
         </div>
       <% end %>
 
+      <%!-- In the command palette each page sits under its guide section,
+           which tells the two Tenant settings pages apart. --%>
       <%= for {section, pages} <- @sections do %>
-        <div class="mb-5 last:mb-0">
+        <div class="mb-5 last:mb-0" data-palette-section={"Guide: #{section}"}>
           <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
             {section}
           </h2>
@@ -152,10 +154,14 @@
              resolved for this reader (DocsLive.resolve_app_links/3). No
              phx-no-curly-interpolation: that attribute makes `{` literal, and
              the formatter rewrites <%= %> to `{...}` here, which would then
-             print the expression as text. --%>
+             print the expression as text. The command palette leaves its
+             links out: the prose repeats the same words for different
+             pages, and the guide's pages and this page's headings are
+             listed from the navs beside it. --%>
         <div
           id="docs-content"
           class="docs-prose mt-6"
+          data-palette-exclude
           phx-hook="DocsHash"
           data-docs-js={~p"/assets/js/docs/docs.js"}
         >
@@ -174,6 +180,7 @@
       :if={@page && @toc != []}
       id="docs-toc"
       aria-label="On this page"
+      data-palette-section="On this page"
       class="alternera-card hidden xl:block w-80 shrink-0 sticky top-20 max-h-[calc(100dvh-6.5rem)] overflow-y-auto p-3"
     >
       <h2 class="px-2 mb-1 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">

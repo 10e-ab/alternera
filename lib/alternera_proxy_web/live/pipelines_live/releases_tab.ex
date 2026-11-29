@@ -117,7 +117,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id="pipelines-releases-tab" class="w-full space-y-6">
+    <div id="pipelines-releases-tab" class="w-full space-y-6" data-palette-section="Releases">
       <div class="flex justify-between items-start gap-4">
         <p class="text-sm text-gray-600 dark:text-gray-300">
           With release control on, a saved or imported pipeline stays a candidate until a release holding it is activated.
@@ -542,7 +542,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             </tr>
           </thead>
           <tbody>
-            <tr :for={release <- @releases} id={"release-#{release.id}"}>
+            <tr
+              :for={release <- @releases}
+              id={"release-#{release.id}"}
+              data-palette-scope={String.capitalize(ref(release))}
+            >
               <td>{release.number}</td>
               <td id={"release-version-#{release.id}"} class="font-mono">
                 {release.version || "—"}

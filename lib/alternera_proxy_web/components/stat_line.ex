@@ -25,6 +25,10 @@ defmodule AlterneraProxyWeb.Components.StatLine do
   attr :id, :string, required: true
   attr :class, :any, default: nil
 
+  attr :palette_section, :string,
+    default: "Summary",
+    doc: "the command palette section its links and buttons are listed under"
+
   slot :item, required: true do
     attr :id, :string
     attr :navigate, :string, doc: "a link to another page"
@@ -34,7 +38,11 @@ defmodule AlterneraProxyWeb.Components.StatLine do
 
   def stat_line(assigns) do
     ~H"""
-    <p id={@id} class={["text-sm text-gray-600 dark:text-gray-300", @class]}>
+    <p
+      id={@id}
+      data-palette-section={@palette_section}
+      class={["text-sm text-gray-600 dark:text-gray-300", @class]}
+    >
       <%= for {item, index} <- Enum.with_index(@item) do %>
         <span :if={index > 0} aria-hidden="true" class="mx-1">·</span>
         <%= cond do %>
