@@ -1913,7 +1913,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       send(codec, {:pipeline_decision, sid, token, outcome})
     end
 
-    case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, decide) do
+    case Task.Supervisor.start_child(PhaseTask.supervisor(), decide) do
       {:ok, pid} ->
         timer = Process.send_after(self(), {:decision_timeout, sid, token}, decision_bound_ms())
         monitor = Process.monitor(pid)
@@ -2348,7 +2348,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       send(codec, {:mock_executed, sid, token, execute_matched_test(tenant, matched)})
     end
 
-    case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, execute) do
+    case Task.Supervisor.start_child(PhaseTask.supervisor(), execute) do
       {:ok, pid} ->
         bound_ms = mock_execution_bound_ms(elem(matched, 0))
         timer = Process.send_after(self(), {:mock_overdue, sid, token}, bound_ms)

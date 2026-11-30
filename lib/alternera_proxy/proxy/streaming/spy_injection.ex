@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
 
   require Logger
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.Streaming.InspectionBuffer
 
@@ -178,7 +179,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   def with_content_length(headers, length) do
     headers
     |> Enum.reject(fn {k, _} ->
-      String.downcase(to_string(k)) in ["content-length", "transfer-encoding"]
+      HeaderUtils.downcase(to_string(k)) in ["content-length", "transfer-encoding"]
     end)
     |> Kernel.++([{"content-length", Integer.to_string(length)}])
   end
@@ -290,7 +291,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
     {folded, _} =
       Enum.map_reduce(headers, false, fn
         {name, value} = header, false ->
-          if String.downcase(to_string(name)) == @report_header do
+          if HeaderUtils.downcase(to_string(name)) == @report_header do
             case fold_report_value(value, status) do
               {:ok, folded} -> {{name, folded}, true}
               :error -> {header, true}
@@ -324,7 +325,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
 
       {lines, _} =
         head
-        |> String.split("\r\n")
+        |> :binary.split(HeaderUtils.crlf(), [:global])
         |> Enum.map_reduce(false, fn
           line, false -> fold_raw_line(line, status)
           line, true -> {line, true}
@@ -341,8 +342,8 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   # is compared trimmed, as `H1Connection.parse_headers/1` does, so the raw
   # and the tuple path fold the same bytes.
   defp fold_raw_line(line, status) do
-    with [name, value] <- String.split(line, ":", parts: 2),
-         true <- name |> String.trim() |> String.downcase() == @report_header do
+    with [name, value] <- :binary.split(line, HeaderUtils.colon()),
+         true <- name |> HeaderUtils.trim() |> HeaderUtils.downcase() == @report_header do
       case fold_report_value(String.trim_leading(value), status) do
         {:ok, folded} -> {name <> ": " <> folded, true}
         :error -> {line, true}
@@ -533,7 +534,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   defp response_content_encoding(resp_headers_list) do
     values =
       for {k, v} <- resp_headers_list,
-          String.downcase(to_string(k)) == "content-encoding",
+          HeaderUtils.downcase(to_string(k)) == "content-encoding",
           do: v
 
     case values do
@@ -550,7 +551,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   # the body assertions evaluate against `<<>>`. Mirrors
   # `H1PoolForwarder.encoding_atom/1` / `H2HolderCodec`'s request-side map.
   defp encoding_atom(value) do
-    case value |> to_string() |> String.trim() |> String.downcase() do
+    case value |> to_string() |> HeaderUtils.trim() |> HeaderUtils.downcase() do
       "identity" -> :identity
       "gzip" -> :gzip
       "x-gzip" -> :gzip

@@ -103,4 +103,91 @@ defmodule AlterneraProxy.HeaderUtilsTest do
       assert HeaderUtils.get_header_case_insensitive(headers, "content-length") == "42"
     end
   end
+
+  # The fast forms must give `String`'s answer for every binary: the proxy
+  # compares header names and values through them.
+  describe "downcase/1, downcase_ascii/1 and trim/1" do
+    @samples [
+      "",
+      "a",
+      "A",
+      "host",
+      "Host",
+      "content-type",
+      "Content-Type",
+      "PROXY-AUTHORIZATION",
+      "x-eight-b",
+      "x-EIGHT-bytes-and-more",
+      "aaaaaaaaZ",
+      "aaaaaaaaaaaaaaaaaÅ",
+      "ÅÄÖ-header",
+      "Straße",
+      "İ",
+      " padded ",
+      "\tpadded\r\n",
+      "trailing\u00A0",
+      "\u00A0leading",
+      <<255, 65, 66>>,
+      <<65, 66, 255>>
+    ]
+
+    test "agree with String on the samples" do
+      for text <- @samples do
+        assert HeaderUtils.downcase(text) == String.downcase(text)
+        assert HeaderUtils.downcase_ascii(text) == String.downcase(text, :ascii)
+        assert HeaderUtils.trim(text) == String.trim(text)
+      end
+    end
+
+    test "agree with String on generated binaries" do
+      :rand.seed(:exsss, {1, 2, 3})
+
+      bytes =
+        Enum.concat([?a..?z, ?A..?Z, ?0..?9, [?-, ?_, 32, 9, 10, 0xC3, 0x85, 0xC2, 0xA0, 255]])
+
+      for _ <- 1..20_000 do
+        length = :rand.uniform(26) - 1
+        text = for _ <- 1..length//1, into: <<>>, do: <<Enum.random(bytes)>>
+
+        assert HeaderUtils.downcase(text) == String.downcase(text)
+        assert HeaderUtils.downcase_ascii(text) == String.downcase(text, :ascii)
+        assert HeaderUtils.trim(text) == String.trim(text)
+      end
+    end
+
+    test "a text already in lower case comes back as it is" do
+      text = "content-length"
+      assert :erts_debug.same(HeaderUtils.downcase(text), text)
+      assert :erts_debug.same(HeaderUtils.downcase_ascii(text), text)
+    end
+  end
+
+  describe "name?/2" do
+    test "compares a name in any case with a lower-case name" do
+      assert HeaderUtils.name?("Content-Length", "content-length")
+      assert HeaderUtils.name?("content-length", "content-length")
+      refute HeaderUtils.name?("Content-Lengths", "content-length")
+      refute HeaderUtils.name?("Content-Lengtn", "content-length")
+    end
+  end
+
+  describe "compiled patterns" do
+    test "split and match as the text they were compiled from" do
+      block = "Host: a\r\nAccept: */*\r\n"
+
+      assert :binary.split(block, HeaderUtils.crlf(), [:global]) ==
+               :binary.split(block, "\r\n", [:global])
+
+      assert :binary.split("Host: a:1", HeaderUtils.colon()) == :binary.split("Host: a:1", ":")
+
+      assert :binary.split("a, b,c", HeaderUtils.comma(), [:global]) ==
+               String.split("a, b,c", ",")
+    end
+
+    test "a named pattern is compiled once" do
+      first = HeaderUtils.pattern(:header_utils_test_pattern, ["x", "y"])
+      assert HeaderUtils.pattern(:header_utils_test_pattern, ["x", "y"]) == first
+      assert :binary.match("abxc", first) == {2, 1}
+    end
+  end
 end

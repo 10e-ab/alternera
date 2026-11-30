@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.TestHook do
   `control_header_key?/1`.
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Settings
 
@@ -100,8 +101,8 @@ defmodule AlterneraProxy.Proxy.Interceptors.TestHook do
   @spec control_header_key?(term()) :: boolean()
   def control_header_key?(<<first, _::binary>> = key)
       when first in @control_first_bytes and byte_size(key) >= @control_prefix_size do
-    String.downcase(binary_part(key, 0, @control_prefix_size), :ascii) == @control_prefix and
-      String.downcase(key, :ascii) != ForwardCall.depth_header()
+    HeaderUtils.downcase_ascii(binary_part(key, 0, @control_prefix_size)) == @control_prefix and
+      HeaderUtils.downcase_ascii(key) != ForwardCall.depth_header()
   end
 
   def control_header_key?(_key), do: false

@@ -32,6 +32,8 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   defdelegate decide(request, tenant_id, body?, opts), to: BodyMatch
   @impl true
+  defdelegate decide_without_steps(request, tenant_id, body?, opts), to: BodyMatch
+  @impl true
   defdelegate with_body(request, tenant_id, body, opts), to: BodyMatch
 
   @impl true

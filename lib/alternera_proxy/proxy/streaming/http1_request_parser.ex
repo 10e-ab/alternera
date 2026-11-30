@@ -184,7 +184,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1RequestParser do
 
   defp extract_request_target_scheme({:absoluteURI, scheme, _host, _port, _path})
        when is_binary(scheme) do
-    case String.downcase(scheme) do
+    case HeaderUtils.downcase(scheme) do
       "http" -> :http
       "https" -> :https
       _ -> nil
@@ -208,7 +208,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1RequestParser do
   defp default_port_for(:https), do: 443
 
   defp default_port_for(scheme) when is_binary(scheme) do
-    case String.downcase(scheme) do
+    case HeaderUtils.downcase(scheme) do
       "http" -> 80
       "https" -> 443
       _ -> 80
@@ -235,9 +235,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1RequestParser do
   defp parse_transfer_encoding(nil), do: :identity
 
   defp parse_transfer_encoding(value) do
-    if String.downcase(value)
-       |> String.split(",")
-       |> Enum.map(&String.trim/1)
+    if HeaderUtils.downcase(value)
+       |> :binary.split(HeaderUtils.comma(), [:global])
+       |> Enum.map(&HeaderUtils.trim/1)
        |> Enum.member?("chunked") do
       :chunked
     else
@@ -249,8 +249,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1RequestParser do
 
   defp parse_connection(value) do
     value
-    |> String.split(",")
-    |> Enum.map(fn token -> token |> String.trim() |> String.downcase() |> connection_token() end)
+    |> :binary.split(HeaderUtils.comma(), [:global])
+    |> Enum.map(fn token ->
+      token |> HeaderUtils.trim() |> HeaderUtils.downcase() |> connection_token()
+    end)
     |> Enum.reject(&is_nil/1)
   end
 

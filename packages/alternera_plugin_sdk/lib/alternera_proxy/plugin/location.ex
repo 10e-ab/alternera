@@ -1145,9 +1145,18 @@ defmodule AlterneraProxy.Plugin.Location do
   @spec header_key(map(), String.t()) :: String.t()
   def header_key(head, name), do: key_of(head, lower(name))
 
-  defp upper?(<<c, _rest::binary>>) when c in ?A..?Z, do: true
-  defp upper?(<<_c, rest::binary>>), do: upper?(rest)
+  # Whether a name holds a capital, eight bytes a step: the runner asks it
+  # of every header of every head it hands a plugin.
+  defguardp no_capital(c) when c < ?A or c > ?Z
+
+  defp upper?(<<a, b, c, d, e, f, g, h, rest::binary>>)
+       when no_capital(a) and no_capital(b) and no_capital(c) and no_capital(d) and
+              no_capital(e) and no_capital(f) and no_capital(g) and no_capital(h),
+       do: upper?(rest)
+
+  defp upper?(<<c, rest::binary>>) when no_capital(c), do: upper?(rest)
   defp upper?(<<>>), do: false
+  defp upper?(_capital), do: true
 
   # Lowered name => the key as spelled, for the keys not in lower case. A
   # Response keeps it among its private fields.

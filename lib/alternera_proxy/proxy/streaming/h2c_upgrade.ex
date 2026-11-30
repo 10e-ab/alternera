@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
   require Logger
   import Bitwise
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator
   alias AlterneraProxy.Proxy.Streaming.{H2HolderCodec, H2HpackCodecPair}
 
@@ -50,9 +51,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
     connection_value = header_value(headers, "connection")
 
     not is_nil(upgrade_value) and
-      String.downcase(upgrade_value) == "h2c" and
+      HeaderUtils.downcase(upgrade_value) == "h2c" and
       not is_nil(connection_value) and
-      String.contains?(String.downcase(connection_value), "upgrade")
+      String.contains?(HeaderUtils.downcase(connection_value), "upgrade")
   end
 
   defp has_http2_settings?(headers) do
@@ -61,7 +62,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
 
   defp header_value(headers, name) do
     Enum.find_value(headers, fn {k, v} ->
-      if String.downcase(k) == name, do: v
+      if HeaderUtils.downcase(k) == name, do: v
     end)
   end
 
@@ -232,7 +233,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2cUpgrade do
     # before translation (per contract).
     filtered_headers =
       Enum.reject(parsed_request.headers, fn {k, _} ->
-        lower = String.downcase(k)
+        lower = HeaderUtils.downcase(k)
         lower in ["upgrade", "http2-settings", "connection"] or lower in hop_set
       end)
 

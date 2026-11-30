@@ -134,13 +134,44 @@ defmodule AlterneraProxy.Pipelines.Engine do
   """
   def apply_pipelines(request, tenant_id, opts \\ []) do
     if Keyword.has_key?(opts, :candidate_pipelines) do
+      steps_possible!(opts)
       apply_given(request, tenant_id, opts)
     else
       case Pipelines.Releases.preview(request, tenant_id) do
-        {:live, request} -> apply_live(request, tenant_id, opts)
-        {:candidate, request} -> apply_candidates(request, tenant_id, opts)
+        {:live, request} ->
+          apply_live(request, tenant_id, opts)
+
+        {:candidate, request} ->
+          steps_possible!(opts)
+          apply_candidates(request, tenant_id, opts)
       end
     end
+  end
+
+  @doc """
+  The option that makes `apply_pipelines/3` stop where it would start to
+  match pipelines: it then throws `no_steps_refused/0` instead, and
+  returns only for a request that ends on the host check, with no
+  pipeline tried and no step run.
+
+  A codec's decision runs in a task so that a step past its timeout is
+  stopped with the task (`Proxy.Streaming.PhaseTask`). A request to a
+  host no pipeline names, most of a forward proxy's traffic, runs no step,
+  and starting a task for it (the start, the copy of the request into the
+  task and back, the task's exit) cost more than the decision itself. The
+  codec asks with this option first, in its own process
+  (`Pipelines.BodyMatch.decide_without_steps/4`), and starts the task only
+  for a request that is refused here.
+  """
+  @spec no_steps_option() :: {:no_steps, true}
+  def no_steps_option, do: {:no_steps, true}
+
+  @doc "What `apply_pipelines/3` throws under `no_steps_option/0`."
+  @spec no_steps_refused() :: :pipelines_may_run
+  def no_steps_refused, do: :pipelines_may_run
+
+  defp steps_possible!(opts) do
+    if Keyword.get(opts, :no_steps) == true, do: throw(no_steps_refused()), else: :ok
   end
 
   # The caller named the pipelines (`:candidate_pipelines`, a trigger's
@@ -273,6 +304,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
         # There are pipelines for this host - evaluate directly
         # HTTP/2 pools have their own backpressure (queue wait, retry logic)
         # so we don't need admission control here
+        steps_possible!(opts)
         do_apply_pipelines_direct(request, tenant_id, start_time, opts)
     end
   end
@@ -763,7 +795,12 @@ defmodule AlterneraProxy.Pipelines.Engine do
         end
 
       SchemaRegistry.with_snapshot(tenant_id, :live, fn lookup ->
-        {:ok, Enum.map(pipelines, &compile_pipeline(&1, :live, lookup, api_versions))}
+        # In priority order, as the cascade tries them, so it need not sort
+        # the list again for every request (`Evaluator`'s check).
+        {:ok,
+         pipelines
+         |> Enum.map(&compile_pipeline(&1, :live, lookup, api_versions))
+         |> Enum.sort_by(& &1.priority)}
       end)
     end
   end
@@ -1165,6 +1202,14 @@ defmodule AlterneraProxy.Pipelines.Engine do
     |> Map.drop(@uncached_fields)
     |> Map.reject(fn {_field, value} -> match?(%Ash.NotLoaded{}, value) end)
     |> Map.put(:compiled_pattern, Pipelines.Matcher.compile_pattern(pipeline.host_pattern))
+    # What the cascade's match would otherwise work out for every pipeline
+    # on every request (`Matcher.matches?/3`): the host pattern parsed, and
+    # whether a condition names a `{{VARIABLE}}`.
+    |> Map.put(:parsed_host, Pipelines.Matcher.parse_host_pattern(pipeline.host_pattern))
+    |> Map.put(
+      :condition_variables?,
+      AlterneraProxy.Matching.needs_variables?(pipeline.conditions)
+    )
     |> Map.merge(Runner.prepare(Flow.sections(pipeline), identity))
     |> Runner.with_parameter_schemas(identity)
   end

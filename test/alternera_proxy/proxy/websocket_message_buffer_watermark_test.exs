@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Proxy.WebSocketMessageBufferWatermarkTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Proxy.RecordingAndCleanupSupervisor
+  alias AlterneraProxy.Proxy.RecordingWatermark
   alias AlterneraProxy.Proxy.WebSocketMessageBuffer
 
   @table :websocket_message_buffer
@@ -149,7 +150,7 @@ defmodule AlterneraProxy.Proxy.WebSocketMessageBufferWatermarkTest do
     |> Enum.each(fn [ref] -> :ets.delete(@table, {:filler, tenant, ref}) end)
 
     for _ <- 1..count//1, do: :ets.insert(@table, {{:filler, tenant, make_ref()}, :filler})
-    :ets.insert(@tenant_rows, {tenant, count})
+    RecordingWatermark.put_tenant_row_count(@tenant_rows, tenant, count)
     :ok
   end
 

@@ -13,7 +13,13 @@ defmodule AlterneraProxy.MixProject do
       lockfile: lockfile(),
       compilers: [:boundary, :phoenix_live_view] ++ Mix.compilers(),
       listeners: [Phoenix.CodeReloader],
-      consolidate_protocols: Mix.env() != :dev,
+      # Dev leaves protocols unconsolidated so the code reloader picks up a
+      # new implementation. An unconsolidated dispatch looks the
+      # implementation up on every call (`Code.ensure_compiled/1`), which
+      # adds work to every request, so a dev server that is measured
+      # (a load run) is started with CONSOLIDATE_PROTOCOLS=true.
+      consolidate_protocols:
+        Mix.env() != :dev or System.get_env("CONSOLIDATE_PROTOCOLS") == "true",
       # Advisories reviewed and found not to apply; `mix hex.audit` and
       # `mix deps.get` list them under "Ignored" instead of failing.
       # CVE-2026-95105: Cloak's AES-CTR cipher is unauthenticated. The vault

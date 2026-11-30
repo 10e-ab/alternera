@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   "Header translation rules (detail)".
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
 
@@ -370,7 +371,11 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   """
   @spec forbidden_octet?(term()) :: boolean()
   def forbidden_octet?(value) when is_binary(value),
-    do: String.contains?(value, @forbidden_octets)
+    do:
+      :binary.match(
+        value,
+        HeaderUtils.pattern(:forbidden_octets, @forbidden_octets)
+      ) != :nomatch
 
   def forbidden_octet?(_), do: false
 

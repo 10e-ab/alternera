@@ -30,6 +30,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
 
   require Logger
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
@@ -1523,14 +1524,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   defp scan_request_body_mode(headers) do
     headers
     |> IO.iodata_to_binary()
-    |> :binary.split("\r\n", [:global])
+    |> :binary.split(HeaderUtils.crlf(), [:global])
     |> Enum.reduce_while(:none, fn line, acc ->
-      case :binary.split(line, ":") do
+      case :binary.split(line, HeaderUtils.colon()) do
         [name, value] ->
-          case String.downcase(String.trim(name)) do
+          case HeaderUtils.downcase(HeaderUtils.trim(name)) do
             "transfer-encoding" ->
               # chunked wins over any Content-Length (RFC 7230 §3.3.3)
-              if String.contains?(String.downcase(value), "chunked"),
+              if String.contains?(HeaderUtils.downcase(value), "chunked"),
                 do: {:halt, :chunked},
                 else: {:cont, acc}
 
@@ -1585,7 +1586,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   end
 
   defp parse_response_head(raw) do
-    case :binary.split(raw, "\r\n") do
+    case :binary.split(raw, HeaderUtils.crlf()) do
       [status_line, rest] ->
         case parse_status_line(status_line) do
           {:ok, status, version} ->
@@ -1645,8 +1646,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
     tokens =
       headers
       |> Enum.filter(fn {k, _} -> k == "connection" end)
-      |> Enum.flat_map(fn {_, v} -> String.split(v, ",") end)
-      |> Enum.map(fn t -> t |> String.trim() |> String.downcase() end)
+      |> Enum.flat_map(fn {_, v} -> :binary.split(v, HeaderUtils.comma(), [:global]) end)
+      |> Enum.map(fn t -> t |> HeaderUtils.trim() |> HeaderUtils.downcase() end)
 
     cond do
       "close" in tokens -> false

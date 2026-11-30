@@ -17,6 +17,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1Head do
   the same reason rule matching shares `ConditionEvaluator`.
   """
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
 
   @doc """
@@ -62,7 +63,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1Head do
   BEFORE `parse_header_lines/1` drops the colon-less ones.
   """
   @spec header_lines(binary()) :: [binary()]
-  def header_lines(bin), do: String.split(bin, "\r\n", trim: true)
+  def header_lines(bin), do: :binary.split(bin, HeaderUtils.crlf(), [:global, :trim_all])
 
   @doc """
   Parse already-split header lines. See `parse_headers/1`.
@@ -70,8 +71,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1Head do
   @spec parse_header_lines([binary()]) :: [{binary(), binary()}]
   def parse_header_lines(lines) do
     Enum.flat_map(lines, fn line ->
-      case String.split(line, ":", parts: 2) do
-        [k, v] -> [{String.downcase(H1Grammar.trim_ows(k)), H1Grammar.trim_ows(v)}]
+      case :binary.split(line, HeaderUtils.colon()) do
+        [k, v] -> [{HeaderUtils.downcase(H1Grammar.trim_ows(k)), H1Grammar.trim_ows(v)}]
         _ -> []
       end
     end)
@@ -206,7 +207,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Http1Head do
   """
   @spec invalid_field_line?(binary()) :: boolean()
   def invalid_field_line?(line) do
-    case :binary.split(line, ":") do
+    case :binary.split(line, HeaderUtils.colon()) do
       [_no_colon] -> true
       [raw_name, raw_value] -> not token?(raw_name) or control_char_in_value?(raw_value)
     end

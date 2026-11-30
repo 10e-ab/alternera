@@ -1,4 +1,5 @@
 defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
 
   @moduledoc """
@@ -132,7 +133,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
 
     orig_map =
       Enum.reduce(orig_pairs, %{}, fn {k, v}, acc ->
-        Map.put_new(acc, String.downcase(k), v)
+        Map.put_new(acc, HeaderUtils.downcase(k), v)
       end)
 
     {orig_pairs, orig_map}
@@ -177,7 +178,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
     tmap =
       (transformed.headers || %{})
       |> Enum.reduce(%{}, fn {k, v}, acc ->
-        Map.put(acc, String.downcase(to_string(k)), header_value_to_string(v))
+        Map.put(acc, HeaderUtils.downcase(to_string(k)), header_value_to_string(v))
       end)
       |> pin_framing_headers(orig_map)
       |> unstamp_written(orig_map)
@@ -199,7 +200,7 @@ defmodule AlterneraProxy.Proxy.Streaming.ResponsePipelineTransforms do
     # untouched keys pass through.
     {rebuilt, _applied} =
       Enum.flat_map_reduce(orig_pairs, MapSet.new(), fn {k, v}, applied ->
-        dk = String.downcase(k)
+        dk = HeaderUtils.downcase(k)
 
         cond do
           dk in removed_keys ->

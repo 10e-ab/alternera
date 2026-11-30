@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Proxy.WebSocketMessageBufferTenantRowsTest do
   import Ecto.Query
   import AlterneraProxy.TestHelpers, only: [assert_eventually: 2]
 
+  alias AlterneraProxy.Proxy.RecordingWatermark
   alias AlterneraProxy.Proxy.WebSocketMessageBuffer
   alias AlterneraProxy.TrafficRepo
 
@@ -50,10 +51,7 @@ defmodule AlterneraProxy.Proxy.WebSocketMessageBufferTenantRowsTest do
   end
 
   defp tenant_rows(tenant_id) do
-    case :ets.lookup(@tenant_rows, tenant_id) do
-      [{_tenant, count}] -> count
-      [] -> 0
-    end
+    RecordingWatermark.tenant_row_count(@tenant_rows, tenant_id)
   end
 
   defp message_record(tenant_id, preview) do

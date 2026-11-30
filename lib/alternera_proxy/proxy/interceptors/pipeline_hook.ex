@@ -20,6 +20,8 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
 
   # Matching and the request's steps.
   @callback decide(map(), binary() | nil, boolean(), keyword()) :: term()
+  @callback decide_without_steps(map(), binary() | nil, boolean(), keyword()) ::
+              {:ok, term()} | :steps
   @callback with_body(map(), binary() | nil, term(), keyword()) :: term()
 
   # The exchange.
@@ -154,6 +156,15 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   end
 
   def decide(request, tenant_id, body?, opts), do: impl().decide(request, tenant_id, body?, opts)
+
+  @doc """
+  `decide/4` when it needs no step run, made in the calling process:
+  `{:ok, decision}` for a request to a host no pipeline names, `:steps`
+  when a pipeline may match, with nothing matched or run. A codec asks
+  this before it starts a task for `decide/4`.
+  """
+  def decide_without_steps(request, tenant_id, body?, opts),
+    do: impl().decide_without_steps(request, tenant_id, body?, opts)
 
   def with_body(request, tenant_id, body, opts),
     do: impl().with_body(request, tenant_id, body, opts)

@@ -354,7 +354,13 @@ is divided per tenant. Beside the rows the buffer keeps
 `:websocket_message_buffer_tenant_rows`, a count of buffered rows per
 tenant that the producer counts up and the flusher counts down as a row
 leaves the buffer (durably inserted or quarantined), and resets wholesale
-whenever the buffer is empty. A tenant's share is `high_water_rows`
+whenever the buffer is empty. A tenant's row in that table holds an
+`:atomics` counter, written once, and the count moves in the counter
+(`RecordingWatermark.count_tenant_row/3`, `tenant_row_count/2`); the
+reset sets every counter to zero and keeps the rows. With the count in
+the row itself, every exchange of a tenant updated one ETS row from its
+connection's process, and under load with one busy tenant about 15 % of
+the schedulers' busy time went to waiting for that row's lock. A tenant's share is `high_water_rows`
 divided by the tenants that have rows buffered. Above low water a
 producer whose tenant holds more than its share is held, for the reason
 `:tenant_share`, until the drain has brought the tenant down to half its

@@ -43,7 +43,7 @@ defmodule AlterneraProxy.ContentTypeDetector do
   """
   @spec text_type?(String.t()) :: boolean()
   def text_type?(content_type) when is_binary(content_type) do
-    content_type = String.downcase(content_type)
+    content_type = AlterneraProxy.HeaderUtils.downcase(content_type)
 
     json_or_xml_subtype?(content_type) or
       Enum.any?(
@@ -71,10 +71,10 @@ defmodule AlterneraProxy.ContentTypeDetector do
     case content_type
          |> String.split(";", parts: 2)
          |> hd()
-         |> String.trim()
+         |> AlterneraProxy.HeaderUtils.trim()
          |> String.split("/", parts: 2) do
       ["application", subtype] ->
-        subtype = String.trim(subtype)
+        subtype = AlterneraProxy.HeaderUtils.trim(subtype)
         String.contains?(subtype, "json") or String.ends_with?(subtype, "+xml")
 
       _ ->
@@ -126,8 +126,8 @@ defmodule AlterneraProxy.ContentTypeDetector do
 
   defp normalize_content_type(content_type) when is_binary(content_type) do
     content_type
-    |> String.trim()
-    |> String.downcase()
+    |> AlterneraProxy.HeaderUtils.trim()
+    |> AlterneraProxy.HeaderUtils.downcase()
   end
 
   # Magic byte signatures for binary formats
@@ -179,14 +179,14 @@ defmodule AlterneraProxy.ContentTypeDetector do
   end
 
   defp json_like?(content) when is_binary(content) do
-    trimmed = String.trim(content)
+    trimmed = AlterneraProxy.HeaderUtils.trim(content)
 
     (String.starts_with?(trimmed, "{") and String.ends_with?(trimmed, "}")) or
       (String.starts_with?(trimmed, "[") and String.ends_with?(trimmed, "]"))
   end
 
   defp xml_like?(content) when is_binary(content) do
-    trimmed = String.trim(content)
+    trimmed = AlterneraProxy.HeaderUtils.trim(content)
 
     String.starts_with?(trimmed, "<?xml") or
       (String.starts_with?(trimmed, "<") and String.ends_with?(trimmed, ">"))

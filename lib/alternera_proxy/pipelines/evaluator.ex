@@ -765,8 +765,33 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   # every pipeline (its scripts parsed, its API definitions compiled, its
   # registry schemas read) for the two or three a request reaches is most
   # of a pipeline test run's time.
-  defp stored_pipelines(pipelines, tenant_id),
-    do: Enum.map(pipelines, &(&1 |> plain_map() |> CallTargets.with_tenant_id(tenant_id)))
+  #
+  # The engine's cached list is already plain maps naming their tenant, and
+  # it is handed on as it is: mapping it built a new list of the tenant's
+  # every pipeline for each request.
+  defp stored_pipelines(pipelines, tenant_id) do
+    if Enum.all?(pipelines, &stored?/1),
+      do: pipelines,
+      else: Enum.map(pipelines, &(&1 |> plain_map() |> CallTargets.with_tenant_id(tenant_id)))
+  end
+
+  defp stored?(%{__struct__: _}), do: false
+  defp stored?(%{tenant_id: tenant_id}) when is_binary(tenant_id), do: true
+  defp stored?(_pipeline), do: false
+
+  # The engine stores its list in priority order (`Engine.read_now/1`); a
+  # list from anywhere else is sorted here. The check is one pass that
+  # builds nothing.
+  defp by_priority(pipelines) do
+    if sorted_by_priority?(pipelines),
+      do: pipelines,
+      else: Enum.sort_by(pipelines, & &1.priority)
+  end
+
+  defp sorted_by_priority?([%{priority: a} | [%{priority: b} | _] = rest]),
+    do: a <= b and sorted_by_priority?(rest)
+
+  defp sorted_by_priority?(_one_or_none), do: true
 
   defp prepare_matched(pipeline) do
     Runner.prepare_pipeline(pipeline, %{
@@ -781,59 +806,75 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
 
   # Apply pipelines with cascade support and timing information
   defp apply_pipelines_with_cascade_timed(request, pipelines) do
-    # Sort pipelines by priority
-    sorted_pipelines = Enum.sort_by(pipelines, & &1.priority)
+    sorted_pipelines = by_priority(pipelines)
 
     # Apply pipelines one by one, outer to inner, while their flows continue.
-    # Times are native units until the end. `searching` is the match time
-    # since the last match (or the start): the pipelines tried and passed
-    # over on the way, which a matched pipeline records as its `match_ns`
-    # with its own (the compiled cascade records the same span,
-    # `Pipelines.Compiler`). `prepare` is the time spent preparing the
-    # matched pipelines, kept out of the transform time.
-    {result, match_time, transform_time, _searching, prepare_time} =
-      Enum.reduce_while(sorted_pipelines, {{request, []}, 0, 0, 0, 0}, fn pipeline, acc ->
-        {{acc_request, acc_pipelines}, acc_match, acc_transform, searching, acc_prepare} = acc
+    # Times are native units until the end. A search is the stretch of
+    # matching since the last match (or the start): the pipelines tried and
+    # passed over on the way, which a matched pipeline records as its
+    # `match_ns` with its own (the compiled cascade records the same span,
+    # `Pipelines.Compiler`). The clock is read where a search starts and
+    # where it ends, at a match or at the end of the list, not around every
+    # pipeline tried: a tenant of 27 pipelines read it 54 times a request.
+    # `prepare` is the time spent preparing the matched pipelines, kept out
+    # of the transform time.
+    #
+    # The request's host and port are read once per search
+    # (`Matcher.request_target/1`): a matched pipeline's steps may change
+    # them, so the next search reads them again.
+    search_start = System.monotonic_time()
+    start = {{request, []}, 0, 0, search_start, 0, Pipelines.Matcher.request_target(request)}
 
-        match_start = System.monotonic_time()
-        matches = Pipelines.Matcher.matches?(pipeline, acc_request)
-        match_duration = System.monotonic_time() - match_start
-        searching = searching + match_duration
+    {result, match_time, transform_time, _search_start, prepare_time, _target} =
+      Enum.reduce_while(sorted_pipelines, start, fn pipeline, acc ->
+        {{acc_request, acc_pipelines}, acc_match, acc_transform, search_start, acc_prepare,
+         target} = acc
 
-        if matches do
+        if Pipelines.Matcher.matches?(pipeline, acc_request, target) do
           # Prepared now that it matched (`stored_pipelines/2`), then its
           # request side run (each measured).
           prepare_start = System.monotonic_time()
+          searching = prepare_start - search_start
           prepared = prepare_matched(pipeline)
           transform_start = System.monotonic_time()
           prepare_duration = transform_start - prepare_start
 
           {transformed, applied, continue?} = Runner.cascade_step(prepared, acc_request)
-          transform_duration = System.monotonic_time() - transform_start
+          next_search_start = System.monotonic_time()
+          transform_duration = next_search_start - transform_start
 
           applied =
             Map.put(applied, :match_ns, System.convert_time_unit(searching, :native, :nanosecond))
 
           # Newest first; reversed once when the cascade ends.
           applied_pipelines = [applied | acc_pipelines]
-          new_match_time = acc_match + match_duration
-          new_transform_time = acc_transform + transform_duration
 
           acc =
-            {{transformed, applied_pipelines}, new_match_time, new_transform_time, 0,
-             acc_prepare + prepare_duration}
+            {{transformed, applied_pipelines}, acc_match + searching,
+             acc_transform + transform_duration, next_search_start,
+             acc_prepare + prepare_duration,
+             if(continue?, do: Pipelines.Matcher.request_target(transformed), else: target)}
 
           # A pipeline whose flow has Upstream or no pivot, or whose steps
           # answered or failed, ends the cascade; one whose flow reaches its
           # Continue hands the changed request on.
-          if continue?, do: {:cont, acc}, else: {:halt, acc}
+          if continue?, do: {:cont, acc}, else: {:halt, {:halted, acc}}
         else
           # Pipeline doesn't match, continue to next
-          {:cont,
-           {{acc_request, acc_pipelines}, acc_match + match_duration, acc_transform, searching,
-            acc_prepare}}
+          {:cont, acc}
         end
       end)
+      |> case do
+        # Ended on a match: no search is open.
+        {:halted, acc} ->
+          acc
+
+        # Ran off the end of the list: the search since the last match (or
+        # the start) is match time too.
+        {result, acc_match, acc_transform, search_start, acc_prepare, target} ->
+          {result, acc_match + (System.monotonic_time() - search_start), acc_transform,
+           search_start, acc_prepare, target}
+      end
 
     {transformed, applied} = result
     {transformed, applied} = Runner.finish_cascade(transformed, :lists.reverse(applied))

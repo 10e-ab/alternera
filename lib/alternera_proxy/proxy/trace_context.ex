@@ -127,7 +127,8 @@ defmodule AlterneraProxy.Proxy.TraceContext do
 
   @doc "A trace id (or any dashed UUID) as 32 lowercase hex."
   @spec to_hex(trace_id()) :: String.t()
-  def to_hex(uuid) when is_binary(uuid), do: uuid |> String.replace("-", "") |> String.downcase()
+  def to_hex(uuid) when is_binary(uuid),
+    do: uuid |> String.replace("-", "") |> AlterneraProxy.HeaderUtils.downcase()
 
   @doc """
   A trace id typed or pasted by a person, as a dashed UUID: 32 hex digits
@@ -136,11 +137,11 @@ defmodule AlterneraProxy.Proxy.TraceContext do
   """
   @spec from_input(term()) :: {:ok, trace_id()} | :error
   def from_input(text) when is_binary(text) do
-    text = String.trim(text)
+    text = AlterneraProxy.HeaderUtils.trim(text)
 
     case parse_traceparent([{@field, text}]) do
       {:ok, %{trace_id: trace_id}} -> {:ok, trace_id}
-      _ -> from_id(String.downcase(text))
+      _ -> from_id(AlterneraProxy.HeaderUtils.downcase(text))
     end
   end
 
@@ -170,7 +171,12 @@ defmodule AlterneraProxy.Proxy.TraceContext do
         :error
 
       parent ->
-        flags = flags |> Integer.to_string(16) |> String.downcase() |> String.pad_leading(2, "0")
+        flags =
+          flags
+          |> Integer.to_string(16)
+          |> AlterneraProxy.HeaderUtils.downcase()
+          |> String.pad_leading(2, "0")
+
         {:ok, "00-" <> to_hex(trace_id) <> "-" <> parent <> "-" <> flags}
     end
   end

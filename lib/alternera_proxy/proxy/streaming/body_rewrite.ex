@@ -52,6 +52,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   require AlterneraProxy.Plugin.Body
 
   alias AlterneraProxy.Compression
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.ExchangeMetadata
@@ -363,8 +364,8 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   @spec declared_length([{String.t(), String.t()}]) :: non_neg_integer() | nil
   def declared_length(headers) when is_list(headers) do
     Enum.find_value(headers, fn {name, value} ->
-      if String.downcase(to_string(name)) == "content-length" do
-        case Integer.parse(String.trim(to_string(value))) do
+      if HeaderUtils.downcase(to_string(name)) == "content-length" do
+        case Integer.parse(HeaderUtils.trim(to_string(value))) do
           {n, ""} when n >= 0 -> n
           _ -> false
         end
@@ -1217,7 +1218,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     {headers, found?} =
       Enum.flat_map_reduce(headers, false, fn {name, _old} = header, found? ->
         cond do
-          String.downcase(to_string(name)) != "content-type" -> {[header], found?}
+          HeaderUtils.downcase(to_string(name)) != "content-type" -> {[header], found?}
           found? -> {[], true}
           true -> {[{name, value}], true}
         end
@@ -1230,7 +1231,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
     lower? =
       Enum.all?(headers, fn {name, _value} ->
         name = to_string(name)
-        name == String.downcase(name)
+        name == HeaderUtils.downcase(name)
       end)
 
     if lower?, do: "content-type", else: "Content-Type"

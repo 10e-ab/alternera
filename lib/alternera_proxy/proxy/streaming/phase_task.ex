@@ -27,6 +27,13 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.SettingsCache
 
+  @typedoc """
+  What a phase is called in a log line: the text, or a function that gives
+  it, for a caller whose text takes building (an inspected id) and is
+  wanted only when the phase fails.
+  """
+  @type label :: String.t() | (-> String.t())
+
   @typedoc "What `run/2` comes back with."
   @type result ::
           {:ok, term()}
@@ -50,7 +57,7 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   @type task :: %{pid: pid(), monitor: reference(), token: reference()}
 
   @doc """
-  `fun` in a task under `AlterneraProxy.TaskSupervisor`, not waited for:
+  `fun` in a task under one of the phase task supervisors (`supervisor/0`), not waited for:
   the task sends `{:pipeline_task, token, result}` to the caller, where
   `result` is `{:ok, value}` or `{:raised, kind, reason, stacktrace}`, and
   the caller monitors it. The caller keeps the bound (`bound_ms/0`)
@@ -70,11 +77,21 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
       send(parent, {:pipeline_task, token, caught(fun)})
     end
 
-    case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, task) do
+    case Task.Supervisor.start_child(supervisor(), task) do
       {:ok, pid} -> {:ok, %{pid: pid, monitor: Process.monitor(pid), token: token}}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  @doc """
+  The supervisor a task started by the calling process goes under: one of
+  the partitions of `#{inspect(__MODULE__)}.Supervisors`
+  (`AlterneraProxy.Application`), picked by the caller's pid, so the
+  codecs of a busy node spread their starts over as many supervisors as
+  there are schedulers.
+  """
+  @spec supervisor() :: {:via, module(), {module(), pid()}}
+  def supervisor, do: {:via, PartitionSupervisor, {__MODULE__.Supervisors, self()}}
 
   @doc """
   A task `start/1` started, stopped without its answer: the task killed,
@@ -96,7 +113,7 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   phase is, for the log line). A task that cannot start runs `fun` in the
   calling process, logged.
   """
-  @spec run((-> term()), String.t()) :: result()
+  @spec run((-> term()), label()) :: result()
   def run(fun, label) do
     case start(fun) do
       {:ok, %{pid: pid, monitor: monitor, token: token} = task} ->
@@ -118,7 +135,7 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
 
       {:error, reason} ->
         Logger.error(
-          "could not start a task for #{label}: #{inspect(reason)}; running it in the " <>
+          "could not start a task for #{text(label)}: #{inspect(reason)}; running it in the " <>
             "connection's process"
         )
 
@@ -130,9 +147,12 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   Logs that the phase `label` ran past `bound` milliseconds and was
   stopped, for a caller that keeps the bound of a `start/1` task itself.
   """
-  @spec log_bound(String.t(), pos_integer()) :: :ok
+  @spec log_bound(label(), pos_integer()) :: :ok
   def log_bound(label, bound),
-    do: Logger.error("#{label} ran past #{bound}ms and was stopped; answering 504")
+    do: Logger.error("#{text(label)} ran past #{bound}ms and was stopped; answering 504")
+
+  defp text(label) when is_function(label, 0), do: label.()
+  defp text(label) when is_binary(label), do: label
 
   @doc """
   A phase on `exchange` (the response head's steps, a held body's, On
@@ -143,7 +163,7 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   died, or it ran past the bound), which the caller serves as a stop its
   steps made (`PipelineHook.stop/1`).
   """
-  @spec phase(PipelineHook.exchange() | nil, String.t(), (-> term())) ::
+  @spec phase(PipelineHook.exchange() | nil, label(), (-> term())) ::
           {:ok, term()} | {:stopped, PipelineHook.exchange()}
   def phase(exchange, label, phase), do: settle(run(phase, label), exchange, label)
 
@@ -152,7 +172,7 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   `:DOWN` or bound of a `start/1` task) as `phase/3` answers it: `{:ok,
   result}`, re-raised when the phase raised, or `{:stopped, exchange}`.
   """
-  @spec settle(result(), PipelineHook.exchange() | nil, String.t()) ::
+  @spec settle(result(), PipelineHook.exchange() | nil, label()) ::
           {:ok, term()} | {:stopped, PipelineHook.exchange()}
   def settle(result, exchange, label) do
     case result do
@@ -168,7 +188,7 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
             {:stopped, stopped}
 
           :none ->
-            Logger.error("#{label} exited: #{inspect(reason, limit: 10)}; answering 500")
+            Logger.error("#{text(label)} exited: #{inspect(reason, limit: 10)}; answering 500")
 
             {:stopped,
              PipelineHook.phase_failed(

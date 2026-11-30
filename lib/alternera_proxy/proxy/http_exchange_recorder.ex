@@ -497,7 +497,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   defp text_content_type?(headers) when is_map(headers) do
     case HeaderUtils.get_header_case_insensitive(headers, "content-type") do
       ct when is_binary(ct) ->
-        ct = String.downcase(ct)
+        ct = HeaderUtils.downcase(ct)
 
         String.starts_with?(ct, "text/") or
           String.contains?(ct, "json") or
@@ -1697,7 +1697,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   defp normalize_response_headers(headers) when is_map(headers) do
     Map.new(headers, fn
       {key, values} when is_list(values) ->
-        if String.downcase(to_string(key)) == "set-cookie" do
+        if HeaderUtils.downcase(to_string(key)) == "set-cookie" do
           # Set-Cookie must stay a list — each cookie is a separate header
           # (RFC 6265 §3; original key casing is preserved).
           {key, values}
@@ -1722,9 +1722,9 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   def trailers_to_map(trailers) when is_list(trailers) do
     Enum.reduce(trailers, %{}, fn {k, v}, acc ->
       k = to_string(k)
-      lower = String.downcase(k)
+      lower = HeaderUtils.downcase(k)
 
-      case Enum.find(Map.keys(acc), fn ek -> String.downcase(ek) == lower end) do
+      case Enum.find(Map.keys(acc), fn ek -> HeaderUtils.downcase(ek) == lower end) do
         nil -> Map.put(acc, k, to_string(v))
         existing -> Map.update!(acc, existing, fn cur -> "#{cur}, #{v}" end)
       end
