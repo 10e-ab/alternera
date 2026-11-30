@@ -27,9 +27,15 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       text under any other; anything else, and an `externalValue` (the
       proxy never fetches a URL a document names), is a gap. The media
       type is the `Content-Type`, kept on a gap for the body filled in.
-    * **Styles**: only OpenAPI's defaults (`simple` for a path or a
-      header, `form` for a query or a cookie), on a value that is text, a
-      number, a boolean or a list of those; any other is a gap.
+    * **Styles**: a value that is text, a number, a boolean or a list of
+      those, in OpenAPI's default style (`simple` for a path or a header,
+      `form` for a query or a cookie) or, a query list, in
+      `pipeDelimited` or `spaceDelimited`; and an object of such values in
+      `simple` (`r,1,g,2`, or `r=1,g=2` with explode), in `form` (a pair
+      per property with explode, the default, else `r,1,g,2`) or, in a
+      query, `deepObject` (`color[r]=1`). Items joined by a comma
+      keep it as sent, each item encoded. Any other style or value (an
+      object inside an object) is a gap.
 
   The host and scheme are the caller's (`host: nil` leaves `<host>`, which
   the Replay refuses to send, `ReplayRequest.unfinished_url?/1`). Pure.
@@ -237,8 +243,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
 
         {name, value, parameter}, {pairs, gaps} ->
           with {:ok, more} <- pairs(name, value, parameter, in_),
-               :ok <- header_safe(in_, value, Enum.map(more, &elem(&1, 1))),
-               :ok <- as_sent(in_, value, Enum.map(more, &elem(&1, 1))) do
+               texts = Enum.map(more, &plain(elem(&1, 1))),
+               :ok <- header_safe(in_, value, texts),
+               :ok <- as_sent(in_, value, texts) do
             {pairs ++ Enum.map(more, fn {name, text} -> {name, encode(text, value)} end), gaps}
           else
             {:gap, why} -> {pairs, gaps ++ ["#{in_} parameter #{name} #{why}"]}
@@ -256,9 +263,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   defp separator("cookie"), do: "; "
   defp separator(_in), do: "&"
 
+  defp plain({:joined, items, separator}), do: Enum.join(items, separator)
+  defp plain(text), do: text
+
+  # Items joined by a comma keep it as sent, each item encoded, so that an
+  # encoded comma stays inside its item (the step splits on literal ones).
   # Percent-encoded into the URL, except a `serializedValue`: that is the
   # text as sent, already encoded, its ASCII kept as written; a byte from
   # 0x80 up, which neither a URL nor a cookie value carries, is encoded.
+  defp encode({:joined, items, ","}, value), do: Enum.map_join(items, ",", &encode(&1, value))
+  defp encode({:joined, items, separator}, value), do: encode(Enum.join(items, separator), value)
   defp encode(text, {:raw, _text}), do: URI.encode(text, &(&1 < 0x80))
   defp encode(text, _value), do: URI.encode(text, &URI.char_unreserved?/1)
 
@@ -282,14 +296,40 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   defp carrier(in_) when in_ in ["header", "cookie"], do: "a header"
   defp carrier(_in), do: "a URL"
 
-  # A form list explodes into one pair per item unless the parameter says
-  # `explode: false`, which joins it with commas.
+  # A query's or cookie's pairs: a list explodes into one pair per item
+  # (`form`, `pipeDelimited` and `spaceDelimited` with explode, which a
+  # `form` has unless it says `explode: false`), else joins on its style's
+  # separator; an object is a pair per property (`form` with explode), a
+  # `name[property]` pair each (`deepObject`) or names and values joined
+  # by commas (`form` without explode).
   defp pairs(name, {:value, list}, parameter, in_) when is_list(list) do
-    with :ok <- default_style(parameter, in_),
+    style = style(parameter, in_)
+
+    with :ok <- list_style(style, in_),
          {:ok, items} <- scalars(list) do
-      if explode?(parameter),
+      if explode?(parameter, style),
         do: {:ok, Enum.map(items, &{name, &1})},
-        else: {:ok, [{name, Enum.join(items, ",")}]}
+        else: {:ok, [{name, {:joined, items, list_separator(style)}}]}
+    end
+  end
+
+  defp pairs(name, {:value, %{} = object}, parameter, in_) do
+    style = style(parameter, in_)
+
+    with {:ok, properties} <- properties(object) do
+      cond do
+        style == "deepObject" and in_ == "query" ->
+          {:ok, for({property, text} <- properties, do: {"#{name}[#{property}]", text})}
+
+        style == "form" and explode?(parameter, style) ->
+          {:ok, properties}
+
+        style == "form" ->
+          {:ok, [{name, {:joined, Enum.flat_map(properties, &Tuple.to_list/1), ","}}]}
+
+        true ->
+          {:gap, "is an object in style #{style}, which Try does not write"}
+      end
     end
   end
 
@@ -297,8 +337,37 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
     with {:ok, text} <- text(value, parameter, in_), do: {:ok, [{name, text}]}
   end
 
-  defp explode?(%{"explode" => explode}) when is_boolean(explode), do: explode
-  defp explode?(_parameter), do: true
+  defp style(nil, in_), do: @default_styles[in_]
+  defp style(parameter, in_), do: parameter["style"] || @default_styles[in_]
+
+  defp explode?(%{"explode" => explode}, _style) when is_boolean(explode), do: explode
+  defp explode?(_parameter, style), do: style == "form"
+
+  defp list_style(style, "query") when style in ["form", "pipeDelimited", "spaceDelimited"],
+    do: :ok
+
+  defp list_style("form", "cookie"), do: :ok
+  defp list_style(style, _in), do: {:gap, "is a list in style #{style}, which Try does not write"}
+
+  defp list_separator("pipeDelimited"), do: "|"
+  defp list_separator("spaceDelimited"), do: " "
+  defp list_separator(_form), do: ","
+
+  # An object's properties as `{property, text}` pairs, sorted, a list
+  # property a pair per item; an object inside it is a gap.
+  defp properties(object) do
+    object
+    |> Enum.sort()
+    |> Enum.reduce_while({:ok, []}, fn {property, value}, {:ok, acc} ->
+      case scalars(List.wrap(value)) do
+        {:ok, texts} ->
+          {:cont, {:ok, acc ++ Enum.map(texts, &{property, &1})}}
+
+        {:gap, _why} ->
+          {:halt, {:gap, "holds an object in #{property}, which Try does not write"}}
+      end
+    end)
+  end
 
   defp header_values(values) do
     Enum.reduce(values || [], {%{}, []}, fn
@@ -384,6 +453,17 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
   # (`simple`), under the default style only.
   defp text({:raw, text}, _parameter, _in), do: {:ok, text}
 
+  defp text({:value, %{} = object}, parameter, in_) when in_ in ["path", "header"] do
+    style = style(parameter, in_)
+
+    with :ok <- simple(style),
+         {:ok, properties} <- properties(object) do
+      if explode?(parameter, style),
+        do: {:ok, Enum.map_join(properties, ",", fn {key, text} -> "#{key}=#{text}" end)},
+        else: {:ok, properties |> Enum.flat_map(&Tuple.to_list/1) |> Enum.join(",")}
+    end
+  end
+
   defp text({:value, value}, parameter, in_) do
     with :ok <- default_style(parameter, in_) do
       case value do
@@ -395,6 +475,9 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequest do
       end
     end
   end
+
+  defp simple("simple"), do: :ok
+  defp simple(style), do: {:gap, "is an object in style #{style}, which Try does not write"}
 
   defp default_style(nil, _in), do: :ok
 

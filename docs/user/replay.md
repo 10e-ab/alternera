@@ -121,8 +121,12 @@ A required parameter the example leaves out takes the parameter's
 `example`, else its schema's first `examples` entry, else its `default`.
 A box above the request names the example, its summary and anything
 left for you to fill in: a required parameter with no value (its
-`{name}` stays in the URL), a style other than OpenAPI's default, a body
-given only as an external URL, which the proxy does not fetch.
+`{name}` stays in the URL), a style Try does not write, a body
+given only as an external URL, which the proxy does not fetch. Try
+writes a value in its parameter's style: a list in OpenAPI's default
+style, or in a query `pipeDelimited` or `spaceDelimited`, and an object
+in `simple`, `form` or, in a query, `deepObject` (`filter[size]=3`); an
+object inside an object, or another style, is left for you.
 
 From the definition's Examples or Drift tab, or the example's own tab,
 the host is the definition's first host without a wildcard; with none,

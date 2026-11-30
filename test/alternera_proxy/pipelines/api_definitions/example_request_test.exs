@@ -268,9 +268,16 @@ defmodule AlterneraProxy.Pipelines.ApiDefinitions.ExampleRequestTest do
     end
 
     test "an object written short is an object, not a missing value" do
-      body = %{"request" => %{"path" => %{"id" => %{"a" => 1}}}}
+      body = %{"request" => %{"path" => %{"id" => %{"a" => 1, "b" => "x y"}}}}
       assert {:ok, request} = build("GET /orders/{id}", body)
-      assert request.gaps == ["path parameter id is an object, which Try does not write"]
+      assert request.gaps == []
+      assert request.url == "https://api.example.com/v1/orders/a%2C1%2Cb%2Cx%20y?limit=10"
+    end
+
+    test "an object inside an object is a gap" do
+      body = %{"request" => %{"path" => %{"id" => %{"a" => %{"b" => 1}}}}}
+      assert {:ok, request} = build("GET /orders/{id}", body)
+      assert request.gaps == ["path parameter id holds an object in a, which Try does not write"]
     end
 
     test "a header is sent once whatever its case; Try's own Content-Type wins" do

@@ -16,9 +16,12 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
   body's, or the content of the response that describes the status), and
   the status is written as the document keys that response: the status,
   its range (`4XX`) or `default`, as the save's check matches them
-  (`ApiDefinitions.Examples.missing/2`). Anything else of the request is
-  listed, not kept. An example is plain text that
-  Serve API may publish, so:
+  (`ApiDefinitions.Examples.missing/2`). A parameter's or header's value is
+  read from its text as its schema and style say (`ParameterRead`): an
+  integer path id is `2`, not `"2"`, and a `deepObject` or exploded
+  `form` object is gathered from its pairs, which are then not listed as
+  undeclared. Anything else of the request is listed, not kept. An
+  example is plain text that Serve API may publish, so:
 
     * the caller hands the exchange in as the viewer may read it (masked
       within their access); a masked value (`DataMasker.mask_value/0`, a
@@ -41,6 +44,7 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
   alias AlterneraProxy.Pipelines.ApiDefinitions.BasePath
   alias AlterneraProxy.Pipelines.ApiDefinitions.ExampleFit
   alias AlterneraProxy.Pipelines.ApiDefinitions.Examples
+  alias AlterneraProxy.Pipelines.ApiDefinitions.ParameterRead
   alias AlterneraProxy.Pipelines.ApiDefinitions.TrafficDrift
 
   @never_taken ~w(authorization proxy-authorization cookie set-cookie)
@@ -120,15 +124,17 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
       end
 
     {path_section, path_left} =
-      section(declared.("path"), "path parameter", fn p -> decoded(path_values[p["name"]]) end)
+      section(declared.("path"), "path parameter", fn p ->
+        texts(decoded(path_values[p["name"]]), p)
+      end)
 
     {query_section, query_left} =
-      section(declared.("query"), "query parameter", fn p -> query_value(exchange.query, p) end)
+      section(declared.("query"), "query parameter", &query_value(exchange.query, &1))
 
     {header_section, header_left} =
       declared.("header")
       |> Enum.reject(&MapSet.member?(never, String.downcase(&1["name"])))
-      |> section("header", fn p -> header(exchange.headers, p["name"]) end)
+      |> section("header", fn p -> texts(header(exchange.headers, p["name"]), p) end)
 
     {body, body_left} = request_body(op["request_body"], exchange)
 
@@ -149,28 +155,46 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
     {request, left}
   end
 
-  # Each declared parameter the request gives a value: kept, or listed
-  # when masked.
+  # Each declared parameter the request gives a value, read as its schema
+  # and style say (`ParameterRead`): kept, or listed when a text it was
+  # read from is masked.
   defp section(parameters, word, value_of) do
     Enum.reduce(parameters, {%{}, []}, fn p, {kept, left} ->
       case value_of.(p) do
         nil -> {kept, left}
-        value -> keep(kept, left, p["name"], value, "#{word} #{p["name"]}")
+        {texts, value} -> keep(kept, left, p["name"], texts, value, "#{word} #{p["name"]}")
       end
     end)
   end
 
-  defp keep(kept, left, name, value, label) do
-    if masked?(value),
+  defp keep(kept, left, name, texts, value, label) do
+    if masked?(texts),
       do: {kept, left ++ ["#{label} (masked)"]},
       else: {Map.put(kept, name, value), left}
   end
 
-  defp query_value(query, %{"name" => name}) do
-    case for({^name, value} <- query, do: value) do
-      [] -> nil
-      [one] -> one
-      many -> many
+  defp texts(nil, _parameter), do: nil
+  defp texts(text, parameter), do: {[text], ParameterRead.read(parameter, [text])}
+
+  # A query parameter's texts and value: those sent under its name, or an
+  # object spread over several names, its pairs.
+  defp query_value(query, parameter) do
+    if ParameterRead.spread?(parameter) do
+      case ParameterRead.spread_pairs(parameter, query) do
+        [] ->
+          nil
+
+        pairs ->
+          {Enum.map(pairs, &elem(&1, 2)),
+           ParameterRead.read(parameter, {:pairs, Enum.map(pairs, &{elem(&1, 1), elem(&1, 2)})})}
+      end
+    else
+      name = parameter["name"]
+
+      case for({^name, value} <- query, do: value) do
+        [] -> nil
+        texts -> {texts, ParameterRead.read(parameter, texts)}
+      end
     end
   end
 
@@ -190,11 +214,21 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
         do: "header #{name} (never taken)"
   end
 
+  # The query's names no declared parameter takes: not its own name, nor
+  # one of the pairs of an object spread over several.
   defp undeclared_query(query, declared) do
     names = MapSet.new(declared, & &1["name"])
 
+    spread =
+      for p <- declared,
+          ParameterRead.spread?(p),
+          {key, _property, _text} <- ParameterRead.spread_pairs(p, query),
+          into: MapSet.new(),
+          do: key
+
     for name <- query |> Enum.map(&elem(&1, 0)) |> Enum.uniq(),
         not MapSet.member?(names, name),
+        not MapSet.member?(spread, name),
         do: "query parameter #{name} (the operation does not declare it)"
   end
 
@@ -273,14 +307,23 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
     end
   end
 
-  # The response headers the status declares, kept or listed when masked.
+  # The response headers the status declares, read by their schemas
+  # (`simple`, as a header is written), kept or listed when masked.
   defp response_headers(described, headers, never) do
-    for(%{"name" => name} <- List.wrap(described["headers"]), is_binary(name), do: name)
-    |> Enum.reject(&MapSet.member?(never, String.downcase(&1)))
-    |> Enum.reduce({%{}, []}, fn name, {kept, left} ->
+    for(
+      %{"name" => name} = declared <- List.wrap(described["headers"]),
+      is_binary(name),
+      do: declared
+    )
+    |> Enum.reject(&MapSet.member?(never, String.downcase(&1["name"])))
+    |> Enum.reduce({%{}, []}, fn %{"name" => name} = declared, {kept, left} ->
       case header(headers, name) do
-        nil -> {kept, left}
-        value -> keep(kept, left, name, value, "response header #{name}")
+        nil ->
+          {kept, left}
+
+        text ->
+          value = ParameterRead.read(Map.put(declared, "style", "simple"), [text])
+          keep(kept, left, name, [text], value, "response header #{name}")
       end
     end)
   end
@@ -304,7 +347,7 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
       not String.valid?(body) ->
         {:left_out, "not text"}
 
-      masked?(body) ->
+      masked_text?(body) ->
         {:left_out, "masked"}
 
       true ->
@@ -345,9 +388,8 @@ defmodule AlterneraProxy.Pipelines.ApiExamples.FromExchange do
 
   defp unmasked(value, _at), do: {value, []}
 
-  # A parameter's value (a repeated query parameter's is a list).
-  defp masked?(values) when is_list(values), do: Enum.any?(values, &masked_text?/1)
-  defp masked?(value), do: masked_text?(value)
+  # The texts a value was read from.
+  defp masked?(texts), do: Enum.any?(texts, &masked_text?/1)
 
   defp masked_text?(value) when is_binary(value),
     do:

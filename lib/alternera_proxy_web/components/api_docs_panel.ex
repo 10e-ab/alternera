@@ -21,7 +21,9 @@ defmodule AlterneraProxyWeb.Components.ApiDocsPanel do
     * **Try it out**, for the roles that may replay (`TestWriteAccess`):
       the hook pushes `api_docs_try` and the request is sent here
       (`Components.ApiDocsTry`, `Proxy.ReplayExecutor`), answered with an
-      `api_docs_try_result` event.
+      `api_docs_try_result` event. Under release control it goes as a
+      release preview unless **Send as release preview** is turned off,
+      and the line above the docs says what it runs.
     * **operation**: `"METHOD /path"`, the operation the docs open at and
       scroll to; a change of it moves there without drawing the docs again.
 
@@ -37,6 +39,7 @@ defmodule AlterneraProxyWeb.Components.ApiDocsPanel do
   alias AlterneraProxy.Pipelines.ApiDefinitions.OpenApi
   alias AlterneraProxy.Pipelines.ApiDefinitions.StepSettings
   alias AlterneraProxy.Pipelines.ApiDefinitions.Versions
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Semver
   alias AlterneraProxy.Proxy.ReplayExecutor
   alias AlterneraProxyWeb.Components.ApiDocsTry
@@ -59,7 +62,15 @@ defmodule AlterneraProxyWeb.Components.ApiDocsPanel do
 
   @impl true
   def mount(socket),
-    do: {:ok, assign(socket, version: nil, versions: [], read_for: nil, can_try?: false)}
+    do:
+      {:ok,
+       assign(socket,
+         version: nil,
+         versions: [],
+         read_for: nil,
+         can_try?: false,
+         release_preview?: true
+       )}
 
   @impl true
   def update(assigns, socket) do
@@ -113,6 +124,9 @@ defmodule AlterneraProxyWeb.Components.ApiDocsPanel do
     {:noreply, assign(socket, :version, version)}
   end
 
+  def handle_event("docs_release_preview", params, socket),
+    do: {:noreply, assign(socket, :release_preview?, params["release_preview"] == "true")}
+
   # The hook asks for the document it draws. The definition is read again by
   # id first, so a rename made elsewhere does not send it to the old name.
   def handle_event("api_docs_document", %{"version" => version}, socket) do
@@ -145,7 +159,7 @@ defmodule AlterneraProxyWeb.Components.ApiDocsPanel do
       with :granted <- access,
            {:ok, definition} <- definition(id, tenant_id, user),
            {:ok, hosts} <- hosts(definition) do
-        ApiDocsTry.request(params, hosts, tenant_id)
+        ApiDocsTry.request(params, hosts, tenant_id, socket.assigns.release_preview?)
       else
         {:error, reason} ->
           {:error, reason}
@@ -257,11 +271,35 @@ defmodule AlterneraProxyWeb.Components.ApiDocsPanel do
             </option>
           </select>
         </form>
-        <p class="text-xs text-gray-500 dark:text-gray-300">
-          As a Serve API docs step shows it, examples included. {if @can_try?,
-            do: "Try it out sends through the proxy, recorded, to the definition's hosts only.",
-            else: "Try it out is for the roles that may replay requests."}
+        <p id={@id <> "-try-note"} class="text-xs text-gray-500 dark:text-gray-300">
+          As a Serve API docs step shows it, examples included.
+          <%= if @can_try? do %>
+            Try it out sends through the proxy, recorded, to the definition's hosts only. {ApiDocsTry.runs_what(
+              @tenant_id,
+              @release_preview?
+            )}
+          <% else %>
+            Try it out is for the roles that may replay requests.
+          <% end %>
         </p>
+        <form
+          :if={@can_try? and Releases.control?(@tenant_id)}
+          id={@id <> "-release-preview-form"}
+          phx-change="docs_release_preview"
+          phx-target={@myself}
+        >
+          <input type="hidden" name="release_preview" value="false" />
+          <label class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+            <input
+              id={@id <> "-release-preview"}
+              type="checkbox"
+              name="release_preview"
+              value="true"
+              checked={@release_preview?}
+              class="alternera-check"
+            /> Send as release preview
+          </label>
+        </form>
         <.link
           :if={@page_link}
           id={@id <> "-page-link"}
