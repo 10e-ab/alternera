@@ -12,6 +12,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
+  alias AlterneraProxy.Accounts.EffectiveRole
   alias AlterneraProxy.Observatory.{PerformanceMetric, RunAbort, TestResult, TestRun}
   alias AlterneraProxyWeb.Components.OutsideMark
   alias AlterneraProxyWeb.ObservatoryLive.ConformanceComponents
@@ -83,7 +84,40 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
     {:noreply, assign(socket, show_raw_output: !socket.assigns.show_raw_output)}
   end
 
+  # The same rule as the Observatory page's own Abort buttons
+  # (`ObservatoryLive`, `with_run_control/3`): a super admin, or a tenant
+  # admin or test admin of the tab's tenant, read again at the event so a
+  # role removed while the page is open is refused. The abort itself runs as
+  # the system actor, so this check is the only one.
   def handle_event("abort_run", _params, socket) do
+    if run_control?(socket) do
+      abort_run(socket)
+    else
+      user = socket.assigns[:current_user]
+
+      Logger.warning(
+        "Observatory: user #{inspect(user && user.id)} " <>
+          "(#{inspect(user && to_string(user.email))}) without a test admin role in tenant " <>
+          "#{inspect(socket.assigns[:current_tenant_id])} attempted to abort run " <>
+          "#{socket.assigns.run.id}"
+      )
+
+      {:noreply, put_flash(socket, :error, "Test admin access required")}
+    end
+  end
+
+  defp run_control?(socket) do
+    user = socket.assigns[:current_user]
+
+    match?(%{is_super_admin: true}, user) or
+      EffectiveRole.one_of?(
+        user,
+        socket.assigns[:current_tenant_id],
+        [:tenant_admin, :test_admin]
+      )
+  end
+
+  defp abort_run(socket) do
     run = socket.assigns.run
     actor = AlterneraProxy.SystemActor.new()
 

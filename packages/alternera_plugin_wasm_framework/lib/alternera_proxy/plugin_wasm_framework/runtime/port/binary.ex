@@ -27,6 +27,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
 
   require Logger
 
+  alias AlterneraProxy.Plugin.Provisional.ChildEnv
   alias AlterneraProxy.PluginWasmFramework.MemoryLimit
 
   @name "alternera_wasm_host"
@@ -77,6 +78,16 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Binary do
   @doc "How many instances one process may hold at once."
   @spec instances() :: pos_integer()
   def instances, do: @instances
+
+  @doc """
+  The host's environment for `Port.open/2`. It reads its settings from its
+  arguments and runs tenants' modules, so it is given nothing of the node's
+  environment beyond what a process needs to start and write a temp file.
+  """
+  @spec env() :: [{charlist(), charlist() | false}]
+  def env do
+    ChildEnv.only(~w(PATH HOME TMPDIR LANG LC_ALL RUST_BACKTRACE))
+  end
 
   @doc "The engine settings, after the mode's own arguments."
   @spec args() :: [String.t()]

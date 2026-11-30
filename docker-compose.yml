@@ -22,8 +22,11 @@ services:
       # subpath stayed empty — and the real data lived in an anonymous volume
       # nothing in this file described. One volume at the image's declared
       # VOLUME path, default PGDATA, nothing to drift.
+    # Loopback by default: the password is `postgres`, and the app container
+    # reaches the database on 127.0.0.1 (host network). Set POSTGRES_BIND to
+    # an interface address to reach it from another machine.
     ports:
-      - "5432:5432"
+      - "${POSTGRES_BIND:-127.0.0.1}:5432:5432"
     volumes:
       # postgres_18_root binds the path the IMAGE declares as a VOLUME
       # (/var/lib/postgresql) and holds the cluster. Binding the declared path

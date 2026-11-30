@@ -76,9 +76,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder do
       :nomatch when byte_size(full) > @max_size_line_bytes ->
         {:error, :chunk_size_line_too_long}
 
+      # An incomplete size line is HELD, not handed back as consumed. The
+      # pass-through mode used to return these bytes at once, and the caller
+      # writes `consumed` to the other hop: up to @max_size_line_bytes went
+      # out before `parse_chunk_size/1` had seen them. A body of
+      # `0\n\nPOST /x HTTP/1.1\n...` with no CRLF anywhere was therefore
+      # forwarded verbatim, and a next hop that takes a bare LF as a line
+      # ending read a finished chunked body and then a second request this
+      # proxy never parsed. The line goes out from `complete_size_line/5`,
+      # whole, once it has parsed.
+      #
+      # A bare CR or LF can never become part of a valid line, so it is
+      # refused now rather than after the peer's own timeout (the same early
+      # answer the trailer section gives, `scan_trailer_line/1`).
       :nomatch ->
-        new_consumed = if d.unwrap?, do: consumed, else: consumed <> bytes
-        {:more, new_consumed, %{d | size_buf: full}}
+        if bare_cr_or_lf?(trim_pending_cr(full)) do
+          {:error, :invalid_chunk_size}
+        else
+          {:more, consumed, %{d | size_buf: full}}
+        end
 
       # The cap has to be checked HERE too, not only on the branch above.
       # `@max_size_line_bytes` used to be enforced only while the line was
@@ -92,7 +108,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder do
         {:error, :chunk_size_line_too_long}
 
       {pos, 2} ->
-        complete_size_line(d, bytes, consumed, full, pos)
+        complete_size_line(d, consumed, full, pos)
     end
   end
 
@@ -259,22 +275,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder do
 
   # The size line is complete: split it off `full`, work out how much of THIS
   # call's input the line accounted for, and move to the phase its size names.
-  defp complete_size_line(d, bytes, consumed, full, pos) do
-    # `pos` indexes into `full` (size_buf <> bytes). Bytes already in
-    # size_buf were forwarded in earlier feed calls, so the only
-    # framing bytes "consumed" *this call* are the input bytes up to
-    # the end of the CRLF.
+  defp complete_size_line(d, consumed, full, pos) do
+    # `pos` indexes into `full` (size_buf <> bytes). Nothing of the line has
+    # been handed back yet (an incomplete line is held in `size_buf`), so the
+    # pass-through mode emits the whole line, CRLF included, here.
     full_line = binary_part(full, 0, pos)
     section_end = pos + 2
     rest = binary_part(full, section_end, byte_size(full) - section_end)
 
-    bytes_from_input = max(0, section_end - byte_size(d.size_buf))
-
-    line_consumed_from_input =
-      if bytes_from_input == 0, do: <<>>, else: binary_part(bytes, 0, bytes_from_input)
-
     next_consumed =
-      if d.unwrap?, do: consumed, else: consumed <> line_consumed_from_input
+      if d.unwrap?, do: consumed, else: consumed <> binary_part(full, 0, section_end)
 
     case parse_chunk_size(full_line) do
       {:ok, 0} ->

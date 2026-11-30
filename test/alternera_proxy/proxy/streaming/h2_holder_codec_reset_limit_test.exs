@@ -124,4 +124,34 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecResetLimitTest do
 
     assert {_conn, "200", "hello"} = get(conn, authority, 3)
   end
+
+  # CVE-2025-8671 ("MadeYouReset"): the client never sends RST_STREAM. It opens
+  # a stream and then breaks the protocol on it, so the PROXY resets it, at the
+  # same cost. Those resets are charged to the same allowance.
+  describe "resets the codec sends for the client's own protocol errors" do
+    defp open_and_provoke_reset(conn, authority, sid) do
+      {:ok, block, hpack} = H2HpackCodecPair.encode(conn.hpack, post_headers(authority, "/"))
+      :ok = :gen_tcp.send(conn.sock, encode_frame(0x1, 0x4, sid, block))
+      # WINDOW_UPDATE with a zero increment on an open stream: a stream error.
+      :ok = :gen_tcp.send(conn.sock, encode_frame(0x8, 0, sid, <<0::32>>))
+      %{conn | hpack: hpack}
+    end
+
+    test "are counted, and past the allowance the connection ends" do
+      {conn, authority} = connect_to_upstream(reset_burst: 2, reset_refill_per_second: 0)
+
+      conn = open_and_provoke_reset(conn, authority, 1)
+      assert {{:rst_stream, 1, _code}, conn} = recv_content_frame(conn)
+
+      conn = open_and_provoke_reset(conn, authority, 3)
+      assert {{:rst_stream, 3, _code}, conn} = recv_content_frame(conn)
+
+      assert {conn, "200", "hello"} = get(conn, authority, 5)
+
+      conn = open_and_provoke_reset(conn, authority, 7)
+      assert {{:rst_stream, 7, _code}, conn} = recv_content_frame(conn)
+      assert {{:goaway, _last_sid, @enhance_your_calm, _debug}, _conn} = recv_content_frame(conn)
+      assert_receive {:codec_done, _result}, 2_000
+    end
+  end
 end

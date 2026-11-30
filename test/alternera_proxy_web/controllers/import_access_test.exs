@@ -83,4 +83,61 @@ defmodule AlterneraProxyWeb.ImportAccessTest do
 
     assert %{"error" => "This tenant is disabled"} = json_response(conn, 403)
   end
+
+  # A preview with `secrets` says whether a supplied value equals the stored
+  # secret, so only a role that may write the variable gets one.
+  describe "a preview with secrets" do
+    defp key_conn(tenant, role) do
+      user = create_user(%{})
+      create_membership(user, tenant, role)
+
+      {:ok, key} =
+        AlterneraProxy.Accounts.ApiKey
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            user_id: user.id,
+            tenant_id: tenant.id,
+            name: "preview-#{System.unique_integer([:positive])}",
+            role: String.to_existing_atom(role),
+            expires_at: DateTime.add(DateTime.utc_now(), 365, :day)
+          },
+          authorize?: false
+        )
+        |> Ash.create()
+
+      build_conn()
+      |> put_req_header("authorization", "Bearer #{key.__metadata__[:plaintext_api_key]}")
+      |> put_req_header("content-type", "application/json")
+    end
+
+    test "is refused for a log viewer", %{home: home, document: document} do
+      conn =
+        key_conn(home, "log_viewer")
+        |> post("/api/tenants/#{home.id}/import/validate", %{
+          "data" => document,
+          "secrets" => %{"KEY" => "guess"}
+        })
+
+      assert %{"error" => "secrets can be previewed" <> _} = json_response(conn, 403)
+    end
+
+    test "is answered for a log viewer without secrets, and for a test admin with",
+         %{home: home, document: document} do
+      conn =
+        key_conn(home, "log_viewer")
+        |> post("/api/tenants/#{home.id}/import/validate", %{"data" => document})
+
+      assert conn.status in [200, 422]
+
+      conn =
+        key_conn(home, "test_admin")
+        |> post("/api/tenants/#{home.id}/import/validate", %{
+          "data" => document,
+          "secrets" => %{"KEY" => "guess"}
+        })
+
+      assert conn.status in [200, 422]
+    end
+  end
 end

@@ -40,7 +40,7 @@ defmodule AlterneraProxyWeb.PipelineWriteAccess do
   def check(_user, nil, _memberships), do: :denied
 
   def check(user, tenant_id, memberships) do
-    if SuperAdminCheck.match?(user, %{}, []) do
+    if SuperAdminCheck.user?(user) do
       :granted
     else
       # A failed read is logged by TenantRole.

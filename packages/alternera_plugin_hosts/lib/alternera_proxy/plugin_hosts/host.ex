@@ -133,6 +133,7 @@ defmodule AlterneraProxy.PluginHosts.Host do
 
   require Logger
 
+  alias AlterneraProxy.Plugin.Provisional.ChildEnv
   alias AlterneraProxy.PluginHosts.Cluster
   alias AlterneraProxy.PluginHosts.Frame
   alias X509.Certificate.Extension
@@ -992,7 +993,11 @@ defmodule AlterneraProxy.PluginHosts.Host do
             ~s(exec "$0" "$@" >>"$ALTERNERA_HOST_LOG" 2>&1),
             spec.executable | spec.args
           ],
-          env: Enum.map(env, fn {k, v} -> {to_charlist(k), to_charlist(v)} end)
+          # The proxy's own secrets are unset first; what the spec sets
+          # comes after and wins.
+          env:
+            ChildEnv.without_proxy_secrets() ++
+              Enum.map(env, fn {k, v} -> {to_charlist(k), to_charlist(v)} end)
         ] ++ if(spec[:cd], do: [cd: spec.cd], else: [])
 
       {:ok, Port.open({:spawn_executable, "/bin/sh"}, options)}

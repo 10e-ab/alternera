@@ -172,7 +172,7 @@ defmodule AlterneraProxy.Accounts.EffectiveRole do
 
   defp user_standing(actor, tenant_id, memberships) do
     cond do
-      SuperAdminCheck.match?(actor, %{}, []) -> {:ok, %{role: :super_admin, view_unmasked: true}}
+      SuperAdminCheck.user?(actor) -> {:ok, %{role: :super_admin, view_unmasked: true}}
       is_nil(tenant_id) -> {:ok, %{role: nil, view_unmasked: false}}
       is_list(memberships) -> {:ok, listed_standing(memberships, actor, tenant_id)}
       true -> membership_standing(actor, tenant_id)

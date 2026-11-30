@@ -271,12 +271,13 @@ defmodule AlterneraProxy.Matching.Body do
   end
 
   defp evaluate_xpath(xml_doc, xpath, expected_value, operator) do
-    xpath_charlist =
-      xpath
-      |> AlterneraProxy.XPathUtils.normalize_namespace_wildcards()
-      |> String.to_charlist()
-
-    raw_result = :xmerl_xpath.string(xpath_charlist, xml_doc)
+    # A refused or unparsable expression matches nothing (`SafeXml.xpath/3`
+    # has logged why).
+    raw_result =
+      case AlterneraProxy.SafeXml.xpath(xml_doc, xpath) do
+        {:ok, result} -> result
+        {:error, _reason} -> []
+      end
 
     {matched, actual_value} =
       case expected_value do

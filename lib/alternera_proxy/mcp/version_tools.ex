@@ -5,6 +5,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
 
   use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
+  alias AlterneraProxy.Accounts.EffectiveRole
+
   alias AlterneraProxy.ExportImport.{
     Archive,
     Exporter,
@@ -197,7 +199,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
               version_module,
               input.arguments.version_a_id,
               input.arguments.version_b_id,
-              context.tenant
+              context.tenant,
+              context.actor
             )
           else
             {:error,
@@ -566,7 +569,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
     end
   end
 
-  defp compare_versions(version_module, id_a, id_b, tenant_id) do
+  defp compare_versions(version_module, id_a, id_b, tenant_id, actor) do
     read_opts =
       if tenant_id,
         do: [authorize?: false, tenant: tenant_id],
@@ -574,7 +577,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
 
     with {:ok, version_a} <- Ash.get(version_module, id_a, read_opts),
          {:ok, version_b} <- Ash.get(version_module, id_b, read_opts),
-         :ok <- validate_same_source(version_a, version_b) do
+         :ok <- validate_same_source(version_a, version_b),
+         :ok <- validate_own_settings(version_module, version_a, tenant_id, actor) do
       diff = VersionCompare.compare(version_a, version_b)
 
       {:ok,
@@ -597,6 +601,26 @@ defmodule AlterneraProxy.Mcp.VersionTools do
   defp import_mode("update_existing"), do: :update_existing
   defp import_mode("overwrite_all"), do: :overwrite_all
   defp import_mode(_mode), do: :create_only
+
+  # `Tenant.Version` is not multitenant, so the `tenant:` read option filters
+  # nothing for it: a settings version is the caller's only when its source IS
+  # the caller's tenant. Without this, two version ids of another tenant
+  # returned that tenant's settings diff, masking patterns and host lists
+  # included.
+  defp validate_own_settings(AlterneraProxy.Accounts.Tenant.Version, version, tenant_id, actor) do
+    own? = tenant_id && to_string(version.version_source_id) == to_string(tenant_id)
+
+    # A super admin's effective role reads every tenant's settings, with a
+    # tenant selected or without one.
+    if own? ||
+         EffectiveRole.fetch(actor, tenant_id) == {:ok, :super_admin} do
+      :ok
+    else
+      {:error, "Settings versions of another tenant"}
+    end
+  end
+
+  defp validate_own_settings(_version_module, _version, _tenant_id, _actor), do: :ok
 
   defp validate_same_source(version_a, version_b) do
     if version_a.version_source_id == version_b.version_source_id do

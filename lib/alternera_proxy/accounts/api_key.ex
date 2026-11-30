@@ -300,7 +300,7 @@ defmodule AlterneraProxy.Accounts.ApiKey do
       # at use — but refusing it here means the key's OWN role tells the
       # truth about what its creator was, instead of a role no check will
       # ever honour.
-      !SuperAdminCheck.match?(actor, %{}, []) ->
+      !SuperAdminCheck.user?(actor) ->
         {:error, field: :role, message: "only super admins can create super admin keys"}
 
       !is_nil(tenant_id) ->
@@ -350,7 +350,7 @@ defmodule AlterneraProxy.Accounts.ApiKey do
   end
 
   defp view_unmasked_writer_permitted?(actor, nil) do
-    if SuperAdminCheck.match?(actor, %{}, []) do
+    if SuperAdminCheck.user?(actor) do
       :ok
     else
       {:error,

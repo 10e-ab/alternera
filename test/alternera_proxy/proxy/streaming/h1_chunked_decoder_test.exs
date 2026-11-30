@@ -547,4 +547,44 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ChunkedDecoderTest do
                H1ChunkedDecoder.feed(d, trailered("Host: evil\r\n"))
     end
   end
+
+  describe "an incomplete chunk-size line is held, not forwarded" do
+    # The pass-through mode hands `consumed` to the caller, who writes it to
+    # the other hop. Returning a size line before it had parsed forwarded up
+    # to 4 KiB that no grammar had seen: a bare-LF "body" carrying a second
+    # request went upstream verbatim.
+
+    test "a bare-LF body carrying a second request is refused with nothing consumed" do
+      smuggle = "0\n\nPOST /admin HTTP/1.1\nHost: other\nContent-Length: 0\n\n"
+
+      assert {:error, :invalid_chunk_size} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), smuggle)
+    end
+
+    test "bytes of a partial size line are not returned until the line parses" do
+      assert {:more, <<>>, d} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "POST /admin HTTP/1.1")
+
+      assert {:error, :invalid_chunk_size} = H1ChunkedDecoder.feed(d, "\r\n")
+    end
+
+    test "a size line split across feeds goes out whole, once complete" do
+      d = H1ChunkedDecoder.new()
+      assert {:more, <<>>, d} = H1ChunkedDecoder.feed(d, "5")
+      assert {:more, <<>>, d} = H1ChunkedDecoder.feed(d, ";a=b\r")
+      assert {:more, "5;a=b\r\nhel", d} = H1ChunkedDecoder.feed(d, "\nhel")
+      assert {:done, "lo\r\n0\r\n\r\n", "", []} = H1ChunkedDecoder.feed(d, "lo\r\n0\r\n\r\n")
+    end
+
+    test "byte-at-a-time input still reproduces the wire bytes" do
+      body = build_chunked(["hello", "world!"])
+
+      assert {:done, ^body, ""} = feed_byte_by_byte(H1ChunkedDecoder.new(), body)
+    end
+
+    test "a bare CR inside a partial size line is refused at once" do
+      assert {:error, :invalid_chunk_size} =
+               H1ChunkedDecoder.feed(H1ChunkedDecoder.new(), "5\rx")
+    end
+  end
 end

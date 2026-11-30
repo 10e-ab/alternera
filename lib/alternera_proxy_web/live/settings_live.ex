@@ -289,7 +289,7 @@ defmodule AlterneraProxyWeb.SettingsLive do
   # The tenants count links to the current tenant's page for someone who
   # may open it.
   defp tenant_admin?(user, tenant_id, memberships) do
-    SuperAdminCheck.match?(user, %{}, []) or
+    SuperAdminCheck.user?(user) or
       TenantRole.tenant_admin?(user, tenant_id, memberships)
   end
 

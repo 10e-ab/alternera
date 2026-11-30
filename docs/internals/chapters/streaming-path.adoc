@@ -744,6 +744,15 @@ client sent makes a client-side defect read as an infrastructure
 incident, and the 502 body would quote the upstream's address on a
 failure it had no part in.
 
+The pass-through decoder hands back what the forwarder writes to the other
+hop, so it holds a chunk-size line until the line is complete and has
+parsed, and returns it whole. A partial line is at most 4 KiB, and one with
+a bare CR or LF in it is refused at once. Returning the bytes as they
+arrived forwarded up to 4 KiB that no grammar had seen: a body with no CRLF
+in it, `0`, two bare LFs and a second request, reached an upstream that
+accepts a bare LF as a line ending as a finished body followed by a request
+the proxy never parsed.
+
 The forbidden-trailer refusal (`:forbidden_trailer_field`, distinct from
 `:malformed_trailer` because the line is well formed and it is the field
 identity being refused) exists because the H1 -> H1 path replays the raw
@@ -1136,6 +1145,16 @@ working on: a burst of 1,000, refilled at 33 a second, the figures nghttp2
 uses. A reset of a stream that has already finished is not counted. The
 reset that finds the allowance empty still releases its stream, and then
 the connection ends with `GOAWAY(ENHANCE_YOUR_CALM)`.
+
+A client can have the same work done without sending a reset: it opens a
+stream and then breaks the protocol on it (a `WINDOW_UPDATE` of zero, DATA
+past the window, a second HEADERS, a bad PRIORITY), and the codec resets
+the stream itself. `send_inbound_rst/3` therefore notes a debt when it
+resets a stream the codec is still working on with `PROTOCOL_ERROR`,
+`FLOW_CONTROL_ERROR`, `STREAM_CLOSED` or `FRAME_SIZE_ERROR`, the codes that
+name a fault of the client's, and the debt is charged to the same allowance
+once the frame that caused it has been handled. A refusal, a cancel and an
+upstream failure are not charged.
 
 [[control-frames]]
 ==== Control frames

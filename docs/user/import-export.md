@@ -757,7 +757,9 @@ the file, and nothing is imported until it is fixed or removed.
 export never carries: `{"KEY": "value", "staging/KEY": "value"}`, a
 global variable by its key and another by `<environment>/<key>`, as a
 JSON object or JSON text; a value that is not text is refused with a
-400 naming the variable. The preview's `secrets` lists each secret the
+400 naming the variable. Validating with `secrets` needs a key whose role
+is Test Admin or Administrator, since the preview tells whether a value
+equals the stored one; a Log Viewer's is answered `403`. The preview's `secrets` lists each secret the
 file names with `stored` (the tenant has it) and `supplied`. A variable
 the tenant has keeps its stored value when none is sent, and one sent
 equal to the stored value is **Unchanged**; a new one without a value is a warning in the preview and a failure in the

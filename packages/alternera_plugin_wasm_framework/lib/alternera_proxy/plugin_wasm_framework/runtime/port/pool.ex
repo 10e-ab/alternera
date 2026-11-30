@@ -595,6 +595,7 @@ defmodule AlterneraProxy.PluginWasmFramework.Runtime.Port.Pool do
         {:packet, 4},
         :exit_status,
         :use_stdio,
+        env: Binary.env(),
         args: ["serve" | Binary.args()]
       ])
 

@@ -176,7 +176,7 @@ defmodule AlterneraProxyWeb.OperationalApiAccess do
   def test_mode?, do: Application.get_env(:alternera_proxy, :test_mode_enabled, false) == true
 
   # The licensed super-admin bypass, asked the same way as everywhere else.
-  defp super_admin_bypass?(actor), do: SuperAdminCheck.match?(actor, %{}, [])
+  defp super_admin_bypass?(actor), do: SuperAdminCheck.user?(actor)
 
   defp api_key(actor) do
     case ApiKey.from_actor(actor) do

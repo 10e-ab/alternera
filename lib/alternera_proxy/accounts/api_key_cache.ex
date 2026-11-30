@@ -117,7 +117,23 @@ defmodule AlterneraProxy.Accounts.ApiKeyCache do
   @spec invalidate_user(String.t() | nil) :: :ok
   def invalidate_user(nil), do: :ok
 
+  # The cache is one table per node. Clearing only this node's left a deleted
+  # key, or a disabled user's, authenticating on every other clustered node
+  # for the rest of the TTL, so the other nodes are told too: a cast, since
+  # the change that revoked the key does not wait on them, and a node that
+  # misses it is bounded by the TTL as before. Every connected node is told
+  # (`Node.list/0`): the nodes that run the proxy are known only to
+  # boundaries this module may not reference, so a visible node that is not
+  # one (a debug shell started with `--name`) logs an undefined-function
+  # error for the cast and nothing else happens there.
   def invalidate_user(user_id) do
+    :erpc.multicast(Node.list(), __MODULE__, :invalidate_local, [user_id])
+    invalidate_local(user_id)
+  end
+
+  @doc "Drops this node's cached authentications of a user; see `invalidate_user/1`."
+  @spec invalidate_local(String.t()) :: :ok
+  def invalidate_local(user_id) do
     if :ets.whereis(@table) != :undefined do
       # A match spec cannot reach inside the subject struct, so scan. This runs
       # only on API key mutations, which are rare, and the table holds one entry

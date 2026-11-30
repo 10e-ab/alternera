@@ -92,7 +92,7 @@ defmodule AlterneraProxy.Resources.Orphans do
   end
 
   defp authorize(actor) do
-    if actor && SuperAdminCheck.match?(actor, %{}, []), do: :ok, else: {:error, :forbidden}
+    if actor && SuperAdminCheck.user?(actor), do: :ok, else: {:error, :forbidden}
   end
 
   defp confirmed(package_id, confirmation) do

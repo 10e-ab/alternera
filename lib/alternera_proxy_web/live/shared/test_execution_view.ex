@@ -125,7 +125,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
   """
   @spec tenant_admin?(term(), String.t() | nil) :: boolean()
   def tenant_admin?(user, tenant_id) do
-    SuperAdminCheck.match?(user, %{}, []) or TenantRole.tenant_admin?(user, tenant_id)
+    SuperAdminCheck.user?(user) or TenantRole.tenant_admin?(user, tenant_id)
   end
 
   @doc "The test behind an execution, when it is loaded and still exists."

@@ -210,7 +210,7 @@ defmodule AlterneraProxyWeb.SystemController do
   # Disabling a tenant suspends it, so the flag is a super admin's (`Tenant`'s
   # policy); this route updates with authorize?: false and has to ask itself.
   defp super_admin?(conn),
-    do: SuperAdminCheck.match?(conn.assigns[:current_user], %{}, [])
+    do: SuperAdminCheck.user?(conn.assigns[:current_user])
 
   defp refuse_disabled_flag(conn, tenant_id) do
     user = conn.assigns[:current_user]

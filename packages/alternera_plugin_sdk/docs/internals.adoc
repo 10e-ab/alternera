@@ -1337,12 +1337,21 @@ callback `Plugin.Host` declares.
   `withhold/2` replaces an error the language runtime raised, after a
   secret read, by a fixed text, since the value may be in it in a form no
   replacement finds.
+* `Provisional.ChildEnv` is the environment a plugin gives an OS process
+  it starts, in the shape `Port.open/2`'s `:env` takes.
+  `without_proxy_secrets/1` unsets the proxy's own secrets (the vault
+  keys, the database URLs, the session and signing secrets, the release
+  cookie, the assistant's keys) and leaves every other variable;
+  `only/2` unsets everything outside an allowlist. The plugin hosts use
+  the first and the WASM port host the second.
 * `Provisional.Rate` counts a rate per key, `check(context, key, rate)`
   answering `:ok` or `{:refuse, retry_in_ms}` through the host's
   `rate_check/4`, under the tenant and a bucket it builds from the
   context's pipeline and step (`"step:<pipeline_id>/<step_id>"`), so a
   plugin names only the key and never another step's or a usage plan's
-  counts. The proxy answers it with the usage plans' counter
+  counts. A key of more than 256 bytes is counted under its SHA-256
+  (`PluginHost.rate_check/4`), since the key is resolved from the request
+  and each one is a row. The proxy answers it with the usage plans' counter
   (<<rate-limit-plugin>>); `Plugin.Test.Host`
   counts the same way in the calling process.
 * `Provisional.Credentials` asks for the `Authorization` value of the

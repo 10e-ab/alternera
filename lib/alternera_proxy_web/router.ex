@@ -115,6 +115,7 @@ defmodule AlterneraProxyWeb.Router do
     plug AlterneraProxyWeb.Plugs.PutCspHeaders
     plug :load_from_session
     plug AlterneraProxyWeb.Plugs.RequireOperator
+    plug :require_password_changed
   end
 
   # Runtime kill switches for the operator dashboards. Checked before auth

@@ -104,7 +104,11 @@ database that could not be read (`:unreadable`) from a name that is not
 defined. The values go in a `variables` frame (type 13, JSON
 `{"values": {...}}`, id 0, not answered) ahead of the hello, never in the
 environment or the arguments, which the node's other processes of the same
-user may read and children inherit. A name that is not defined, is of the
+user may read and children inherit. The host process itself is started
+without the proxy's own secrets: `Provisional.ChildEnv.without_proxy_secrets/1`
+unsets the vault keys, the database URLs, the session and signing secrets,
+the release cookie and the assistant's keys in its environment, and
+leaves every other variable. A name that is not defined, is of the
 other kind, or a secret that does not decrypt, is logged with the
 variable's name and counts as a failed start: the Host's backoff tries
 again (<<plugin-hosts-supervision>>), and a later change of the tenant's

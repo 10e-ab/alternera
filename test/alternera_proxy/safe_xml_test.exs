@@ -145,4 +145,83 @@ defmodule AlterneraProxy.SafeXmlTest do
       assert {:ok, _doc} = SafeXml.scan("<#{name}/>")
     end
   end
+
+  describe "xpath/3" do
+    setup do
+      {:ok, doc} = SafeXml.scan(~s(<order><item id="7">tea</item></order>))
+      %{doc: doc}
+    end
+
+    test "evaluates an ordinary expression", %{doc: doc} do
+      assert {:ok, [_element]} = SafeXml.xpath(doc, "//item[@id='7']")
+      assert {:ok, []} = SafeXml.xpath(doc, "//missing")
+    end
+
+    test "rewrites a namespace wildcard", %{doc: doc} do
+      assert {:ok, [_element]} = SafeXml.xpath(doc, "//*:item")
+    end
+
+    test "an expression xmerl cannot parse is an error, not a raise", %{doc: doc} do
+      assert {:error, :invalid_xpath} = SafeXml.xpath(doc, "//item[")
+    end
+
+    test "refuses an expression that would create many atoms, and creates none", %{doc: doc} do
+      names = unique_names(80, "xp")
+
+      assert {:error, :too_many_new_names} =
+               SafeXml.xpath(doc, Enum.map_join(names, "|", &"//#{&1}"))
+
+      refute_atoms(names)
+    end
+
+    # The scanner takes an extender (U+00B7) for a name character; a counter
+    # that did not saw `a`, the middle and `b`, never the atom of the whole.
+    test "counts a name as the scanner reads it, extender characters included", %{doc: doc} do
+      names = for name <- unique_names(80, "ext"), do: "order·#{name}·item"
+
+      assert {:error, :too_many_new_names} =
+               SafeXml.xpath(doc, Enum.map_join(names, "|", &"//#{&1}"))
+
+      refute_atoms(names)
+    end
+
+    # The count is wider than the scanner's own (a prefixed step counts whole,
+    # joined and by its parts), so an ordinary long expression has to fit:
+    # a namespaced path of unseen names with the usual functions.
+    test "a long namespaced expression with functions is evaluated", %{doc: doc} do
+      [run] = unique_names(1, "ns")
+
+      path =
+        Enum.map_join(1..12, "/", fn n -> "#{run}:step#{n}" end)
+
+      expression =
+        "/#{path}[normalize-space(local-name()) != '' and " <>
+          "starts-with(namespace-uri(), 'urn:') and position() <= last() and " <>
+          "string-length(translate(text(), 'abc', 'ABC')) > count(../*)]"
+
+      assert {:ok, []} = SafeXml.xpath(doc, expression)
+    end
+
+    test "names inside string literals are not counted", %{doc: doc} do
+      literal = unique_names(40, "lit") |> Enum.join(" ")
+      assert {:ok, []} = SafeXml.xpath(doc, "//item[text()='#{literal}']")
+    end
+
+    test "text that is not UTF-8 is an error, not a raise", %{doc: doc} do
+      assert {:error, :invalid_xpath} = SafeXml.xpath(doc, "//item" <> <<0xFF, 0xFE>>)
+    end
+
+    test "refuses an over-long expression", %{doc: doc} do
+      assert {:error, :xpath_too_long} =
+               SafeXml.xpath(doc, "//item[text()='" <> String.duplicate("a", 5_000) <> "']")
+    end
+
+    test "a spent budget refuses new names and still serves known ones", %{doc: doc} do
+      [name] = unique_names(1, "spent")
+      spent = :erlang.system_info(:atom_count)
+
+      assert {:error, :atom_budget_spent} = SafeXml.xpath(doc, "//#{name}", atom_ceiling: spent)
+      assert {:ok, [_element]} = SafeXml.xpath(doc, "//item", atom_ceiling: spent)
+    end
+  end
 end

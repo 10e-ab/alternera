@@ -427,7 +427,7 @@ function colorizeXMLTag(tagString) {
     i++;
   }
 
-  result += '<span class="xml-tag-name">' + tagName + '</span>';
+  result += '<span class="xml-tag-name">' + escapeHtml(tagName) + '</span>';
 
   // Handle self-closing check and attributes
   let inAttrValue = false;
@@ -469,7 +469,7 @@ function colorizeXMLTag(tagString) {
         attrName += tagString[i];
         i++;
       }
-      result += '<span class="xml-attr-name">' + attrName + '</span>';
+      result += '<span class="xml-attr-name">' + escapeHtml(attrName) + '</span>';
       continue;
     }
 
@@ -496,7 +496,9 @@ function colorizeXMLTag(tagString) {
       continue;
     }
 
-    result += char;
+    // Any other character of the tag is recorded traffic: escaped, so a
+    // stray "<" cannot open markup of its own in the body pane.
+    result += char === '<' ? '&lt;' : char === '>' ? '&gt;' : char === '&' ? '&amp;' : char;
     i++;
   }
 
@@ -637,7 +639,7 @@ function colorizeHTMLTag(tagString) {
     i++;
   }
 
-  result += '<span class="html-tag-name">' + tagName + '</span>';
+  result += '<span class="html-tag-name">' + escapeHtml(tagName) + '</span>';
 
   // Handle self-closing check and attributes
   let inAttrValue = false;
@@ -679,7 +681,7 @@ function colorizeHTMLTag(tagString) {
         attrName += tagString[i];
         i++;
       }
-      result += '<span class="html-attr-name">' + attrName + '</span>';
+      result += '<span class="html-attr-name">' + escapeHtml(attrName) + '</span>';
       continue;
     }
 
@@ -706,7 +708,9 @@ function colorizeHTMLTag(tagString) {
       continue;
     }
 
-    result += char;
+    // Any other character of the tag is recorded traffic: escaped, so a
+    // stray "<" cannot open markup of its own in the body pane.
+    result += char === '<' ? '&lt;' : char === '>' ? '&gt;' : char === '&' ? '&amp;' : char;
     i++;
   }
 
@@ -1428,7 +1432,7 @@ const NotificationHook = {
     // Build link HTML if provided (with escaped content)
     const linkHtml = safeLink && safeLinkText ? `
       <div class="mt-2">
-        <a href="${safeLink}" class="inline-flex items-center text-sm font-medium text-white underline hover:no-underline">
+        <a href="${escapeHtml(safeLink).replace(/"/g, '&quot;').replace(/'/g, '&#39;')}" class="inline-flex items-center text-sm font-medium text-white underline hover:no-underline">
           ${safeLinkText}
           <svg class="w-3 h-3 ml-1" aria-hidden="true" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>

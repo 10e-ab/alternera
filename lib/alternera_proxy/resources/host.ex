@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Resources.Host do
 
   @impl true
   def system_actor?(%{system: true}), do: true
-  def system_actor?(actor), do: SuperAdminCheck.match?(actor, %{}, [])
+  def system_actor?(actor), do: SuperAdminCheck.user?(actor)
 
   @impl true
   def licensed?, do: AlterneraProxy.Resources.available?()
