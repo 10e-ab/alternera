@@ -1328,12 +1328,17 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # head for (`prepare_sections/2`). So is a step held on the head that
   # way. In a choice that waits it is `stranded` instead.
   defp runs_before(step, node, ctx, passed) do
-    if passed.body_steps != [] and not one_phase?(ctx) and Map.get(ctx, :waiting) != true and
-         (head_only?(step, ctx.direction) or held?(step, node, ctx.direction, passed)) do
-      step
-      |> Map.put(:runs_before, passed.body_steps)
-      |> Map.put(:held_on_head, held?(step, node, ctx.direction, passed))
-      |> Map.put(:head_reads, VarRefs.reads([node]))
+    if passed.body_steps != [] and not one_phase?(ctx) and Map.get(ctx, :waiting) != true do
+      held? = held?(step, node, ctx.direction, passed)
+
+      if head_only?(step, ctx.direction) or held? do
+        step
+        |> Map.put(:runs_before, passed.body_steps)
+        |> Map.put(:held_on_head, held?)
+        |> Map.put(:head_reads, VarRefs.reads([node]))
+      else
+        step
+      end
     else
       step
     end
