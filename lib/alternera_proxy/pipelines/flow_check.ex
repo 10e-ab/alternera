@@ -571,7 +571,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   # Call counts only when its callee runs in the body phase, as found now.
   # Steps that write only variables run after it instead, unless such a
   # head step reads what they write: then they stay on the head too, and
-  # are named as well.
+  # are named as well. The warning names the first body step above it,
+  # which is where moving it up must take it.
   defp runs_before_warnings(prepared) do
     for {steps, body} <- [
           {prepared.flow.request, :request_body},
@@ -586,11 +587,11 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       label = "#{section} step #{Map.get(step, :id) || step.path}"
 
       if Map.get(step, :held_on_head) == true do
-        "#{label}: it stays on the head, before step #{List.last(earlier)} listed above " <>
+        "#{label}: it stays on the head, before step #{List.first(earlier)} listed above " <>
           "it, which runs in the body phase, because a step below it that runs on the head " <>
           "reads what it writes; move it above that step if it does not depend on it"
       else
-        "#{label}: it runs on the head, before step #{List.last(earlier)} listed above " <>
+        "#{label}: it runs on the head, before step #{List.first(earlier)} listed above " <>
           "it, which runs in the body phase, so it sees nothing that step does; move it " <>
           "above that step if it does not depend on it, or use a step that writes only " <>
           "variables, which runs after it"

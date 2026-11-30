@@ -300,6 +300,13 @@ defmodule AlterneraProxy.Pipelines.RunnerAfterBodyCallTest do
       assert warnings(%{"before" => [head_only, header("mark")]}, t) == []
     end
 
+    test "after two body steps it names the first", %{tenant: t} do
+      assert [warning] =
+               warnings(%{"before" => [body_script("read"), take(), header("mark")]}, t)
+
+      assert warning =~ "before step mark: it runs on the head, before step read listed above it"
+    end
+
     test "not for a head step listed above the body step", %{tenant: t} do
       assert warnings(%{"before" => [header("mark"), body_script("read")]}, t) == []
     end

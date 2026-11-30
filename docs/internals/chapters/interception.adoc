@@ -2149,7 +2149,8 @@ receive and On send) prepares again, quietly, while the marked steps
 read a variable not yet held, then once more with the real identity
 (`hold/4`); a pipeline with no marked step is prepared once.
 `FlowCheck` (`runs_before_warnings/1`) returns a save warning naming
-each marked step and the body step before it. A Call counts there only
+each marked step and the first body step above it, which is where
+moving it up must take it. A Call counts there only
 when its callee runs in that body phase, looked up as the runner looks
 it up (`Runner.holds_body?/4`); after a Call to a head-only callee the
 steps run on the head in list order anyway, and nothing is warned. `prepare_loaded/6` asks the
