@@ -211,12 +211,13 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     all = Map.merge(stringify_keys(unchanged), normalized)
 
     # Each later check only once the earlier ones found nothing.
+    # The pairs span Before and After, which a change may touch one of.
+    {errors, prepared} = paired_and_prepared(errors, all, Keyword.get(opts, :tenant_id))
+
     errors =
       Enum.reduce(
         [
-          # The pairs span Before and After, which a change may touch one of.
-          fn -> pair_errors(all) end,
-          fn -> phase_errors(all, Keyword.get(opts, :tenant_id)) end,
+          fn -> phase_errors(all, prepared) end,
           fn -> step_ref_errors(all) end,
           fn -> invalidate_errors(all) end
         ],
@@ -238,7 +239,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
            cache_key_warnings(assigned) ++
            for_each_unwritten_warnings(assigned) ++
            exchange_guard_warnings(assigned) ++
-           step_warnings(assigned) ++ empty_set_warnings(assigned)}
+           step_warnings(assigned) ++
+           empty_set_warnings(assigned) ++ runs_before_warnings(prepared)}
 
       errors ->
         {:error, errors}
@@ -538,13 +540,74 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   # the runner itself, so the save and the walk agree. It is prepared for
   # the pipeline's tenant: a step that names an API definition or a
   # registry schema has no phases until it is read.
-  defp phase_errors(lists, tenant_id) when is_map(lists) do
+  # The pair errors once nothing else was found, and the sections prepared
+  # once those found nothing either (nil otherwise): the phase checks and
+  # the runs-before warnings read the same preparation.
+  defp paired_and_prepared([], all, tenant_id) do
+    case pair_errors(all) do
+      [] -> {[], prepare_phases(all, tenant_id)}
+      errors -> {errors, nil}
+    end
+  end
+
+  defp paired_and_prepared(errors, _all, _tenant_id), do: {errors, nil}
+
+  defp prepare_phases(lists, tenant_id) when is_map(lists) do
+    lists
+    |> Map.take(~w(before implementation after))
+    |> Runner.prepare(%{tenant_id: tenant_id, schemas: :newest})
+  end
+
+  defp phase_errors(lists, prepared) when is_map(lists) do
     sections = Map.take(lists, ~w(before implementation after))
-    prepared = Runner.prepare(sections, %{tenant_id: tenant_id, schemas: :newest})
 
     stranded_errors(prepared) ++
       early_read_errors(sections, prepared) ++ cache_close_body_errors(sections, prepared)
   end
+
+  # A step that runs only on the head (a Rewrite, a header write) listed
+  # after a step of its side's body phase runs before it (`Runner`'s
+  # preparation marks it `runs_before`): it sees nothing that step did. A
+  # Call counts only when its callee runs in the body phase, as found now.
+  # Steps that write only variables run after it instead, unless such a
+  # head step reads what they write: then they stay on the head too, and
+  # are named as well.
+  defp runs_before_warnings(prepared) do
+    for {steps, body} <- [
+          {prepared.flow.request, :request_body},
+          {prepared.flow.response, :response_body}
+        ],
+        by_ref = step_refs_index(steps),
+        step <- Node.steps_in(steps),
+        before = Map.get(step, :runs_before, []),
+        earlier = Enum.filter(before, &body_step?(Map.get(by_ref, &1), body)),
+        earlier != [] do
+      section = step.path |> String.split("/") |> hd()
+      label = "#{section} step #{Map.get(step, :id) || step.path}"
+
+      if Map.get(step, :held_on_head) == true do
+        "#{label}: it stays on the head, before step #{List.last(earlier)} listed above " <>
+          "it, which runs in the body phase, because a step below it that runs on the head " <>
+          "reads what it writes; move it above that step if it does not depend on it"
+      else
+        "#{label}: it runs on the head, before step #{List.last(earlier)} listed above " <>
+          "it, which runs in the body phase, so it sees nothing that step does; move it " <>
+          "above that step if it does not depend on it, or use a step that writes only " <>
+          "variables, which runs after it"
+      end
+    end
+    |> Enum.uniq()
+  end
+
+  defp step_refs_index(steps),
+    do: for(step <- Node.steps_in(steps), into: %{}, do: {Map.get(step, :id) || step.path, step})
+
+  defp body_step?(nil, _body), do: false
+
+  defp body_step?(%{construct: :call} = step, body),
+    do: Runner.holds_body?(step, body)
+
+  defp body_step?(step, body), do: body in Map.get(step, :needs, [])
 
   # A Response cache step's Close keeps the response as it reached it: the
   # head at the Close, and the body as the upstream sent it, which the door

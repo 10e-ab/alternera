@@ -309,11 +309,12 @@ defmodule AlterneraProxy.Pipelines.SharedErrorHandlingTest do
     end
   end
 
-  test "at the top level a phase-neutral step after a body step keeps its head phase" do
-    p = pipeline("api", %{on_receive: [body_step("size"), mark("early", ~s("x"))]})
+  test "at the top level a phase-neutral step after a body step runs after it" do
+    p = pipeline("api", %{on_receive: [body_step("size"), mark("late", ~s("x"))]})
     [_, neutral] = p.flow.request
-    assert neutral.needs == [:request]
+    assert neutral.needs == [:request_body]
     assert neutral.neutral?
+    assert neutral.follows?
   end
 
   describe "a called pipeline's phase-neutral steps" do

@@ -92,7 +92,7 @@ defmodule AlterneraProxy.Pipelines.RunnerStepOutputFollowTest do
       assert %{status: :respond, answer: %{body: "seen branch"}} = Runner.stop(result.exchange)
     end
 
-    test "a variable the head wrote keeps its reader on the head, after a body step too" do
+    test "after a body step it runs after it, though it reads only what the head wrote" do
       p =
         pipeline("P", %{
           implementation: [
@@ -104,7 +104,31 @@ defmodule AlterneraProxy.Pipelines.RunnerStepOutputFollowTest do
           ]
         })
 
-      assert needs(p, "reader") == [:request]
+      assert needs(p, "who") == [:request]
+      assert needs(p, "reader") == [:request_body]
+    end
+
+    test "one whose variable the pivot reads stays on the head, where the pivot is dialed" do
+      p =
+        pipeline("P", %{
+          before: [
+            keep_only("shout", "return string.upper(req.body)"),
+            script("backend", ~s|return "b"|, %{
+              "target" => %{"in" => "vars", "name" => "backend"}
+            }),
+            script("other", ~s|return "c"|, %{"target" => %{"in" => "vars", "name" => "other"}})
+          ],
+          implementation: [
+            %{
+              "id" => "up",
+              "plugin" => "upstream",
+              "settings" => %{"url" => "http://${var.backend}/"}
+            }
+          ]
+        })
+
+      assert needs(p, "backend") == [:request]
+      assert needs(p, "other") == [:request_body]
     end
 
     test "a variable a body step wrote brings its reader after that step" do
