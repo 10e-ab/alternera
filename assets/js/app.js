@@ -1789,10 +1789,10 @@ const OverflowTabs = {
       this.moreButton.classList.remove('hidden');
 
       // Check if active tab is in overflow by checking the hidden tabs for active state
+      // (`alternera-tab-active`, the class `<.alternera_tabs>` marks it with).
       let activeOverflowTab = null;
       for (let i = overflowStartIndex; i < this.tabs.length; i++) {
-        if (this.tabs[i].classList.contains('border-blue-500') ||
-            this.tabs[i].classList.contains('text-blue-600')) {
+        if (this.tabs[i].classList.contains('alternera-tab-active')) {
           activeOverflowTab = this.tabs[i];
           break;
         }
@@ -1804,16 +1804,14 @@ const OverflowTabs = {
       if (buttonLabel) {
         if (activeOverflowTab) {
           buttonLabel.textContent = activeOverflowTab.textContent.trim();
-          if (moreButtonInner) {
-            moreButtonInner.classList.add('border-blue-500', 'text-blue-600', 'dark:text-blue-400');
-            moreButtonInner.classList.remove('border-transparent', 'text-gray-500');
-          }
+          // The button is an `alternera-tab`: the active look is its own
+          // class. Colour utilities added here would outrank the class's
+          // `dark:` colours (it sits in the components layer) and left the
+          // idle label at 3:1 contrast on the dark theme.
+          moreButtonInner?.classList.add('alternera-tab-active');
         } else {
           buttonLabel.textContent = 'More';
-          if (moreButtonInner) {
-            moreButtonInner.classList.remove('border-blue-500', 'text-blue-600', 'dark:text-blue-400');
-            moreButtonInner.classList.add('border-transparent', 'text-gray-500');
-          }
+          moreButtonInner?.classList.remove('alternera-tab-active');
         }
       }
     }

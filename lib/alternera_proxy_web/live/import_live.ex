@@ -229,14 +229,14 @@ defmodule AlterneraProxyWeb.ImportLive do
         <%!-- Step indicator --%>
         <div class="flex items-center gap-2 mb-6 text-sm">
           <span class={step_class(@step, :upload)}>1. Upload</span>
-          <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
+          <span class="text-gray-500 dark:text-gray-400" aria-hidden="true">&rarr;</span>
           <span class={step_class(@step, :preview)}>2. Preview</span>
-          <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
+          <span class="text-gray-500 dark:text-gray-400" aria-hidden="true">&rarr;</span>
           <%= if variables_step?(assigns) do %>
             <span id="import-step-variables" class={step_class(@step, :variables)}>
               3. Variables
             </span>
-            <span class="text-gray-300 dark:text-gray-600">&rarr;</span>
+            <span class="text-gray-500 dark:text-gray-400" aria-hidden="true">&rarr;</span>
             <span class={step_class(@step, :results)}>4. Results</span>
           <% else %>
             <span class={step_class(@step, :results)}>3. Results</span>

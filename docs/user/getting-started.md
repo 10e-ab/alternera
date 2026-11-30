@@ -129,8 +129,10 @@ the assistant is available ([who sees it](assistant.md#who-sees-it)),
 and the links [**Live**](app:/monitor) (the monitor),
 [**Search**](app:/search), [**Tests**](app:/tests),
 [**Pipelines**](app:/pipelines), [**Settings**](app:/settings),
-**Admin**, **Docs** (this guide) and **Sign Out**. On a narrow window the
-labels collapse to icons; hover for the name.
+**Admin**, **Docs** (this guide) and **Sign Out**. Below a wide window
+(1536 pixels) **Settings**, **Docs** and **Sign Out** show as icons, and
+on a narrower window the other labels collapse to icons too; hover for
+the name.
 
 **Admin** opens your current [tenant's page](app:/tenants/{tenant}) (its
 pages need a tenant admin), or the [Admin page](app:/admin) for a super

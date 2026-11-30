@@ -81,7 +81,7 @@ defmodule AlterneraProxyWeb.Components.SideNav do
               <span class="truncate">{tab.label}</span>
               <span
                 :if={tab[:count]}
-                class="ml-auto text-xs tabular-nums text-gray-500 dark:text-gray-400"
+                class="ml-auto text-xs tabular-nums text-gray-600 dark:text-gray-400"
               >
                 {tab.count}
               </span>

@@ -49,6 +49,7 @@
     <.alternera_simple_table
       id="admin-users-table"
       rows={@streams.users}
+      min_width="min-w-[52rem]"
       empty_message={if @list_loading, do: "Loading users...", else: "No users found"}
       timezone={@timezone}
       sort_field={@user_sort_field}

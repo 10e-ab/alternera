@@ -534,7 +534,8 @@ the table meets the window:
 
 - **Fit to window** (the default) keeps the whole table in the window:
   every column shrinks in proportion, down to a narrow minimum (a short
-  header's width, else 72 pixels with the header clipped; 120 for the
+  header's width, else 72 pixels with the header shortened to an
+  ellipsis, its name shown when you hover over it; 120 for the
   filling column). Dragging a column wider takes the room from the
   others, as far as their minimums allow, and the widths you see are
   what the layout keeps, so a narrower window shrinks them all alike.

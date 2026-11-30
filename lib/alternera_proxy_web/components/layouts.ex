@@ -177,7 +177,9 @@ defmodule AlterneraProxyWeb.Layouts do
     >
       <%!-- Logo (never shrinks: a box that could would let the name run
            under the buttons beside it). The name needs room the nav's
-           labels take below 2xl, so it shows from there. --%>
+           labels take until well past 2xl: with every label showing it
+           pushed the nav 33 px past a 1600 px window, so it shows from
+           1700. --%>
       <div class="flex-1 shrink-0 flex items-center gap-3">
         <.link
           navigate="/"
@@ -186,7 +188,7 @@ defmodule AlterneraProxyWeb.Layouts do
           data-palette-exclude
         >
           <.icon name="hero-signal" class="w-7 h-7 text-blue-600" />
-          <span class="hidden 2xl:inline text-lg font-bold text-gray-900 dark:text-white">
+          <span class="hidden min-[1700px]:inline text-lg font-bold text-gray-900 dark:text-white">
             Alternera Proxy
           </span>
         </.link>
@@ -232,7 +234,7 @@ defmodule AlterneraProxyWeb.Layouts do
         data-palette-exclude
       >
         <.icon name="hero-magnifying-glass" class="w-3.5 h-3.5" />
-        <span x-cloak x-text="shortcutLabel" class="font-mono hidden xl:inline">
+        <span x-cloak x-text="shortcutLabel" class="font-mono hidden 2xl:inline">
           Command K
         </span>
       </button>
@@ -283,10 +285,13 @@ defmodule AlterneraProxyWeb.Layouts do
       </button>
 
       <%!-- Navigation (fills remaining space, right-aligned). Labels show
-            in steps, the most used first (sm, lg, xl), so that the header of
-            an admin with the Observatory on fits each width: with the next
-            step's labels it ran past 768 and 1024 px and every page scrolled
-            sideways. --%>
+            in steps, the most used first (sm, lg, xl, 2xl), so that the
+            header of an admin with Resources and the Observatory on fits
+            each width: with the next step's labels it ran past 768 and
+            1024 px, and with Resources, the Observatory, Settings, Docs and
+            Sign Out labelled from lg or xl it ran up to 211 px past a
+            1024-1600 px window, and every page scrolled sideways. Each link
+            keeps its name in `title`. --%>
       <nav
         class="flex-1 flex items-center justify-end gap-1"
         aria-label="Main"
@@ -340,7 +345,7 @@ defmodule AlterneraProxyWeb.Layouts do
             active={@active_section == :resources}
             icon="hero-table-cells"
             label="Resources"
-            label_class="hidden md:inline"
+            label_class="hidden 2xl:inline"
             shortcut="G R"
           />
         <% end %>
@@ -350,7 +355,7 @@ defmodule AlterneraProxyWeb.Layouts do
             active={@active_section == :observatory}
             icon="hero-chart-bar-square"
             label="Observatory"
-            label_class="hidden lg:inline"
+            label_class="hidden 2xl:inline"
             shortcut="G O"
           />
         <% end %>
@@ -359,7 +364,7 @@ defmodule AlterneraProxyWeb.Layouts do
           active={@active_section == :settings}
           icon="hero-cog-6-tooth"
           label="Settings"
-          label_class="hidden xl:inline"
+          label_class="hidden 2xl:inline"
           shortcut="G ,"
         />
         <%= if @current_user do %>
@@ -390,7 +395,7 @@ defmodule AlterneraProxyWeb.Layouts do
           active={@active_section == :docs}
           icon="hero-book-open"
           label="Docs"
-          label_class="hidden xl:inline"
+          label_class="hidden 2xl:inline"
           shortcut="G D"
         />
 
@@ -405,7 +410,7 @@ defmodule AlterneraProxyWeb.Layouts do
             aria-label="Sign Out"
           >
             <.icon name="hero-arrow-right-on-rectangle" class="w-4 h-4" />
-            <span class="hidden xl:inline ml-1">Sign Out</span>
+            <span class="hidden 2xl:inline ml-1">Sign Out</span>
           </.link>
         <% end %>
       </nav>

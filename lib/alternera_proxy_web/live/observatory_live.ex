@@ -3605,7 +3605,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 type="button"
                 phx-click="toggle_load_selector"
                 class={[
-                  "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 flex items-center",
+                  "h-[38px] px-4 text-sm rounded-md focus:outline-none focus:ring-2 focus:ring-green-500 flex items-center whitespace-nowrap",
                   if(@load_running?,
                     do:
                       "bg-gray-300 dark:bg-gray-700 text-gray-500 dark:text-gray-300 cursor-not-allowed",

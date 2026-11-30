@@ -7887,6 +7887,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
               phx-value-field="name"
               phx-target={@myself}
               placeholder="Header-Name"
+              aria-label="Response header name"
               class={[
                 "alternera-input-sm w-full",
                 Map.get(header, "name", "") != "" &&
@@ -7900,7 +7901,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
               }
             />
 
-            <span class="text-gray-400">:</span>
+            <span class="text-gray-500 dark:text-gray-400" aria-hidden="true">:</span>
 
             <MaskedValue.masked_value
               :if={row.state == :masked}
@@ -7925,6 +7926,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                   )
                 }
                 id={"#{@dom_prefix}response-header-value-#{key}"}
+                aria-label="Response header value"
                 class={[
                   "alternera-input-sm w-full",
                   (sensitive? or row.state == :open) &&

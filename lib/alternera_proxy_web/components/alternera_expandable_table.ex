@@ -259,8 +259,14 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                     )
                   }
                 >
-                  <span class="inline-flex items-center gap-1 whitespace-nowrap">
-                    {col.label}
+                  <%!-- A column fitted to the window can be narrower than its
+                       label (the LayoutTable hook's LABEL_CAP): the label
+                       ends in an ellipsis, keeping five characters before
+                       the zone and sort arrow are clipped instead, and its
+                       title names it (the cell's title is the reason sorting
+                       is off). --%>
+                  <span class="inline-flex max-w-full items-center gap-1 whitespace-nowrap">
+                    <span data-col-label class="truncate min-w-[5ch]" title={col.label}>{col.label}</span>
                     <%= if col.datetime? do %>
                       <.zone_suffix timezone={@timezone} />
                     <% end %>

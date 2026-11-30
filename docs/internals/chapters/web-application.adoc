@@ -3434,7 +3434,11 @@ for the fill column, which also gets `flex-grow` and so takes whatever is
 left). Under `window` every column shrinks by one factor; a column the
 factor would take below its floor (its header label plus padding, at
 least 48 and at most 72 pixels, 120 for the fill, never more than its own
-width) is held there and the factor is worked out again over the rest. A
+width) is held there and the factor is worked out again over the rest.
+The header's name (`data-col-label`) truncates with an ellipsis and keeps
+five characters before the zone and sort arrow are clipped, and its own
+`title` carries the full name (the cell's `title` is kept for the reason
+sorting is off); the floor counts the name unclipped. A
 drag is capped at what the others leave at their floors, and its drop
 stores the widths on screen for every column, so the next render draws
 the same table and a narrower window scales it as one. Only when every

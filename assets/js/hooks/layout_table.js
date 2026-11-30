@@ -211,8 +211,13 @@ const LayoutTable = {
       const grows = parseFloat(getComputedStyle(header).flexGrow || '0') > 0;
       const fill = this.layout ? key === this.layout.fill : grows;
 
+      // The label box (name, zone, sort arrow) as wide as it would be with
+      // the name unclipped: the name truncates once the column is narrower.
       const label = header.querySelector('span');
-      const labelWidth = label ? label.scrollWidth + 32 : COL_FLOOR;
+      const name = header.querySelector('[data-col-label]');
+      const labelWidth = label
+        ? label.offsetWidth + (name ? name.scrollWidth - name.clientWidth : 0) + 32
+        : COL_FLOOR;
       this.shown.push({
         key: key,
         fill: fill,
