@@ -503,7 +503,6 @@ defmodule AlterneraProxy.PluginHosts.Pool do
     )
   end
 
-  # Two at random, the less loaded of the two. Each member registers
   @doc "The certificates of host `name`'s ready TLS members, as DER."
   @spec certs(String.t(), keyword()) :: [binary()]
   def certs(name, opts \\ []) do
@@ -514,6 +513,7 @@ defmodule AlterneraProxy.PluginHosts.Pool do
         do: cert
   end
 
+  # Two at random, the less loaded of the two. Each member registers
   # `{index, counters, endpoint}`; the counters are the pool's, shared by all.
   defp pick([member]), do: member
 

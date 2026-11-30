@@ -21,7 +21,7 @@ any other, shared by every request it resolves empty for: a caller that
 did not sign in has no `${caller.key}`.
 
 It counts through `Plugin.Provisional.Rate.check/3`, which the proxy's
-host answers with `Proxy.CallerLimits.Rate.check/4`
+host answers with `Proxy.CallerLimits.Rate.check/3`
 (`Plugins.PluginHost.rate_check/4`). The counter's key is
 `{tenant_id, "step:<pipeline_id>/<step_id>", key}`, the bucket built by
 `Provisional.Rate` from the context, so a plugin names only the key: two

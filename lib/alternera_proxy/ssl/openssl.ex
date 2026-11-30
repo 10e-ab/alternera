@@ -5,9 +5,10 @@ defmodule AlterneraProxy.SSL.OpenSSL do
   `System.cmd/3` waits for as long as the program runs, and `openssl` can
   run forever: asked to read a passphrase-protected key it prints a prompt
   and waits for an answer nobody can give. `AlterneraProxy.SSL.CertificateManager`
-  calls `openssl` from inside its one process, so a call that never returns
-  stops leaf minting for every tenant. Every `openssl` call in `lib/` goes
-  through `cmd/2`, which kills the program when the deadline passes.
+  mints each leaf in a process of its own and keeps a tenant's mints in
+  order, so a call that never returns stops leaf minting for that tenant.
+  `cmd/2` kills the program when the deadline passes; `SSL.Pkcs12` opens a
+  port of its own, with its own deadline.
 
   The result has the shape of `System.cmd/3`'s, `{output, exit_status}`,
   with `:timeout` in place of the status when the program was killed, so a

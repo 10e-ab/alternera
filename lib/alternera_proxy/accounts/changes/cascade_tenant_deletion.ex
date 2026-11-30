@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Accounts.Changes.CascadeTenantDeletion do
     * `after_transaction` on success: drop the tenant's partitions, remove
       its files, evict caches, cancel pending jobs. Partition DDL is done
       AFTER commit on purpose — inside the transaction every `DROP` would
-      hold ACCESS EXCLUSIVE on all ten global traffic parents until commit
+      hold ACCESS EXCLUSIVE on all twelve global traffic parents until commit
       (and risk `max_locks_per_transaction`); a failed post-commit drop only
       leaves an orphan partition that `Partition.Manager.drop_tenant_partitions/1`
       can remove by hand.

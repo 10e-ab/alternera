@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Plugin do
   `"direction"` (`"request"` or `"response"`): a stored step carries none,
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
-  A plugin states what its signature cannot derive with ten
+  A plugin states what its signature cannot derive with twelve
   trait options, each `true` or `false` (the default): `any_phase:` (the
   step runs wherever the walk reaches it, a bodiless body phase included),
   `body_required:` (it runs, to fail, on a body that could not be held),
@@ -45,7 +45,8 @@ defmodule AlterneraProxy.Plugin do
   the body: `context.phase` says which phase it is in, and what the head
   run returns as `carry` reaches the body run as `context.carried`; in a
   catch, On error or a For each it runs in one phase alone, which
-  `context.one_phase?` says, and no other run follows).
+  `context.one_phase?` says, and no other run follows) and `json_doc:`
+  (it reads and edits its own body through the body's JSON document).
   The step's phase,
   `neutral?` and `follows?` come from its signature and have no option; a
   step whose signature touches nothing runs in its side's head phase.

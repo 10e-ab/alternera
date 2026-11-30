@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Plugins.Rewrite.Settings do
   `init/3` checks that each entry is an object and hands it to the
   plugin's check. A message names the direction and the entry by its noun
   and 1-based position (`request rewrite 2: …`);
-  `Pipelines.Changes.ValidateSteps` puts the step's position in front of
+  `Pipelines.FlowCheck` puts the step's position in front of
   it.
 
   Transform reads the same shape with a copy of its own

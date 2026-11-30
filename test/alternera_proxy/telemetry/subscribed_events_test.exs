@@ -34,7 +34,8 @@ defmodule AlterneraProxy.Telemetry.SubscribedEventsTest do
     [:alternera_proxy, :recording_buffer, :depth],
     [:alternera_proxy, :exchange_buffer, :error],
     [:alternera_proxy, :websocket_message_buffer, :error],
-    [:alternera_proxy, :websocket_session_buffer, :error]
+    [:alternera_proxy, :websocket_session_buffer, :error],
+    [:alternera_proxy, :pipeline_execution_buffer, :error]
   ]
 
   # ── Group B: newly subscribed — existing `:streaming` emitters ───────

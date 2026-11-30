@@ -37,8 +37,9 @@ resources under `lib/alternera_proxy/proxy/` and `lib/alternera_proxy/ssl/`:
   connection, dispatches to `Streaming.Forwarder`.
 
 | `Proxy.SiteCache`
-| Per-node ETS tables mapping hostnames to sites and certificate ids to
-  materialised key files, the hostname rows built through
+| Per-node ETS tables mapping hostnames to sites, certificate ids to
+  decoded `:ssl` certificate and key options, and site ids to upstream
+  pool sizes, the hostname rows built through
   `HostPattern.Index`. Applies the four gate layers when loading.
 
 | `Proxy.ReverseSite`, `Proxy.ReverseSiteHostname`, `SSL.ServerCertificate`
@@ -53,7 +54,9 @@ loader evaluates them and a site failing any layer is simply absent from
 the table, indistinguishable from one that never existed:
 
 . The installation flag, `config :alternera_proxy, :reverse_proxy, enabled:
-  true`, set through `REVERSE_PROXY_*` environment variables at boot. With
+  true`, set through `ALTERNERA_REVERSE_PROXY_*` environment variables at
+  boot (the same names without the `ALTERNERA_` prefix are read when the
+  prefixed one is unset). With
   it off no reverse process starts and no port is opened.
 . The license, `:reverse_proxy`, checked by the loader and never on the
   connection path.
@@ -228,8 +231,8 @@ to send on purpose. The forward door's own head refusals use the same 1 MiB
 bound.
 The later heads of a keep-alive connection are read by `H1PoolForwarder`
 under the same deadline, counted from the head's first byte, and a started
-head that sends nothing for the tenant's read timeout is answered the same
-408. A connection that has sent nothing yet is idle, which the read timeout
+head that sends nothing for the tenant's read timeout is answered the
+same 408. A connection that has sent nothing yet is idle, which the read timeout
 ends by closing it with no response. There is no request to answer, and a client
 that pools connections may write its next request just as the close goes
 out: an unasked 400 would then read as that request's answer, for a
@@ -304,6 +307,13 @@ hostname, local address and ALPN, and the connection is dispatched through
   send_traceparent: boolean,
   send_request_start: boolean,
   send_server_timing: boolean,
+  sign_in: :open | :optional | :required,
+  sign_in_methods: [atom],
+  api_key_header: binary | nil,
+  trusted_issuer_ids: [uuid],
+  pass_token_upstream: boolean,
+  rate_limit_fields: boolean,
+  client_certificate_der: binary | nil,
   client_ip: binary
 }
 ----
@@ -471,7 +481,7 @@ never resolved to one would be a fabricated attribution
 
 === The site cache
 
-`SiteCache` owns two public ETS tables with read concurrency:
+`SiteCache` owns three public ETS tables with read concurrency:
 
 * `:reverse_proxy_vhosts`, rows `{hostname, entry}` for exact names and
   `{{:wildcard, suffix}, entry}` for `*.suffix` patterns, where the entry
@@ -498,8 +508,16 @@ read an empty or half-written file and fail with an `internal_error`
 alert, and OTP's PEM cache, keyed by filename and re-checked every two
 minutes, could go on serving the truncated content. `SiteCache` removes
 that directory when it starts so no key an earlier version wrote lingers.
+* `:reverse_proxy_site_pool_sizes`, rows `{site_id, pool_size, http2}`,
+  one per served site: the size of the HTTP/1.1 pool its own upstream is
+  dialed from (the site's `upstream_pool_size`, else
+  `Settings.Defaults.reverse_site_upstream_pool_size/0`) and its
+  `upstream_http2_connections` or nil. Written on every reload with the
+  vhost rows, new before stale, and read per request through
+  `SiteCache.upstream_pool_size/1` and per acquire through
+  `upstream_http2_connections/1`.
 
-Both tables are created by the application process at boot
+All three tables are created by the application process at boot
 (`init_tables/0`), the same pattern as the settings cache, so a crash of
 the cache GenServer serves stale entries rather than an empty table.
 
@@ -528,10 +546,10 @@ made the write before the write returns and every other node within the
 refresh interval. A site that is still in the table keeps its connections,
 and they keep the configuration they resolved when they were admitted: an
 edited upstream or header policy applies to new connections. The
-cert-path table is not part of that swap: certificates are
-materialised on the first handshake that needs them and cached until the
-write hook invalidates that certificate, dropping the row and the files
-together.
+certificate table is not part of that swap: a certificate's options are
+decoded on the first handshake that needs them and cached until the
+write hook invalidates that certificate, dropping its row
+(`SiteCache.invalidate_cert/1`).
 
 A lookup normalises first (charlists become binaries, the name is downcased
 and a trailing dot stripped, and an empty or absent name never matches),
@@ -940,7 +958,8 @@ matches the one the client sent by its SHA-256 fingerprint in the store the
 forward door uses. It signs in when the registration is `active`, assigned
 to a proxy user who is `active`, within its validity, of the site's tenant,
 and the user has `all_reverse_sites` or the site in `reverse_site_ids`.
-The user's forward-door `auth_methods` do not apply. The store's entries
+The store does not check the user's `auth_methods` here; `ReverseSignIn`
+then holds the user to `:client_cert` (<<reverse-user-methods>>). The store's entries
 carry `all_reverse_sites` and `reverse_site_ids`, refreshed with the store
 on every write to a proxy user. A plain HTTP request carries no
 certificate.
@@ -1077,9 +1096,11 @@ seconds, refuses the token until the entry expires.
 ==== In the codecs
 
 A request that signs in carries the connection's `auth_info` (`method:
-:reverse_site`) merged with the identity: `method` (`:api_key`, `:jwt` or
-`:client_certificate`), `proxy_user_id` (nil for an unmapped JWT caller),
-`display_name`, `tenant_id`, and for a key `api_key_id`, for a JWT
+:reverse_site`) merged with the identity: `method` (`:api_key`, `:jwt`,
+`:tenant_token`, `:client_certificate` or `:client_address`),
+`proxy_user_id` (nil for an unmapped JWT caller),
+`display_name`, `tenant_id`, and for a key or a tenant token `api_key_id`
+(a tenant token also `scopes`), for a JWT
 `trusted_issuer_id`, `token_iss`, `subject`, `scopes` and, unmapped,
 `groups`. The
 pipelines see it, so `Proxy.CallerGroups` stamps the user's groups for
@@ -1317,7 +1338,8 @@ broadcasts `{:caller_limits_reset, tenant_id, caller_key, origin}` on the
 caller limits topic, on which every other node's `CallerLimits.Plans`
 drops the caller's rate, pending quota and refusal rows the same way.
 
-The four processes (`Rate`, `Refusals`, `Plans`, `Flusher`) run under
+The four processes (`Rate`, `Refusals`, `Plans`, `Flusher`) and the `:pg`
+scope `Refusals` joins, started before it, run under
 `CallerLimits.Supervisor`, after `AuthRateLimiter` in `Proxy.Supervisor`,
 one for one; each owns its table, so a restart starts it empty.
 

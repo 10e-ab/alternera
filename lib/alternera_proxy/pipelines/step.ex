@@ -499,7 +499,7 @@ defmodule AlterneraProxy.Pipelines.Step do
   @doc """
   The step as its plugin sees it: its plugin and settings, without the
   step id, the description and `enabled`. Two steps with the same
-  definition are the same step to `ValidateSteps`' exemptions, so
+  definition are the same step to `FlowCheck`'s exemptions, so
   disabling or enabling a stored step does not change it.
   """
   @spec definition(t()) :: t()

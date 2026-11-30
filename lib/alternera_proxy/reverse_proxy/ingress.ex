@@ -11,9 +11,9 @@ defmodule AlterneraProxy.ReverseProxy.Ingress do
   as `initial_data`, so forwarding stays byte-preserving. Routing:
 
     * CONNECT → `405`, closed — the reverse listener is never a tunnel.
-    * Absolute-form request line → routed by ITS authority; forwarded only
-      when that authority resolves to the SAME site as the Host/SNI-pinned
-      one, else `421` (not an open proxy).
+    * Absolute-form request line → routed by Host like origin-form;
+      forwarded only when its authority resolves to the SAME site as the
+      Host-matched one, else `421` (not an open proxy).
     * Origin-form → routed by Host. TLS connections additionally require
       the Host-resolved site to equal the SNI-pinned site (FR-003 → `421`).
     * No match → generic `421` (no existence distinction — disabled /
@@ -28,7 +28,9 @@ defmodule AlterneraProxy.ReverseProxy.Ingress do
 
   ## H2 (post-ALPN)
 
-  No pre-read: the codec owns the preface. Same admission/recording steps
+  Reads and verifies the 24-byte client connection preface itself (the
+  codec expects it consumed; a connection without a valid one is closed)
+  and hands any surplus bytes on as `:prefix_bytes`. Same admission/recording steps
   (`connection_type: :http2`); the SNI-pinned site rides in `ctx.reverse`
   and per-stream `:authority` checks happen inside `H2HolderCodec`.
   Connection-level refusals that pre-date dispatch (quota) cannot be H1

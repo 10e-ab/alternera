@@ -304,8 +304,9 @@ and column:
   `constant`, `header`, `exchangeProperty`, `variable`, `jsonpath`); a
   result type outside `java.lang`; in simple, anywhere it appears (an
   expression, a log message, a URI), a token that is not the body and its
-  `[indexes]`, a header, exchange property or variable by name, the
-  exchange's and route's ids, `messageTimestamp`, `uuid`, `null`, an
+  `[indexes]`, `bodyOneLine`, a header, exchange property or variable by
+  name, the exchange's, route's and step's ids, `messageTimestamp`, `uuid`,
+  `null`, an
   exception and its `message` or `stacktrace`, `date:` or `random()`
   (`WrittenGuard.SIMPLE`). That leaves out `${properties:…}` and
   `${env:…}`, which read the host's properties and environment, `${bean:…}`
@@ -518,9 +519,10 @@ definition again with the open's `prefetch` for the placeholder: Camel
 resolves a consumer URI's placeholders once, when it builds the route, and
 the same definition added again resolves them anew. Outside an open the
 function answers 1. The source's `prefetch` is the context's
-`max_messages`. `open` then refuses a consumer no `SourceKind` supports
-(`not_supported`), one whose `SourceKind.refusal` names a setting
-(`invalid_route`), read from the options as Camel set them on the endpoint
+`max_messages`. `open` then refuses a consumer whose `SourceKind.refusal`
+names a setting (`invalid_route`; every scheme has a `SourceKind`, and
+`not_supported` is only a push asked of a runtime given no frame channel
+to push on, refused before the rest), read from the options as Camel set them on the endpoint
 (its `PropertyConfigurer`, `<scheme>-endpoint`) and from the URI's
 parameters when it has none or an option is unset, or whose prefetch is above the endpoint's `maxParked`
 (default 1000), starts the route and answers a random session id with
@@ -617,7 +619,8 @@ message id, `receive_count` the quorum queue's `x-delivery-count` plus one,
 else 2 when redelivered and 1 otherwise, `sent_at` its timestamp. The
 runtime compiles against `amqp-client` with `provided` scope.
 
-On the proxy, a pulled source's `open/2` checks the protocol, checks out a member
+On the proxy, a pulled source's `open/2` checks the protocol and that the
+host runs on this node (`unavailable` otherwise), checks out a member
 (`Pool.checkout/2`, up to 30 s, so a pool at `min: 0` starts one) and
 keeps its process, port and token in the session: the deliveries are in
 that member's memory, so every later call goes to it. Each call claims the
@@ -726,7 +729,7 @@ import picks its Camel version, which wins over the runtime's 4.22.2;
 the runtime is built and tested against 4.22.2 only. The package's
 `plugin_host` is such a project and the starting point for one: `sql`,
 `http`, `file`, `ftp` (with SFTP and FTPS), `jsonpath`, `log`, `xslt`,
-Hikari, the SQL Server driver with MSAL, and slf4j-simple. Its `pom`
+`spring-rabbitmq` (a message source's consumer), Hikari, the SQL Server driver with MSAL, and slf4j-simple. Its `pom`
 packaging builds no jar of its own; `mvn package` copies the runtime and
 every dependency to `target/lib` (`maven-dependency-plugin`). The entry's
 `classpath` is the JVM's whole classpath, each entry resolved against

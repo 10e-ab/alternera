@@ -698,14 +698,15 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   # upgrade carrying Transfer-Encoding or a non-zero Content-Length would
   # leave undrained body bytes that then get relayed as WS frame payload
   # while the upstream still expects an HTTP body — a proxy↔upstream
-  # desync. Refuse it (not triggerable by conforming browsers).
+  # desync. Refuse it as the malformed handshake it is, with the 400 the
+  # other checks answer (not triggerable by conforming browsers).
   defp validate_ws_no_body(headers) do
     content_length = find_header(headers, "content-length")
     transfer_encoding = find_header(headers, "transfer-encoding")
 
     if not is_nil(transfer_encoding) or
          (not is_nil(content_length) and String.trim(content_length) != "0") do
-      {:error, :ws_upgrade_with_body}
+      {:error, :invalid_ws_request}
     else
       :ok
     end

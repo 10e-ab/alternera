@@ -166,5 +166,8 @@ host (`Wire.token/3`, `Credentials.for_call/3` with the source's context,
 whose tenant the host reads), goes out through `Provisional.Outbound` as
 the trigger's proxy user with `Source.call_context/2` and
 `redact_credentials?: true`, and on a `401` once more with a token
-fetched then. No token is `auth_failed` and nothing is sent. The proxy
-records none of the calls.
+fetched then. No token is `auth_failed` and nothing is sent. Which of
+the calls the proxy records is the trigger's `record_source_calls`
+(`off` by default, none); for `messages`, `empty_receive?/2` names the
+receive that brought nothing: a `GET` on the messages path answered
+`204`, or 2xx with an empty body or an empty list.

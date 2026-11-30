@@ -282,13 +282,22 @@ ring runs, every key is the node's own.
   (xref:plugins.adoc#plugin-hosts-variables[Tenant variables a host reads]). A tenant's release settings are the other exception
   (`{:release_settings_changed, tenant_id, node}` on `"pipelines:releases"`):
   release control and the preview token reach the other nodes at once.
-* Health notifications flip-flop. Several of the dependencies
-  `Workers.HealthCheckWorker` checks are facts about one node — the listener
-  process, this BEAM's memory, this node's ETS buffers — but each is filed
-  under an installation-wide reference, `system:health:<key>`, and the job
-  is deduplicated across the cluster. So a healthy tick on node B resolves a
-  notification that node A raised about a problem node A still has, and the
-  next tick on A raises it again. Only `metadata.node` records who observed
+* Health notifications speak for whichever node ran the tick. Several of
+  the dependencies `Workers.HealthCheckWorker` checks are facts about one
+  node — the listener process, this BEAM's memory, this node's ETS buffers —
+  but each is filed under an installation-wide reference,
+  `system:health:<key>`, and the job is deduplicated across the cluster, so
+  a tick observes only the node that picked it up. Each node remembers in a
+  `:persistent_term` what it raised and with which message. A healthy tick
+  on node B, which remembers raising nothing, does no database work and
+  leaves a notification node A raised standing; only a tick that lands on A
+  clears it after A recovers, and a problem on A is seen only when a tick
+  lands there. B's first tick after a restart is the exception: with nothing
+  remembered it reads the reference and resolves an active notification
+  whoever raised it, and A, which remembers having raised that same message,
+  does not raise it again while its message is unchanged. A `DEGRADED`
+  streak likewise counts only the ticks one node ran. Only `metadata.node`
+  records who observed
   it, which is the difference between "the listener is down" and "the
   listener was down on the node that ran the check". Per-node references
   would not fix this on their own; the honest fix is scheduling the check

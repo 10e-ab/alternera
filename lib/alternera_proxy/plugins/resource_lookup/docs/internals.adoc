@@ -13,10 +13,11 @@ say, which `signature/2` adds (`at: ["key"]`) and `call/3` reads with
 `resource_error`. A key that resolves to nil or "" is a miss without a
 read.
 
-It reads only through `Plugin.Host.resource_get/3`, the host's one
-optional callback. `Plugins.PluginHost` checks
-`Licensing.feature_enabled?(:resources)` (refused: `{:error,
-:unlicensed}`, logged) and answers with `Resources.Cache.lookup/3`, which
+It reads only through `Plugin.Host.resource_get/3`, an optional callback
+of the host (`resource_run/5` is the other). `Plugins.PluginHost` checks
+`Resources.availability/0`, the `:resources` feature and a running
+resource repo (refused either way: `{:error, :unlicensed}`, logged) and
+answers with `Resources.Cache.lookup/3`, which
 reads as the system and keeps a copy only for a resource with `cache`. A
 hit is the `value` output with `found: true`. `:not_found` writes the
 `default` when the settings hold the key at all (`null` included, which

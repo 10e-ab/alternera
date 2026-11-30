@@ -1,5 +1,5 @@
 // Workbench: the browser side of AlterneraProxyWeb.WorkbenchLive, the tabs
-// above every signed-in page (a spike, docs/WORKBENCH_DESIGN.md). On the
+// above every signed-in page (docs/WORKBENCH_DESIGN.md). On the
 // Workbench's root element, which is on the page only while the feature is
 // on and a user is signed in.
 //

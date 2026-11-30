@@ -50,7 +50,7 @@ defmodule AlterneraProxyWeb.TokenController do
       |> json(body)
     else
       :not_found ->
-        send_resp(conn, 404, "")
+        conn |> no_store() |> send_resp(404, "")
 
       :blocked ->
         Logger.warning(

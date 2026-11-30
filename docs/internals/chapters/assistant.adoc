@@ -24,7 +24,9 @@ for their current tenant. Three layers must all allow:
   of who may use the assistant (`Assistant.TenantConfig`, below), against
   the user's enabled membership. A super admin passes the rule (they work
   in tenants they are not a member of); the tenant's switch holds for them
-  too.
+  too. The tenant's switch, its own backends and its default backend count
+  only with the `:multi_user` gate; without it the installation's settings
+  are the only ones.
 . *A backend* (`Access.usable/2`, <<assistant-backends>>): at least one
   offered to this user in this tenant.
 
@@ -165,7 +167,8 @@ with `scripts/assistant_spike.sh`:
   Which of these a user lets run without a card is the proxy's decision,
   made when the permission tool is called (see "The permission card"),
   so the rules never change with that setting.
-* `--permission-prompt-tool mcp__alternera_proxy__assistant_permission`
+* `--permission-prompts host`,
+  `--permission-prompt-tool mcp__alternera_proxy__assistant_permission`
   and `--allowedTools` listing, comma-separated, the permission tool and
   every proxy tool in `ToolScope.pre_approved/0` (`Agent.Claude.allowed_tools/0`).
   In `manual` mode the CLI asks before MCP tools too, so a proxy tool left
@@ -174,7 +177,7 @@ with `scripts/assistant_spike.sh`:
   `update_tenant_*` settings tool, and the tools that change trust or
   routing (certificates and CAs, reverse sites, the active compiled
   pipelines, auth profiles and their tokens), every pipeline save
-  (`create_pipeline`, `update_pipeline`, `save_pipeline_text`,
+  (`save_pipeline_text`, `save_pipeline_changes`,
   `commit_editing_session`: while
   the tenant runs interpreted a saved pipeline serves traffic at once), and
   the tools that send a real request from the proxy and return its answer
@@ -200,13 +203,13 @@ with `scripts/assistant_spike.sh`:
   own: it asks in the conversation, and calls `commit_editing_session`
   only after the user says to save, so the card confirms a save the user
   asked for. The card stays the guard; the prompt is only manners. It
-  joins a draft only when the user asks for one in a message, or agreed
-  to join after being asked, or for a new pipeline not saved yet (an id
-  that starts with `new:`), which exists only as a draft. Otherwise,
+  joins a draft only when the message line says what is in focus has a
+  draft with unsaved changes, when the user asks for one in a message, or
+  agreed to join after being asked, or for a new pipeline not saved yet
+  (an id that starts with `new:`), which exists only as a draft. Otherwise,
   the pipeline on the user's page included, a change goes through the
   pipeline's text (`get_pipeline_text`, `check_pipeline_text`,
-  `save_pipeline_text`) or `create_pipeline` and `update_pipeline`, each
-  save with its card. The prompt asks it to write first a pipeline test
+  `save_pipeline_text`), each save with its card. The prompt asks it to write first a pipeline test
   of what the user asked for and pass it as `tests` to
   `check_pipeline_text` until `tests_passed`, then to save with the same
   tests, so the save runs them again and keeps them. Starting from an
@@ -288,8 +291,8 @@ with `scripts/assistant_spike.sh`:
   page on every turn after.
 
 The environment is an allowlist (`Agent.Claude.env/2`): everything of the
-proxy's own environment but `PATH`, `HOME`, `USER`, `LANG`, `LC_*`,
-`TMPDIR`, the XDG directories, `CLAUDE_CONFIG_DIR`, the proxy variables and
+proxy's own environment but `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`,
+`LANG`, `LC_*`, `TMPDIR`, the XDG directories, `CLAUDE_CONFIG_DIR`, the proxy variables and
 the CA-file variables is unset in the child. That keeps
 `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN`
 from switching the agent off the user's own sign-in, and the proxy's own
@@ -320,7 +323,10 @@ model's window: the backend's `context_window` setting when it has one
 name with `[1m]` or a current Claude model id; the sidebar's heading shows the share,
 or the tokens alone), or an
 `:error` row when the agent exited without a result, did not reach our
-server, or ran past the 30-minute ceiling.
+server, or hit the ceiling: the CLI agent wrote nothing for 30 minutes
+with no background task running, or its turn ran past 4 hours (`Turn`,
+`:ceiling_ms` and `:max_ms`; an answer that had already arrived stays the
+turn's result); a turn on a model API ran 30 minutes in all (`Turn.Api`).
 
 *Stopping.* `stop_turn/1` sends SIGINT to the agent. The CLI then still
 writes a `result` line, `terminal_reason: "aborted_streaming"`, and exits
@@ -366,7 +372,9 @@ context it was sent from; it gets its `:user` row only when its turn
 starts. The queue holds one message: another sent while it waits joins its
 end after a blank line (`join_queued/4`), its attachments after the ones
 waiting (ten in all, checked as it joins), and replaces its page context, so
-the message carries the newest place the user wrote from. `remove_queued/3`
+the message carries the newest place the user wrote from. A message that
+would take the queued text past 100,000 characters is refused
+(`{:error, :queue_full}`). `remove_queued/3`
 takes it out, `take_queued/3` takes it out and returns its text and
 attachments (the sidebar's Edit puts the text back in the message box,
 ahead of the draft, with the `assistant:edit` push event, and keeps the
@@ -591,9 +599,10 @@ an `:error` row that names the backend and what it lacks.
 `enabled` (default true), `users` (`:everyone`, the default;
 `:tenant_admins`; `:chosen`, which admits tenant admins and the members
 whose `UserTenantMembership.assistant_allowed` is set), the tenant's own
-API backends (`backends`: `enabled`, `model`, `models`, `effort`, and
-`base_url` for the OpenAI-compatible one; `TenantConfig.put/3` drops any
-other key, so a program path never lands there), `default_backend`,
+API backends (`backends`: `enabled`, `model`, `models`, `image_models`,
+`pdf_models`, `effort`, `tools`, `suggest_next`, `prompt_caching` for the
+Anthropic one, and `base_url` and `context_window` for the
+OpenAI-compatible one; `TenantConfig.put/3` drops any other key, so a program path never lands there), `default_backend`,
 `notes` (the tenant admins' notes for the assistant: trimmed, blank stored
 as nil, refused over `TenantSettings.notes_max_bytes/0`, 2048, counted in
 bytes), and the two API keys, Vault-encrypted like the installation's and written the
@@ -694,8 +703,9 @@ kind ran. A worker process runs the loop:
   `.internal` or `.lan`; `"all"` asks for every tool) the request
   carries the core tools of `ToolProfile.core/0`, the ones that read and
   change pipelines (as YAML text: the JSON tools `get_pipeline`,
-  `create_pipeline`, `update_pipeline` and `validate_pipeline`, 14 KB of
-  definitions, are left to `find_tools`), mocks and variables (the user
+  `create_pipeline`, `update_pipeline` and `validate_pipeline` are not
+  offered to a conversation key at all, `ToolScope.never_for_assistant/0`,
+  so `find_tools` does not find them either), mocks and variables (the user
   guide's `search_user_docs` and `get_user_doc` are left to `find_tools`
   too: a model building a pipeline read pages of some 11 KB where the
   pipeline guide's recipes say the same in a few hundred bytes);
@@ -707,7 +717,8 @@ kind ran. A worker process runs the loop:
   with `exchange_id` gives the pipeline and a test of it, and a local
   model offered both took the one without the test), test executions on
   the tests page, a pipeline's tests, executions and releases on the
-  pipelines page (the review tools with a review item open), and on the
+  pipelines page (the review tools with a review item open; the API
+  definitions, their examples and the schemas on its `apis` tab), and on the
   tenant page the tools of the page it shows (reverse sites, certificates,
   authorization with Caller sign-in and Usage plans, variables and stores,
   members, and settings on every settings page). They stand
@@ -727,11 +738,12 @@ kind ran. A worker process runs the loop:
   it may read traffic, but offered no traffic tool, said it could not. A
   call that arrives without a name, which a local server's tool-call
   parser can produce, is read as `find_tools` when its arguments are
-  exactly `{"query"}` and as `call_tool` when they are exactly `{"name",
-  "arguments"}` or `{"name", "parameters"}`; any other is answered as nameless, and its keys go to
+  exactly `{"query"}` and as `call_tool` when they are exactly `{"name"}`,
+  `{"name", "arguments"}` or `{"name", "parameters"}`; any other is answered as nameless, and its keys go to
   the log. The list stays
-  the same at every step, so the prefix cache keeps serving it: about
-  30 KB at the masked level against some 170 KB for every tool.
+  the same at every step, so the prefix cache keeps serving it: at the
+  masked level `ContextBudget` holds the core to 23,000 bytes and the core
+  with a page's area to 34,300, against 204,850 for every tool.
   With `tools: "deferred"` (the Anthropic API backend only, or `mix
   assistant.eval --tools deferred`) the same core and area tools go
   first, loaded, and every other tool the key may use follows, sorted by
@@ -1335,7 +1347,8 @@ proxy-user password tools, the generated client key, the exports), that
 would widen what the key may read (`update_tenant_masking`, the imports),
 that change who may do what (memberships, roles, accounts, tenants), that
 act on the installation rather than the tenant (the user directory, the
-tenant list, the Observatory's runs), `trigger_data_cleanup`, and
+tenant list, the installation's trusted roots and certificate blocklist,
+the Observatory's runs), `trigger_data_cleanup`, and
 `switch_tenant`. The assistant's own two tools, `assistant_permission` and
 `propose_form_values` (`ToolScope.own_tools/0`), are taken from every other
 key; the second is in `offered/0` and pre-approved, since it writes
@@ -1396,9 +1409,10 @@ question.
 *Allow in this session* answers the card with `:allow_session`: the server
 adds the card's grant to `session_grants`, and a later `ask_permission` with
 the same grant is allowed at once, with a `:permission` row
-(`outcome: :allowed`) and no card, even while another card is open. A proxy
-tool's grant is the tool, as each call names another pipeline or setting; any
-other tool's is `{tool, target}`, so that allowing one command or file does
+(`outcome: :allowed`) and no card, even while another card is open. The
+grant of an MCP tool (a name that starts with `mcp__`: the proxy's, or one
+of the user's other servers) is the tool, as each call names another
+pipeline or setting; any other tool's is `{tool, target}`, so that allowing one command or file does
 not allow the tool. The grants live in the server process only and a tenant switch clears
 them.
 
@@ -1450,7 +1464,8 @@ monitor, search, the pipelines and tests lists and editors, the
 conversation's own tenant page, `{tenant}` resolving to it, and a page of
 the user guide), its tab
 parameter names a tab of that page, and every other parameter is one that
-page reads (`id`, `http_expanded`, `exchange_id`, `search_expanded`,
+page reads (`id`, `http_expanded`, `websocket_expanded`, `exchange_id`,
+`search_expanded`,
 `pipelines_row_expanded`, `tests_row_expanded`, `step`, `group`) with an
 id-like value. On the monitor and Search four list filters are allowed too,
 each value checked by its own rule (`AppLinks.value_ok?/2`): `url`,

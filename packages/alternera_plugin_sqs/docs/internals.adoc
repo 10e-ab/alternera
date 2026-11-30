@@ -153,8 +153,8 @@ trigger reads (xref:index.adoc#source-triggers[Source triggers]):
 but the region required, since no Configuration step runs for a source;
 as stored, `source_init/1` lets a `{{NAME}}` through in the URL and
 leaves the region's check for `open/2`. Its capabilities are SQS's own:
-a batch of 10, a wait of 20 000 ms, a hold of 43 200 000 ms, a native
-delay. `open/2` checks the filled URL, settles the region
+a batch of 10, a wait of 20 000 ms, a hold of 43 200 000 ms, and
+`extend_hold`. `open/2` checks the filled URL, settles the region
 (`Client.settle_region/2`) and reveals the secret
 (`Client.reveal_secret/2`), the step's own helpers, and keeps them with the context as the session; it opens no
 connection, so `close/2` has nothing to do. Its calls go through the

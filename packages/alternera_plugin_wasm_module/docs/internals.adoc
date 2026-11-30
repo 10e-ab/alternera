@@ -51,7 +51,8 @@ reaches only what its section declares and the step binds.
 The step editor's **Use a stored module** lists the tenant's stored
 modules (`Files.list/2`, the host's `plugin_files_list/2`: newest first,
 no bytes, each with `used_in`, the names of the pipelines whose rows hold
-its digest now, read with the same substring match as removal). A pick
+its digest now, found by a substring match on each pipeline row's text,
+as wide as removal's). A pick
 pins the digest and the name the file was first stored under
 (`meta["name"]`), as a finished upload does, keeping the bindings the
 module still declares; it compiles and counts nothing, since the file is

@@ -6,8 +6,8 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   modules are only named here and called through the list, so the runner can
   read it from below the plugins.
 
-  The pipeline constructs (Call, For each, Close, Continue, Upstream) are
-  stored as steps but are no plugins and are not listed here
+  The pipeline constructs (Call, For each, Async, Close, Continue,
+  Upstream) are stored as steps but are no plugins and are not listed here
   (`Pipelines.Constructs`); a surface that describes any step looks its
   kind up in `Pipelines.StepKinds`, which answers both.
 

@@ -283,6 +283,19 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgradeTest do
       data = recv_all(ctx.client, 1_000)
       assert data =~ "HTTP/1.1 400 Bad Request"
     end
+
+    test "a handshake that declares a body is refused with 400", ctx do
+      parsed =
+        make_parsed_ws_get(ctx.upstream_host, ctx.upstream_port, "dGhlIHNhbXBsZSBub25jZQ==")
+
+      parsed = %{parsed | headers: [{"content-length", "5"} | parsed.headers]}
+      state = make_state(ctx.proxy_inbound)
+
+      assert {:error, :invalid_ws_request} = WebSocketUpgrade.upgrade_and_relay(state, parsed)
+
+      data = recv_all(ctx.client, 1_000)
+      assert data =~ "HTTP/1.1 400 Bad Request"
+    end
   end
 
   describe "post-101 carryover seeding (W6.5)" do

@@ -30,7 +30,8 @@ defmodule AlterneraProxy.Assistant.Agent.Sse do
   @receive_timeout_ms 10 * 60_000
 
   # Through the proxy (`post/6` with `alternera_record`): the wait for the
-  # connection and the answer's head.
+  # connection. The answer's head waits `@receive_timeout_ms`, as each
+  # chunk does.
   @connect_timeout_ms 60_000
 
   @spec post(

@@ -1226,6 +1226,12 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
           {:ok, more} ->
             tls_leg_require_password(ssl_socket, more, inbound_id, client_ip, entry, method)
 
+          {:error, :head_too_large} ->
+            # The answer every other path on this leg gives an oversized
+            # head (`route_tls_leg_data/5`), not a silent close.
+            refuse_oversized_head(ssl_socket, data)
+            ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
+
           {:error, _} ->
             ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
         end

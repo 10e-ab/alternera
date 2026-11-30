@@ -68,10 +68,12 @@ defmodule AlterneraProxy.Matching do
   product rename (`docs/RENAME_TO_ALTERNERA.md`): a module built under 12
   carries the old module prefix in its own name and in every call it
   makes, so it does not even load, and the bump makes the compilation
-  status rows report that every tenant needs a recompile.
+  status rows report that every tenant needs a recompile; 14,
+  `match_definitions/0` marks each pipeline's `private`, without which
+  `Pipelines.AllowedMethods` counts a private pipeline's methods.
   """
   @spec semantics_version() :: pos_integer()
-  def semantics_version, do: 13
+  def semantics_version, do: 14
 
   @doc """
   The facts a compiled clause head may prove for `conditions` and a

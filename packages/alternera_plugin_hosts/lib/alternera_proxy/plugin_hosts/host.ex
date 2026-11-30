@@ -1076,6 +1076,14 @@ defmodule AlterneraProxy.PluginHosts.Host do
     end
   end
 
+  # A host that watches its files may reload on its own before it has
+  # answered the hello. The hello that follows carries the catalogue as it
+  # is then, so this one is dropped and not taken for a protocol violation.
+  defp handle_frame(:catalogue, 0, _payload, %{status: :starting} = state) do
+    Logger.debug("Plugin host #{state.name}: reloaded on its own before the hello")
+    {:ok, state}
+  end
+
   # After a reload, of its id, or of id 0 when the host reloaded on its own.
   defp handle_frame(:catalogue, id, payload, %{status: status} = state)
        when status in [:ready, :draining] do

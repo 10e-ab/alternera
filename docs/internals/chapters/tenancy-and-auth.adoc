@@ -3,11 +3,13 @@
 
 The control plane is built on Ash. Almost every resource that holds tenant
 data declares attribute-based multitenancy on `tenant_id`, and its reads
-and writes carry a tenant. Five declare `global? true` as well, `ApiKey`,
-`ProxyUser`, `ProxyIpAddress`, `ProxyClientCertificate` and
-`Notification`, because they are read before a tenant is known: API-key
-authentication, the data plane's credential lookups, and the
-installation-scoped notifications whose `tenant_id` is nil.
+and writes carry a tenant. Sixteen declare `global? true` as well, among
+them `ApiKey`, `ProxyUser`, `ProxyIpAddress`, `ProxyUserApiKey`,
+`ProxyClientCertificate` and `Notification`, because they are read before
+a tenant is known or across every tenant in one pass: API-key
+authentication, the data plane's credential lookups, the schedulers'
+reads of triggers and schedules, and the installation-scoped
+notifications whose `tenant_id` is nil.
 `UserTenantMembership` declares no multitenancy at all, being the row that
 decides it. The policies on each resource decide what an actor may do.
 This chapter covers the identities, the roles, the license gates and the
@@ -762,11 +764,15 @@ query — and on a LiveView mount it is the path taken, because the mount
 preloads that list for it. Re-homing also fires for the tenant a user is
 already parked on: `current_tenant_id` persists on the user row, so that
 is the branch every returning mount takes, and it re-checks the
-membership rather than only the tenant's own disabled flag. The two exceptions are the Ash policies on
-`UserTenantMembership` and `SharesTenantWithActor`, which match on
-`user_id` and `role` alone. Disabling a membership therefore revokes the
-tenant on every surface a user reaches it through; only a policy that
-reasons about membership rows directly still sees the row.
+membership rather than only the tenant's own disabled flag.
+`SharesTenantWithActor` filters the actor's membership the same way; the
+target user's membership may be disabled, since an admin still sees the
+members they disabled. The one exception is the read policy on
+`UserTenantMembership`, which lets a user read their own rows whatever
+the flag says. Disabling a membership
+therefore revokes the tenant on every surface a user reaches it through;
+only a policy that reasons about membership rows directly still sees the
+row.
 
 A tenant that could not be read at all is the one case that does not
 re-home. `load_user_with_tenant/1` hands back a user whose
@@ -1053,7 +1059,7 @@ not reachable over MCP; it takes the tenant admin page or the JSON:API
 route.
 
 `Plugs.CachedApiKeyAuth` caches successful API-key authentications in ETS
-(the table is `Accounts.ApiKeyCache`) for a short TTL, because the MCP protocol makes many rapid requests and
+(`Accounts.ApiKeyCache`, the table `:mcp_api_key_cache`) for a short TTL, because the MCP protocol makes many rapid requests and
 each one otherwise costs an API key and tenant query pair. Disabling,
 re-roling or deleting a key must bite on the next request rather than at
 the end of that TTL, so `Changes.InvalidateApiKeyCache` drops the entries
@@ -1065,8 +1071,9 @@ never holds a key as written), and the database holds a different hash of
 it, so a revoked key cannot be located from its record, and every cached
 key for that user is dropped and re-verified. A cached entry is also
 refused once its key's `expires_at` has passed. It hangs off `ApiKey` updates and destroys, and
-off the `User` destroy and `update_admin_status`, the action that carries
-`disabled`, and deliberately not off `record_sign_in` or preference
+off the `User` destroy, `update_admin_status`, the action that carries
+`disabled`, `console_reset_password` and `admin_set_password`, and
+deliberately not off `record_sign_in` or preference
 writes, which fire during ordinary UI use.
 
 The cache only ever holds credentials the API-key plug itself
@@ -1227,8 +1234,9 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   never gated (policy, proxy-users tab, MCP `clear_version_pins`).
 
 | `client_auth`
-| Writing a non-default `ProxyUser.groups`, `all_reverse_sites`,
-  `reverse_site_ids` or `usage_plan_id`, `TrustedIssuer.unmapped_usage_plan_id`,
+| Writing a non-default `ProxyUser.groups`, `token_scopes`,
+  `all_reverse_sites`, `reverse_site_ids`, `allowed_networks` or
+  `usage_plan_id`, `TrustedIssuer.unmapped_usage_plan_id`,
   `ReverseSite.sign_in`, `sign_in_methods`, `api_key_header`,
   `trusted_issuer_ids`, `pass_token_upstream`, `default_usage_plan_id`,
   `anonymous_usage_plan_id` and `rate_limit_fields`, or
@@ -1337,8 +1345,8 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 |===
 
 `AlterneraProxy.Features` is a separate
-set of plain on-off toggles for probes, scenarios and the Observatory,
-read from the same configuration key, and is not licensing.
+set of plain on-off toggles for probes, scenarios, the Observatory and
+the Workbench, read from the same configuration key, and is not licensing.
 
 ==== Where a licence gate has to live
 
@@ -1365,7 +1373,8 @@ Tenant settings live as attributes on `Accounts.Tenant`. The tenant page
 edits them in place on its settings pages (`TenantShow.SettingsTab`, one
 form per page), which save each changed section through its own update:
 basic, masking, redaction, proxy, file storage, rate limits, pool
-tuning, storage tuning, monitor, store, tree views and testing, the
+tuning, storage tuning, monitor, store, triggers, async, tree views and
+testing, the
 proxy section carrying the protocol and bridging settings the codecs
 read. Installation defaults and bounds (for instance the minimum and
 maximum retention) come from configuration through `Settings.Defaults`,
@@ -1453,7 +1462,7 @@ variables, API keys, every certificate kind, reverse sites and more), and
 the error names each blocker with a count. What goes with the tenant is
 its proxy users, memberships, all recorded traffic (partitions dropped
 after the transaction commits, never inside it, because a `DROP` there
-would hold `ACCESS EXCLUSIVE` on all ten global traffic parents until
+would hold `ACCESS EXCLUSIVE` on all twelve global traffic parents until
 commit and could exhaust `max_locks_per_transaction` — every other tenant's
 traffic would stall behind one deletion; rows in the default partitions
 deleted), notifications, compiled modules,

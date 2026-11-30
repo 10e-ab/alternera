@@ -247,8 +247,9 @@ O(ports) socket walk and the per-tenant pool gauges. Three rules govern
 the runtime reads: a failed `InstanceHealth` or memory read is skipped,
 never folded as zero, because "nobody measured" and "idle" are different
 statements, and the series where a zero would be a claim rather than a
-reading (CPU utilisation, load per core, free memory, the H2 window and
-the stream budget) flush as `nil` when the minute held no sample, while
+reading (CPU utilisation, load per core, the minimum of free memory, of
+the H2 window and of the stream budget, and the held-bytes budget's held
+bytes and limit) flush as `nil` when the minute held no sample, while
 every other gauge flushes as 0, because zero ports or zero queued rows is
 a real measurement; no reset-on-read counter is ever used, since
 `:cpu_sup.util/0` would leave the health check reading fragments; and
@@ -616,8 +617,11 @@ with no cap at all.
 
 ==== Percentiles over a range
 
-A per-minute row stores nearest-rank p50, p95 and p99 over that minute's
-retained samples. A percentile over a *range* cannot be recomputed from
+A per-minute row stores nearest-rank percentiles of that minute (p50, p95
+and p99 for latency, p95 for most other series): over the histogram's
+buckets for the per-request series, each the mean of the bucket it falls
+in, and over the retained samples for the series that come in by message.
+A percentile over a *range* cannot be recomputed from
 per-minute percentiles, so a range read returns two figures for every
 percentile of every timing group. The headline, `latency_p95` for
 instance, is the average of the per-minute values weighted by each
@@ -775,7 +779,7 @@ Producers therefore ask `fetch_active/1`, never `fetch/1`. Retention
 sweeps recovered and acknowledged rows after 30 days; a live
 unacknowledged row is never swept.
 
-Producers today: the health worker; `SocketMonitor`, whose sustained
+Among the producers: the health worker; `SocketMonitor`, whose sustained
 `CRITICAL` (every sample in a trailing window above the port threshold,
 because a proxy's job is holding connections and a spike that drains is
 not a leak) raises `system:ports_not_draining` and clears on the way down,
@@ -815,7 +819,7 @@ filtering per subscriber is unnecessary and tenant data never crosses a
 buffer boundary. Subscribers declare their active tab, and a paused or
 hidden view stops receiving batches rather than accumulating them; the
 `VisibilityHook` maps a hidden browser tab to a pause. Dropping is by
-design here, and within a node it happens in five places, all of them
+design here, and within a node it happens in six places, all of them
 protecting a screen rather than storage. A stream turned off in configuration, either
 the global `stream_buffer` flag or that stream's own `enabled` key, drops
 at the door with a telemetry event and no counter, since there is no batch
@@ -840,15 +844,16 @@ full buffer is flushed inline
 instead, at most once every 100 ms; when that rate limit says no, the
 *oldest* message is dropped and the new one kept, so the live tail never
 lags behind reality. Messages that survived long enough to go stale (five
-to thirty seconds, per stream) are discarded at flush time. All three are
+to thirty seconds, per stream) are discarded at flush time. The last
+three (no subscriber, a full buffer, a stale message) are
 counted and arrive with the batch, under `dropped` and `expired`. The
-fourth is the buffer process's own mailbox: past two thousand pending
+sixth is the buffer process's own mailbox: past two thousand pending
 casts, `add_message/3` returns without casting at all, which is the one
 silent drop and the one that keeps a producer storm from turning the
 buffer into the bottleneck. A screen that missed a batch is refreshed by
 the next one.
 
-A fifth filter sits earlier, at the producer. `StreamBuffer.fresh?/2` asks
+One more filter sits earlier, at the producer. `StreamBuffer.fresh?/2` asks
 whether a row's *capture* time is recent, five seconds by default, and the
 recording buffers and recorders call it before adding a message at all. The
 buffer's own staleness check cannot do this job, because it measures from

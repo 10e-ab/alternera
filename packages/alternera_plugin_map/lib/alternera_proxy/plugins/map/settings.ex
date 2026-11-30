@@ -36,7 +36,7 @@ defmodule AlterneraProxy.Plugins.Map.Settings do
   here once (`Plugin.JsonPath`), so a request only walks the tree.
 
   A message names the field by its 1-based position and its `to`
-  (`field 3 (price.list): …`); `Pipelines.Changes.ValidateSteps` puts the
+  (`field 3 (price.list): …`); `Pipelines.FlowCheck` puts the
   step's position in front of it.
   """
 

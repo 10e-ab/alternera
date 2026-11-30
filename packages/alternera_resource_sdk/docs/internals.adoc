@@ -19,7 +19,7 @@ with `AshJsonApi.Domain`, `AshPaperTrail.Domain` and
 `AlterneraProxy.Resource.DomainExtension`, sets
 `validate_config_inclusion?: false` (a package domain is never in the
 proxy's `ash_domains`) and defines `__resource_package__/0`, `%{id, sdk,
-docs}`, `docs` the text of the package's user-guide page: `docs:` names a
+docs, authorize}`, `docs` the text of the package's user-guide page: `docs:` names a
 Markdown file relative to the domain's source, read at compile time
 (`@external_resource`, so an edit recompiles the domain) and embedded,
 nil without one; a file that cannot be read fails the compile. The id matches `^[a-z][a-z0-9_]{0,30}$`; `sdk` defaults to
@@ -94,7 +94,7 @@ generic action names, `mcp:` action names, both default `[]`),
 (`nil`, or `%{ttl_ms: n}` with 60 000 for `true`), and `ui/1` and
 `package_ui/1` the UI.
 
-Three transformers act on the resource:
+Four transformers act on the resource:
 
 * `Transformers.AddJsonApi`, with `expose api:` set: the JSON:API type
   `"<package id>.<resource id>"`, the base
@@ -193,8 +193,9 @@ tenant), `changed/3` and `actor_id/1`. `Host.impl/0` reads
 `config :alternera_resource_sdk, :host`; the proxy sets
 `AlterneraProxy.Resources.Host`. The three checks are SimpleChecks that ask
 it: `Checks.System`, `Checks.Licensed` and `Checks.TenantRole`, which maps a
-read to `:read` and anything else to `:write` and refuses, with a warning,
-when the policy context carries no tenant.
+read, and a generic action listed in `read_only_actions`, to `:read` and
+anything else to `:write`, and refuses, with a warning, when the policy
+context carries no tenant.
 
 [[resource-sdk-repo]]
 === The repo and migrations

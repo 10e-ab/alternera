@@ -61,7 +61,7 @@ defmodule AlterneraProxy.Pipelines.Cache do
     # A save reached the database: the next miss reads it, whatever the
     # last read did (`Engine.recently_unread/1`).
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_unread})
-    # The release preview's prepared rows (`Engine`'s `prepared_candidates/2`).
+    # The release preview's prepared rows (`Engine`'s `prepared_candidates/3`).
     :ets.delete(@pipelines_cache_table, {tenant_id, :candidates_prepared})
     # The registry schemas test assertions resolved
     # (`Testing.AssertionSchemas`), which change with what a pipeline reads.

@@ -69,11 +69,11 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   copy carries. The hook pushes `move_tab` when a tab is dropped (within
   its strip, or on another pane) and `focus_pane` when the user presses in
   a pane without the focus; a new tab opens in the focused pane, and
-  Escape and the frame's cancel close its selected tab. A pane left with
+  Escape and the frame's cancel minimise the Workbench. A pane left with
   no tab goes, and its sibling takes their split's place. Every pane draws
   its selected tab, two of a kind too (two pipeline editors, a caller and
   the pipeline it calls): each item is told its pane (`pane`) and puts the
-  pane's prefix before its DOM ids (`Workbench.dom_prefix/1`, nothing in
+  pane's prefix before its DOM ids (`Workbench.dom_prefix/1`, `"p0-"` in
   the first pane, `"p1-"` and on in the others). A tab is open once, in one
   pane.
 

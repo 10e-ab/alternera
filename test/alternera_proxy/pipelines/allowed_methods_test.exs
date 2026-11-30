@@ -48,7 +48,8 @@ defmodule AlterneraProxy.Pipelines.AllowedMethodsTest do
         priority: p["priority"],
         host_pattern: p["host_pattern"],
         conditions: p["conditions"],
-        implementation: p["implementation"]
+        implementation: p["implementation"],
+        private: p["private"] == true
       }
     end
   end
@@ -114,6 +115,12 @@ defmodule AlterneraProxy.Pipelines.AllowedMethodsTest do
 
     test "a disabled pipeline does not count" do
       refute "HEAD" in both(api(), request("DELETE", "/v1/ping"))
+    end
+
+    test "a private pipeline does not count" do
+      helper = pipeline("helper", 5, [path("/v1/ping"), method("PATCH")], %{"private" => true})
+
+      assert both([helper | api()], request("DELETE", "/v1/ping")) == ["GET"]
     end
 
     test "another host does not count" do

@@ -172,7 +172,7 @@ replay.
 
 The row carries only the columns that hold a value
 (`HttpExchangeRecorder.attrs_to_db_record/3`). A nil is left out unless its
-column has a database default, and an empty map is left out of the six
+column has a database default, and an empty map is left out of the seven
 jsonb columns whose default is `'{}'`; the insert writes DEFAULT for a key a
 row lacks, which stores the same NULL or `{}`. A typical exchange leaves out
 about 25 of its 71 columns, and every column bound costs Ecto, Postgrex and
@@ -191,8 +191,9 @@ chain that stops leaves every row parked in the table for good, never
 dropped and never written; a dev node once showed exactly that, with the
 process alive, no restart and nothing logged. So an independent interval
 (`:watchdog`, every 5 seconds) checks when the last pass ran: after
-`ExchangeBuffer.stall_after_ms/1` without one (3 seconds by default, the
-retry back-off three times over) it logs the stall at error level and
+`ExchangeBuffer.stall_after_ms/1` without one (5 seconds by default: the
+largest of the watchdog interval, the retry back-off three times over and
+ten flush intervals) it logs the stall at error level and
 restarts the chain. Each pass cancels any other pending tick, so a
 restarted chain never runs beside a surviving one, and an unexpected
 message is logged rather than crashing the flusher. `ExecutionBuffer`
@@ -258,11 +259,12 @@ restarts drains whatever it finds in its table.
 
 === Retry and quarantine
 
-`RecordingRetry` classifies every insert failure for all four buffers:
+`RecordingRetry` classifies every insert failure for all five buffers:
 
 * *Known transient*: the pool is down, the checkout exited, or the server
-  answered with an SQLSTATE in the connection, transaction, resource or
-  operator-intervention classes. Rows stay in the table and retry forever.
+  answered with an SQLSTATE in the connection, transaction-rollback,
+  resource, operator-intervention, system-error or internal-error classes
+  (`08`, `40`, `53`, `57`, `58`, `XX`). Rows stay in the table and retry forever.
   The rows are fine; the outage will end.
 * *Poison*: the bytes themselves are the problem, so retrying identical
   bytes can never succeed. Either the server rejected them (a constraint
@@ -308,7 +310,8 @@ be counted.
 
 A buffer with the watermark holds its producers (`RecordingWatermark.hold/2`).
 A producer reads the table's size, and above `high_water_rows` it makes
-a blocking `GenServer.call(buffer, :await_capacity, :infinity)` that the
+a blocking `GenServer.call(buffer, {:await_capacity, tenant, reason},
+:infinity)` that the
 flusher answers after the drain pass that brings the table down to
 `low_water_rows` (`RecordingWatermark.await/5` and `release/2`, the
 flusher keeping the held producers in its state), or at once when it is
@@ -429,7 +432,7 @@ costs a `:pass` tenant nothing. The first shed row or refusal of a
 tenant in an outage is logged; when the database returns the totals are
 logged, raised as a system notification for the installation
 (`recording_outage`) and one per tenant that shed
-(`recording_outage:<tenant>`, linking to the tenant's Proxy Settings),
+(`recording_outage:<tenant>`, linking to the tenant's Settings tab),
 and reset. Those two writes run inline in the flusher that saw the
 database return. The setting itself must be readable while the
 database is away, which is why `SettingsCache` keeps its table through
@@ -517,8 +520,8 @@ decide it there.
 Forwarding is independent of the tee in every mode. Files live in a date
 tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the
 row references the path. An older period tree, which nothing writes any
-more, is still swept by retention so existing installations reclaim it. The storage root is `BODY_STORAGE_DIR`, or the
-application's `priv` directory when unset.
+more, is still swept by retention so existing installations reclaim it. The storage root is `BODY_STORAGE_DIR`, or
+`priv/body_storage` under the working directory when unset.
 
 The threshold itself is read from `:persistent_term`, cached there by
 `HttpProxyServer.init/1` so the hot path pays nothing for it, falling back
@@ -974,7 +977,7 @@ preview, the inline text and a spilled file all hold the redacted form
 and no size ceiling exempts them. A binary frame is stored as sent: the
 patterns are written for text. Masking is applied when a payload is
 shown, never when it is written: the messages tab's `prepare_row/2` and
-`fetch_message_payload/2` run `DataMasker.mask_body/2` over
+`fetch_payload/3` (`Live.Shared.WebSocketMessageLoader`) run `DataMasker.mask_body/2` over
 `payload_preview` and `payload_text` for every row it streams, expands or
 copies, and the MCP `search_websocket_messages` tool masks the preview it
 returns. The row's `is_masked` flag is never set by the recorder and is
@@ -1183,7 +1186,7 @@ under the actor's scope (`MaskingAccess.scope/2`; no actor reads masked),
 with a file-stored body masked through `Exporter.effective_body/3`. A
 file exported masked therefore previews as unchanged where its mask
 tokens stand for stored values, which is what applying it does. `TestsCompiler` is handed the stored values
-(`test_to_map/1`): the compiled matcher compares them with real requests.
+(`TestsLive.do_compile_tests/4`): the compiled matcher compares them with real requests.
 
 The web application reads tests through `:read` and masks at the edge.
 The editor's working copy is the masked form for a viewer whose scope is
@@ -1634,9 +1637,11 @@ A termination changes how the rest of the system treats the row:
 * The recording gates admit it. `recording_gate/2` consults the manual
   pause and the rate limits only for a completed exchange; a terminated
   one is written without either check and without incrementing a counter.
-  A matched Configuration step's `record_exchange: false` is the gate's
-  fourth verdict, `:pipeline_declined`, taken for a completed exchange
-  before the pause and the limits are asked, so no counter moves and
+  A matched Configuration step's `record_exchange: false` is a verdict
+  of its own, `:pipeline_declined`, taken for a completed exchange
+  before the pause and the limits are asked, as is `:empty_receive`, a
+  message source's receive that brought nothing under a schedule's
+  `record_source_calls: :messages` (`empty_receive?/2`), so no counter moves and
   nothing is counted as rate-limited passthrough; the `total_request`
   telemetry has already been emitted, so the exchange still counts as
   served. A terminated exchange is written whatever the step says.
@@ -1785,7 +1790,7 @@ as durable. The traffic tables are partitioned twice: `LIST` by tenant, then
 `d20260316`, `2026w11` or `m202603`. Anything but the weekly period, like
 the per-table retention values below, needs the `advanced_retention`
 licence (<<tenancy-and-auth>>); unlicensed, every tenant is weekly
-whatever the stored value says. `Partition.Naming` covers ten table
+whatever the stored value says. `Partition.Naming` covers twelve table
 types, from exchanges and WebSocket messages to connections and
 performance metrics. Partition bounds are expressed as UUIDv7 bounds where
 the key is the row id, generated deterministically by `Partition.UUIDv7`

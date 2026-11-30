@@ -322,9 +322,9 @@ A host only another node configures is a host on this one too.
 `PluginHosts.Cluster` monitors the scope (`:pg.monitor_scope/1`): when a
 manager on another node joins `{:host, key}` it asks that node, with an
 `:erpc` call of 1 second, what the host is (`PluginHosts.shared_entry/2`:
-its `name`, `tenant` slug, `protocol`, `written_routes` and `reload`,
-defaults filled in, and its `tenant_id`, marked `remote?`; never its command, paths or
-credentials), and keeps the answer in an ETS table by key and node,
+its `name`, `tenant` slug, `protocol`, `written_routes`, `reload` and
+`variables` (the names), defaults filled in, and its `tenant_id`, marked
+`remote?`; never its command, paths, credentials or values), and keeps the answer in an ETS table by key and node,
 asking again 2 seconds later when the node does not answer. When the
 manager leaves (the pool stopped), the row goes; members joining and
 leaving `{:pool, key}` change no row. Reading it is an ETS lookup in the
@@ -469,14 +469,15 @@ reloads every member in turn (`Pool.reload/1`): `Host.reload/1` sends a
 (type 8) of the same id, `{"ops": […]}` or `{"error": {"type",
 "message"}}` when it kept its old operations, and the Host keeps the new
 catalogue. A host may send a `catalogue` of id 0 on its own, which the
-Host takes the same way. A reload that has no answer within
+Host takes the same way; one that arrives before the hello is dropped,
+since the hello that follows carries the catalogue as it is then. A reload that has no answer within
 `:reload_timeout_ms` (60000) fails with `:timeout` and leaves the host
 running. Any other kind (Command) reloads by `Pool.rolling_restart/2`, a
 new process per member, and reads the catalogue again. The editor runs
 the reload off its LiveView (`start_async`, the plugin's `Editor`
 handing `handle_async` to `StepEditor`) and, when it succeeds, lists the
 operations it got back; `<prefix>-reload-status` says what happened. A
-host that reloads on its own (`PluginHosts.auto_reload?/2`: `reload:
+host that reloads on its own (`PluginHosts.auto_reload?/3`: `reload:
 :watch` on a kind that reloads in place) has no button but the note Auto
 reload is on (`<prefix>-auto-reload`), and the editor reads its catalogue
 again on every update and event and when the operation's select gets
@@ -554,8 +555,9 @@ deadline, limit on frames in flight and errors. A `messages` frame (type
 15, host to proxy, JSON, id 0, not answered) carries what a pushing source
 sends, `{"sink", …}`: the Host sends it to the process subscribed under
 that sink (`Host.subscribe/3`) as `{:plugin_host_messages, sink, frame}`,
-the frame decoded, and drops one for a sink nobody holds (logged at debug:
-the host takes its messages back when their hold lapses). A frame that is
+the frame decoded, and drops one for a sink nobody holds (messages logged
+as a warning, since the host takes them back only when their hold lapses;
+anything else, a `closed` after the sink's own close, at debug). A frame that is
 not a JSON object with a `sink` is a protocol violation, and the process
 is killed. The Host monitors each subscriber and forgets it when it ends
 or unsubscribes (`Host.unsubscribe/2`); when the OS process ends

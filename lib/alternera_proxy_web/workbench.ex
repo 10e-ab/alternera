@@ -1,11 +1,11 @@
 defmodule AlterneraProxyWeb.Workbench do
   @moduledoc """
-  The Workbench (a spike, `docs/WORKBENCH_DESIGN.md`): one place above
+  The Workbench (`docs/WORKBENCH_DESIGN.md`): one place above
   whatever page is showing where the user keeps what they are working on,
   as tabs. `AlterneraProxyWeb.WorkbenchLive` holds and draws them; this
   module is how the rest of the web layer reaches it.
 
-  Behind `AlterneraProxy.Features.workbench_enabled?/0`. Off, nothing
+  Behind `AlterneraProxy.Features.workbench_enabled?/0`, on by default. Off, nothing
   renders it and every page keeps its own dialogs.
 
   ## Opening an item

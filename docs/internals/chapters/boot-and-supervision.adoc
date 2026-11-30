@@ -24,11 +24,23 @@ Tables and state created here, in order:
   in `:persistent_term` (<<interception-seam>>). The proxy's supervisors ask
   those hooks for their children, so this comes before the tree, and a
   missing implementation stops the boot here.
+* `TrustedProxies.configure!/1` parses `:web_trusted_proxies` into
+  `:persistent_term`, `PluginRegistry.check_configured!/0` and
+  `check_build!/0` check the configured plugins, and
+  `Resources.Registry.check_configured!/0` and `check_build!/0` the
+  resource packages. Each raises on a bad value, so a malformed
+  `WEB_TRUSTED_PROXIES`, a misconfigured plugin or a plugin list that
+  differs from the one the build was compiled with stops the boot here.
+* `Pipelines.OutsideWork.init/0` puts the node's counters of step work
+  outside the BEAM in `:persistent_term`.
 * `Pipelines.Guards.load!/0` puts the modules that implement the Throttle
   and Circuit breaker gates, one per kind (`config :alternera_proxy,
   :guards`), in `:persistent_term`, after checking that each exports every
   callback its kind needs (<<guard-containers>>); a build without either
   stops the boot here.
+* `ReservedUpstreams.install/1` puts the host suffixes the installed
+  plugins claim in `:persistent_term`; two overlapping claims stop the
+  boot.
 * `InstanceIdentity.init/0` resolves this instance's stable id from
   `INSTANCE_ID`, falling back to `node()`. Anything that stamps rows with an
   instance id or scopes a sweep to one instance depends on it.
@@ -39,11 +51,17 @@ Tables and state created here, in order:
 * `ProxyHelpers.reset_draining_on_boot/0` clears a drain flag that would
   otherwise survive an in-VM restart.
 * Caches: `CertificateManager`, `Authenticator`, `VariableSubstitutor`,
-  `AuthHostMatcher`, `TestsStorage`, `TestMatcher`, `Pipelines`,
+  `AuthHostMatcher`, `SSL.CertificateVerifier` (the tenants' upstream CA
+  certificates), `TestsStorage`, `TestMatcher`, `Pipelines`,
   `RecordCache`, the pipeline store's tables
-  (`Pipelines.Store.Table`, `Store.Limits`), `SettingsCache`, `SiteCache`, plus the
-  Observatory `LiveOutput` table, the MCP `SessionStore` and the H1 TLS
-  connect-gate table (`H1Connection.init_tls_gate/0`).
+  (`Pipelines.Store.Table`, `Store.Limits`, the `Store.Flight` leader
+  index), the web search `ResultCache`, `SettingsCache`, `SiteCache`, plus the
+  Observatory `LiveOutput` table, the MCP `SessionStore`, the H1 TLS
+  connect-gate table (`H1Connection.init_tls_gate/0`), the
+  `StreamBuffer` watched-streams table, the `MetricsAccumulator` table
+  and the `RecordingTasks` in-flight counter. `RecordingOutage.init/0`
+  and `HostPattern.init_report_counter/0` put their counters in
+  `:persistent_term`.
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
   connection sweeper uses.
 * The SSRF allowlist saved on Admin → Allowed addresses is not read here either:
@@ -52,10 +70,11 @@ Tables and state created here, in order:
   behind it, reads it once into a
   `persistent_term` snapshot before the proxy listeners start. A failed
   read is logged and the node starts with the configured list alone until
-  the loader's next re-read.
+  the loader's next re-read. `SSL.TrustStore.Loader`, the child after
+  it, loads the roots upstream TLS dials trust.
 * Licensing is NOT decided here: the key lives in the database, so
-  `Licensing.Loader`, a child placed right after the repos and PubSub and
-  ahead of Oban, reads it (retrying for up to 30 seconds while the
+  `Licensing.Loader`, a child placed after the repos, PubSub and
+  `SSL.CertificateManager` and ahead of Oban, reads it (retrying for up to 30 seconds while the
   database is not ready), verifies it and then calls
   `Licensing.snapshot_features_at_boot/0`, which freezes licensing
   decisions once per node. In the Free edition (`ALTERNERA_PROXY_PRO` not
@@ -102,7 +121,7 @@ flowchart LR
 
     subgraph stores["2. Node-wide caches"]
         direction LR
-        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ MCL["Testing.<br/>MockConcurrency"] ~~~ SCR["Plugins.Script.<br/>Cache"] ~~~ PGG["Pipelines.Guards.<br/>Registry · Supervisor"] ~~~ SIT["Accounts.SignInThrottle"]
+        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ JWK["Proxy.JwksCache<br/>Proxy.IntrospectionCache"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ MCL["Testing.<br/>MockConcurrency"] ~~~ SCR["Plugins.Script.<br/>Cache"] ~~~ SIT["Accounts.SignInThrottle"]
     end
 
     subgraph proxy["3. Proxy.Supervisor"]
@@ -154,6 +173,10 @@ node would make another node close connections that are still open here.
 connect and the secure-ingress accept path reads the second after every
 client-certificate handshake. Both own their ETS tables, so they must exist
 before the listener can accept anything.
+
+`Proxy.JwksCache` and `Proxy.IntrospectionCache` follow them, also ahead
+of `Proxy.Supervisor`: the reverse door's JWT and introspection sign-in
+reads them.
 
 `SSL.EndpointCertificateReconciler` comes next and owns nothing the
 listener waits for. It returns `:ignore` from `init/1` unless this
@@ -228,9 +251,11 @@ the supervisor asks `PipelineHook` and `TestHook` for them at a fixed place
 in the order (<<interception-seam>>), so a crash of `Pipelines.Engine` restarts
 what follows it exactly as if the list named it. Each family's
 `runtime_children/0` starts after `PoolManager` (the engine, the compiled
-runtimes, then `Testing.TestsRuntime`) and `service_children/0` after
+runtimes, `Pipelines.OverLimitNotices` unless `:over_limit_notices` is
+false, then `Testing.TestsRuntime`) and `service_children/0` after
 `InternalAuth` (`Testing.AuthTokenCache`, then the pipeline store's writers,
-flights and sweeper).
+ring, read cache, flights and sweeper, `Pipelines.AsyncRuns` and
+`Pipelines.Triggers.Supervisor`).
 
 ifdef::env-github[]
 image::images/proxy-supervisor.svg[proxy supervisor]
@@ -241,11 +266,11 @@ ifndef::env-github[]
 flowchart TB
     subgraph PS["Proxy.Supervisor · rest_for_one"]
         direction LR
-        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>Pipelines.Engine<br/>pipeline and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>HeldBytesBudget<br/>HeldDiskBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · CallerLimits<br/>InternalAuth · AuthTokenCache<br/>Store writers · Store.Ring<br/>Store.ReadCache<br/>Store flights · Store.Sweeper<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
+        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>Pipelines.Engine<br/>pipeline and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>HeldBytesBudget<br/>HeldDiskBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · CallerLimits<br/>InternalAuth · AuthTokenCache<br/>Store writers · Store.Ring<br/>Store.ReadCache<br/>Store flights · Store.Sweeper<br/>AsyncRuns · Triggers.Supervisor<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
     end
     subgraph ISLAND["RecordingAndCleanupSupervisor · one_for_one"]
         direction LR
-        I1["StreamBuffer<br/>StreamBuffer.ClusterRelay"] ~~~ I2["ExecutionBuffer<br/>ExchangeBuffer<br/>WebSocket buffers<br/>TestExecutionBuffer"] ~~~ I3["StreamBufferMetrics<br/>PerformanceMetrics<br/>RecordingBufferDepth"] ~~~ I4["SocketMonitor<br/>PassthroughStatsCollector"] ~~~ I5["WebSocketRecorder<br/>SessionStatsSweeper<br/>SessionCleanupWorker"] ~~~ I6["ConnectionCleanupWorker<br/>TempFileCleanup"]
+        I1["StreamBuffer<br/>StreamBuffer.ClusterRelay"] ~~~ I2["ExecutionBuffer<br/>ExchangeBuffer<br/>WebSocket buffers<br/>TestExecutionBuffer"] ~~~ I3["StreamBufferMetrics<br/>PerformanceMetrics<br/>RecordingBufferDepth"] ~~~ I4["SocketMonitor<br/>PassthroughStatsCollector"] ~~~ I5["WebSocketRecorder<br/>SessionStatsSweeper<br/>SessionCleanupWorker"] ~~~ I6["ConnectionCleanupWorker<br/>TempFileCleanup<br/>RecordingDrainBarrier"]
     end
     PS -.->|"a crash in the island restarts one child; only an exhausted 30-in-10 s budget escalates into the row above"| ISLAND
 ....
@@ -295,7 +320,10 @@ Reading the children in start order:
   a restarted flight partition loses its flights, and their waiters run
   uncached. The sweeper's start removes
   the `tenants/*/cache` directories an earlier run left under the body
-  storage root (<<pipeline-store>>).
+  storage root (<<pipeline-store>>). `Pipelines.AsyncRuns` (the Async
+  steps' runs in flight) and `Pipelines.Triggers.Supervisor` (the trigger
+  engine) come after the sweeper, the trigger engine last because it
+  reads the ring's owners.
 . `ConnectionReaper` precedes `AcceptWorkerSupervisor` so accept workers can
   hand handler monitoring to it instead of blocking their own accept loops.
 . The upstream-side registries and supervisors precede the listener because
@@ -413,6 +441,11 @@ Its children:
 | `TempFileCleanup`
 | Removes orphaned streaming body files and the held-body spool files of
   an exchange process that died.
+
+| `RecordingDrainBarrier`
+| Last, so it stops first: its `terminate/2` waits for the unlinked
+  processes recording writes run on (counted in `RecordingTasks`) before
+  the buffers above it terminate and drain their tables.
 |===
 
 The membership contract is strict. A child belongs here only if the data
@@ -430,10 +463,11 @@ meant to mean "truly broken", never "the database is slow".
 
 === The reverse proxy
 
-`AlterneraProxy.ReverseProxy.Supervisor` is appended to the application
-children only when both gates hold: the installation flag
-`config :alternera_proxy, :reverse_proxy, enabled: true` and the boot
-licensing snapshot for `:reverse_proxy`. With the flag off no reverse
+`AlterneraProxy.ReverseProxy.Supervisor` runs only when two gates hold.
+It is appended to the application children when the installation flag
+`config :alternera_proxy, :reverse_proxy, enabled: true` is set, and its
+`init/1` returns `:ignore` unless the boot licensing snapshot has
+`:reverse_proxy`. With the flag off no reverse
 process starts and no reverse port is opened, whatever tenants have
 configured. Tenant-level and site-level gating are runtime concerns of the
 `SiteCache`, not of supervision.
@@ -457,12 +491,21 @@ Once `Supervisor.start_link/2` returns, `Application.start/2` runs a few
 tasks that need the tree but must not delay it. Each is a fire-and-forget
 `Task` unless noted.
 
+* `Accounts.SigningSecretCheck.run/0` reports a `TOKEN_SIGNING_SECRET`
+  that is too short.
 * Close WebSocket sessions that *this* instance's previous run left open.
   The sweep is scoped to this instance id, so booting here never closes
   another instance's live sessions; dead instances are handled by the
   cluster-wide `OrphanSweepWorker`.
 * Fail this instance's own Observatory runs left `:running` by the restart,
   using the boot timestamp captured earlier.
+* Queue the resource packages' tenant sweep (`Resources.TenantSweeper`)
+  in Oban, when a package is registered and the resource repo runs;
+  `sweep_resource_tenants_on_boot: false` turns it off in the test
+  environment.
+* `Pipelines.ExchangeCopyRefresh.run/0`, unless
+  `:refresh_exchange_copies_on_boot` is false, as it is in the test
+  environment.
 * Seed the local Observatory target, only when the Observatory is enabled.
   The test environment disables this: a boot-time task commits outside the
   ExUnit sandbox and would leak a row into the test database.

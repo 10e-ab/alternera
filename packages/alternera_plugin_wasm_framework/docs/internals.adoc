@@ -127,7 +127,8 @@ nothing reaches its mailbox later. A worker that stops on its own
 answers a trap whose message says only that the runtime stopped; its
 reason, which may hold what the guest held, is logged. A trap is
 `{:error, {:trap, message}}`;
-a store memory error when the guest grows is `:memory_limit`.
+a module whose initial memory alone is over the store's limit fails to
+instantiate, which is `:memory_limit`.
 
 [[wasm-framework-port]]
 === The port runtime
@@ -200,8 +201,9 @@ of the call's deadline (at most a second) and not at all past it, so the
 question never outlives the node's backstop. The host writes the result
 frame before it drops the
 instance, so the slot's reset happens while the node already has the
-answer. On Linux the process sets no core dumps and `PR_SET_PDEATHSIG`,
-so it dies with the node; it serves on a thread with a 64 MiB stack.
+answer. The process sets no core dumps and, on Linux,
+`PR_SET_PDEATHSIG`, so it dies with the node there; it serves on a
+thread with a 64 MiB stack.
 
 The protocol (`Runtime.Port.Protocol`, version 1) is one tag byte and
 little-endian fields. The node sends `H` hello, `L` load (digest,
@@ -225,7 +227,8 @@ killed in mid-call closes the port and the process reads end of file and
 exits. The pool starts `port_min` processes (default the slot limit)
 when warmed (the application warms it when the runtime is `Runtime.Port`
 at boot), grows on demand to `port_max` (four times `port_min`), closes
-idle ones past `port_min` after `port_idle_ms` (60,000), and replaces a
+idle ones past `port_min` (every idle one in a pool that was not
+warmed) after `port_idle_ms` (60,000), and replaces a
 process after `port_max_calls` calls (100,000) or when idle above
 `port_max_rss_mib` resident (512). Each new process says hello, whose
 protocol must match, and loads the shipped modules before it serves.
@@ -405,8 +408,8 @@ the To list `targets` (a body target is a whole body), `reads_body` and
 its direction's body, which Script works out from its Lua text and a
 language step cannot. There is no time setting: a call runs within the
 step's `time_left_ms` (10,000 ms when the context has none), less 200 ms
-so the guest is stopped before the runner stops the step; under 400 ms
-left, it gets half.
+so the guest is stopped before the runner stops the step; with 400 ms
+or less left, it gets half.
 
 The env the script reads is `own`, `mode` (`string` for a body, header or
 query target, `value` for a variable), `req` (lower-case headers, query,
@@ -714,7 +717,7 @@ why. The package runs the kit over its test guest, skipping the
 scenarios that need a program, which its own tests cover with the
 guest's fixed behaviours.
 
-Measured on an Apple M-series machine with the test guest (20,538
+Measured on an Apple M-series machine with the test guest (20,560
 bytes): compiling it takes about 16 ms; a call that returns a text takes
 288 µs at the median, 396 µs at the 90th percentile and 564 µs at the
 99th over 2,000 calls; a host call adds about 130 µs.

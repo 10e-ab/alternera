@@ -1,7 +1,7 @@
 [[tls]]
 == TLS and certificates
 
-The proxy handles six kinds of certificate material, and confusing them is
+The proxy handles seven kinds of certificate material, and confusing them is
 the most common source of misunderstanding about what "the certificate"
 means in a given context. Each has one resource, one job, and one place
 where it acts.
@@ -152,12 +152,14 @@ and `:destroy` (calling `CertificateManager` and `CaNotifications` through
 `Application.SSLNotifierEffects`, so the resource does not depend on them at compile
 time), reloading the settings cache, dropping the tenant's cached
 leaves and — on a delete — removing the CA directory from disk, then
-reconciling the warning. Both actions `require_atomic?`, and the
-activation's sibling deactivation runs through `Ash.bulk_update/4` with the
-`[:atomic]` strategy, so a change carrying hooks would either be skipped on
-the atomic path or, with `require_atomic? false`, break that bulk update; a
-notification is orthogonal to the strategy and is held until the
-transaction closes. The certificates page used to do this itself and the MCP
+reconciling the warning. `:deactivate` keeps the default `require_atomic?`,
+and the activation's sibling deactivation runs it through
+`Ash.bulk_update/4` with the `[:atomic]` strategy, so a change carrying
+hooks on it would either be skipped on the atomic path or, with
+`require_atomic? false`, break that bulk update; a notification is
+orthogonal to the strategy and is held until the transaction closes.
+`:destroy` does set `require_atomic? false`, for the refusal described
+below, and takes its cleanup from the same notifier. The certificates page used to do this itself and the MCP
 tools and the JSON:API routes did not do it at all, which left a
 deactivated CA in both caches, intercepting traffic it no longer had the
 right to intercept, and a deleted CA's key material on disk. The
@@ -404,9 +406,10 @@ quietly falling back to the system store. The anchors are cached per
 tenant in `:upstream_ca_certificate_cache` (public ETS, created by
 `Application.start/2`, `CertificateVerifier.init_cache/0`): a fresh dial
 reads the tenant's `UpstreamCaCertificate` rows, decodes them and keeps
-the result for 60 seconds, and a create, update or destroy of a row
-drops the tenant's entry after its transaction
-(`invalidate_ca_cache/1`). A failed read is logged and answered with the
+the result for 60 seconds, and a create or destroy of a row drops the
+tenant's entry after its transaction (`invalidate_ca_cache/1`); an update
+changes only the name and description, which are not cached, and leaves
+the entry alone. A failed read is logged and answered with the
 entry cached before, re-armed for five seconds, so a database problem
 keeps the anchors a tenant had; only a tenant with none cached lands in
 the same state as an empty trust store, and every dial for it fails
@@ -829,7 +832,10 @@ second is `bad_record_mac` raised by OTP itself in `wait_finished` with
 `{record_type_mismatch,21}`. That is a TLS 1.3 client such as
 curl/OpenSSL sending its rejection as a plaintext alert record, which OTP
 refuses unread at that stage. The same client over TLS 1.2 sends a
-readable `unknown_ca`. Each message says the type was inferred. Every
+readable `unknown_ca`. Each message says the type was inferred. Six alerts
+have a type of their own (`unknown_ca`, `bad_certificate`,
+`certificate_expired`, `protocol_version`, and `handshake_failure` and
+`insufficient_security`, both typed `:cipher_mismatch`). Every
 other alert stays `:unknown`, with a message that says whether the client
 sent it or the proxy raised it. The match is on OTP's free-text alert
 description, so a change to that text in a future OTP release turns these

@@ -23,7 +23,7 @@ the default, and what is still null is written (`:null`, the
 default) or dropped with its key (`:omit`, and then an object left
 empty is dropped too). `:in_place` puts the mapped list back at the
 `each` path; `:array` makes it the body. The result is encoded with
-`Jason.encode_to_iodata!/1`. Skips are `:not_json`, `:each_not_an_array`
+`JsonPath.encode!/1`, the SDK's own writer. Skips are `:not_json`, `:each_not_an_array`
 and, without `each`, `:not_an_object`; the summary is `%{items: n}` with
 `each` and `%{}` without.
 

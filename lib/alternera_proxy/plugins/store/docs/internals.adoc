@@ -44,9 +44,10 @@ too. Every other host refusal is the error type of the same name.
 A dry run (`dry_run?`) with no private store passes `dry_run?: true` to
 every write, which answers what the write would have done and writes
 nothing; the summary says `skipped: "dry_run"`. A get reads the store for
-real. A get answers an entry as `ResponseFill.plain/1` shows it: a
+real. A get answers an entry as `Store.Readable.plain/2` shows it: a
 cached response's body kept in a file is `nil`, its size in
-`"body_bytes"`, never the file's path. A get or a list from a secret store
+`"body_bytes"`, never the file's path. A get, a list or an update on a
+secret store
 (`Provisional.Store.secret?/2`) sets `secret_outputs: true` and marks
 each variable its To rows write with `Provisional.Store.secret_mark/0`
 in `header_vars`, so `Pipelines.StepVars` records them as

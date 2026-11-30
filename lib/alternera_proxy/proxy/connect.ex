@@ -1279,7 +1279,10 @@ defmodule AlterneraProxy.Proxy.Connect do
       active: false,
       packet: :raw,
       versions: [:"tlsv1.2", :"tlsv1.3"],
-      alpn_preferred_protocols: ["h2", "http/1.1"]
+      # Mocks are answered over HTTP/1.1 only, so the island offers just
+      # that, as the TLS leg's does (`SecureIngress`): negotiating `h2`
+      # and then answering HTTP/1.1 is a protocol violation.
+      alpn_preferred_protocols: ["http/1.1"]
     ]
 
     Logger.debug("SSL options configured for mocked #{host}, attempting SSL handshake with ALPN")
@@ -1293,51 +1296,18 @@ defmodule AlterneraProxy.Proxy.Connect do
         {:ok, ssl_socket} ->
           Logger.info("🔓 SSL handshake SUCCESS for MOCKED #{host}")
 
-          # Check which protocol was negotiated via ALPN
-          negotiated_protocol = :ssl.negotiated_protocol(ssl_socket)
+          # Set up for HTTP packet parsing
+          :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
 
-          Logger.info(
-            "[SSL MOCK] ALPN negotiated protocol for #{host}: #{inspect(negotiated_protocol)}"
+          # Handle all SSL requests as mocked - never connect to upstream
+          handle_fully_mocked_ssl_requests(
+            ssl_socket,
+            host,
+            port,
+            client_ip,
+            mock_mock_id,
+            auth_info
           )
-
-          case negotiated_protocol do
-            {:ok, "h2"} ->
-              # HTTP/2 was negotiated - mocked responses don't support HTTP/2 yet
-              # Fall back to HTTP/1.1 for mock responses
-              Logger.warning(
-                "[SSL MOCK] HTTP/2 requested but not supported for mocked responses, using HTTP/1.1"
-              )
-
-              # Set up for HTTP packet parsing
-              :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
-
-              # Handle all SSL requests as mocked - never connect to upstream
-              handle_fully_mocked_ssl_requests(
-                ssl_socket,
-                host,
-                port,
-                client_ip,
-                mock_mock_id,
-                auth_info
-              )
-
-            _ ->
-              # HTTP/1.1 or no ALPN - use HTTP/1.1 handler
-              Logger.info("[SSL MOCK] Using HTTP/1.1 handler for mocked #{host}")
-
-              # Set up for HTTP packet parsing
-              :ssl.setopts(ssl_socket, [{:packet, :http_bin}, {:active, false}])
-
-              # Handle all SSL requests as mocked - never connect to upstream
-              handle_fully_mocked_ssl_requests(
-                ssl_socket,
-                host,
-                port,
-                client_ip,
-                mock_mock_id,
-                auth_info
-              )
-          end
 
         {:error, reason} ->
           Logger.error("SSL handshake failed for mocked #{host}: #{inspect(reason)}")
@@ -1871,6 +1841,11 @@ defmodule AlterneraProxy.Proxy.Connect do
        ) do
     case parse_ssl_request(ssl_socket, client_ip) do
       {:ok, request_data} ->
+        # Each request is activity: without the touch
+        # `ConnectionTracker.cleanup_stale/0` kills a busy mocked tunnel
+        # 300 s after its `CONNECT`.
+        touch_connection_activity()
+
         Logger.info(
           "🎭 MOCKED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} (using mock ID: #{mock_mock_id})"
         )
