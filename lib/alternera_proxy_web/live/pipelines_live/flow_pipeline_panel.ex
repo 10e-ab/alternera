@@ -50,7 +50,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
   # When a body's JSON index is built (`Runner.json_index/2`).
   @body_index [
-    {"Auto — built by the first step that reads a JSON path", "auto"},
+    {"Auto — built when a step needs it for a JSON path", "auto"},
     {"Always — built before the first body step", "always"},
     {"Off — each JSON path read scans the body again", "off"}
   ]

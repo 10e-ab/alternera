@@ -446,10 +446,15 @@ the bodies may have changed, so `res.json` and `req.json` are `nil`, and
 a `json` table read before the call can no longer be returned as the
 body.
 
-A script that reads every record builds every table, as
-`json.decode` does: on a body kept in a file that runs into the step's
-memory limit, which a [script per record](#a-script-per-record) does
-not.
+An array of 4,096 elements or more builds only the elements the script
+reads: `res.json[2].id` on a body of a million records builds one record,
+and `#res.json` comes from the index without building any. Writing into
+the array (`res.json[n] = …` for an element not read yet, a new key,
+`table.insert`, `table.remove`), `pairs`, `ipairs` and the other table
+functions build all of it, keeping the elements already read. A script
+that reads every record builds every table, as `json.decode` does: on a
+body kept in a file that runs into the step's memory limit, which a
+[script per record](#a-script-per-record) does not.
 
 `tonumber` returns an integer for integer text (`tonumber("42")` is `42`,
 and `json.encode` writes `42`), as Lua 5.3 does; decimal and exponent
@@ -853,10 +858,16 @@ A script stopped by its time fails with `timeout`; one stopped by the
 memory limit or by a runtime error (reported with its line, `line 3:
 …`) fails with `script_error`; a result its target cannot take fails
 with `invalid_result`, with the message above. Before it starts, a
-script reserves ten times the size of what it takes in (bodies,
-variables, step outputs), at least 8 MiB, against the proxy's
-[memory bound](pipelines.md#body-size); when the proxy has no room for
-that within a second the script does not run and fails with
+script that takes in more than 64 KiB (bodies, variables, step outputs)
+reserves a multiple of it against the proxy's
+[memory bound](pipelines.md#body-size): 6 times for one that keeps the
+body text, 22 for one that decodes it (`json.decode`, `xml`,
+`req.json`, `res.json`), 52 for one that runs it through `upper`,
+`lower`, `reverse` or a `gsub` with a function. A body read through
+`req.json` or `res.json` from its file counts its index and at most
+1 MiB, and a [script per record](#a-script-per-record) over a file a
+fixed working set. When the proxy has no room for that within half the
+step's time (10 seconds at most) the script does not run and fails with
 `memory_limit` (503 with a `Retry-After` for a request, 502 for a
 response), and when it could never fit, with `body_too_large`. The step's
 [On failure](pipelines.md#when-a-step-fails) decides what follows; its

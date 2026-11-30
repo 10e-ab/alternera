@@ -261,7 +261,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
       assert {"Retry-After", "2"} in answer.headers
     end
 
-    test "memory_limit keeps 503, a claim the budget refused for its load, with Retry-After" do
+    test "memory_limit keeps 503 and 502, a claim the budget refused for its load" do
       error = Error.new("memory_limit", "x", status: 503, retry_after_ms: 2_000)
       assert ErrorAnswer.status(error) == 503
 
@@ -269,9 +269,12 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
       assert answer.status == 503
       assert {"Retry-After", "2"} in answer.headers
 
+      # A response step's claim refused: the response's answer.
+      assert ErrorAnswer.status(Error.new("memory_limit", "x", status: 502)) == 502
+
       # Stopped at its own memory limit: the pipeline's failure.
       assert ErrorAnswer.status(Error.new("memory_limit", "x")) == 500
-      assert ErrorAnswer.status(Error.new("memory_limit", "x", status: 502)) == 500
+      assert ErrorAnswer.status(Error.new("memory_limit", "x", status: 413)) == 500
     end
   end
 

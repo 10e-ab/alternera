@@ -480,6 +480,38 @@ defmodule AlterneraProxy.Plugin.JsonDoc do
     end)
   end
 
+  @doc """
+  The number of elements of the array, or members of the object, that
+  starts at `start`, as its index entry records them; nil for a value
+  too small to have an entry (under `JsonIndex`'s `min_entry_bytes`),
+  whose children a reader counts by walking it.
+  """
+  @spec children(t(), non_neg_integer()) :: non_neg_integer() | nil
+  def children(%__MODULE__{index: index}, start) do
+    case JsonIndex.entry(index, start) do
+      {_stop, children, _at, _checkpoints} -> children
+      nil -> nil
+    end
+  end
+
+  @doc """
+  The `{start, length}` of element `i` (from 0) of the array that starts
+  at `start`, found from the nearest checkpoint, or `:error` past its
+  last element.
+  """
+  @spec element(t(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, {non_neg_integer(), non_neg_integer()}} | :error
+  def element(%__MODULE__{} = doc, start, i) when is_integer(i) and i >= 0 do
+    with_reader(doc, fn reader ->
+      {?[, array, reader} = next(reader, start)
+
+      case element_at(doc, reader, array, Integer.to_string(i)) do
+        {:ok, first, stop} -> {:ok, {first, stop - first}}
+        :error -> :error
+      end
+    end)
+  end
+
   defp fold_elements_from(doc, reader, from, acc, fun) do
     case next(reader, from) do
       {?], _pos, _reader} ->

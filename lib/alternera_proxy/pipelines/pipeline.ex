@@ -869,7 +869,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       default "auto"
       public? true
 
-      description "When the request body's JSON index is built, which every JSON path read of the exchange then shares, so a large body is parsed once: auto (default) at the first step that reads a JSON path of it; always before the first request body step, whether a step reads the body or not; off never kept, each read scanning the body on its own. When several matched pipelines set it, always wins over off, and off over auto. Each execution records the value the exchange ran with and whether an index was built."
+      description "When the request body's JSON index is built, which every JSON path read of the exchange then shares, so a large body is parsed once: auto (default) at the first step that reads a JSON path of a large body or writes one of any body; always before the first request body step, whether a step reads the body or not; off never kept, each read scanning the body on its own and a write editing through one it drops. When several matched pipelines set it, always wins over off, and off over auto. Each execution records the value the exchange ran with and whether an index was built."
     end
 
     attribute :response_body_index, :string do

@@ -243,6 +243,29 @@ defmodule AlterneraProxy.Plugin.JsonDocTest do
     assert JsonDoc.fetch(doc, ["items", "777", "id"]) == {:ok, 777}
   end
 
+  test "children/2 and element/3 count an array and find its elements by checkpoint" do
+    text = "[" <> Enum.map_join(0..99, ", ", &~s({"n": #{&1}})) <> "]"
+    {:ok, doc} = JsonDoc.open(text, min_entry_bytes: 64, checkpoint_every: 8)
+    {:ok, {root, _length}} = JsonDoc.locate(doc, [])
+
+    assert JsonDoc.children(doc, root) == 100
+
+    for i <- [0, 7, 8, 9, 63, 99] do
+      assert {:ok, {start, length}} = JsonDoc.element(doc, root, i)
+      assert JsonDoc.bytes(doc, start, length) == ~s({"n": #{i}})
+    end
+
+    assert JsonDoc.element(doc, root, 100) == :error
+
+    # A value too small for an entry has no count; its elements are still
+    # found by walking it.
+    {:ok, small} = JsonDoc.open(~s([1, [2, 3]]))
+    {:ok, {start, _length}} = JsonDoc.locate(small, [])
+    assert JsonDoc.children(small, start) == nil
+    assert {:ok, span} = JsonDoc.element(small, start, 1)
+    assert JsonDoc.bytes(small, elem(span, 0), elem(span, 1)) == "[2, 3]"
+  end
+
   test "a body spooled to a file is read by position", %{tmp_dir: dir} do
     items = for i <- 0..19_999, do: %{"id" => i, "name" => "item #{i}"}
     text = Jason.encode!(%{"head" => %{"n" => 1}, "items" => items, "tail" => true})

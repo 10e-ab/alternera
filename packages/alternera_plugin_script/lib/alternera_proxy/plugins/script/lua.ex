@@ -227,6 +227,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # `[{key, span}]`, an array's element spans, by table, so the diff walks
   # no level a second time (`level_spans/2`).
   @level_spans :json_level_spans
+  # The large arrays of a document built an element at a time
+  # (`partial_index/4`): by table, `{side, start, length, count}` and the
+  # elements built so far by index.
+  @partial :json_partial
   @roots :json_roots
   @validated :json_validated
   # Whether what the call returns is written to its own whole body, the
@@ -422,6 +426,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       |> then(&:luerl.put_private(@docs, %{}, &1))
       |> then(&:luerl.put_private(@origins, %{}, &1))
       |> then(&:luerl.put_private(@level_spans, %{}, &1))
+      |> then(&:luerl.put_private(@partial, %{}, &1))
       |> then(&:luerl.put_private(@roots, %{}, &1))
       |> then(&:luerl.put_private(@validated, [], &1))
       |> then(&:luerl.put_private(@batches, %{parents: %{}, of: %{}}, &1))
@@ -1723,6 +1728,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     |> then(&:luerl.put_private(@docs, %{}, &1))
     |> then(&:luerl.put_private(@origins, %{}, &1))
     |> then(&:luerl.put_private(@level_spans, %{}, &1))
+    |> then(&:luerl.put_private(@partial, %{}, &1))
     |> then(&:luerl.put_private(@roots, %{}, &1))
     |> then(&:luerl.put_private(@validated, [], &1))
     |> then(&:luerl.put_private(@body_target, false, &1))
@@ -1802,7 +1808,9 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # Where a table built from a document's text came from: `{side, start,
   # length, how}`, `how` `:level` for one built a level at a time from the
   # document (`doc_level/4`), `:text` for one built from its text read
-  # whole; nil for any other table.
+  # whole, `:partial` for a large array built an element at a time
+  # (`partial_index/4`), whose elements built so far are
+  # `partial_elements/2`; nil for any other table.
   @spec origin(tuple(), tuple()) ::
           {:req | :res, non_neg_integer(), non_neg_integer(), atom()} | nil
   def origin(st, tref), do: Map.get(:luerl.get_private(@origins, st) || %{}, tref)
@@ -2489,7 +2497,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         end
 
       _lazy ->
-        st
+        materialise_partial(tref, st)
     end
   end
 
@@ -2660,7 +2668,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   # `fold_elements/4`): its scalars as values, each object or array under
   # it a lazy table over its span, whatever its size, so nothing below is
   # read until it is touched.
-  defp doc_level(tref, doc, {side, start}, st) do
+  defp doc_level(tref, doc, {side, start}, st, built \\ %{}) do
     markers = :luerl.get_private(@markers, st)
 
     {st, added, shared, found} =
@@ -2675,7 +2683,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
           :array ->
             spans = doc |> JsonDoc.fold_elements(start, [], &[&1 | &2]) |> :lists.reverse()
-            {st, added, shared} = build_doc_array(tref, doc, side, spans, acc, markers)
+            {st, added, shared} = build_doc_array(tref, doc, side, spans, acc, markers, built)
             {st, added, shared, spans}
         end
       end)
@@ -2688,9 +2696,20 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     |> then(&add_lazy(added, &1))
   end
 
-  defp build_doc_array(tref, doc, side, spans, acc, markers) do
-    {values, {st, added, shared}} =
-      Enum.map_reduce(spans, acc, &doc_value(doc, side, &1, &2, markers))
+  # An element a large array already built (`partial_index/4`) is kept:
+  # the script may hold it, or have changed it.
+  defp build_doc_array(tref, doc, side, spans, acc, markers, built) do
+    {values, {{st, added, shared}, _i}} =
+      Enum.map_reduce(spans, {acc, 1}, fn span, {acc, i} ->
+        case Map.fetch(built, i) do
+          :error ->
+            {value, acc} = doc_value(doc, side, span, acc, markers)
+            {value, {acc, i + 1}}
+
+          {:ok, value} ->
+            {value, {acc, i + 1}}
+        end
+      end)
 
     array = :array.from_list([nil | values], nil)
     table = table(a: array, d: :ttdict.new(), meta: markers.array_mt)
@@ -2775,11 +2794,22 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   @doc false
   def lua_lazy_index([{:tref, _index} = tref, key | _rest], st) do
-    if lazy?(tref, st) do
-      st = materialise(tref, st)
-      {[:luerl_heap.raw_get_table_key(tref, key, st)], st}
-    else
-      {[nil], st}
+    cond do
+      partial = partial_of(tref, st) ->
+        partial_index(tref, partial, key, st)
+
+      lazy?(tref, st) ->
+        case start_partial(tref, st) do
+          {:ok, partial, st} ->
+            partial_index(tref, partial, key, st)
+
+          :whole ->
+            st = materialise(tref, st)
+            {[:luerl_heap.raw_get_table_key(tref, key, st)], st}
+        end
+
+      true ->
+        {[nil], st}
     end
   end
 
@@ -2798,8 +2828,14 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   @doc false
   def lua_lazy_len([{:tref, _index} = tref | _rest], st) do
-    st = materialise(tref, st)
-    {[:luerl_lib_table.raw_length(tref, st)], st}
+    case partial_of(tref, st) || partial_len(tref, st) do
+      {_side, _start, _length, count} ->
+        {[count], st}
+
+      nil ->
+        st = materialise(tref, st)
+        {[:luerl_lib_table.raw_length(tref, st)], st}
+    end
   end
 
   @doc false
@@ -2811,6 +2847,121 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     do: {[{:erl_mfa, :luerl_lib_basic, :ipairs_next, :undefined}, tref, 0], materialise(tref, st)}
 
   defp lazy?(tref, st), do: is_map_key(:luerl.get_private(@lazy, st), tref)
+
+  # An array of a document with at least this many elements is built an
+  # element at a time as the script reads them. Building every element's
+  # lazy table costs some 250 bytes of heap each, so reading one record of
+  # a body of 400,000 took some 100 MB and passed the step's limit, which
+  # is sized from the document's index, not from its records. Its length
+  # comes from the index; a write, `pairs`, `ipairs` and the table
+  # functions build it whole, keeping the elements already built. A
+  # smaller array is built whole on its first touch, which costs less than
+  # finding its elements one by one.
+  #
+  # The elements built are kept beside the table, not in its array part,
+  # which stays empty: every read goes through `__index` and every write
+  # through `__newindex`, so an assignment to an element read before
+  # (`res.json[2] = nil`) builds the array whole first rather than
+  # changing a table the document no longer describes.
+  @partial_min_elements 4_096
+
+  defp partial_of(tref, st) do
+    case Map.get(:luerl.get_private(@partial, st) || %{}, tref) do
+      {side, start, length, count, _built} -> {side, start, length, count}
+      nil -> nil
+    end
+  end
+
+  @doc false
+  # The elements a large array built an element at a time has built, by
+  # index from 1: `%{}` for any other table.
+  @spec partial_elements(tuple(), tuple()) :: %{pos_integer() => term()}
+  def partial_elements(st, tref) do
+    case Map.get(:luerl.get_private(@partial, st) || %{}, tref) do
+      {_side, _start, _length, _count, built} -> built
+      nil -> %{}
+    end
+  end
+
+  # A lazy table over a large array of a document, turned into one built
+  # an element at a time, its array part empty; `:whole` for any other.
+  defp start_partial(tref, st) do
+    case large_array(tref, st) do
+      {side, start, length, count} = partial ->
+        lazy = :luerl.get_private(@lazy, st)
+        st = :luerl.put_private(@lazy, Map.delete(lazy, tref), st)
+        all = :luerl.get_private(@partial, st) || %{}
+
+        st =
+          :luerl.put_private(@partial, Map.put(all, tref, {side, start, length, count, %{}}), st)
+
+        {:ok, partial, put_origin(st, tref, {side, start, length, :partial})}
+
+      nil ->
+        :whole
+    end
+  end
+
+  # `#` of a lazy table over a large array: its count, nothing built.
+  defp partial_len(tref, st), do: if(lazy?(tref, st), do: large_array(tref, st))
+
+  defp large_array(tref, st) do
+    with {:doc, side, start, length} <- Map.get(:luerl.get_private(@lazy, st), tref),
+         doc = doc_of(side, st),
+         count when is_integer(count) and count >= @partial_min_elements <-
+           JsonDoc.children(doc, start),
+         :array <- JsonDoc.kind(doc, start) do
+      {side, start, length, count}
+    else
+      _small -> nil
+    end
+  end
+
+  # Element `key` of a large array, built on its own: a scalar as it is,
+  # an object or array as a lazy table over its span. Any other key is
+  # nil, as an array of JSON has no other.
+  defp partial_index(tref, {side, start, _length, count}, key, st) do
+    with {:ok, i} <- element_index(key, count),
+         :error <- Map.fetch(partial_elements(st, tref), i) do
+      doc = doc_of(side, st)
+      markers = :luerl.get_private(@markers, st)
+      {:ok, span} = JsonDoc.element(doc, start, i - 1)
+      acc = {st, [], shared_of(st)}
+      {value, {st, added, shared}} = doc_value(doc, side, span, acc, markers)
+      st = add_lazy(added, put_shared(st, shared))
+      all = :luerl.get_private(@partial, st)
+      {side, start, length, count, built} = Map.fetch!(all, tref)
+      entry = {side, start, length, count, Map.put(built, i, value)}
+      {[value], :luerl.put_private(@partial, Map.put(all, tref, entry), st)}
+    else
+      {:ok, value} -> {[value], st}
+      :none -> {[nil], st}
+    end
+  end
+
+  defp element_index(key, count) when is_integer(key) and key >= 1 and key <= count,
+    do: {:ok, key}
+
+  defp element_index(key, count) when is_float(key) and key == trunc(key),
+    do: element_index(trunc(key), count)
+
+  defp element_index(_key, _count), do: :none
+
+  # A large array built an element at a time, built whole: every element
+  # not yet built as a lazy table over its span (`doc_level/4`).
+  defp materialise_partial(tref, st) do
+    case partial_of(tref, st) do
+      {side, start, length, _count} ->
+        built = partial_elements(st, tref)
+        all = :luerl.get_private(@partial, st)
+        st = :luerl.put_private(@partial, Map.delete(all, tref), st)
+        st = put_origin(st, tref, {side, start, length, :level})
+        doc_level(tref, doc_of(side, st), {side, start}, st, built)
+
+      nil ->
+        st
+    end
+  end
 
   # The functions that read a table's own entries or its metatable without
   # the hooks build the level of a lazy first argument before they run
@@ -2860,7 +3011,8 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   @doc false
   def lua_lazy_deep(original, args, st) do
     st =
-      if map_size(:luerl.get_private(@lazy, st)) == 0 do
+      if map_size(:luerl.get_private(@lazy, st)) == 0 and
+           map_size(:luerl.get_private(@partial, st) || %{}) == 0 do
         st
       else
         {st, _seen} = Enum.reduce(args, {st, MapSet.new()}, &materialise_deep/2)
@@ -2875,6 +3027,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       {st, seen}
     else
       seen = MapSet.put(seen, tref)
+      st = materialise_partial(tref, st)
 
       case materialise_all(tref, st) do
         {:built, st} ->
@@ -3033,6 +3186,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       markers: markers,
       orders: :luerl.get_private(@order, st),
       lazy: :luerl.get_private(@lazy, st) || %{},
+      partial: :luerl.get_private(@partial, st) || %{},
       budget: budget
     }
   end
@@ -3065,6 +3219,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         json = lazy_term(entry_text(Map.fetch!(ctx.lazy, tref), ctx.st))
         {json, spend(budget, text_bytes(json, 0), ctx)}
 
+      is_map_key(ctx.partial, tref) ->
+        values = partial_values(Map.fetch!(ctx.partial, tref), ctx.st)
+        Enum.map_reduce(values, budget, &decode(&1, ctx, depth + 1, &2))
+
       true ->
         case table_entries(tref, ctx) do
           {:array, values} ->
@@ -3086,6 +3244,11 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     end
   end
 
+  defp decode({:json_text, text}, ctx, _depth, budget) do
+    json = lazy_term(text)
+    {json, spend(budget, text_bytes(json, 0), ctx)}
+  end
+
   defp decode(value, _ctx, _depth, _budget) do
     kind =
       case elem(value, 0) do
@@ -3095,6 +3258,28 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       end
 
     raise ArgumentError, "#{kind} cannot be written as JSON"
+  end
+
+  # A large array built an element at a time, as its values in order: an
+  # element built as the table or value the array holds, one never read as
+  # `{:json_text, text}`, its text, written and read as an untouched
+  # table's is. The array's text is read once.
+  defp partial_values({side, start, length, _count, built}, st) do
+    doc = doc_of(side, st)
+    text = JsonDoc.bytes(doc, start, length)
+
+    doc
+    |> JsonDoc.fold_elements(start, {[], 1}, fn {at, size}, {acc, i} ->
+      value =
+        case Map.fetch(built, i) do
+          :error -> {:json_text, binary_part(text, at - start, size)}
+          {:ok, value} -> value
+        end
+
+      {[value | acc], i + 1}
+    end)
+    |> elem(0)
+    |> :lists.reverse()
   end
 
   # A table as JSON reads it: an array's values, 1..n, or an object's
@@ -3203,6 +3388,10 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
         {acc, bytes} = lazy_text(entry_text(Map.fetch!(ctx.lazy, tref), ctx.st), acc)
         {acc, spend(budget, bytes, ctx)}
 
+      is_map_key(ctx.partial, tref) ->
+        values = partial_values(Map.fetch!(ctx.partial, tref), ctx.st)
+        write_values(values, ctx, depth + 1, budget, <<acc::binary, ?[>>)
+
       true ->
         case table_entries(tref, ctx) do
           {:array, values} ->
@@ -3212,6 +3401,11 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
             write_entries(entries, ctx, depth + 1, budget, <<acc::binary, ?{>>)
         end
     end
+  end
+
+  defp write_lua({:json_text, text}, ctx, _depth, budget, acc) do
+    {acc, bytes} = lazy_text(text, acc)
+    {acc, spend(budget, bytes, ctx)}
   end
 
   defp write_lua(value, ctx, depth, budget, _acc), do: decode(value, ctx, depth, budget)
