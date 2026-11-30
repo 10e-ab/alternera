@@ -1348,14 +1348,41 @@ conditions of both live in `Search.CallerConditions`.
 
 `http_exchanges.environment_id` and `pipeline_executions.environment_id`
 name the `Testing.Environment` the request ran in.
-`Proxy.RequestEnvironment.resolve/2` takes the row's `proxy_user_id` and
-`reverse_site_id` and answers the proxy user's `environment_id` if it has
-one, else the site's, else nil; nil too without the `environments`
-licence, whatever is stored. A proxy user wins so that a tester's account
-reaches its environment through any hostname, on either door.
+`Proxy.RequestEnvironment.resolve/2` takes a proxy user id and a reverse
+site id and answers the proxy user's `environment_id` if it has one, else
+the site's, else nil; nil too without the `environments` licence,
+whatever is stored. A proxy user wins so that a tester's account reaches
+its environment through any hostname, on either door.
+
+Both doors put it on the request's `auth_info` after sign-in, in the same
+place they put the usage plan (`H1PoolForwarder`'s `limited_request/3`,
+`H2HolderCodec`'s `limited_stream/6`, per stream):
+`RequestEnvironment.put/2` sets `environment_id` on every request, nil
+included. `H1PoolForwarder`'s loop drops it before reading the next head
+of a keep-alive connection (`RequestEnvironment.forget/1`), so a request
+refused before `put/2` is not recorded in the last one's; an HTTP/2
+stream's is on its own `auth_info`, never the connection's. A Request
+step's call keeps its caller's: `OutboundCall.context_fields/1` passes
+the exchange's environment and `ForwardCall` puts it on the call's
+`auth_info` with `inherited_environment: true`, which `put/2` and
+`forget/1` leave alone, so the call runs in the caller's environment
+whichever proxy user it is made as. A trigger's call carries none, so it
+runs and is recorded in no environment. An auth profile's token fetch
+runs in the environment whose token it fetches, the
+`token_fetch.environment_id` `Proxy.InternalAuth` puts on its
+`auth_info`.
+
+The pipeline reads it from the request's `auth_info`
+(`TenantVars.environment/1`, <<interception>>). The codecs pass it to the
+recording as `environment` in the recording context
+(`RequestEnvironment.fetch/1`, `{:ok, id}` once set), and
+`Streaming.Recording` puts it on the prepared request.
 `HttpExchangeRecorder.route_exchange/5`, which every exchange row passes
-through, stamps it on the database row and the broadcast map, and the
-execution rows copy it with the caller (`PipelineHook.exchange_outcome/1`).
+through, stamps that value on the database row and the broadcast map; a
+row whose context does not carry one (a request refused before sign-in,
+the CONNECT path) is resolved there from its `proxy_user_id` and
+`reverse_site_id`. The execution rows copy it with the caller
+(`PipelineHook.exchange_outcome/1`).
 
 Both ids are read with one SQL query each and cached in a `TtlCache`
 (`:proxy_request_environment_cache`) for `auth_cache_ttl_ms`, keyed
@@ -1371,9 +1398,8 @@ The migration adds the foreign keys by hand (`ON DELETE SET NULL`), and
 `Accounts.Validations.EnvironmentInTenant` refuses another tenant's
 environment with a SQL lookup. The traffic columns are soft references
 with no index, like `reverse_site_id`: a deleted environment's id stays on
-the rows. For now the environment decides nothing else about the request:
-pipelines read the global variables (`TenantVars.environment/1` answers
-nil) and run one revision.
+the rows. The environment decides the request's variables and nothing
+else yet: every environment runs one revision.
 
 `CallerLimits.Fields` writes what a check found in the shape of the IETF
 draft's `RateLimit-Policy` and `RateLimit` fields, a `"rate"` and a

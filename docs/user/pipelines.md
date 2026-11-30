@@ -1318,8 +1318,14 @@ not define is saved with a warning, since an imported pipeline arrives
 before its variables (the editor lists such names above its form); when
 the step runs it fails with `unresolved_variable` ("variable {{NAME}}
 is not defined") and nothing is sent in its place, as with a secret that
-can no longer be decrypted. Pipelines read the tenant's global
-variables: environments do not apply to them.
+can no longer be decrypted. Pipelines read the tenant's variables in the
+[environment](variables-and-auth-profiles.md#environments) their request
+runs in, an environment's value over the global one; a schedule's or a
+consumer's run reads the global ones. The save check looks at every
+environment: a reference of the wrong kind in any of them is refused,
+and a name Global does not define but some environment does is saved
+with a warning naming those environments, since a request in no
+environment or in another one fails to resolve it.
 
 The settings that take references:
 

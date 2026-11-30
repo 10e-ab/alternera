@@ -36,6 +36,13 @@ defmodule Alternera.Pipelines.Hooks do
   def variable_names(tenant_id, environment_id),
     do: impl().variable_names(tenant_id, environment_id)
 
+  @doc "`Testing.VariableSubstitutor.variable_names_everywhere/1`: names only, no value read."
+  @callback variable_names_everywhere(tenant_id :: String.t() | nil) ::
+              [%{environment: String.t() | nil, plain: [String.t()], secret: [String.t()]}]
+
+  @doc "See `c:variable_names_everywhere/1`."
+  def variable_names_everywhere(tenant_id), do: impl().variable_names_everywhere(tenant_id)
+
   @doc "`Testing.VariableSubstitutor.invalidate_cache/1`."
   @callback invalidate_variable_cache(tenant_id :: String.t() | nil) :: term()
 

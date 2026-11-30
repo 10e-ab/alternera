@@ -115,7 +115,13 @@ defmodule Alternera.Plugins.PluginHost do
   # `reveal: true` (`Plugin.Secret.reveal/3`), which wraps it.
   @impl true
   def reveal_secret(name, context) do
-    case TenantVars.secret_value(name, WireSecrets.scope(Map.get(context, :tenant_id))) do
+    scope =
+      case Map.get(context, :tenant_id) do
+        nil -> nil
+        tenant_id -> TenantVars.scope(tenant_id, TenantVars.context_environment(context))
+      end
+
+    case TenantVars.secret_value(name, scope) do
       {:ok, value} -> {:ok, value}
       :unknown -> {:error, "variable {{secret.#{name}}} is not defined"}
       {:error, message} -> {:error, message}

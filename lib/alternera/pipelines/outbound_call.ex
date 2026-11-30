@@ -16,6 +16,7 @@ defmodule Alternera.Pipelines.OutboundCall do
   require Logger
 
   alias Alternera.Pipelines.SecretParts
+  alias Alternera.Pipelines.TenantVars
   alias Alternera.Plugin.CallAdapter
   alias Alternera.Proxy.CallerAssertion
   alias Alternera.Proxy.ForwardCall
@@ -28,8 +29,8 @@ defmodule Alternera.Pipelines.OutboundCall do
   the trace the call joins, the secret token its stamped references resolve
   with, the auth-profile token fetch the exchange is (so a call does not wait
   on its own token), the signed-in caller the call is made for, and the
-  call's depth, and whether the exchange is a release preview, whose calls
-  are previews too.
+  call's depth, the environment the exchange runs in, and whether the
+  exchange is a release preview, whose calls are previews too.
   """
   @spec context_fields(map()) :: map()
   def context_fields(context) do
@@ -46,6 +47,9 @@ defmodule Alternera.Pipelines.OutboundCall do
       secret_token: request_string(request, :secret_token),
       token_fetch: token_fetch(request),
       on_behalf_of: CallerAssertion.on_behalf_of(Map.get(request, :auth_info)),
+      # The call runs in the exchange's environment, whichever proxy user it
+      # is made as (`Proxy.RequestEnvironment.put/2`).
+      environment_id: TenantVars.environment(request),
       depth: Map.get(context, :call_depth, 0) + 1,
       # A preview request's call is a preview too: it reaches the stored
       # pipelines, as the request's Call steps do, not the released ones.

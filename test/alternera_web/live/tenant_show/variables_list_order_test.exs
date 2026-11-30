@@ -1,9 +1,8 @@
 defmodule AlterneraWeb.TenantShow.VariablesListOrderTest do
   @moduledoc """
-  The environment selector and both variable lists on the Variables tab
-  issued no `sort`, so rows could change page between visits. Environments
-  come in the tenant's order (`position`; a new one goes last), variables
-  by key.
+  The Variables tab's environments and variables issued no `sort`, so rows
+  could change page between visits. The environment columns come in the
+  tenant's order (`position`; a new one goes last), the rows by key.
   """
 
   use AlterneraWeb.ConnCase, async: true
@@ -60,12 +59,12 @@ defmodule AlterneraWeb.TenantShow.VariablesListOrderTest do
     Enum.each(keys, &create_global(tenant, &1))
 
     conn = log_in_user(conn, admin)
-    {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+    table = view |> element("#variables-table") |> render()
 
-    # Created Zulu, Alpha, Mike: that is their order, not the alphabet's.
-    assert positions(html, envs) == Enum.sort(positions(html, envs))
+    # Created Zulu, Alpha, Mike: that is their column order, not the alphabet's.
+    assert positions(table, envs) == Enum.sort(positions(table, envs))
 
-    global_table = html |> String.split("global-variables-table") |> List.last()
-    assert positions(global_table, Enum.sort(keys)) == Enum.sort(positions(global_table, keys))
+    assert positions(table, Enum.sort(keys)) == Enum.sort(positions(table, keys))
   end
 end

@@ -683,7 +683,7 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     # The environment the request ran in (`RequestEnvironment`), stamped
     # here so every row the three commit paths write carries it; the
     # execution rows copy it from the exchange.
-    {db_record, exchange} = stamp_environment(db_record, exchange)
+    {db_record, exchange} = stamp_environment(db_record, exchange, prepared_request)
 
     # Built once and threaded into BOTH routes: the buffer broadcasts from it
     # after the flush, and the direct path broadcasts from it inline. They are
@@ -707,11 +707,23 @@ defmodule Alternera.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp stamp_environment(db_record, exchange) do
-    case RequestEnvironment.resolve(
-           Map.get(exchange, :proxy_user_id),
-           Map.get(exchange, :reverse_site_id)
-         ) do
+  # The codecs pass the environment the request ran in, which its pipelines
+  # read their variables in; a path that does not is resolved here from
+  # the row's proxy user and site.
+  defp stamp_environment(db_record, exchange, prepared_request) do
+    environment_id =
+      case Map.fetch(prepared_request, :environment_id) do
+        {:ok, environment_id} ->
+          environment_id
+
+        :error ->
+          RequestEnvironment.resolve(
+            Map.get(exchange, :proxy_user_id),
+            Map.get(exchange, :reverse_site_id)
+          )
+      end
+
+    case environment_id do
       nil ->
         {db_record, Map.put(exchange, :environment_id, nil)}
 

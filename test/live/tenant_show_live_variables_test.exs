@@ -1,13 +1,17 @@
 defmodule AlterneraWeb.TenantShowLiveVariablesTest do
   @moduledoc """
-  Tests for the Variables section in Tenant Settings.
-  Tests variable CRUD operations including global and environment-specific variables.
+  Tests for the Variables tab in Tenant Settings: one table, a row per key,
+  a Global column, then a column per environment in the tenant's order.
+  Covers variable CRUD on global and environment cells.
   """
 
   use AlterneraWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import Alternera.TestHelpers
 
+  require Ash.Query
+
+  alias Alternera.Licensing
   alias Alternera.Testing.{Environment, Variable}
 
   setup do
@@ -21,27 +25,32 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
         current_tenant_id: tenant.id
       })
 
+    Licensing.put_test_override(
+      :features,
+      Map.merge(Map.new(Licensing.configured_features()), %{environments: true, variables: true})
+    )
+
     # Create a default environment
     {:ok, environment} = create_environment(tenant, %{name: "Default"})
 
     {:ok, user: user, tenant: tenant, environment: environment}
   end
 
-  describe "global variables section" do
-    test "shows global variables section", %{conn: conn, user: user, tenant: tenant} do
+  describe "global variables" do
+    test "the table has a Global column", %{conn: conn, user: user, tenant: tenant} do
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-      assert html =~ "Global Variables"
+      assert has_element?(view, "#variables-table #variables-column-global", "Global")
     end
 
-    test "displays empty state for global variables", %{conn: conn, user: user, tenant: tenant} do
+    test "displays an empty state", %{conn: conn, user: user, tenant: tenant} do
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-      assert html =~ "No variables" or html =~ "Add your first"
+      assert has_element?(view, "#variables-empty", "No variables")
     end
 
     test "displays existing global variables", %{conn: conn, user: user, tenant: tenant} do
@@ -136,8 +145,8 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
     end
   end
 
-  describe "environment-specific variables" do
-    test "displays variables for the selected environment", %{
+  describe "environment columns" do
+    test "a variable of an environment shows in its column", %{
       conn: conn,
       user: user,
       tenant: tenant,
@@ -153,42 +162,160 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
 
       conn = log_in_user(conn, user)
 
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-      assert html =~ "ENV_VAR"
-      assert html =~ "env-specific-value"
+      assert has_element?(view, "#variable-cell-ENV_VAR-#{env.id}", "env-specific-value")
+      # Nothing sets it globally.
+      assert has_element?(view, "#variable-cell-ENV_VAR-global", "Not set")
     end
 
-    test "creates environment-specific variable", %{
+    test "a key set globally and in QA shows both values", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, qa} = create_environment(tenant, %{name: "QA"})
+      {:ok, _} = create_variable(tenant, %{key: "BOTH", value: "global-val", is_global: true})
+
+      {:ok, _} =
+        create_variable(tenant, %{
+          key: "BOTH",
+          value: "qa-val",
+          is_global: false,
+          environment_id: qa.id
+        })
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      assert has_element?(view, "#variable-cell-BOTH-global", "global-val")
+      assert has_element?(view, "#variable-cell-BOTH-#{qa.id}", "qa-val")
+      refute has_element?(view, "#variable-cell-BOTH-#{qa.id}", "global-val")
+      # One row for the key, not one per variable.
+      rows =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query("#variable-row-BOTH")
+
+      assert Enum.count(rows) == 1
+    end
+
+    test "a QA cell without its own value says it uses Global", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, qa} = create_environment(tenant, %{name: "QA"})
+
+      {:ok, _} =
+        create_variable(tenant, %{key: "INHERITED", value: "from-global", is_global: true})
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      assert has_element?(view, "#variable-cell-INHERITED-#{qa.id}", "uses Global")
+      refute has_element?(view, "#variable-cell-INHERITED-#{qa.id}", "from-global")
+      refute has_element?(view, "#variable-cell-INHERITED-#{qa.id} [phx-click='delete_variable']")
+    end
+
+    test "clicking an empty QA cell creates that key in QA", %{
+      conn: conn,
+      user: user,
+      tenant: tenant
+    } do
+      {:ok, qa} = create_environment(tenant, %{name: "QA"})
+
+      {:ok, _} =
+        create_variable(tenant, %{
+          key: "TOKEN",
+          value: "global-secret",
+          is_global: true,
+          is_secret: true
+        })
+
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      view |> element("#new-variable-TOKEN-#{qa.id}") |> render_click()
+
+      # The dialog targets the key in QA, secret like the global one.
+      assert has_element?(view, "#variable-form input[name='variable_form[key]'][value='TOKEN']")
+      assert has_element?(view, "#variable-form-column", "QA")
+
+      assert has_element?(
+               view,
+               "#variable-form input[name='variable_form[environment_id]'][value='#{qa.id}']"
+             )
+
+      assert has_element?(view, "#variable-form input[name='variable_form[is_secret]'][checked]")
+
+      view
+      |> form("#variable-form", %{"variable_form" => %{"value" => "qa-secret"}})
+      |> render_submit()
+
+      [var] =
+        Variable
+        |> Ash.Query.filter(key == "TOKEN" and environment_id == ^qa.id)
+        |> Ash.read!(authorize?: false, tenant: tenant.id)
+
+      refute var.is_global
+      assert var.is_secret
+      assert has_element?(view, "#variable-cell-TOKEN-#{qa.id} #edit-variable-#{var.id}")
+      refute has_element?(view, "#variable-cell-TOKEN-#{qa.id}", "uses Global")
+    end
+
+    test "clicking a cell with its own variable edits it", %{
       conn: conn,
       user: user,
       tenant: tenant,
       environment: env
     } do
-      conn = log_in_user(conn, user)
+      {:ok, var} =
+        create_variable(tenant, %{
+          key: "HOST",
+          value: "old-host",
+          is_global: false,
+          environment_id: env.id
+        })
 
+      conn = log_in_user(conn, user)
       {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-      # Open modal for environment variable
+      view |> element("#variable-cell-HOST-#{env.id} #edit-variable-#{var.id}") |> render_click()
+      assert has_element?(view, "#variable-modal", "Edit Variable")
+
       view
-      |> element(
-        "button[phx-click='show_create_variable_modal'][phx-value-environment-id='#{env.id}']"
-      )
-      |> render_click()
+      |> form("#variable-form", %{"variable_form" => %{"value" => "new-host"}})
+      |> render_submit()
 
-      # Submit form
-      html =
-        view
-        |> form("form[phx-submit='save_variable']", %{
-          "variable_form" => %{
-            "key" => "DB_HOST",
-            "value" => "localhost:5432"
-          }
+      assert has_element?(view, "#variable-cell-HOST-#{env.id}", "new-host")
+      updated = Ash.get!(Variable, var.id, authorize?: false, tenant: tenant.id)
+      assert updated.environment_id == env.id
+    end
+
+    test "deleting an environment's variable falls back to Global", %{
+      conn: conn,
+      user: user,
+      tenant: tenant,
+      environment: env
+    } do
+      {:ok, _} = create_variable(tenant, %{key: "FALLBACK", value: "g", is_global: true})
+
+      {:ok, var} =
+        create_variable(tenant, %{
+          key: "FALLBACK",
+          value: "e",
+          is_global: false,
+          environment_id: env.id
         })
-        |> render_submit()
 
-      assert html =~ "DB_HOST"
-      assert html =~ "localhost:5432"
+      conn = log_in_user(conn, user)
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      view |> element("#delete-variable-#{var.id}") |> render_click()
+
+      assert has_element?(view, "#variable-cell-FALLBACK-#{env.id}", "uses Global")
     end
   end
 
@@ -385,7 +512,7 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
     end
   end
 
-  describe "global variables pagination" do
+  describe "pagination by key" do
     # The control used to be gated in the template on a hardcoded
     # `total_count > 10`; it is now driven by the page count the shared
     # `AlterneraWeb.Live.Shared.Pagination` helper computes.
@@ -401,7 +528,27 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
       {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
       assert length(keys_shown(html, keys)) == 10
-      refute has_element?(view, "button[phx-click='global_variables_page']")
+      refute has_element?(view, "button[phx-click='variables_page']")
+    end
+
+    test "a key set in several columns is one row on a page", %{
+      conn: conn,
+      user: user,
+      tenant: tenant,
+      environment: env
+    } do
+      keys = create_global_variables(tenant, 10)
+
+      Enum.each(keys, fn key ->
+        {:ok, _} =
+          create_variable(tenant, %{key: key, is_global: false, environment_id: env.id})
+      end)
+
+      conn = log_in_user(conn, user)
+      {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+
+      assert length(keys_shown(html, keys)) == 10
+      refute has_element?(view, "button[phx-click='variables_page']")
     end
 
     test "one row past a full page opens a second page holding it", %{
@@ -417,11 +564,11 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
       first_page = keys_shown(html, keys)
       assert length(first_page) == 10
 
-      assert has_element?(view, "button[phx-click='global_variables_page'][phx-value-page='2']")
+      assert has_element?(view, "button[phx-click='variables_page'][phx-value-page='2']")
 
       second_page =
         view
-        |> element("button[phx-click='global_variables_page'][phx-value-page='2']")
+        |> element("button[phx-click='variables_page'][phx-value-page='2']")
         |> render_click()
         |> keys_shown(keys)
 
@@ -431,11 +578,11 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
     end
   end
 
-  describe "environment selector" do
+  describe "environment columns header" do
     # The environments are managed on their own page (EnvironmentsTab); here
-    # only the selector of the Environment Variables part lists them.
+    # each is a column of the table.
 
-    test "offers every environment, in the tenant's order", %{
+    test "has a column per environment, in the tenant's order", %{
       conn: conn,
       user: user,
       tenant: tenant,
@@ -446,7 +593,7 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
       ids =
         Enum.map(Environment.by_tenant!(tenant.id, authorize?: false, tenant: tenant.id), & &1.id)
 
-      # Put the last one first: the selector must follow position, not name.
+      # Put the last one first: the columns must follow position, not name.
       {:ok, _} =
         Environment.reorder([List.last(ids) | Enum.drop(ids, -1)],
           tenant: tenant.id,
@@ -454,16 +601,16 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
         )
 
       conn = log_in_user(conn, user)
-      {:ok, _view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-      options =
-        html
+      columns =
+        view
+        |> render()
         |> LazyHTML.from_fragment()
-        |> LazyHTML.query("#environment-selector option")
-        |> Enum.map(&LazyHTML.text/1)
-        |> Enum.map(&String.trim/1)
+        |> LazyHTML.query("#variables-table thead th")
+        |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
 
-      assert options == [List.last(names), default.name | Enum.drop(names, -1)]
+      assert columns == ["Key", "Global", List.last(names), default.name | Enum.drop(names, -1)]
     end
 
     test "with no environments it links to the Environments page", %{
@@ -484,49 +631,44 @@ defmodule AlterneraWeb.TenantShowLiveVariablesTest do
                "#environments-page-link[href='/tenants/#{tenant.id}?tenants_tab=environments']"
              )
 
-      refute has_element?(view, "#environment-selector")
+      refute has_element?(view, "#variables-column-#{default.id}")
     end
 
-    test "is absent, with its whole part, while environments are unlicensed", %{
+    test "only the Global column shows while environments are unlicensed", %{
       conn: conn,
       user: user,
-      tenant: tenant
+      tenant: tenant,
+      environment: env
     } do
-      Alternera.Licensing.put_test_override(:features, %{environments: false})
+      {:ok, _} = create_variable(tenant, %{key: "GLOBAL_ONE", value: "g1", is_global: true})
 
-      conn = log_in_user(conn, user)
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
-
-      assert has_element?(view, "#global-variables-table")
-      refute has_element?(view, "#environment-variables")
-      refute has_element?(view, "#environment-selector")
-    end
-
-    test "picking an environment from the dropdown loads its variables", %{
-      conn: conn,
-      user: user,
-      tenant: tenant
-    } do
-      {:ok, other_env} = create_environment(tenant, %{name: "PAGEENV other X"})
-
-      {:ok, _var} =
+      {:ok, _} =
         create_variable(tenant, %{
-          key: "ONLY_IN_OTHER_ENV",
-          environment_id: other_env.id,
-          is_global: false
+          key: "ENV_ONLY",
+          value: "hidden-env-value",
+          is_global: false,
+          environment_id: env.id
         })
+
+      Licensing.put_test_override(
+        :features,
+        Map.merge(Map.new(Licensing.configured_features()), %{
+          environments: false,
+          variables: true
+        })
+      )
 
       conn = log_in_user(conn, user)
       {:ok, view, html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=variables")
 
-      refute html =~ "ONLY_IN_OTHER_ENV"
-
-      html =
-        view
-        |> element("form[phx-change='select_env_tab']")
-        |> render_change(%{"id" => other_env.id})
-
-      assert html =~ "ONLY_IN_OTHER_ENV"
+      assert has_element?(view, "#variables-column-global")
+      refute has_element?(view, "#variables-column-#{env.id}")
+      assert has_element?(view, "#variable-cell-GLOBAL_ONE-global", "g1")
+      refute has_element?(view, "#variable-cell-GLOBAL_ONE-#{env.id}")
+      # An environment's variable adds no row while its column is hidden.
+      refute has_element?(view, "#variable-row-ENV_ONLY")
+      refute html =~ "hidden-env-value"
+      refute has_element?(view, "#no-environments")
     end
   end
 

@@ -75,6 +75,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   alias Alternera.Proxy.OriginalRequest
   alias Alternera.Proxy.OriginalResponse
   alias Alternera.Proxy.RecordingOutage
+  alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.ReverseHeaders
   alias Alternera.Proxy.SiteCache
   alias Alternera.Proxy.StreamBudget
@@ -1465,6 +1466,9 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  defp reverse_site_id(%{reverse: %{site_id: site_id}}), do: site_id
+  defp reverse_site_id(_state), do: nil
+
   # The stream's caller against its usage plan at this site
   # (`Proxy.CallerLimits`), as at the HTTP/1.1 door: over its rate or quota
   # it is answered 429 with `Retry-After` and the RateLimit fields before
@@ -1491,10 +1495,17 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       )
 
     # The plan goes on the stream's recording, a refused stream's too
-    # (`Proxy.RecordedCaller`); the connection's `auth_info` is left alone.
+    # (`Proxy.RecordedCaller`), with the environment the stream runs in
+    # (`Proxy.RequestEnvironment`); the connection's `auth_info` is left
+    # alone.
+    stamped =
+      auth_info
+      |> RecordedCaller.put_plan(plan_id)
+      |> RequestEnvironment.put(reverse_site_id(state))
+
     arrival =
-      if plan_id || Map.has_key?(arrival, :auth_info),
-        do: Map.put(arrival, :auth_info, RecordedCaller.put_plan(auth_info, plan_id)),
+      if plan_id || RequestEnvironment.of(stamped) || Map.has_key?(arrival, :auth_info),
+        do: Map.put(arrival, :auth_info, stamped),
         else: arrival
 
     case result do
@@ -9533,7 +9544,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
   defp wire_request_headers(state, sid, decoded_headers) do
     case PipelineHook.resolve_headers(
            decoded_headers,
-           state.tenant_id,
+           PipelineHook.secret_owner(state.tenant_id, stream_auth_info(state, sid)),
            stream_secret_token(state, sid)
          ) do
       {:ok, headers} ->
@@ -11057,6 +11068,7 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
           auth_method: auth_info_field(state, inbound_sid, :method),
           proxy_user_id: auth_info_field(state, inbound_sid, :proxy_user_id),
           caller: RecordedCaller.fields(stream_auth_info(state, inbound_sid)),
+          environment: RequestEnvironment.fetch(stream_auth_info(state, inbound_sid)),
           # Feature 038: the refusal's own reason when the caller had one,
           # else what the synthesized status says. The head is synthesized,
           # so the phase must be explicit.
@@ -14169,7 +14181,8 @@ defmodule Alternera.Proxy.Streaming.H2HolderCodec do
       # signed in as (`stream_auth_info/2`).
       auth_method: auth_info_field(state, sid, :method),
       proxy_user_id: auth_info_field(state, sid, :proxy_user_id),
-      caller: RecordedCaller.fields(stream_auth_info(state, sid))
+      caller: RecordedCaller.fields(stream_auth_info(state, sid)),
+      environment: RequestEnvironment.fetch(stream_auth_info(state, sid))
     }
 
     # Feature 026: reverse-ingress exchanges carry the traffic-direction

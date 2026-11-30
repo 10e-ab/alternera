@@ -891,7 +891,7 @@ defmodule Alternera.Proxy.Streaming.BodyRewrite do
 
     case PipelineHook.resolve_body(
            body,
-           Map.get(request, :tenant_id),
+           PipelineHook.secret_owner(Map.get(request, :tenant_id), Map.get(request, :auth_info)),
            Map.get(request, :secret_token)
          ) do
       {:ok, resolved} ->
@@ -928,7 +928,8 @@ defmodule Alternera.Proxy.Streaming.BodyRewrite do
 
   @doc """
   A request body no step holds, with the secret references stamped with
-  `token` resolved for `tenant_id` where it is about to leave the proxy
+  `token` resolved for `tenant_id` (a `PipelineHook.secret_owner/2`, so in
+  the request's environment) where it is about to leave the proxy
   (`Pipelines.WireSecrets`): a Request step's call, which arrives over the
   loopback unresolved (`Proxy.ForwardCall`), stamped with its parent
   exchange's token, which the call's exchange takes as its own. The
@@ -943,7 +944,7 @@ defmodule Alternera.Proxy.Streaming.BodyRewrite do
           binary() | Body.t(),
           String.t() | nil,
           pos_integer(),
-          String.t() | nil,
+          PipelineHook.secret_owner(),
           PipelineHook.token()
         ) ::
           {:ok, binary()} | :unchanged | {:skip, String.t()} | {:error, String.t()}

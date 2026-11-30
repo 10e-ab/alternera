@@ -61,6 +61,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   alias Alternera.Proxy.HttpExchangeRecorder
   alias Alternera.Proxy.Interceptors.PipelineHook
   alias Alternera.Proxy.RecordedCaller
+  alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.Response
   alias Alternera.Proxy.ReverseHeaders
   alias Alternera.Proxy.Streaming.H1ChunkedDecoder
@@ -853,7 +854,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
     case PipelineHook.resolve_head(
            request_line,
            headers_block,
-           state.tenant_id,
+           PipelineHook.secret_owner(state.tenant_id, Map.get(state, :auth_info)),
            Map.get(parsed, :secret_token)
          ) do
       {:ok, request_line, headers_block} ->
@@ -1861,6 +1862,15 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
   # `prepared_request`, so reverse upgrade rows land with
   # `direction: "reverse"` + the site id (FR-024..026). Identity on the
   # forward path.
+  # The environment the handshake ran in (`Proxy.RequestEnvironment`), once
+  # the door set it; the recorder resolves it otherwise.
+  defp put_request_environment(record, auth_info) do
+    case RequestEnvironment.fetch(auth_info) do
+      {:ok, environment_id} -> Map.put(record, :environment_id, environment_id)
+      :error -> record
+    end
+  end
+
   defp put_reverse_exchange_fields(prepared_request, state) do
     case Map.get(state, :reverse) do
       %{site_id: site_id} ->
@@ -1967,6 +1977,7 @@ defmodule Alternera.Proxy.Streaming.WebSocketUpgrade do
         trace_id: Map.get(parsed, :trace_id)
       }
       |> Map.merge(RecordedCaller.fields(Map.get(state, :auth_info)))
+      |> put_request_environment(Map.get(state, :auth_info))
       |> put_reverse_exchange_fields(state)
       |> put_pipeline_fields(parsed)
       |> put_spy_test_info(parsed, status, response_headers_list, response_time_us, body)

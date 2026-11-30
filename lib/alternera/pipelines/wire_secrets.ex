@@ -295,10 +295,19 @@ defmodule Alternera.Pipelines.WireSecrets do
 
   def references_target?(_text), do: false
 
-  @doc "The tenant's variables, for the functions that take a scope."
-  @spec scope(String.t() | nil) :: scope()
+  @typedoc """
+  Whose secrets a write resolves: the tenant's id, its global variables,
+  or `{tenant_id, environment_id}` for a request that runs in an
+  environment (`Proxy.Interceptors.PipelineHook.secret_owner/2`), so the
+  value written is the one the steps resolved in.
+  """
+  @type owner :: String.t() | {String.t(), String.t()} | nil
+
+  @doc "The variables of `owner`, for the functions that take a scope."
+  @spec scope(owner()) :: scope()
   def scope(nil), do: nil
-  def scope(tenant_id), do: TenantVars.scope(tenant_id, TenantVars.environment(nil))
+  def scope({tenant_id, environment_id}), do: TenantVars.scope(tenant_id, environment_id)
+  def scope(tenant_id), do: TenantVars.scope(tenant_id, nil)
 
   @doc """
   An H1 request head resolved for the exchange whose token is `token`:

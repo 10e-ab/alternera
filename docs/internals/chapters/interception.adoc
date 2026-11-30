@@ -1372,8 +1372,9 @@ does not name `sdk:`.
   API's host it meets the step, which would otherwise wait on its own
   fetch in `AuthTokenCache` until the internal client's timeout. Any
   other request gets the header's value from
-  `Testing.AuthTokenCache.authorize_timed/5` (environment `nil`, so the
-  profile's `{{NAME}}` resolve from global variables), and the step
+  `Testing.AuthTokenCache.authorize_timed/5` in the request's environment
+  (`TenantVars.environment/1`, so the profile's `{{NAME}}` resolve there
+  and each environment has a token of its own), and the step
   writes it to the `Authorization` header, which keeps the spelling of
   one the request already has. The matcher's list
   and the token cache are per node, so `AuthProfile` broadcasts a committed
@@ -4950,9 +4951,11 @@ naming it (`_G["ten" .. "ant"]`) finds no variables, and its call fails
 `unresolved_variable`.
 
 *Resolution.* `run_step` puts `TenantVars.scope(tenant_id,
-TenantVars.environment(pipeline))` in the context of a `tenant_vars?`
-step (an ETS read; `environment/1` answers nil, the global variables,
-and is the one place that would give a pipeline an environment), with
+TenantVars.environment(request))` in the context of a `tenant_vars?`
+step (an ETS read; `environment/1` answers the `environment_id` the door
+put on the request's `auth_info`, <<request-environment>>, else nil, the
+global variables alone, and is the one place that decides it; a run with
+no request, a schedule's or a consumer's, gets nil), with
 the exchange's secret token from the request's `:secret_token`
 (`TenantVars.with_token/2`) and without the secrets' values
 (`TenantVars.for_step/1`: the step's scope holds the secret names and the
@@ -4987,7 +4990,8 @@ streaming step, turn it into the step's failure of type
 than skipping the rewrite.
 
 *Conditions.* `Matcher.condition_variables/2` gives a match, branch or
-catch condition the tenant's plain variables, the secret names dropped,
+catch condition the tenant's plain variables in the request's
+environment, the secret names dropped,
 so a condition can never test a guess at a secret; an unresolved name is
 compared literally, as in a mock. The compiler already keeps a condition
 carrying `{{` out of clause heads.
@@ -4995,11 +4999,20 @@ carrying `{{` out of clause heads.
 *Save.* `Pipelines.Changes.ValidateTenantVars` runs after
 `ValidateSections` on create and update: a secret reference in a
 `:plain` text or a condition is refused (`TenantVars.placement_errors/1`),
-and one whose kind disagrees with the tenant's variable is refused (`kind_errors/2`, skipped on import). A name the
-tenant does not define is accepted; `TenantVars.warnings/3` names it for
-the editor. An import and a release check the whole set against the tenant
-instead, through the variable manifest (below). The run reads variables
-as the system.
+and one whose kind disagrees with the tenant's variable is refused
+(`kind_errors_everywhere/2`, skipped on import): the kinds come from
+`Hooks.variable_names_everywhere/1`, the global variables and each
+environment that has variables of its own, its kinds over the global
+ones', names only, and a reference is checked against each, since a
+pipeline runs in all of them. A name the tenant does not define in any of
+them is accepted; `TenantVars.warnings/3` names it for the editor, and
+names one Global does not define but some environment does
+(`partly_defined/2`), with those environments' names, since it resolves
+nowhere else. `TenantVars.names/1`, the names the editors suggest, is the
+union, less a name that is plain in one place and secret in another,
+which no reference can pass. An import and a release check the whole set
+against the tenant instead, through the variable manifest (below). The
+run reads variables as the system.
 
 *The token.* Each exchange gets a secret token when its request head
 has been read: `WireSecrets.new_token/0`, 16 random bytes as 22
@@ -5019,7 +5032,11 @@ handler in its `:forward_call` option, and the child takes it as its own
 *Where the value goes in.* `Pipelines.WireSecrets` resolves the
 references stamped with the exchange's token at the writes that leave
 the proxy, after the recording has taken the request as the steps left
-it, and nowhere else:
+it, and nowhere else. Each takes whose secrets to resolve as
+`PipelineHook.secret_owner/2`: the tenant's id, or `{tenant_id,
+environment_id}` for a request whose `auth_info` names an environment,
+so the value written is the one the steps resolved in
+(`WireSecrets.scope/1`):
 
 * the H1 pool, in `H1PoolForwarder.do_proxy_exchange/3` just before
   `H1Connection.send_request_head/3` (`resolve_head/4`: the request line

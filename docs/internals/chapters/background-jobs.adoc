@@ -378,8 +378,11 @@ of the pipelines the host matches, so the request to
 recorded before the rename are under `http://schedules.alternera/`;
 `Triggers.run_url_prefixes/0` names both, and the Executions tab's
 Triggered sub-tab keeps both out of Traffic. The
-exchange is made as the trigger's proxy user. Its Request steps are
-child exchanges in the run's trace.
+exchange is made as the trigger's proxy user, but in no environment
+whatever that user's is: the call carries none, and `ForwardCall` marks
+it inherited (`Proxy.RequestEnvironment.put/2`), so the run reads the
+global variables and is recorded with no environment. Its Request steps
+are child exchanges in the run's trace.
 
 Unlike a Call step's callee, the triggered pipeline's On error applies:
 `trigger_caller/3` sets the harness's `on_error` to the pipeline's
@@ -508,8 +511,9 @@ source's `source_schema/0`, logged and `{:error, message}` when no
 installed plugin offers it or it raises.
 
 `open/1` (or `open/3`, the plugin and module already found) resolves
-every `{{NAME}}` in the settings in the tenant's scope
-(`TenantVars.resolve/4` on `WireSecrets.scope/1`, secrets refused) except
+every `{{NAME}}` in the settings in the tenant's global scope
+(`TenantVars.resolve/4` on `WireSecrets.scope/1`, secrets refused: a
+source has no request, so no environment) except
 in the `reveal: true` fields, checks them (`Source.init/2`), reads the
 capabilities and calls `open/2` with a context of the tenant, the proxy
 user, the reveal keys, the plugin, `record_exchange` (`record_exchange/2`,

@@ -1,7 +1,8 @@
 # Environments
 
 Design note, 2026-11-29. Status: agreed in discussion; steps 1 and 2 built
-(uncommitted), 3–5 not started. Read against `main` at 481577e2b.
+(5e6030230), step 3a (variables per environment) built and uncommitted,
+3b (settings) and 4–5 not started. Read against `main` at 481577e2b.
 
 ## The problem
 
@@ -219,8 +220,25 @@ Each step is usable on its own.
    stamped on the exchange and its executions; an Environment filter in
    Monitor and Executions. The header picker comes with step 4, and the
    pipeline engine reads the environment from the request in step 3.
-3. **Variables and settings per environment.** `TenantVars.environment/1`
-   from the request; the variables table; settings overrides.
+3. **Variables and settings per environment.**
+   - **3a, variables.** The doors put the environment on the request's
+     `auth_info` after sign-in (`RequestEnvironment.put/2`), so it is
+     known before the pipeline runs; `TenantVars.environment/1` reads it
+     there, which reaches step settings, conditions, the response cache
+     key's references, plugin secret reveals and auth-profile tokens.
+     Secrets written upstream resolve in it (`PipelineHook.secret_owner/2`).
+     A Request step's call keeps its caller's environment. Runs with no
+     request (schedules, consumers) and plugin hosts read the global
+     variables. The save check runs against every environment's kinds.
+     The Variables tab is one table, a column per environment. The
+     release variables check still asks for the global value; the
+     warning per environment was dropped (an environment without its own
+     value falls back to the global one, so nothing is missing).
+   - **3b, settings.** Settings overrides per environment.
+   - A Request step's URL takes variables in its path and query only, so
+     an upstream host that differs per environment is not a variable
+     today; a reverse site's upstream is fixed per site. Worth deciding
+     before step 4.
 4. **Revisions per environment.** Per-environment released revisions;
    Promote; call targets, stores, cache, triggers and compiled sets per
    environment; the pipelines list columns. Release control, preview proxy

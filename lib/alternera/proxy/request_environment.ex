@@ -5,9 +5,14 @@ defmodule Alternera.Proxy.RequestEnvironment do
   (`nil`). A proxy user wins over a site, so a tester account reaches the
   same environment through any hostname, on either door.
 
-  `HttpExchangeRecorder` stamps it on every exchange row it routes, and the
-  exchange's execution rows copy it (`PipelineHook.exchange_outcome/1`), so
-  Monitor and Executions can filter by it.
+  The doors put it on the request's `auth_info` after sign-in (`put/2`),
+  where the pipeline reads it for its variables
+  (`Pipelines.TenantVars.environment/1`) and the codecs pass it to the
+  recording. `HttpExchangeRecorder` stamps it on every exchange row it
+  routes (resolving it itself for a row whose context does not carry it),
+  and the exchange's execution rows copy it
+  (`PipelineHook.exchange_outcome/1`), so Monitor and Executions can filter
+  by it.
 
   Both ids are read once and cached (`TtlCache`) for `auth_cache_ttl_ms`,
   per proxy user and per site, as `CallerGroups` caches a user's groups.
@@ -43,6 +48,69 @@ defmodule Alternera.Proxy.RequestEnvironment do
       cached(:proxy_users, proxy_user_id) || cached(:reverse_sites, reverse_site_id)
     end
   end
+
+  @doc """
+  `auth_info` with the request's environment as `environment_id`, set on
+  every request after sign-in so a connection's `auth_info` never carries
+  an earlier request's: the proxy user's `auth_info` names, else the site
+  `site_id`'s (`resolve/2`). A Request step's call (`Proxy.ForwardCall`)
+  arrives with `inherited_environment: true` and keeps the environment of
+  the request that made it; an auth profile's token fetch
+  (`auth_info.token_fetch`, `Proxy.InternalAuth`) runs in the environment
+  whose token it fetches. A nil `auth_info` with none stays nil.
+
+  The pipeline reads it from there (`Pipelines.TenantVars.environment/1`),
+  and the recording from the codecs' recording context.
+  """
+  @spec put(map() | nil, String.t() | nil) :: map() | nil
+  def put(%{inherited_environment: true} = auth_info, _site_id), do: auth_info
+
+  def put(%{token_fetch: %{environment_id: environment_id}} = auth_info, _site_id),
+    do: Map.put(auth_info, :environment_id, environment_id)
+
+  def put(auth_info, site_id) do
+    case resolve(proxy_user_id(auth_info), site_id) do
+      nil when is_nil(auth_info) -> nil
+      environment_id -> Map.put(auth_info || %{}, :environment_id, environment_id)
+    end
+  end
+
+  @doc """
+  `auth_info` without the environment `put/2` set for the request before:
+  a keep-alive connection calls it before reading the next head, so a
+  request refused before `put/2` is not recorded in the last one's. An
+  environment the connection itself carries (a Request step's call, a
+  token fetch) stays.
+  """
+  @spec forget(map() | nil) :: map() | nil
+  def forget(%{inherited_environment: true} = auth_info), do: auth_info
+  def forget(%{token_fetch: %{environment_id: _}} = auth_info), do: auth_info
+
+  def forget(%{environment_id: _} = auth_info) do
+    case Map.delete(auth_info, :environment_id) do
+      empty when map_size(empty) == 0 -> nil
+      rest -> rest
+    end
+  end
+
+  def forget(auth_info), do: auth_info
+
+  @doc "The environment `put/2` set on `auth_info`, or nil."
+  @spec of(map() | nil) :: String.t() | nil
+  def of(%{environment_id: environment_id}) when is_binary(environment_id), do: environment_id
+  def of(_auth_info), do: nil
+
+  @doc """
+  `{:ok, environment_id}` (nil for none) once `put/2` set it on
+  `auth_info`, `:error` before: what a recording context carries, so the
+  recorder resolves only a request refused before it was set.
+  """
+  @spec fetch(map() | nil) :: {:ok, String.t() | nil} | :error
+  def fetch(%{} = auth_info), do: Map.fetch(auth_info, :environment_id)
+  def fetch(_auth_info), do: :error
+
+  defp proxy_user_id(%{proxy_user_id: id}) when is_binary(id) and id != "", do: id
+  defp proxy_user_id(_auth_info), do: nil
 
   @doc "Drops the cached environment of one proxy user."
   @spec forget_user(String.t()) :: :ok

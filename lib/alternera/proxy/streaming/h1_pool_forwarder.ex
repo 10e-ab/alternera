@@ -69,6 +69,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   alias Alternera.Proxy.ProxyHelpers
   alias Alternera.Proxy.RecordedCaller
   alias Alternera.Proxy.RecordingOutage
+  alias Alternera.Proxy.RequestEnvironment
   alias Alternera.Proxy.ReverseHeaders
   alias Alternera.Proxy.ReverseSignIn
   alias Alternera.Proxy.SiteCache
@@ -454,6 +455,11 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   # that sent no next request. `:idle` exists only to pick the plain close
   # there, which hands its caller `:ok`; nothing outside should match on it.
   defp loop(state) do
+    # The last request's environment goes before the next head is read, so
+    # a request refused before it gets its own is not recorded in it
+    # (`Proxy.RequestEnvironment.forget/1`).
+    state = %{state | auth_info: RequestEnvironment.forget(state.auth_info)}
+
     case read_request_head(state) do
       {:ok, parsed, state} ->
         # A parsed request head is request ARRIVAL — the single stamp point
@@ -747,6 +753,13 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
   defp forward_admitted_request(state, parsed),
     do: limited_request(state, parsed, state.client_ip)
 
+  # Whose secrets the request's writes resolve: its environment's
+  # (`PipelineHook.secret_owner/2`).
+  defp secret_owner(state), do: PipelineHook.secret_owner(state.tenant_id, state.auth_info)
+
+  defp reverse_site_id(%{reverse: %{site_id: site_id}}), do: site_id
+  defp reverse_site_id(_state), do: nil
+
   # The caller's usage plan at this site (`Proxy.CallerLimits`): a caller
   # over its rate or quota is answered 429 with `Retry-After` and the
   # RateLimit fields, before any pipeline, mock or upstream; one that
@@ -759,8 +772,15 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       CallerLimits.check_with_plan(state.tenant_id, scope, state.auth_info, client_ip)
 
     # The plan goes on the recording, a refused request's too
-    # (`Proxy.RecordedCaller`).
-    state = %{state | auth_info: RecordedCaller.put_plan(state.auth_info, plan_id)}
+    # (`Proxy.RecordedCaller`), and so does the environment the request
+    # runs in, which its pipelines read their variables in
+    # (`Proxy.RequestEnvironment`).
+    auth_info =
+      state.auth_info
+      |> RecordedCaller.put_plan(plan_id)
+      |> RequestEnvironment.put(reverse_site_id(state))
+
+    state = %{state | auth_info: auth_info}
 
     case result do
       :unlimited ->
@@ -1782,6 +1802,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       caller: RecordedCaller.fields(state.auth_info),
+      environment: RequestEnvironment.fetch(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
@@ -2198,7 +2219,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
                entity,
                encoding,
                secrets_cap(hold),
-               state.tenant_id,
+               secret_owner(state),
                Map.get(parsed, :secret_token)
              ) do
           :unchanged ->
@@ -3621,6 +3642,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       caller: RecordedCaller.fields(state.auth_info),
+      environment: RequestEnvironment.fetch(state.auth_info),
       # T103: a mock match carries the matched test's id (stamped on
       # `parsed` by the serve path). Thread it so the recording records
       # `test_executed: true` + `executed_test_id` — mocks have no
@@ -7352,8 +7374,10 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     # recording took the head as the steps left it (`Pipelines.WireSecrets`).
     token = Map.get(parsed, :secret_token)
 
-    with {:ok, h2_path} <- PipelineHook.resolve_url(h2_path, state.tenant_id, token),
-         {:ok, headers} <- PipelineHook.resolve_headers(parsed.headers, state.tenant_id, token) do
+    secrets = secret_owner(state)
+
+    with {:ok, h2_path} <- PipelineHook.resolve_url(h2_path, secrets, token),
+         {:ok, headers} <- PipelineHook.resolve_headers(parsed.headers, secrets, token) do
       start_bridge(
         state,
         parsed,
@@ -8570,6 +8594,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       caller: RecordedCaller.fields(state.auth_info),
+      environment: RequestEnvironment.fetch(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)
@@ -9151,7 +9176,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
     case PipelineHook.resolve_head(
            parsed.request_line,
            upstream_headers_block,
-           state.tenant_id,
+           secret_owner(state),
            Map.get(parsed, :secret_token)
          ) do
       {:ok, request_line, upstream_headers_block} ->
@@ -12292,6 +12317,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       caller: RecordedCaller.fields(state.auth_info),
+      environment: RequestEnvironment.fetch(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state),
@@ -12450,6 +12476,7 @@ defmodule Alternera.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       caller: RecordedCaller.fields(state.auth_info),
+      environment: RequestEnvironment.fetch(state.auth_info),
       record_exchange: recording(state),
       redact_credentials: redact_credentials?(state),
       assistant_traffic: assistant_traffic?(state)

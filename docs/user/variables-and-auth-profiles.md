@@ -35,7 +35,7 @@ else between double braces is not a reference and is left alone.
 | An auth profile's token URL, client ID, scope and username | Yes         |
 | Mock response status, headers and bodies | No — served as stored          |
 | Recorded traffic and replay             | No                             |
-| Pipeline steps and conditions           | Yes, global variables only; a secret as `{{secret.NAME}}`, see [pipelines](pipelines.md#tenant-variables-and-secrets) |
+| Pipeline steps and conditions           | Yes, in the request's environment; a secret as `{{secret.NAME}}`, see [pipelines](pipelines.md#tenant-variables-and-secrets) |
 | A plugin host's own routes              | Yes, the global variables the host's configuration lists, read when each of its processes starts |
 
 Substitution is one pass: a value that itself contains `{{X}}` is
@@ -71,10 +71,20 @@ its pipeline executions, shown in the exchange's details, and the
 **Environment** filter in
 [**HTTP**](app:/monitor?monitor_tab=http) and in a pipeline's
 executions narrows to it. Deleting an environment takes it off the proxy
-users and sites that named it; exchanges already recorded keep it. For
-now an environment decides only what a request is recorded under:
-pipelines still read the global variables and run the same revision in
-every environment.
+users and sites that named it; exchanges already recorded keep it.
+
+A pipeline reads the tenant's variables in the environment its request
+runs in: an environment's value of a key wins over the global one, and a
+key the environment does not set falls back to the global value. That
+holds for step settings, match conditions, secrets (the value written to
+the upstream is the environment's) and the auth-profile token a step
+asks for. A Request step's call runs in the environment of the request
+that made it, whichever proxy user it is made as. A run with no request
+of its own, from a schedule or a queue consumer, reads the global
+variables and is recorded with no environment, even when it runs as a
+proxy user who has one; so does a request in no environment. An auth
+profile's token request runs in the environment whose token it fetches. Every environment still
+runs the same pipeline revision.
 
 Environments are gated by the `environments` feature; variables are
 not. Without it the page is gone, environment variables are not
@@ -86,16 +96,20 @@ the licence.
 
 ### Global and environment variables
 
-Two lists follow.
-[**Global Variables**](app:/tenants/{tenant}?tenants_tab=variables)
-apply everywhere. **Environment Variables**, shown when environments are
-licensed, belong to the environment chosen in the **Environment** select
-above the list, one at a time, and override a global variable with the
-same key. **New Variable** adds to
-the global list and **Add Variable** to the environment list; a
-variable's scope is fixed when it is created. Both lists show **Key**,
-**Value**, **Description** and **Actions** (**Edit**, **Delete**),
-sorted by key, ten rows per page.
+[**Variables**](app:/tenants/{tenant}?tenants_tab=variables) is one
+table: a row per key, sorted by key, ten keys per page, with a **Global**
+column and, where licensing covers environments, one column per
+environment in their order. A global variable applies everywhere; an
+environment's value of the same key overrides it for requests that run
+in that environment. A cell shows its value, a secret as dots; an
+environment cell without a value of its own reads **uses Global** when
+the global column has the key and **—** (not set) when nothing sets it.
+Click a value to edit it, or the trash button beside it to delete it;
+click an empty cell to create the key in that column, the global's
+**Secret** box already set to match. **New Variable** creates a global
+variable; a variable's column is fixed when it is created. The global's
+description shows under the key, and each cell's own description on
+hover.
 
 A global variable that one of the tenant's plugin hosts reads (its
 configuration lists it, as `NAME` or `secret.NAME`) carries a badge
@@ -304,9 +318,11 @@ Tokens are kept in memory per profile and environment:
   instance, and a restart clears them all. An instance that missed the
   change, cut off from the others, catches up within five minutes.
 
-The page's status column, **Fetch token now**, a replay and a pipeline's
-Request or Authorize step have no environment: `{{VARS}}` in a profile
-resolve from global variables only.
+The page's status column, **Fetch token now** and a replay have no
+environment: `{{VARS}}` in a profile resolve from global variables only.
+A pipeline's Request or Authorize step asks for the token of the
+environment its request runs in, so the profile's `{{VARS}}` take that
+environment's values, and each environment keeps a token of its own.
 
 Failures read "token endpoint returned HTTP <status>" with the server's
 `error` and `error_description` when it sent them, "token response

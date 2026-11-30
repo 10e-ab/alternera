@@ -21,6 +21,9 @@ defmodule Alternera.Application.PipelinesHooks do
   defdelegate variable_names(tenant_id, environment_id), to: VariableSubstitutor
 
   @impl true
+  defdelegate variable_names_everywhere(tenant_id), to: VariableSubstitutor
+
+  @impl true
   def invalidate_variable_cache(tenant_id), do: VariableSubstitutor.invalidate_cache(tenant_id)
 
   @impl true

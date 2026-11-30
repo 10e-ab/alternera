@@ -4081,7 +4081,7 @@ defmodule Alternera.Pipelines.Runner do
           view,
           :tenant_vars,
           tenant_id
-          |> TenantVars.scope(TenantVars.environment(frame.pipeline))
+          |> TenantVars.scope(TenantVars.environment(exchange_request(frame)))
           |> TenantVars.for_step()
         )
     end
@@ -4542,7 +4542,7 @@ defmodule Alternera.Pipelines.Runner do
       body: if(node.waits?, do: frame.body),
       tenant_vars:
         if(CacheKey.tenant_vars?(node.key_template),
-          do: TenantVars.scope(tenant, TenantVars.environment(frame.pipeline))
+          do: TenantVars.scope(tenant, TenantVars.environment(exchange_request(frame)))
         )
     }
   end
@@ -4698,7 +4698,7 @@ defmodule Alternera.Pipelines.Runner do
       ref: ResponseLookup.ref(cache, pipeline_id(last)),
       vars: Map.get(request, :pipeline_vars) || %{},
       steps: Map.get(ex.steps || %{}, top_scope_key(last), %{}),
-      environment: TenantVars.environment(last),
+      environment: TenantVars.environment(request),
       dry_run?: store_dry_run?(ex, Map.get(ex, :dry_run?) == true or cache.dry_run?),
       ignore_cache?: Map.get(ex, :ignore_cache?) == true
     }
@@ -7121,7 +7121,7 @@ defmodule Alternera.Pipelines.Runner do
           context,
           :tenant_vars,
           tenant_id
-          |> TenantVars.scope(TenantVars.environment(frame.pipeline))
+          |> TenantVars.scope(TenantVars.environment(exchange_request(frame)))
           |> TenantVars.with_token(secret_token(frame))
           |> TenantVars.for_step()
         )

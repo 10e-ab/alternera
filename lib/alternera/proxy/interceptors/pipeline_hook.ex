@@ -15,7 +15,12 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   @type phase_us :: map()
   @type outcome :: map()
   @type stream_failure :: map()
+  alias Alternera.Proxy.RequestEnvironment
+
   @type token :: String.t() | nil
+
+  @typedoc "Whose secrets a write resolves (`secret_owner/2`)."
+  @type secret_owner :: String.t() | {String.t(), String.t()} | nil
   @type fill :: struct() | nil
 
   # Matching and the request's steps.
@@ -91,10 +96,10 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
   # anything is kept.
   @callback new_token() :: String.t()
   @callback references?(term()) :: boolean()
-  @callback resolve_head(iodata(), iodata(), binary() | nil, token()) :: term()
-  @callback resolve_headers(list(), binary() | nil, token()) :: term()
-  @callback resolve_url(binary(), binary() | nil, token()) :: term()
-  @callback resolve_body(binary(), binary() | nil, token()) :: term()
+  @callback resolve_head(iodata(), iodata(), secret_owner(), token()) :: term()
+  @callback resolve_headers(list(), secret_owner(), token()) :: term()
+  @callback resolve_url(binary(), secret_owner(), token()) :: term()
+  @callback resolve_body(binary(), secret_owner(), token()) :: term()
   @callback unstamp(binary()) :: binary()
   @callback unstamp_term(term()) :: term()
   @callback unstamp_exchange(map(), term()) :: {map(), term()}
@@ -296,6 +301,24 @@ defmodule Alternera.Proxy.Interceptors.PipelineHook do
 
   def new_token, do: impl().new_token()
   def references?(text), do: impl().references?(text)
+
+  @doc """
+  Whose secrets a request's writes resolve: the tenant's, in the
+  environment the door put on its `auth_info`
+  (`Proxy.RequestEnvironment`), so the upstream gets the value the steps
+  resolved in. Pass it as the tenant of `resolve_head/4` and the other
+  `resolve_*` functions.
+  """
+  @spec secret_owner(String.t() | nil, map() | nil) :: secret_owner()
+  def secret_owner(tenant_id, auth_info) do
+    case RequestEnvironment.of(auth_info) do
+      environment_id when is_binary(tenant_id) and is_binary(environment_id) ->
+        {tenant_id, environment_id}
+
+      _none ->
+        tenant_id
+    end
+  end
 
   def resolve_head(request_line, headers_block, tenant_id, token),
     do: impl().resolve_head(request_line, headers_block, tenant_id, token)

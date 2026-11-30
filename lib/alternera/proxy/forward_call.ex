@@ -438,7 +438,8 @@ defmodule Alternera.Proxy.ForwardCall do
   end
 
   # The forward door's auth_info for a proxy user (`Authenticator`), with the
-  # method the call is recorded under. A call that carries an auth profile's
+  # method the call is recorded under and the environment of the exchange
+  # that made it. A call that carries an auth profile's
   # token (`redact_credentials`, a Request step with `authorize`) is recorded
   # with its credentials redacted, as the token fetch itself is
   # (`Proxy.CredentialRedaction`). The caller the call is made for, when
@@ -452,6 +453,7 @@ defmodule Alternera.Proxy.ForwardCall do
       display_name: "Plugin " <> plugin,
       proxy_user_id: nil
     }
+    |> with_environment(call)
     |> with_on_behalf_of(Map.get(call, :on_behalf_of))
     |> with_record_exchange(call)
   end
@@ -468,8 +470,18 @@ defmodule Alternera.Proxy.ForwardCall do
       spy_version: user.spy_version,
       compiled_pipelines_version: user.compiled_pipelines_version
     }
+    |> with_environment(call)
     |> with_on_behalf_of(Map.get(call, :on_behalf_of))
     |> with_record_exchange(call)
+  end
+
+  # The call runs in the environment of the exchange that made it, not the
+  # proxy user's own (`Proxy.RequestEnvironment.put/2` keeps it).
+  defp with_environment(auth_info, call) do
+    Map.merge(auth_info, %{
+      environment_id: Map.get(call, :environment_id),
+      inherited_environment: true
+    })
   end
 
   defp serve(call, uri, user, depth, exchange_id, deadline, read) do

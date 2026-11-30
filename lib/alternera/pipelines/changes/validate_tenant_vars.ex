@@ -73,9 +73,10 @@ defmodule Alternera.Pipelines.Changes.ValidateTenantVars do
       if import? or new_templates == [] do
         []
       else
+        # A pipeline runs in every environment, so a reference is checked
+        # against each one's variables.
         tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
-        environment = TenantVars.environment(changeset.data)
-        TenantVars.kind_errors(new_templates, TenantVars.scope(tenant_id, environment))
+        TenantVars.kind_errors_everywhere(new_templates, tenant_id)
       end
 
     case Enum.uniq(placement ++ kind) do

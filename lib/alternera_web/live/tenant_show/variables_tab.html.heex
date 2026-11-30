@@ -1,18 +1,21 @@
 <div id="variables-tab">
   <div class="space-y-6">
-    <%!-- Global Variables Section --%>
     <div>
       <div class="flex items-center justify-between mb-4">
         <div>
           <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-            Global Variables
+            Variables
           </h2>
           <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-            Variables available in all environments. Use the
+            Use the
             <code class="px-1 py-0.5 bg-gray-100 dark:bg-gray-700 rounded text-purple-600 dark:text-purple-300">
               {"{{VARIABLE_NAME}}"}
             </code>
             syntax in your tests.
+            <%= if @environments_licensed do %>
+              A request in an environment takes that environment's value of a key;
+              a key the environment does not set uses the Global one.
+            <% end %>
           </p>
         </div>
         <div class="flex items-center gap-2">
@@ -43,97 +46,79 @@
         </ul>
       </.callout>
 
-      <.alternera_simple_table
-        id="global-variables-table"
-        rows={@global_variables}
-        empty_message="No global variables. Create global variables that are available in all environments."
-        resizable={false}
-      >
-        <:col :let={var} label="Key" class="w-48">
-          <code class="text-sm font-mono text-purple-600 dark:text-purple-400">
-            {var.key}
-          </code>
-          <div
-            :if={readers_of(@variable_readers, var) != []}
-            id={"variable-readers-#{var.id}"}
-            class="mt-1 flex flex-wrap gap-1"
-          >
-            <.alternera_badge :for={label <- readers_of(@variable_readers, var)} color="blue">
-              {label}
-            </.alternera_badge>
-          </div>
-        </:col>
-        <:col :let={var} label="Value" class="flex-1 min-w-0">
-          <%= if var.is_secret do %>
-            <span class="inline-flex items-center gap-1 text-sm text-gray-500">
-              <.icon name="hero-key" class="w-4 h-4" /> ••••••••
-            </span>
-          <% else %>
-            <span class="text-sm text-gray-900 dark:text-white truncate max-w-xs">
-              {var.value}
-            </span>
-          <% end %>
-        </:col>
-        <:col :let={var} label="Description" class="hidden lg:block flex-1 min-w-0">
-          <span class="text-sm text-gray-500 dark:text-gray-300 truncate">
-            {var.description || "—"}
-          </span>
-        </:col>
-        <:col :let={var} label="Actions" class="w-28">
-          <div class="flex items-center space-x-2">
-            <button
-              id={"edit-variable-#{var.id}"}
-              type="button"
-              phx-click="edit_variable"
-              phx-value-id={var.id}
-              phx-target={@myself}
-              class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-              title="Edit"
-            >
-              <.icon name="hero-pencil-square" class="w-4 h-4" />
-            </button>
-            <button
-              id={"delete-variable-#{var.id}"}
-              type="button"
-              phx-click="delete_variable"
-              phx-value-id={var.id}
-              phx-target={@myself}
-              data-confirm={delete_confirmation(@variable_readers, var)}
-              class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-              title="Delete"
-            >
-              <.icon name="hero-trash" class="w-4 h-4" />
-            </button>
-          </div>
-        </:col>
-      </.alternera_simple_table>
-
-      <.alternera_pagination
-        current_page={@global_variables_page}
-        total_pages={@global_variables_total_pages}
-        total_count={@global_variables_total_count}
-        per_page={Pagination.per_page()}
-        page_event="global_variables_page"
-        target={@myself}
-      />
-    </div>
-
-    <%!-- Environment Variables Section: only while environments are
-          licensed. The environments themselves are on their own page. --%>
-    <div :if={@environments_licensed} id="environment-variables">
-      <div class="mb-4">
-        <h2 class="text-lg font-medium text-gray-900 dark:text-white">
-          Environment Variables
-        </h2>
-        <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">
-          Variables specific to each environment. These override global variables with the same key.
-        </p>
+      <div class="alternera-card overflow-x-auto">
+        <table id="variables-table" class="alternera-table">
+          <thead>
+            <tr>
+              <th class="w-48">Key</th>
+              <th id="variables-column-global" class="normal-case">Global</th>
+              <th
+                :for={env <- @environments_list}
+                id={"variables-column-#{env.id}"}
+                class="normal-case font-normal"
+              >
+                <.environment_tag environment={env} />
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :if={@variable_rows == []} id="variables-empty">
+              <td
+                colspan={2 + length(@environments_list)}
+                class="text-center text-gray-500 dark:text-gray-300 py-6"
+              >
+                No variables. Create one with New Variable.
+              </td>
+            </tr>
+            <tr :for={row <- @variable_rows} id={"variable-row-#{row.key}"}>
+              <td class="align-top">
+                <code class="font-mono text-purple-600 dark:text-purple-400">{row.key}</code>
+                <p
+                  :if={row.global && row.global.description}
+                  class="mt-0.5 text-xs text-gray-500 dark:text-gray-300 truncate max-w-[12rem]"
+                  title={row.global.description}
+                >
+                  {row.global.description}
+                </p>
+                <div
+                  :if={row.global && readers_of(@variable_readers, row.global) != []}
+                  id={"variable-readers-#{row.global.id}"}
+                  class="mt-1 flex flex-wrap gap-1"
+                >
+                  <.alternera_badge
+                    :for={label <- readers_of(@variable_readers, row.global)}
+                    color="blue"
+                  >
+                    {label}
+                  </.alternera_badge>
+                </div>
+              </td>
+              <.variable_cell row={row} readers={@variable_readers} myself={@myself} />
+              <.variable_cell
+                :for={env <- @environments_list}
+                row={row}
+                column={env}
+                readers={@variable_readers}
+                myself={@myself}
+              />
+            </tr>
+          </tbody>
+        </table>
       </div>
 
+      <.alternera_pagination
+        current_page={@variable_rows_page}
+        total_pages={@variable_rows_total_pages}
+        total_count={@variable_rows_total_count}
+        per_page={Pagination.per_page()}
+        page_event="variables_page"
+        target={@myself}
+      />
+
       <p
-        :if={@environments_list == []}
+        :if={@environments_licensed and @environments_list == []}
         id="no-environments"
-        class="text-sm text-gray-500 dark:text-gray-300"
+        class="mt-4 text-sm text-gray-500 dark:text-gray-300"
       >
         No environments yet.
         <.link
@@ -143,115 +128,8 @@
         >
           Create one on the Environments page
         </.link>
-        to give it variables of its own.
+        to give it values of its own.
       </p>
-
-      <%= if @environments_list != [] do %>
-        <%!-- Environment selector. A dropdown rather than a tab strip: the
-              strip grew one whitespace-nowrap tab per environment, so it
-              stopped being usable — and pushed the page sideways — as soon as
-              a tenant had more than a few. --%>
-        <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
-          <form
-            id="environment-selector-form"
-            phx-change="select_env_tab"
-            phx-target={@myself}
-          >
-            <select
-              id="environment-selector"
-              name="id"
-              aria-label="Environment"
-              title="Which environment's variables to show"
-              class="alternera-input-xs cursor-pointer"
-            >
-              <option
-                :for={env <- @environments_list}
-                value={env.id}
-                selected={@selected_env_id == env.id}
-              >
-                {env.name}
-              </option>
-            </select>
-          </form>
-
-          <.alternera_button
-            id="new-env-variable"
-            type="button"
-            variant="primary"
-            phx-click="show_create_variable_modal"
-            phx-value-environment-id={@selected_env_id}
-            phx-target={@myself}
-          >
-            <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add Variable
-          </.alternera_button>
-        </div>
-
-        <%!-- Variables for selected environment --%>
-        <.alternera_simple_table
-          id="env-variables-table"
-          rows={@env_variables}
-          empty_message="No variables in this environment. Add environment-specific variables that override global values."
-          resizable={false}
-        >
-          <:col :let={var} label="Key" class="w-48">
-            <code class="text-sm font-mono text-purple-600 dark:text-purple-400">
-              {var.key}
-            </code>
-          </:col>
-          <:col :let={var} label="Value" class="flex-1 min-w-0">
-            <%= if var.is_secret do %>
-              <span class="inline-flex items-center gap-1 text-sm text-gray-500">
-                <.icon name="hero-key" class="w-4 h-4" /> ••••••••
-              </span>
-            <% else %>
-              <span class="text-sm text-gray-900 dark:text-white truncate max-w-xs">
-                {var.value}
-              </span>
-            <% end %>
-          </:col>
-          <:col :let={var} label="Description" class="hidden lg:block flex-1 min-w-0">
-            <span class="text-sm text-gray-500 dark:text-gray-300 truncate">
-              {var.description || "—"}
-            </span>
-          </:col>
-          <:col :let={var} label="Actions" class="w-28">
-            <div class="flex items-center space-x-2">
-              <button
-                id={"edit-variable-#{var.id}"}
-                type="button"
-                phx-click="edit_variable"
-                phx-value-id={var.id}
-                phx-target={@myself}
-                class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-                title="Edit"
-              >
-                <.icon name="hero-pencil-square" class="w-4 h-4" />
-              </button>
-              <button
-                id={"delete-variable-#{var.id}"}
-                type="button"
-                phx-click="delete_variable"
-                phx-value-id={var.id}
-                phx-target={@myself}
-                data-confirm="Are you sure you want to delete this variable?"
-                class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-                title="Delete"
-              >
-                <.icon name="hero-trash" class="w-4 h-4" />
-              </button>
-            </div>
-          </:col>
-        </.alternera_simple_table>
-
-        <.alternera_pagination
-          current_page={@env_variables_page}
-          total_pages={@env_variables_total_pages}
-          total_count={@env_variables_total_count}
-          per_page={Pagination.per_page()}
-          page_event="env_variables_page"
-          target={@myself}
-        />
-      <% end %>
     </div>
   </div>
 
@@ -273,6 +151,24 @@
         class="space-y-4"
       >
         <.callout :if={@variable_form_error} kind={:error}>{@variable_form_error}</.callout>
+
+        <p
+          :if={@environments_licensed}
+          id="variable-form-column"
+          class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300"
+        >
+          <span>In:</span>
+          <%= if @variable_form["is_global"] == "true" do %>
+            <span class="font-medium text-gray-900 dark:text-white">Global</span>
+          <% else %>
+            <.environment_tag
+              environment={
+                EnvironmentTag.find(@environments_list, @variable_form["environment_id"])
+              }
+              none="(unknown environment)"
+            />
+          <% end %>
+        </p>
 
         <div>
           <.alternera_input

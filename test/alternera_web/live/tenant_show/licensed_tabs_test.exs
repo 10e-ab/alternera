@@ -126,10 +126,10 @@ defmodule AlterneraWeb.TenantShow.LicensedTabsTest do
 
       {:ok, view, _html} = live(conn, tab_path(tenant, "variables"))
 
-      assert has_element?(view, "#global-variables-table", "shown-value")
+      assert has_element?(view, "#variables-table", "shown-value")
       assert has_element?(view, "#new-global-variable")
-      assert has_element?(view, "#new-env-variable")
-      assert has_element?(view, "#environment-selector option[value='#{env.id}']")
+      assert has_element?(view, "#variables-column-#{env.id}")
+      assert has_element?(view, "#new-variable-#{var.key}-#{env.id}")
       assert has_element?(view, "#edit-variable-#{var.id}")
       assert has_element?(view, "#delete-variable-#{var.id}")
       # The environments themselves are on their own page.
